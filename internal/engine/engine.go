@@ -383,12 +383,12 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 		if err != nil {
 			return manifest.Surface{}, err
 		}
-		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, agentCmd); err != nil {
+		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, agentCmd, e.agentEnv(agent)); err != nil {
 			return manifest.Surface{}, fmt.Errorf("starting the agent: %w", err)
 		}
 	case manifest.SurfaceTypeCmd:
 		s.Command = &cmd
-		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd); err != nil {
+		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd, nil); err != nil {
 			return manifest.Surface{}, fmt.Errorf("starting the command: %w", err)
 		}
 	case manifest.SurfaceTypeShell:
@@ -398,7 +398,7 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 			s.Command = &cmd
 			// Use RespawnPane so the pane dies when the editor exits,
 			// rather than falling back to a shell.
-			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd); err != nil {
+			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd, nil); err != nil {
 				return manifest.Surface{}, fmt.Errorf("starting the editor: %w", err)
 			}
 		}
