@@ -31,7 +31,6 @@ type Row struct {
 	Area   bool
 	Folded bool
 	Desk   bool
-	Work   string
 	Level  string
 	Mark   Mark // who has the next move on the item
 	// Tally is set on an area and on the desk: where the area and the
@@ -541,7 +540,7 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 					gone = gone && s.missing[ref]
 				}
 				stand := Stand(item, facts)
-				out = append(out, Row{Name: item.Name, Title: item.Title, Depth: depth, Work: item.Work,
+				out = append(out, Row{Name: item.Name, Title: item.Title, Depth: depth,
 					Level: item.Level, Mark: stand.Mark, Words: stand.Words(), Open: stand.Questions,
 					Trials: stand.Trials, Decisions: stand.Decisions, Blocking: stand.Blocking,
 					Bays: bays, Gone: gone})
@@ -785,7 +784,7 @@ func (s *Sidebar) moveToItem(delta int) bool {
 }
 
 // moveToWaiting moves the cursor to the next row, after the cursor's and
-// wrapping to the first, that has the waiting mark and that n would stop
+// wrapping to the first, that needs the person and that n would stop
 // on. It reports whether there is one.
 func (s *Sidebar) moveToWaiting() bool {
 	for i := 1; i <= len(s.rows); i++ {

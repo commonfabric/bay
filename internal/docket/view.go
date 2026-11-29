@@ -236,7 +236,7 @@ func (v *View) Setup() error {
 		{"M-k", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-k"},
 		append([]string{"M-J"}, list("F5")...),
 		append([]string{"M-K"}, list("F6")...),
-		// Option-r moves to the next row with the waiting mark. Option-g
+		// Option-r moves to the next row that needs the person. Option-g
 		// moves to the list and starts a search.
 		{"M-r", "send-keys", "-t", pane, "F12", "r"},
 		{"M-g", "select-pane", "-t", pane, "\\;", "send-keys", "-t", pane, "F12", "/"},
