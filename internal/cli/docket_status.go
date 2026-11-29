@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -51,7 +52,7 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 	// The page for the whole tree lists what docket doctor finds.
 	var problems []docket.DoctorFinding
 	if name == docket.RootItem {
-		problems = doctorFindings()
+		problems = doctorCache.findings(stateDir)
 	}
 	return docket.StatusPage(docket.PageSource{
 		Problems:  problems,
@@ -61,6 +62,28 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missingBays(items)},
 		Now:       time.Now(),
 	}, name, width)
+}
+
+// doctorCheck keeps what docket doctor last found, and runs it again only
+// when docket has changed its files since.
+type doctorCheck struct {
+	stamp time.Time
+	done  bool
+	found []docket.DoctorFinding
+}
+
+var doctorCache doctorCheck
+
+func (c *doctorCheck) findings(stateDir string) []docket.DoctorFinding {
+	// docket rewrites this file whenever it changes an item.
+	var stamp time.Time
+	if info, err := os.Stat(filepath.Join(stateDir, "changed")); err == nil {
+		stamp = info.ModTime()
+	}
+	if !c.done || !stamp.Equal(c.stamp) {
+		c.stamp, c.done, c.found = stamp, true, doctorFindings()
+	}
+	return c.found
 }
 
 // doctorFindings runs docket doctor on docket's files and returns what it
