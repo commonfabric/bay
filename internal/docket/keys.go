@@ -102,6 +102,11 @@ const KeysHelp = `In the list:
                   width; a double click there gives the first width.
                   The width is kept for the next start of the view
   wheel           scroll the list; the cursor stays on its row
+  -               go to the row's parent: from a bay's row to its item,
+                  from an item or area to the item or area it is under,
+                  and from a row at the top of the tree to the desk. A
+                  parent that is not in the list is brought in, as ' brings
+                  a row in. '' goes back to the row you left
   !               go to the desk's row and show the status page for the
                   whole tree, whatever the right side was showing. !
                   again returns the cursor to the row it left and the
@@ -123,6 +128,7 @@ From either side:
   Option-Space         fold or unfold the area under the cursor
   Option-?             switch between the window and the status page,
                        as s does
+  Option--             go to the row's parent, as - does
   Option-!             go to the status page for the whole tree, or back
                        from it, as ! does
   Option-B             collapse or expand the list
