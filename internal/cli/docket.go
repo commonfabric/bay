@@ -1017,6 +1017,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 			}
 			flash(note)
 			note = ""
+			// A prompt whose keys the list cannot show is shown in full on
+			// the terminal's bottom row, until the key is pressed.
+			if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
+				_, _ = realTmux("display-message", "-d", "0", tmuxText(prompt))
+			}
 		case <-resized:
 		case n := <-checked:
 			checking = false

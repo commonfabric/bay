@@ -948,7 +948,12 @@ session:
   left out first (`▶7`, then the note that all is unfolded, then `? help`,
   then the levels, the filter and the search). While a key waits for
   another key or for typing (a filter, a search, a mark's letter, the
-  reason for dropping an item), the line shows that instead. What a mark
+  reason for dropping an item), the line shows that instead. A prompt that
+  waits for one key always shows the keys it accepts, such as
+  `f finished  d dropped  esc cancels`; its question is shortened or left
+  out first. When the list is too narrow for the keys, or is collapsed or
+  hidden, the whole prompt is shown on the bottom row of the terminal
+  until you press the key. What a mark
   means is in the legend (`?`) and on the status page (`s`).
 
   What a key has to tell you, such as that no row needs you or that the

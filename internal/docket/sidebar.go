@@ -1788,6 +1788,52 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	return lines, s.cursor - s.top
 }
 
+// keyQuestion is a prompt that waits for one key: the question in full
+// and in short, and the keys it accepts with what each does.
+type keyQuestion struct {
+	full, short string
+	keys        []string
+}
+
+// keyPrompt returns the prompt that waits for a key, and false when none
+// does.
+func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
+	switch {
+	case s.pending == "m":
+		return keyQuestion{"mark this row:", "mark:", []string{"a-z", "marks", "esc", "cancels"}}, true
+	case s.pending == "'":
+		return keyQuestion{"go to a mark:", "go to:", []string{"a-z", "goes", "'", "back", "esc", "cancels"}}, true
+	case s.pending == "x" && s.bayClose.Gone:
+		return keyQuestion{"take " + s.bayClose.Ref + " off " + s.bayClose.Item + "?", "take off?",
+			[]string{"y", "takes it off", "esc", "cancels"}}, true
+	case s.pending == "x" && s.bayClose.Force:
+		return keyQuestion{"close " + s.bayClose.Ref + "?", "close?",
+			[]string{"y", "loses changes", "esc", "cancels"}}, true
+	case s.pending == "x" && s.bayClose.Ref != "":
+		return keyQuestion{"close bay " + s.bayClose.Ref + "?", "close bay?", []string{"y", "closes it", "esc", "cancels"}}, true
+	case s.pending == "x":
+		return keyQuestion{"close " + s.closing + "?", "close?", []string{"f", "finished", "d", "dropped", "esc", "cancels"}}, true
+	}
+	return keyQuestion{}, false
+}
+
+// PromptMessage returns the prompt that waits for a key, in full, when
+// the list cannot show the keys it accepts: the list is hidden, as the
+// caller says, or collapsed, or narrower than the keys. The caller shows
+// it on the terminal's bottom row until the key is pressed. It returns ""
+// when no prompt waits or the foot line shows the keys.
+func (s *Sidebar) PromptMessage(hidden bool) string {
+	question, ok := s.keyPrompt()
+	if !ok {
+		return ""
+	}
+	keys := Line{Spans: keyHints(question.keys...)}.String()
+	if !hidden && !s.Collapsed() && 2+TextWidth(keys) <= s.width {
+		return ""
+	}
+	return question.full + "  " + keys
+}
+
 // levelTags says which levels are shown, in the style of the tag after a
 // row that is not at the front: nothing for front alone, (fb) for front
 // and back, (fbs) for all three.
@@ -1805,7 +1851,8 @@ type footPart struct {
 // On the left it reminds of the key that lists the keys, and says the
 // list's mode when that is not the default: the levels shown, a filter,
 // a search, every area unfolded. While a key waits for another key or for
-// typing, the left shows that instead. On the right it repeats what the
+// typing, the left shows that instead; the keys a prompt accepts are
+// never left out, and the prompt's question gives way to them. On the right it repeats what the
 // desk's row says, so that it is seen wherever the list is scrolled: the
 // alerts and the problems in docket's files in a strong colour, and the
 // number of items that need the person; each only when it is not zero.
@@ -1815,30 +1862,27 @@ type footPart struct {
 func (s *Sidebar) foot(width int) []Span {
 	var left, right []footPart
 	add := func(drop int, spans ...Span) { left = append(left, footPart{spans, drop}) }
-	prompt := func(text string, hints ...string) {
-		left = []footPart{{[]Span{{text, ""}}, 0}}
-		if len(hints) > 0 {
-			left = append(left, footPart{append([]Span{{"  ", ""}}, keyHints(hints...)...), 5})
-		}
-	}
+	prompt := func(text string) { left = []footPart{{[]Span{{text, ""}}, 0}} }
 	add(4, keyHints("?", "help")...)
 	if tag := levelTags[s.levels]; tag != "" {
 		add(3, Span{" " + tag, ""})
 	}
 	prompting := true
+	question, ok := s.keyPrompt()
 	switch {
-	case s.pending == "m":
-		prompt("mark this row: press a letter", "esc", "cancels")
-	case s.pending == "'":
-		prompt("go to a mark: press its letter", "'", "goes back", "esc", "cancels")
-	case s.pending == "x" && s.bayClose.Gone:
-		prompt("take "+s.bayClose.Ref+" off "+s.bayClose.Item+"?", "y", "takes it off", "esc", "cancels")
-	case s.pending == "x" && s.bayClose.Force:
-		prompt("close "+s.bayClose.Ref+", losing uncommitted changes?", "y", "closes it", "esc", "cancels")
-	case s.pending == "x" && s.bayClose.Ref != "":
-		prompt("close bay "+s.bayClose.Ref+"?", "y", "closes it", "esc", "cancels")
-	case s.pending == "x":
-		prompt("close "+s.closing+"?", "f", "finished", "d", "dropped", "esc", "cancels")
+	case ok:
+		// The keys the prompt accepts are always shown. The question
+		// gives way to them: in full, or short, or not at all.
+		keys := keyHints(question.keys...)
+		room := width - 2 - TextWidth(Line{Spans: keys}.String())
+		left = nil
+		for _, text := range []string{question.full, question.short} {
+			if TextWidth(text)+2 <= room {
+				left = []footPart{{[]Span{{text + "  ", ""}}, 0}}
+				break
+			}
+		}
+		left = append(left, footPart{keys, 0})
 	case s.dropping:
 		prompt("why drop it: " + tailText(s.reason, width-TextWidth("« why drop it: _")) + "_")
 	case s.typing:
