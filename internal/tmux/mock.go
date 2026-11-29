@@ -402,6 +402,13 @@ func (m *Mock) NewWindow(session string, name string, cwd string) (string, error
 	return id, nil
 }
 
+// NewWindowInBackground creates a window as NewWindow does. The call is
+// recorded under its own name as well.
+func (m *Mock) NewWindowInBackground(session string, name string, cwd string) (string, error) {
+	m.record("NewWindowInBackground", session, name, cwd)
+	return m.NewWindow(session, name, cwd)
+}
+
 func (m *Mock) KillWindow(windowID string) error {
 	m.record("KillWindow", windowID)
 	if m.OnKill != nil {
@@ -758,6 +765,11 @@ func (m *Mock) MoveWindow(session, windowID string, targetIndex int) error {
 func (m *Mock) MoveWindowAfter(session, windowID, afterWindowID string) error {
 	m.record("MoveWindowAfter", windowID, afterWindowID, session)
 	return nil
+}
+
+// MoveWindowAfterInBackground moves the window as MoveWindowAfter does.
+func (m *Mock) MoveWindowAfterInBackground(session, windowID, afterWindowID string) error {
+	return m.MoveWindowAfter(session, windowID, afterWindowID)
 }
 
 func (m *Mock) DisplayPopup(cmd string) error {
