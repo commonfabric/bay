@@ -2,28 +2,16 @@ package docket
 
 import "testing"
 
-func TestDoctorProblemsCountsTheProblemsOfDoctorsJSON(t *testing.T) {
-	n, err := DoctorProblems([]byte(`{"problems": [{"subject": "a", "problem": "x", "repair": "", "repaired": false},
+func TestDoctorFindingsReadsTheProblemsOfDoctorsJSON(t *testing.T) {
+	got, err := DoctorFindings([]byte(`{"problems": [{"subject": "a", "problem": "x", "repair": "", "repaired": false},
 		{"subject": "", "problem": "y", "repair": "z", "repaired": false}]}`))
-	if err != nil || n != 2 {
-		t.Fatalf("DoctorProblems = %d, %v; want 2, nil", n, err)
+	if err != nil || len(got) != 2 || got[0].Text() != "a: x" || got[1].Text() != "y (repair: z)" {
+		t.Fatalf("DoctorFindings = %+v, %v", got, err)
 	}
-	if n, err := DoctorProblems([]byte(`{"problems": []}`)); err != nil || n != 0 {
-		t.Fatalf("no problems: DoctorProblems = %d, %v", n, err)
+	if got, err := DoctorFindings([]byte(`{"problems": []}`)); err != nil || len(got) != 0 {
+		t.Fatalf("no problems: DoctorFindings = %v, %v", got, err)
 	}
-	if _, err := DoctorProblems([]byte("usage: docket ...")); err == nil {
+	if _, err := DoctorFindings([]byte("usage: docket ...")); err == nil {
 		t.Fatal("output that is not JSON gave no error")
-	}
-}
-
-func TestDoctorNoticeSaysHowManyProblems(t *testing.T) {
-	for n, want := range map[int]string{
-		0: "",
-		1: "docket doctor finds 1 problem in docket's files",
-		3: "docket doctor finds 3 problems in docket's files",
-	} {
-		if got := DoctorNotice(n); got != want {
-			t.Errorf("DoctorNotice(%d) = %q, want %q", n, got, want)
-		}
 	}
 }

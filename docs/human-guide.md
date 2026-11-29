@@ -918,44 +918,140 @@ bays where its work happens. `bay docket view` opens a tmux session named
 bay refuses dock names that begin with `_`, so they never meet a dock's
 session:
 
-- The left side lists the items, grouped under their areas. The marks and
-  colors of a row:
+- The left side lists the items, grouped under their areas. Each item's row
+  begins with one mark that says who has the next move. The first rule
+  that matches decides it:
+
+  | Mark | Meaning | What sets it |
+  |------|---------|--------------|
+  | orange `▶` | Needs you | A question or a trial waits. Or, on an item with no hold: a bay's session set its lifecycle state to `judging` or `trying`, or a bay's session stopped and waits for input (bay marks its window as waiting, or it rang the terminal bell) |
+  | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
+  | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` |
+  | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
+  | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
+  | dim `·` | No bay | Nobody is working on it |
+
+  Only `▶` is drawn in a strong colour, so that the rows that need you
+  stand out. The lifecycle states are the ones a bay's session sets with `bay state`.
+  A session that never sets one still gets a mark from docket's work state,
+  holds and questions; it cannot get `✓`. The list checks every two
+  seconds. Showing a bay's window clears bay's waiting mark as selecting
+  its tab in the dock does; while the agent's prompt is still on screen,
+  bay marks it again.
+
+  The other marks and colors of a row:
 
   | Mark | Meaning |
   |------|---------|
   | `▾` / `▸` in bold light blue | An area, unfolded / folded |
-  | green `●` | The item's agent is working |
-  | yellow `○` | The item's agent is waiting for its next instruction |
-  | red `◌` | The item's work is held until something else happens |
-  | dim `·` | The item has no bay |
-  | orange `▶` | An agent in one of the item's bays waits for you: bay marks its window as waiting, or it rang the terminal bell. It replaces the work mark, and the `↳` of a bay's own row. After an area's title, a bay of the area's own waits. A dim `▶` there means only a bay beneath the folded area waits. The list checks every two seconds. Showing the bay clears the mark as selecting its tab in the dock does; while the agent's prompt is still on screen, bay marks it again |
+  | orange `▶3` after an area's title | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
+  | dim `●`, `‖` or `✓` after an area's title | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
   | cyan `↳ dock/bay` | One bay of an item that has several |
-  | yellow `?2` | Two questions wait for your answer; on an area, only the area's own; while the area is folded, a dim `+5` after it counts those beneath it |
-  | red `!` | One of those questions holds up all work |
+  | orange `▶ dock/bay` | That bay waits for you |
+  | yellow `?2` | Two questions wait for your answer. On an area's row or the desk's, they are the area's own or the whole tree's own, after the count for everything in it |
+  | yellow `✋` | A trial waits for you to try it |
+  | red `!` | All work on the item is stopped until you answer |
+  | dim `+3` | Three decisions were made without you. They do not change the item's mark. Dismiss or reverse them on the status page |
+  | red `▲1` on the desk's row | An alert concerns the whole tree, such as a failing main branch (`docket alert`) |
+  | red `✗2` on the desk's row | `docket doctor` finds two problems in docket's files; the status page for the whole tree lists them |
   | dim `(back)` | The item's level, when it is not front |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
-  The two shaded lines at the bottom describe the view and are not rows. The
-  upper one says which levels are shown, or shows the filter or the search
-  (`/text 2 of 5`). The lower one reminds of keys. While `docket doctor`
-  finds problems in docket's files, the lower line says how many instead.
-  `docket doctor` lists them, and `docket doctor --fix` makes the repairs
-  that need no judgement. The view runs the check each time docket's files
-  change, in the background, without the slow check that each bay exists.
+  The one dim line at the foot of the list is not a row. It reads `? help`,
+  and it says the list's mode only when that is not the default: `(fb)`
+  when the front and back levels are shown and `(fbs)` when shelved items
+  are shown too, a filter, a search (`/text 2 of 5`), or that every area
+  is unfolded. At its right end it repeats what the desk's row says, so
+  that it is seen wherever the list is scrolled: the dim `▶7` for the
+  whole tree whenever some row needs you, and before it `▲1` and `✗2` in a
+  strong colour when there is an alert or a problem. The line always fits
+  the list's width: when it is too long, the least important parts are
+  left out first (`▶7`, then the note that all is unfolded, then `? help`,
+  then the levels, the filter and the search). While a key waits for
+  another key or for typing (a filter, a search, a mark's letter, the
+  reason for dropping an item), the line shows that instead. What a mark
+  means is in the legend (`?`) and on the status page (`s`).
+
+  What a key has to tell you, such as that no row needs you or that the
+  cursor is at the last sibling, is shown for three seconds across the
+  bottom row of the terminal and then goes. It is shown the same way
+  whichever side the keyboard is on, and while the list is collapsed or
+  hidden. No line of the screen is kept for it. A notice never holds up a
+  key: the next key acts at once and takes the notice away. The view sets
+  tmux's `status-position` to `bottom` for its own sessions, `_docket` and
+  `_docket-aux`, so that notices are at the bottom whatever your setting
+  is for other sessions. Switching between windows and status pages with
+  `s` shows no notice.
+
+  Lasting conditions are on the desk's row. While `docket doctor` finds
+  problems in docket's files, the desk's row shows their number as `✗2`,
+  and the status page for the whole tree lists them. `docket doctor` also
+  lists them and says what would repair each. The view runs the check each
+  time docket's files change, in the background, without the slow check
+  that each bay exists.
+  When the list's program ends with an error or is killed, its pane stays
+  and its last line says `List ended. Run: docket view` and how it ended.
+  Running `bay docket view` (or `docket view`) again, in any terminal,
+  starts the list in the same pane and binds the view's keys to it. It
+  also starts a right side that has ended, puts back a pane that was
+  closed, and makes the view's window again when only the `_docket`
+  session is left.
 - The right side shows the bay window of the item chosen in the list, with
-  all of that window's panes. An item with no bay window shows its record.
+  all of that window's panes. An item with no bay window shows its status
+  page, and `s` shows the status page of any row (see below).
   Closing a bay with `bay close` takes the bay off the docket items that
   name it and notes it in each item's history. `docket doctor` lists the
   open items whose bay does not exist or has no window.
   An area that has a bay of its own shows that bay. An area without one
-  shows what the first item listed in the area shows, whether or not the
-  area is folded.
-  When the cursor is on an area, or on an item that lists its bays, the
-  row that the right side shows is shaded grey.
+  shows its status page.
+  When the cursor is on an item that lists its bays, the row that the
+  right side shows is shaded grey.
   The first line of the list is the desk, docket's agent session for asking
   about the whole tree. The desk's row stands for the root of the tree,
-  which docket stores as an item named `_root`. It shows the number of open
-  questions about the whole tree, and `s` on it shows the root's record.
+  which docket stores as an item named `_root`. After its name it shows
+  the open alerts about the whole tree (`▲1`) and, as an area's row does,
+  how many items need you. `s` on it shows the status page for the whole
+  tree.
+
+The status page of an item says where the item stands, on one page:
+
+- its mark beside its state in words, such as `▶ needs you: 2 questions
+  and a trial`;
+- **Picture**: the State section of the item's record, as its session wrote
+  it;
+- **Needs you**: each open question, each trial with its steps, and each
+  decision made without you, with its id, its age and the bay it came from;
+- **In progress**: each of the item's bays with its lifecycle mark, the
+  word and its meaning, and what the item waits on;
+- **Left**: what is left, in a line (`docket set <item> --remaining`);
+- **Finished recently**: the entries closed and the history lines of the
+  last seven days.
+
+An area's page gathers the same from the area and the open items beneath
+it at every level: counts, the entries that need you under each item's
+mark, the items in progress, waiting outside and landing, the items that
+are idle or record what is left, and the items closed in the last seven
+days. The page for the whole tree begins with the alerts and with the
+problems `docket doctor` finds in docket's files. A page follows
+docket's changes while it is shown.
+
+Keys on a status page:
+
+| Key | Action |
+|-----|--------|
+| `j` / `k` | Choose the next / previous entry under "Needs you". With no entry to move to, scroll one line |
+| `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
+| `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
+| `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
+| `y` | On a trial: accept it (`docket answer <item> <id> accepted`) |
+| `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
+| `Enter` | Go to the entry's item in the list and show its window, where a question is answered. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
+| `o` | Show the item's whole record; `o` again returns |
+| `s` | Show the row's window again |
+| `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
+
+`bay docket status <item>` shows the same page in any terminal, and prints
+it when its output is not a terminal.
 
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets
@@ -980,20 +1076,21 @@ Bay manages its docks' sessions and windows itself. It does not handle
 tmux sessions made by hand to share a dock's windows (`tmux new-session
 -t`): bay's window commands act on the dock's own session.
 
-Press `?` in the list for a popup of every key and of the marks above; `q`,
+Press `?` in the list for the help: a popup that begins with the six marks,
+then lists every key, your bookmarks and the other marks; `q`,
 `Esc` or `Enter` closes it. Keys in the list:
 
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Move down / up one row; the right side shows the row the cursor is on |
-| `n` / `p` | With no search set: move to the next / previous row with the same parent, passing over everything inside the rows skipped, folded or not. Areas are siblings of each other, and so are the bay rows of one item and the rows of the hotlist. At the first or last sibling the cursor stays and the shaded line says so, as `last under docket`; there is no wrap. With a search set: go to the next / previous match |
+| `n` / `p` | With no search set: move to the next / previous row with the same parent, passing over everything inside the rows skipped, folded or not. Areas are siblings of each other, and so are the bay rows of one item and the rows of the hotlist. At the first or last sibling the cursor stays and a notice says so, as `last under docket`; there is no wrap. With a search set: go to the next / previous match |
 | `J` / `K` | Move down / up ten rows |
-| `r` | Move to the next row with the waiting mark, from the last row to the first |
+| `r` | Move to the next row that needs you (`▶`), from the last row to the first. On an item that lists its bays, the stop is the row of the bay that waits. An area or the desk is a stop when it needs you on its own account, as with a question of its own |
 | `g` / `G` | Go to the first / last row |
-| `Enter` | Move to the right side. On an area, the right side shows the area's own bay, or else its first item |
+| `Enter` | Move to the right side. On an area, the right side shows the area's own bay, or else its status page |
 | `Space` | Fold or unfold the area under the cursor |
 | `u` | Unfold every area; `u` again puts the folds back as they were, dropping folds made in between. The areas above the cursor's row stay unfolded |
-| `/` | Search the text the rows show (an item's name, an area's title, a bay on its own row) in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The shaded line shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted. `Esc` clears the search |
+| `/` | Search the text the rows show (an item's name, an area's title, a bay on its own row) in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted. `Esc` clears the search |
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
 | `x` | Close the item or area under the cursor: then `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it. Esc gives up. An item or area with open items under it is not closed, including items at levels not shown, and neither is an item that lists more than one bay. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
@@ -1005,14 +1102,16 @@ Press `?` in the list for a popup of every key and of the marks above; `q`,
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + back, then front + back + shelved |
-| `s` | Show the item's state, open questions and what it waits on, in a popup; `q`, `Esc` or `Enter` closes it |
+| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page |
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |
-| Click | Go to the row; a click on an area row the cursor is already on folds or unfolds it; on `«` in the shaded line, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
+| Click | Go to the row; a click on an area row the cursor is already on folds or unfolds it; on `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
 | Drag | On the line between the panes, change the list's width. Expanding a collapsed list gives it the width it had. A double click on that line gives the first width again. The width is saved, and the list starts at it the next time the view starts |
 | Wheel | Scroll the list. The cursor stays on its row, which can go out of sight; the next key brings it back |
-| `?` | Show the keys |
+| `-` | Go to the row's parent: from a bay's row to its item, from an item or an area to the item or area it is under, and from a row at the top of the tree to the desk. A row of the hotlist goes to what holds its item in the tree. A parent that is not in the list is brought in as a jump to a mark brings a row in. `''` goes back to the row you left |
+| `!` | Go to the desk's row and show the status page for the whole tree, whatever the right side was showing. `!` again returns the cursor to the row it left and the right side to what it showed, a window or a page. `''` returns too. Moving the cursor off the desk's row ends it |
+| `?` | Show the help |
 | `q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running |
 
 Keys from either side of the `_docket` session:
@@ -1022,11 +1121,13 @@ Keys from either side of the `_docket` session:
 | `Option+j` / `Option+k` | Move the keyboard to the right side and select the pane below / above in the window shown, wherever the keyboard was |
 | `Option+J` / `Option+K` | Move down / up one row, from either side. The keyboard stays where it is |
 | `Option+h` / `Option+l` | Move the keyboard to the list / to the right side |
-| `Option+r` | Move to the next row with the waiting mark, as `r` does |
+| `Option+r` | Move to the next row that needs you, as `r` does |
 | `Option+g` | Move to the list and start a search, as `/` does |
 | `Option+N` / `Option+P` | Move to the next / previous item or bay, as `n` and `p` do |
 | `Option+Space` | Fold or unfold the area under the cursor |
-| `Option+?` | Show the item's state, as `s` does. In this session it replaces bay's description popup |
+| `Option+?` | Switch between the window and the status page, as `s` does. In this session it replaces bay's description popup |
+| `Option+-` | Go to the row's parent, as `-` does |
+| `Option+!` | Go to the status page for the whole tree, or back from it, as `!` does |
 | `Option+B` | Collapse or expand the list |
 | `Option+'` and a letter | Go to a mark, or with a digit to that row of the hotlist, as `'` does; `Option+'` then `'` returns to the row the last jump left |
 | `Option+M` and a letter | Mark the row the right side shows, as `m` does; the same mark again takes it off |
@@ -1036,7 +1137,7 @@ Keys from either side of the `_docket` session:
 
 The keys that move the cursor, fold, or use marks from either side work
 while the list is collapsed and while a pane of the view is zoomed. When the list cannot be
-seen, the row's name is shown for a moment at the bottom of the terminal.
+seen, the row's name is shown for three seconds on the bottom row of the terminal.
 
 Bay's other `Option` keys, such as `Option+s`, `Option+a` and the
 `Option+o` menus, act on the bay shown on the right: the view binds
@@ -1048,9 +1149,11 @@ session's keys or options are changed.
 
 The command reads docket's files (`$DOCKET_STATE`, default
 `~/.local/share/docket`) and bay's manifest. It changes docket's items in
-three cases: `>` and `<` change the level of the item under the cursor by
+four cases: `>` and `<` change the level of the item under the cursor by
 running `docket set`, `[` and `]` move it among its siblings the same way,
-and `x` closes it by running `docket close`. On a bay's row, `x` and `X`
+`x` closes it by running `docket close`, and the keys of a status page
+dismiss or reverse a decision, answer a trial and clear an alert by running
+`docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. On a bay's row, `x` and `X`
 close the bay with `bay close`. It keeps the marks and the hotlist in
 the root item's folder, as `items/_root/marks.json` and
 `items/_root/hotlist.json` in docket's folder. It reads the older

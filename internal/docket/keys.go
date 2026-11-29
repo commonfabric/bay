@@ -4,18 +4,19 @@ package docket
 const KeysHelp = `In the list:
   j, k            move down or up one row; the right side shows it, and
                   for an area shows the area's own bay, or else the
-                  first item in the area
+                  area's status page
   n, p            with no search set, move to the next or previous row
                   with the same parent, passing over everything inside
                   the rows they skip, folded or not. Areas count as
                   siblings, and so do the bay rows of one item and the
                   rows of the hotlist. At the first or last sibling the
-                  cursor stays, and the line above the key reminder
-                  says so. With a search set, go to the next or
+                  cursor stays, and a notice says so. With a search set, go to the next or
                   previous match
   J, K            move down or up ten rows
-  r               move to the next row with the waiting mark, from the
-                  last row to the first
+  r               move to the next row that needs you (▶), from the last
+                  row to the first. On an item that lists its bays, the
+                  stop is the row of the bay that waits. An area or the
+                  desk is a stop when it needs you on its own account
   g, G            go to the first or last row
   Enter           move to the right side, also from an area
   Space           fold or unfold the area under the cursor
@@ -28,7 +29,7 @@ const KeysHelp = `In the list:
                   keeps the search, shows the cursor's row and sets n and
                   p to go between matches; Esc returns the cursor and the
                   folds. A match in a folded area unfolds it. The line
-                  above the key reminder shows /text 2 of 5, and how many
+                  at the foot shows /text 2 of 5, and how many
                   more matches the levels not shown hold. n and p wrap at
                   the ends and say so. An item and its bay rows are one
                   match. Matches are highlighted. Esc clears the search
@@ -77,10 +78,17 @@ const KeysHelp = `In the list:
   X               on a bay's row, close the bay even with
                   uncommitted changes, which are lost (y confirms)
   a               show more levels: front, then front + back, then
-                  front + back + shelved; the line above the key
-                  reminder says which
-  s               show the item's state, questions and what it waits on;
-                  q, Esc or Enter closes it
+                  front + back + shelved; the line at the foot shows
+                  (fb) or (fbs) when it is more than front
+  s               switch the right side between each row's window and
+                  its status page: the row's mark beside its state in
+                  words, the picture, what needs you, what is in
+                  progress, what is left and what finished recently.
+                  The choice stays as you move through the list. A row
+                  with no window, such as an area without a bay,
+                  always shows its status page. The desk's page is
+                  the page for the whole tree and begins with the
+                  alerts
   B               show a row for every bay of every item and area,
                   where x closes the bay; B again shows them only for
                   items with more than one bay
@@ -94,7 +102,16 @@ const KeysHelp = `In the list:
                   width; a double click there gives the first width.
                   The width is kept for the next start of the view
   wheel           scroll the list; the cursor stays on its row
-  ?               show this list
+  -               go to the row's parent: from a bay's row to its item,
+                  from an item or area to the item or area it is under,
+                  and from a row at the top of the tree to the desk. A
+                  parent that is not in the list is brought in, as ' brings
+                  a row in. '' goes back to the row you left
+  !               go to the desk's row and show the status page for the
+                  whole tree, whatever the right side was showing. !
+                  again returns the cursor to the row it left and the
+                  right side to what it showed; '' returns too
+  ?               show this help
   q               leave the view; it keeps running
 
 From either side:
@@ -102,14 +119,18 @@ From either side:
                        or above in the window shown
   Option-J, Option-K   move down or up one row, from either side; the
                        keyboard stays where it is
-  Option-r             move to the next row with the waiting mark
+  Option-r             move to the next row that needs you, as r does
   Option-g             move to the list and start a search, as / does
   Bay's other Option keys (Option-s, -a, -o and so on) act on the bay
   shown on the right. Option-p, bay's command palette, is not in the
   view: it shows a notice.
   Option-N, Option-P   do what n and p do
   Option-Space         fold or unfold the area under the cursor
-  Option-?             show the item's state, as s does
+  Option-?             switch between the window and the status page,
+                       as s does
+  Option--             go to the row's parent, as - does
+  Option-!             go to the status page for the whole tree, or back
+                       from it, as ! does
   Option-B             collapse or expand the list
   Option-', a letter   go to a mark, or with a digit to that row of the
                        hotlist; Option-' then ' goes back
@@ -121,6 +142,33 @@ From either side:
 
 Option-J, -K, -r, -N, -P, Option-Space and the mark keys work while
 the list is collapsed or the right side is zoomed, and the row's name is
-then shown for a moment.
+then shown on the bottom row of the terminal.
+What a key has to tell you is shown there too, for three seconds, from
+either side, and the next key acts at once. The list's one line at the
+foot reads ? help, and says the levels, a filter or a search only when
+they are not the default. Its right end repeats the desk's alerts and
+problems when there are any, and the number of rows that need you.
 Every other key, including the tmux prefix, goes to the window on the
-right.`
+right.
+
+On a status page:
+  j, k            choose the next or previous entry under "Needs you" (a
+                  question, a trial, a decision made without you, an
+                  alert); with no entry to move to, scroll one line
+  Space, g, G     scroll down a screen, to the top, to the end; the
+                  wheel scrolls too
+  d               on a decision made without you: dismiss it, which lets
+                  it stand (docket dismiss)
+  r               on a decision: type what to do instead and reverse it
+                  (docket reverse). On a trial: type what to change
+                  (docket answer). Esc gives up the line
+  y               on a trial: accept it (docket answer ... accepted)
+  c               on an alert: type what fixed it and clear the alert
+                  (docket clear)
+  Enter           go to the entry's item in the list and show its window,
+                  where a question is answered; on an alert, the item
+                  that owns the fix; with no entry, the page's own item
+  o               show the item's whole record; o again returns
+  s               show the row's window again
+  !               go to the status page for the whole tree, or back from
+                  it to the row and the page or window you left`

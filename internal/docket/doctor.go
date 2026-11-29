@@ -10,27 +10,33 @@ import (
 // a bay that is gone itself.
 var DoctorCommand = []string{"docket", "doctor", "--files", "--json"}
 
-// DoctorProblems returns the number of problems in the output of
-// docket doctor --json.
-func DoctorProblems(out []byte) (int, error) {
-	var report struct {
-		Problems []json.RawMessage `json:"problems"`
-	}
-	if err := json.Unmarshal(out, &report); err != nil {
-		return 0, fmt.Errorf("reading docket doctor's output: %w", err)
-	}
-	return len(report.Problems), nil
+// DoctorFinding is one problem docket doctor finds in docket's files.
+type DoctorFinding struct {
+	Subject string `json:"subject"` // the item or file the problem is in, or ""
+	Problem string `json:"problem"`
+	Repair  string `json:"repair"` // what would repair it, or ""
 }
 
-// DoctorNotice is the line the list shows while docket doctor finds n
-// problems, or "" when it finds none.
-func DoctorNotice(n int) string {
-	switch {
-	case n <= 0:
-		return ""
-	case n == 1:
-		return "docket doctor finds 1 problem in docket's files"
-	default:
-		return fmt.Sprintf("docket doctor finds %d problems in docket's files", n)
+// Text is the finding on one line.
+func (f DoctorFinding) Text() string {
+	text := f.Problem
+	if f.Subject != "" {
+		text = f.Subject + ": " + text
 	}
+	if f.Repair != "" {
+		text += " (repair: " + f.Repair + ")"
+	}
+	return text
+}
+
+// DoctorFindings returns the problems in the output of
+// docket doctor --json.
+func DoctorFindings(out []byte) ([]DoctorFinding, error) {
+	var report struct {
+		Problems []DoctorFinding `json:"problems"`
+	}
+	if err := json.Unmarshal(out, &report); err != nil {
+		return nil, fmt.Errorf("reading docket doctor's output: %w", err)
+	}
+	return report.Problems, nil
 }

@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -31,6 +32,10 @@ type Item struct {
 	Questions []Question `json:"questions"`
 	Sites     []Site     `json:"sites"`
 	Holds     []Hold     `json:"holds"`
+	Remaining *string    `json:"remaining"` // what is left, in a line
+	Outcome   *string    `json:"outcome"`   // of a closed item: "finished" or "dropped"
+	Note      string     `json:"outcome_note"`
+	Updated   string     `json:"updated"`
 	Links     []string   `json:"links"`
 	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
 }
@@ -70,12 +75,67 @@ type Hold struct {
 	On string `json:"on"`
 }
 
-// Question is one question an item has for its owner.
+// Question is one entry an agent opened on an item for the item's owner.
+// Kind says which: "" or "question", "trial", "decision" or "alert".
 type Question struct {
 	ID        string  `json:"id"`
+	Kind      string  `json:"kind"`
 	Text      string  `json:"text"`
-	Answered  *string `json:"answered"`
+	Because   string  `json:"because"` // on a decision, why it was made
+	Item      string  `json:"item"`    // on an alert, the item that owns the fix
+	Bay       string  `json:"bay"`     // the bay it came from, as dock/bay
+	Added     string  `json:"added"`
+	Answered  *string `json:"answered"` // when it was closed
+	Answer    string  `json:"answer"`
 	BlocksAll bool    `json:"blocks_all"`
+	Withdrawn bool    `json:"withdrawn"`
+	Dismissed bool    `json:"dismissed"`
+	Reversed  bool    `json:"reversed"`
+	Cleared   bool    `json:"cleared"`
+}
+
+// The kinds of entry.
+const (
+	KindQuestion = "question"
+	KindTrial    = "trial"
+	KindDecision = "decision"
+	KindAlert    = "alert"
+)
+
+// KindOf returns the entry's kind. An entry with none is a question.
+func (q Question) KindOf() string {
+	if q.Kind == "" {
+		return KindQuestion
+	}
+	return q.Kind
+}
+
+// Open reports whether the entry has not been closed.
+func (q Question) Open() bool { return q.Answered == nil || *q.Answered == "" }
+
+// ClosedAs says in a word how a closed entry was closed.
+func (q Question) ClosedAs() string {
+	switch {
+	case q.Withdrawn:
+		return "withdrawn"
+	case q.Dismissed:
+		return "dismissed"
+	case q.Reversed:
+		return "reversed"
+	case q.Cleared:
+		return "cleared"
+	case q.KindOf() == KindTrial && q.Answer == "accepted":
+		return "accepted"
+	}
+	return "answered"
+}
+
+// FullText is the entry's text, with the reason of a decision.
+func (q Question) FullText() string {
+	if q.Because != "" {
+		return q.Text + ", because " + q.Because
+	}
+	return q.Text
 }
 
 // Site is a place where work on an item happens. A site of kind "bay" has
@@ -85,14 +145,24 @@ type Site struct {
 	Ref  string `json:"ref"`
 }
 
+// OpenEntries lists the item's open entries of the given kinds, in the
+// order they were added.
+func (i Item) OpenEntries(kinds ...string) []Question {
+	var out []Question
+	for _, q := range i.Questions {
+		if q.Open() && slices.Contains(kinds, q.KindOf()) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
 // OpenQuestions counts the item's unanswered questions and reports whether
 // any of them holds up all work on the item.
 func (i Item) OpenQuestions() (count int, blocking bool) {
-	for _, q := range i.Questions {
-		if q.Answered == nil || *q.Answered == "" {
-			count++
-			blocking = blocking || q.BlocksAll
-		}
+	for _, q := range i.OpenEntries(KindQuestion) {
+		count++
+		blocking = blocking || q.BlocksAll
 	}
 	return count, blocking
 }
