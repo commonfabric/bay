@@ -903,9 +903,9 @@ session:
 
   | Mark | Meaning | What sets it |
   |------|---------|--------------|
-  | orange `▶` | Needs you | A question or a trial waits; or a bay's session set its lifecycle state to `judging` or `trying`; or a bay's session stopped and waits for input (bay marks its window as waiting, or it rang the terminal bell) |
+  | orange `▶` | Needs you | A question or a trial waits. Or, on an item with no hold: a bay's session set its lifecycle state to `judging` or `trying`, or a bay's session stopped and waits for input (bay marks its window as waiting, or it rang the terminal bell) |
   | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
-  | dim `‖` | Waits on something outside | The item has a hold (`docket hold`), its work state is `held`, or its first bay is `stacked` |
+  | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` |
   | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
   | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
   | dim `·` | No bay | Nobody is working on it |

@@ -153,17 +153,20 @@ var lifecycle = map[string]Mark{
 // Stand works out where an item stands. The first rule that matches
 // decides the mark:
 //
-//  1. Needs you: an open question or trial, a bay whose lifecycle state
-//     waits for the person (judging, trying), or a bay whose session has
-//     stopped and waits for input.
-//  2. An agent is working: a bay is building, answering or fixing main;
+//  1. Needs you: an open question or trial.
+//  2. Waits on something outside: the item has a hold. A hold says the
+//     work waits, whatever the item's bays last said.
+//  3. Needs you: a bay whose lifecycle state waits for the person
+//     (judging, trying), or a bay whose session has stopped and waits
+//     for input.
+//  4. An agent is working: a bay is building, answering or fixing main;
 //     or the primary bay has set no lifecycle state and docket's work
 //     state is running.
-//  3. Waits on something outside: the item has a hold, its work state is
-//     held, or its primary bay is stacked on unmerged work.
-//  4. Done and landing: the primary bay looks after an open PR, watches
+//  5. Waits on something outside: the item's work state is held, or its
+//     primary bay is stacked on unmerged work.
+//  6. Done and landing: the primary bay looks after an open PR, watches
 //     CI, has merged, or has nothing left to do.
-//  5. Idle when the item has a bay that exists, and no bay otherwise.
+//  7. Idle when the item has a bay that exists, and no bay otherwise.
 //
 // A decision made without the person is counted and does not change the
 // mark. The primary bay is the first of the item's bays.
@@ -189,6 +192,17 @@ func Stand(item Item, f Facts) Standing {
 	}
 	if s.Trials > 0 {
 		needs = append(needs, count(s.Trials, "trial"))
+	}
+	held := func() Standing {
+		var on []string
+		for _, h := range item.Holds {
+			on = append(on, h.On)
+		}
+		s.Mark, s.Why = MarkOutside, strings.Join(on, "; ")
+		return s
+	}
+	if len(needs) == 0 && len(item.Holds) > 0 {
+		return held()
 	}
 	for _, ref := range bays {
 		switch state := f.States[ref]; {
@@ -220,13 +234,6 @@ func Stand(item Item, f Facts) Standing {
 		return s
 	}
 	switch {
-	case len(item.Holds) > 0:
-		var on []string
-		for _, h := range item.Holds {
-			on = append(on, h.On)
-		}
-		s.Mark, s.Why = MarkOutside, strings.Join(on, "; ")
-		return s
 	case lifecycle[primary] == MarkOutside:
 		s.Mark, s.Why = MarkOutside, stateMeaning(primary)
 		return s
