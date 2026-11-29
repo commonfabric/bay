@@ -507,6 +507,7 @@ type fakeTmux struct {
 	bell    map[string]bool   // "=session:window" targets whose tab has the bell flag
 	oldAux  bool              // the right pane's client was started for the session's old name
 	waiting map[string]string // "=session:window" targets and their @bay-waiting value
+	dead    map[string]bool   // ids of panes in the view window whose program has ended
 }
 
 func (f *fakeTmux) run(args ...string) (string, error) {
@@ -567,10 +568,17 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 		if f.oldAux {
 			started[1] = "%2\t\"env -u TMUX tmux -S \"${TMUX%%,*}\" attach-session -t '=docket-aux'\""
 		}
+		for k, id := range []string{"%1", "%2"} {
+			if f.dead[id] {
+				started[k] += "\t1"
+			}
+		}
 		if f.noList {
 			return started[1] + "\n", nil
 		}
 		return strings.Join(started[:f.panes], "\n") + "\n", nil
+	case "respawn-pane":
+		delete(f.dead, args[3])
 	case "list-clients":
 		return f.clients, nil
 	case "rename-session":
@@ -583,6 +591,11 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 	case "new-session":
 		f.exists["="+args[3]+":"+args[5]] = true
 		if args[3] == ViewSession {
+			f.panes = 1
+		}
+	case "new-window":
+		f.exists[args[3]+args[5]] = true
+		if args[3] == "="+ViewSession+":" {
 			f.panes = 1
 		}
 	case "split-window":
@@ -751,7 +764,9 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 			!strings.HasPrefix(c, "bind-key -T docket-mark-") {
 			t.Errorf("a key was bound outside the docket tables: %s", c)
 		}
-		if strings.HasPrefix(c, "set-option") && !strings.Contains(c, "-t =_docket") {
+		// The only option set on a pane is on the sidebar's own.
+		if strings.HasPrefix(c, "set-option") && !strings.Contains(c, "-t =_docket") &&
+			!strings.HasPrefix(c, "set-option -p -t %1 remain-on-exit") {
 			t.Errorf("an option was set outside the docket sessions: %s", c)
 		}
 	}
@@ -983,6 +998,50 @@ func TestSetupRestartsTheSidebarWhenOnlyTheRightPaneRemains(t *testing.T) {
 	if f.ran("bind-key -T docket M-N send-keys -t %3 F9") != 1 ||
 		f.ran("bind-key -T docket M-J send-keys -t %3 F5") != 1 {
 		t.Errorf("calls: %v", f.calls)
+	}
+}
+
+func TestSetupStartsAPaneAgainWhoseProgramHasEnded(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{recordTarget: true, viewTarget: true}, panes: 2,
+		dead: map[string]bool{"%1": true, "%2": true}}
+	v := newFakeView(f)
+	for k := 0; k < 2; k++ {
+		if err := v.Setup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each pane is started again once, in place, and no pane is added.
+	if f.ran("respawn-pane -k -t %1 bay docket sidebar") != 1 || f.ran("respawn-pane -k -t %2 env -u TMUX tmux -S") != 1 ||
+		f.ran("respawn-pane") != 2 || f.ran("split-window") != 0 {
+		t.Errorf("calls: %v", f.calls)
+	}
+	if f.ran("bind-key -T docket M-J send-keys -t %1 F5") != 2 {
+		t.Errorf("the keys do not name the sidebar's pane: %v", f.calls)
+	}
+	// The sidebar's pane is kept when the sidebar ends badly, with a line
+	// that says how it ended and how to start it again.
+	if f.ran("set-option -p -t %1 remain-on-exit failed") != 2 ||
+		f.ran("set-option -p -t %1 remain-on-exit-format List ended. Run: docket view") != 2 {
+		t.Errorf("calls: %v", f.calls)
+	}
+	if !strings.Contains(listEnded, "killed by signal #{pane_dead_signal}") || !strings.HasPrefix(listEnded, "List ended. Run: docket view") {
+		t.Errorf("the line a dead pane shows: %q", listEnded)
+	}
+}
+
+func TestSetupMakesTheViewWindowInASessionThatLostIt(t *testing.T) {
+	// The view's session is alive with another window, and its view
+	// window is gone.
+	f := &fakeTmux{exists: map[string]bool{recordTarget: true, "=" + ViewSession + ":other": true}}
+	v := newFakeView(f)
+	if err := v.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	if f.ran("new-window -d -t =_docket: -n view bay docket sidebar") != 1 || f.ran("new-session") != 0 {
+		t.Errorf("calls: %v", f.calls)
+	}
+	if !f.exists[viewTarget] {
+		t.Errorf("the view window was not made: %v", f.exists)
 	}
 }
 
@@ -1306,8 +1365,8 @@ func TestRowsAreStyledByKindAndTheLastThreeLinesAreBars(t *testing.T) {
 		mark   Mark
 		symbol string
 		style  string
-	}{{MarkNeedsYou, "▶", "waiting"}, {MarkWorking, "●", "running"}, {MarkOutside, "◌", "held"},
-		{MarkLanding, "✓", "landing"}, {MarkIdle, "○", "ready"}, {MarkNoBay, "·", "dim"}} {
+	}{{MarkNeedsYou, "▶", "waiting"}, {MarkWorking, "●", "dim"}, {MarkOutside, "‖", "dim"},
+		{MarkLanding, "✓", "dim"}, {MarkIdle, "○", "dim"}, {MarkNoBay, "·", "dim"}} {
 		if symbol, style := c.mark.Symbol(); symbol != c.symbol || style != c.style {
 			t.Errorf("Symbol of %v = %q %q", c.mark, symbol, style)
 		}
@@ -1340,7 +1399,7 @@ func TestRowsAreStyledByKindAndTheLastThreeLinesAreBars(t *testing.T) {
 			legend += span.Style + " "
 		}
 	}
-	for _, style := range []string{"area", "desk", "bay", "dim", "running", "ready", "held", "question", "blocking"} {
+	for _, style := range []string{"area", "desk", "bay", "dim", "waiting", "question", "blocking"} {
 		if !strings.Contains(legend, style) {
 			t.Errorf("the legend has no entry drawn as %q", style)
 		}

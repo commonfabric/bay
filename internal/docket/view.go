@@ -202,7 +202,13 @@ func (v *View) Setup() error {
 		return err
 	}
 	if !v.has(viewTarget) {
-		if _, err := v.Tmux("new-session", "-d", "-s", ViewSession, "-n", ViewWindow, v.SidebarCommand); err != nil {
+		// The session can outlast its view window, as when another window
+		// was made in it. The view window is then made in that session.
+		start := []string{"new-session", "-d", "-s", ViewSession, "-n", ViewWindow, v.SidebarCommand}
+		if _, err := v.Tmux("has-session", "-t", "="+ViewSession); err == nil {
+			start = []string{"new-window", "-d", "-t", "=" + ViewSession + ":", "-n", ViewWindow, v.SidebarCommand}
+		}
+		if _, err := v.Tmux(start...); err != nil {
 			return fmt.Errorf("start the sidebar: %w", err)
 		}
 	}
@@ -563,13 +569,36 @@ func (v *View) SetWidth(width int) error {
 	return err
 }
 
+// listEnded is what the sidebar's pane shows when the sidebar's program
+// ended with an error or was killed. tmux keeps the pane then, and draws
+// this on one line cut to the pane's width, so what to do comes first.
+const listEnded = "List ended. Run: docket view  (#{?pane_dead_signal,killed by signal #{pane_dead_signal},exit status #{pane_dead_status}}; any terminal will do)"
+
 // ensureViewer starts whichever of the view window's two panes is
 // missing: the sidebar on the left, or the client on the right, and
 // returns the id of the sidebar's pane. A pane is recognized by the end of
 // the command it was started with, so a sidebar started by another copy of
-// bay is recognized too.
+// bay is recognized too. A pane whose program has ended is started again
+// in place.
+//
+// The sidebar's pane is kept when its program ends with an error or is
+// killed, and shows how it ended, so that a list that has gone is
+// explained.
 func (v *View) ensureViewer() (string, error) {
-	out, err := v.Tmux("list-panes", "-t", viewTarget, "-F", "#{pane_id}\t#{pane_start_command}")
+	sidebar, err := v.ensurePanes()
+	if err != nil {
+		return "", err
+	}
+	// A tmux older than these options refuses them, and the pane then
+	// closes when the sidebar ends.
+	if _, err := v.Tmux("set-option", "-p", "-t", sidebar, "remain-on-exit", "failed"); err == nil {
+		_, _ = v.Tmux("set-option", "-p", "-t", sidebar, "remain-on-exit-format", listEnded)
+	}
+	return sidebar, nil
+}
+
+func (v *View) ensurePanes() (string, error) {
+	out, err := v.Tmux("list-panes", "-t", viewTarget, "-F", "#{pane_id}\t#{pane_start_command}\t#{pane_dead}")
 	if err != nil {
 		return "", fmt.Errorf("list the view's panes: %w", err)
 	}
@@ -583,12 +612,26 @@ func (v *View) ensureViewer() (string, error) {
 	sidebar, viewer := "", false
 	for _, line := range strings.Split(out, "\n") {
 		id, command, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		command, dead, _ := strings.Cut(command, "\t")
 		// tmux prints the command inside double quotes.
 		command = strings.Trim(command, "\"")
-		if sidebar == "" && strings.HasSuffix(command, sidebarSuffix) {
+		isSidebar := sidebar == "" && strings.HasSuffix(command, sidebarSuffix)
+		isViewer := strings.HasSuffix(command, clientAttach) || strings.HasSuffix(command, oldClientAttach)
+		if dead == "1" && (isSidebar || isViewer) {
+			// The pane's program has ended. It is started again in the
+			// same pane, which keeps its place and width.
+			restart := client
+			if isSidebar {
+				restart = v.SidebarCommand
+			}
+			if _, err := v.Tmux("respawn-pane", "-k", "-t", id, restart); err != nil {
+				return "", fmt.Errorf("start the pane %s again: %w", id, err)
+			}
+		}
+		if isSidebar {
 			sidebar = id
 		}
-		viewer = viewer || strings.HasSuffix(command, clientAttach) || strings.HasSuffix(command, oldClientAttach)
+		viewer = viewer || isViewer
 	}
 	if sidebar != "" && viewer {
 		return sidebar, nil

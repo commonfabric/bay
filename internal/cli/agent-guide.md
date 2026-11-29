@@ -888,7 +888,7 @@ time docket's files change it runs `docket doctor --files --json`, which
 changes nothing, and shows a line while it finds problems.
 
 Each item's row begins with one mark that says who has the next move:
-`▶` needs the person, `●` an agent is working, `◌` waits on something
+`▶` needs the person, `●` an agent is working, `‖` waits on something
 outside, `✓` done and landing, `○` idle, `·` no bay. The view works the
 mark out from docket's questions, trials, holds and work state, from each
 bay's lifecycle state (`bay state`), and from bay's waiting mark on the

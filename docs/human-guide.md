@@ -904,13 +904,14 @@ session:
   | Mark | Meaning | What sets it |
   |------|---------|--------------|
   | orange `▶` | Needs you | A question or a trial waits; or a bay's session set its lifecycle state to `judging` or `trying`; or a bay's session stopped and waits for input (bay marks its window as waiting, or it rang the terminal bell) |
-  | green `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
-  | red `◌` | Waits on something outside | The item has a hold (`docket hold`), its work state is `held`, or its first bay is `stacked` |
-  | blue `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
-  | yellow `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
+  | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
+  | dim `‖` | Waits on something outside | The item has a hold (`docket hold`), its work state is `held`, or its first bay is `stacked` |
+  | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
+  | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
   | dim `·` | No bay | Nobody is working on it |
 
-  The lifecycle states are the ones a bay's session sets with `bay state`.
+  Only `▶` is drawn in a strong colour, so that the rows that need you
+  stand out. The lifecycle states are the ones a bay's session sets with `bay state`.
   A session that never sets one still gets a mark from docket's work state,
   holds and questions; it cannot get `✓`. The list checks every two
   seconds. Showing a bay's window clears bay's waiting mark as selecting
@@ -923,7 +924,7 @@ session:
   |------|---------|
   | `▾` / `▸` in bold light blue | An area, unfolded / folded |
   | orange `▶3` after an area's title | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
-  | `●`, `◌` or `✓` after an area's title | Nothing in the area needs you. The mark is the strongest among its items: `●` before `◌` before `✓`. An area whose items are all idle shows nothing |
+  | dim `●`, `‖` or `✓` after an area's title | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
   | cyan `↳ dock/bay` | One bay of an item that has several |
   | orange `▶ dock/bay` | That bay waits for you |
   | yellow `?2` | Two questions wait for your answer. On an area's row or the desk's, they are the area's own or the whole tree's own, after the count for everything in it |
@@ -943,6 +944,13 @@ session:
   `docket doctor` lists them, and `docket doctor --fix` makes the repairs
   that need no judgement. The view runs the check each time docket's files
   change, in the background, without the slow check that each bay exists.
+  When the list's program ends with an error or is killed, its pane stays
+  and its last line says `List ended. Run: docket view` and how it ended.
+  Running `bay docket view` (or `docket view`) again, in any terminal,
+  starts the list in the same pane and binds the view's keys to it. It
+  also starts a right side that has ended, puts back a pane that was
+  closed, and makes the view's window again when only the `_docket`
+  session is left.
 - The right side shows the bay window of the item chosen in the list, with
   all of that window's panes. An item with no bay window shows its status
   page, and `s` shows the status page of any row (see below).

@@ -1552,8 +1552,8 @@ func (s *Sidebar) toggleFold() {
 }
 
 // Span is a run of text drawn in one style. The styles are "" for plain
-// text, "area", "desk", "bay", "dim", the work states "running", "ready"
-// and "held", "question" and "blocking", and in a bar "key".
+// text, "area", "desk", "bay", "dim", "waiting", "question" and "blocking",
+// on a status page also "ready", "held" and "heading", and in a bar "key".
 type Span struct {
 	Text  string
 	Style string
@@ -1870,8 +1870,8 @@ func Legend() []Line {
 		entry(Span{"▾ area " + WaitingMark + "3", "waiting"}, "three items in the area need you;"),
 		entry(Span{"", ""}, "with !, all work is stopped on one;"),
 		entry(Span{"", ""}, "?2 and +3 after it are the area's own"),
-		entry(Span{"▾ area ●", "running"}, "nothing in the area needs you; the mark is"),
-		entry(Span{"", ""}, "the strongest in it: ● before ◌ before ✓"),
+		entry(Span{"▾ area ●", "dim"}, "nothing in the area needs you; the mark is"),
+		entry(Span{"", ""}, "the strongest in it: ● before "+OutsideMark+" before ✓"),
 		entry(Span{"↳ dock/bay", "bay"}, "one bay of an item that has several"),
 		entry(Span{WaitingMark + " dock/bay", "waiting"}, "that bay waits for you"),
 		entry(Span{"◆ " + deskLabel, "desk"}, "the agent session for the whole tree; its"),

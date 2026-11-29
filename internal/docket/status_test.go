@@ -72,11 +72,11 @@ func TestATallyDrawsTheNumberThatNeedThePersonOrElseTheStrongestMark(t *testing.
 		t.Errorf("idle items draw %q", token)
 	}
 	tally.Add(Standing{Mark: MarkLanding})
-	if token, style := tally.Token(); token != "✓" || style != "landing" {
+	if token, style := tally.Token(); token != "✓" || style != "dim" {
 		t.Errorf("landing: %q %q", token, style)
 	}
 	tally.Add(Standing{Mark: MarkOutside})
-	if token, _ := tally.Token(); token != "◌" {
+	if token, _ := tally.Token(); token != "‖" {
 		t.Errorf("outside is stronger than landing: %q", token)
 	}
 	tally.Add(Standing{Mark: MarkWorking})
@@ -191,7 +191,7 @@ func TestTheLegendExplainsEveryMark(t *testing.T) {
 		text = append(text, line.String())
 	}
 	all := strings.Join(text, "\n")
-	for _, want := range []string{"▶ item", "● item", "◌ item", "✓ item", "○ item", "· item", "?2", TrialMark, "+3",
+	for _, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "· item", "?2", TrialMark, "+3",
 		"▾ area ▶3", "▾ area ●", AlertMark + "1", "🧱 building", "🫖 done", "🐤 judging"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the legend lacks %q", want)

@@ -34,20 +34,24 @@ const AlertMark = "▲"
 // TrialMark is drawn on a row while a trial waits for the person.
 const TrialMark = "✋"
 
+// OutsideMark is the mark of an item that waits on something outside.
+const OutsideMark = "‖"
+
 // Symbol returns the mark as it is drawn at the start of a row, and its
-// style.
+// style. The mark of an item that needs the person is drawn in a strong
+// colour and every other mark dim.
 func (m Mark) Symbol() (symbol, style string) {
 	switch m {
 	case MarkNeedsYou:
 		return WaitingMark, "waiting"
 	case MarkWorking:
-		return "●", "running"
+		return "●", "dim"
 	case MarkOutside:
-		return "◌", "held"
+		return OutsideMark, "dim"
 	case MarkLanding:
-		return "✓", "landing"
+		return "✓", "dim"
 	case MarkIdle:
-		return "○", "ready"
+		return "○", "dim"
 	}
 	return "·", "dim"
 }
