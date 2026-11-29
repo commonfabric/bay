@@ -2,7 +2,6 @@ package docket
 
 import (
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,7 +86,7 @@ func TestRowsShowFrontItemsUnderTheirAreasAndHideBackAndClosedOnes(t *testing.T)
 		t.Errorf("rows = %s\nwant   %s", got, want)
 	}
 	people := s.Rows()[1]
-	if !people.Area || people.Open != 0 || people.Beneath != 1 {
+	if !people.Area || people.Open != 0 || people.Tally.Need != 1 || !people.Tally.Blocking {
 		t.Errorf("area roll-up = %+v", people)
 	}
 	s.Key("a")
@@ -96,24 +95,21 @@ func TestRowsShowFrontItemsUnderTheirAreasAndHideBackAndClosedOnes(t *testing.T)
 	}
 }
 
-func TestAnAreaShowsTheFirstItemBeneathItFoldedOrNot(t *testing.T) {
+func TestAnAreaWithNoBayShowsItsOwnRowFoldedOrNot(t *testing.T) {
 	s := NewSidebar(tree())
 	// Rows: the desk, people, restart, tooling, sidebar and its bays.
 	if got := s.Shown(); !got.Desk {
 		t.Errorf("on the desk: shown %+v", got)
 	}
 	s.Key("j")
-	if cur, got := s.Current(), s.Shown(); cur.Name != "people" || got.Name != "restart" || got.Area {
+	if cur, got := s.Current(), s.Shown(); cur.Name != "people" || got.Name != "people" || !got.Area {
 		t.Errorf("on %s: shown %s", cur.Name, got.Name)
 	}
 	s.Key(" ")
-	if cur, got := s.Current(), s.Shown(); !cur.Folded || got.Name != "restart" {
+	if cur, got := s.Current(), s.Shown(); !cur.Folded || got.Name != "people" {
 		t.Errorf("folded %v: shown %s", cur.Folded, got.Name)
 	}
 	s.Key("j")
-	if cur, got := s.Current(), s.Shown(); cur.Name != "tooling" || got.Name != "sidebar" || len(got.Bays) != 2 {
-		t.Errorf("on %s: shown %s %v", cur.Name, got.Name, got.Bays)
-	}
 	s.Key("j")
 	if cur, got := s.Current(), s.Shown(); got.Name != cur.Name || cur.Area {
 		t.Errorf("on %s: shown %s", cur.Name, got.Name)
@@ -354,7 +350,7 @@ func TestARowSaysWhenItsBayIsGone(t *testing.T) {
 	}
 	all := strings.Join(text, "\n")
 	// restart has the one bay loom/b7; sidebar has bay/b8 and loom/b19.
-	for _, want := range []string{"· restart", "(bay gone)", "↳ loom/b19 (gone)", "↳ bay/b8"} {
+	for _, want := range []string{"▶ restart ?1! (bay gone)", "↳ loom/b19 (gone)", "↳ bay/b8"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in:\n%s", want, all)
 		}
@@ -379,14 +375,11 @@ func TestTheShownRowIsMarkedWhenTheCursorIsOnAnotherRow(t *testing.T) {
 	}
 	for _, c := range []struct{ key, want string }{
 		{"", ""},   // the desk shows itself
-		{"j", "2"}, // people shows restart
+		{"j", ""},  // people shows its own status page
 		{"j", ""},  // restart shows itself
-		{"j", "5"}, // tooling shows the first bay of sidebar
+		{"j", ""},  // tooling shows its own status page
 		{"j", "5"}, // sidebar shows its first bay
 		{"j", ""},  // the first bay shows itself
-		{"g", ""},  //
-		{"j", "2"}, //
-		{" ", ""},  // people folded: restart is not in the list
 	} {
 		if c.key != "" {
 			s.Key(c.key)
@@ -421,8 +414,8 @@ func TestMovingTheCursorAsksForTheRowToBeShownAndSpaceFoldsAnArea(t *testing.T) 
 	}
 	s.Key("g")
 	s.Key("j")
-	// Enter on an area shows its first item and moves to the right side.
-	if a := s.Key("enter"); a != ShowAndFocus || s.Rows()[1].Folded || !s.Rows()[1].Area || s.Shown().Area {
+	// Enter on an area shows its status page and moves to the right side.
+	if a := s.Key("enter"); a != ShowAndFocus || s.Rows()[1].Folded || !s.Rows()[1].Area || !s.Shown().Area {
 		t.Errorf("enter on an area: %v, folded %v, shows %s", a, s.Rows()[1].Folded, s.Shown().Name)
 	}
 	if a := s.Key(" "); a != None || !s.Rows()[1].Folded {
@@ -431,7 +424,7 @@ func TestMovingTheCursorAsksForTheRowToBeShownAndSpaceFoldsAnArea(t *testing.T) 
 	if got := names(s); strings.Contains(got, "restart") {
 		t.Errorf("a folded area still lists its items: %s", got)
 	}
-	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); !strings.Contains(got, "+1") || strings.Contains(got, "?") {
+	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "▸ People ▶1!" {
 		t.Errorf("a folded area draws %q", got)
 	}
 }
@@ -641,7 +634,7 @@ func newFakeView(f *fakeTmux) *View {
 			}
 			return "", false
 		},
-		RecordCommand: func(item string) string { return "docket show " + item },
+		StatusCommand: func(item string) string { return "bay docket status " + item },
 		StartDesk:     func() error { f.exists[deskTarget] = true; f.calls = append(f.calls, "start-desk"); return nil },
 	}
 }
@@ -849,13 +842,13 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 		t.Errorf("calls: %v", f.calls)
 	}
 
-	// loom/b9 is in the manifest but its window is gone. The record is
+	// loom/b9 is in the manifest but its window is gone. Its status page is
 	// shown, and the window shown before leaves the view's session.
 	note, err = v.Show(Row{Name: "gone", Bays: []string{"loom/b9"}}, false)
 	if err != nil || !strings.Contains(note, "no window") {
 		t.Fatalf("missing window: %q %v", note, err)
 	}
-	if f.ran("respawn-window -k -t =_docket-aux:record docket show gone") != 1 ||
+	if f.ran("respawn-window -k -t =_docket-aux:record bay docket status gone") != 1 ||
 		f.ran("switch-client -c /dev/ttys9 -t =_docket-aux:@record") != 1 ||
 		f.ran("unlink-window -t =_docket-aux:@7") != 1 || len(f.aux) != 0 {
 		t.Errorf("calls: %v", f.calls)
@@ -870,18 +863,30 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 	if _, err := v.Show(Row{Name: "sidebar bay/b8", Bays: []string{"bay/b8"}, Bay: "bay/b8"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if f.ran("respawn-window -k -t =_docket-aux:record docket show sidebar") != 1 {
-		t.Errorf("a bay row did not show its item's record: %v", f.calls)
+	if f.ran("respawn-window -k -t =_docket-aux:record bay docket status sidebar") != 1 {
+		t.Errorf("a bay row did not show its item's status page: %v", f.calls)
 	}
 
-	// An area with no item to show changes nothing on the right side; with
-	// focus it only moves the keyboard there.
-	before := len(f.calls)
-	if note, err := v.Show(Row{Name: "people", Area: true}, false); err != nil || note != "" || len(f.calls) != before {
-		t.Errorf("an area was shown: %v", f.calls[before:])
+	// An area shows its status page; with focus the keyboard moves there.
+	if note, err := v.Show(Row{Name: "people", Area: true}, false); err != nil || note != "" ||
+		f.ran("respawn-window -k -t =_docket-aux:record bay docket status people") != 1 || f.ran("select-pane") != 1 {
+		t.Errorf("an area's page was not shown: %q %v", note, f.calls)
 	}
-	if _, err := v.Show(Row{Name: "people", Area: true}, true); err != nil || strings.Join(f.calls[before:], "|") != "select-pane -t =_docket:view.{right}" {
-		t.Errorf("enter on an empty area: %v", f.calls[before:])
+	if _, err := v.Show(Row{Name: "people", Area: true}, true); err != nil || f.ran("select-pane") != 2 {
+		t.Errorf("enter on an area: %v", f.calls)
+	}
+
+	// While the view shows status pages, a row with a window shows its
+	// page, and the window is not marked as seen.
+	v.Page = true
+	seen := f.ran("set-window-option -t =loom:@7 @bay-waiting 0")
+	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil ||
+		f.ran("respawn-window -k -t =_docket-aux:record bay docket status restart") != 1 || f.ran("set-window-option -t =loom:@7 @bay-waiting 0") != seen {
+		t.Errorf("the page of a row with a window: %v", f.calls)
+	}
+	if _, err := v.Show(Row{Name: DeskRow, Desk: true}, false); err != nil ||
+		f.ran("respawn-window -k -t =_docket-aux:record bay docket status "+DeskRow) != 1 {
+		t.Errorf("the page of the desk: %v", f.calls)
 	}
 }
 
@@ -1043,7 +1048,7 @@ func TestClickGoesToTheRowFoldsAnAreaAndIgnoresLinesBelowTheRows(t *testing.T) {
 	// A click counts from the first row drawn, not the first row.
 	s = NewSidebar(tree())
 	s.Key("G")
-	s.Render(30, 4) // room for the last two rows
+	s.Render(30, 5) // room for the last two rows
 	rows := s.Rows()
 	last := len(rows) - 1
 	if rows[last].Area || rows[last-1].Area {
@@ -1066,7 +1071,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	s := NewSidebar(items)
 	rows := s.Rows()
 	first := func() string {
-		lines, _ := s.Render(30, 7) // five rows and the two bars
+		lines, _ := s.Render(30, 8) // five rows and the three bars
 		return lines[0]
 	}
 	top := first()
@@ -1084,7 +1089,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	if s.Current().Name != rows[0].Name {
 		t.Errorf("the wheel moved the cursor to %s", s.Current().Name)
 	}
-	if _, cursor := s.Render(30, 7); cursor >= 0 && cursor < 5 {
+	if _, cursor := s.Render(30, 8); cursor >= 0 && cursor < 5 {
 		t.Errorf("the cursor's row is drawn at line %d after scrolling past it", cursor)
 	}
 	// A click lands on the row drawn under it.
@@ -1099,7 +1104,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	}
 	// The next key brings the cursor's row back into sight.
 	s.Key("k")
-	if _, cursor := s.Render(30, 7); cursor < 0 || cursor >= 5 {
+	if _, cursor := s.Render(30, 8); cursor < 0 || cursor >= 5 {
 		t.Errorf("after a key the cursor's row is not drawn: line %d", cursor)
 	}
 }
@@ -1273,49 +1278,14 @@ func TestKeysSentByTmuxWorkWhileAFilterIsBeingTyped(t *testing.T) {
 	}
 }
 
-func TestSummaryGivesTheStateQuestionsAndHolds(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "items", "restart")
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	item := `{"name":"restart","title":"Restart safely","kind":"goal","status":"open","level":"front","work":"held",
-		"sites":[{"kind":"bay","ref":"loom/b7"}],"links":["loom#12"],"holds":[{"on":"a review"}],
-		"questions":[{"id":"q1","text":"Old?","answered":"2026-01-01"},{"id":"q2","text":"Merge it?","blocks_all":true}]}`
-	record := "# Restart\n\n## Purpose\n\nWhy.\n\n## State\n\nPR open.\nWaiting.\n\n## History\n\n- old\n"
-	for name, text := range map[string]string{"item.json": item, "record.md": record} {
-		if err := os.WriteFile(filepath.Join(path, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, err := Summary(dir, filepath.Join(dir, "no-manifest.json"), "restart")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"restart — Restart safely", "held", "bays loom/b7", "links loom#12",
-		"Waits on: a review", "Question q2 (holds up all work): Merge it?", "PR open.\nWaiting."} {
-		if !strings.Contains(got, want) {
-			t.Errorf("summary lacks %q:\n%s", want, got)
-		}
-	}
-	for _, not := range []string{"Old?", "Why.", "- old"} {
-		if strings.Contains(got, not) {
-			t.Errorf("summary includes %q:\n%s", not, got)
-		}
-	}
-	if _, err := Summary(dir, filepath.Join(dir, "no-manifest.json"), "nothing"); err == nil {
-		t.Error("an unknown item gave no error")
-	}
-}
-
-func TestRowsAreStyledByKindAndTheLastTwoLinesAreBars(t *testing.T) {
+func TestRowsAreStyledByKindAndTheLastThreeLinesAreBars(t *testing.T) {
 	s := NewSidebar(tree())
 	lines, _ := s.RenderLines(60, 12)
-	if len(lines) != 12 || !lines[10].Bar || !lines[11].Bar {
-		t.Fatalf("%d lines; bars: %v %v", len(lines), lines[10].Bar, lines[11].Bar)
+	if len(lines) != 12 || !lines[9].Bar || !lines[10].Bar || !lines[11].Bar {
+		t.Fatalf("%d lines; bars: %v %v %v", len(lines), lines[9].Bar, lines[10].Bar, lines[11].Bar)
 	}
 	styleOf := func(text string) string {
-		for _, line := range lines[:10] {
+		for _, line := range lines[:9] {
 			if line.Bar {
 				t.Errorf("a row is drawn as a bar: %q", line.String())
 			}
@@ -1333,13 +1303,13 @@ func TestRowsAreStyledByKindAndTheLastTwoLinesAreBars(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
-		work   string
-		hasBay bool
+		mark   Mark
 		symbol string
 		style  string
-	}{{"running", true, "●", "running"}, {"ready", true, "○", "ready"}, {"held", true, "◌", "held"}, {"running", false, "·", "dim"}} {
-		if symbol, style := WorkSymbol(c.work, c.hasBay); symbol != c.symbol || style != c.style {
-			t.Errorf("WorkSymbol(%q, %v) = %q %q", c.work, c.hasBay, symbol, style)
+	}{{MarkNeedsYou, "▶", "waiting"}, {MarkWorking, "●", "running"}, {MarkOutside, "◌", "held"},
+		{MarkLanding, "✓", "landing"}, {MarkIdle, "○", "ready"}, {MarkNoBay, "·", "dim"}} {
+		if symbol, style := c.mark.Symbol(); symbol != c.symbol || style != c.style {
+			t.Errorf("Symbol of %v = %q %q", c.mark, symbol, style)
 		}
 	}
 	// In the bars, the names of keys and the mark to click are styled as
@@ -1595,25 +1565,17 @@ func TestAWaitingBayMarksItsRowItsItemAndItsArea(t *testing.T) {
 	if !s.SetWaiting(map[string]bool{"loom/b19": true}) || s.SetWaiting(map[string]bool{"loom/b19": true}) {
 		t.Error("SetWaiting reported a change wrongly")
 	}
-	marked := map[string]bool{}
-	for _, r := range s.Rows() {
-		if r.Waiting {
-			marked[r.Name] = true
-		}
-	}
-	want := map[string]bool{"sidebar": true, "sidebar loom/b19": true}
-	if !maps.Equal(marked, want) {
-		t.Errorf("waiting rows = %v", marked)
-	}
 	for _, r := range s.Rows() {
 		text := Line{Spans: rowSpans(r)}.String()
-		if marked[r.Name] != strings.Contains(text, WaitingMark) {
-			t.Errorf("row %s drawn as %q", r.Name, text)
+		want := map[string]string{"sidebar": "▶ sidebar", "sidebar loom/b19": "▶ loom/b19", "sidebar bay/b8": "↳ bay/b8",
+			"tooling": "▾ Tooling ▶1"}[r.Name]
+		if want != "" && !strings.Contains(text, want) {
+			t.Errorf("row %s drawn as %q, want %q", r.Name, text, want)
 		}
 	}
 }
 
-func TestAnAreaWithABayOfItsOwnShowsThatBayItsQuestionsAndItsWaitingMark(t *testing.T) {
+func TestAnAreaWithABayOfItsOwnCountsItselfAmongTheItemsThatNeedThePerson(t *testing.T) {
 	items := tree()
 	tooling := items["tooling"]
 	tooling.Sites = []Site{{"bay", "bay/b9"}}
@@ -1632,11 +1594,14 @@ func TestAnAreaWithABayOfItsOwnShowsThatBayItsQuestionsAndItsWaitingMark(t *test
 			quiet = r
 		}
 	}
-	// Its own two questions; the sidebar item's one is counted beneath it.
-	if area.Open != 2 || area.Beneath != 1 || !area.Blocking || !area.Waiting || len(area.Bays) != 1 {
+	// The area needs the person, and so does the sidebar item beneath it.
+	if area.Tally.Need != 2 || !area.Tally.Blocking || len(area.Bays) != 1 {
 		t.Errorf("area row = %+v", area)
 	}
-	if quiet.Waiting || len(quiet.Bays) != 1 {
+	if text := (Line{Spans: rowSpans(area)}).String(); !strings.HasSuffix(text, " ▶2!") {
+		t.Errorf("area drawn as %q", text)
+	}
+	if token, _ := quiet.Tally.Token(); token != "" || len(quiet.Bays) != 1 {
 		t.Errorf("area with no open items = %+v", quiet)
 	}
 	for i := 0; i < 20 && s.Current().Name != "tooling"; i++ {
@@ -1863,7 +1828,7 @@ func TestShowRefusesAWindowThatIsNotInTheBaysDock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if note != "loom/b7 has no window; showing the record" || f.ran("link-window") != 0 {
+	if note != "loom/b7 has no window; showing the status page" || f.ran("link-window") != 0 {
 		t.Errorf("note %q, calls %v", note, f.calls)
 	}
 }
@@ -2253,38 +2218,24 @@ func TestTheHotlistDoesNotGiveAnAreaAHiddenFirstItem(t *testing.T) {
 	}
 }
 
-func TestAFoldedAreaDrawsWhatIsBeneathItDimAndAnUnfoldedOneDoesNot(t *testing.T) {
-	items := tree()
-	tooling := items["tooling"]
-	tooling.Questions = []Question{{}, {}}
-	items["tooling"] = tooling
-	s := NewSidebar(items)
-	s.SetWaiting(map[string]bool{"loom/b19": true})
-	draw := func() ([]Span, Row) {
+func TestAnAreaDrawsItsTokenFoldedOrNot(t *testing.T) {
+	s := NewSidebar(tree())
+	draw := func() string {
 		for _, r := range s.Rows() {
-			if r.Name == "tooling" {
-				return rowSpans(r), r
+			if r.Name == "people" {
+				return Line{Spans: rowSpans(r)}.String()
 			}
 		}
-		t.Fatal("no tooling row")
-		return nil, Row{}
+		t.Fatal("no people row")
+		return ""
 	}
-	spans, row := draw()
-	if text := (Line{Spans: spans}).String(); strings.Contains(text, WaitingMark) || strings.Contains(text, "+") || !strings.Contains(text, "?2") || !row.BeneathWaiting {
-		t.Errorf("unfolded: %q %+v", text, row)
+	if text := draw(); text != "▾ People ▶1!" {
+		t.Errorf("unfolded: %q", text)
 	}
-	for s.Current().Name != "tooling" {
-		s.Key("j")
-	}
+	s.Key("j")
 	s.Key(" ")
-	spans, _ = draw()
-	if text := (Line{Spans: spans}).String(); !strings.HasSuffix(text, " "+WaitingMark+" ?2 +1") && !strings.Contains(text, "?2 +1") {
+	if text := draw(); text != "▸ People ▶1!" {
 		t.Errorf("folded: %q", text)
-	}
-	for _, sp := range spans {
-		if (sp.Text == " "+WaitingMark || strings.HasPrefix(sp.Text, " +")) && sp.Style != "dim" {
-			t.Errorf("span %q is drawn %q, want dim", sp.Text, sp.Style)
-		}
 	}
 }
 
@@ -2585,27 +2536,41 @@ func TestTheRootItemOrdersTheTopOfTheTreeAndIsNotARow(t *testing.T) {
 		t.Errorf("rows = %s", got)
 	}
 	desk := s.Rows()[0]
-	if !desk.Desk || desk.Open != 2 || !desk.Blocking {
-		t.Errorf("desk row = %+v, want the root's two open questions, one blocking", desk)
+	// The root's own questions make it one of the three that need the
+	// person, with restart and sidebar.
+	if !desk.Desk || desk.Tally.Need != 3 || !desk.Tally.Blocking {
+		t.Errorf("desk row = %+v, want three items that need the person, one with all work stopped", desk)
 	}
-	if got := (Line{Spans: rowSpans(desk)}).String(); !strings.Contains(got, "the desk ?2!") {
+	if got := (Line{Spans: rowSpans(desk)}).String(); got != "◆ the desk ▶3!" {
 		t.Errorf("desk row drawn as %q", got)
 	}
 }
 
 func TestRMovesToTheNextWaitingRowAndWrapsPastTheEnd(t *testing.T) {
-	s := NewSidebar(tree())
+	items := tree()
+	for _, name := range []string{"restart", "sidebar"} {
+		item := items[name]
+		item.Questions = nil
+		items[name] = item
+	}
+	s := NewSidebar(items)
 	if a := s.Key("r"); a != None || s.Notice() == "" {
 		t.Errorf("r with nothing waiting: %v %q", a, s.Notice())
 	}
+	// A bay that waits is the place to go, not the row of its item.
 	s.SetWaiting(map[string]bool{"loom/b19": true})
-	if a := s.Key("r"); a != Show || !strings.HasPrefix(s.Current().Name, "sidebar") || s.Current().Area {
+	if a := s.Key("r"); a != Show || s.Current().Name != "sidebar loom/b19" {
 		t.Errorf("r: %v on %q", a, s.Current().Name)
 	}
-	at := s.Current().Name
 	s.Key("G")
-	if a := s.Key("r"); a != Show || s.Current().Name != at {
-		t.Errorf("r from the last row: %v on %q, want %q", a, s.Current().Name, at)
+	if a := s.Key("r"); a != Show || s.Current().Name != "sidebar loom/b19" {
+		t.Errorf("r from the last row: %v on %q", a, s.Current().Name)
+	}
+	// An item that needs the person for another reason is a stop too: a
+	// question, or a bay whose session says it waits for a judgement.
+	s.SetStates(map[string]string{"loom/b7": "judging"})
+	if a := s.Key("r"); a != Show || s.Current().Name != "restart" {
+		t.Errorf("r to an item whose bay waits for a judgement: %v on %q", a, s.Current().Name)
 	}
 }
 

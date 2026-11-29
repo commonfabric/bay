@@ -29,10 +29,13 @@ func newDocketCmd() *cobra.Command {
 docket is a separate tool that keeps a tree of work items. These commands
 read its files. The view changes an item's level, by running
 'docket set', when > or < is pressed in the list, and closes an item, by
-running 'docket close', when x is pressed. It keeps its marks and
-the list's width in files of its own in docket's folder.`,
+running 'docket close', when x is pressed. On a status page its keys
+dismiss or reverse a decision made without you, answer a trial and clear
+an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
+and 'docket clear'. It keeps its marks and the list's width in files of
+its own in docket's folder.`,
 	}
-	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStateCmd())
+	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd())
 	return cmd
 }
 
@@ -131,8 +134,8 @@ func newDocketView() (*docket.View, error) {
 			return "", false
 		},
 		BayKeys: viewBayKeys(),
-		RecordCommand: func(item string) string {
-			return "docket show " + shellQuote(item) + " 2>&1 | less -R"
+		StatusCommand: func(item string) string {
+			return shellQuote(self) + " docket status " + shellQuote(item)
 		},
 		StartDesk: func() error {
 			out, err := exec.Command("docket", "desk", "--no-switch").CombinedOutput()
@@ -209,6 +212,7 @@ var styles = map[string]string{
 	"running":  "\x1b[32m",
 	"ready":    "\x1b[33m",
 	"held":     "\x1b[31m",
+	"landing":  "\x1b[38;5;75m",
 	"question": "\x1b[1;33m",
 	"blocking": "\x1b[1;31m",
 	"key":      barKey,
@@ -218,11 +222,13 @@ var styles = map[string]string{
 	"heading":  "\x1b[1m",
 }
 
-// bayWindows maps each bay, as dock/bay, to the ids of its windows. It
-// reads bay's state file again only when the file has changed.
+// bayWindows maps each bay, as dock/bay, to the ids of its windows, and
+// keeps the lifecycle state of each bay that has one. It reads bay's
+// state file again only when the file has changed.
 type bayWindows struct {
 	read    time.Time
 	windows map[string][]string
+	states  map[string]string // for each bay with a lifecycle state, the state word
 }
 
 func (b *bayWindows) load() map[string][]string {
@@ -238,9 +244,12 @@ func (b *bayWindows) load() map[string][]string {
 	if err != nil {
 		return b.windows
 	}
-	b.read, b.windows = info.ModTime(), map[string][]string{}
+	b.read, b.windows, b.states = info.ModTime(), map[string][]string{}, map[string]string{}
 	for _, dock := range m.Docks {
 		for _, bay := range dock.Bays {
+			if bay.State != "" {
+				b.states[dock.Name+"/"+bay.ID] = bay.State
+			}
 			for _, s := range bay.Surfaces {
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
 					ref := dock.Name + "/" + bay.ID
@@ -519,45 +528,6 @@ func keysPage(stateDir string) []docket.Line {
 	return append(lines, docket.Legend()...)
 }
 
-func newDocketStateCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:    "state <item>",
-		Short:  "Show where a docket item's work stands",
-		Hidden: true,
-		Args:   cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			stateDir, err := docket.StateDir()
-			if err != nil {
-				return err
-			}
-			text, err := docket.Summary(stateDir, bayPaths().ManifestFile, args[0])
-			if err != nil {
-				return err
-			}
-			width := 100
-			if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
-				width = w - 2
-			}
-			var lines []docket.Line
-			for k, text := range docket.Wrap(text, width) {
-				style := ""
-				switch {
-				case k == 0, text == "State":
-					style = "heading"
-				case strings.HasPrefix(text, "Question "):
-					style = "question"
-				case strings.HasPrefix(text, "Waits on:"):
-					style = "held"
-				case k == 1:
-					style = "dim"
-				}
-				lines = append(lines, docket.Line{Spans: []docket.Span{{Text: " " + text, Style: style}}})
-			}
-			return page(lines)
-		},
-	}
-}
-
 // page shows lines in the terminal and waits. j, k, Space, the arrows and
 // the wheel scroll. q, Esc or Enter closes. Without a terminal it prints
 // the lines and returns.
@@ -631,11 +601,6 @@ func popup(title, width, height, command string) error {
 	}
 	_, err = realTmux("display-popup", "-E", "-T", " "+title+" ", "-w", width, "-h", height, shellQuote(self)+" docket "+command)
 	return err
-}
-
-// showState opens a popup that says where the item's work stands.
-func showState(item string) error {
-	return popup(item, "80%", "70%", "state "+shellQuote(item))
 }
 
 // showKeys opens a popup that lists the view's keys and the meaning of
@@ -769,6 +734,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	sidebar.SetMissing(missingBays(items))
 	var windows bayWindows
 	sidebar.SetWaiting(waitingBays(windows.load()))
+	sidebar.SetStates(windows.states)
 	// The marks are kept in a file so that they outlast the list. A mark
 	// whose item is closed or gone is forgotten.
 	sidebar.SetMarks(loadMarks(stateDir))
@@ -938,17 +904,20 @@ func runSidebar(view *docket.View, stateDir string) error {
 				action = docket.None
 			}
 			var err error
+			pageNote := ""
 			switch action {
 			case docket.Help:
 				err = showKeys(stateDir)
 			case docket.State:
-				row := sidebar.Current()
-				if _, statErr := os.Stat(rootFile(stateDir, "item.json")); row.Desk && statErr != nil {
-					note = "the desk has no item to show"
-				} else {
-					item, _, _ := strings.Cut(row.Name, " ")
-					err = showState(item)
+				view.Page = !view.Page
+				pageNote = "the right side shows each row's window; s shows status pages"
+				if view.Page {
+					pageNote = "the right side shows status pages; s shows the windows again"
 				}
+				action = docket.Show
+			case docket.Window:
+				view.Page = false
+				action = docket.ShowAndFocus
 			case docket.Collapse:
 				err = view.Collapse()
 			case docket.Expand:
@@ -1026,6 +995,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 				owed = false
 				shown, err := view.Show(sidebar.Shown(), action == docket.ShowAndFocus)
 				note = shown
+				if note == "" {
+					note = pageNote
+				}
 				if err != nil {
 					note = err.Error()
 				} else {
@@ -1056,6 +1028,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			problems = n
 		case <-tick.C:
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
+			changed = sidebar.SetStates(windows.states) || changed
 			if info, err := os.Stat(stamp); err == nil && info.ModTime().After(seen) {
 				seen = info.ModTime()
 				reload()

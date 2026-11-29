@@ -1,0 +1,354 @@
+package docket
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/commonfabric/bay/internal/manifest"
+)
+
+// Mark says who has the next move on an item. The marks are ordered from
+// the weakest to the strongest: an area shows the strongest mark among
+// the items beneath it.
+type Mark int
+
+const (
+	// MarkNoBay: the item has no bay, so nobody is working on it.
+	MarkNoBay Mark = iota
+	// MarkIdle: the item has a bay, nothing is moving and nothing is asked.
+	MarkIdle
+	// MarkLanding: the work is done and its PR is landing.
+	MarkLanding
+	// MarkOutside: the work waits on something outside.
+	MarkOutside
+	// MarkWorking: an agent is working.
+	MarkWorking
+	// MarkNeedsYou: the person has the next move.
+	MarkNeedsYou
+)
+
+// AlertMark is drawn on the desk row, before the number of open alerts
+// about the whole tree.
+const AlertMark = "▲"
+
+// TrialMark is drawn on a row while a trial waits for the person.
+const TrialMark = "✋"
+
+// Symbol returns the mark as it is drawn at the start of a row, and its
+// style.
+func (m Mark) Symbol() (symbol, style string) {
+	switch m {
+	case MarkNeedsYou:
+		return WaitingMark, "waiting"
+	case MarkWorking:
+		return "●", "running"
+	case MarkOutside:
+		return "◌", "held"
+	case MarkLanding:
+		return "✓", "landing"
+	case MarkIdle:
+		return "○", "ready"
+	}
+	return "·", "dim"
+}
+
+// Meaning says in a few words what the mark means.
+func (m Mark) Meaning() string {
+	switch m {
+	case MarkNeedsYou:
+		return "needs you"
+	case MarkWorking:
+		return "an agent is working"
+	case MarkOutside:
+		return "waits on something outside"
+	case MarkLanding:
+		return "done and landing"
+	case MarkIdle:
+		return "idle"
+	}
+	return "no bay"
+}
+
+// Facts is what the marks are worked out from besides the items: what bay
+// and tmux know about each bay, keyed by dock/bay.
+type Facts struct {
+	States  map[string]string // the lifecycle state word the bay's session set
+	Waiting map[string]bool   // the bay's session has stopped and waits for input
+	Missing map[string]bool   // the bay no longer exists
+}
+
+// Standing is where one item stands: its mark, and what the mark was
+// worked out from.
+type Standing struct {
+	Mark      Mark
+	Questions int  // open questions
+	Trials    int  // open trials
+	Decisions int  // decisions made without the person, not yet dismissed
+	Blocking  bool // an open question or trial holds up all work
+	// Why says in words what set the mark, after the mark's meaning: the
+	// part after the colon in "needs you: 2 questions and a trial".
+	Why string
+}
+
+// Words is the standing in words: the mark's meaning, what set it, and
+// the decisions that wait to be dismissed.
+func (s Standing) Words() string {
+	text := s.Mark.Meaning()
+	if s.Why != "" {
+		text += ": " + s.Why
+	}
+	if s.Decisions > 0 {
+		text += fmt.Sprintf("; %s made without you", count(s.Decisions, "decision"))
+	}
+	return text
+}
+
+// count writes a number of things: "a question", "2 questions".
+func count(n int, thing string) string {
+	if n == 1 {
+		article := "a"
+		if strings.ContainsRune("aeiou", rune(thing[0])) {
+			article = "an"
+		}
+		return article + " " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
+
+// list joins parts as "a", "a and b" or "a, b and c".
+func list(parts []string) string {
+	if len(parts) < 2 {
+		return strings.Join(parts, "")
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+}
+
+// stateMeaning returns a lifecycle state as its mark and meaning, such as
+// "🦚 looking after an open PR".
+func stateMeaning(word string) string {
+	for _, m := range manifest.StateMarks {
+		if m.Word == word {
+			return m.Mark + " " + m.Meaning
+		}
+	}
+	return word
+}
+
+// lifecycle groups the lifecycle states by whose move they say it is.
+var lifecycle = map[string]Mark{
+	"judging": MarkNeedsYou, "trying": MarkNeedsYou,
+	"building": MarkWorking, "answering": MarkWorking, "main": MarkWorking,
+	"stacked": MarkOutside,
+	"pr":      MarkLanding, "ci": MarkLanding, "merged": MarkLanding, "done": MarkLanding,
+}
+
+// Stand works out where an item stands. The first rule that matches
+// decides the mark:
+//
+//  1. Needs you: an open question or trial, a bay whose lifecycle state
+//     waits for the person (judging, trying), or a bay whose session has
+//     stopped and waits for input.
+//  2. An agent is working: a bay is building, answering or fixing main;
+//     or the primary bay has set no lifecycle state and docket's work
+//     state is running.
+//  3. Waits on something outside: the item has a hold, its work state is
+//     held, or its primary bay is stacked on unmerged work.
+//  4. Done and landing: the primary bay looks after an open PR, watches
+//     CI, has merged, or has nothing left to do.
+//  5. Idle when the item has a bay that exists, and no bay otherwise.
+//
+// A decision made without the person is counted and does not change the
+// mark. The primary bay is the first of the item's bays.
+func Stand(item Item, f Facts) Standing {
+	s := Standing{Decisions: len(item.OpenEntries(KindDecision))}
+	for _, q := range item.OpenEntries(KindQuestion, KindTrial) {
+		if q.KindOf() == KindTrial {
+			s.Trials++
+		} else {
+			s.Questions++
+		}
+		s.Blocking = s.Blocking || q.BlocksAll
+	}
+	var bays []string
+	for _, ref := range item.BayRefs() {
+		if !f.Missing[ref] {
+			bays = append(bays, ref)
+		}
+	}
+	var needs []string
+	if s.Questions > 0 {
+		needs = append(needs, count(s.Questions, "question"))
+	}
+	if s.Trials > 0 {
+		needs = append(needs, count(s.Trials, "trial"))
+	}
+	for _, ref := range bays {
+		switch state := f.States[ref]; {
+		case lifecycle[state] == MarkNeedsYou:
+			needs = append(needs, ref+" is "+stateMeaning(state))
+		case f.Waiting[ref]:
+			needs = append(needs, "the session in "+ref+" stopped and waits for input")
+		}
+	}
+	if len(needs) > 0 {
+		s.Mark, s.Why = MarkNeedsYou, list(needs)
+		if s.Blocking {
+			s.Why += "; all work is stopped until you answer"
+		}
+		return s
+	}
+	primary := ""
+	if len(bays) > 0 {
+		primary = f.States[bays[0]]
+	}
+	for _, ref := range bays {
+		if state := f.States[ref]; lifecycle[state] == MarkWorking {
+			s.Mark, s.Why = MarkWorking, stateMeaning(state)
+			return s
+		}
+	}
+	if primary == "" && item.Work == "running" {
+		s.Mark = MarkWorking
+		return s
+	}
+	switch {
+	case len(item.Holds) > 0:
+		var on []string
+		for _, h := range item.Holds {
+			on = append(on, h.On)
+		}
+		s.Mark, s.Why = MarkOutside, strings.Join(on, "; ")
+		return s
+	case lifecycle[primary] == MarkOutside:
+		s.Mark, s.Why = MarkOutside, stateMeaning(primary)
+		return s
+	case item.Work == "held":
+		s.Mark = MarkOutside
+		return s
+	}
+	if lifecycle[primary] == MarkLanding {
+		s.Mark, s.Why = MarkLanding, stateMeaning(primary)
+		return s
+	}
+	if len(bays) > 0 {
+		s.Mark, s.Why = MarkIdle, "nothing is moving and nothing is asked"
+		return s
+	}
+	s.Mark, s.Why = MarkNoBay, "nobody is working on it"
+	return s
+}
+
+// Tally adds up where the items of an area stand: how many need the
+// person, whether all work is stopped on one of them, and the strongest
+// mark among them.
+type Tally struct {
+	Items     int // the items counted
+	Need      int // the items whose mark is MarkNeedsYou
+	Blocking  bool
+	Strongest Mark
+	Working   int
+	Outside   int
+	Landing   int
+}
+
+// Add counts one item's standing.
+func (t *Tally) Add(s Standing) {
+	t.Items++
+	t.Strongest = max(t.Strongest, s.Mark)
+	switch s.Mark {
+	case MarkNeedsYou:
+		t.Need++
+		t.Blocking = t.Blocking || s.Blocking
+	case MarkWorking:
+		t.Working++
+	case MarkOutside:
+		t.Outside++
+	case MarkLanding:
+		t.Landing++
+	}
+}
+
+// Merge counts everything another tally counted.
+func (t *Tally) Merge(o Tally) {
+	t.Items += o.Items
+	t.Need += o.Need
+	t.Blocking = t.Blocking || o.Blocking
+	t.Strongest = max(t.Strongest, o.Strongest)
+	t.Working += o.Working
+	t.Outside += o.Outside
+	t.Landing += o.Landing
+}
+
+// Token returns what an area's row draws after its title, and its style:
+// "▶3" when three items need the person, with "!" when all work is
+// stopped on one of them; otherwise the strongest mark among the items
+// when an agent is working, something waits outside or something is
+// landing; otherwise nothing.
+func (t Tally) Token() (text, style string) {
+	if t.Need > 0 {
+		text = fmt.Sprintf("%s%d", WaitingMark, t.Need)
+		if t.Blocking {
+			text += "!"
+		}
+		return text, "waiting"
+	}
+	if t.Strongest >= MarkLanding {
+		return t.Strongest.Symbol()
+	}
+	return "", ""
+}
+
+// Words says the tally in words, for an area.
+func (t Tally) Words() string {
+	if t.Need > 0 {
+		text := count(t.Need, "item") + " here need you"
+		if t.Need == 1 {
+			text = "an item here needs you"
+		}
+		if t.Blocking {
+			text += "; all work is stopped on one"
+		}
+		return text
+	}
+	switch t.Strongest {
+	case MarkWorking:
+		return "an agent is working here; nothing needs you"
+	case MarkOutside:
+		return "work here waits on something outside; nothing needs you"
+	case MarkLanding:
+		return "work here is done and landing; nothing needs you"
+	}
+	return "nothing here is moving and nothing needs you"
+}
+
+// Counts says how many items the tally counted and where they stand:
+// "7 items: 2 need you, 3 working, 1 waits outside, 1 landing".
+func (t Tally) Counts() string {
+	var parts []string
+	add := func(n int, text string) {
+		if n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, text))
+		}
+	}
+	need := "need you"
+	if t.Need == 1 {
+		need = "needs you"
+	}
+	add(t.Need, need)
+	add(t.Working, "working")
+	outside := "wait outside"
+	if t.Outside == 1 {
+		outside = "waits outside"
+	}
+	add(t.Outside, outside)
+	add(t.Landing, "landing")
+	add(t.Items-t.Need-t.Working-t.Outside-t.Landing, "idle or with no bay")
+	text := count(t.Items, "item")
+	if t.Items == 1 {
+		text = "1 item"
+	}
+	if len(parts) > 0 {
+		text += ": " + strings.Join(parts, ", ")
+	}
+	return text
+}

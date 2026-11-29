@@ -688,7 +688,9 @@ at each change of state. Give the word or the mark:
 ```
 
 `bay state` prints the mark and word (nothing if unset); `bay state --clear`
-removes it; any other value is refused. The state stays when the session
+removes it; any other value is refused. The docket view works out the mark
+on the item's row from it, and shows the mark and word on the item's status
+page. The state stays when the session
 ends, so set the state that remains true after you stop: `judging` while
 the person is to look at the result, `done` when nothing is left. It is
 `state` in `bay show --json`, `bay ls --json`, `bay tree --json` and
@@ -884,6 +886,28 @@ item `_root`; the list's first row, the desk, stands for it. An item that
 the view's marks, hotlist, folds and cursor move to the new name. Each
 time docket's files change it runs `docket doctor --files --json`, which
 changes nothing, and shows a line while it finds problems.
+
+Each item's row begins with one mark that says who has the next move:
+`▶` needs the person, `●` an agent is working, `◌` waits on something
+outside, `✓` done and landing, `○` idle, `·` no bay. The view works the
+mark out from docket's questions, trials, holds and work state, from each
+bay's lifecycle state (`bay state`), and from bay's waiting mark on the
+bay's window. Keeping `bay state` current is what makes a row read `✓`
+once its PR is open.
+
+#### `bay docket status <item>`
+
+Print the status page of a docket item or area: its mark beside its state
+in words, the State section of its record, the open questions, trials and
+decisions made without the person, each bay with its lifecycle state, what
+is left (`docket set <item> --remaining`), and what finished in the last
+seven days. An area's page gathers the same from the items beneath it, and
+the page of `_root` is the page for the whole tree, which begins with the
+alerts (`docket alert`). In a terminal the page stays open and takes keys;
+with its output piped it prints the page and exits. It reads docket's files
+and bay's manifest. It changes docket only when the person presses a key on
+the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
+`docket answer`, `y` runs `docket answer`, and `c` runs `docket clear`.
 
 ### Surface commands
 

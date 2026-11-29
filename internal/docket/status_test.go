@@ -1,0 +1,537 @@
+package docket
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestStandFollowsTheFirstRuleThatMatches(t *testing.T) {
+	closed := "2026-11-27T10:00:00-08:00"
+	bay := []Site{{"bay", "bay/b1"}}
+	two := []Site{{"bay", "bay/b1"}, {"bay", "bay/b2"}}
+	for _, c := range []struct {
+		name  string
+		item  Item
+		facts Facts
+		mark  Mark
+		words string
+	}{
+		{"a question", Item{Work: "running", Sites: bay, Questions: []Question{{}, {Answered: &closed}}},
+			Facts{States: map[string]string{"bay/b1": "building"}}, MarkNeedsYou, "needs you: a question"},
+		{"a blocking question and a trial", Item{Sites: bay, Questions: []Question{{BlocksAll: true}, {}, {Kind: KindTrial}}},
+			Facts{}, MarkNeedsYou, "needs you: 2 questions and a trial; all work is stopped until you answer"},
+		{"a bay that waits for a judgement", Item{Work: "running", Sites: two},
+			Facts{States: map[string]string{"bay/b2": "judging"}}, MarkNeedsYou,
+			"needs you: bay/b2 is 🐤 waiting for the person to judge the result"},
+		{"a session that stopped", Item{Work: "running", Sites: bay},
+			Facts{Waiting: map[string]bool{"bay/b1": true}}, MarkNeedsYou,
+			"needs you: the session in bay/b1 stopped and waits for input"},
+		{"a decision does not change the mark", Item{Work: "running", Sites: bay, Questions: []Question{{Kind: KindDecision}, {Kind: KindDecision}}},
+			Facts{}, MarkWorking, "an agent is working; 2 decisions made without you"},
+		{"an alert is not a question", Item{Sites: bay, Questions: []Question{{Kind: KindAlert}}},
+			Facts{}, MarkIdle, "idle: nothing is moving and nothing is asked"},
+		{"a bay that is building", Item{Work: "ready", Sites: two},
+			Facts{States: map[string]string{"bay/b2": "building"}}, MarkWorking, "an agent is working: 🧱 building"},
+		{"building wins over a hold", Item{Work: "held", Sites: bay, Holds: []Hold{{On: "a review"}}},
+			Facts{States: map[string]string{"bay/b1": "building"}}, MarkWorking, "an agent is working: 🧱 building"},
+		{"running with no lifecycle state", Item{Work: "running", Sites: bay}, Facts{}, MarkWorking, "an agent is working"},
+		{"a hold", Item{Work: "held", Sites: bay, Holds: []Hold{{On: "a review"}, {On: "CI"}}},
+			Facts{States: map[string]string{"bay/b1": "pr"}}, MarkOutside, "waits on something outside: a review; CI"},
+		{"stacked", Item{Work: "running", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "stacked"}}, MarkOutside,
+			"waits on something outside: 📚 stacked on unmerged work"},
+		{"held by hand", Item{Work: "held"}, Facts{}, MarkOutside, "waits on something outside"},
+		{"a PR, though docket says running", Item{Work: "running", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "pr"}}, MarkLanding, "done and landing: 🦚 looking after an open PR"},
+		{"only the primary bay lands the item", Item{Work: "ready", Sites: two},
+			Facts{States: map[string]string{"bay/b2": "merged"}}, MarkIdle, "idle: nothing is moving and nothing is asked"},
+		{"a bay and nothing else", Item{Work: "ready", Sites: bay}, Facts{}, MarkIdle, "idle: nothing is moving and nothing is asked"},
+		{"no bay", Item{Work: "ready"}, Facts{}, MarkNoBay, "no bay: nobody is working on it"},
+		{"a bay that is gone", Item{Work: "ready", Sites: bay},
+			Facts{Missing: map[string]bool{"bay/b1": true}, States: map[string]string{"bay/b1": "building"}},
+			MarkNoBay, "no bay: nobody is working on it"},
+	} {
+		got := Stand(c.item, c.facts)
+		if got.Mark != c.mark || got.Words() != c.words {
+			t.Errorf("%s: mark %v, %q\nwant mark %v, %q", c.name, got.Mark, got.Words(), c.mark, c.words)
+		}
+	}
+}
+
+func TestATallyDrawsTheNumberThatNeedThePersonOrElseTheStrongestMark(t *testing.T) {
+	var tally Tally
+	if token, _ := tally.Token(); token != "" {
+		t.Errorf("an empty tally draws %q", token)
+	}
+	tally.Add(Standing{Mark: MarkIdle})
+	tally.Add(Standing{Mark: MarkNoBay})
+	if token, _ := tally.Token(); token != "" {
+		t.Errorf("idle items draw %q", token)
+	}
+	tally.Add(Standing{Mark: MarkLanding})
+	if token, style := tally.Token(); token != "✓" || style != "landing" {
+		t.Errorf("landing: %q %q", token, style)
+	}
+	tally.Add(Standing{Mark: MarkOutside})
+	if token, _ := tally.Token(); token != "◌" {
+		t.Errorf("outside is stronger than landing: %q", token)
+	}
+	tally.Add(Standing{Mark: MarkWorking})
+	if token, _ := tally.Token(); token != "●" || tally.Words() != "an agent is working here; nothing needs you" {
+		t.Errorf("working is stronger than outside: %q %q", token, tally.Words())
+	}
+	tally.Add(Standing{Mark: MarkNeedsYou})
+	if token, _ := tally.Token(); token != "▶1" || tally.Words() != "an item here needs you" {
+		t.Errorf("one needs the person: %q %q", token, tally.Words())
+	}
+	var other Tally
+	other.Add(Standing{Mark: MarkNeedsYou, Blocking: true})
+	tally.Merge(other)
+	if token, style := tally.Token(); token != "▶2!" || style != "waiting" {
+		t.Errorf("two need the person: %q %q", token, style)
+	}
+	if got := tally.Counts(); got != "7 items: 2 need you, 1 working, 1 waits outside, 1 landing, 2 idle or with no bay" {
+		t.Errorf("counts = %q", got)
+	}
+}
+
+// drawn returns the list's rows as text, by row name.
+func drawn(s *Sidebar) map[string]string {
+	out := map[string]string{}
+	for _, r := range s.Rows() {
+		out[r.Name] = Line{Spans: rowSpans(r)}.String()
+	}
+	return out
+}
+
+func TestARowDrawsOneMarkAndWhatNeedsThePersonAfterItsName(t *testing.T) {
+	items := tree()
+	restart := items["restart"]
+	restart.Questions = []Question{{}, {}, {Kind: KindTrial, BlocksAll: true}, {Kind: KindDecision}}
+	items["restart"] = restart
+	sidebar := items["sidebar"]
+	sidebar.Questions = []Question{{Kind: KindDecision}, {Kind: KindDecision}, {Kind: KindDecision}}
+	items["sidebar"] = sidebar
+	images := items["images"]
+	images.Level, images.Sites = "front", []Site{{"bay", "loom/b3"}}
+	items["images"] = images
+	s := NewSidebar(items)
+	s.SetStates(map[string]string{"loom/b3": "pr", "bay/b8": "building", "loom/b19": "trying"})
+	got := drawn(s)
+	for name, want := range map[string]string{
+		"restart":          "  ▶ restart ?2 ✋! +1",
+		"images":           "  ✓ images",
+		"sidebar":          "  ▶ sidebar +3",
+		"sidebar bay/b8":   "    ↳ bay/b8",
+		"sidebar loom/b19": "    ▶ loom/b19",
+		"people":           "▾ People ▶1!",
+		"tooling":          "▾ Tooling ▶1",
+		DeskRow:            "◆ the desk ▶2!",
+	} {
+		if got[name] != want {
+			t.Errorf("row %s drawn as %q, want %q", name, got[name], want)
+		}
+	}
+	// With the trying bay back at work, nothing in tooling needs the
+	// person, and the area shows the strongest mark in it.
+	if !s.SetStates(map[string]string{"loom/b3": "pr", "bay/b8": "building"}) {
+		t.Error("SetStates reported no change")
+	}
+	if got := drawn(s); got["sidebar"] != "  ● sidebar +3" || got["tooling"] != "▾ Tooling ●" {
+		t.Errorf("sidebar %q, tooling %q", got["sidebar"], got["tooling"])
+	}
+}
+
+func TestTheDeskRowCountsTheAlertsAboutTheWholeTree(t *testing.T) {
+	items := tree()
+	cleared := "2026-11-27T10:00:00-08:00"
+	items[RootItem] = Item{Name: RootItem, Title: "The whole tree", Kind: "area", Status: "open", Level: "front",
+		Order:     []string{"people", "tooling"},
+		Questions: []Question{{ID: "a1", Kind: KindAlert, Text: "main fails"}, {ID: "a2", Kind: KindAlert, Answered: &cleared}}}
+	s := NewSidebar(items)
+	desk := s.Rows()[0]
+	if got := (Line{Spans: rowSpans(desk)}).String(); got != "◆ the desk ▲1 ▶2!" {
+		t.Errorf("desk row drawn as %q", got)
+	}
+	if desk.Words != "an alert about the whole tree; 2 items need you; all work is stopped on one" {
+		t.Errorf("desk words = %q", desk.Words)
+	}
+}
+
+func TestTheFirstBarSaysTheCursorsMarkInWords(t *testing.T) {
+	s := NewSidebar(tree())
+	bar := func() string {
+		lines, _ := s.RenderLines(100, 12)
+		if !lines[9].Bar {
+			t.Fatalf("line 9 is not a bar")
+		}
+		return lines[9].String()
+	}
+	for _, want := range []string{
+		"◆ the whole tree: 2 items need you; all work is stopped on one",
+		"▶1! an item here needs you; all work is stopped on one",
+		"▶ needs you: a question; all work is stopped until you answer",
+		"▶1 an item here needs you",
+		"▶ needs you: a question",
+		"↳ one bay of sidebar",
+	} {
+		if got := bar(); got != want {
+			t.Errorf("on %s the bar says %q, want %q", s.Current().Name, got, want)
+		}
+		s.Key("j")
+	}
+}
+
+func TestTheLegendExplainsEveryMark(t *testing.T) {
+	var text []string
+	for _, line := range Legend() {
+		text = append(text, line.String())
+	}
+	all := strings.Join(text, "\n")
+	for _, want := range []string{"▶ item", "● item", "◌ item", "✓ item", "○ item", "· item", "?2", TrialMark, "+3",
+		"▾ area ▶3", "▾ area ●", AlertMark + "1", "🧱 building", "🫖 done", "🐤 judging"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the legend lacks %q", want)
+		}
+	}
+}
+
+func TestAStatusPageAsksTheListToGoToAnItemsWindow(t *testing.T) {
+	s := NewSidebar(tree())
+	// The page sends F12, @, the item's name and Enter. The letters are
+	// not taken as the list's own keys.
+	for _, key := range []string{"f12", "@", "s", "i", "d", "e", "b", "a", "r"} {
+		if a := s.Key(key); a != None {
+			t.Errorf("%s: %v", key, a)
+		}
+	}
+	if a := s.Key("enter"); a != Window || s.Current().Name != "sidebar" {
+		t.Errorf("enter: %v on %s", a, s.Current().Name)
+	}
+	for _, key := range []string{"f12", "@", "n", "o"} {
+		s.Key(key)
+	}
+	if a := s.Key("enter"); a != None || s.Current().Name != "sidebar" || s.Notice() == "" {
+		t.Errorf("an unknown item: %v on %s, notice %q", a, s.Current().Name, s.Notice())
+	}
+	// s switches the right side between status pages and windows.
+	if a := s.Key("s"); a != State {
+		t.Errorf("s: %v", a)
+	}
+}
+
+// statusState writes docket's files for the status page tests and returns
+// what a page is built from.
+func statusState(t *testing.T) PageSource {
+	t.Helper()
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	answered, old := "2026-11-27T09:00:00Z", "2026-11-01T09:00:00Z"
+	left := "the docs"
+	finished := "finished"
+	items := tree()
+	restart := items["restart"]
+	restart.Remaining = &left
+	restart.Holds = []Hold{{On: "a review"}}
+	restart.Questions = []Question{
+		{ID: "q1", Text: "Merge it?", BlocksAll: true, Added: "2026-11-28T09:00:00Z", Bay: "loom/b7"},
+		{ID: "t2", Kind: KindTrial, Text: "Restart the app and open the list.", Added: "2026-11-26T09:00:00Z"},
+		{ID: "d3", Kind: KindDecision, Text: "Kept the old name", Because: "two scripts read it", Added: "2026-11-28T11:30:00Z"},
+		{ID: "q4", Text: "Which port?", Answered: &answered, Answer: "8080"},
+		{ID: "d5", Kind: KindDecision, Text: "Used a file lock", Answered: &answered, Dismissed: true},
+		{ID: "q6", Text: "An old question", Answered: &old, Answer: "no"},
+	}
+	items["restart"] = restart
+	old2 := items["old"]
+	old2.Outcome, old2.Note = &finished, "merged as abc"
+	items["old"] = old2
+	items[RootItem] = Item{Name: RootItem, Title: "The whole tree", Kind: "area", Status: "open", Level: "front",
+		Order: []string{"people", "tooling"}, Questions: []Question{
+			{ID: "a1", Kind: KindAlert, Text: "main fails in loom at abc123", Item: "sidebar", Added: "2026-11-28T10:00:00Z", Bay: "loom/b2"},
+			{ID: "a2", Kind: KindAlert, Text: "the fleet was down", Answered: &answered, Answer: "restarted", Cleared: true},
+		}}
+	record := "# Restart\n\n## Purpose\n\nWhy.\n\n## State\n\nPR open.\nWaiting for review.\n\n## History\n\n" +
+		"- 2026-11-01: started\n- 2026-11-27: PR opened\n"
+	path := filepath.Join(dir, "items", "restart")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "record.md"), []byte(record), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	log := `{"at":"2026-11-02T09:00:00Z","event":"closed","name":"ancient","outcome":"finished"}
+{"at":"2026-11-27T09:00:00Z","event":"closed","name":"old","outcome":"finished"}
+{"at":"2026-11-27T10:00:00Z","event":"moved","name":"restart"}
+`
+	if err := os.WriteFile(filepath.Join(dir, "log.jsonl"), []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return PageSource{StateDir: dir, Items: items, Now: now,
+		Facts: Facts{States: map[string]string{"loom/b7": "pr", "bay/b8": "building"}, Waiting: map[string]bool{"loom/b19": true}}}
+}
+
+// pageText returns a page's lines as one text.
+func pageText(page Page) string {
+	var out []string
+	for _, line := range page.Lines {
+		out = append(out, strings.TrimRight(line.String(), " "))
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestAnItemsStatusPageShowsItsMarkInWordsAndItsSections(t *testing.T) {
+	src := statusState(t)
+	page, err := StatusPage(src, "restart", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ` restart: List survives a restart
+ goal, front, under People
+ ▶ needs you: a question and a trial; all work is stopped until you answer; a decision made without you
+
+ Picture
+   PR open.
+   Waiting for review.
+
+ Needs you
+   q1  question · 3h ago · from loom/b7 · stops all work
+       Merge it?
+   t2  trial · 2d ago
+       Restart the app and open the list.
+   d3  decided without you · just now
+       Kept the old name, because two scripts read it
+
+ In progress
+   loom/b7: 🦚 pr, looking after an open PR
+   Waits on: a review
+
+ Left
+   the docs
+
+ Finished recently
+   answered q4 (2026-11-27): Which port? -> 8080
+   dismissed d5 (2026-11-27): Used a file lock
+   2026-11-27: PR opened`
+	if got := pageText(page); got != want {
+		t.Errorf("page:\n%s\nwant:\n%s", got, want)
+	}
+	var ids []string
+	for _, e := range page.Entries {
+		ids = append(ids, e.ID+" "+e.Kind+" "+strings.TrimSpace(page.Lines[e.Line].String())[:2])
+	}
+	if got := strings.Join(ids, ","); got != "q1 question q1,t2 trial t2,d3 decision d3" {
+		t.Errorf("entries = %s", got)
+	}
+	if _, err := StatusPage(src, "nothing", 80); err == nil {
+		t.Error("an unknown item gave no error")
+	}
+	// An item with nothing recorded says so in each section.
+	page, err = StatusPage(src, "images", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"· no bay: nobody is working on it", "The record has no State section.",
+		"Nothing waits for you.", "No bay works on this item.", "docket set images --remaining", "Nothing in the last 7 days."} {
+		if !strings.Contains(pageText(page), want) {
+			t.Errorf("the page of an empty item lacks %q:\n%s", want, pageText(page))
+		}
+	}
+}
+
+func TestAnAreasStatusPageGathersTheItemsBeneathIt(t *testing.T) {
+	src := statusState(t)
+	page, err := StatusPage(src, "tooling", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := pageText(page)
+	for _, want := range []string{
+		" ▶ an item in this area needs you",
+		"1 item: 1 needs you, counting every level.",
+		"▶ sidebar: needs you: a question and the session in loom/b19 stopped and waits for input",
+		"old closed as finished (2026-11-27): Finished work -> merged as abc",
+		"No agent is working.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the area's page lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "ancient") || strings.Contains(text, "Alerts") {
+		t.Errorf("the area's page shows another area's closing or the alerts:\n%s", text)
+	}
+	// People holds restart, on which all work is stopped, and images at
+	// the back level, which the page counts too.
+	page, err = StatusPage(src, "people", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = pageText(page)
+	for _, want := range []string{
+		"2 items: 1 needs you, 1 idle or with no bay",
+		"▶ restart: needs you: a question and a trial; all work is stopped until you answer; a decision made without you",
+		"q1  question · 3h ago · from loom/b7 · stops all work",
+		"d3  decided without you",
+		"· images (back): Person images",
+		"▶ restart: List survives a restart. Left: the docs",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the page of people lacks %q:\n%s", want, text)
+		}
+	}
+	if len(page.Entries) != 3 || page.Entries[0].Item != "restart" {
+		t.Errorf("entries = %+v", page.Entries)
+	}
+}
+
+func TestTheRootsStatusPageBeginsWithTheAlerts(t *testing.T) {
+	src := statusState(t)
+	page, err := StatusPage(src, RootItem, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := pageText(page)
+	alerts, picture := strings.Index(text, " Alerts"), strings.Index(text, " Picture")
+	if alerts < 0 || alerts > picture {
+		t.Fatalf("the alerts do not come first:\n%s", text)
+	}
+	for _, want := range []string{
+		" the whole tree: The whole tree",
+		" ▶ 2 items in the whole tree need you; all work is stopped on one",
+		"a1  alert · 2h ago · from loom/b2 · fix: sidebar ▶ needs you: a question and the session in loom/b19 stopped and waits for input",
+		"main fails in loom at abc123",
+		"alert a2 cleared (2026-11-27): the fleet was down -> restarted",
+		"old closed as finished",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the root's page lacks %q:\n%s", want, text)
+		}
+	}
+	if page.Entries[0].Kind != KindAlert || page.Entries[0].Fix != "sidebar" {
+		t.Errorf("first entry = %+v", page.Entries[0])
+	}
+}
+
+func TestAStatusPagesKeysActOnTheChosenEntry(t *testing.T) {
+	src := statusState(t)
+	page, err := StatusPage(src, "restart", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewPageView("restart")
+	v.SetPage(page)
+	bar := func() string {
+		lines, _ := v.Render(200, 40)
+		return strings.TrimSpace(lines[len(lines)-1].String())
+	}
+	args := func() string { return strings.Join(v.Request().Args, "|") }
+	// The question is chosen first. Its line is drawn as the cursor's.
+	if _, cursor := v.Render(200, 40); cursor != page.Entries[0].Line {
+		t.Errorf("cursor at line %d, want %d", cursor, page.Entries[0].Line)
+	}
+	if !strings.Contains(bar(), "go to its item to answer") {
+		t.Errorf("bar on a question: %q", bar())
+	}
+	if a := v.Key("d"); a != PageNone || !strings.Contains(bar(), "d dismisses a decision") {
+		t.Errorf("d on a question: %v %q", a, bar())
+	}
+	if a := v.Key("enter"); a != PageGo || v.Request().Item != "restart" {
+		t.Errorf("enter: %v %+v", a, v.Request())
+	}
+	// The trial: y accepts it, r says what to change.
+	v.Key("j")
+	if a := v.Key("y"); a != PageRun || args() != "answer|restart|t2|accepted" {
+		t.Errorf("y on a trial: %v %s", a, args())
+	}
+	v.Key("r")
+	for _, key := range []string{"t", "o", "o", "x", "backspace", " ", "s", "l", "o", "w"} {
+		if a := v.Key(key); a != PageNone {
+			t.Errorf("typing %q: %v", key, a)
+		}
+	}
+	if !strings.Contains(bar(), "what to change: too slow_") {
+		t.Errorf("bar while typing: %q", bar())
+	}
+	if a := v.Key("enter"); a != PageRun || args() != "answer|restart|t2|too slow" {
+		t.Errorf("r on a trial: %v %s", a, args())
+	}
+	// The decision: d dismisses it, r reverses it, and Esc gives up a line.
+	v.Key("j")
+	if a := v.Key("d"); a != PageRun || args() != "dismiss|restart|d3" {
+		t.Errorf("d on a decision: %v %s", a, args())
+	}
+	v.Key("r")
+	v.Key("x")
+	if a := v.Key("esc"); a != PageNone || strings.Contains(bar(), "what to do instead") {
+		t.Errorf("esc while typing: %v %q", a, bar())
+	}
+	v.Key("r")
+	// Enter on an empty line runs nothing, and the line can still be typed.
+	if a := v.Key("enter"); a != PageNone || !strings.Contains(bar(), "what to do instead: _") {
+		t.Errorf("an empty line: %v %q", a, bar())
+	}
+	v.Key("n")
+	v.Key("o")
+	if a := v.Key("enter"); a != PageRun || args() != "reverse|restart|d3|no" {
+		t.Errorf("r on a decision: %v %s", a, args())
+	}
+	// The chosen entry stays chosen when the page is built again without
+	// the entries before it.
+	page.Entries = page.Entries[2:]
+	v.SetPage(page)
+	if a := v.Key("d"); a != PageRun || args() != "dismiss|restart|d3" {
+		t.Errorf("after a rebuild: %v %s", a, args())
+	}
+	if a := v.Key("s"); a != PageWindow {
+		t.Errorf("s: %v", a)
+	}
+	// o shows the record in place of the page, and o again returns.
+	if a := v.Key("o"); a != PageRecord {
+		t.Errorf("o: %v", a)
+	}
+	v.ShowRecord([]Line{{Spans: []Span{{"the record", ""}}}})
+	if lines, cursor := v.Render(200, 40); lines[0].String() != "the record" || cursor != -1 {
+		t.Errorf("the record is not shown: %q, cursor %d", lines[0].String(), cursor)
+	}
+	if a := v.Key("d"); a != PageNone || args() != "" {
+		t.Errorf("d on the record: %v %s", a, args())
+	}
+	v.Key("o")
+	if lines, _ := v.Render(200, 40); !strings.Contains(lines[0].String(), "restart") {
+		t.Errorf("the page did not come back: %q", lines[0].String())
+	}
+}
+
+func TestAnAlertIsClearedFromTheRootsPageAndEnterGoesToTheItemThatOwnsTheFix(t *testing.T) {
+	src := statusState(t)
+	page, err := StatusPage(src, RootItem, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewPageView(RootItem)
+	v.SetPage(page)
+	if a := v.Key("enter"); a != PageGo || v.Request().Item != "sidebar" {
+		t.Errorf("enter on an alert: %v %+v", a, v.Request())
+	}
+	v.Key("c")
+	v.Key("o")
+	v.Key("k")
+	if a := v.Key("enter"); a != PageRun || strings.Join(v.Request().Args, "|") != "clear|a1|ok" {
+		t.Errorf("c on an alert: %v %v", a, v.Request().Args)
+	}
+	// A page with no entry scrolls with j and k, and Enter goes to the
+	// page's own item.
+	empty := NewPageView("images")
+	page, _ = StatusPage(src, "images", 200)
+	empty.SetPage(page)
+	empty.Render(200, 5)
+	empty.Key("j")
+	if lines, cursor := empty.Render(200, 5); cursor != -1 || strings.Contains(lines[0].String(), "images") {
+		t.Errorf("j did not scroll: %q cursor %d", lines[0].String(), cursor)
+	}
+	if a := empty.Key("enter"); a != PageGo || empty.Request().Item != "images" {
+		t.Errorf("enter with no entry: %v %+v", a, empty.Request())
+	}
+}

@@ -61,8 +61,13 @@ type View struct {
 	// BayWindow returns the tmux window of a bay given as "dock/bay", and
 	// false when the bay is unknown or has no window.
 	BayWindow func(ref string) (string, bool)
-	// RecordCommand is the shell command that prints an item's record.
-	RecordCommand func(item string) string
+	// StatusCommand is the shell command that shows the status page of an
+	// item or area.
+	StatusCommand func(item string) string
+	// Page is set while the right side shows the status page of the row
+	// under the cursor in place of the row's window. A row with no window
+	// shows its status page whether or not Page is set.
+	Page bool
 	// BayDir returns the folder of a bay given as "dock/bay", and false
 	// when the bay is unknown.
 	BayDir func(ref string) (string, bool)
@@ -78,6 +83,10 @@ type View struct {
 	// list itself runs the View. The other commands find the list's pane.
 	ListPane string
 }
+
+// ListTarget returns the tmux target of the list's pane, for a program
+// that sends the list keys.
+func (v *View) ListTarget() string { return v.listTarget() }
 
 // listTarget returns the tmux target of the list's pane.
 func (v *View) listTarget() string {
@@ -236,7 +245,7 @@ func (v *View) Setup() error {
 		append([]string{"M-N"}, list("F9")...),
 		append([]string{"M-P"}, list("F10")...),
 		append([]string{"M-Space"}, list("F7")...),
-		// Show the chosen item's state.
+		// Switch the right side between the row's status page and its window.
 		append([]string{"M-?"}, list("F8")...),
 		// Collapse the list and move to the right side, or expand it.
 		append([]string{"M-B"}, list("F11")...),
@@ -684,13 +693,6 @@ func (v *View) selectKeepingMark(dock, window string) {
 }
 
 func (v *View) Show(row Row, focus bool) (note string, err error) {
-	if row.Area {
-		// An area with no item to show leaves the right side as it is.
-		if focus {
-			_, err = v.Tmux("select-pane", "-t", viewerPane)
-		}
-		return "", err
-	}
 	if started, err := v.ensureAux(); err != nil {
 		return "", err
 	} else if started {
@@ -707,6 +709,8 @@ func (v *View) Show(row Row, focus bool) (note string, err error) {
 	}
 	window, dock, dir := "", "", ""
 	switch {
+	case v.Page || row.Area:
+		// The status page is shown below, in the record window.
 	case row.Desk:
 		if !v.has(deskTarget) {
 			if err := v.StartDesk(); err != nil {
@@ -723,14 +727,14 @@ func (v *View) Show(row Row, focus bool) (note string, err error) {
 				dir, _ = v.BayDir(row.Bays[0])
 			}
 		} else {
-			note = row.Bays[0] + " has no window; showing the record"
+			note = row.Bays[0] + " has no window; showing the status page"
 		}
 	}
 	record := v.windowID(recordTarget)
 	if window == "" {
 		item := strings.Fields(row.Name)[0]
-		if _, err := v.Tmux("respawn-window", "-k", "-t", recordTarget, v.RecordCommand(item)); err != nil {
-			return "", fmt.Errorf("show the record: %w", err)
+		if _, err := v.Tmux("respawn-window", "-k", "-t", recordTarget, v.StatusCommand(item)); err != nil {
+			return "", fmt.Errorf("show the status page: %w", err)
 		}
 		window = record
 	}

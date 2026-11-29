@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // DeskRow is the name of the row for the desk, the agent session attached
@@ -23,26 +25,31 @@ const deskLabel = "the desk"
 
 // Row is one line of the sidebar.
 type Row struct {
-	Name     string
-	Title    string
-	Depth    int
-	Area     bool
-	Folded   bool
-	Desk     bool
-	Work     string
-	Level    string
-	Open     int  // open questions; for an area, only its own
-	Beneath  int  // on an area, the open questions of the shown items beneath it
-	Blocking bool // an open question holds up all work
-	Bays     []string
-	Bay      string // set on a row that stands for one bay of an item with several
-	Gone     bool   // none of the row's bays exists
-	Waiting  bool   // a bay of the row waits for the person; on an area, a bay of the area's own
-	Empty    bool   // an area with no open items at any level
-	// BeneathWaiting is set on an area when a bay beneath it waits.
-	BeneathWaiting bool
-	Hot            int  // the row's place in the hotlist, counted from 1; 0 when it is not in it
-	HotRow         bool // the row is the one in the hotlist, not the one in its area
+	Name   string
+	Title  string
+	Depth  int
+	Area   bool
+	Folded bool
+	Desk   bool
+	Work   string
+	Level  string
+	Mark   Mark // who has the next move on the item
+	// Tally is set on an area and on the desk: where the area and the
+	// shown items beneath it stand.
+	Tally     Tally
+	Words     string // what the row's mark means, in words
+	Open      int    // open questions
+	Trials    int    // open trials
+	Decisions int    // decisions made without the person, not yet dismissed
+	Alerts    int    // on the desk, the open alerts about the whole tree
+	Blocking  bool   // an open question or trial holds up all work
+	Bays      []string
+	Bay       string // set on a row that stands for one bay of an item with several
+	Gone      bool   // none of the row's bays exists
+	Waiting   bool   // on a bay's row, the bay waits for the person
+	Empty     bool   // an area with no open items at any level
+	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
+	HotRow    bool   // the row is the one in the hotlist, not the one in its area
 }
 
 // Sidebar is the state of the list: which items are shown, and where the
@@ -74,11 +81,12 @@ type Sidebar struct {
 	reason      string            // the reason typed so far
 	outcome     string            // "finished" or "dropped", once chosen
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
+	target      string            // the name typed so far of the item a status page asks the list to go to
 	back        string            // the key (rowKey) of the row the cursor left on the last jump
 	notice      string            // what the last key has to tell the user
 	missing     map[string]bool   // the bays, as dock/bay, that do not exist
 	waiting     map[string]bool   // the bays, as dock/bay, whose agent waits for the person
-	first       map[string]Row    // for each area row, the first row beneath it that is not an area
+	states      map[string]string // for each bay, as dock/bay, that has one, its lifecycle state word
 	cursor      int
 	showing     string // the name of the row the right side was last asked to show
 	moved       bool   // the cursor's row left the list, and the cursor is on another row
@@ -320,6 +328,28 @@ func (s *Sidebar) SetWaiting(waiting map[string]bool) bool {
 	return true
 }
 
+// SetStates tells the list each bay's lifecycle state word, keyed by
+// dock/bay. It reports whether that changed what the list shows.
+func (s *Sidebar) SetStates(states map[string]string) bool {
+	if maps.Equal(s.states, states) {
+		return false
+	}
+	s.states = states
+	s.rebuild()
+	return true
+}
+
+// Facts returns what the list knows about the bays.
+func (s *Sidebar) Facts() Facts {
+	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing}
+}
+
+// bayWaits reports whether a bay waits for the person: its session
+// stopped and waits for input, or its lifecycle state says so.
+func (s *Sidebar) bayWaits(ref string) bool {
+	return s.waiting[ref] || lifecycle[s.states[ref]] == MarkNeedsYou
+}
+
 // SetItems replaces the items. The cursor stays on the row it was on when
 // that row is still shown.
 // The list's state that names rows follows an item that docket renamed:
@@ -408,12 +438,21 @@ func (s *Sidebar) rebuild() {
 	if s.cursor < len(s.rows) {
 		current = renamedRowKey(rowKey(s.rows[s.cursor]), s.renames)
 	}
-	open, blocking := s.items[RootItem].OpenQuestions()
-	rows := []Row{{Name: DeskRow, Title: "ask about and reorganize the tree", Desk: true,
-		Open: open, Blocking: blocking}}
-	s.first = map[string]Row{}
 	hot := s.hotRows()
-	tree := s.tree()
+	tree, tally := s.tree()
+	// The desk row stands for the root item: its own entries, the alerts
+	// about the whole tree, and where every shown item stands.
+	root := s.items[RootItem]
+	alerts := len(root.OpenEntries(KindAlert))
+	if own := Stand(root, s.Facts()); own.Mark == MarkNeedsYou {
+		tally.Add(own)
+	}
+	words := tally.Words()
+	if alerts > 0 {
+		words = count(alerts, "alert") + " about the whole tree; " + words
+	}
+	rows := []Row{{Name: DeskRow, Title: "ask about and reorganize the tree", Desk: true,
+		Alerts: alerts, Tally: tally, Words: strings.Replace(words, " here", "", 1)}}
 	place := map[string]int{}
 	for k, r := range hot {
 		place[r.Name] = k + 1
@@ -449,21 +488,26 @@ func (s *Sidebar) rebuild() {
 
 // tree returns the rows of the items under their areas, as the filter,
 // the levels and the folds show them.
-func (s *Sidebar) tree() []Row {
-	var walk func(parent string, depth int, inArea bool) (rows []Row, open int, blocking bool)
-	walk = func(parent string, depth int, inArea bool) ([]Row, int, bool) {
+func (s *Sidebar) tree() ([]Row, Tally) {
+	facts := s.Facts()
+	var walk func(parent string, depth int, inArea bool) ([]Row, Tally)
+	walk = func(parent string, depth int, inArea bool) ([]Row, Tally) {
 		var out []Row
-		open, blocking := 0, false
+		var tally Tally
 		for _, item := range Children(s.items, s.rootOrder, parent) {
 			inArea := inArea || (item.Kind == "area" && s.filter != "" && s.matches(item))
-			below, belowOpen, belowBlocking := walk(item.Name, depth+1, inArea)
+			below, belowTally := walk(item.Name, depth+1, inArea)
 			if item.Kind == "area" {
-				n, b := item.OpenQuestions()
 				bays := item.BayRefs()
-				waiting := false
-				for _, ref := range bays {
-					waiting = waiting || s.waiting[ref]
+				// An area counts itself when it has a bay or an entry of
+				// its own.
+				own := Stand(item, facts)
+				areaTally := belowTally
+				if own.Mark != MarkNoBay {
+					areaTally.Add(own)
 				}
+				row := Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true, Bays: bays,
+					Tally: areaTally, Words: areaTally.Words()}
 				if len(below) == 0 {
 					// An open area at a level shown is listed whatever is
 					// beneath it. It is marked empty when it has no open
@@ -471,59 +515,47 @@ func (s *Sidebar) tree() []Row {
 					if !s.shown(item, inArea) {
 						continue
 					}
-					out = append(out, Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true,
-						Open: n, Blocking: b, Bays: bays, Waiting: waiting, Empty: !s.hasOpenChild(item.Name)})
+					row.Empty = !s.hasOpenChild(item.Name)
+					out = append(out, row)
 					if s.allBays {
 						out = append(out, s.bayRows(item, depth)...)
 					}
-					open, blocking = open+n, blocking || b
+					tally.Merge(areaTally)
 					continue
 				}
-				for _, r := range below {
-					if !r.Area {
-						s.first[item.Name] = r
-						break
-					}
-				}
-				folded := s.folded[item.Name] && s.filter == ""
-				beneathWaiting := false
-				for _, r := range below {
-					beneathWaiting = beneathWaiting || r.Waiting || r.BeneathWaiting
-				}
-				out = append(out, Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true,
-					Folded: folded, Open: n, Blocking: b, Beneath: belowOpen, Bays: bays, Waiting: waiting,
-					BeneathWaiting: beneathWaiting})
+				row.Folded = s.folded[item.Name] && s.filter == ""
+				out = append(out, row)
 				if s.allBays {
 					out = append(out, s.bayRows(item, depth)...)
 				}
-				if !folded {
+				if !row.Folded {
 					out = append(out, below...)
 				}
-				open, blocking = open+belowOpen+n, blocking || belowBlocking || b
+				tally.Merge(areaTally)
 				continue
 			}
 			if s.shown(item, inArea) {
-				n, b := item.OpenQuestions()
 				bays := item.BayRefs()
-				gone, waiting := len(bays) > 0, false
+				gone := len(bays) > 0
 				for _, ref := range bays {
 					gone = gone && s.missing[ref]
-					waiting = waiting || s.waiting[ref]
 				}
+				stand := Stand(item, facts)
 				out = append(out, Row{Name: item.Name, Title: item.Title, Depth: depth, Work: item.Work,
-					Level: item.Level, Open: n, Blocking: b, Bays: bays, Gone: gone, Waiting: waiting})
+					Level: item.Level, Mark: stand.Mark, Words: stand.Words(), Open: stand.Questions,
+					Trials: stand.Trials, Decisions: stand.Decisions, Blocking: stand.Blocking,
+					Bays: bays, Gone: gone})
 				if len(bays) > 1 || s.allBays {
 					out = append(out, s.bayRows(item, depth)...)
 				}
-				open, blocking = open+n, blocking || b
+				tally.Add(stand)
 			}
 			out = append(out, below...)
-			open, blocking = open+belowOpen, blocking || belowBlocking
+			tally.Merge(belowTally)
 		}
-		return out, open, blocking
+		return out, tally
 	}
-	tree, _, _ := walk("", 0, false)
-	return tree
+	return walk("", 0, false)
 }
 
 // levelOrder lists the levels from the front.
@@ -632,18 +664,14 @@ func (s *Sidebar) Rows() []Row { return s.rows }
 // Current returns the row under the cursor.
 func (s *Sidebar) Current() Row { return s.rows[s.cursor] }
 
-// Shown returns the row whose window the right side shows for the row
-// under the cursor. For an area with a bay of its own that is the area
-// as a row for that bay. For another area it is the first row beneath it
-// that is not an area, whether or not the area is folded. For any other
-// row it is the row under the cursor.
+// Shown returns the row the right side shows for the row under the
+// cursor. For an area with a bay of its own that is the area as a row for
+// that bay. For any other row it is the row under the cursor; an area
+// with no bay shows its status page.
 func (s *Sidebar) Shown() Row {
 	row := s.rows[s.cursor]
 	if row.Area && len(row.Bays) > 0 {
 		return Row{Name: row.Name, Title: row.Title, Bays: row.Bays}
-	}
-	if first, ok := s.first[row.Name]; ok && row.Area {
-		return first
 	}
 	return row
 }
@@ -662,8 +690,12 @@ const (
 	Quit
 	// Help asks the caller to show KeysHelp.
 	Help
-	// State asks the caller to show the current row's item.
+	// State asks the caller to switch the right side between the status
+	// page of the current row and the row's window.
 	State
+	// Window asks the caller to show the current row's window in place
+	// of its status page, and to move the keyboard there.
+	Window
 	// Collapse asks the caller to shrink the sidebar to CollapsedWidth.
 	Collapse
 	// Expand asks the caller to give the sidebar the width FullWidth.
@@ -718,8 +750,15 @@ func (s *Sidebar) move(delta int) bool {
 func (s *Sidebar) bayRows(item Item, depth int) []Row {
 	var rows []Row
 	for _, ref := range item.BayRefs() {
-		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
-			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Gone: s.missing[ref], Waiting: s.waiting[ref]})
+		words := "one bay of " + item.Name
+		if state := s.states[ref]; state != "" {
+			words += ": " + stateMeaning(state)
+		}
+		if s.waiting[ref] {
+			words += "; its session stopped and waits for input"
+		}
+		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title, Words: words,
+			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
 	}
 	return rows
 }
@@ -752,8 +791,22 @@ func (s *Sidebar) moveToWaiting() bool {
 	for i := 1; i <= len(s.rows); i++ {
 		k := (s.cursor + i) % len(s.rows)
 		r := s.rows[k]
-		if r.Waiting && !r.Area && (r.Bay != "" || len(r.Bays) < 2) {
+		// An item that lists its bays is passed over when one of the
+		// bays waits: the bay's own row is the place to go.
+		item := r.Bay == "" && !r.Area && !r.Desk && r.Mark == MarkNeedsYou && !s.bayRowWaits(k)
+		if item || (r.Bay != "" && r.Waiting) {
 			s.cursor = k
+			return true
+		}
+	}
+	return false
+}
+
+// bayRowWaits reports whether the item row at k is followed by a row of
+// one of its bays that waits for the person.
+func (s *Sidebar) bayRowWaits(k int) bool {
+	for j := k + 1; j < len(s.rows) && s.rows[j].Bay != ""; j++ {
+		if s.rows[j].Waiting {
 			return true
 		}
 	}
@@ -786,6 +839,27 @@ func (s *Sidebar) key(key string) Action {
 	// the bookmark keys send F12, then m or ', then the mark.
 	if key == "f12" {
 		s.command = true
+		return None
+	}
+	// A status page asks the list to go to an item and show its window:
+	// it sends F12, @, the item's name and Enter.
+	if s.pending == "@" {
+		switch {
+		case key == "enter":
+			name := s.target
+			s.pending, s.target = "", ""
+			if s.jump("go to", name) == Show {
+				return Window
+			}
+		case key == "esc":
+			s.pending, s.target = "", ""
+		case len([]rune(key)) == 1:
+			s.target += key
+		}
+		return None
+	}
+	if s.command && key == "@" {
+		s.command, s.pending, s.target = false, "@", ""
 		return None
 	}
 	sent := map[string]string{"f5": "j", "f6": "k", "f7": " ", "f8": "s", "f9": "n", "f10": "p", "f11": "b"}[key]
@@ -1114,10 +1188,10 @@ func matchRows(rows []Row, text string) []int {
 // levels up to the given one, with every area unfolded. The hotlist is not
 // among them.
 func (s *Sidebar) unfoldedTree(levels int) []Row {
-	shown, folded, first := s.levels, s.folded, s.first
-	s.levels, s.folded, s.first = levels, map[string]bool{}, map[string]Row{}
-	rows := s.tree()
-	s.levels, s.folded, s.first = shown, folded, first
+	shown, folded := s.levels, s.folded
+	s.levels, s.folded = levels, map[string]bool{}
+	rows, _ := s.tree()
+	s.levels, s.folded = shown, folded
 	return rows
 }
 
@@ -1442,7 +1516,7 @@ func (s *Sidebar) click(line, column int) Action {
 	if s.width < CollapsedBelow {
 		return Expand
 	}
-	if line == s.body {
+	if line == s.body+1 {
 		if column < 2 {
 			return Collapse
 		}
@@ -1507,8 +1581,9 @@ func (s *Sidebar) Render(width, height int) ([]string, int) {
 }
 
 // RenderLines draws the sidebar as height lines of at most width columns.
-// The rows come first. The last two lines are bars: one says which levels
-// are shown, or shows the filter, and the other reminds of keys. The
+// The rows come first. The last three lines are bars: the first says in
+// words what the mark on the cursor's row means, the second says which
+// levels are shown, or shows the filter, and the third reminds of keys. The
 // second result is the index of the cursor's line, which is outside the
 // rows when the wheel has scrolled the cursor's row out of sight. A
 // sidebar narrower than CollapsedBelow is drawn as the two bars with a mark
@@ -1518,13 +1593,14 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	if width < CollapsedBelow {
 		// The mark that expands the sidebar is where the mark that
 		// collapses it was: at the start of the first bar.
-		lines := make([]Line, max(height, 2))
+		lines := make([]Line, max(height, Bars))
+		lines[len(lines)-Bars] = Line{Bar: true}
 		lines[len(lines)-2] = Line{Spans: clipSpans([]Span{{"»", "key"}}, width), Bar: true}
 		lines[len(lines)-1] = Line{Bar: true}
 		return lines, -1
 	}
 	s.full = width
-	body := height - 2
+	body := height - Bars
 	if body < 1 {
 		body = 1
 	}
@@ -1600,11 +1676,14 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 		info = append(info, Span{", all unfolded", ""})
 		hint = keyHints("u", "puts the folds back", "?", "keys")
 	}
-	for _, spans := range [][]Span{info, hint} {
+	for _, spans := range [][]Span{meaning(s.rows[s.cursor]), info, hint} {
 		lines = append(lines, Line{Spans: clipSpans(spans, width), Bar: true})
 	}
 	return lines, s.cursor - s.top
 }
+
+// Bars is how many lines at the foot of the list are bars.
+const Bars = 3
 
 // keyHints draws a reminder of keys from pairs of a key's name and what
 // the key does.
@@ -1668,20 +1747,29 @@ func rowSpans(r Row) []Span {
 func baseSpans(r Row) []Span {
 	indent := strings.Repeat("  ", r.Depth)
 	var marks []Span
-	switch {
-	case r.Area && r.Waiting:
-		marks = append(marks, Span{" " + WaitingMark, "waiting"})
-	case r.Area && r.Folded && r.BeneathWaiting:
-		marks = append(marks, Span{" " + WaitingMark, "dim"})
+	if r.Alerts > 0 {
+		marks = append(marks, Span{fmt.Sprintf(" %s%d", AlertMark, r.Alerts), "blocking"})
+	}
+	if r.Area || r.Desk {
+		if token, style := r.Tally.Token(); token != "" {
+			token, stopped := strings.CutSuffix(token, "!")
+			marks = append(marks, Span{" " + token, style})
+			if stopped {
+				marks = append(marks, Span{"!", "blocking"})
+			}
+		}
 	}
 	if r.Open > 0 {
 		marks = append(marks, Span{fmt.Sprintf(" ?%d", r.Open), "question"})
-		if r.Blocking {
-			marks = append(marks, Span{"!", "blocking"})
-		}
 	}
-	if r.Area && r.Folded && r.Beneath > 0 {
-		marks = append(marks, Span{fmt.Sprintf(" +%d", r.Beneath), "dim"})
+	if r.Trials > 0 {
+		marks = append(marks, Span{" " + TrialMark, "question"})
+	}
+	if r.Blocking {
+		marks = append(marks, Span{"!", "blocking"})
+	}
+	if r.Decisions > 0 {
+		marks = append(marks, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
 	}
 	switch {
 	case r.Desk:
@@ -1702,10 +1790,7 @@ func baseSpans(r Row) []Span {
 		}
 		return append([]Span{{indent + fold + " " + r.Title, "area"}}, marks...)
 	}
-	symbol, style := WorkSymbol(r.Work, len(r.Bays) > 0 && !r.Gone)
-	if r.Waiting {
-		symbol, style = WaitingMark, "waiting"
-	}
+	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
 	if r.Gone {
 		spans = append(spans, Span{" (bay gone)", "dim"})
@@ -1716,56 +1801,89 @@ func baseSpans(r Row) []Span {
 	return spans
 }
 
-// WaitingMark is drawn in place of an item's work mark, or a bay's ↳,
-// while an agent in one of its bays waits for the person, and after an
-// area's title while a bay beneath the area waits.
+// WaitingMark is the mark of an item that needs the person. It is also
+// drawn in place of a bay's ↳ while the bay waits for the person, and
+// before the number of items that need the person after an area's title.
 const WaitingMark = "▶"
 
-// WorkSymbol returns the mark drawn before an item and its style: one for
-// each work state, and a dot for an item that has no bay.
-func WorkSymbol(work string, hasBay bool) (symbol, style string) {
-	if !hasBay {
-		return "·", "dim"
+// meaning returns the line that says in words what the mark on the row
+// means.
+func meaning(r Row) []Span {
+	switch {
+	case r.Desk:
+		spans := []Span{{"◆", "key"}, {" the whole tree: " + r.Words, ""}}
+		return spans
+	case r.Bay != "" && r.Gone:
+		return []Span{{"↳", "key"}, {" this bay no longer exists", ""}}
+	case r.Bay != "":
+		symbol := "↳"
+		if r.Waiting {
+			symbol = WaitingMark
+		}
+		return []Span{{symbol, "key"}, {" " + r.Words, ""}}
+	case r.Area:
+		token, _ := r.Tally.Token()
+		if token == "" {
+			token = "▾"
+		}
+		return []Span{{token, "key"}, {" " + r.Words, ""}}
 	}
-	switch work {
-	case "running":
-		return "●", "running"
-	case "ready":
-		return "○", "ready"
-	case "held":
-		return "◌", "held"
-	}
-	return " ", ""
+	symbol, _ := r.Mark.Symbol()
+	return []Span{{symbol, "key"}, {" " + r.Words, ""}}
 }
 
 // Legend explains the marks and styles of the rows, one line each.
 func Legend() []Line {
 	entry := func(mark Span, meaning string) Line {
-		pad := strings.Repeat(" ", max(1, 16-len([]rune(mark.Text))))
+		pad := strings.Repeat(" ", max(1, 16-TextWidth(mark.Text)))
 		return Line{Spans: []Span{{"  ", ""}, mark, {pad + meaning, ""}}}
 	}
-	return []Line{
-		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),
-		entry(Span{"● item", "running"}, "its agent is working"),
-		entry(Span{"○ item", "ready"}, "its agent is waiting for its next instruction"),
-		entry(Span{"◌ item", "held"}, "its work is held until something else happens"),
-		entry(Span{"· item", "dim"}, "it has no bay"),
-		entry(Span{WaitingMark + " item", "waiting"}, "an agent in its bay waits for you;"),
-		entry(Span{"", ""}, "after an area, in a bay beneath it"),
-		entry(Span{"↳ dock/bay", "bay"}, "one bay of an item that has several"),
-		entry(Span{"◆ " + deskLabel, "desk"}, "the agent session for the whole tree,"),
-		entry(Span{"", ""}, "with the questions about the whole tree"),
-		entry(Span{"?2", "question"}, "two questions wait for your answer;"),
-		entry(Span{"", ""}, "on an area, the total beneath it"),
-		entry(Span{"!", "blocking"}, "one of those questions holds up all work"),
+	item := func(m Mark, meaning string) Line {
+		symbol, style := m.Symbol()
+		return entry(Span{symbol + " item", style}, meaning)
+	}
+	lines := []Line{
+		entry(Span{"The mark before an item says who has the next move:", "heading"}, ""),
+		item(MarkNeedsYou, "needs you: a question or a trial waits, or a"),
+		entry(Span{"", ""}, "session waits for you to judge, try or type"),
+		item(MarkWorking, "an agent is working"),
+		item(MarkOutside, "waits on something outside, such as a hold"),
+		item(MarkLanding, "done and landing: its PR is open or merged"),
+		item(MarkIdle, "idle: nothing is moving and nothing is asked"),
+		item(MarkNoBay, "it has no bay"),
+		entry(Span{"After an item's name:", "heading"}, ""),
+		entry(Span{"?2", "question"}, "two questions wait for your answer"),
+		entry(Span{TrialMark, "question"}, "a trial waits for you to try it"),
+		entry(Span{"!", "blocking"}, "all work is stopped until you answer"),
+		entry(Span{"+3", "dim"}, "three decisions were made without you;"),
+		entry(Span{"", ""}, "dismiss or reverse them on the status page"),
 		entry(Span{"(back)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"(bay gone)", "dim"}, "the item's bay no longer exists"),
+		entry(Span{"Areas, bays and the desk:", "heading"}, ""),
+		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),
+		entry(Span{"▾ area " + WaitingMark + "3", "waiting"}, "three items in the area need you;"),
+		entry(Span{"", ""}, "with !, all work is stopped on one"),
+		entry(Span{"▾ area ●", "running"}, "nothing in the area needs you; the mark is"),
+		entry(Span{"", ""}, "the strongest in it: ● before ◌ before ✓"),
+		entry(Span{"↳ dock/bay", "bay"}, "one bay of an item that has several"),
+		entry(Span{WaitingMark + " dock/bay", "waiting"}, "that bay waits for you"),
+		entry(Span{"◆ " + deskLabel, "desk"}, "the agent session for the whole tree; its"),
+		entry(Span{"", ""}, "status page is the page for the whole tree"),
+		entry(Span{"◆ " + deskLabel + " " + AlertMark + "1", "blocking"}, "an alert concerns the whole tree, such"),
+		entry(Span{"", ""}, "as a failing main branch"),
+		entry(Span{"On the status page, what each bay's session says:", "heading"}, ""),
+	}
+	for _, m := range manifest.StateMarks {
+		lines = append(lines, entry(Span{m.Mark + " " + m.Word, ""}, m.Meaning))
+	}
+	return append(lines,
+		entry(Span{"Other marks:", "heading"}, ""),
 		entry(Span{"match", "match"}, "text the search found"),
 		entry(Span{"'a", "key"}, "a mark on the row; type 'a to go to it"),
 		entry(Span{"*2", "key"}, "the row is row 2 of the hotlist; type 2 to go to it"),
 		entry(Span{"shaded row", "shown"}, "the row the right side shows, when the"),
-		entry(Span{"", ""}, "cursor is on its area or its item"),
-	}
+		entry(Span{"", ""}, "cursor is on another row of the same item"),
+	)
 }
 
 // clipSpans shortens a line to width columns, ending it with "…".
@@ -1807,7 +1925,8 @@ func runeWidth(r rune) int {
 		return 0
 	case r >= 0x1100 && r <= 0x115F, r >= 0x2E80 && r <= 0xA4CF, r >= 0xAC00 && r <= 0xD7A3,
 		r >= 0xF900 && r <= 0xFAFF, r >= 0xFE30 && r <= 0xFE6F, r >= 0xFF00 && r <= 0xFF60,
-		r >= 0xFFE0 && r <= 0xFFE6, r >= 0x1F300 && r <= 0x1F64F, r >= 0x1F900 && r <= 0x1F9FF,
+		r >= 0xFFE0 && r <= 0xFFE6, r >= 0x1F300 && r <= 0x1F64F, r >= 0x1F680 && r <= 0x1F6FF,
+		r >= 0x1F900 && r <= 0x1F9FF, r >= 0x1FA70 && r <= 0x1FAFF, r == 0x270A, r == 0x270B,
 		r >= 0x20000 && r <= 0x3FFFD:
 		return 2
 	}
