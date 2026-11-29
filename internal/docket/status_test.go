@@ -852,3 +852,71 @@ func TestBangGoesToTheWholeTreesPageAndBackToTheRowItLeft(t *testing.T) {
 		t.Errorf("! on a status page: %v", a)
 	}
 }
+
+func TestMinusGoesToTheRowsParentAndTwoQuotesGoBack(t *testing.T) {
+	items := tree()
+	items["deep"] = Item{Name: "deep", Title: "Deep", Kind: "goal", Parent: ptr("restart"), Status: "open", Level: "front"}
+	items["top"] = Item{Name: "top", Title: "Top", Kind: "goal", Status: "open", Level: "front"}
+	s := NewSidebar(items)
+	to := func(name string) {
+		t.Helper()
+		s.Key("g")
+		for s.Current().Name != name {
+			if a := s.Key("j"); a == None {
+				t.Fatalf("no row named %s", name)
+			}
+		}
+	}
+	// From a bay's row to its item, to its area, to the desk.
+	to("sidebar loom/b19")
+	for _, want := range []string{"sidebar", "tooling", DeskRow} {
+		if a := s.Key("-"); a != Show || s.Current().Name != want {
+			t.Errorf("-: %v on %s, want %s", a, s.Current().Name, want)
+		}
+	}
+	// '' goes back to the row the last - left.
+	s.Key("'")
+	if a := s.Key("'"); a != Show || s.Current().Name != "tooling" {
+		t.Errorf("'': %v on %s", a, s.Current().Name)
+	}
+	// On the desk there is nowhere to go, and a notice says so.
+	s.Key("g")
+	if a := s.Key("-"); a != None || !s.Current().Desk || s.Notice() == "" {
+		t.Errorf("- on the desk: %v on %s, notice %q", a, s.Current().Name, s.Notice())
+	}
+	// An item under an item goes to that item; an item at the top of the
+	// tree goes to the desk.
+	to("deep")
+	if s.Key("-"); s.Current().Name != "restart" {
+		t.Errorf("- under an item: on %s", s.Current().Name)
+	}
+	to("top")
+	if s.Key("-"); !s.Current().Desk {
+		t.Errorf("- at the top of the tree: on %s", s.Current().Name)
+	}
+	// A row of the hotlist goes to its item's parent in the tree, also
+	// when the parent is in the hotlist itself.
+	to("people")
+	s.Key("*")
+	to("restart")
+	s.Key("*")
+	s.Key("g")
+	s.Key("j")
+	s.Key("j")
+	if cur := s.Current(); cur.Name != "restart" || !cur.HotRow {
+		t.Fatalf("on %+v, want restart in the hotlist", cur)
+	}
+	if s.Key("-"); s.Current().Name != "people" || s.Current().HotRow {
+		t.Errorf("- from the hotlist: on %+v", s.Current())
+	}
+	// A parent that a filter hides is brought in. Option-- sends F12 and
+	// -, which acts while a filter is typed.
+	to("restart")
+	for _, k := range []string{"F", "r", "e", "s", "t"} {
+		s.Key(k)
+	}
+	s.Key("f12")
+	if a := s.Key("-"); a != Show || s.Current().Name != "people" {
+		t.Errorf("F12 - under a filter: %v on %s", a, s.Current().Name)
+	}
+}

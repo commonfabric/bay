@@ -251,6 +251,8 @@ func (v *View) Setup() error {
 		// Option-r moves to the next row that needs the person. Option-g
 		// moves to the list and starts a search.
 		{"M-r", "send-keys", "-t", pane, "F12", "r"},
+		// Option-- goes to the row's parent.
+		{"M--", "send-keys", "-t", pane, "F12", "-"},
 		// Option-! goes to the status page for the whole tree, and back.
 		{"M-!", "send-keys", "-t", pane, "F12", "!"},
 		{"M-g", "select-pane", "-t", pane, "\\;", "send-keys", "-t", pane, "F12", "/"},
@@ -412,7 +414,7 @@ const (
 // ownKeys are the keys of bay's root table that the view binds itself.
 var ownKeys = map[string]bool{
 	"M-j": true, "M-k": true, "M-J": true, "M-K": true,
-	"M-h": true, "M-l": true, "M-r": true, "M-g": true, "M-?": true, "M-p": true, "M-!": true,
+	"M-h": true, "M-l": true, "M-r": true, "M-g": true, "M-?": true, "M-p": true, "M-!": true, "M--": true,
 }
 
 // chordTable names the view's copy of one of bay's chord key tables.

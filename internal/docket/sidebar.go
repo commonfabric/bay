@@ -814,6 +814,29 @@ func (s *Sidebar) moveToWaiting() bool {
 	return false
 }
 
+// toParent handles -. It moves the cursor to the row that holds the
+// cursor's row: from a bay's row to its item, from an item or an area to
+// the item or area it is under, and from a row at the top of the tree to
+// the desk. A row of the hotlist goes to what holds its item in the tree.
+// The row it leaves is the row that ” goes back to. A parent that is not
+// in the list is brought in as a jump to a mark brings a row in.
+func (s *Sidebar) toParent() Action {
+	row := s.Current()
+	if row.Desk {
+		s.notice = "the desk is the top of the tree"
+		return None
+	}
+	name, _, _ := strings.Cut(row.Name, " ")
+	parent := DeskRow
+	switch item := s.items[name]; {
+	case row.Bay != "" && !row.HotRow:
+		parent = name
+	case item.Parent != nil && *item.Parent != "" && *item.Parent != RootItem:
+		parent = *item.Parent
+	}
+	return s.jump("-", parent)
+}
+
 // wholeTree handles !. It moves the cursor to the desk's row, where the
 // right side shows the status page for the whole tree whatever it showed
 // before. Pressed again there, it returns the cursor to the row it left,
@@ -990,6 +1013,8 @@ func (s *Sidebar) key(key string) Action {
 		return State
 	case "!":
 		return s.wholeTree()
+	case "-":
+		return s.toParent()
 	case "B":
 		s.allBays = !s.allBays
 		s.rebuild()
