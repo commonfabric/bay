@@ -80,20 +80,28 @@ type Sidebar struct {
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
 	target      string            // the name typed so far of the item a status page asks the list to go to
 	treeFrom    string            // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
-	back        string            // the key (rowKey) of the row the cursor left on the last jump
-	notice      string            // what the last key has to tell the user
-	missing     map[string]bool   // the bays, as dock/bay, that do not exist
-	waiting     map[string]bool   // the bays, as dock/bay, whose agent waits for the person
-	states      map[string]string // for each bay, as dock/bay, that has one, its lifecycle state word
-	problems    int               // the problems docket doctor finds in docket's files
-	cursor      int
-	showing     string // the name of the row the right side was last asked to show
-	moved       bool   // the cursor's row left the list, and the cursor is on another row
-	top         int    // first row drawn
-	body        int    // rows the last Render had room for
-	scrolled    bool   // the wheel moved the rows since the last key
-	width       int    // columns the last Render had
-	full        int    // columns the last Render had when it was not collapsed
+	// jumps are the keys (rowKey) of the rows that jumps left, the oldest
+	// first, each once. jumpAt is the place in jumps of the row the cursor
+	// is on while Ctrl-o and Tab walk through them, and len(jumps) when
+	// the cursor is not on one of them. walking is set while such a walk
+	// moves the cursor, so that the walk does not add to the list.
+	jumps    []string
+	jumpAt   int
+	walking  bool
+	back     string            // the key (rowKey) of the row the cursor left on the last jump
+	notice   string            // what the last key has to tell the user
+	missing  map[string]bool   // the bays, as dock/bay, that do not exist
+	waiting  map[string]bool   // the bays, as dock/bay, whose agent waits for the person
+	states   map[string]string // for each bay, as dock/bay, that has one, its lifecycle state word
+	problems int               // the problems docket doctor finds in docket's files
+	cursor   int
+	showing  string // the name of the row the right side was last asked to show
+	moved    bool   // the cursor's row left the list, and the cursor is on another row
+	top      int    // first row drawn
+	body     int    // rows the last Render had room for
+	scrolled bool   // the wheel moved the rows since the last key
+	width    int    // columns the last Render had
+	full     int    // columns the last Render had when it was not collapsed
 }
 
 // NewSidebar returns a sidebar over items with the cursor on the first row.
@@ -209,7 +217,9 @@ func (s *Sidebar) mark(pending, key string) Action {
 			return None
 		}
 		if k := s.rowKeyed(s.back); k >= 0 && s.rows[k].HotRow {
-			s.cursor, s.back = k, rowKey(s.Current())
+			from := rowKey(s.Current())
+			s.cursor = k
+			s.leave(from)
 			return Show
 		}
 		return s.jump("''", strings.TrimPrefix(s.back, hotPrefix))
@@ -220,7 +230,7 @@ func (s *Sidebar) mark(pending, key string) Action {
 		from := rowKey(s.Current())
 		action := s.jumpHot(digitKey(key))
 		if action == Show {
-			s.back = from
+			s.leave(from)
 		}
 		return action
 	case !markKey(key):
@@ -256,7 +266,8 @@ func (s *Sidebar) mark(pending, key string) Action {
 func (s *Sidebar) jump(label, name string) Action {
 	from := rowKey(s.Current())
 	if name == DeskRow {
-		s.cursor, s.back = 0, from
+		s.cursor = 0
+		s.leave(from)
 		return Show
 	}
 	itemName, _, _ := strings.Cut(name, " ")
@@ -302,7 +313,8 @@ func (s *Sidebar) jump(label, name string) Action {
 		step()
 		s.rebuild()
 		if k := find(); k >= 0 {
-			s.cursor, s.back = k, from
+			s.cursor = k
+			s.leave(from)
 			return Show
 		}
 	}
@@ -638,10 +650,22 @@ func (s *Sidebar) ShownKey() string {
 }
 
 // ReturnTo puts the cursor on the row with the key ShownKey gave, and
-// records that the right side shows it. It reports whether the row is
-// listed.
+// records that the right side shows it. A row that is not in the list is
+// brought in: its level is shown. It reports whether the row could be
+// reached; a row whose item is closed or gone cannot.
 func (s *Sidebar) ReturnTo(key string) bool {
 	k := s.rowKeyed(key)
+	if key != "" && k < 0 && !strings.HasPrefix(key, hotPrefix) {
+		// The row is not in the list as it starts, as when its level is
+		// not shown. It is brought in as a jump brings a row in, without
+		// counting as a jump.
+		back := s.back
+		s.walking = true
+		if s.jump("", key) == Show {
+			k = s.cursor
+		}
+		s.walking, s.back, s.notice = false, back, ""
+	}
 	if key == "" || k < 0 {
 		return false
 	}
@@ -814,6 +838,65 @@ func (s *Sidebar) moveToWaiting() bool {
 	return false
 }
 
+// MaxJumps is how many rows the jump list keeps.
+const MaxJumps = 30
+
+// leave records that a jump has left the row with the given key. The row
+// is the one ” goes back to, and it joins the end of the jump list.
+func (s *Sidebar) leave(from string) {
+	s.back = from
+	if s.walking {
+		return
+	}
+	s.jumps = append(slices.DeleteFunc(s.jumps, func(k string) bool { return k == from }), from)
+	if len(s.jumps) > MaxJumps {
+		s.jumps = s.jumps[len(s.jumps)-MaxJumps:]
+	}
+	s.jumpAt = len(s.jumps)
+}
+
+// walkJumps moves the cursor back (dir -1) or forward (dir 1) through the
+// rows that jumps left, as Ctrl-o and Ctrl-i do in vim. The first step
+// back adds the row the cursor is on, so that stepping forward returns to
+// it. A row that has left the tree is passed over. The walk does not
+// change the list; the next jump adds to its end.
+func (s *Sidebar) walkJumps(dir int) Action {
+	here := rowKey(s.Current())
+	if s.jumpAt >= len(s.jumps) {
+		if dir > 0 || len(s.jumps) == 0 {
+			s.notice = "no later jump"
+			if dir < 0 {
+				s.notice = "no earlier jump"
+			}
+			return None
+		}
+		// The cursor is on no row of the list: it joins the end.
+		s.jumps = append(slices.DeleteFunc(s.jumps, func(k string) bool { return k == here }), here)
+		s.jumpAt = len(s.jumps) - 1
+	}
+	s.walking = true
+	defer func() { s.walking = false }()
+	for at := s.jumpAt + dir; at >= 0 && at < len(s.jumps); at += dir {
+		key := s.jumps[at]
+		action := None
+		if k := s.rowKeyed(key); k >= 0 {
+			s.cursor, action = k, Show
+			s.leave(here)
+		} else if !strings.HasPrefix(key, hotPrefix) {
+			action = s.jump("jump", key)
+		}
+		if action == Show {
+			s.jumpAt, s.notice = at, ""
+			return Show
+		}
+	}
+	s.notice = "no later jump"
+	if dir < 0 {
+		s.notice = "no earlier jump"
+	}
+	return None
+}
+
 // toParent handles -. It moves the cursor to the row that holds the
 // cursor's row: from a bay's row to its item, from an item or an area to
 // the item or area it is under, and from a row at the top of the tree to
@@ -852,7 +935,8 @@ func (s *Sidebar) wholeTree() Action {
 		return Show
 	}
 	from := rowKey(s.Current())
-	s.cursor, s.back, s.treeFrom = 0, from, from
+	s.cursor, s.treeFrom = 0, from
+	s.leave(from)
 	return Show
 }
 
@@ -977,7 +1061,8 @@ func (s *Sidebar) key(key string) Action {
 		}
 		return s.stepSibling(dir)
 	case "r":
-		if s.moveToWaiting() {
+		if from := rowKey(s.Current()); s.moveToWaiting() {
+			s.leave(from)
 			return Show
 		}
 		s.notice = "no row is waiting"
@@ -1013,6 +1098,10 @@ func (s *Sidebar) key(key string) Action {
 		return State
 	case "!":
 		return s.wholeTree()
+	case "ctrl-o":
+		return s.walkJumps(-1)
+	case "tab":
+		return s.walkJumps(1)
 	case "-":
 		return s.toParent()
 	case "B":
@@ -1034,7 +1123,12 @@ func (s *Sidebar) key(key string) Action {
 	case "[", "]":
 		return s.reorder(key == "]")
 	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-		return s.jumpHot(digitKey(key))
+		from := rowKey(s.Current())
+		action := s.jumpHot(digitKey(key))
+		if action == Show && from != rowKey(s.Current()) {
+			s.leave(from)
+		}
+		return action
 	case "x":
 		s.startClose(false)
 	case "X":
@@ -1370,7 +1464,7 @@ func (s *Sidebar) typeSearch(key string) Action {
 		}
 		s.search = s.query
 		if s.origin != rowKey(s.Current()) {
-			s.back = s.origin
+			s.leave(s.origin)
 		}
 		s.noticeWrap()
 		return Show
@@ -1407,7 +1501,7 @@ func (s *Sidebar) stepMatch(dir int) Action {
 		return None
 	}
 	if from != rowKey(s.Current()) {
-		s.back = from
+		s.leave(from)
 	}
 	s.noticeWrap()
 	if s.cursor == s.rowKeyed(from) {

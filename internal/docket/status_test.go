@@ -920,3 +920,132 @@ func TestMinusGoesToTheRowsParentAndTwoQuotesGoBack(t *testing.T) {
 		t.Errorf("F12 - under a filter: %v on %s", a, s.Current().Name)
 	}
 }
+
+func TestARestartedListReturnsToARowWhoseLevelIsNotShownAtTheStart(t *testing.T) {
+	// The list starts with the front level only, and the levels shown are
+	// not kept between starts. The row the right side showed is at the
+	// back level, so it is not in the list as it starts.
+	s := NewSidebar(tree())
+	if s.rowNamed("images") >= 0 {
+		t.Fatal("images is listed at the start; the test needs a row that is not")
+	}
+	if !s.ReturnTo("images") || s.Current().Name != "images" {
+		t.Errorf("after the restart the cursor is on %q, want images", s.Current().Name)
+	}
+	// Bringing the row in is not a jump: '' has no row to go back to.
+	s.Key("'")
+	if a := s.Key("'"); a != None || s.Current().Name != "images" {
+		t.Errorf("'' after the restart: %v on %s", a, s.Current().Name)
+	}
+	// A saved row whose item is closed or gone leaves the cursor at the top.
+	s = NewSidebar(tree())
+	for _, key := range []string{"old", "nothing", ""} {
+		if s.ReturnTo(key) || !s.Current().Desk {
+			t.Errorf("ReturnTo(%q): on %s", key, s.Current().Name)
+		}
+	}
+	// The list's startup calls after ReturnTo leave the cursor where it is.
+	s = NewSidebar(tree())
+	s.ReturnTo("tooling")
+	s.SetProblems(2)
+	s.SetWaiting(map[string]bool{"loom/b7": true})
+	s.SetStates(map[string]string{"bay/b8": "building"})
+	s.SetItems(tree())
+	if s.Current().Name != "tooling" {
+		t.Errorf("after the startup calls the cursor is on %q, want tooling", s.Current().Name)
+	}
+}
+
+func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
+	items := tree()
+	items["top"] = Item{Name: "top", Title: "Top", Kind: "goal", Status: "open", Level: "front"}
+	s := NewSidebar(items)
+	at := func() string { return s.Current().Name }
+	walk := func(key, want string) {
+		t.Helper()
+		if a := s.Key(key); a != Show || at() != want {
+			t.Errorf("%s: %v on %s, want %s", key, a, at(), want)
+		}
+	}
+	if a := s.Key("ctrl-o"); a != None || s.Notice() != "no earlier jump" {
+		t.Errorf("ctrl-o with no jump: %v %q", a, s.Notice())
+	}
+	for at() != "sidebar loom/b19" {
+		s.Key("j")
+	}
+	// Three jumps: to the item, to its area, to the desk.
+	s.Key("-")
+	s.Key("-")
+	s.Key("-")
+	if !s.Current().Desk {
+		t.Fatalf("on %s", at())
+	}
+	walk("ctrl-o", "tooling")
+	walk("ctrl-o", "sidebar")
+	walk("ctrl-o", "sidebar loom/b19")
+	if a := s.Key("ctrl-o"); a != None || s.Notice() != "no earlier jump" || at() != "sidebar loom/b19" {
+		t.Errorf("ctrl-o at the oldest: %v %q on %s", a, s.Notice(), at())
+	}
+	walk("tab", "sidebar")
+	walk("tab", "tooling")
+	walk("tab", DeskRow)
+	if a := s.Key("tab"); a != None || s.Notice() != "no later jump" {
+		t.Errorf("tab at the newest: %v %q", a, s.Notice())
+	}
+	// '' still switches between the last two rows, also after a walk.
+	walk("ctrl-o", "tooling")
+	s.Key("'")
+	walk("'", DeskRow)
+	s.Key("'")
+	walk("'", "tooling")
+	// A jump made in the middle of a walk joins the end of the list, and
+	// the walk back then starts from it.
+	s.Key("!")
+	walk("ctrl-o", "tooling")
+	// r, a search and a hotlist row are jumps too.
+	s = NewSidebar(items)
+	s.Key("r")
+	first := at()
+	for _, k := range []string{"/", "t", "o", "p", "enter"} {
+		s.Key(k)
+	}
+	if at() != "top" {
+		t.Fatalf("the search went to %s", at())
+	}
+	s.Key("*")
+	s.Key("g")
+	s.Key("1")
+	// Each row is in the list once, at the place of the last jump that
+	// left it: the desk was left twice, by r and by the hotlist's digit.
+	walk("ctrl-o", DeskRow)
+	walk("ctrl-o", first)
+	if a := s.Key("ctrl-o"); a != None || at() != first {
+		t.Errorf("ctrl-o at the oldest: %v on %s", a, at())
+	}
+	// A row that has left the tree is passed over.
+	s = NewSidebar(items)
+	for at() != "top" {
+		s.Key("j")
+	}
+	s.Key("-")
+	for at() != "restart" {
+		s.Key("j")
+	}
+	s.Key("-")
+	closed := tree()
+	s.SetItems(closed)
+	walk("ctrl-o", "restart")
+	if a := s.Key("ctrl-o"); a != None || at() != "restart" {
+		t.Errorf("ctrl-o past a row that is gone: %v on %s", a, at())
+	}
+	// Option-, and Option-. send F12 and the key, which act while a filter
+	// is typed; the keys themselves are read from the terminal's bytes.
+	if keys, _ := ParseKeys("\x0f\t"); len(keys) != 2 || keys[0] != "ctrl-o" || keys[1] != "tab" {
+		t.Errorf("ParseKeys = %v", keys)
+	}
+	s.Key("F")
+	s.Key("f12")
+	if a := s.Key("tab"); a != Show || at() != "people" {
+		t.Errorf("F12 tab while a filter is typed: %v on %s", a, at())
+	}
+}
