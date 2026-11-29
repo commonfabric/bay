@@ -1,0 +1,266 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/commonfabric/bay/internal/docket"
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+)
+
+func newDocketStatusCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "status <item>",
+		Short: "Show the status page of a docket item or area",
+		Long: `Show the status page of a docket item or area: its mark beside its state
+in words, the picture (the State section of its record), what needs you,
+what is in progress, what is left, and what finished recently. An area's
+page gathers the same from the open items beneath it. The page of the root
+item, _root, is the page for the whole tree and begins with the alerts.
+
+The docket view shows this page on its right side. In a terminal the page
+stays open and follows docket's changes. j and k choose an entry under
+"Needs you"; d dismisses a decision made without you, r reverses it, y
+accepts a trial, r on a trial says what to change, and c clears an alert.
+o shows the item's whole record. Without a terminal the page is printed.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runStatus(args[0])
+		},
+	}
+}
+
+// statusPage builds the status page of the named item from docket's
+// files, bay's state file and tmux.
+func statusPage(stateDir, name string, width int) (docket.Page, error) {
+	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
+	if err != nil {
+		return docket.Page{}, err
+	}
+	order, _ := docket.LoadRootOrder(stateDir)
+	var windows bayWindows
+	waiting := waitingBays(windows.load())
+	name = docket.Renamed(name, docket.Renames(items))
+	// The page for the whole tree lists what docket doctor finds.
+	var problems []docket.DoctorFinding
+	if name == docket.RootItem {
+		problems = doctorCache.findings(stateDir)
+	}
+	return docket.StatusPage(docket.PageSource{
+		Problems:  problems,
+		StateDir:  stateDir,
+		Items:     items,
+		RootOrder: order,
+		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missingBays(items)},
+		Now:       time.Now(),
+	}, name, width)
+}
+
+// doctorCheck keeps what docket doctor last found, and runs it again only
+// when docket has changed its files since.
+type doctorCheck struct {
+	stamp time.Time
+	done  bool
+	found []docket.DoctorFinding
+}
+
+var doctorCache doctorCheck
+
+func (c *doctorCheck) findings(stateDir string) []docket.DoctorFinding {
+	// docket rewrites this file whenever it changes an item.
+	var stamp time.Time
+	if info, err := os.Stat(filepath.Join(stateDir, "changed")); err == nil {
+		stamp = info.ModTime()
+	}
+	if !c.done || !stamp.Equal(c.stamp) {
+		c.stamp, c.done, c.found = stamp, true, doctorFindings()
+	}
+	return c.found
+}
+
+// doctorFindings runs docket doctor on docket's files and returns what it
+// finds. A check that cannot be run or read finds nothing.
+func doctorFindings() []docket.DoctorFinding {
+	ctx, cancel := context.WithTimeout(context.Background(), docketTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, docket.DoctorCommand[0], docket.DoctorCommand[1:]...).Output()
+	if err != nil {
+		return nil
+	}
+	findings, err := docket.DoctorFindings(out)
+	if err != nil {
+		return nil
+	}
+	return findings
+}
+
+// plainLines turns the output of a command into lines for a page.
+func plainLines(text string, width int) []docket.Line {
+	var lines []docket.Line
+	for _, l := range docket.Wrap(text, width) {
+		lines = append(lines, docket.Line{Spans: []docket.Span{{Text: " " + l}}})
+	}
+	return lines
+}
+
+// runDocket runs docket, waiting at most docketTimeout, and returns what
+// it printed. When it fails and
+// printed nothing, as when docket is not installed or does not finish in
+// time, the text says why.
+func runDocket(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), docketTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docket", args...).CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	switch {
+	case ctx.Err() != nil:
+		text = strings.TrimSpace(text + " did not finish in " + docketTimeout.String())
+	case err != nil && text == "":
+		text = err.Error()
+	}
+	return text, err
+}
+
+func runStatus(name string) error {
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return err
+	}
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
+		page, err := statusPage(stateDir, name, 100)
+		if err != nil {
+			return err
+		}
+		for _, line := range page.Lines {
+			fmt.Println(strings.TrimRight(line.String(), " "))
+		}
+		return nil
+	}
+	old, err := term.MakeRaw(fd)
+	if err != nil {
+		return err
+	}
+	defer term.Restore(fd, old)
+	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h")
+	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
+
+	view := docket.NewPageView(name)
+	size := func() (width, height int) {
+		width, height, err := term.GetSize(fd)
+		if err != nil {
+			return 100, 40
+		}
+		return width, height
+	}
+	// A page that cannot be built is shown as its error, and built again
+	// at the next change.
+	build := func() {
+		width, _ := size()
+		page, err := statusPage(stateDir, name, width)
+		if err != nil {
+			page = docket.Page{Lines: plainLines(err.Error(), width)}
+		}
+		view.SetPage(page)
+	}
+	last := ""
+	draw := func() {
+		width, height := size()
+		lines, cursor := view.Render(width, height)
+		var b strings.Builder
+		b.WriteString("\x1b[H")
+		for k, line := range lines {
+			text := line.String()
+			pad := strings.Repeat(" ", max(0, width-docket.TextWidth(text)))
+			switch {
+			case k == cursor:
+				b.WriteString("\x1b[7m" + text + pad + "\x1b[0m")
+			case line.Bar:
+				b.WriteString(barStyle)
+				for _, span := range line.Spans {
+					b.WriteString(barSpan(span))
+				}
+				b.WriteString(pad + "\x1b[0m")
+			default:
+				b.WriteString(styled(line))
+			}
+			b.WriteString("\x1b[K")
+			if k < len(lines)-1 {
+				b.WriteString("\r\n")
+			}
+		}
+		if out := b.String(); out != last {
+			last = out
+			fmt.Print(out)
+		}
+	}
+	// toList sends keys to the view's list. Outside the view there is no
+	// list, and the keys that need one say so.
+	toList := func(keys ...[]string) bool {
+		dv, err := newDocketView()
+		if err != nil {
+			return false
+		}
+		for _, k := range keys {
+			if _, err := realTmux(append([]string{"send-keys", "-t", dv.ListTarget()}, k...)...); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+
+	keys := make(chan string, 64)
+	go readKeys(keys)
+	resized := make(chan os.Signal, 1)
+	signal.Notify(resized, syscall.SIGWINCH)
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	build()
+	draw()
+	for {
+		select {
+		case key, ok := <-keys:
+			if !ok || key == "ctrl-c" {
+				return nil
+			}
+			switch view.Key(key) {
+			case docket.PageRun:
+				args := view.Request().Args
+				if out, err := runDocket(args...); err != nil {
+					view.SetNotice("docket " + args[0] + ": " + out)
+				}
+				build()
+			case docket.PageGo:
+				item := view.Request().Item
+				if !toList([]string{"F12", "@"}, []string{"-l", item}, []string{"Enter"}) {
+					view.SetNotice("this page is not in the docket view; " + item + " is the item to go to")
+				}
+			case docket.PageTree:
+				if !toList([]string{"F12", "!"}) {
+					view.SetNotice("this page is not in the docket view; 'bay docket status _root' shows the whole tree")
+				}
+			case docket.PageWindow:
+				if !toList([]string{"F8"}) {
+					view.SetNotice("this page is not in the docket view; there is no window to show")
+				}
+			case docket.PageRecord:
+				width, _ := size()
+				out, _ := runDocket("show", name)
+				view.ShowRecord(plainLines(out, width-2))
+			}
+		case <-resized:
+			build()
+		case <-tick.C:
+			build()
+		}
+		draw()
+	}
+}

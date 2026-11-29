@@ -72,7 +72,8 @@ func newEngine() (*engine.Engine, error) {
 // them, in one docket command. It does nothing when docket is not installed. Docket's items name
 // the bays of the user's own bay state, so it also does nothing in a test
 // and when XDG_DATA_HOME points bay at other state.
-// docketTimeout bounds how long closing a bay waits for docket.
+// docketTimeout bounds how long closing a bay, or a key on a status page,
+// waits for docket.
 const docketTimeout = 10 * time.Second
 
 func tellDocketBaysClosed(refs []string) {
