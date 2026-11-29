@@ -36,12 +36,12 @@ type Row struct {
 	// Tally is set on an area and on the desk: where the area and the
 	// shown items beneath it stand.
 	Tally     Tally
-	Words     string // what the row's mark means, in words
-	Open      int    // open questions
-	Trials    int    // open trials
-	Decisions int    // decisions made without the person, not yet dismissed
-	Alerts    int    // on the desk, the open alerts about the whole tree
-	Blocking  bool   // an open question or trial holds up all work
+	Open      int  // open questions
+	Trials    int  // open trials
+	Decisions int  // decisions made without the person, not yet dismissed
+	Alerts    int  // on the desk, the open alerts about the whole tree
+	Problems  int  // on the desk, the problems docket doctor finds in docket's files
+	Blocking  bool // an open question or trial holds up all work
 	Bays      []string
 	Bay       string // set on a row that stands for one bay of an item with several
 	Gone      bool   // none of the row's bays exists
@@ -86,6 +86,7 @@ type Sidebar struct {
 	missing     map[string]bool   // the bays, as dock/bay, that do not exist
 	waiting     map[string]bool   // the bays, as dock/bay, whose agent waits for the person
 	states      map[string]string // for each bay, as dock/bay, that has one, its lifecycle state word
+	problems    int               // the problems docket doctor finds in docket's files
 	cursor      int
 	showing     string // the name of the row the right side was last asked to show
 	moved       bool   // the cursor's row left the list, and the cursor is on another row
@@ -338,6 +339,18 @@ func (s *Sidebar) SetStates(states map[string]string) bool {
 	return true
 }
 
+// SetProblems tells the list how many problems docket doctor finds in
+// docket's files. The desk's row shows the number. It reports whether
+// that changed what the list shows.
+func (s *Sidebar) SetProblems(n int) bool {
+	if s.problems == n {
+		return false
+	}
+	s.problems = n
+	s.rebuild()
+	return true
+}
+
 // Facts returns what the list knows about the bays.
 func (s *Sidebar) Facts() Facts {
 	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing}
@@ -447,13 +460,9 @@ func (s *Sidebar) rebuild() {
 	if own.Mark == MarkNeedsYou {
 		tally.Add(own)
 	}
-	words := tally.Words()
-	if alerts > 0 {
-		words = count(alerts, "alert") + " about the whole tree; " + words
-	}
 	rows := []Row{{Name: DeskRow, Title: "ask about and reorganize the tree", Desk: true,
 		Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
-		Alerts: alerts, Tally: tally, Words: strings.Replace(words, " here", "", 1)}}
+		Alerts: alerts, Problems: s.problems, Tally: tally}}
 	place := map[string]int{}
 	for k, r := range hot {
 		place[r.Name] = k + 1
@@ -511,7 +520,7 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 				// the token for everything in it.
 				row := Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true, Bays: bays,
 					Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
-					Tally: areaTally, Words: areaTally.Words()}
+					Tally: areaTally}
 				if len(below) == 0 {
 					// An open area at a level shown is listed whatever is
 					// beneath it. It is marked empty when it has no open
@@ -546,7 +555,7 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 				}
 				stand := Stand(item, facts)
 				out = append(out, Row{Name: item.Name, Title: item.Title, Depth: depth,
-					Level: item.Level, Mark: stand.Mark, Words: stand.Words(), Open: stand.Questions,
+					Level: item.Level, Mark: stand.Mark, Open: stand.Questions,
 					Trials: stand.Trials, Decisions: stand.Decisions, Blocking: stand.Blocking,
 					Bays: bays, Gone: gone})
 				if len(bays) > 1 || s.allBays {
@@ -754,14 +763,7 @@ func (s *Sidebar) move(delta int) bool {
 func (s *Sidebar) bayRows(item Item, depth int) []Row {
 	var rows []Row
 	for _, ref := range item.BayRefs() {
-		words := "one bay of " + item.Name
-		if state := s.states[ref]; state != "" {
-			words += ": " + stateMeaning(state)
-		}
-		if s.waiting[ref] {
-			words += "; its session stopped and waits for input"
-		}
-		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title, Words: words,
+		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
 			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
 	}
 	return rows
@@ -1522,7 +1524,7 @@ func (s *Sidebar) click(line, column int) Action {
 	if s.width < CollapsedBelow {
 		return Expand
 	}
-	if line == s.body+1 {
+	if line == s.body {
 		if column < 2 {
 			return Collapse
 		}
@@ -1587,22 +1589,19 @@ func (s *Sidebar) Render(width, height int) ([]string, int) {
 }
 
 // RenderLines draws the sidebar as height lines of at most width columns.
-// The rows come first. The last three lines are bars: the first says in
-// words what the mark on the cursor's row means, the second says which
-// levels are shown, or shows the filter, and the third reminds of keys. The
+// The rows come first. The last line is a bar: it reminds of the key that
+// lists the keys, and says the list's mode when that is not the default. The
 // second result is the index of the cursor's line, which is outside the
 // rows when the wheel has scrolled the cursor's row out of sight. A
-// sidebar narrower than CollapsedBelow is drawn as the two bars with a mark
-// on the first of them, and no rows.
+// sidebar narrower than CollapsedBelow is drawn as the bar with a mark
+// on it, and no rows.
 func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	s.width = width
 	if width < CollapsedBelow {
 		// The mark that expands the sidebar is where the mark that
 		// collapses it was: at the start of the first bar.
 		lines := make([]Line, max(height, Bars))
-		lines[len(lines)-Bars] = Line{Bar: true}
-		lines[len(lines)-2] = Line{Spans: clipSpans([]Span{{"»", "key"}}, width), Bar: true}
-		lines[len(lines)-1] = Line{Bar: true}
+		lines[len(lines)-1] = Line{Spans: clipSpans([]Span{{"»", "key"}}, width), Bar: true}
 		return lines, -1
 	}
 	s.full = width
@@ -1634,62 +1633,57 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	for len(lines) < body {
 		lines = append(lines, Line{})
 	}
-	// In the bars, the names of keys and the mark that can be clicked
-	// have the style "key". The key that changes the levels is named
-	// beside them.
-	info := []Span{{"«", "key"}, {" " + levelNames[s.levels] + " (", ""}, {"a", "key"}, {")", ""}}
-	hint := keyHints("?", "keys", "/", "search", "F", "filter", "u", "unfold")
+	// The foot line reminds of the key that lists the keys, and says the
+	// list's mode when it is not the default: the levels shown, a filter,
+	// a search, every area unfolded. While a key waits for another key or
+	// for typing, the line shows that instead. The names of keys and the
+	// mark that can be clicked have the style "key".
+	foot := keyHints("?", "keys")
+	mode := func(text string) {
+		foot = append(foot, Span{" · " + text, ""})
+	}
+	prompt := func(text string, hints ...string) {
+		foot = append([]Span{{text + "  ", ""}}, keyHints(hints...)...)
+	}
+	if s.levels != 0 {
+		foot = append(foot, Span{" · " + levelNames[s.levels] + " (", ""}, Span{"a", "key"}, Span{")", ""})
+	}
 	switch {
 	case s.pending == "m":
-		info = []Span{{"«", "key"}, {" mark this row: press a letter", ""}}
-		hint = keyHints("esc", "cancels")
+		prompt("mark this row: press a letter", "esc", "cancels")
 	case s.pending == "'":
-		info = []Span{{"«", "key"}, {" go to a mark: press its letter", ""}}
-		hint = keyHints("'", "goes back", "esc", "cancels")
+		prompt("go to a mark: press its letter", "'", "goes back", "esc", "cancels")
 	case s.pending == "x" && s.bayClose.Gone:
-		info = []Span{{"«", "key"}, {" take " + s.bayClose.Ref + " off " + s.bayClose.Item + "?", ""}}
-		hint = keyHints("y", "takes it off", "esc", "cancels")
+		prompt("take "+s.bayClose.Ref+" off "+s.bayClose.Item+"?", "y", "takes it off", "esc", "cancels")
 	case s.pending == "x" && s.bayClose.Force:
-		info = []Span{{"«", "key"}, {" close " + s.bayClose.Ref + ", losing uncommitted changes?", ""}}
-		hint = keyHints("y", "closes it", "esc", "cancels")
+		prompt("close "+s.bayClose.Ref+", losing uncommitted changes?", "y", "closes it", "esc", "cancels")
 	case s.pending == "x" && s.bayClose.Ref != "":
-		info = []Span{{"«", "key"}, {" close bay " + s.bayClose.Ref + "?", ""}}
-		hint = keyHints("y", "closes it", "esc", "cancels")
+		prompt("close bay "+s.bayClose.Ref+"?", "y", "closes it", "esc", "cancels")
 	case s.pending == "x":
-		info = []Span{{"«", "key"}, {" close " + s.closing + "?", ""}}
-		hint = keyHints("f", "finished", "d", "dropped", "esc", "cancels")
+		prompt("close "+s.closing+"?", "f", "finished", "d", "dropped", "esc", "cancels")
 	case s.dropping:
-		info = []Span{{"«", "key"}, {" why drop it: " + tailText(s.reason, width-TextWidth("« why drop it: _")) + "_", ""}}
-		hint = keyHints("enter", "closes", "esc", "cancels")
+		foot = []Span{{"why drop it: " + tailText(s.reason, width-TextWidth("« why drop it: _")) + "_", ""}}
 	case s.typing:
-		prefix := " " + levelNames[s.levels] + " · filter: "
-		info = []Span{{"«", "key"}, {prefix + tailText(s.filter, width-TextWidth("«"+prefix+"_")) + "_", ""}}
-		hint = keyHints("enter", "keeps", "esc", "clears")
+		foot = []Span{{"filter: " + tailText(s.filter, width-TextWidth("« filter: _")) + "_", ""}}
 	case s.searching:
-		prefix := " " + levelNames[s.levels] + " · /"
-		info = []Span{{"«", "key"}, {prefix + tailText(s.query, width-TextWidth("«"+prefix+"_")) + "_", ""}}
-		hint = keyHints("enter", "goes there", "esc", "cancels")
+		foot = []Span{{"/" + tailText(s.query, width-TextWidth("« /_")) + "_", ""}}
 	case s.search != "":
 		if s.filter != "" {
-			info = append(info, Span{" · filter: " + s.filter, ""})
+			mode("filter: " + s.filter)
 		}
-		info = append(info, Span{" · " + s.searchStatus(), ""})
-		hint = keyHints("n", "next", "p", "previous", "esc", "clears", "?", "keys")
+		mode(s.searchStatus())
 	case s.filter != "":
-		info = append(info, Span{" · filter: " + s.filter, ""})
-		hint = keyHints("esc", "clears", "F", "filter again", "?", "keys")
+		mode("filter: " + s.filter)
 	case s.saved != nil:
-		info = append(info, Span{", all unfolded", ""})
-		hint = keyHints("u", "puts the folds back", "?", "keys")
+		mode("all unfolded")
 	}
-	for _, spans := range [][]Span{meaning(s.rows[s.cursor]), info, hint} {
-		lines = append(lines, Line{Spans: clipSpans(spans, width), Bar: true})
-	}
+	foot = append([]Span{{"«", "key"}, {" ", ""}}, foot...)
+	lines = append(lines, Line{Spans: clipSpans(foot, width), Bar: true})
 	return lines, s.cursor - s.top
 }
 
 // Bars is how many lines at the foot of the list are bars.
-const Bars = 3
+const Bars = 1
 
 // keyHints draws a reminder of keys from pairs of a key's name and what
 // the key does.
@@ -1756,6 +1750,9 @@ func baseSpans(r Row) []Span {
 	if r.Alerts > 0 {
 		marks = append(marks, Span{fmt.Sprintf(" %s%d", AlertMark, r.Alerts), "blocking"})
 	}
+	if r.Problems > 0 {
+		marks = append(marks, Span{fmt.Sprintf(" %s%d", ProblemMark, r.Problems), "held"})
+	}
 	if r.Area || r.Desk {
 		if token, style := r.Tally.Token(); token != "" {
 			token, stopped := strings.CutSuffix(token, "!")
@@ -1812,32 +1809,6 @@ func baseSpans(r Row) []Span {
 // before the number of items that need the person after an area's title.
 const WaitingMark = "▶"
 
-// meaning returns the line that says in words what the mark on the row
-// means.
-func meaning(r Row) []Span {
-	switch {
-	case r.Desk:
-		spans := []Span{{"◆", "key"}, {" the whole tree: " + r.Words, ""}}
-		return spans
-	case r.Bay != "" && r.Gone:
-		return []Span{{"↳", "key"}, {" this bay no longer exists", ""}}
-	case r.Bay != "":
-		symbol := "↳"
-		if r.Waiting {
-			symbol = WaitingMark
-		}
-		return []Span{{symbol, "key"}, {" " + r.Words, ""}}
-	case r.Area:
-		token, _ := r.Tally.Token()
-		if token == "" {
-			token = "▾"
-		}
-		return []Span{{token, "key"}, {" " + r.Words, ""}}
-	}
-	symbol, _ := r.Mark.Symbol()
-	return []Span{{symbol, "key"}, {" " + r.Words, ""}}
-}
-
 // Legend explains the marks and styles of the rows, one line each.
 func Legend() []Line {
 	entry := func(mark Span, meaning string) Line {
@@ -1878,6 +1849,8 @@ func Legend() []Line {
 		entry(Span{"", ""}, "status page is the page for the whole tree"),
 		entry(Span{"◆ " + deskLabel + " " + AlertMark + "1", "blocking"}, "an alert concerns the whole tree, such"),
 		entry(Span{"", ""}, "as a failing main branch"),
+		entry(Span{"◆ " + deskLabel + " " + ProblemMark + "2", "held"}, "docket doctor finds two problems in"),
+		entry(Span{"", ""}, "docket's files; the desk's page lists them"),
 		entry(Span{"On the status page, what each bay's session says:", "heading"}, ""),
 	}
 	for _, m := range manifest.StateMarks {
@@ -1966,10 +1939,4 @@ func clipText(text string, width int) string {
 		}
 	}
 	return text
-}
-
-// NoticeLine is a bar showing note, on one line of at most width columns.
-func NoticeLine(note string, width int) Line {
-	note = strings.Join(strings.Fields(note), " ")
-	return Line{Spans: clipSpans([]Span{{Text: note}}, width), Bar: true}
 }

@@ -932,18 +932,30 @@ session:
   | red `!` | All work on the item is stopped until you answer |
   | dim `+3` | Three decisions were made without you. They do not change the item's mark. Dismiss or reverse them on the status page |
   | red `▲1` on the desk's row | An alert concerns the whole tree, such as a failing main branch (`docket alert`) |
+  | red `✗2` on the desk's row | `docket doctor` finds two problems in docket's files; the status page for the whole tree lists them |
   | dim `(back)` | The item's level, when it is not front |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
-  The three shaded lines at the bottom describe the view and are not rows.
-  The first says in words what the mark on the cursor's row means, such as
-  `▶ needs you: 2 questions and a trial`. The second says which levels are
-  shown, or shows the filter or the search (`/text 2 of 5`). The last one
-  reminds of keys. While `docket doctor`
-  finds problems in docket's files, the last line says how many instead.
-  `docket doctor` lists them, and `docket doctor --fix` makes the repairs
-  that need no judgement. The view runs the check each time docket's files
-  change, in the background, without the slow check that each bay exists.
+  The one dim line at the foot of the list is not a row. It reads `? keys`,
+  and it says the list's mode only when that is not the default: the
+  levels shown when they are more than front, a filter, a search
+  (`/text 2 of 5`), or that every area is unfolded. While a key waits for
+  another key or for typing (a filter, a search, a mark's letter, the
+  reason for dropping an item), the line shows that instead. What a mark
+  means is in the legend (`?`) and on the status page (`s`).
+
+  What a key has to tell you, such as that no row needs you or that the
+  cursor is at the last sibling, is shown for three seconds across the
+  bottom row of the terminal and then goes. It is shown the same way
+  whichever side the keyboard is on, and while the list is collapsed or
+  hidden. No line of the screen is kept for it.
+
+  Lasting conditions are on the desk's row. While `docket doctor` finds
+  problems in docket's files, the desk's row shows their number as `✗2`,
+  and the status page for the whole tree lists them. `docket doctor` also
+  lists them and says what would repair each. The view runs the check each
+  time docket's files change, in the background, without the slow check
+  that each bay exists.
   When the list's program ends with an error or is killed, its pane stays
   and its last line says `List ended. Run: docket view` and how it ended.
   Running `bay docket view` (or `docket view`) again, in any terminal,
@@ -986,7 +998,8 @@ An area's page gathers the same from the area and the open items beneath
 it at every level: counts, the entries that need you under each item's
 mark, the items in progress, waiting outside and landing, the items that
 are idle or record what is left, and the items closed in the last seven
-days. The page for the whole tree begins with the alerts. A page follows
+days. The page for the whole tree begins with the alerts and with the
+problems `docket doctor` finds in docket's files. A page follows
 docket's changes while it is shown.
 
 Keys on a status page:
@@ -1035,14 +1048,14 @@ Press `?` in the list for a popup of every key and of the marks above; `q`,
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Move down / up one row; the right side shows the row the cursor is on |
-| `n` / `p` | With no search set: move to the next / previous row with the same parent, passing over everything inside the rows skipped, folded or not. Areas are siblings of each other, and so are the bay rows of one item and the rows of the hotlist. At the first or last sibling the cursor stays and the shaded line says so, as `last under docket`; there is no wrap. With a search set: go to the next / previous match |
+| `n` / `p` | With no search set: move to the next / previous row with the same parent, passing over everything inside the rows skipped, folded or not. Areas are siblings of each other, and so are the bay rows of one item and the rows of the hotlist. At the first or last sibling the cursor stays and a notice says so, as `last under docket`; there is no wrap. With a search set: go to the next / previous match |
 | `J` / `K` | Move down / up ten rows |
 | `r` | Move to the next row that needs you (`▶`), from the last row to the first. On an item that lists its bays, the stop is the row of the bay that waits. An area or the desk is a stop when it needs you on its own account, as with a question of its own |
 | `g` / `G` | Go to the first / last row |
 | `Enter` | Move to the right side. On an area, the right side shows the area's own bay, or else its status page |
 | `Space` | Fold or unfold the area under the cursor |
 | `u` | Unfold every area; `u` again puts the folds back as they were, dropping folds made in between. The areas above the cursor's row stay unfolded |
-| `/` | Search the text the rows show (an item's name, an area's title, a bay on its own row) in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The shaded line shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted. `Esc` clears the search |
+| `/` | Search the text the rows show (an item's name, an area's title, a bay on its own row) in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted. `Esc` clears the search |
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
 | `x` | Close the item or area under the cursor: then `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it. Esc gives up. An item or area with open items under it is not closed, including items at levels not shown, and neither is an item that lists more than one bay. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
@@ -1058,7 +1071,7 @@ Press `?` in the list for a popup of every key and of the marks above; `q`,
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |
-| Click | Go to the row; a click on an area row the cursor is already on folds or unfolds it; on `«` in the shaded line, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
+| Click | Go to the row; a click on an area row the cursor is already on folds or unfolds it; on `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
 | Drag | On the line between the panes, change the list's width. Expanding a collapsed list gives it the width it had. A double click on that line gives the first width again. The width is saved, and the list starts at it the next time the view starts |
 | Wheel | Scroll the list. The cursor stays on its row, which can go out of sight; the next key brings it back |
 | `?` | Show the keys |
@@ -1085,7 +1098,7 @@ Keys from either side of the `_docket` session:
 
 The keys that move the cursor, fold, or use marks from either side work
 while the list is collapsed and while a pane of the view is zoomed. When the list cannot be
-seen, the row's name is shown for a moment at the bottom of the terminal.
+seen, the row's name is shown for three seconds on the bottom row of the terminal.
 
 Bay's other `Option` keys, such as `Option+s`, `Option+a` and the
 `Option+o` menus, act on the bay shown on the right: the view binds

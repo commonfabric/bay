@@ -47,13 +47,36 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 	order, _ := docket.LoadRootOrder(stateDir)
 	var windows bayWindows
 	waiting := waitingBays(windows.load())
+	name = docket.Renamed(name, docket.Renames(items))
+	// The page for the whole tree lists what docket doctor finds.
+	var problems []docket.DoctorFinding
+	if name == docket.RootItem {
+		problems = doctorFindings()
+	}
 	return docket.StatusPage(docket.PageSource{
+		Problems:  problems,
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,
 		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missingBays(items)},
 		Now:       time.Now(),
-	}, docket.Renamed(name, docket.Renames(items)), width)
+	}, name, width)
+}
+
+// doctorFindings runs docket doctor on docket's files and returns what it
+// finds. A check that cannot be run or read finds nothing.
+func doctorFindings() []docket.DoctorFinding {
+	ctx, cancel := context.WithTimeout(context.Background(), docketTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, docket.DoctorCommand[0], docket.DoctorCommand[1:]...).Output()
+	if err != nil {
+		return nil
+	}
+	findings, err := docket.DoctorFindings(out)
+	if err != nil {
+		return nil
+	}
+	return findings
 }
 
 // plainLines turns the output of a command into lines for a page.

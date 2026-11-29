@@ -885,7 +885,8 @@ item `_root`; the list's first row, the desk, stands for it. An item that
 `item.json`. A bay whose item is an old name is shown under the item, and
 the view's marks, hotlist, folds and cursor move to the new name. Each
 time docket's files change it runs `docket doctor --files --json`, which
-changes nothing, and shows a line while it finds problems.
+changes nothing, and shows the number of problems it finds on the desk's
+row; the status page of `_root` lists them.
 
 Each item's row begins with one mark that says who has the next move:
 `▶` needs the person, `●` an agent is working, `‖` waits on something

@@ -10,8 +10,7 @@ const KeysHelp = `In the list:
                   the rows they skip, folded or not. Areas count as
                   siblings, and so do the bay rows of one item and the
                   rows of the hotlist. At the first or last sibling the
-                  cursor stays, and the line above the key reminder
-                  says so. With a search set, go to the next or
+                  cursor stays, and a notice says so. With a search set, go to the next or
                   previous match
   J, K            move down or up ten rows
   r               move to the next row that needs you (▶), from the last
@@ -30,7 +29,7 @@ const KeysHelp = `In the list:
                   keeps the search, shows the cursor's row and sets n and
                   p to go between matches; Esc returns the cursor and the
                   folds. A match in a folded area unfolds it. The line
-                  above the key reminder shows /text 2 of 5, and how many
+                  at the foot shows /text 2 of 5, and how many
                   more matches the levels not shown hold. n and p wrap at
                   the ends and say so. An item and its bay rows are one
                   match. Matches are highlighted. Esc clears the search
@@ -79,8 +78,8 @@ const KeysHelp = `In the list:
   X               on a bay's row, close the bay even with
                   uncommitted changes, which are lost (y confirms)
   a               show more levels: front, then front + back, then
-                  front + back + shelved; the line above the key
-                  reminder says which
+                  front + back + shelved; the line at the foot says
+                  which when it is more than front
   s               switch the right side between each row's window and
                   its status page: the row's mark beside its state in
                   words, the picture, what needs you, what is in
@@ -131,7 +130,10 @@ From either side:
 
 Option-J, -K, -r, -N, -P, Option-Space and the mark keys work while
 the list is collapsed or the right side is zoomed, and the row's name is
-then shown for a moment.
+then shown on the bottom row of the terminal.
+What a key has to tell you is shown there too, for three seconds, from
+either side. The list's one line at the foot reads ? keys, and says the
+levels, a filter or a search only when they are not the default.
 Every other key, including the tmux prefix, goes to the window on the
 right.
 

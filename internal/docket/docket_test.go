@@ -1107,7 +1107,7 @@ func TestClickGoesToTheRowFoldsAnAreaAndIgnoresLinesBelowTheRows(t *testing.T) {
 	// A click counts from the first row drawn, not the first row.
 	s = NewSidebar(tree())
 	s.Key("G")
-	s.Render(30, 5) // room for the last two rows
+	s.Render(30, 3) // room for the last two rows
 	rows := s.Rows()
 	last := len(rows) - 1
 	if rows[last].Area || rows[last-1].Area {
@@ -1130,7 +1130,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	s := NewSidebar(items)
 	rows := s.Rows()
 	first := func() string {
-		lines, _ := s.Render(30, 8) // five rows and the three bars
+		lines, _ := s.Render(30, 6) // five rows and the bar
 		return lines[0]
 	}
 	top := first()
@@ -1148,7 +1148,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	if s.Current().Name != rows[0].Name {
 		t.Errorf("the wheel moved the cursor to %s", s.Current().Name)
 	}
-	if _, cursor := s.Render(30, 8); cursor >= 0 && cursor < 5 {
+	if _, cursor := s.Render(30, 6); cursor >= 0 && cursor < 5 {
 		t.Errorf("the cursor's row is drawn at line %d after scrolling past it", cursor)
 	}
 	// A click lands on the row drawn under it.
@@ -1163,7 +1163,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	}
 	// The next key brings the cursor's row back into sight.
 	s.Key("k")
-	if _, cursor := s.Render(30, 8); cursor < 0 || cursor >= 5 {
+	if _, cursor := s.Render(30, 6); cursor < 0 || cursor >= 5 {
 		t.Errorf("after a key the cursor's row is not drawn: line %d", cursor)
 	}
 }
@@ -1207,14 +1207,14 @@ func TestLevelsCycleAndTheHeadingSaysWhichAreShown(t *testing.T) {
 	items["someday"] = Item{Name: "someday", Kind: "goal", Parent: ptr("people"), Status: "open", Level: "shelved", Created: "2"}
 	s := NewSidebar(items)
 	for _, c := range []struct{ heading, has, lacks string }{
-		{"« front (a)", "restart", "later someday"},
-		{"« front + back (a)", "restart later", "someday"},
-		{"« front + back + shelved (a)", "restart later someday", ""},
-		{"« front (a)", "restart", "later someday"},
+		{"« ? keys", "restart", "later someday"},
+		{"« ? keys · front + back (a)", "restart later", "someday"},
+		{"« ? keys · front + back + shelved (a)", "restart later someday", ""},
+		{"« ? keys", "restart", "later someday"},
 	} {
 		lines, _ := s.Render(40, 30)
 		got := names(s)
-		if lines[28] != c.heading {
+		if lines[29] != c.heading {
 			t.Errorf("the bar above the key reminder = %q, want %q", lines[28], c.heading)
 		}
 		for _, name := range strings.Fields(c.has) {
@@ -1244,8 +1244,8 @@ func TestUnfoldAllShowsEveryAreaAndPutsTheFoldsBack(t *testing.T) {
 	if got := names(s); !strings.Contains(got, "restart") {
 		t.Errorf("unfold all left people folded: %s", got)
 	}
-	if lines, _ := s.Render(60, 30); !strings.Contains(lines[28], "all unfolded") {
-		t.Errorf("the bar does not say every area is unfolded: %q", lines[28])
+	if lines, _ := s.Render(60, 30); !strings.Contains(lines[29], "all unfolded") {
+		t.Errorf("the bar does not say every area is unfolded: %q", lines[29])
 	}
 	// A fold made in between is dropped when the folds are put back.
 	for s.Current().Name != "tooling" {
@@ -1273,11 +1273,11 @@ func TestCollapseAndExpandByKeyAndByClick(t *testing.T) {
 	if a := s.Key("b"); a != Collapse {
 		t.Errorf("b: %v", a)
 	}
-	// Of 20 lines, 18 are rows and line 18 is the bar with the mark.
-	if a := s.Click(18, 0); a != Collapse {
+	// Of 20 lines, 19 are rows and line 19 is the bar with the mark.
+	if a := s.Click(19, 0); a != Collapse {
 		t.Errorf("click on the mark: %v", a)
 	}
-	for _, at := range [][2]int{{18, 9}, {19, 0}} {
+	for _, at := range [][2]int{{19, 9}, {20, 0}} {
 		if a := s.Click(at[0], at[1]); a != None || !s.Current().Desk {
 			t.Errorf("click on a bar at %v: %v on %s", at, a, s.Current().Name)
 		}
@@ -1287,7 +1287,7 @@ func TestCollapseAndExpandByKeyAndByClick(t *testing.T) {
 	}
 	lines, cursor := s.Render(CollapsedWidth, 20)
 	// The mark that expands is on the line where the mark that collapses was.
-	if len(lines) != 20 || lines[18] != "»" || strings.TrimSpace(strings.Join(lines[:18], "")+lines[19]) != "" || cursor != -1 {
+	if len(lines) != 20 || lines[19] != "»" || strings.TrimSpace(strings.Join(lines[:19], "")) != "" || cursor != -1 {
 		t.Errorf("collapsed: %q, cursor %d", lines, cursor)
 	}
 	if a := s.Key("b"); a != Expand {
@@ -1337,14 +1337,14 @@ func TestKeysSentByTmuxWorkWhileAFilterIsBeingTyped(t *testing.T) {
 	}
 }
 
-func TestRowsAreStyledByKindAndTheLastThreeLinesAreBars(t *testing.T) {
+func TestRowsAreStyledByKindAndTheLastLineIsABar(t *testing.T) {
 	s := NewSidebar(tree())
 	lines, _ := s.RenderLines(60, 12)
-	if len(lines) != 12 || !lines[9].Bar || !lines[10].Bar || !lines[11].Bar {
-		t.Fatalf("%d lines; bars: %v %v %v", len(lines), lines[9].Bar, lines[10].Bar, lines[11].Bar)
+	if len(lines) != 12 || !lines[11].Bar {
+		t.Fatalf("%d lines; bar: %v", len(lines), lines[11].Bar)
 	}
 	styleOf := func(text string) string {
-		for _, line := range lines[:9] {
+		for _, line := range lines[:11] {
 			if line.Bar {
 				t.Errorf("a row is drawn as a bar: %q", line.String())
 			}
@@ -1371,15 +1371,15 @@ func TestRowsAreStyledByKindAndTheLastThreeLinesAreBars(t *testing.T) {
 			t.Errorf("Symbol of %v = %q %q", c.mark, symbol, style)
 		}
 	}
-	// In the bars, the names of keys and the mark to click are styled as
+	// In the bar, the names of keys and the mark to click are styled as
 	// keys, and what each key does is not.
 	bars := map[string]string{}
-	for _, line := range lines[10:] {
+	for _, line := range lines[11:] {
 		for _, span := range line.Spans {
 			bars[strings.TrimSpace(span.Text)] = span.Style
 		}
 	}
-	for text, want := range map[string]string{"«": "key", "a": "key", "?": "key", "/": "key", "F": "key", "keys": "", "search": "", "filter": ""} {
+	for text, want := range map[string]string{"«": "key", "?": "key", "keys": ""} {
 		if got, ok := bars[text]; !ok || got != want {
 			t.Errorf("in the bars %q is drawn as %q (present %v), want %q", text, got, ok, want)
 		}
@@ -1933,25 +1933,6 @@ func TestLoadRootOrderReadsRootJSON(t *testing.T) {
 	}
 }
 
-func TestNoticeLineFitsTheWidth(t *testing.T) {
-	for _, note := range []string{
-		strings.Repeat("a long message ", 20),
-		"two\nlines " + strings.Repeat("x", 100),
-		strings.Repeat("漢字", 40),
-		"short",
-	} {
-		for _, width := range []int{CollapsedBelow, 30, 80} {
-			text := NoticeLine(note, width).String()
-			if strings.ContainsAny(text, "\r\n") {
-				t.Errorf("notice %q has a line break", text)
-			}
-			if w := TextWidth(text); w > width {
-				t.Errorf("notice %q is %d columns, want at most %d", text, w, width)
-			}
-		}
-	}
-}
-
 func TestRenderedLinesFitTheWidth(t *testing.T) {
 	s := NewSidebar(tree())
 	lines, _ := s.RenderLines(30, 10)
@@ -1972,7 +1953,7 @@ func TestLongFindTextShowsItsEnd(t *testing.T) {
 		s.Key(string(r))
 	}
 	lines, _ := s.Render(30, 10)
-	bar := lines[len(lines)-2]
+	bar := lines[len(lines)-1]
 	if TextWidth(bar) > 30 || !strings.HasSuffix(bar, "XYZ_") || !strings.Contains(bar, "…") {
 		t.Errorf("find bar %q (%d columns) should end with the typed end", bar, TextWidth(bar))
 	}
@@ -2438,7 +2419,7 @@ func TestSearchMovesToMatchesAndNAndPFollowThem(t *testing.T) {
 
 func lastButOne(s *Sidebar) string {
 	lines, _ := s.RenderLines(80, 16)
-	return lines[len(lines)-2].String()
+	return lines[len(lines)-1].String()
 }
 
 func TestSearchWithNoMatchLeavesTheCursorAndTheEarlierSearch(t *testing.T) {

@@ -31,6 +31,10 @@ const (
 // about the whole tree.
 const AlertMark = "▲"
 
+// ProblemMark is drawn on the desk row, before the number of problems
+// docket doctor finds in docket's files.
+const ProblemMark = "✗"
+
 // TrialMark is drawn on a row while a trial waits for the person.
 const TrialMark = "✋"
 

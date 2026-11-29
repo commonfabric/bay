@@ -316,16 +316,19 @@ func missingBays(items map[string]docket.Item) map[string]bool {
 	return missing
 }
 
-// barStyle draws the lines that describe the view: light grey text on a
-// dark grey background. barKey draws the name of a key in such a line in
-// bold white, and barText returns to the bar's own text.
+// noticeMillis is how long a notice stays on the terminal's bottom row.
+const noticeMillis = 3000
+
+// barStyle draws the line at the foot of the list and of a status page:
+// dim text. barKey draws the name of a key in such a line in bold, and
+// barText returns to the line's own text.
 const (
-	barStyle = "\x1b[48;5;237;38;5;250m"
+	barStyle = "\x1b[2m"
 	// shownStyle draws the row the right side shows while the cursor is
 	// on another row: white text on a grey background.
 	shownStyle = "\x1b[48;5;240;38;5;255m"
-	barKey     = "\x1b[1;97m"
-	barText    = "\x1b[22;38;5;250m"
+	barKey     = "\x1b[22;1m"
+	barText    = "\x1b[22;2m"
 )
 
 // styled returns a line with the terminal codes for its styles.
@@ -750,9 +753,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 	}
 	forgetHotlist()
 	// docket doctor checks docket's files after each load, in the
-	// background, and the list shows a line while it finds problems. A load
-	// during a check starts one more check when it ends.
-	problems := 0
+	// background, and the desk's row shows how many problems it finds. A
+	// load during a check starts one more check when it ends.
 	checked := make(chan int, 1)
 	checking, again := false, false
 	check := func() {
@@ -762,12 +764,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}
 		checking = true
 		go func() {
-			out, err := exec.Command(docket.DoctorCommand[0], docket.DoctorCommand[1:]...).Output()
-			n, parseErr := docket.DoctorProblems(out)
-			if err != nil || parseErr != nil {
-				n = 0
-			}
-			checked <- n
+			checked <- len(doctorFindings())
 		}()
 	}
 	check()
@@ -782,6 +779,14 @@ func runSidebar(view *docket.View, stateDir string) error {
 		_ = view.SetWidth(view.Width)
 	}
 	widths := listWidth{drawn: view.Width, saved: view.Width, window: view.WindowWidth()}
+	// What a key has to tell the person is shown for a few seconds across
+	// the bottom row of the terminal, from whichever side the key came,
+	// and whether or not the list can be seen. The list has no line for it.
+	flash := func(text string) {
+		if text != "" {
+			_, _ = realTmux("display-message", "-d", fmt.Sprint(noticeMillis), tmuxText(strings.Join(strings.Fields(text), " ")))
+		}
+	}
 	note := ""
 	draw := func() {
 		width, height, err := term.GetSize(fd)
@@ -797,13 +802,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if save {
 				_ = saveWidth(bayPaths().DocketViewWidth, oldWidthFile(stateDir), width)
 			}
-		}
-		shown := note
-		if shown == "" {
-			shown = docket.DoctorNotice(problems)
-		}
-		if shown != "" && !sidebar.Collapsed() {
-			lines[len(lines)-1] = docket.NoticeLine(shown, width)
 		}
 		var b strings.Builder
 		b.WriteString("\x1b[H")
@@ -838,7 +836,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	reload := func() {
 		items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 		if err != nil {
-			note = err.Error()
+			flash(err.Error())
 			return
 		}
 		sidebar.SetItems(items)
@@ -875,8 +873,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if key == "ctrl-c" {
 				// The view's tmux keys send keys to this pane, so the list
 				// keeps running.
-				note = "the list keeps running; ? shows how to leave the view"
-				draw()
+				flash("the list keeps running; ? shows how to leave the view")
 				continue
 			}
 			note = ""
@@ -973,12 +970,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 			}
 			if action != docket.Show && action != docket.ShowAndFocus {
 				action = docket.None
-				// A note the list cannot show, such as the answer to a
-				// bookmark key pressed on the right side, is shown for a
-				// moment at the bottom of the terminal.
-				if note != "" && (sidebar.Collapsed() || view.ListHidden()) {
-					_, _ = realTmux("display-message", "-d", "1500", tmuxText(note))
-				}
 			}
 			// While more keys are waiting, only the cursor moves. The row
 			// is shown once the keys stop, so a held key does not show
@@ -1004,15 +995,16 @@ func runSidebar(view *docket.View, stateDir string) error {
 				// A collapsed list, or one hidden by a zoomed right
 				// pane, cannot show where the cursor is, so the row's
 				// name is shown for a moment.
-				if sidebar.Collapsed() || view.ListHidden() {
+				if note == "" && (sidebar.Collapsed() || view.ListHidden()) {
 					row := sidebar.Current()
-					name := row.Name
+					note = row.Name
 					if row.Area {
-						name = "area: " + row.Title
+						note = "area: " + row.Title
 					}
-					_, _ = realTmux("display-message", "-d", "1500", tmuxText(name))
 				}
 			}
+			flash(note)
+			note = ""
 		case <-resized:
 		case n := <-checked:
 			checking = false
@@ -1020,10 +1012,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 				again = false
 				check()
 			}
-			if n == problems {
+			if !sidebar.SetProblems(n) {
 				continue
 			}
-			problems = n
 		case <-tick.C:
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
 			changed = sidebar.SetStates(windows.states) || changed

@@ -156,32 +156,75 @@ func TestTheDeskRowCountsTheAlertsAboutTheWholeTree(t *testing.T) {
 	if got := (Line{Spans: rowSpans(desk)}).String(); got != "◆ the desk ▲1 ▶2!" {
 		t.Errorf("desk row drawn as %q", got)
 	}
-	if desk.Words != "an alert about the whole tree; 2 items need you; all work is stopped on one" {
-		t.Errorf("desk words = %q", desk.Words)
+}
+
+func TestTheFootIsOneLineThatSaysTheModeOnlyWhenItIsNotTheDefault(t *testing.T) {
+	s := NewSidebar(tree())
+	foot := func() string {
+		lines, _ := s.RenderLines(60, 12)
+		for k, line := range lines {
+			if line.Bar != (k == 11) {
+				t.Fatalf("line %d: bar %v", k, line.Bar)
+			}
+		}
+		return lines[11].String()
+	}
+	if got := foot(); got != "« ? keys" {
+		t.Errorf("default foot = %q", got)
+	}
+	// Moving the cursor changes nothing at the foot: no line says the
+	// cursor's mark in words.
+	s.Key("j")
+	s.Key("j")
+	if got := foot(); got != "« ? keys" {
+		t.Errorf("foot on an item = %q", got)
+	}
+	s.Key("a")
+	if got := foot(); got != "« ? keys · front + back (a)" {
+		t.Errorf("foot with more levels = %q", got)
+	}
+	s.Key("a")
+	s.Key("a")
+	s.Key("u")
+	if got := foot(); got != "« ? keys · all unfolded" {
+		t.Errorf("foot with every area unfolded = %q", got)
+	}
+	s.Key("u")
+	for _, key := range []string{"F", "s", "i", "d"} {
+		s.Key(key)
+	}
+	// While something is typed, the foot shows it.
+	if got := foot(); got != "« filter: sid_" {
+		t.Errorf("foot while a filter is typed = %q", got)
+	}
+	s.Key("enter")
+	if got := foot(); got != "« ? keys · filter: sid" {
+		t.Errorf("foot with a filter = %q", got)
+	}
+	s.Key("esc")
+	s.Key("m")
+	if got := foot(); got != "« mark this row: press a letter  esc cancels" {
+		t.Errorf("foot while a mark's letter is awaited = %q", got)
+	}
+	s.Key("esc")
+	// A collapsed list is the bar with the mark that expands it.
+	lines, _ := s.RenderLines(CollapsedBelow-1, 12)
+	if got := lines[11].String(); got != "»" || !lines[11].Bar || lines[10].Bar {
+		t.Errorf("collapsed foot = %q", got)
 	}
 }
 
-func TestTheFirstBarSaysTheCursorsMarkInWords(t *testing.T) {
+func TestTheDeskRowCountsTheProblemsDocketDoctorFinds(t *testing.T) {
 	s := NewSidebar(tree())
-	bar := func() string {
-		lines, _ := s.RenderLines(100, 12)
-		if !lines[9].Bar {
-			t.Fatalf("line 9 is not a bar")
-		}
-		return lines[9].String()
+	if !s.SetProblems(3) || s.SetProblems(3) {
+		t.Error("SetProblems reported a change wrongly")
 	}
-	for _, want := range []string{
-		"◆ the whole tree: 2 items need you; all work is stopped on one",
-		"▶1! an item here needs you; all work is stopped on one",
-		"▶ needs you: a question; all work is stopped until you answer",
-		"▶1 an item here needs you",
-		"▶ needs you: a question",
-		"↳ one bay of sidebar",
-	} {
-		if got := bar(); got != want {
-			t.Errorf("on %s the bar says %q, want %q", s.Current().Name, got, want)
-		}
-		s.Key("j")
+	if got := drawn(s)[DeskRow]; got != "◆ the desk ✗3 ▶2!" {
+		t.Errorf("desk row drawn as %q", got)
+	}
+	s.SetProblems(0)
+	if got := drawn(s)[DeskRow]; got != "◆ the desk ▶2!" {
+		t.Errorf("desk row with no problems drawn as %q", got)
 	}
 }
 
@@ -388,6 +431,7 @@ func TestAnAreasStatusPageGathersTheItemsBeneathIt(t *testing.T) {
 
 func TestTheRootsStatusPageBeginsWithTheAlerts(t *testing.T) {
 	src := statusState(t)
+	src.Problems = []DoctorFinding{{Subject: "restart", Problem: "its parent is missing", Repair: "set a parent"}}
 	page, err := StatusPage(src, RootItem, 200)
 	if err != nil {
 		t.Fatal(err)
@@ -403,6 +447,7 @@ func TestTheRootsStatusPageBeginsWithTheAlerts(t *testing.T) {
 		"a1  alert · 2h ago · from loom/b2 · fix: sidebar ▶ needs you: a question and the session in loom/b19 stopped and waits for input",
 		"main fails in loom at abc123",
 		"alert a2 cleared (2026-11-27): the fleet was down -> restarted",
+		" Problems in docket's files\n   restart: its parent is missing (repair: set a parent)",
 		"old closed as finished",
 	} {
 		if !strings.Contains(text, want) {

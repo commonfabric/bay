@@ -36,6 +36,9 @@ type PageSource struct {
 	RootOrder []string
 	Facts     Facts
 	Now       time.Time
+	// Problems are what docket doctor finds in docket's files. The page
+	// for the whole tree lists them.
+	Problems []DoctorFinding
 }
 
 // pageBuilder collects the lines of a page.
@@ -417,6 +420,14 @@ func (b *pageBuilder) area(area Item, state string) {
 				b.entry(area, q)
 			}
 		}
+	}
+
+	if area.Name == RootItem && len(b.src.Problems) > 0 {
+		b.heading("Problems in docket's files")
+		for _, f := range b.src.Problems {
+			b.text("held", f.Text())
+		}
+		b.text("dim", "docket doctor lists them and says what would repair each.")
 	}
 
 	b.heading("Picture")
