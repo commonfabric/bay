@@ -436,6 +436,7 @@ bay new auth-fix --dir ~/projects/foo    # external bay
 bay new auth-fix --branch fix-auth       # checkout or create branch
 bay new auth-fix --agent                 # with dock's default agent
 bay new auth-fix --description "Login flow fixes"
+bay new auth-fix --background            # stay on the current window
 ```
 
 `home` is reserved. `bay new home` fails with guidance to use
@@ -668,6 +669,45 @@ it is fast enough to run on every docket command:
   { "dock": "loom", "bay": "b42", "item": "people-restart", "role": "helper", "state": "pr" }
 ]
 ```
+
+#### `bay spinoff <name>`
+
+Move a topic of this conversation to its own docket item and session, so
+that this session can return to its own topic. Use it when the person asks
+to spin a topic off.
+
+```
+bay spinoff view-search --title "Search the list" \
+    --purpose "why the item exists and what done means" \
+    --state "where the discussion stopped, in a few lines" \
+    --brief brief.md --since "words from the message where the topic began"
+bay spinoff ... --wait            # save it, without a bay or an agent
+bay spinoff --show view-search    # what an agent would be given; changes nothing
+bay spinoff --start view-search   # create the bay and start the agent
+```
+
+`--brief` (a file, or `-` for standard input) becomes the item's Handoff.
+Put in it what was said, what was decided or rejected and why, and what is
+open. `--since` takes words found in exactly one message of the person or
+another session; the messages from there on are saved in a file, without
+tool output, and the Handoff names it. It works in Claude sessions; in
+others use `--no-messages`.
+
+The new item goes under the current item when that is an area, and beside
+it when that is a goal. `--under <item>` or `--top` overrides this.
+`--from <item>` names the original when the bay has no item. The move is
+logged on the original. The bay is created without leaving the current
+window, at once, without a check of the machine's load. The agent is
+started with an instruction to begin from the item's record; an agent
+started in the bay any other way is given no instruction.
+
+`--start` works on any open item that has no primary bay.
+
+Afterwards, in the original session: say what moved, which item has it, and
+what is still open here. Do not take the topic up again. If it is raised
+here, pass the message on to the new item's session (`bay who <bay>` gives
+its address). The new session sends one line when a decision affects the
+original and when its item closes; longer conversations are fine.
 
 #### `bay state [id] [<state>]`
 

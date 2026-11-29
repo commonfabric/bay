@@ -186,6 +186,14 @@ func (r *Real) NewWindow(session string, name string, cwd string) (string, error
 	return strings.TrimSpace(out), nil
 }
 
+func (r *Real) NewWindowInBackground(session string, name string, cwd string) (string, error) {
+	out, err := run("new-window", "-d", "-a", "-t", exactSession(session), "-n", name, "-c", cwd, "-P", "-F", "#{window_id}")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
 func (r *Real) KillWindow(windowID string) error {
 	return runSilent("kill-window", "-t", windowID)
 }
@@ -568,6 +576,10 @@ func (r *Real) MoveWindow(session, windowID string, targetIndex int) error {
 
 func (r *Real) MoveWindowAfter(session, windowID, afterWindowID string) error {
 	return runSilent("move-window", "-a", "-s", sessionWindow(session, windowID), "-t", sessionWindow(session, afterWindowID))
+}
+
+func (r *Real) MoveWindowAfterInBackground(session, windowID, afterWindowID string) error {
+	return runSilent("move-window", "-d", "-a", "-s", sessionWindow(session, windowID), "-t", sessionWindow(session, afterWindowID))
 }
 
 // DisplayPopup opens a tmux popup running the given command.

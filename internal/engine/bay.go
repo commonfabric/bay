@@ -23,6 +23,8 @@ type BayNewOptions struct {
 	Branch       string // git branch to checkout (creates it if new)
 	Item         string // docket item the bay works on (optional)
 	Role         string // role within the item; empty = primary (requires Item)
+	Prompt       string // first instruction for a claude or codex agent (optional)
+	Background   bool   // keep the session's current window current
 }
 
 // BayNew creates a new bay with surfaces.
@@ -82,6 +84,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if opts.Prompt != "" && !e.takesPrompt(agentName) {
+		return nil, fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agentName)
 	}
 
 	if opts.Dir != "" {
@@ -145,6 +150,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 
 	// Resolve agent args.
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agentName, m)
+	if opts.Prompt != "" {
+		launchArgs = append(append([]string{}, launchArgs...), opts.Prompt)
+	}
 
 	// rollbackWorktree cleans up a worktree on failure.
 	rollbackWorktree := func() {
@@ -172,13 +180,17 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	// Create tmux window and position it at the end of existing bay
 	// windows so new bays appear rightmost in the tab bar.
 	initialWindowLabel := BayCompactLabel(&manifest.Bay{Name: displayName, Path: bayPath})
-	windowID, err := e.Tmux.NewWindow(dockName, initialWindowLabel, bayPath)
+	newWindow := e.Tmux.NewWindow
+	if opts.Background {
+		newWindow = e.Tmux.NewWindowInBackground
+	}
+	windowID, err := newWindow(dockName, initialWindowLabel, bayPath)
 	if err != nil {
 		rollbackWorktree()
 		return nil, fmt.Errorf("creating tmux window: %w", err)
 	}
 	e.cleanPlaceholders(dockName)
-	e.positionNewWindow(dockName, windowID, "", m)
+	e.positionNewWindow(dockName, windowID, "", opts.Background, m)
 
 	// Get the first pane in the new window.
 	panes, _ := e.Tmux.ListPanes(windowID)
@@ -1860,9 +1872,10 @@ func nextBayDir(wtDir string, dock *manifest.Dock) string {
 // matches manifest order. For a new bay (bayID==""), the window goes
 // after the last window of the last existing bay. For a new surface in
 // an existing bay, it goes after the last window of that bay.
+// In the background, the session's current window stays current.
 // If m is nil the manifest is loaded; callers with a pre-loaded manifest
 // can pass it to avoid a second read.
-func (e *Engine) positionNewWindow(dockName, windowID, bayID string, m *manifest.Manifest) {
+func (e *Engine) positionNewWindow(dockName, windowID, bayID string, background bool, m *manifest.Manifest) {
 	if m == nil {
 		var err error
 		m, err = e.LoadManifest()
@@ -1897,7 +1910,11 @@ func (e *Engine) positionNewWindow(dockName, windowID, bayID string, m *manifest
 	}
 
 	if afterID != "" && afterID != windowID {
-		_ = e.Tmux.MoveWindowAfter(dockName, windowID, afterID)
+		move := e.Tmux.MoveWindowAfter
+		if background {
+			move = e.Tmux.MoveWindowAfterInBackground
+		}
+		_ = move(dockName, windowID, afterID)
 	}
 }
 

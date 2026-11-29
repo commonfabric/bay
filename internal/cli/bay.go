@@ -109,6 +109,7 @@ func newBayNewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.Description, "description", "", "short description shown in picker/ls/tree (~40 chars)")
 	cmd.Flags().StringVar(&opts.Item, "item", "", "docket item the bay works on")
 	cmd.Flags().StringVar(&opts.Role, "role", "", "role within the item (omit for the item's primary bay; needs --item)")
+	cmd.Flags().BoolVar(&opts.Background, "background", false, "stay on the current window instead of switching to the new bay")
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "suppress output")
 	cmd.Flags().Lookup("agent").NoOptDefVal = "default"
 
