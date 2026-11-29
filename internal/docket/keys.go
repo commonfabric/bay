@@ -78,8 +78,8 @@ const KeysHelp = `In the list:
   X               on a bay's row, close the bay even with
                   uncommitted changes, which are lost (y confirms)
   a               show more levels: front, then front + back, then
-                  front + back + shelved; the line at the foot says
-                  which when it is more than front
+                  front + back + shelved; the line at the foot shows
+                  (fb) or (fbs) when it is more than front
   s               switch the right side between each row's window and
                   its status page: the row's mark beside its state in
                   words, the picture, what needs you, what is in
@@ -132,8 +132,10 @@ Option-J, -K, -r, -N, -P, Option-Space and the mark keys work while
 the list is collapsed or the right side is zoomed, and the row's name is
 then shown on the bottom row of the terminal.
 What a key has to tell you is shown there too, for three seconds, from
-either side. The list's one line at the foot reads ? keys, and says the
-levels, a filter or a search only when they are not the default.
+either side, and the next key acts at once. The list's one line at the
+foot reads ? keys, and says the levels, a filter or a search only when
+they are not the default. Its right end repeats the desk's alerts and
+problems when there are any.
 Every other key, including the tmux prefix, goes to the window on the
 right.
 

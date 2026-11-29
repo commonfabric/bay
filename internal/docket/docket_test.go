@@ -1029,6 +1029,23 @@ func TestSetupStartsAPaneAgainWhoseProgramHasEnded(t *testing.T) {
 	}
 }
 
+func TestSetupPutsMessagesAtTheBottomInTheViewsSessionsOnly(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{}}
+	v := newFakeView(f)
+	if err := v.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	if f.ran("set-option -t =_docket: status-position bottom") != 1 ||
+		f.ran("set-option -t =_docket-aux: status-position bottom") != 1 {
+		t.Errorf("calls: %v", f.calls)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "status-position") && (strings.Contains(c, " -g") || !strings.Contains(c, "-t =_docket")) {
+			t.Errorf("status-position was set outside the view's sessions: %s", c)
+		}
+	}
+}
+
 func TestSetupMakesTheViewWindowInASessionThatLostIt(t *testing.T) {
 	// The view's session is alive with another window, and its view
 	// window is gone.
@@ -1208,8 +1225,8 @@ func TestLevelsCycleAndTheHeadingSaysWhichAreShown(t *testing.T) {
 	s := NewSidebar(items)
 	for _, c := range []struct{ heading, has, lacks string }{
 		{"« ? keys", "restart", "later someday"},
-		{"« ? keys · front + back (a)", "restart later", "someday"},
-		{"« ? keys · front + back + shelved (a)", "restart later someday", ""},
+		{"« ? keys (fb)", "restart later", "someday"},
+		{"« ? keys (fbs)", "restart later someday", ""},
 		{"« ? keys", "restart", "later someday"},
 	} {
 		lines, _ := s.Render(40, 30)

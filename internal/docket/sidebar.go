@@ -7,8 +7,6 @@ import (
 	"sort"
 	"strings"
 	"unicode"
-
-	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // DeskRow is the name of the row for the desk, the agent session attached
@@ -1633,21 +1631,48 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	for len(lines) < body {
 		lines = append(lines, Line{})
 	}
-	// The foot line reminds of the key that lists the keys, and says the
-	// list's mode when it is not the default: the levels shown, a filter,
-	// a search, every area unfolded. While a key waits for another key or
-	// for typing, the line shows that instead. The names of keys and the
-	// mark that can be clicked have the style "key".
-	foot := keyHints("?", "keys")
-	mode := func(text string) {
-		foot = append(foot, Span{" · " + text, ""})
-	}
+	lines = append(lines, Line{Spans: s.foot(width), Bar: true})
+	return lines, s.cursor - s.top
+}
+
+// levelTags says which levels are shown, in the style of the tag after a
+// row that is not at the front: nothing for front alone, (fb) for front
+// and back, (fbs) for all three.
+var levelTags = []string{"", "(fb)", "(fbs)"}
+
+// footPart is one part of the foot line. A part with a larger drop is
+// left out sooner when the line does not fit; a part with drop 0 stays.
+type footPart struct {
+	spans []Span
+	drop  int
+}
+
+// foot draws the line at the foot of the list in exactly width columns.
+//
+// On the left it reminds of the key that lists the keys, and says the
+// list's mode when that is not the default: the levels shown, a filter,
+// a search, every area unfolded. While a key waits for another key or for
+// typing, the left shows that instead. On the right it repeats what the
+// desk's row says, so that it is seen wherever the list is scrolled: the
+// alerts and the problems in docket's files in a strong colour, and the
+// number of items that need the person; nothing when all are zero.
+//
+// A line too long for the list leaves out its least important parts
+// first, and is then cut.
+func (s *Sidebar) foot(width int) []Span {
+	var left, right []footPart
+	add := func(drop int, spans ...Span) { left = append(left, footPart{spans, drop}) }
 	prompt := func(text string, hints ...string) {
-		foot = append([]Span{{text + "  ", ""}}, keyHints(hints...)...)
+		left = []footPart{{[]Span{{text, ""}}, 0}}
+		if len(hints) > 0 {
+			left = append(left, footPart{append([]Span{{"  ", ""}}, keyHints(hints...)...), 5})
+		}
 	}
-	if s.levels != 0 {
-		foot = append(foot, Span{" · " + levelNames[s.levels] + " (", ""}, Span{"a", "key"}, Span{")", ""})
+	add(4, keyHints("?", "keys")...)
+	if tag := levelTags[s.levels]; tag != "" {
+		add(3, Span{" " + tag, ""})
 	}
+	prompting := true
 	switch {
 	case s.pending == "m":
 		prompt("mark this row: press a letter", "esc", "cancels")
@@ -1662,24 +1687,79 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	case s.pending == "x":
 		prompt("close "+s.closing+"?", "f", "finished", "d", "dropped", "esc", "cancels")
 	case s.dropping:
-		foot = []Span{{"why drop it: " + tailText(s.reason, width-TextWidth("« why drop it: _")) + "_", ""}}
+		prompt("why drop it: " + tailText(s.reason, width-TextWidth("« why drop it: _")) + "_")
 	case s.typing:
-		foot = []Span{{"filter: " + tailText(s.filter, width-TextWidth("« filter: _")) + "_", ""}}
+		prompt("filter: " + tailText(s.filter, width-TextWidth("« filter: _")) + "_")
 	case s.searching:
-		foot = []Span{{"/" + tailText(s.query, width-TextWidth("« /_")) + "_", ""}}
-	case s.search != "":
+		prompt("/" + tailText(s.query, width-TextWidth("« /_")) + "_")
+	default:
+		prompting = false
 		if s.filter != "" {
-			mode("filter: " + s.filter)
+			add(2, Span{" · filter: " + s.filter, ""})
 		}
-		mode(s.searchStatus())
-	case s.filter != "":
-		mode("filter: " + s.filter)
-	case s.saved != nil:
-		mode("all unfolded")
+		if s.search != "" {
+			add(1, Span{" · " + s.searchStatus(), ""})
+		}
+		if s.saved != nil && s.filter == "" && s.search == "" {
+			add(5, Span{" · all unfolded", ""})
+		}
 	}
-	foot = append([]Span{{"«", "key"}, {" ", ""}}, foot...)
-	lines = append(lines, Line{Spans: clipSpans(foot, width), Bar: true})
-	return lines, s.cursor - s.top
+	// What the desk's row says. While something is typed or a key is
+	// awaited, it gives way first.
+	if desk := s.rows[0]; desk.Desk {
+		drop := 0
+		if prompting {
+			drop = 7
+		}
+		if desk.Alerts > 0 {
+			right = append(right, footPart{[]Span{{fmt.Sprintf(" %s%d", AlertMark, desk.Alerts), "blocking"}}, drop})
+		}
+		if desk.Problems > 0 {
+			right = append(right, footPart{[]Span{{fmt.Sprintf(" %s%d", ProblemMark, desk.Problems), "blocking"}}, drop})
+		}
+		if len(right) > 0 && desk.Tally.Need > 0 {
+			right = append(right, footPart{[]Span{{fmt.Sprintf(" %s%d", WaitingMark, desk.Tally.Need), ""}}, 6})
+		}
+	}
+	join := func(parts []footPart) []Span {
+		var spans []Span
+		for _, p := range parts {
+			spans = append(spans, p.spans...)
+		}
+		return spans
+	}
+	spanWidth := func(spans []Span) int {
+		n := 0
+		for _, sp := range spans {
+			n += TextWidth(sp.Text)
+		}
+		return n
+	}
+	const mark = 2 // the collapse mark and the space after it
+	for mark+spanWidth(join(left))+spanWidth(join(right)) > width {
+		// Leave out the part that matters least.
+		side, at, most := &left, -1, 0
+		for _, parts := range []*[]footPart{&left, &right} {
+			for k, p := range *parts {
+				if p.drop > most {
+					side, at, most = parts, k, p.drop
+				}
+			}
+		}
+		if at < 0 {
+			break
+		}
+		*side = slices.Delete(*side, at, at+1)
+	}
+	rightSpans := join(right)
+	leftSpans := clipSpans(join(left), max(0, width-mark-spanWidth(rightSpans)))
+	line := append([]Span{{"«", "key"}, {" ", ""}}, leftSpans...)
+	if len(rightSpans) > 0 {
+		pad := width - mark - spanWidth(leftSpans) - spanWidth(rightSpans)
+		line = append(line, Span{strings.Repeat(" ", max(0, pad)), ""})
+		line = append(line, rightSpans...)
+	}
+	return clipSpans(line, width)
 }
 
 // Bars is how many lines at the foot of the list are bars.
@@ -1751,7 +1831,7 @@ func baseSpans(r Row) []Span {
 		marks = append(marks, Span{fmt.Sprintf(" %s%d", AlertMark, r.Alerts), "blocking"})
 	}
 	if r.Problems > 0 {
-		marks = append(marks, Span{fmt.Sprintf(" %s%d", ProblemMark, r.Problems), "held"})
+		marks = append(marks, Span{fmt.Sprintf(" %s%d", ProblemMark, r.Problems), "blocking"})
 	}
 	if r.Area || r.Desk {
 		if token, style := r.Tally.Token(); token != "" {
@@ -1809,61 +1889,66 @@ func baseSpans(r Row) []Span {
 // before the number of items that need the person after an area's title.
 const WaitingMark = "▶"
 
-// Legend explains the marks and styles of the rows, one line each.
-func Legend() []Line {
-	entry := func(mark Span, meaning string) Line {
-		pad := strings.Repeat(" ", max(1, 16-TextWidth(mark.Text)))
-		return Line{Spans: []Span{{"  ", ""}, mark, {pad + meaning, ""}}}
-	}
+// legendEntry is one line of the legend: a mark and what it means.
+func legendEntry(mark Span, meaning string) Line {
+	pad := strings.Repeat(" ", max(1, 16-TextWidth(mark.Text)))
+	return Line{Spans: []Span{{"  ", ""}, mark, {pad + meaning, ""}}}
+}
+
+// MarkLegend explains the six marks that begin an item's row, which say
+// who has the next move. It is the start of the legend.
+func MarkLegend() []Line {
 	item := func(m Mark, meaning string) Line {
 		symbol, style := m.Symbol()
-		return entry(Span{symbol + " item", style}, meaning)
+		return legendEntry(Span{symbol + " item", style}, meaning)
 	}
-	lines := []Line{
-		entry(Span{"The mark before an item says who has the next move:", "heading"}, ""),
-		item(MarkNeedsYou, "needs you: a question or a trial waits, or a"),
-		entry(Span{"", ""}, "session waits for you to judge, try or type"),
+	return []Line{
+		item(MarkNeedsYou, "needs you: a question, a trial, a session"),
 		item(MarkWorking, "an agent is working"),
 		item(MarkOutside, "waits on something outside, such as a hold"),
 		item(MarkLanding, "done and landing: its PR is open or merged"),
 		item(MarkIdle, "idle: nothing is moving and nothing is asked"),
 		item(MarkNoBay, "it has no bay"),
-		entry(Span{"After an item's name:", "heading"}, ""),
+	}
+}
+
+// Legend explains every mark and style of the rows, one line each. It
+// begins with MarkLegend.
+func Legend() []Line {
+	return append(MarkLegend(), OtherLegend()...)
+}
+
+// OtherLegend is the legend after the six marks of MarkLegend.
+func OtherLegend() []Line {
+	entry := legendEntry
+	return []Line{
 		entry(Span{"?2", "question"}, "two questions wait for your answer"),
 		entry(Span{TrialMark, "question"}, "a trial waits for you to try it"),
 		entry(Span{"!", "blocking"}, "all work is stopped until you answer"),
-		entry(Span{"+3", "dim"}, "three decisions were made without you;"),
-		entry(Span{"", ""}, "dismiss or reverse them on the status page"),
+		entry(Span{"+3", "dim"}, "three decisions made without you; see s"),
 		entry(Span{"(back)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"(bay gone)", "dim"}, "the item's bay no longer exists"),
-		entry(Span{"Areas, bays and the desk:", "heading"}, ""),
 		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),
-		entry(Span{"▾ area " + WaitingMark + "3", "waiting"}, "three items in the area need you;"),
-		entry(Span{"", ""}, "with !, all work is stopped on one;"),
-		entry(Span{"", ""}, "?2 and +3 after it are the area's own"),
-		entry(Span{"▾ area ●", "dim"}, "nothing in the area needs you; the mark is"),
-		entry(Span{"", ""}, "the strongest in it: ● before "+OutsideMark+" before ✓"),
+		entry(Span{"▾ area " + WaitingMark + "3", "waiting"}, "three items in the area need you; with !,"),
+		entry(Span{"", ""}, "all work is stopped on one; ?2 and +3"),
+		entry(Span{"", ""}, "after it are the area's own"),
+		entry(Span{"▾ area ●", "dim"}, "nothing in it needs you; its strongest"),
+		entry(Span{"", ""}, "mark: ● before "+OutsideMark+" before ✓"),
 		entry(Span{"↳ dock/bay", "bay"}, "one bay of an item that has several"),
 		entry(Span{WaitingMark + " dock/bay", "waiting"}, "that bay waits for you"),
-		entry(Span{"◆ " + deskLabel, "desk"}, "the agent session for the whole tree; its"),
-		entry(Span{"", ""}, "status page is the page for the whole tree"),
-		entry(Span{"◆ " + deskLabel + " " + AlertMark + "1", "blocking"}, "an alert concerns the whole tree, such"),
-		entry(Span{"", ""}, "as a failing main branch"),
-		entry(Span{"◆ " + deskLabel + " " + ProblemMark + "2", "held"}, "docket doctor finds two problems in"),
-		entry(Span{"", ""}, "docket's files; the desk's page lists them"),
-		entry(Span{"On the status page, what each bay's session says:", "heading"}, ""),
-	}
-	for _, m := range manifest.StateMarks {
-		lines = append(lines, entry(Span{m.Mark + " " + m.Word, ""}, m.Meaning))
-	}
-	return append(lines,
-		entry(Span{"Other marks:", "heading"}, ""),
+		entry(Span{"◆ " + deskLabel, "desk"}, "the agent session for the whole tree"),
+		entry(Span{AlertMark + "1", "blocking"}, "on the desk and at the foot: an alert about"),
+		entry(Span{"", ""}, "the whole tree, such as a failing main"),
+		entry(Span{ProblemMark + "2", "blocking"}, "on the desk and at the foot: docket doctor"),
+		entry(Span{"", ""}, "finds two problems in docket's files"),
+		entry(Span{"(fb)", ""}, "at the foot: front and back levels are"),
+		entry(Span{"", ""}, "shown; (fbs): shelved too"),
 		entry(Span{"match", "match"}, "text the search found"),
 		entry(Span{"'a", "key"}, "a mark on the row; type 'a to go to it"),
-		entry(Span{"*2", "key"}, "the row is row 2 of the hotlist; type 2 to go to it"),
+		entry(Span{"*2", "key"}, "row 2 of the hotlist; type 2 to go to it"),
 		entry(Span{"shaded row", "shown"}, "the row the right side shows, when the"),
 		entry(Span{"", ""}, "cursor is on another row of the same item"),
-	)
+	}
 }
 
 // clipSpans shortens a line to width columns, ending it with "…".

@@ -331,6 +331,19 @@ const (
 	barText    = "\x1b[22;2m"
 )
 
+// barSpan returns one span of a bar with its terminal codes. The name of
+// a key is bold, a span with a style of its own is drawn in that style,
+// and the rest is the bar's dim text.
+func barSpan(span docket.Span) string {
+	switch code := styles[span.Style]; {
+	case span.Style == "key":
+		return barKey + span.Text + barText
+	case code != "":
+		return "\x1b[22m" + code + span.Text + "\x1b[0m" + barStyle
+	}
+	return span.Text
+}
+
 // styled returns a line with the terminal codes for its styles.
 func styled(line docket.Line) string {
 	var b strings.Builder
@@ -514,7 +527,13 @@ func saveShownRow(path, key string) error {
 // keysPage is the text of the keys popup: the keys, the marks that are
 // set, then the legend.
 func keysPage(stateDir string) []docket.Line {
-	var lines []docket.Line
+	heading := func(text string) docket.Line {
+		return docket.Line{Spans: []docket.Span{{Text: text, Style: "heading"}}}
+	}
+	// The six marks come first, so that what a row's mark means is read
+	// without scrolling.
+	lines := append([]docket.Line{heading("The mark before an item says who has the next move:")}, docket.MarkLegend()...)
+	lines = append(lines, docket.Line{})
 	for _, text := range strings.Split(docket.KeysHelp, "\n") {
 		style := ""
 		if strings.HasSuffix(text, ":") && !strings.HasPrefix(text, " ") {
@@ -525,8 +544,8 @@ func keysPage(stateDir string) []docket.Line {
 	items, _ := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	lines = append(lines, docket.Line{}, docket.Line{Spans: []docket.Span{{Text: "Your bookmarks:", Style: "heading"}}})
 	lines = append(lines, docket.MarkLines(loadMarks(stateDir), items)...)
-	lines = append(lines, docket.Line{}, docket.Line{Spans: []docket.Span{{Text: "Marks and colors:", Style: "heading"}}})
-	return append(lines, docket.Legend()...)
+	lines = append(lines, docket.Line{}, heading("The other marks and colors:"))
+	return append(lines, docket.OtherLegend()...)
 }
 
 // page shows lines in the terminal and waits. j, k, Space, the arrows and
@@ -816,11 +835,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case line.Bar:
 				b.WriteString(barStyle)
 				for _, span := range line.Spans {
-					if span.Style == "key" {
-						b.WriteString(barKey + span.Text + barText)
-					} else {
-						b.WriteString(span.Text)
-					}
+					b.WriteString(barSpan(span))
 				}
 				b.WriteString(pad + "\x1b[0m")
 			default:
@@ -899,16 +914,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 				action = docket.None
 			}
 			var err error
-			pageNote := ""
 			switch action {
 			case docket.Help:
 				err = showKeys(stateDir)
 			case docket.State:
 				view.Page = !view.Page
-				pageNote = "the right side shows each row's window; s shows status pages"
-				if view.Page {
-					pageNote = "the right side shows status pages; s shows the windows again"
-				}
 				action = docket.Show
 			case docket.Window:
 				view.Page = false
@@ -984,9 +994,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 				owed = false
 				shown, err := view.Show(sidebar.Shown(), action == docket.ShowAndFocus)
 				note = shown
-				if note == "" {
-					note = pageNote
-				}
 				if err != nil {
 					note = err.Error()
 				} else {

@@ -186,11 +186,7 @@ func runStatus(name string) error {
 			case line.Bar:
 				b.WriteString(barStyle)
 				for _, span := range line.Spans {
-					if span.Style == "key" {
-						b.WriteString(barKey + span.Text + barText)
-					} else {
-						b.WriteString(span.Text)
-					}
+					b.WriteString(barSpan(span))
 				}
 				b.WriteString(pad + "\x1b[0m")
 			default:

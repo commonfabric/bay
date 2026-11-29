@@ -171,6 +171,9 @@ func (v *View) setAux() error {
 	if _, err := v.Tmux("set-option", "-w", "-t", recordTarget, "remain-on-exit", "on"); err != nil {
 		return fmt.Errorf("keep the record window: %w", err)
 	}
+	if _, err := v.Tmux("set-option", "-t", auxTarget, "status-position", "bottom"); err != nil {
+		return fmt.Errorf("set where the right side shows messages: %w", err)
+	}
 	return v.bindAuxPrefix()
 }
 
@@ -216,7 +219,10 @@ func (v *View) Setup() error {
 	if err != nil {
 		return err
 	}
-	for _, opt := range [][2]string{{"key-table", KeyTable}, {"prefix", "None"}, {"prefix2", "None"}, {"status", "off"}} {
+	// The view's sessions show tmux's messages on the bottom row of the
+	// terminal, wherever the status line of the bay sessions is. The
+	// option is set on these sessions only.
+	for _, opt := range [][2]string{{"key-table", KeyTable}, {"prefix", "None"}, {"prefix2", "None"}, {"status", "off"}, {"status-position", "bottom"}} {
 		if _, err := v.Tmux("set-option", "-t", "="+ViewSession+":", opt[0], opt[1]); err != nil {
 			return fmt.Errorf("set %s: %w", opt[0], err)
 		}

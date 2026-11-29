@@ -937,9 +937,16 @@ session:
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
   The one dim line at the foot of the list is not a row. It reads `? keys`,
-  and it says the list's mode only when that is not the default: the
-  levels shown when they are more than front, a filter, a search
-  (`/text 2 of 5`), or that every area is unfolded. While a key waits for
+  and it says the list's mode only when that is not the default: `(fb)`
+  when the front and back levels are shown and `(fbs)` when shelved items
+  are shown too, a filter, a search (`/text 2 of 5`), or that every area
+  is unfolded. At its right end it repeats what the desk's row says, so
+  that it is seen wherever the list is scrolled: `▲1` and `✗2` in a strong
+  colour, and beside them the dim `▶7` for the whole tree. It shows none
+  of the three when there is no alert and no problem. The line always fits
+  the list's width: when it is too long, the least important parts are
+  left out first (the note that all is unfolded, then `? keys`, then the
+  levels, the filter and the search). While a key waits for
   another key or for typing (a filter, a search, a mark's letter, the
   reason for dropping an item), the line shows that instead. What a mark
   means is in the legend (`?`) and on the status page (`s`).
@@ -948,7 +955,12 @@ session:
   cursor is at the last sibling, is shown for three seconds across the
   bottom row of the terminal and then goes. It is shown the same way
   whichever side the keyboard is on, and while the list is collapsed or
-  hidden. No line of the screen is kept for it.
+  hidden. No line of the screen is kept for it. A notice never holds up a
+  key: the next key acts at once and takes the notice away. The view sets
+  tmux's `status-position` to `bottom` for its own sessions, `_docket` and
+  `_docket-aux`, so that notices are at the bottom whatever your setting
+  is for other sessions. Switching between windows and status pages with
+  `s` shows no notice.
 
   Lasting conditions are on the desk's row. While `docket doctor` finds
   problems in docket's files, the desk's row shows their number as `✗2`,
@@ -1042,7 +1054,8 @@ Bay manages its docks' sessions and windows itself. It does not handle
 tmux sessions made by hand to share a dock's windows (`tmux new-session
 -t`): bay's window commands act on the dock's own session.
 
-Press `?` in the list for a popup of every key and of the marks above; `q`,
+Press `?` in the list for a popup that begins with the six marks, then
+lists every key, your bookmarks and the other marks; `q`,
 `Esc` or `Enter` closes it. Keys in the list:
 
 | Key | Action |

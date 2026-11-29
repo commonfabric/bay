@@ -186,7 +186,7 @@ func TestTheFootIsOneLineThatSaysTheModeOnlyWhenItIsNotTheDefault(t *testing.T) 
 		t.Errorf("foot on an item = %q", got)
 	}
 	s.Key("a")
-	if got := foot(); got != "« ? keys · front + back (a)" {
+	if got := foot(); got != "« ? keys (fb)" {
 		t.Errorf("foot with more levels = %q", got)
 	}
 	s.Key("a")
@@ -220,6 +220,119 @@ func TestTheFootIsOneLineThatSaysTheModeOnlyWhenItIsNotTheDefault(t *testing.T) 
 	}
 }
 
+func TestTheLegendBeginsWithTheSixMarks(t *testing.T) {
+	legend := Legend()
+	first := MarkLegend()
+	if len(first) != 6 {
+		t.Fatalf("%d marks", len(first))
+	}
+	for k, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "· item"} {
+		if got := legend[k].String(); !strings.Contains(got, want) || got != first[k].String() {
+			t.Errorf("legend line %d = %q, want %q", k, got, want)
+		}
+	}
+	// Every line fits the popup at the list's first width and a half.
+	for _, line := range legend {
+		if w := TextWidth(line.String()); w > 62 {
+			t.Errorf("legend line %q is %d columns", line.String(), w)
+		}
+	}
+}
+
+func TestTheFootRepeatsTheDesksCountsAtItsRightEnd(t *testing.T) {
+	items := tree()
+	items[RootItem] = Item{Name: RootItem, Title: "The whole tree", Kind: "area", Status: "open", Level: "front",
+		Order: []string{"people", "tooling"}, Questions: []Question{{ID: "a1", Kind: KindAlert}}}
+	s := NewSidebar(items)
+	foot := func(width int) Line {
+		lines, _ := s.RenderLines(width, 12)
+		return lines[11]
+	}
+	// An alert: its count in a strong colour, and the number of items
+	// that need the person beside it, at the right end of the line.
+	line := foot(36)
+	if got := line.String(); got != "« ? keys"+strings.Repeat(" ", 36-8-6)+" ▲1 ▶2" {
+		t.Errorf("foot = %q", got)
+	}
+	styles := map[string]string{}
+	for _, span := range line.Spans {
+		styles[strings.TrimSpace(span.Text)] = span.Style
+	}
+	if styles["▲1"] != "blocking" || styles["▶2"] != "" {
+		t.Errorf("styles = %v", styles)
+	}
+	s.SetProblems(3)
+	if got := strings.TrimSpace(strings.TrimPrefix(foot(36).String(), "« ? keys")); got != "▲1 ✗3 ▶2" {
+		t.Errorf("foot with problems = %q", got)
+	}
+	// With no alert and no problem the foot says nothing of the desk,
+	// though items need the person.
+	root := items[RootItem]
+	root.Questions = nil
+	items[RootItem] = root
+	s = NewSidebar(items)
+	if got := foot(36).String(); got != "« ? keys" {
+		t.Errorf("foot with nothing on the desk = %q", got)
+	}
+}
+
+func TestTheFootFitsTheListInEveryModeAndDropsTheLeastImportantFirst(t *testing.T) {
+	items := tree()
+	items[RootItem] = Item{Name: RootItem, Title: "The whole tree", Kind: "area", Status: "open", Level: "front",
+		Order: []string{"people", "tooling"}, Questions: []Question{{ID: "a1", Kind: KindAlert}}}
+	s := NewSidebar(items)
+	s.SetProblems(12)
+	foot := func(width int) string {
+		lines, _ := s.RenderLines(width, 12)
+		if w := TextWidth(lines[11].String()); w > width {
+			t.Errorf("foot %q is %d columns in a list of %d", lines[11].String(), w, width)
+		}
+		return lines[11].String()
+	}
+	modes := map[string]func(){
+		"default":    func() {},
+		"all levels": func() { s.Key("a"); s.Key("a") },
+		"a filter": func() {
+			for _, k := range []string{"F", "s", "i", "d", "e", "b", "a", "r", "enter"} {
+				s.Key(k)
+			}
+		},
+		"a search": func() {
+			for _, k := range []string{"/", "e", "enter"} {
+				s.Key(k)
+			}
+		},
+		"typing": func() {
+			s.Key("F")
+			for _, r := range strings.Repeat("long text ", 6) {
+				s.Key(string(r))
+			}
+		},
+		"closing": func() { s.Key("esc"); s.Key("esc"); s.Key("j"); s.Key("j"); s.Key("x") },
+	}
+	for _, name := range []string{"default", "all levels", "a filter", "a search", "typing", "closing"} {
+		modes[name]()
+		for _, width := range []int{CollapsedBelow, 20, 28, 36, 50, 120} {
+			foot(width)
+		}
+	}
+	// In a narrow list the reminder of ? goes before the levels and the
+	// search, and the alert and the problems stay.
+	s = NewSidebar(items)
+	s.SetProblems(12)
+	s.Key("a")
+	for _, k := range []string{"/", "e", "enter"} {
+		s.Key(k)
+	}
+	wide, narrow := foot(60), foot(26)
+	if !strings.Contains(wide, "? keys (fb) · /e 1 of") || !strings.HasSuffix(wide, " ▲1 ✗12 ▶2") {
+		t.Errorf("wide foot = %q", wide)
+	}
+	if strings.Contains(narrow, "keys") || !strings.Contains(narrow, "/e 1 of") || !strings.Contains(narrow, "▲1 ✗12") {
+		t.Errorf("narrow foot = %q", narrow)
+	}
+}
+
 func TestTheDeskRowCountsTheProblemsDocketDoctorFinds(t *testing.T) {
 	s := NewSidebar(tree())
 	if !s.SetProblems(3) || s.SetProblems(3) {
@@ -241,7 +354,7 @@ func TestTheLegendExplainsEveryMark(t *testing.T) {
 	}
 	all := strings.Join(text, "\n")
 	for _, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "· item", "?2", TrialMark, "+3",
-		"▾ area ▶3", "▾ area ●", AlertMark + "1", "🧱 building", "🫖 done", "🐤 judging"} {
+		"▾ area ▶3", "▾ area ●", AlertMark + "1", ProblemMark + "2", "(fb)"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the legend lacks %q", want)
 		}
