@@ -1,21 +1,27 @@
 package docket
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // PageView is the state of a status page on the screen: which entry is
 // chosen, how far the page is scrolled, and the line being typed. It has
 // no terminal or tmux dependency.
 type PageView struct {
-	name    string // the item or area the page is about
-	page    Page
-	record  []Line // the item's whole record, while it is shown in place of the page
-	chosen  int    // the index of the chosen entry in page.Entries; -1 when there is none
-	top     int    // first line drawn
-	body    int    // lines the last Render had room for
-	typing  string // what the line being typed is for: "reverse", "change" or "clear"; else ""
-	typed   string // the line typed so far
-	notice  string
-	request PageRequest
+	name   string // the item or area the page is about
+	page   Page
+	record []Line // the item's whole record, while it is shown in place of the page
+	chosen int    // the index of the chosen entry in page.Entries; -1 when there is none
+	top    int    // first line drawn
+	body   int    // lines the last Render had room for
+	typing string // what the line being typed is for: "reverse", "change" or "clear"; else ""
+	typed  string // the line typed so far
+	// typingOn is the entry the line being typed is for. It is the entry
+	// chosen when the typing began, whatever is chosen when it ends.
+	typingOn PageEntry
+	notice   string
+	request  PageRequest
 }
 
 // PageAction is what the caller must do after a key on a status page.
@@ -61,6 +67,14 @@ func (v *PageView) SetPage(page Page) {
 		was = v.page.Entries[v.chosen]
 	}
 	v.page = page
+	// A line being typed is given up when its entry has left the page, as
+	// when another session closed it.
+	if v.typing != "" && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
+		return e.Item == v.typingOn.Item && e.ID == v.typingOn.ID
+	}) {
+		v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere; the line you typed was not used: " + v.typed
+		v.typing, v.typed = "", ""
+	}
 	if len(page.Entries) == 0 {
 		v.chosen = -1
 		return
@@ -191,9 +205,9 @@ func (v *PageView) Key(key string) PageAction {
 	case "r":
 		switch {
 		case chosen && entry.Kind == KindDecision:
-			v.typing = "reverse"
+			v.typing, v.typingOn = "reverse", entry
 		case chosen && entry.Kind == KindTrial:
-			v.typing = "change"
+			v.typing, v.typingOn = "change", entry
 		default:
 			v.notice = "r reverses a decision, or says what to change after a trial; choose one with j and k"
 		}
@@ -202,7 +216,7 @@ func (v *PageView) Key(key string) PageAction {
 			v.notice = "c clears an alert; choose one with j and k"
 			break
 		}
-		v.typing = "clear"
+		v.typing, v.typingOn = "clear", entry
 	}
 	return PageNone
 }
@@ -218,17 +232,19 @@ func (v *PageView) typeLine(key string) PageAction {
 		}
 	case "enter":
 		text := strings.TrimSpace(v.typed)
-		entry, ok := v.entry()
-		if text == "" || !ok {
+		if text == "" {
 			return PageNone
 		}
+		// "--" ends docket's options, so that a line that begins with a
+		// dash is taken as text.
+		entry := v.typingOn
 		switch v.typing {
 		case "reverse":
-			v.request.Args = []string{"reverse", entry.Item, entry.ID, text}
+			v.request.Args = []string{"reverse", "--", entry.Item, entry.ID, text}
 		case "change":
-			v.request.Args = []string{"answer", entry.Item, entry.ID, text}
+			v.request.Args = []string{"answer", "--", entry.Item, entry.ID, text}
 		case "clear":
-			v.request.Args = []string{"clear", entry.ID, text}
+			v.request.Args = []string{"clear", "--", entry.ID, text}
 		}
 		v.typing, v.typed = "", ""
 		return PageRun

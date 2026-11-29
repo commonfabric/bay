@@ -16,7 +16,8 @@ const KeysHelp = `In the list:
   J, K            move down or up ten rows
   r               move to the next row that needs you (▶), from the last
                   row to the first. On an item that lists its bays, the
-                  stop is the row of the bay that waits
+                  stop is the row of the bay that waits. An area or the
+                  desk is a stop when it needs you on its own account
   g, G            go to the first or last row
   Enter           move to the right side, also from an area
   Space           fold or unfold the area under the cursor

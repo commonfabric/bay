@@ -454,7 +454,7 @@ func TestAStatusPagesKeysActOnTheChosenEntry(t *testing.T) {
 	if !strings.Contains(bar(), "what to change: too slow_") {
 		t.Errorf("bar while typing: %q", bar())
 	}
-	if a := v.Key("enter"); a != PageRun || args() != "answer|restart|t2|too slow" {
+	if a := v.Key("enter"); a != PageRun || args() != "answer|--|restart|t2|too slow" {
 		t.Errorf("r on a trial: %v %s", a, args())
 	}
 	// The decision: d dismisses it, r reverses it, and Esc gives up a line.
@@ -474,7 +474,7 @@ func TestAStatusPagesKeysActOnTheChosenEntry(t *testing.T) {
 	}
 	v.Key("n")
 	v.Key("o")
-	if a := v.Key("enter"); a != PageRun || args() != "reverse|restart|d3|no" {
+	if a := v.Key("enter"); a != PageRun || args() != "reverse|--|restart|d3|no" {
 		t.Errorf("r on a decision: %v %s", a, args())
 	}
 	// The chosen entry stays chosen when the page is built again without
@@ -518,7 +518,7 @@ func TestAnAlertIsClearedFromTheRootsPageAndEnterGoesToTheItemThatOwnsTheFix(t *
 	v.Key("c")
 	v.Key("o")
 	v.Key("k")
-	if a := v.Key("enter"); a != PageRun || strings.Join(v.Request().Args, "|") != "clear|a1|ok" {
+	if a := v.Key("enter"); a != PageRun || strings.Join(v.Request().Args, "|") != "clear|--|a1|ok" {
 		t.Errorf("c on an alert: %v %v", a, v.Request().Args)
 	}
 	// A page with no entry scrolls with j and k, and Enter goes to the
@@ -533,5 +533,86 @@ func TestAnAlertIsClearedFromTheRootsPageAndEnterGoesToTheItemThatOwnsTheFix(t *
 	}
 	if a := empty.Key("enter"); a != PageGo || empty.Request().Item != "images" {
 		t.Errorf("enter with no entry: %v %+v", a, empty.Request())
+	}
+}
+
+func TestATypedLineGoesToTheEntryItWasStartedOnOrIsGivenUp(t *testing.T) {
+	entries := []PageEntry{
+		{Line: 1, Item: "one", ID: "t1", Kind: KindTrial},
+		{Line: 3, Item: "two", ID: "d7", Kind: KindDecision},
+		{Line: 5, Item: "two", ID: "t8", Kind: KindTrial},
+	}
+	bar := func(v *PageView) string {
+		lines, _ := v.Render(200, 12)
+		return strings.TrimSpace(lines[len(lines)-1].String())
+	}
+	// Another session answers t1 while a line for it is typed. The page is
+	// built again without t1, and the entry at its place is another one.
+	// The line is given up and nothing runs.
+	v := NewPageView("area")
+	v.SetPage(Page{Lines: make([]Line, 10), Entries: entries})
+	v.Key("r")
+	v.Key("n")
+	v.Key("o")
+	v.SetPage(Page{Lines: make([]Line, 10), Entries: entries[1:]})
+	if got := bar(v); !strings.Contains(got, "one t1 was closed elsewhere") || !strings.Contains(got, "not used: no") {
+		t.Errorf("bar after the entry left: %q", got)
+	}
+	if a := v.Key("enter"); a != PageGo || len(v.Request().Args) != 0 {
+		t.Errorf("enter after the line was given up: %v %v", a, v.Request().Args)
+	}
+	// An entry added above the one being typed for moves it down the page.
+	// The line still goes to the entry it was started on.
+	v = NewPageView("area")
+	v.SetPage(Page{Lines: make([]Line, 10), Entries: entries[1:]})
+	v.Key("j")
+	v.Key("r")
+	v.Key("x")
+	v.SetPage(Page{Lines: make([]Line, 10), Entries: entries})
+	if a := v.Key("enter"); a != PageRun || strings.Join(v.Request().Args, "|") != "answer|--|two|t8|x" {
+		t.Errorf("enter after the page changed: %v %v", a, v.Request().Args)
+	}
+	// The same holds for clearing an alert.
+	alerts := []PageEntry{{Line: 1, Item: RootItem, ID: "a1", Kind: KindAlert}, {Line: 3, Item: RootItem, ID: "a2", Kind: KindAlert}}
+	v = NewPageView(RootItem)
+	v.SetPage(Page{Lines: make([]Line, 10), Entries: alerts})
+	v.Key("c")
+	v.Key("-")
+	v.SetPage(Page{Lines: make([]Line, 10), Entries: alerts[1:]})
+	if a := v.Key("enter"); a == PageRun {
+		t.Errorf("a line typed for a1 cleared another alert: %v", v.Request().Args)
+	}
+	// A line that begins with a dash is passed after "--".
+	v.Key("c")
+	v.Key("-")
+	v.Key("x")
+	if a := v.Key("enter"); a != PageRun || strings.Join(v.Request().Args, "|") != "clear|--|a2|-x" {
+		t.Errorf("a line that begins with a dash: %v %v", a, v.Request().Args)
+	}
+}
+
+func TestRStopsOnAnAreaAndTheDeskThatNeedThePersonThemselves(t *testing.T) {
+	items := tree()
+	for _, name := range []string{"restart", "sidebar"} {
+		item := items[name]
+		item.Questions = nil
+		items[name] = item
+	}
+	people := items["people"]
+	people.Questions = []Question{{}, {Kind: KindDecision}}
+	items["people"] = people
+	items[RootItem] = Item{Name: RootItem, Title: "The whole tree", Kind: "area", Status: "open", Level: "front",
+		Order: []string{"people", "tooling"}, Questions: []Question{{Kind: KindTrial}}}
+	s := NewSidebar(items)
+	got := drawn(s)
+	// An area and the desk show their own entries after the token.
+	if got["people"] != "▾ People ▶1 ?1 +1" || got[DeskRow] != "◆ the desk ▶2 ✋" || got["tooling"] != "▾ Tooling ●" {
+		t.Errorf("people %q, desk %q, tooling %q", got["people"], got[DeskRow], got["tooling"])
+	}
+	if a := s.Key("r"); a != Show || s.Current().Name != "people" {
+		t.Errorf("r from the desk: %v on %q", a, s.Current().Name)
+	}
+	if a := s.Key("r"); a != Show || !s.Current().Desk {
+		t.Errorf("r from people: %v on %q", a, s.Current().Name)
 	}
 }

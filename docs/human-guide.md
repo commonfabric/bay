@@ -926,7 +926,7 @@ session:
   | `●`, `◌` or `✓` after an area's title | Nothing in the area needs you. The mark is the strongest among its items: `●` before `◌` before `✓`. An area whose items are all idle shows nothing |
   | cyan `↳ dock/bay` | One bay of an item that has several |
   | orange `▶ dock/bay` | That bay waits for you |
-  | yellow `?2` | Two questions wait for your answer |
+  | yellow `?2` | Two questions wait for your answer. On an area's row or the desk's, they are the area's own or the whole tree's own, after the count for everything in it |
   | yellow `✋` | A trial waits for you to try it |
   | red `!` | All work on the item is stopped until you answer |
   | dim `+3` | Three decisions were made without you. They do not change the item's mark. Dismiss or reverse them on the status page |
@@ -988,7 +988,7 @@ Keys on a status page:
 | `j` / `k` | Choose the next / previous entry under "Needs you". With no entry to move to, scroll one line |
 | `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
 | `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
-| `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line |
+| `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
 | `y` | On a trial: accept it (`docket answer <item> <id> accepted`) |
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
 | `Enter` | Go to the entry's item in the list and show its window, where a question is answered. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
@@ -1029,7 +1029,7 @@ Press `?` in the list for a popup of every key and of the marks above; `q`,
 | `j` / `k` | Move down / up one row; the right side shows the row the cursor is on |
 | `n` / `p` | With no search set: move to the next / previous row with the same parent, passing over everything inside the rows skipped, folded or not. Areas are siblings of each other, and so are the bay rows of one item and the rows of the hotlist. At the first or last sibling the cursor stays and the shaded line says so, as `last under docket`; there is no wrap. With a search set: go to the next / previous match |
 | `J` / `K` | Move down / up ten rows |
-| `r` | Move to the next row that needs you (`▶`), from the last row to the first. On an item that lists its bays, the stop is the row of the bay that waits |
+| `r` | Move to the next row that needs you (`▶`), from the last row to the first. On an item that lists its bays, the stop is the row of the bay that waits. An area or the desk is a stop when it needs you on its own account, as with a question of its own |
 | `g` / `G` | Go to the first / last row |
 | `Enter` | Move to the right side. On an area, the right side shows the area's own bay, or else its status page |
 | `Space` | Fold or unfold the area under the cursor |

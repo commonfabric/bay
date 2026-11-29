@@ -443,7 +443,8 @@ func (s *Sidebar) rebuild() {
 	// about the whole tree, and where every shown item stands.
 	root := s.items[RootItem]
 	alerts := len(root.OpenEntries(KindAlert))
-	if own := Stand(root, s.Facts()); own.Mark == MarkNeedsYou {
+	own := Stand(root, s.Facts())
+	if own.Mark == MarkNeedsYou {
 		tally.Add(own)
 	}
 	words := tally.Words()
@@ -451,6 +452,7 @@ func (s *Sidebar) rebuild() {
 		words = count(alerts, "alert") + " about the whole tree; " + words
 	}
 	rows := []Row{{Name: DeskRow, Title: "ask about and reorganize the tree", Desk: true,
+		Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
 		Alerts: alerts, Tally: tally, Words: strings.Replace(words, " here", "", 1)}}
 	place := map[string]int{}
 	for k, r := range hot {
@@ -505,7 +507,10 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 				if own.Mark != MarkNoBay {
 					areaTally.Add(own)
 				}
+				// The area's own mark and entries are on its row beside
+				// the token for everything in it.
 				row := Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true, Bays: bays,
+					Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
 					Tally: areaTally, Words: areaTally.Words()}
 				if len(below) == 0 {
 					// An open area at a level shown is listed whatever is
@@ -792,7 +797,9 @@ func (s *Sidebar) moveToWaiting() bool {
 		r := s.rows[k]
 		// An item that lists its bays is passed over when one of the
 		// bays waits: the bay's own row is the place to go.
-		item := r.Bay == "" && !r.Area && !r.Desk && r.Mark == MarkNeedsYou && !s.bayRowWaits(k)
+		// An area or the desk is a stop when it needs the person on
+		// its own account, not for what is beneath it.
+		item := r.Bay == "" && r.Mark == MarkNeedsYou && !s.bayRowWaits(k)
 		if item || (r.Bay != "" && r.Waiting) {
 			s.cursor = k
 			return true
@@ -1861,7 +1868,8 @@ func Legend() []Line {
 		entry(Span{"Areas, bays and the desk:", "heading"}, ""),
 		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),
 		entry(Span{"▾ area " + WaitingMark + "3", "waiting"}, "three items in the area need you;"),
-		entry(Span{"", ""}, "with !, all work is stopped on one"),
+		entry(Span{"", ""}, "with !, all work is stopped on one;"),
+		entry(Span{"", ""}, "?2 and +3 after it are the area's own"),
 		entry(Span{"▾ area ●", "running"}, "nothing in the area needs you; the mark is"),
 		entry(Span{"", ""}, "the strongest in it: ● before ◌ before ✓"),
 		entry(Span{"↳ dock/bay", "bay"}, "one bay of an item that has several"),

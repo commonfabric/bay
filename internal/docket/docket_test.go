@@ -1598,7 +1598,7 @@ func TestAnAreaWithABayOfItsOwnCountsItselfAmongTheItemsThatNeedThePerson(t *tes
 	if area.Tally.Need != 2 || !area.Tally.Blocking || len(area.Bays) != 1 {
 		t.Errorf("area row = %+v", area)
 	}
-	if text := (Line{Spans: rowSpans(area)}).String(); !strings.HasSuffix(text, " ▶2!") {
+	if text := (Line{Spans: rowSpans(area)}).String(); text != "▾ Tooling ▶2! ?2" {
 		t.Errorf("area drawn as %q", text)
 	}
 	if token, _ := quiet.Tally.Token(); token != "" || len(quiet.Bays) != 1 {
@@ -2541,7 +2541,7 @@ func TestTheRootItemOrdersTheTopOfTheTreeAndIsNotARow(t *testing.T) {
 	if !desk.Desk || desk.Tally.Need != 3 || !desk.Tally.Blocking {
 		t.Errorf("desk row = %+v, want three items that need the person, one with all work stopped", desk)
 	}
-	if got := (Line{Spans: rowSpans(desk)}).String(); got != "◆ the desk ▶3!" {
+	if got := (Line{Spans: rowSpans(desk)}).String(); got != "◆ the desk ▶3! ?2" {
 		t.Errorf("desk row drawn as %q", got)
 	}
 }

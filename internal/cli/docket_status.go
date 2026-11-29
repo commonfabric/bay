@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -62,6 +63,24 @@ func plainLines(text string, width int) []docket.Line {
 		lines = append(lines, docket.Line{Spans: []docket.Span{{Text: " " + l}}})
 	}
 	return lines
+}
+
+// runDocket runs docket, waiting at most docketTimeout, and returns what
+// it printed. When it fails and
+// printed nothing, as when docket is not installed or does not finish in
+// time, the text says why.
+func runDocket(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), docketTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docket", args...).CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	switch {
+	case ctx.Err() != nil:
+		text = strings.TrimSpace(text + " did not finish in " + docketTimeout.String())
+	case err != nil && text == "":
+		text = err.Error()
+	}
+	return text, err
 }
 
 func runStatus(name string) error {
@@ -173,8 +192,8 @@ func runStatus(name string) error {
 			switch view.Key(key) {
 			case docket.PageRun:
 				args := view.Request().Args
-				if out, err := exec.Command("docket", args...).CombinedOutput(); err != nil {
-					view.SetNotice("docket " + args[0] + ": " + strings.TrimSpace(string(out)))
+				if out, err := runDocket(args...); err != nil {
+					view.SetNotice("docket " + args[0] + ": " + out)
 				}
 				build()
 			case docket.PageGo:
@@ -188,8 +207,8 @@ func runStatus(name string) error {
 				}
 			case docket.PageRecord:
 				width, _ := size()
-				out, _ := exec.Command("docket", "show", name).CombinedOutput()
-				view.ShowRecord(plainLines(string(out), width-2))
+				out, _ := runDocket("show", name)
+				view.ShowRecord(plainLines(out, width-2))
 			}
 		case <-resized:
 			build()
