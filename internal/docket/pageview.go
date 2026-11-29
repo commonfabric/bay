@@ -42,6 +42,9 @@ const (
 	// PageRecord asks the caller to give the item's whole record to
 	// ShowRecord.
 	PageRecord
+	// PageTree asks the caller to send the list the key !, which goes to
+	// the status page for the whole tree, or back from it.
+	PageTree
 )
 
 // PageRequest says what a PageAction is about.
@@ -177,6 +180,8 @@ func (v *PageView) Key(key string) PageAction {
 		return PageRecord
 	case "s":
 		return PageWindow
+	case "!":
+		return PageTree
 	case "q", "esc":
 		v.notice = "s shows the row's window again; a row with no window keeps its page"
 	case "enter":

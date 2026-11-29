@@ -936,17 +936,17 @@ session:
   | dim `(back)` | The item's level, when it is not front |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
-  The one dim line at the foot of the list is not a row. It reads `? keys`,
+  The one dim line at the foot of the list is not a row. It reads `? help`,
   and it says the list's mode only when that is not the default: `(fb)`
   when the front and back levels are shown and `(fbs)` when shelved items
   are shown too, a filter, a search (`/text 2 of 5`), or that every area
   is unfolded. At its right end it repeats what the desk's row says, so
-  that it is seen wherever the list is scrolled: `▲1` and `✗2` in a strong
-  colour, and beside them the dim `▶7` for the whole tree. It shows none
-  of the three when there is no alert and no problem. The line always fits
+  that it is seen wherever the list is scrolled: the dim `▶7` for the
+  whole tree whenever some row needs you, and before it `▲1` and `✗2` in a
+  strong colour when there is an alert or a problem. The line always fits
   the list's width: when it is too long, the least important parts are
-  left out first (the note that all is unfolded, then `? keys`, then the
-  levels, the filter and the search). While a key waits for
+  left out first (`▶7`, then the note that all is unfolded, then `? help`,
+  then the levels, the filter and the search). While a key waits for
   another key or for typing (a filter, a search, a mark's letter, the
   reason for dropping an item), the line shows that instead. What a mark
   means is in the legend (`?`) and on the status page (`s`).
@@ -1027,6 +1027,7 @@ Keys on a status page:
 | `Enter` | Go to the entry's item in the list and show its window, where a question is answered. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
+| `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
 
 `bay docket status <item>` shows the same page in any terminal, and prints
 it when its output is not a terminal.
@@ -1054,8 +1055,8 @@ Bay manages its docks' sessions and windows itself. It does not handle
 tmux sessions made by hand to share a dock's windows (`tmux new-session
 -t`): bay's window commands act on the dock's own session.
 
-Press `?` in the list for a popup that begins with the six marks, then
-lists every key, your bookmarks and the other marks; `q`,
+Press `?` in the list for the help: a popup that begins with the six marks,
+then lists every key, your bookmarks and the other marks; `q`,
 `Esc` or `Enter` closes it. Keys in the list:
 
 | Key | Action |
@@ -1087,7 +1088,8 @@ lists every key, your bookmarks and the other marks; `q`,
 | Click | Go to the row; a click on an area row the cursor is already on folds or unfolds it; on `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
 | Drag | On the line between the panes, change the list's width. Expanding a collapsed list gives it the width it had. A double click on that line gives the first width again. The width is saved, and the list starts at it the next time the view starts |
 | Wheel | Scroll the list. The cursor stays on its row, which can go out of sight; the next key brings it back |
-| `?` | Show the keys |
+| `!` | Go to the desk's row and show the status page for the whole tree, whatever the right side was showing. `!` again returns the cursor to the row it left and the right side to what it showed, a window or a page. `''` returns too. Moving the cursor off the desk's row ends it |
+| `?` | Show the help |
 | `q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running |
 
 Keys from either side of the `_docket` session:
@@ -1102,6 +1104,7 @@ Keys from either side of the `_docket` session:
 | `Option+N` / `Option+P` | Move to the next / previous item or bay, as `n` and `p` do |
 | `Option+Space` | Fold or unfold the area under the cursor |
 | `Option+?` | Switch between the window and the status page, as `s` does. In this session it replaces bay's description popup |
+| `Option+!` | Go to the status page for the whole tree, or back from it, as `!` does |
 | `Option+B` | Collapse or expand the list |
 | `Option+'` and a letter | Go to a mark, or with a digit to that row of the hotlist, as `'` does; `Option+'` then `'` returns to the row the last jump left |
 | `Option+M` and a letter | Mark the row the right side shows, as `m` does; the same mark again takes it off |

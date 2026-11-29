@@ -1224,14 +1224,14 @@ func TestLevelsCycleAndTheHeadingSaysWhichAreShown(t *testing.T) {
 	items["someday"] = Item{Name: "someday", Kind: "goal", Parent: ptr("people"), Status: "open", Level: "shelved", Created: "2"}
 	s := NewSidebar(items)
 	for _, c := range []struct{ heading, has, lacks string }{
-		{"« ? keys", "restart", "later someday"},
-		{"« ? keys (fb)", "restart later", "someday"},
-		{"« ? keys (fbs)", "restart later someday", ""},
-		{"« ? keys", "restart", "later someday"},
+		{"« ? help", "restart", "later someday"},
+		{"« ? help (fb)", "restart later", "someday"},
+		{"« ? help (fbs)", "restart later someday", ""},
+		{"« ? help", "restart", "later someday"},
 	} {
 		lines, _ := s.Render(40, 30)
 		got := names(s)
-		if lines[29] != c.heading {
+		if !strings.HasPrefix(lines[29], c.heading+" ") {
 			t.Errorf("the bar above the key reminder = %q, want %q", lines[28], c.heading)
 		}
 		for _, name := range strings.Fields(c.has) {
@@ -1396,7 +1396,7 @@ func TestRowsAreStyledByKindAndTheLastLineIsABar(t *testing.T) {
 			bars[strings.TrimSpace(span.Text)] = span.Style
 		}
 	}
-	for text, want := range map[string]string{"«": "key", "?": "key", "keys": ""} {
+	for text, want := range map[string]string{"«": "key", "?": "key", "help": ""} {
 		if got, ok := bars[text]; !ok || got != want {
 			t.Errorf("in the bars %q is drawn as %q (present %v), want %q", text, got, ok, want)
 		}

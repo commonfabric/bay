@@ -243,6 +243,10 @@ func runStatus(name string) error {
 				if !toList([]string{"F12", "@"}, []string{"-l", item}, []string{"Enter"}) {
 					view.SetNotice("this page is not in the docket view; " + item + " is the item to go to")
 				}
+			case docket.PageTree:
+				if !toList([]string{"F12", "!"}) {
+					view.SetNotice("this page is not in the docket view; 'bay docket status _root' shows the whole tree")
+				}
 			case docket.PageWindow:
 				if !toList([]string{"F8"}) {
 					view.SetNotice("this page is not in the docket view; there is no window to show")

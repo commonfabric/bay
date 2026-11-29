@@ -173,26 +173,36 @@ func TestTheFootIsOneLineThatSaysTheModeOnlyWhenItIsNotTheDefault(t *testing.T) 
 				t.Fatalf("line %d: bar %v", k, line.Bar)
 			}
 		}
-		return lines[11].String()
+		// The left of the line; its right end counts the items that
+		// need the person.
+		text := lines[11].String()
+		if TextWidth(text) != 60 {
+			t.Errorf("foot %q is %d columns, want 60", text, TextWidth(text))
+		}
+		left, count, _ := strings.Cut(text, "  ▶")
+		if count == "" {
+			t.Errorf("foot %q has no count at its right end", text)
+		}
+		return strings.TrimRight(left, " ")
 	}
-	if got := foot(); got != "« ? keys" {
+	if got := foot(); got != "« ? help" {
 		t.Errorf("default foot = %q", got)
 	}
 	// Moving the cursor changes nothing at the foot: no line says the
 	// cursor's mark in words.
 	s.Key("j")
 	s.Key("j")
-	if got := foot(); got != "« ? keys" {
+	if got := foot(); got != "« ? help" {
 		t.Errorf("foot on an item = %q", got)
 	}
 	s.Key("a")
-	if got := foot(); got != "« ? keys (fb)" {
+	if got := foot(); got != "« ? help (fb)" {
 		t.Errorf("foot with more levels = %q", got)
 	}
 	s.Key("a")
 	s.Key("a")
 	s.Key("u")
-	if got := foot(); got != "« ? keys · all unfolded" {
+	if got := foot(); got != "« ? help · all unfolded" {
 		t.Errorf("foot with every area unfolded = %q", got)
 	}
 	s.Key("u")
@@ -204,7 +214,7 @@ func TestTheFootIsOneLineThatSaysTheModeOnlyWhenItIsNotTheDefault(t *testing.T) 
 		t.Errorf("foot while a filter is typed = %q", got)
 	}
 	s.Key("enter")
-	if got := foot(); got != "« ? keys · filter: sid" {
+	if got := foot(); got != "« ? help · filter: sid" {
 		t.Errorf("foot with a filter = %q", got)
 	}
 	s.Key("esc")
@@ -251,7 +261,7 @@ func TestTheFootRepeatsTheDesksCountsAtItsRightEnd(t *testing.T) {
 	// An alert: its count in a strong colour, and the number of items
 	// that need the person beside it, at the right end of the line.
 	line := foot(36)
-	if got := line.String(); got != "« ? keys"+strings.Repeat(" ", 36-8-6)+" ▲1 ▶2" {
+	if got := line.String(); got != "« ? help"+strings.Repeat(" ", 36-8-6)+" ▲1 ▶2" {
 		t.Errorf("foot = %q", got)
 	}
 	styles := map[string]string{}
@@ -262,16 +272,26 @@ func TestTheFootRepeatsTheDesksCountsAtItsRightEnd(t *testing.T) {
 		t.Errorf("styles = %v", styles)
 	}
 	s.SetProblems(3)
-	if got := strings.TrimSpace(strings.TrimPrefix(foot(36).String(), "« ? keys")); got != "▲1 ✗3 ▶2" {
+	if got := strings.TrimSpace(strings.TrimPrefix(foot(36).String(), "« ? help")); got != "▲1 ✗3 ▶2" {
 		t.Errorf("foot with problems = %q", got)
 	}
-	// With no alert and no problem the foot says nothing of the desk,
-	// though items need the person.
+	// With no alert and no problem the count of items that need the
+	// person is still there, dim; with nothing that needs the person the
+	// right end is empty.
 	root := items[RootItem]
 	root.Questions = nil
 	items[RootItem] = root
 	s = NewSidebar(items)
-	if got := foot(36).String(); got != "« ? keys" {
+	if got := foot(36).String(); got != "« ? help"+strings.Repeat(" ", 36-8-3)+" ▶2" {
+		t.Errorf("foot with no alert = %q", got)
+	}
+	for _, name := range []string{"restart", "sidebar"} {
+		item := items[name]
+		item.Questions = nil
+		items[name] = item
+	}
+	s = NewSidebar(items)
+	if got := foot(36).String(); got != "« ? help" {
 		t.Errorf("foot with nothing on the desk = %q", got)
 	}
 }
@@ -325,10 +345,10 @@ func TestTheFootFitsTheListInEveryModeAndDropsTheLeastImportantFirst(t *testing.
 		s.Key(k)
 	}
 	wide, narrow := foot(60), foot(26)
-	if !strings.Contains(wide, "? keys (fb) · /e 1 of") || !strings.HasSuffix(wide, " ▲1 ✗12 ▶2") {
+	if !strings.Contains(wide, "? help (fb) · /e 1 of") || !strings.HasSuffix(wide, " ▲1 ✗12 ▶2") {
 		t.Errorf("wide foot = %q", wide)
 	}
-	if strings.Contains(narrow, "keys") || !strings.Contains(narrow, "/e 1 of") || !strings.Contains(narrow, "▲1 ✗12") {
+	if strings.Contains(narrow, "help") || strings.Contains(narrow, "▶") || !strings.Contains(narrow, "/e 1 of") || !strings.Contains(narrow, "▲1 ✗12") {
 		t.Errorf("narrow foot = %q", narrow)
 	}
 }
@@ -778,5 +798,57 @@ func TestRStopsOnAnAreaAndTheDeskThatNeedThePersonThemselves(t *testing.T) {
 	}
 	if a := s.Key("r"); a != Show || !s.Current().Desk {
 		t.Errorf("r from people: %v on %q", a, s.Current().Name)
+	}
+}
+
+func TestBangGoesToTheWholeTreesPageAndBackToTheRowItLeft(t *testing.T) {
+	s := NewSidebar(tree())
+	for s.Current().Name != "sidebar" {
+		s.Key("j")
+	}
+	if s.AtWholeTree() {
+		t.Error("at the whole tree before !")
+	}
+	// ! moves the cursor to the desk's row, which then shows the page for
+	// the whole tree.
+	if a := s.Key("!"); a != Show || !s.Current().Desk || !s.AtWholeTree() {
+		t.Errorf("!: %v on %s, at the whole tree %v", a, s.Current().Name, s.AtWholeTree())
+	}
+	// ! again returns to the row it left.
+	if a := s.Key("!"); a != Show || s.Current().Name != "sidebar" || s.AtWholeTree() {
+		t.Errorf("! again: %v on %s", a, s.Current().Name)
+	}
+	// '' returns too, and the desk's row no longer shows the page then.
+	s.Key("!")
+	s.Key("'")
+	if a := s.Key("'"); a != Show || s.Current().Name != "sidebar" || s.AtWholeTree() {
+		t.Errorf("'': %v on %s, at the whole tree %v", a, s.Current().Name, s.AtWholeTree())
+	}
+	// Moving away by hand ends it: back on the desk's row, the row shows
+	// what it showed before, and ! starts again from there.
+	s.Key("!")
+	s.Key("j")
+	s.Key("k")
+	if !s.Current().Desk || s.AtWholeTree() {
+		t.Errorf("after moving away and back: on %s, at the whole tree %v", s.Current().Name, s.AtWholeTree())
+	}
+	if a := s.Key("!"); a != Show || !s.AtWholeTree() {
+		t.Errorf("! on the desk's row: %v, at the whole tree %v", a, s.AtWholeTree())
+	}
+	if a := s.Key("!"); a != Show || !s.Current().Desk || s.AtWholeTree() {
+		t.Errorf("! again on the desk's row: %v on %s", a, s.Current().Name)
+	}
+	// Option-! sends F12 and !, which acts the same while a filter is typed.
+	s.Key("j")
+	s.Key("F")
+	s.Key("x")
+	s.Key("f12")
+	if a := s.Key("!"); a != Show || !s.AtWholeTree() {
+		t.Errorf("F12 ! while a filter is typed: %v, at the whole tree %v", a, s.AtWholeTree())
+	}
+	// On a status page, ! asks for the same.
+	v := NewPageView("restart")
+	if a := v.Key("!"); a != PageTree {
+		t.Errorf("! on a status page: %v", a)
 	}
 }

@@ -79,6 +79,7 @@ type Sidebar struct {
 	outcome     string            // "finished" or "dropped", once chosen
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
 	target      string            // the name typed so far of the item a status page asks the list to go to
+	treeFrom    string            // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
 	back        string            // the key (rowKey) of the row the cursor left on the last jump
 	notice      string            // what the last key has to tell the user
 	missing     map[string]bool   // the bays, as dock/bay, that do not exist
@@ -651,6 +652,11 @@ func (s *Sidebar) ReturnTo(key string) bool {
 
 // did records the row the right side is asked to show.
 func (s *Sidebar) did(action Action) Action {
+	// Once the cursor has left the desk's row, ! no longer has a row to
+	// return to.
+	if s.treeFrom != "" && !s.Current().Desk {
+		s.treeFrom = ""
+	}
 	if action == Show || action == ShowAndFocus {
 		s.showing, s.moved = s.Shown().Name, false
 	}
@@ -808,6 +814,32 @@ func (s *Sidebar) moveToWaiting() bool {
 	return false
 }
 
+// wholeTree handles !. It moves the cursor to the desk's row, where the
+// right side shows the status page for the whole tree whatever it showed
+// before. Pressed again there, it returns the cursor to the row it left,
+// and the right side to what it showed. The row it left is also the row
+// that ” goes back to.
+func (s *Sidebar) wholeTree() Action {
+	if s.AtWholeTree() {
+		from := s.treeFrom
+		s.treeFrom = ""
+		if k := s.rowKeyed(from); k >= 0 {
+			s.cursor = k
+		}
+		return Show
+	}
+	from := rowKey(s.Current())
+	s.cursor, s.back, s.treeFrom = 0, from, from
+	return Show
+}
+
+// AtWholeTree reports whether ! brought the cursor to the desk's row and
+// the cursor is still there. The right side then shows the status page
+// for the whole tree.
+func (s *Sidebar) AtWholeTree() bool {
+	return s.treeFrom != "" && s.Current().Desk
+}
+
 // bayRowWaits reports whether the item row at k is followed by a row of
 // one of its bays that waits for the person.
 func (s *Sidebar) bayRowWaits(k int) bool {
@@ -956,6 +988,8 @@ func (s *Sidebar) key(key string) Action {
 		s.toggleUnfoldAll()
 	case "s":
 		return State
+	case "!":
+		return s.wholeTree()
 	case "B":
 		s.allBays = !s.allBays
 		s.rebuild()
@@ -1655,7 +1689,7 @@ type footPart struct {
 // typing, the left shows that instead. On the right it repeats what the
 // desk's row says, so that it is seen wherever the list is scrolled: the
 // alerts and the problems in docket's files in a strong colour, and the
-// number of items that need the person; nothing when all are zero.
+// number of items that need the person; each only when it is not zero.
 //
 // A line too long for the list leaves out its least important parts
 // first, and is then cut.
@@ -1668,7 +1702,7 @@ func (s *Sidebar) foot(width int) []Span {
 			left = append(left, footPart{append([]Span{{"  ", ""}}, keyHints(hints...)...), 5})
 		}
 	}
-	add(4, keyHints("?", "keys")...)
+	add(4, keyHints("?", "help")...)
 	if tag := levelTags[s.levels]; tag != "" {
 		add(3, Span{" " + tag, ""})
 	}
@@ -1704,8 +1738,10 @@ func (s *Sidebar) foot(width int) []Span {
 			add(5, Span{" · all unfolded", ""})
 		}
 	}
-	// What the desk's row says. While something is typed or a key is
-	// awaited, it gives way first.
+	// What the desk's row says: each count that is not zero. The number
+	// of items that need the person is the first part left out of a line
+	// that is too long. While something is typed or a key is awaited, the
+	// other counts give way too.
 	if desk := s.rows[0]; desk.Desk {
 		drop := 0
 		if prompting {
@@ -1717,8 +1753,8 @@ func (s *Sidebar) foot(width int) []Span {
 		if desk.Problems > 0 {
 			right = append(right, footPart{[]Span{{fmt.Sprintf(" %s%d", ProblemMark, desk.Problems), "blocking"}}, drop})
 		}
-		if len(right) > 0 && desk.Tally.Need > 0 {
-			right = append(right, footPart{[]Span{{fmt.Sprintf(" %s%d", WaitingMark, desk.Tally.Need), ""}}, 6})
+		if desk.Tally.Need > 0 {
+			right = append(right, footPart{[]Span{{fmt.Sprintf(" %s%d", WaitingMark, desk.Tally.Need), ""}}, 8})
 		}
 	}
 	join := func(parts []footPart) []Span {

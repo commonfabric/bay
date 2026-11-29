@@ -102,7 +102,11 @@ const KeysHelp = `In the list:
                   width; a double click there gives the first width.
                   The width is kept for the next start of the view
   wheel           scroll the list; the cursor stays on its row
-  ?               show this list
+  !               go to the desk's row and show the status page for the
+                  whole tree, whatever the right side was showing. !
+                  again returns the cursor to the row it left and the
+                  right side to what it showed; '' returns too
+  ?               show this help
   q               leave the view; it keeps running
 
 From either side:
@@ -119,6 +123,8 @@ From either side:
   Option-Space         fold or unfold the area under the cursor
   Option-?             switch between the window and the status page,
                        as s does
+  Option-!             go to the status page for the whole tree, or back
+                       from it, as ! does
   Option-B             collapse or expand the list
   Option-', a letter   go to a mark, or with a digit to that row of the
                        hotlist; Option-' then ' goes back
@@ -133,9 +139,9 @@ the list is collapsed or the right side is zoomed, and the row's name is
 then shown on the bottom row of the terminal.
 What a key has to tell you is shown there too, for three seconds, from
 either side, and the next key acts at once. The list's one line at the
-foot reads ? keys, and says the levels, a filter or a search only when
+foot reads ? help, and says the levels, a filter or a search only when
 they are not the default. Its right end repeats the desk's alerts and
-problems when there are any.
+problems when there are any, and the number of rows that need you.
 Every other key, including the tmux prefix, goes to the window on the
 right.
 
@@ -157,4 +163,6 @@ On a status page:
                   where a question is answered; on an alert, the item
                   that owns the fix; with no entry, the page's own item
   o               show the item's whole record; o again returns
-  s               show the row's window again`
+  s               show the row's window again
+  !               go to the status page for the whole tree, or back from
+                  it to the row and the page or window you left`

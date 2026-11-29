@@ -360,7 +360,7 @@ func styled(line docket.Line) string {
 func newDocketKeysCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:    "keys",
-		Short:  "Show the docket view's keys and what the list's marks mean",
+		Short:  "Show the docket view's help: the marks and the keys",
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -637,7 +637,7 @@ func showKeys(stateDir string) error {
 	if out, err := realTmux("display-message", "-p", "#{client_width} #{client_height}"); err == nil {
 		_, _ = fmt.Sscan(out, &maxWidth, &maxHeight)
 	}
-	return popup("docket view keys", fmt.Sprint(fitPopup(width+4, maxWidth)), fmt.Sprint(fitPopup(len(lines)+2, maxHeight)), "keys")
+	return popup("docket view help", fmt.Sprint(fitPopup(width+4, maxWidth)), fmt.Sprint(fitPopup(len(lines)+2, maxHeight)), "keys")
 }
 
 // fitPopup returns the size to give a popup that wants want cells along
@@ -992,7 +992,12 @@ func runSidebar(view *docket.View, stateDir string) error {
 			}
 			if action == docket.Show || action == docket.ShowAndFocus {
 				owed = false
+				// After !, the desk's row shows the status page for the
+				// whole tree, whatever the right side shows for other rows.
+				page := view.Page
+				view.Page = page || sidebar.AtWholeTree()
 				shown, err := view.Show(sidebar.Shown(), action == docket.ShowAndFocus)
+				view.Page = page
 				note = shown
 				if err != nil {
 					note = err.Error()
