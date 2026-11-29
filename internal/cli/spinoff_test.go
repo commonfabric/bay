@@ -262,8 +262,8 @@ func TestSpinoffStart(t *testing.T) {
 	if err := f.start("search", "labs", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.start("search", "labs", ""); err == nil {
-		t.Error("started an item that has a bay")
+	if err := f.start("search", "labs", ""); err == nil || !strings.Contains(err.Error(), "already has a bay, labs/b1") {
+		t.Errorf("starting an item that has a bay: %v", err)
 	}
 }
 

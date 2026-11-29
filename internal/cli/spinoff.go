@@ -212,6 +212,17 @@ func (s spinoff) start(name, dock, agent string) error {
 	if item.Status != "open" {
 		return fmt.Errorf("item %s is closed", item.Name)
 	}
+	m, err := s.eng.LoadManifest()
+	if err != nil {
+		return err
+	}
+	for _, d := range m.Docks {
+		for _, b := range d.Bays {
+			if b.Item == item.Name && b.Role == "" {
+				return fmt.Errorf("item %s already has a bay, %s/%s; open an agent there", item.Name, d.Name, b.ID)
+			}
+		}
+	}
 	bay, err := s.eng.BayNew(engine.BayNewOptions{
 		Dock: dock, Item: item.Name, Agent: agent, RequireAgent: true,
 		Prompt: spinoffPrompt(item.Name), Background: true,
