@@ -252,9 +252,9 @@ func (v *View) Setup() error {
 		// moves to the list and starts a search.
 		{"M-r", "send-keys", "-t", pane, "F12", "r"},
 		// Option-, and Option-. go back and forward through the rows that
-		// jumps left, as Ctrl-o and Tab do in the list.
-		{"M-,", "send-keys", "-t", pane, "F12", "C-o"},
-		{"M-.", "send-keys", "-t", pane, "F12", "Tab"},
+		// jumps left, as , and . do in the list.
+		{"M-,", "send-keys", "-t", pane, "F12", ","},
+		{"M-.", "send-keys", "-t", pane, "F12", "."},
 		// Option-- goes to the row's parent.
 		{"M--", "send-keys", "-t", pane, "F12", "-"},
 		// Option-! goes to the status page for the whole tree, and back.

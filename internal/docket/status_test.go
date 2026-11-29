@@ -967,8 +967,8 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 			t.Errorf("%s: %v on %s, want %s", key, a, at(), want)
 		}
 	}
-	if a := s.Key("ctrl-o"); a != None || s.Notice() != "no earlier jump" {
-		t.Errorf("ctrl-o with no jump: %v %q", a, s.Notice())
+	if a := s.Key(","); a != None || s.Notice() != "no earlier jump" {
+		t.Errorf("comma with no jump: %v %q", a, s.Notice())
 	}
 	for at() != "sidebar loom/b19" {
 		s.Key("j")
@@ -980,20 +980,20 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 	if !s.Current().Desk {
 		t.Fatalf("on %s", at())
 	}
-	walk("ctrl-o", "tooling")
-	walk("ctrl-o", "sidebar")
-	walk("ctrl-o", "sidebar loom/b19")
-	if a := s.Key("ctrl-o"); a != None || s.Notice() != "no earlier jump" || at() != "sidebar loom/b19" {
-		t.Errorf("ctrl-o at the oldest: %v %q on %s", a, s.Notice(), at())
+	walk(",", "tooling")
+	walk(",", "sidebar")
+	walk(",", "sidebar loom/b19")
+	if a := s.Key(","); a != None || s.Notice() != "no earlier jump" || at() != "sidebar loom/b19" {
+		t.Errorf("comma at the oldest: %v %q on %s", a, s.Notice(), at())
 	}
-	walk("tab", "sidebar")
-	walk("tab", "tooling")
-	walk("tab", DeskRow)
-	if a := s.Key("tab"); a != None || s.Notice() != "no later jump" {
-		t.Errorf("tab at the newest: %v %q", a, s.Notice())
+	walk(".", "sidebar")
+	walk(".", "tooling")
+	walk(".", DeskRow)
+	if a := s.Key("."); a != None || s.Notice() != "no later jump" {
+		t.Errorf("full stop at the newest: %v %q", a, s.Notice())
 	}
 	// '' still switches between the last two rows, also after a walk.
-	walk("ctrl-o", "tooling")
+	walk(",", "tooling")
 	s.Key("'")
 	walk("'", DeskRow)
 	s.Key("'")
@@ -1001,7 +1001,7 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 	// A jump made in the middle of a walk joins the end of the list, and
 	// the walk back then starts from it.
 	s.Key("!")
-	walk("ctrl-o", "tooling")
+	walk(",", "tooling")
 	// r, a search and a hotlist row are jumps too.
 	s = NewSidebar(items)
 	s.Key("r")
@@ -1017,10 +1017,10 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 	s.Key("1")
 	// Each row is in the list once, at the place of the last jump that
 	// left it: the desk was left twice, by r and by the hotlist's digit.
-	walk("ctrl-o", DeskRow)
-	walk("ctrl-o", first)
-	if a := s.Key("ctrl-o"); a != None || at() != first {
-		t.Errorf("ctrl-o at the oldest: %v on %s", a, at())
+	walk(",", DeskRow)
+	walk(",", first)
+	if a := s.Key(","); a != None || at() != first {
+		t.Errorf("comma at the oldest: %v on %s", a, at())
 	}
 	// A row that has left the tree is passed over.
 	s = NewSidebar(items)
@@ -1034,19 +1034,19 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 	s.Key("-")
 	closed := tree()
 	s.SetItems(closed)
-	walk("ctrl-o", "restart")
-	if a := s.Key("ctrl-o"); a != None || at() != "restart" {
-		t.Errorf("ctrl-o past a row that is gone: %v on %s", a, at())
+	walk(",", "restart")
+	if a := s.Key(","); a != None || at() != "restart" {
+		t.Errorf("comma past a row that is gone: %v on %s", a, at())
 	}
 	// Option-, and Option-. send F12 and the key, which act while a filter
-	// is typed; the keys themselves are read from the terminal's bytes.
-	if keys, _ := ParseKeys("\x0f\t"); len(keys) != 2 || keys[0] != "ctrl-o" || keys[1] != "tab" {
+	// is typed. Ctrl-o and Tab are not keys of the list.
+	if keys, _ := ParseKeys("\x0f\t"); len(keys) != 0 {
 		t.Errorf("ParseKeys = %v", keys)
 	}
 	s.Key("F")
 	s.Key("f12")
-	if a := s.Key("tab"); a != Show || at() != "people" {
-		t.Errorf("F12 tab while a filter is typed: %v on %s", a, at())
+	if a := s.Key("."); a != Show || at() != "people" {
+		t.Errorf("F12 full stop while a filter is typed: %v on %s", a, at())
 	}
 }
 

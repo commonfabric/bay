@@ -102,8 +102,8 @@ const KeysHelp = `In the list:
                   width; a double click there gives the first width.
                   The width is kept for the next start of the view
   wheel           scroll the list; the cursor stays on its row
-  Ctrl-o, Tab     go back, or forward, through the rows that jumps left,
-                  as Ctrl-o and Ctrl-i do in vim (Ctrl-i is Tab). A jump
+  , .             go back, or forward, through the rows that jumps left,
+                  as Ctrl-o and Ctrl-i do in vim. A jump
                   is a move by -, !, ', a digit, o, r, or a search. The
                   list keeps the last thirty rows, each once. '' still
                   switches between the last two rows
@@ -134,8 +134,8 @@ From either side:
   Option-?             switch between the window and the status page,
                        as s does
   Option--             go to the row's parent, as - does
-  Option-, Option-.    go back, or forward, through the jumps, as Ctrl-o
-                       and Tab do
+  Option-, Option-.    go back, or forward, through the jumps, as , and .
+                       do
   Option-!             go to the status page for the whole tree, or back
                        from it, as ! does
   Option-B             collapse or expand the list

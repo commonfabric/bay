@@ -82,7 +82,7 @@ type Sidebar struct {
 	treeFrom    string            // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
 	// jumps are the keys (rowKey) of the rows that jumps left, the oldest
 	// first, each once. jumpAt is the place in jumps of the row the cursor
-	// is on while Ctrl-o and Tab walk through them, and len(jumps) when
+	// is on while , and . walk through them, and len(jumps) when
 	// the cursor is not on one of them. walking is set while such a walk
 	// moves the cursor, so that the walk does not add to the list.
 	jumps    []string
@@ -1098,9 +1098,9 @@ func (s *Sidebar) key(key string) Action {
 		return State
 	case "!":
 		return s.wholeTree()
-	case "ctrl-o":
+	case ",":
 		return s.walkJumps(-1)
-	case "tab":
+	case ".":
 		return s.walkJumps(1)
 	case "-":
 		return s.toParent()

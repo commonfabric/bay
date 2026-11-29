@@ -12,8 +12,7 @@ import (
 // arrived. The caller puts those bytes in front of its next read.
 //
 // A printable character is named by itself. The other names are "enter",
-// "esc", "backspace", "up", "down", "ctrl-c", "ctrl-o", "tab" (which
-// Ctrl-i also sends) and "f5" to "f12". A press of the left mouse
+// "esc", "backspace", "up", "down", "ctrl-c" and "f5" to "f12". A press of the left mouse
 // button is "click:", its line, ":" and its column, both counted from 0. The wheel is "wheelup"
 // or "wheeldown". Every other key and mouse report produces no name.
 func ParseKeys(input string) (keys []string, rest string) {
@@ -39,10 +38,6 @@ func ParseKeys(input string) (keys []string, rest string) {
 			keys = append(keys, "backspace")
 		case c == '\x03':
 			keys = append(keys, "ctrl-c")
-		case c == '\x0f':
-			keys = append(keys, "ctrl-o")
-		case c == '\t':
-			keys = append(keys, "tab")
 		case c < ' ':
 		default:
 			if !utf8.FullRuneInString(input) {
