@@ -98,8 +98,8 @@ const KeysHelp = `In the list:
   q               leave the view; it keeps running
 
 From either side:
-  Option-j, Option-k   in the list, move down or up one row; in the right
-                       side, move between the panes of a bay's window
+  Option-j, Option-k   move to the right side and select the pane below
+                       or above in the window shown
   Option-J, Option-K   move down or up one row, from either side; the
                        keyboard stays where it is
   Option-r             move to the next row with the waiting mark

@@ -670,10 +670,11 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 			t.Errorf("step key %s not bound as %q: %v", k, want, f.calls)
 		}
 	}
-	// Option-j steps the list while the list has the keyboard and goes on
-	// to the second client otherwise.
+	// Option-j moves to the right side and goes on to the second client,
+	// wherever the keyboard is.
 	for _, want := range []string{
-		"bind-key -T docket M-j if-shell -F #{pane_at_left} send-keys -t %1 F5 send-keys -t '=_docket:view.{right}' M-j",
+		`bind-key -T docket M-j select-pane -t =_docket:view.{right} \; send-keys -t =_docket:view.{right} M-j`,
+		`bind-key -T docket M-k select-pane -t =_docket:view.{right} \; send-keys -t =_docket:view.{right} M-k`,
 		"bind-key -T docket M-K send-keys -t %1 F6",
 		"bind-key -T docket M-r send-keys -t %1 F12 r",
 		`bind-key -T docket M-g select-pane -t %1 \; send-keys -t %1 F12 /`,

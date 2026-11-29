@@ -219,14 +219,12 @@ func (v *View) Setup() error {
 		return []string{"send-keys", "-t", pane, key}
 	}
 	binds := [][]string{
-		// Option-j and Option-k step the list while the list has the
-		// keyboard. While the right side has it they go on to the right
-		// side's client, which moves between the panes of the window shown.
-		// Option-J and Option-K step the list from either side.
-		// A target inside a command string is quoted: tmux reads an
-		// unquoted { as the start of a block of commands.
-		{"M-j", "if-shell", "-F", "#{pane_at_left}", "send-keys -t " + pane + " F5", "send-keys -t '" + viewerPane + "' M-j"},
-		{"M-k", "if-shell", "-F", "#{pane_at_left}", "send-keys -t " + pane + " F6", "send-keys -t '" + viewerPane + "' M-k"},
+		// Option-j and Option-k move the keyboard to the right side and go
+		// on to the right side's client, which moves between the panes of
+		// the window shown. Option-J and Option-K step the list from either
+		// side.
+		{"M-j", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-j"},
+		{"M-k", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-k"},
 		append([]string{"M-J"}, list("F5")...),
 		append([]string{"M-K"}, list("F6")...),
 		// Option-r moves to the next row with the waiting mark. Option-g

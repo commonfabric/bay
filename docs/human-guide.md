@@ -998,17 +998,12 @@ Keys from either side of the `_docket` session:
 
 | Key | Action |
 |-----|--------|
-<<<<<<< HEAD
-| `Option+J` / `Option+K` | Move down / up one row; `Option+j` / `Option+k` still select the pane below / above. `Option+l` / `Option+h` do the same |
-| `Option+N` / `Option+P` | Do what `n` and `p` do |
-=======
-| `Option+j` / `Option+k` | In the list, move down / up one row. In the right side, select the pane below / above in the window shown |
+| `Option+j` / `Option+k` | Move the keyboard to the right side and select the pane below / above in the window shown, wherever the keyboard was |
 | `Option+J` / `Option+K` | Move down / up one row, from either side. The keyboard stays where it is |
 | `Option+h` / `Option+l` | Move the keyboard to the list / to the right side |
 | `Option+r` | Move to the next row with the waiting mark, as `r` does |
 | `Option+g` | Move to the list and start a search, as `/` does |
 | `Option+N` / `Option+P` | Move to the next / previous item or bay, as `n` and `p` do |
->>>>>>> origin/main
 | `Option+Space` | Fold or unfold the area under the cursor |
 | `Option+?` | Show the item's state, as `s` does. In this session it replaces bay's description popup |
 | `Option+B` | Collapse or expand the list |
@@ -1035,20 +1030,15 @@ The command reads docket's files (`$DOCKET_STATE`, default
 three cases: `>` and `<` change the level of the item under the cursor by
 running `docket set`, `[` and `]` move it among its siblings the same way,
 and `x` closes it by running `docket close`. On a bay's row, `x` and `X`
-<<<<<<< HEAD
-close the bay with `bay close`. It keeps the marks in `view-marks.json` and
-the hotlist in `view-hotlist.json` in docket's folder, and the list's width
-in `docket-view-width.json` in bay's data folder. The row the right side
-shows is kept in `docket-view-row.json` in bay's data folder, so that a list
-that starts again puts its cursor back on that row. It writes nothing else.
-=======
 close the bay with `bay close`. It keeps the marks and the hotlist in
 the root item's folder, as `items/_root/marks.json` and
 `items/_root/hotlist.json` in docket's folder. It reads the older
 `view-marks.json` and `view-hotlist.json` when those are missing, and
 removes them when it saves. It keeps the list's width in
-`docket-view-width.json` in bay's data folder. It writes nothing else.
->>>>>>> origin/main
+`docket-view-width.json` in bay's data folder. The row the right side
+shows is kept in `docket-view-row.json` in bay's data folder, so that a
+list that starts again puts its cursor back on that row. It writes
+nothing else.
 
 ### Infrastructure
 
