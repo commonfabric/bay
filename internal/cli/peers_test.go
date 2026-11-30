@@ -20,21 +20,21 @@ type failingSockets struct{ *whoFakeSystem }
 
 func (failingSockets) UnixSockets(int) ([]string, error) { return nil, errors.New("lsof: not found") }
 
-// peersFixture: labs:b1 with surfaces shell + agent, labs:b2 with shell.
+// peersFixture: labs:b1001 with surfaces shell + agent, labs:b1002 with shell.
 func peersFixture(t *testing.T) (*engine.Engine, map[string]int) {
 	t.Helper()
 	eng, mockTmux, pids := whoFixtureTmux(t, "agent")
 	b2, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
-		t.Fatalf("BayNew b2: %v", err)
+		t.Fatalf("BayNew b1002: %v", err)
 	}
 	os.MkdirAll(b2.Path, 0o755)
 	pid, err := mockTmux.GetPanePID(b2.Surfaces[0].Tmux.PaneID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pids["b2:shell"] = pid
-	bay, _ := eng.BayShow("labs", "b1")
+	pids["b1002:shell"] = pid
+	bay, _ := eng.BayShow("labs", "b1001")
 	mockTmux.SetCurrentWindowID(bay.FindSurface("agent").Tmux.WindowID)
 	mockTmux.SetCurrentPaneID(bay.FindSurface("agent").Tmux.PaneID)
 	return eng, pids
@@ -42,14 +42,14 @@ func peersFixture(t *testing.T) (*engine.Engine, map[string]int) {
 
 func TestRunPeers_ListsClaudeSurfacesAcrossLogins(t *testing.T) {
 	eng, pids := peersFixture(t)
-	procs := append(shellWithClaude(pids["agent"], 500), shellWithClaude(pids["b2:shell"], 600)...)
+	procs := append(shellWithClaude(pids["agent"], 500), shellWithClaude(pids["b1002:shell"], 600)...)
 	procs = append(procs, occupant.Process{PID: pids["shell"], PPID: 1, Comm: "-zsh"}) // no Claude
 	sys := &whoFakeSystem{
 		procs: procs,
 		env:   map[int]map[string]string{600: {"CLAUDE_CONFIG_DIR": "/home/u/.claude2"}},
 		files: map[string]string{
-			"/home/u/.claude/sessions/500.json":  `{"pid":500,"name":"b1-aa","status":"busy"}`,
-			"/home/u/.claude2/sessions/600.json": `{"pid":600,"name":"b2-bb","status":"waiting"}`,
+			"/home/u/.claude/sessions/500.json":  `{"pid":500,"name":"b1001-aa","status":"busy"}`,
+			"/home/u/.claude2/sessions/600.json": `{"pid":600,"name":"b1002-bb","status":"waiting"}`,
 		},
 	}
 	var warn bytes.Buffer
@@ -64,11 +64,11 @@ func TestRunPeers_ListsClaudeSurfacesAcrossLogins(t *testing.T) {
 		t.Fatalf("got %d rows, want 2: %+v", len(rows), rows)
 	}
 	a, b := rows[0], rows[1]
-	if a.BayAddress != "labs:b1:agent" || !a.Self || a.Login != "/home/u/.claude" || a.SessionName != "b1-aa" ||
+	if a.BayAddress != "labs:b1001:agent" || !a.Self || a.Login != "/home/u/.claude" || a.SessionName != "b1001-aa" ||
 		a.Address != "uds:/tmp/cc-socks/500.sock" || a.Agent != "claude" || a.Transport != "claude-uds" {
 		t.Errorf("row 0: %+v", a)
 	}
-	if b.BayAddress != "labs:b2:shell" || b.Self || b.Login != "/home/u/.claude2" || b.Status != "waiting" ||
+	if b.BayAddress != "labs:b1002:shell" || b.Self || b.Login != "/home/u/.claude2" || b.Status != "waiting" ||
 		b.Address != "uds:/tmp/cc-socks/600.sock" {
 		t.Errorf("row 1: %+v", b)
 	}
@@ -100,7 +100,7 @@ func TestRunPeers_DockFilter(t *testing.T) {
 	if err != nil || len(all) != 2 {
 		t.Fatalf("unfiltered: rows %+v, err %v", all, err)
 	}
-	for dock, want := range map[string]string{"labs": "labs:b1:agent", "labs2": "labs2:" + other.ID + ":shell"} {
+	for dock, want := range map[string]string{"labs": "labs:b1001:agent", "labs2": "labs2:" + other.ID + ":shell"} {
 		rows, err := runPeers(eng, sys, dock, &bytes.Buffer{})
 		if err != nil || len(rows) != 1 || rows[0].BayAddress != want {
 			t.Errorf("--dock %s: rows %+v, err %v; want only %s", dock, rows, err, want)
@@ -109,20 +109,20 @@ func TestRunPeers_DockFilter(t *testing.T) {
 }
 
 func TestRunPeers_TmuxFailureSkipsOnlyThatBay(t *testing.T) {
-	// b2's window vanishing mid-lookup must not hide b1's live session.
+	// b1002's window vanishing mid-lookup must not hide b1001's live session.
 	eng, pids := peersFixture(t)
-	b2, _ := eng.BayShow("labs", "b2")
+	b2, _ := eng.BayShow("labs", "b1002")
 	eng.Tmux = failingListPanesFor{eng.Tmux.(*tmux.Mock), b2.Surfaces[0].Tmux.WindowID}
-	procs := append(shellWithClaude(pids["agent"], 500), shellWithClaude(pids["b2:shell"], 600)...)
+	procs := append(shellWithClaude(pids["agent"], 500), shellWithClaude(pids["b1002:shell"], 600)...)
 	var warn bytes.Buffer
 	rows, err := runPeers(eng, &whoFakeSystem{procs: procs}, "", &warn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].BayAddress != "labs:b1:agent" {
-		t.Fatalf("rows %+v, want only labs:b1:agent", rows)
+	if len(rows) != 1 || rows[0].BayAddress != "labs:b1001:agent" {
+		t.Fatalf("rows %+v, want only labs:b1001:agent", rows)
 	}
-	if !strings.Contains(warn.String(), "skipping labs:b2") {
+	if !strings.Contains(warn.String(), "skipping labs:b1002") {
 		t.Fatalf("warn %q", warn.String())
 	}
 }
@@ -138,7 +138,7 @@ func TestRunPeers_InspectionFailureListsRowWithoutAddress(t *testing.T) {
 	if len(rows) != 1 || rows[0].Occupied || rows[0].Address != "" || rows[0].Reason == "" {
 		t.Fatalf("rows %+v", rows)
 	}
-	if !strings.Contains(warn.String(), "labs:b1:agent") {
+	if !strings.Contains(warn.String(), "labs:b1001:agent") {
 		t.Fatalf("warn %q", warn.String())
 	}
 }
@@ -172,10 +172,10 @@ func TestRunPeers_TmuxFailureSkipsOnlyThatWindow(t *testing.T) {
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 		t.Fatalf("BayNew: %v", err)
 	}
-	if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "agent"}); err != nil {
+	if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "agent"}); err != nil {
 		t.Fatalf("SurfaceAdd: %v", err)
 	}
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	shell, agent := bay.FindSurface("shell"), bay.FindSurface("agent")
 	if shell.Tmux.WindowID == agent.Tmux.WindowID {
 		t.Fatal("fixture: want agent in its own window")
@@ -187,10 +187,10 @@ func TestRunPeers_TmuxFailureSkipsOnlyThatWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].BayAddress != "labs:b1:agent" {
-		t.Fatalf("rows %+v, want labs:b1:agent", rows)
+	if len(rows) != 1 || rows[0].BayAddress != "labs:b1001:agent" {
+		t.Fatalf("rows %+v, want labs:b1001:agent", rows)
 	}
-	if !strings.Contains(warn.String(), "skipping labs:b1:shell") {
+	if !strings.Contains(warn.String(), "skipping labs:b1001:shell") {
 		t.Fatalf("warn %q", warn.String())
 	}
 }

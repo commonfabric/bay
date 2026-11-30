@@ -187,7 +187,7 @@ func (d Dock) EffectiveWorktreeDir() string {
 
 // Bay represents a unit of work — typically one branch/PR.
 type Bay struct {
-	ID          string  `json:"id"`                    // stable handle (current ^b[1-9]\d*$, legacy ^w[1-9]\d*$); set at creation, never changes; unique within dock
+	ID          string  `json:"id"`                    // stable handle: b<N>, unique over all docks and never reused from FirstBayNumber up, unique within its dock below that (and legacy w<N>); set at creation, never changes
 	Name        string  `json:"name"`                  // user-facing display label, renameable; not a CLI key. Empty until set explicitly or filled from a branch.
 	Type        BayType `json:"type"`                  // "worktree", "external", or "home"
 	Path        string  `json:"path,omitempty"`        // absolute path to the working directory
@@ -280,6 +280,20 @@ const (
 	LegacyBayIDPrefix  = "w"
 )
 
+// Bay numbers from FirstBayNumber up are unique on the machine and never
+// given out twice. A bay ID below it is unique in its dock only, and may
+// have belonged to an earlier bay.
+const (
+	FirstBayNumber = 1001
+)
+
+// BayNumber returns the number in a bay ID of the never-reused kind, and
+// whether s is one.
+func BayNumber(s string) (int, bool) {
+	n, ok := currentBayIDNum(s)
+	return n, ok && n >= FirstBayNumber
+}
+
 // IsBayID reports whether s matches a generated bay ID pattern: lowercase
 // 'b' or legacy 'w' followed by a positive integer with no leading zeros.
 // The pattern is reserved — bay Names cannot match it, which keeps the ID
@@ -367,6 +381,9 @@ func currentBayIDNum(s string) (int, bool) {
 // second falls through to pass 2. Iteration order is the manifest's
 // stored order, so the result is deterministic across runs.
 //
+// IDs from FirstBayNumber up do not advance the sequence: they are given
+// out by the engine, over all docks.
+//
 // Idempotent: a bay with a non-empty ID is left alone, and the
 // function returns immediately when no fill is needed.
 func AssignBayIDs(dock *Dock) {
@@ -389,7 +406,7 @@ func AssignBayIDs(dock *Dock) {
 			continue
 		}
 		used[id] = true
-		if n, ok := currentBayIDNum(id); ok && n > currentMaxN {
+		if n, ok := currentBayIDNum(id); ok && n < FirstBayNumber && n > currentMaxN {
 			currentMaxN = n
 		}
 	}
@@ -404,7 +421,7 @@ func AssignBayIDs(dock *Dock) {
 		}
 		bay.ID = base
 		used[base] = true
-		if n, ok := currentBayIDNum(base); ok && n > currentMaxN {
+		if n, ok := currentBayIDNum(base); ok && n < FirstBayNumber && n > currentMaxN {
 			currentMaxN = n
 		}
 	}
@@ -413,10 +430,31 @@ func AssignBayIDs(dock *Dock) {
 		if bay.ID != "" {
 			continue
 		}
-		currentMaxN++
+		n := nextLegacyNumber(used, currentMaxN)
+		if n == 0 {
+			continue
+		}
+		currentMaxN = n
 		bay.ID = fmt.Sprintf("%s%d", CurrentBayIDPrefix, currentMaxN)
 		used[bay.ID] = true
 	}
+}
+
+// nextLegacyNumber is the first free number after n, or the lowest free one
+// when that would reach FirstBayNumber, or 0 when none is free.
+func nextLegacyNumber(used map[string]bool, n int) int {
+	free := func(n int) bool { return !used[CurrentBayIDPrefix+strconv.Itoa(n)] }
+	for i := n + 1; i < FirstBayNumber; i++ {
+		if free(i) {
+			return i
+		}
+	}
+	for i := 1; i < FirstBayNumber; i++ {
+		if free(i) {
+			return i
+		}
+	}
+	return 0
 }
 
 // PRCheckTTL is how long a "no PR found" answer stays valid before we re-query
@@ -856,7 +894,7 @@ func (d *Dock) FindBay(name string) *Bay {
 }
 
 // FindBayByID returns the bay with the matching ID, or nil.
-// IDs are unique within a dock and never reused, so this is the canonical
+// IDs are unique within a dock, so this is the canonical
 // lookup once the resolver moves off Name.
 func (d *Dock) FindBayByID(id string) *Bay {
 	if id == "" {
@@ -906,8 +944,8 @@ func (d *Dock) AddBay(bay Bay) error {
 // resolver.)
 //
 // Also purges any undo-close entries that reference this bay ID:
-// IDs are reassigned from a max-of-current pool, so a future bay can
-// reclaim this ID and a stale entry would silently restore into it.
+// an ID below FirstBayNumber can have a later bay, and a stale entry would
+// silently restore into it.
 func (d *Dock) RemoveBay(id string) error {
 	for i := range d.Bays {
 		if d.Bays[i].ID == id {
