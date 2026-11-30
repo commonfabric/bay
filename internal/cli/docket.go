@@ -811,10 +811,19 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// What a key has to tell the person is shown for a few seconds across
 	// the bottom row of the terminal, from whichever side the key came,
 	// and whether or not the list can be seen. The list has no line for it.
+	// -C keeps tmux drawing the panes while the message shows. The list
+	// then draws over the part of the message beneath it, so the message
+	// starts beneath the right pane.
 	flash := func(text string) {
-		if text != "" {
-			_, _ = realTmux("display-message", "-d", fmt.Sprint(noticeMillis), tmuxText(strings.Join(strings.Fields(text), " ")))
+		if text == "" {
+			return
 		}
+		pad := 0
+		if width, _, err := term.GetSize(fd); err == nil && !view.ListHidden() {
+			pad = width + 1
+		}
+		_, _ = realTmux("display-message", "-C", "-d", fmt.Sprint(noticeMillis),
+			strings.Repeat(" ", pad)+tmuxText(strings.Join(strings.Fields(text), " ")))
 	}
 	note := ""
 	draw := func() {
@@ -1036,7 +1045,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			// A prompt whose keys the list cannot show is shown in full on
 			// the terminal's bottom row, until the key is pressed.
 			if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
-				_, _ = realTmux("display-message", "-d", "0", tmuxText(prompt))
+				_, _ = realTmux("display-message", "-C", "-d", "0", tmuxText(prompt))
 			}
 		case <-resized:
 		case n := <-checked:
