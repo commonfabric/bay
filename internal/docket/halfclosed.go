@@ -143,6 +143,11 @@ func filesText(b *manifest.CloseBlock) string {
 	return text
 }
 
+// leftText counts and names what was checked out in a worktree before.
+func leftText(b *manifest.CloseBlock) string {
+	return count(b.Left, "old commit") + " (" + strings.ReplaceAll(b.LeftNames, "\n", ", ") + ")"
+}
+
 // ignoredText counts and names the ignored files of a reason.
 func ignoredText(b *manifest.CloseBlock) string {
 	return count(b.Ignored, "ignored file") + " (" + strings.ReplaceAll(b.IgnoredNames, "\n", ", ") + ")"
@@ -173,8 +178,12 @@ func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 			parts = append(parts, commits+" may be left only on branch "+b.Branch)
 		}
 	}
-	// git removes ignored files without being forced.
-	return ref + ": " + strings.Join(parts, "; "), b.Kind != manifest.BlockIgnored
+	if b.Left > 0 {
+		parts = append(parts, leftText(b)+" may be lost")
+	}
+	// git removes ignored files, and the log of what was checked out,
+	// without being forced.
+	return ref + ": " + strings.Join(parts, "; "), b.Kind != manifest.BlockIgnored && b.Kind != manifest.BlockLeft
 }
 
 // Finish is a half-closed item's bays to close now.
@@ -400,6 +409,9 @@ func bayLeft(ref string, b *manifest.CloseBlock) string {
 	}
 	if b.Commits > 0 {
 		parts = append(parts, count(b.Commits, "commit")+" not merged")
+	}
+	if b.Left > 0 {
+		parts = append(parts, leftText(b))
 	}
 	if b.Branch != "" {
 		parts = append(parts, "branch "+b.Branch)

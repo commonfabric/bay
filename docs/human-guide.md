@@ -249,7 +249,8 @@ current bay's item, `bay item` prints it, and `bay item --clear` removes
 it. A bay with a different item already set needs `--replace`, because a
 reused bay becomes a new item. An item name uses lower-case letters,
 digits and hyphens. Bay does not check that docket has such an item, so
-bay works without docket.
+bay works without docket, but a bay is not given an item that docket has
+as closed: reopen it first.
 
 A bay also has an optional role within its item, such as `review` or
 `helper`. The bay with the item and no role is the item's primary bay. An
@@ -381,6 +382,12 @@ was given the item, for each bay that:
   closed as dropped it is enough that the remote has the commits on
   the bay's branch now. `bay close` is looser: it accepts
   pushed commits always;
+- has no commit or local branch that was checked out in it before and
+  whose commits are on no remote branch and not on the default branch,
+  as equal patches or as one squashed patch. Git's log of the worktree's
+  HEAD names those, up to 5, as `2 old commits`. A branch that is checked
+  out in any worktree does not count, nor do commits that an amend, a
+  rebase or a reset replaced. A worktree whose log is empty names none;
 - has nothing running in any pane of its windows but idle shells and
   idle agents. A Claude session is idle when it says so and runs no
   program but a language server: an MCP server that Claude runs as a
@@ -421,9 +428,9 @@ close is never forced. `F` and `D` in the view, or
 
 A closed item with a bay left is half-closed. Its row stays in its place
 at any level, as `◐ name  41 commits`. The reasons are uncommitted files,
-commits not merged, ignored files, `PR open`, `session working`, `kept by you`,
+commits not merged, ignored files, old commits, `PR open`, `session working`, `kept by you`,
 `closing`, `check failed`, and `not cleaned up` for an item closed before
-bay closed items' bays. Uncommitted files, ignored files and unmerged commits need you:
+bay closed items' bays. Uncommitted files, ignored files, unmerged commits and old commits need you:
 the row starts with `▶` and `r` stops there. `bay docket status <item>`
 says more. `docket reopen` stops the cleanup. `x` on such a row closes the
 bay as it was shown: a change since then, or a window that is not shown to

@@ -82,6 +82,12 @@ type Interface interface {
 	// IgnoredFiles finds what git ignores in a worktree, apart from what
 	// can be made again.
 	IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error)
+	// LeftBehind names the commits and local branches that were checked out
+	// at path, that HEAD is no longer on, and whose work is nowhere else.
+	LeftBehind(path string) ([]string, error)
+	// WorktreeListed reports whether the repository still has a record of a
+	// worktree at path, which may not exist.
+	WorktreeListed(repoPath, path string) (bool, error)
 	// PRBaseIsDefault reports whether a PR is against the default branch.
 	PRBaseIsDefault(path, pr string) (bool, error)
 	// RemoteHasHead asks the remote whether the branch checked out, or the

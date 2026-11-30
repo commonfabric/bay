@@ -1263,6 +1263,64 @@ func TestAMonitorThatDiesAfterItRemovedTheWorktree(t *testing.T) {
 	}
 }
 
+func TestAMissingFolderIsNotTakenForARemovedWorktree(t *testing.T) {
+	for name, set := range map[string]func(*fixture){
+		"git has it":          func(f *fixture) { f.git.SetWorktreeListed(f.repo(), true, nil) },
+		"git cannot be asked": func(f *fixture) { f.git.SetWorktreeListed(f.repo(), false, errors.New("no")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			if err := os.RemoveAll(f.path); err != nil {
+				t.Fatal(err)
+			}
+			f.change(func(b *manifest.Bay) { b.RemovingSince = 1 })
+			set(f)
+			f.wantKept(manifest.BlockError)
+			if ok, _ := f.tmux.WindowExists(f.bay.Surfaces[0].Tmux.WindowID); !ok {
+				t.Error("the window was ended")
+			}
+			// git is asked again immediately before.
+			f.git.SetWorktreeListed(f.repo(), false, nil)
+			f.onRead = func(int) { f.git.SetWorktreeListed(f.repo(), f.reads > 1, nil) }
+			f.wantKept(manifest.BlockError)
+			f.onRead = nil
+			f.git.SetWorktreeListed(f.repo(), false, nil)
+			f.wantClosed()
+		})
+	}
+}
+
+func (f *fixture) repo() string { return filepath.Join(filepath.Dir(f.manifest), "labs") }
+
+func TestWhatWasLeftBehindKeepsTheBay(t *testing.T) {
+	f := setup(t)
+	f.git.SetLeftBehind(f.path, []string{"abc1234", "branch feature"}, nil)
+	b := f.wantKept(manifest.BlockLeft)
+	if b.Left != 2 || b.LeftNames != "abc1234\nbranch feature" || b.Short() != "2 old commits" || !b.NeedsPerson() {
+		t.Errorf("%+v", b)
+	}
+	f = setup(t)
+	f.git.SetLeftBehind(f.path, nil, errors.New("no"))
+	f.wantKept(manifest.BlockError)
+	// Left behind after the check.
+	f = setup(t)
+	f.onRead = func(n int) {
+		if n == 3 {
+			f.git.SetLeftBehind(f.path, []string{"abc1234"}, nil)
+		}
+	}
+	f.wantKept(manifest.BlockError)
+	// Commits in a merged PR say nothing about what was left behind.
+	f = setup(t)
+	f.git.SetLeftBehind(f.path, []string{"abc1234"}, nil)
+	f.git.SetUnmerged(f.path, 1)
+	f.git.SetBranch(f.path, "work")
+	f.git.SetPR(f.path, "work", "7")
+	f.git.SetLocalHeadInMergedPR(f.path, "7", true)
+	f.change(func(b *manifest.Bay) { b.Worktree.Branch = "work" })
+	f.wantKept(manifest.BlockLeft)
+}
+
 func TestAFailedRemovalIsNotTakenForAnUnfinishedOne(t *testing.T) {
 	f := setup(t)
 	f.eng.Git = onRemove{f.git, func() error { return errors.New("no") }}

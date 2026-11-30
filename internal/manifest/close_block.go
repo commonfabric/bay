@@ -7,6 +7,7 @@ const (
 	BlockFiles   = "files"   // uncommitted files
 	BlockCommits = "commits" // commits that are not merged
 	BlockIgnored = "ignored" // files that git ignores
+	BlockLeft    = "left"    // commits that were checked out there before
 	BlockPR      = "pr"      // an open PR holds the commits
 	BlockSession = "session" // a session is working, or may be
 	BlockError   = "error"   // a check could not be made, or the close failed
@@ -24,9 +25,14 @@ type CloseBlock struct {
 	// them, one to a line, a folder with the number of files in it.
 	Ignored      int    `json:"ignored,omitempty"`
 	IgnoredNames string `json:"ignored_names,omitempty"`
-	Commits      int    `json:"commits,omitempty"`
-	PR           string `json:"pr,omitempty"`
-	Branch       string `json:"branch,omitempty"` // empty when HEAD is detached
+	// Left counts the commits and branches that were checked out in the
+	// worktree before and whose work is nowhere else, and LeftNames names
+	// them, one to a line.
+	Left      int    `json:"left,omitempty"`
+	LeftNames string `json:"left_names,omitempty"`
+	Commits   int    `json:"commits,omitempty"`
+	PR        string `json:"pr,omitempty"`
+	Branch    string `json:"branch,omitempty"` // empty when HEAD is detached
 }
 
 // Short is the reason in the few words a row has room for.
@@ -44,6 +50,8 @@ func (b *CloseBlock) Short() string {
 		return plural(b.Ignored, "ignored file")
 	case BlockCommits:
 		return plural(b.Commits, "commit")
+	case BlockLeft:
+		return plural(b.Left, "old commit")
 	case BlockPR:
 		return "PR open"
 	case BlockSession:
@@ -57,7 +65,7 @@ func (b *CloseBlock) Short() string {
 
 // NeedsPerson reports whether only the person can settle the reason.
 func (b *CloseBlock) NeedsPerson() bool {
-	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits || b.Kind == BlockIgnored)
+	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits || b.Kind == BlockIgnored || b.Kind == BlockLeft)
 }
 
 // Same reports whether two reasons are equal; either may be nil.

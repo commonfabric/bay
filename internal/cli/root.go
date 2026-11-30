@@ -67,14 +67,21 @@ func newEngine() (*engine.Engine, error) {
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
 	if !testing.Testing() {
-		eng.ItemCleanup = itemMarkedInDocket
+		eng.ItemCleanup = func(item string) (bool, error) {
+			if !ownData(p.ManifestFile) {
+				return false, errors.New("bay or docket uses other data than the user's own")
+			}
+			return itemMarkedInDocket(item)
+		}
+		eng.ItemOpen = itemOpenInDocket
 	}
 	return eng, nil
 }
 
 // itemMarkedInDocket reports whether docket marked an item for cleanup when
 // it was closed, to close its bays or to keep them. A docket with no items
-// folder cannot be read.
+// folder cannot be read. An item that docket does not have may be another
+// docket's, and counts as marked.
 func itemMarkedInDocket(item string) (bool, error) {
 	stateDir, err := docket.StateDir()
 	if err != nil {
@@ -87,8 +94,28 @@ func itemMarkedInDocket(item string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	i := items[docket.Renamed(item, docket.Renames(items))]
-	return i.Status == "closed" && i.Cleanup != "", nil
+	i, ok := items[docket.Renamed(item, docket.Renames(items))]
+	return !ok || i.Status == "closed" && i.Cleanup != "", nil
+}
+
+// itemOpenInDocket returns an error when docket has the item as closed and
+// the bay's present item is another one. A docket that cannot be read
+// refuses nothing.
+func itemOpenInDocket(item, current string) error {
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return nil
+	}
+	items, err := docket.LoadItems(stateDir)
+	if err != nil {
+		return nil
+	}
+	renames := docket.Renames(items)
+	name := docket.Renamed(item, renames)
+	if items[name].Status != "closed" || docket.Renamed(current, renames) == name {
+		return nil
+	}
+	return fmt.Errorf("docket item %s is closed; reopen it first: docket reopen %s", name, name)
 }
 
 // tellDocketBaysClosed takes closed bays off the docket items that name

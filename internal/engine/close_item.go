@@ -67,7 +67,11 @@ func (e *Engine) ContentOf(dock *manifest.Dock, bay *manifest.Bay) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return snapshot + " " + ignored.Hash, nil
+	left, err := e.Git.LeftBehind(bay.Path)
+	if err != nil {
+		return "", err
+	}
+	return snapshot + " " + ignored.Hash + " " + strings.Join(left, ","), nil
 }
 
 // InspectClose says what closing the bay would lose, from git alone: its
@@ -101,7 +105,11 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 		return failed(err)
 	}
 	files := len(dirty)
-	block := &manifest.CloseBlock{Files: files, FileNames: lineOf(dirty), Commits: commits, Branch: branch,
+	left, err := e.Git.LeftBehind(bay.Path)
+	if err != nil {
+		return failed(err)
+	}
+	block := &manifest.CloseBlock{Left: len(left), LeftNames: lineOf(left), Files: files, FileNames: lineOf(dirty), Commits: commits, Branch: branch,
 		Ignored: ignored.Count, IgnoredNames: lineOf(ignored.Names)}
 	if bay.Worktree != nil {
 		block.PR = bay.Worktree.PR
@@ -113,6 +121,8 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 		block.Kind = manifest.BlockCommits
 	case ignored.Count > 0:
 		block.Kind = manifest.BlockIgnored
+	case len(left) > 0:
+		block.Kind = manifest.BlockLeft
 	default:
 		return nil
 	}
@@ -154,10 +164,15 @@ func (e *Engine) CheckClose(dock *manifest.Dock, bay *manifest.Bay, dropped bool
 	}
 	// landed is the reason that is left when the commits are none.
 	landed := func() *manifest.CloseBlock {
-		if block.Ignored == 0 {
+		block.Commits = 0
+		switch {
+		case block.Ignored > 0:
+			block.Kind = manifest.BlockIgnored
+		case block.Left > 0:
+			block.Kind = manifest.BlockLeft
+		default:
 			return nil
 		}
-		block.Kind, block.Commits = manifest.BlockIgnored, 0
 		return block
 	}
 	// When GitHub cannot be asked about the PR, commits that are not
@@ -274,11 +289,31 @@ func worktreeGone(path string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-// Unfinished reports whether cleanup removed the bay's worktree and did not
-// finish closing the bay.
-func Unfinished(bay *manifest.Bay) bool {
+// Interrupted reports whether a close of the bay stopped after its checks
+// and the bay's folder is missing. A folder is also missing while its
+// volume is not mounted.
+func Interrupted(bay *manifest.Bay) bool {
 	return bay.RemovingSince != 0 && !beingClosed(bay) &&
 		bay.Type == manifest.BayTypeWorktree && worktreeGone(bay.Path)
+}
+
+// Removed returns an error unless the bay's worktree was removed: its
+// folder is missing, and git has no record of it.
+func (e *Engine) Removed(dock *manifest.Dock, bay *manifest.Bay) error {
+	if !worktreeGone(bay.Path) {
+		return fmt.Errorf("the worktree of bay %s/%s exists", dock.Name, bay.ID)
+	}
+	if dock.Path == "" {
+		return fmt.Errorf("dock %s has no checkout to ask about the worktree", dock.Name)
+	}
+	listed, err := e.Git.WorktreeListed(config.ExpandPath(dock.Path), bay.Path)
+	if err != nil {
+		return err
+	}
+	if listed {
+		return errors.New("its folder is missing and git still has the worktree")
+	}
+	return nil
 }
 
 // CloseForItem closes a bay because its item was closed. The claim, taken
@@ -320,7 +355,7 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 		if surfacesOf(bay) != surfaces {
 			return added
 		}
-		if c.Gone && !Unfinished(bay) {
+		if c.Gone && !Interrupted(bay) {
 			return fmt.Errorf("the worktree of bay %s/%s was not removed by cleanup", c.Dock, c.Bay)
 		}
 		bay.ClosingSince = time.Now().Unix()
@@ -402,10 +437,7 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 // checked or approved. It reads everything anew.
 func (e *Engine) unchanged(c ItemClose, dock *manifest.Dock, bay *manifest.Bay) error {
 	if c.Gone {
-		if !worktreeGone(bay.Path) {
-			return fmt.Errorf("the worktree of bay %s/%s exists again", c.Dock, c.Bay)
-		}
-		return nil
+		return e.Removed(dock, bay)
 	}
 	if bay.Type != manifest.BayTypeWorktree || c.Path == "" {
 		return nil
@@ -440,6 +472,13 @@ func (e *Engine) unchanged(c ItemClose, dock *manifest.Dock, bay *manifest.Bay) 
 	}
 	if ignored.Count > 0 {
 		return fmt.Errorf("ignored files were added while it was being closed")
+	}
+	left, err := e.Git.LeftBehind(c.Path)
+	if err != nil {
+		return err
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("commits were left behind while it was being closed")
 	}
 	return nil
 }
@@ -484,8 +523,8 @@ func (e *Engine) recordRefusedClose(dockName, bayID string, cause error) {
 		return
 	}
 	block := e.InspectClose(dock, bay)
-	// Ignored files do not stop the close of an emptied bay.
-	if block == nil || block.Kind == manifest.BlockError || block.Kind == manifest.BlockIgnored {
+	// Ignored files and what was left behind do not stop the close of an emptied bay.
+	if block == nil || block.Kind == manifest.BlockError || block.Kind == manifest.BlockIgnored || block.Kind == manifest.BlockLeft {
 		block = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: cause.Error()}
 	}
 	_ = e.SetCloseBlock(dockName, bayID, "", block)

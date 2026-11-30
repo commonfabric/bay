@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,6 +27,49 @@ func (s *finishSystem) Processes() ([]occupant.Process, error) {
 	return []occupant.Process{s.proc}, nil
 }
 func (s *finishSystem) HomeDir() (string, error) { return s.home, nil }
+
+// The bay was given to another item before x was pressed, and the list
+// still shows it under the closed one.
+func TestFinisherComparesTheRowWithWhatTheBayNames(t *testing.T) {
+	for named, closes := range map[string]bool{"old": true, "was-old": true, "job": false} {
+		t.Run(named, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("DOCKET_STATE", filepath.Join(dir, "docket"))
+			for name, text := range map[string]string{
+				"old": `{"name":"old","status":"closed","aliases":["was-old"]}`,
+				"job": `{"name":"job","status":"open"}`,
+			} {
+				p := filepath.Join(dir, "docket", "items", name, "item.json")
+				_ = os.MkdirAll(filepath.Dir(p), 0o755)
+				_ = os.WriteFile(p, []byte(text), 0o644)
+			}
+			repo := filepath.Join(dir, "labs")
+			_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+			mp := filepath.Join(dir, "manifest.json")
+			manifesttest.Save(mp, &manifest.Manifest{Version: manifest.CurrentVersion,
+				Docks: []manifest.Dock{{Name: "labs", Path: repo, Bays: []manifest.Bay{}}}})
+			g, tm := git.NewMock(), tmux.NewMock()
+			g.SetGlobalIgnored(true)
+			cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
+			eng := engine.New(cfg, filepath.Join(dir, "c.toml"), mp, filepath.Join(dir, "a.json"), tm, g)
+			bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true, Item: named})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(bay.Path, 0o755)
+			bay, _ = eng.BayShow("labs", bay.ID)
+			pid, _ := tm.GetPanePID(bay.Surfaces[0].Tmux.PaneID)
+			sys := &finishSystem{home: dir, proc: occupant.Process{PID: pid, PPID: 1, Comm: "-zsh"}}
+			g.SetDirtyFiles(bay.Path, 1)
+			g.SetDirty(bay.Path, true)
+			shown := inspectBay(eng, "labs/"+bay.ID)
+			_, err = finishWith(docket.Finish{Item: "old", Bays: []docket.FinishBay{shown}}, finisher(eng, sys, stillClosed))
+			if removed := len(g.RemovedWorktrees()) == 1; removed != closes || (err == nil) != closes {
+				t.Errorf("removed %v, %v", removed, err)
+			}
+		})
+	}
+}
 
 func TestFinisher(t *testing.T) {
 	type world struct {
@@ -120,7 +164,12 @@ func TestFinisher(t *testing.T) {
 			}
 			c.later(w)
 			_, err = finishWith(docket.Finish{Item: "job", Bays: []docket.FinishBay{shown}},
-				finisher(w.eng, w.sys, func(string) bool { return w.closed }))
+				finisher(w.eng, w.sys, func(row, named string) error {
+					if !w.closed || row != named {
+						return errors.New("no")
+					}
+					return nil
+				}))
 			removed := w.git.RemovedWorktrees()
 			if (err == nil) != c.closes || (len(removed) == 1) != c.closes {
 				t.Fatalf("error %v, removed %v", err, removed)

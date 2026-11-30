@@ -760,14 +760,26 @@ func foreignWindow(eng *engine.Engine, ref string) string {
 	return panes.Foreign
 }
 
-// stillClosed reports whether docket has the item as closed.
-func stillClosed(name string) bool {
+// stillClosed returns an error unless docket has the row's item as closed
+// and the item a bay names is that item, by its name or an old name.
+func stillClosed(row, named string) error {
 	stateDir, err := docket.StateDir()
 	if err != nil {
-		return false
+		return err
 	}
 	items, err := docket.LoadItems(stateDir)
-	return err == nil && items[docket.Renamed(name, docket.Renames(items))].Status == "closed"
+	if err != nil {
+		return err
+	}
+	renames := docket.Renames(items)
+	item := docket.Renamed(row, renames)
+	if docket.Renamed(named, renames) != item {
+		return errors.New("it no longer works on " + row)
+	}
+	if items[item].Status != "closed" {
+		return errors.New(row + " is open again")
+	}
+	return nil
 }
 
 // baySession says what runs in a bay's windows, or "" when nothing does.
@@ -831,7 +843,7 @@ func finishClose(f docket.Finish) (note string, err error) {
 }
 
 // finisher closes one bay of a half-closed item.
-func finisher(eng *engine.Engine, sys occupant.System, closed func(item string) bool) func(item string, b docket.FinishBay) error {
+func finisher(eng *engine.Engine, sys occupant.System, closed func(row, named string) error) func(item string, b docket.FinishBay) error {
 	return func(item string, b docket.FinishBay) error {
 		dock, id, _ := strings.Cut(b.Ref, "/")
 		_, loses := docket.Loss(b.Ref, b.Found)
@@ -840,8 +852,8 @@ func finisher(eng *engine.Engine, sys occupant.System, closed func(item string) 
 			Dock: dock, Bay: id, Item: b.Named, Path: b.Path,
 			Approved: &engine.Approved{Content: b.Snapshot, Loses: loses, LosesFiles: b.Found != nil && b.Found.Files > 0},
 			Still: func(d *manifest.Dock, bay *manifest.Bay) error {
-				if !closed(item) {
-					return errors.New(item + " is open again")
+				if err := closed(item, bay.Item); err != nil {
+					return err
 				}
 				if runs := sessionText(c.Sessions(d, bay)); runs != "" && runs != b.Session {
 					return errors.New("what runs there has changed since you were asked; press x again")

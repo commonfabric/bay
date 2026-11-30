@@ -241,7 +241,12 @@ func (r *Real) HasUnpushedCommits(path string) (bool, error) {
 
 // BranchLanded tests the branch and not HEAD, which may be elsewhere.
 func (r *Real) BranchLanded(path, branch string) (bool, error) {
-	ref := "refs/heads/" + branch
+	return r.revLanded(path, "refs/heads/"+branch)
+}
+
+// revLanded reports whether every commit of a revision is on a remote
+// branch, or is on the remote default branch as an equal patch.
+func (r *Real) revLanded(path, ref string) (bool, error) {
 	out, err := gitOutput(path, "rev-list", "--max-count=1", ref, "--not", "--remotes")
 	if err != nil {
 		return false, err

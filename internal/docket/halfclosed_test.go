@@ -516,3 +516,13 @@ func TestLossNamesUncommittedFiles(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+func TestLossNamesWhatWasLeftBehind(t *testing.T) {
+	b := &manifest.CloseBlock{Kind: manifest.BlockLeft, Left: 2, LeftNames: "abc\nbranch x"}
+	if text, force := Loss("bay/b5", b); force || !strings.Contains(text, "2 old commits (abc, branch x) may be lost") {
+		t.Error(text, force)
+	}
+	if text := bayLeft("bay/b5", b); !strings.Contains(text, "(abc, branch x)") {
+		t.Error(text)
+	}
+}

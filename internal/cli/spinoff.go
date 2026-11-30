@@ -210,7 +210,7 @@ func (s spinoff) start(name, dock, agent string) error {
 		return err
 	}
 	if item.Status != "open" {
-		return fmt.Errorf("item %s is closed", item.Name)
+		return fmt.Errorf("docket item %s is closed; reopen it first: docket reopen %s", item.Name, item.Name)
 	}
 	m, err := s.eng.LoadManifest()
 	if err != nil {

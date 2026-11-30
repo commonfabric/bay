@@ -96,6 +96,11 @@ func (e *Engine) BaySetItem(dockName, bayID, item string, role *string, replace 
 		if bay == nil {
 			return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 		}
+		if e.ItemOpen != nil {
+			if err := e.ItemOpen(item, bay.Item); err != nil {
+				return err
+			}
+		}
 		newRole := bay.Role
 		if bay.Item != "" && bay.Item != item {
 			if !replace {

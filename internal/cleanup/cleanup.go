@@ -131,7 +131,7 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 	block := func(b *manifest.CloseBlock) {
 		_ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, b)
 	}
-	if engine.Unfinished(bay) {
+	if engine.Interrupted(bay) {
 		c.finishRemoval(dock, bay, item, block)
 		return
 	}
@@ -226,6 +226,10 @@ func (c *Cleaner) finishRemoval(dock *manifest.Dock, bay *manifest.Bay, item doc
 		block(b)
 		return
 	}
+	if err := c.Engine.Removed(dock, bay); err != nil {
+		block(&manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()})
+		return
+	}
 	c.close(engine.ItemClose{Dock: dock.Name, Bay: bay.ID, Item: bay.Item, Path: bay.Path, Gone: true}, item, block)
 }
 
@@ -249,7 +253,7 @@ func (c *Cleaner) recheck(dock *manifest.Dock, bay *manifest.Bay, item docket.It
 			c.checks = map[string]backoff{}
 		}
 		c.checks[key] = backoff{bay.Item, maxBackoff, c.Now().Add(maxBackoff)}
-		if b := c.Engine.InspectClose(dock, bay); b != nil && b.Kind != manifest.BlockIgnored {
+		if b := c.Engine.InspectClose(dock, bay); b != nil && b.Kind != manifest.BlockIgnored && b.Kind != manifest.BlockLeft {
 			return
 		}
 	}

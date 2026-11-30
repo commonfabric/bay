@@ -1,0 +1,247 @@
+package git
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// movedRe matches a checkout's entry in HEAD's log.
+var movedRe = regexp.MustCompile(`^checkout: moving from (\S+) to (\S+)$`)
+
+// maxLeft is the number of things LeftBehind names before it stops looking.
+const maxLeft = 5
+
+// maxSquashPaths is the number of changed files above which a squash is not
+// looked for.
+const maxSquashPaths = 500
+
+// maxSquashCandidates is the number of commits above which they are not
+// compared with a change.
+const maxSquashCandidates = 300
+
+// LeftBehind names the work that a worktree's HEAD log shows was checked
+// out there, that HEAD is no longer on, and that is nowhere else: each
+// commit that a checkout moved away from, and each local branch that was
+// checked out, whose commits are on no remote branch and not on the remote
+// default branch as equal patches or as one squashed patch. A branch that
+// is checked out in any worktree is left out. Commits that an amend, a
+// rebase or a reset replaced are not named, because the log cannot tell a
+// replaced commit from a dropped one. A worktree without a log names none. It stops
+// at maxLeft, so a full answer may leave some out.
+func (r *Real) LeftBehind(path string) ([]string, error) {
+	logPath, err := gitOutput(path, "rev-parse", "--git-path", "logs/HEAD")
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(logPath) {
+		logPath = filepath.Join(path, logPath)
+	}
+	data, err := os.ReadFile(logPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	commits, names := map[string]bool{}, map[string]bool{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		// old new name <mail> time zone<tab>message
+		info, message, ok := strings.Cut(line, "\t")
+		m := movedRe.FindStringSubmatch(message)
+		if !ok || m == nil {
+			continue
+		}
+		old, _, _ := strings.Cut(info, " ")
+		if strings.Trim(old, "0") != "" {
+			commits[old] = true
+		}
+		names[m[1]], names[m[2]] = true, true
+	}
+	if len(commits) == 0 {
+		return nil, nil
+	}
+	out, err := gitOutput(path, "for-each-ref", "--format=%(refname:lstrip=2) %(worktreepath)", "refs/heads")
+	if err != nil {
+		return nil, err
+	}
+	var left []string
+	for line := range strings.SplitSeq(out, "\n") {
+		name, checkedOut, _ := strings.Cut(line, " ")
+		if len(left) >= maxLeft {
+			return left, nil
+		}
+		if name == "" || checkedOut != "" || !names[name] {
+			continue
+		}
+		landed, err := r.landed(path, "refs/heads/"+name)
+		if err != nil {
+			return nil, err
+		}
+		if !landed {
+			left = append(left, "branch "+name)
+		}
+	}
+	head, err := r.Head(path)
+	if err != nil {
+		return nil, err
+	}
+	for _, commit := range slices.Sorted(maps.Keys(commits)) {
+		if len(left) >= maxLeft {
+			break
+		}
+		// One that git has dropped cannot be lost again.
+		if _, err := gitOutput(path, "cat-file", "-e", commit+"^{commit}"); err != nil {
+			if _, err := gitOutput(path, "cat-file", "-e", head); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		// One in HEAD is checked with HEAD.
+		in, err := gitOutput(path, "rev-list", "--max-count=1", commit, "^"+head)
+		if err != nil {
+			return nil, err
+		}
+		if in == "" {
+			continue
+		}
+		landed, err := r.landed(path, commit)
+		if err != nil {
+			return nil, err
+		}
+		if !landed {
+			left = append(left, commit[:min(9, len(commit))])
+		}
+	}
+	sort.Strings(left)
+	return left, nil
+}
+
+// landed reports whether the commits of rev are all on remote branches, or
+// on the remote default branch as equal patches or as one squashed patch.
+func (r *Real) landed(path, rev string) (bool, error) {
+	ok, err := r.revLanded(path, rev)
+	if ok || err != nil {
+		return ok, err
+	}
+	return r.squashed(path, rev)
+}
+
+// squashed reports whether the whole change of rev is in one commit of the
+// remote default branch.
+func (r *Real) squashed(path, rev string) (bool, error) {
+	defaultBranch, err := r.DefaultBranch(path)
+	if err != nil {
+		return false, fmt.Errorf("cannot determine default branch: %w", err)
+	}
+	remote := "origin/" + defaultBranch
+	base, err := gitOutput(path, "merge-base", remote, rev)
+	if err != nil {
+		return false, nil // no common history
+	}
+	out, err := gitOutput(path, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, rev)
+	if err != nil {
+		return false, err
+	}
+	var paths []string
+	for p := range strings.SplitSeq(out, "\x00") {
+		if p != "" {
+			paths = append(paths, ":(top,literal)"+p)
+		}
+	}
+	if len(paths) == 0 || len(paths) > maxSquashPaths {
+		return false, nil
+	}
+	whole, err := patchIDs(path, "diff", "--no-ext-diff", "--no-renames", base, rev)
+	if err != nil || len(whole) != 1 {
+		return false, err
+	}
+	// The squash touches each changed file, so only commits that touch the
+	// first and the last are read. A commit that also changes other files
+	// still holds the whole of this change.
+	var found map[string]bool
+	for _, p := range []string{paths[0], paths[len(paths)-1]} {
+		out, err := gitOutput(path, "rev-list", "--no-merges", "--full-history", base+".."+remote, "--", p)
+		if err != nil {
+			return false, err
+		}
+		here := map[string]bool{}
+		for _, c := range strings.Fields(out) {
+			if found == nil || found[c] {
+				here[c] = true
+			}
+		}
+		found = here
+	}
+	if len(found) == 0 || len(found) > maxSquashCandidates {
+		return false, nil
+	}
+	args := append([]string{"show", "-p", "--no-ext-diff", "--no-renames", "--format=commit %H"}, slices.Sorted(maps.Keys(found))...)
+	ids, err := patchIDs(path, append(append(args, "--"), paths...)...)
+	if err != nil {
+		return false, err
+	}
+	for id := range whole {
+		return ids[id], nil
+	}
+	return false, nil
+}
+
+// patchIDs returns the ids of the patches that a git command prints.
+func patchIDs(path string, args ...string) (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), networkTimeout)
+	defer cancel()
+	show := exec.CommandContext(ctx, "git", append([]string{"-C", path}, args...)...)
+	ids := exec.CommandContext(ctx, "git", "-C", path, "patch-id", "--stable")
+	pipe, err := show.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	ids.Stdin = pipe
+	if err := show.Start(); err != nil {
+		return nil, err
+	}
+	out, idErr := ids.Output()
+	showErr := show.Wait()
+	if err := errors.Join(idErr, showErr); err != nil {
+		return nil, fmt.Errorf("git patch-id: %w", err)
+	}
+	found := map[string]bool{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if id, _, ok := strings.Cut(line, " "); ok {
+			found[id] = true
+		}
+	}
+	return found, nil
+}
+
+// WorktreeListed reports whether git still lists a worktree at path. git
+// lists one whose folder is missing until it is pruned.
+func (r *Real) WorktreeListed(repoPath, path string) (bool, error) {
+	out, err := gitOutput(repoPath, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return false, err
+	}
+	// The folder may not exist, so its parent is resolved.
+	real := func(p string) string {
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+			return filepath.Join(dir, filepath.Base(p))
+		}
+		return filepath.Clean(p)
+	}
+	for field := range strings.SplitSeq(out, "\x00") {
+		if p, ok := strings.CutPrefix(field, "worktree "); ok && (filepath.Clean(p) == filepath.Clean(path) || real(p) == real(path)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}

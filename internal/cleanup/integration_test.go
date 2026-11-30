@@ -391,3 +391,56 @@ func TestIntegration_ARemovalThatWasNotFinishedIsFinished(t *testing.T) {
 	w.edit(w.bay.ID, func(b *manifest.Bay) { b.RemovingSince = time.Now().Unix() - 1000 })
 	w.gone()
 }
+
+// The branch's commit is in no remote, and HEAD was moved off it. bay's
+// sync clears the recorded branch.
+func TestIntegration_ABranchThatHEADLeftKeepsTheBay(t *testing.T) {
+	w := realWorld(t)
+	w.run(w.bay.Path, "git", "checkout", "-q", "-b", "feature")
+	w.eng.SyncAll()
+	w.write(filepath.Join(w.bay.Path, "only-here"), "1")
+	w.run(w.bay.Path, "git", "add", ".")
+	w.run(w.bay.Path, "git", "commit", "-q", "-m", "only here")
+	commit := w.run(w.bay.Path, "git", "rev-parse", "HEAD")
+	w.run(w.bay.Path, "git", "checkout", "-q", "--detach", "origin/main")
+	w.eng.SyncAll()
+	repo := filepath.Join(w.dir, "repo")
+	if got := w.run(repo, "git", "rev-parse", "feature"); got != commit {
+		t.Fatalf("feature is at %s", got)
+	}
+	w.c.Run()
+	if b := w.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockLeft || b.CloseBlocked.Left != 2 {
+		t.Fatalf("%+v", b)
+	}
+	// The branch was deleted: only the HEAD log names the commit.
+	w.run(repo, "git", "branch", "-D", "feature")
+	w.c = w.cleaner()
+	w.c.Run()
+	if b := w.now(); b == nil || b.CloseBlocked.Left != 1 || b.CloseBlocked.LeftNames != commit[:9] {
+		t.Fatalf("%+v", b)
+	}
+	// On the remote, it is not lost.
+	w.run(repo, "git", "push", "-q", "origin", commit+":refs/heads/kept")
+	w.run(repo, "git", "fetch", "-q")
+	w.c = w.cleaner()
+	w.gone()
+}
+
+// A folder that is missing while git has the worktree is what an unmounted
+// volume looks like.
+func TestIntegration_AMissingFolderWithAWorktreeRecordIsKept(t *testing.T) {
+	w := realWorld(t)
+	w.edit(w.bay.ID, func(b *manifest.Bay) { b.RemovingSince = time.Now().Unix() - 1000 })
+	if err := os.Rename(w.bay.Path, w.bay.Path+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	w.c.Run()
+	if b := w.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockError {
+		t.Fatalf("%+v", b)
+	}
+	if err := os.Rename(w.bay.Path+"-away", w.bay.Path); err != nil {
+		t.Fatal(err)
+	}
+	w.c = w.cleaner()
+	w.gone()
+}

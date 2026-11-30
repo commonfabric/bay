@@ -42,6 +42,12 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		return nil, fmt.Errorf("unknown dock %q", dockName)
 	}
 
+	if e.ItemOpen != nil && opts.Item != "" {
+		if err := e.ItemOpen(opts.Item, ""); err != nil {
+			return nil, err
+		}
+	}
+
 	// Determine bay type and path.
 	var bayType manifest.BayType
 	var bayPath string

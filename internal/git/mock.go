@@ -39,6 +39,10 @@ type repoState struct {
 	deleteBranchErr  bool              // when true, DeleteBranch returns an error
 	repoRoot         string
 	unlandedBranches map[string]bool
+	leftBehind       []string
+	leftErr          error
+	worktreeListed   bool
+	listErr          error
 	// excludeMatches[excludeFile] → {tracked, untracked}. Set via
 	// SetExcludeMatches for tests exercising .worktreeinclude expansion.
 	excludeMatches map[string]excludeMatch
@@ -336,6 +340,26 @@ func (m *Mock) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 // SetIgnoredFiles configures what IgnoredFiles finds.
 func (m *Mock) SetIgnoredFiles(path string, found Ignored, err error) {
 	m.repo(path).ignoredFiles, m.repo(path).ignoredErr = found, err
+}
+
+func (m *Mock) LeftBehind(path string) ([]string, error) {
+	m.record("LeftBehind", path)
+	return m.repo(path).leftBehind, m.repo(path).leftErr
+}
+
+// SetLeftBehind configures what LeftBehind finds.
+func (m *Mock) SetLeftBehind(path string, left []string, err error) {
+	m.repo(path).leftBehind, m.repo(path).leftErr = left, err
+}
+
+func (m *Mock) WorktreeListed(repoPath, path string) (bool, error) {
+	m.record("WorktreeListed", repoPath, path)
+	return m.repo(repoPath).worktreeListed, m.repo(repoPath).listErr
+}
+
+// SetWorktreeListed configures what WorktreeListed finds.
+func (m *Mock) SetWorktreeListed(path string, listed bool, err error) {
+	m.repo(path).worktreeListed, m.repo(path).listErr = listed, err
 }
 
 func (m *Mock) PRBaseIsDefault(path, pr string) (bool, error) {

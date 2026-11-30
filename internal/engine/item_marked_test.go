@@ -45,3 +45,32 @@ func TestAnEmptiedBayOfAMarkedItemIsLeft(t *testing.T) {
 		})
 	}
 }
+
+func TestABayIsNotGivenAClosedItem(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true, Item: "job"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := ""
+	eng.ItemOpen = func(item, current string) error {
+		asked = item + " " + current
+		return errors.New("closed")
+	}
+	if err := eng.BaySetItem("labs", bay.ID, "done", nil, true); err == nil || asked != "done job" {
+		t.Errorf("%v, asked %q", err, asked)
+	}
+	if got, _, _ := eng.BayItem("labs", bay.ID); got != "job" {
+		t.Error(got)
+	}
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true, Item: "done"}); err == nil || asked != "done " {
+		t.Errorf("%v, asked %q", err, asked)
+	}
+	m, _ := eng.LoadManifest()
+	if n := len(m.FindDock("labs").Bays); n != 1 && m.FindDock("labs").FindBayByID("b2") != nil {
+		t.Errorf("%d bays", n)
+	}
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+		t.Error(err)
+	}
+}

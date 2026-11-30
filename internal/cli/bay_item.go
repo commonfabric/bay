@@ -161,7 +161,7 @@ func newBayItemCmd() *cobra.Command {
 		Short: "Read or set the docket item a bay works on",
 		Long: `Read or set the name of the docket item a bay works on. The name uses
 lower-case letters, digits and hyphens. Bay does not check that docket has
-such an item.
+such an item, but refuses one that docket has as closed.
 
 An item has at most one primary bay: a bay with the item and no role.
 Another bay of the item needs a role (--role).

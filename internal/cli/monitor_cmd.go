@@ -63,20 +63,11 @@ func itemCleanup(manifestFile string) func() {
 	if testing.Testing() {
 		return nil
 	}
-	// The user database, not $HOME, says where the user's own data is.
-	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
-	if err != nil {
+	if !ownData(manifestFile) {
 		return nil
 	}
 	stateDir, err := docket.StateDir()
 	if err != nil {
-		return nil
-	}
-	if !cleanup.Default(cleanup.Data{
-		RealHome: u.HomeDir, Home: os.Getenv("HOME"),
-		XDGDataHome: os.Getenv("XDG_DATA_HOME"), DocketState: os.Getenv("DOCKET_STATE"),
-		Manifest: manifestFile, Docket: stateDir,
-	}) {
 		return nil
 	}
 	// The cleanup runs beside the monitor's own checks, so it has an
@@ -362,4 +353,22 @@ func formatStatusTime(t time.Time) string {
 		return "unknown"
 	}
 	return t.Format(time.RFC3339)
+}
+
+// ownData reports whether bay and docket use the user's own data. The user
+// database, not $HOME, says where that is.
+func ownData(manifestFile string) bool {
+	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	if err != nil {
+		return false
+	}
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return false
+	}
+	return cleanup.Default(cleanup.Data{
+		RealHome: u.HomeDir, Home: os.Getenv("HOME"),
+		XDGDataHome: os.Getenv("XDG_DATA_HOME"), DocketState: os.Getenv("DOCKET_STATE"),
+		Manifest: manifestFile, Docket: stateDir,
+	})
 }
