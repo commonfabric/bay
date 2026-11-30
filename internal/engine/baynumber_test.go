@@ -125,6 +125,12 @@ func TestRebuildBayNumber_Refuses(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), eng.bayNumberPath()) {
 				t.Fatalf("err = %v, want one that names the file", err)
 			}
+			if text := err.Error(); !strings.HasPrefix(text, "bay did not make a bay") || !strings.Contains(text, "echo <number> > ") || strings.Contains(text, "parsing manifest") {
+				t.Errorf("the message does not say what happened and what to do:\n%s", text)
+			}
+			if name == "archive" && !strings.Contains(err.Error(), eng.archivePath) {
+				t.Errorf("the message does not name the damaged file:\n%v", err)
+			}
 			// Written by hand, the number is used whatever the damage.
 			write(t, eng.bayNumberPath(), "1200\n")
 			if id := reserve(t, eng); id != "b1200" {

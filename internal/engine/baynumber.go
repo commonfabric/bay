@@ -43,7 +43,7 @@ func (e *Engine) reserveBayID() (string, error) {
 		if err == nil {
 			next = max(next, highestBayNumber(archive)+1)
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "bay: the archive was not checked for bay numbers: %v\n", err)
+			fmt.Fprintf(os.Stderr, "bay: closed bays were not checked for bay numbers: %v\n", e.archiveProblem(err))
 		}
 		items, err := e.itemNumbers(next)
 		if err != nil {
@@ -187,7 +187,7 @@ func (e *Engine) rebuildBayNumber(m *manifest.Manifest) (int, error) {
 	if err == nil {
 		seeManifest(archive, "the archive")
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		problems = append(problems, fmt.Errorf("archive: %w", err))
+		problems = append(problems, e.archiveProblem(err))
 	}
 	for dir := range dirs {
 		entries, err := os.ReadDir(dir)
@@ -212,9 +212,30 @@ func (e *Engine) rebuildBayNumber(m *manifest.Manifest) (int, error) {
 	}
 	see(items, items > 0, "an item")
 	if len(problems) > 0 {
-		return 0, fmt.Errorf("the next bay number is not stored, and cannot be worked out:\n%w\nwrite a number above every bay's to %s", errors.Join(problems...), e.bayNumberPath())
+		found := ""
+		if next > manifest.FirstBayNumber && next <= maxBayNumber {
+			found = fmt.Sprintf("The highest number found is b%d. A bay that was not found may have a higher one.\n", next-1)
+		}
+		return 0, fmt.Errorf(`bay did not make a bay, so that it does not give an old bay's number to a new one.
+%s, which holds the next bay number, is missing. Bay could not work the number out again:
+%s
+%sTo go on, do one of these:
+- repair what is named above, and run the command again; or
+- write a number above every bay's, closed ones included, to the missing file, and run the command again:
+  echo <number> > %s`, e.bayNumberPath(), indentLines(errors.Join(problems...)), found, quoteArgs([]string{e.bayNumberPath()})[0])
 	}
 	return next, nil
+}
+
+// archiveProblem says that the file of closed bays cannot be read, and why.
+func (e *Engine) archiveProblem(err error) error {
+	reason := strings.TrimPrefix(err.Error(), "parsing manifest: ")
+	return fmt.Errorf("the record of closed bays, %s, cannot be read: %s", e.archivePath, reason)
+}
+
+// indentLines is the error's text with each line indented.
+func indentLines(err error) string {
+	return "  " + strings.ReplaceAll(err.Error(), "\n", "\n  ")
 }
 
 // bayRef matches a stored field that names a bay, such as a question's bay.
