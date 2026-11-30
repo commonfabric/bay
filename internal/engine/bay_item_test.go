@@ -107,13 +107,13 @@ func TestBaySetRole_NeedsItem(t *testing.T) {
 
 func TestPrimaryIsPerItemAcrossDocks(t *testing.T) {
 	m := &manifest.Manifest{Docks: []manifest.Dock{
-		{Name: "a", Bays: []manifest.Bay{{ID: "b1", Item: "x"}}},
-		{Name: "b", Bays: []manifest.Bay{{ID: "b1", Item: "y"}}},
+		{Name: "a", Bays: []manifest.Bay{{ID: "b1001", Item: "x"}}},
+		{Name: "b", Bays: []manifest.Bay{{ID: "b1001", Item: "y"}}},
 	}}
-	if err := checkPrimaryFree(m, "x", "", "b", "b1"); err == nil {
+	if err := checkPrimaryFree(m, "x", "", "b", "b1001"); err == nil {
 		t.Error("primary of x lives in dock a; a second one in dock b must be refused")
 	}
-	if err := checkPrimaryFree(m, "x", "", "a", "b1"); err != nil {
+	if err := checkPrimaryFree(m, "x", "", "a", "b1001"); err != nil {
 		t.Errorf("the bay itself is not a conflict: %v", err)
 	}
 }

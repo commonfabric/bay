@@ -130,11 +130,11 @@ func TestFocusSurface_SelectsWindowAndPane(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 
 	mockTmux.NewSession("labs")
-	winID, _ := mockTmux.NewWindow("labs", "b1", "/tmp")
+	winID, _ := mockTmux.NewWindow("labs", "b1001", "/tmp")
 	panes, _ := mockTmux.ListPanes(winID)
 
 	entry := &nav.SurfaceEntry{WindowID: winID, PaneID: panes[0].ID}
-	if err := focusSurface(eng, entry, "labs", "b1"); err != nil {
+	if err := focusSurface(eng, entry, "labs", "b1001"); err != nil {
 		t.Fatalf("focusSurface: %v", err)
 	}
 
@@ -160,7 +160,7 @@ func TestFocusSurface_SkipsEmptyIDs(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 
 	entry := &nav.SurfaceEntry{} // no window or pane ID
-	if err := focusSurface(eng, entry, "labs", "b1"); err != nil {
+	if err := focusSurface(eng, entry, "labs", "b1001"); err != nil {
 		t.Fatalf("focusSurface: %v", err)
 	}
 
@@ -182,9 +182,9 @@ func TestSurfaceCycle_Forward(t *testing.T) {
 	}
 	os.MkdirAll(bay.Path, 0o755)
 	// Add a second surface.
-	eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"})
+	eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"})
 
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 
 	// ResolveSelf uses tmux window ID fallback when CWD doesn't match.
 	mockTmux.SetCurrentWindowID(bay.Surfaces[0].Tmux.WindowID)
@@ -215,9 +215,9 @@ func TestSurfaceCycle_Backward(t *testing.T) {
 		t.Fatalf("BayNew: %v", err)
 	}
 	os.MkdirAll(bay.Path, 0o755)
-	eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"})
+	eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"})
 
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 
 	// Current = second surface (index 1). Prev should go to first (index 0).
 	mockTmux.SetCurrentWindowID(bay.Surfaces[1].Tmux.WindowID)
@@ -247,7 +247,7 @@ func TestSurfaceCycle_NoFlashOnSingleSurface(t *testing.T) {
 		t.Fatalf("BayNew: %v", err)
 	}
 	os.MkdirAll(bay.Path, 0o755)
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 
 	mockTmux.SetCurrentWindowID(bay.Surfaces[0].Tmux.WindowID)
 	mockTmux.SetCurrentPaneID(bay.Surfaces[0].Tmux.PaneID)
@@ -269,8 +269,8 @@ func TestSurfaceGo_QueryFilter(t *testing.T) {
 
 	bay, _ := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	os.MkdirAll(bay.Path, 0o755)
-	eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "claude", SplitDir: "v"})
-	bay, _ = eng.BayShow("labs", "b1")
+	eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "claude", SplitDir: "v"})
+	bay, _ = eng.BayShow("labs", "b1001")
 
 	mockTmux.SetCurrentWindowID(bay.Surfaces[0].Tmux.WindowID)
 	mockTmux.SetCurrentPaneID(bay.Surfaces[0].Tmux.PaneID)
@@ -297,10 +297,10 @@ func TestSurfaceGo_NextWaitingIncludesBellWindow(t *testing.T) {
 
 	bay, _ := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	os.MkdirAll(bay.Path, 0o755)
-	if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "codex"}); err != nil {
+	if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "codex"}); err != nil {
 		t.Fatalf("SurfaceAdd: %v", err)
 	}
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	shell := bay.Surfaces[0]
 	agent := bay.Surfaces[1]
 
@@ -330,8 +330,8 @@ func TestSurfaceGo_NextWaitingIncludesBellWindow(t *testing.T) {
 
 func TestFormatBayItemsUsesStableLabels(t *testing.T) {
 	entries := []nav.Entry{
-		{BayID: "b7", BayName: "", TmuxWindowID: "@7"},
-		{BayID: "b8", BayName: "auth-fix", Description: "Login fixes", Branch: "fix/login", PR: "123", Pending: true, Waiting: true, TmuxWindowID: "@8"},
+		{BayID: "b1007", BayName: "", TmuxWindowID: "@7"},
+		{BayID: "b1008", BayName: "auth-fix", Description: "Login fixes", Branch: "fix/login", PR: "123", Pending: true, Waiting: true, TmuxWindowID: "@8"},
 	}
 
 	items, currentIdx := formatBayItems(entries, "@8")
@@ -341,11 +341,11 @@ func TestFormatBayItemsUsesStableLabels(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("items = %d, want 2", len(items))
 	}
-	if fields := strings.Fields(items[0].Display); len(fields) == 0 || fields[0] != "b7" {
-		t.Fatalf("unnamed bay display = %q, want first field b7", items[0].Display)
+	if fields := strings.Fields(items[0].Display); len(fields) == 0 || fields[0] != "b1007" {
+		t.Fatalf("unnamed bay display = %q, want first field b1007", items[0].Display)
 	}
-	if fields := strings.Fields(items[1].Display); len(fields) == 0 || fields[0] != "b8.auth-fix" {
-		t.Fatalf("named bay display = %q, want first field b8.auth-fix", items[1].Display)
+	if fields := strings.Fields(items[1].Display); len(fields) == 0 || fields[0] != "b1008.auth-fix" {
+		t.Fatalf("named bay display = %q, want first field b1008.auth-fix", items[1].Display)
 	}
 	for _, want := range []string{"Login fixes", "fix/login", "#123", "PENDING", "WAITING"} {
 		if !strings.Contains(items[1].Display, want) {
@@ -468,7 +468,7 @@ func TestBayCycle_Forward(t *testing.T) {
 	eng.BayNew(engine.BayNewOptions{Dock: "labs"})
 
 	// Set tmux context to first bay's window.
-	bay1, _ := eng.BayShow("labs", "b1")
+	bay1, _ := eng.BayShow("labs", "b1001")
 	mockTmux.SetCurrentSession("labs")
 	mockTmux.SetCurrentWindowID(bay1.Surfaces[0].Tmux.WindowID)
 
@@ -477,8 +477,8 @@ func TestBayCycle_Forward(t *testing.T) {
 		t.Fatalf("bayCycle: %v", err)
 	}
 
-	// Should switch to b2's window.
-	bay2, _ := eng.BayShow("labs", "b2")
+	// Should switch to b1002's window.
+	bay2, _ := eng.BayShow("labs", "b1002")
 	foundSelect := false
 	for _, call := range mockTmux.Calls {
 		if call.Method == "SelectWindow" && call.Args[0] == bay2.Surfaces[0].Tmux.WindowID {
@@ -498,7 +498,7 @@ func TestBayCycle_IncludesVisibleHome(t *testing.T) {
 		t.Fatalf("SurfaceAdd(home): %v", err)
 	}
 
-	bay1, _ := eng.BayShow("labs", "b1")
+	bay1, _ := eng.BayShow("labs", "b1001")
 	home, _ := eng.BayShow("labs", manifest.HomeBayID)
 	mockTmux.SetCurrentSession("labs")
 	mockTmux.SetCurrentWindowID(bay1.Surfaces[0].Tmux.WindowID)
@@ -525,9 +525,9 @@ func TestBayCycle_Backward(t *testing.T) {
 	eng.BayNew(engine.BayNewOptions{Dock: "labs"})
 	eng.BayNew(engine.BayNewOptions{Dock: "labs"})
 
-	// Current = b2. Prev should go to b1.
-	bay1, _ := eng.BayShow("labs", "b1")
-	bay2, _ := eng.BayShow("labs", "b2")
+	// Current = b1002. Prev should go to b1001.
+	bay1, _ := eng.BayShow("labs", "b1001")
+	bay2, _ := eng.BayShow("labs", "b1002")
 	mockTmux.SetCurrentSession("labs")
 	mockTmux.SetCurrentWindowID(bay2.Surfaces[0].Tmux.WindowID)
 
@@ -552,7 +552,7 @@ func TestBayCycle_NoFlashOnSingleBay(t *testing.T) {
 
 	eng.BayNew(engine.BayNewOptions{Dock: "labs"})
 
-	bay1, _ := eng.BayShow("labs", "b1")
+	bay1, _ := eng.BayShow("labs", "b1001")
 	mockTmux.SetCurrentSession("labs")
 	mockTmux.SetCurrentWindowID(bay1.Surfaces[0].Tmux.WindowID)
 
@@ -569,7 +569,7 @@ func TestBayCycle_NoFlashOnSingleBay(t *testing.T) {
 // --- bay rename self ---
 
 func TestBayRename_SelfResolution(t *testing.T) {
-	eng := selfFixture(t) // dock=labs, bay=b1, current surface=second
+	eng := selfFixture(t) // dock=labs, bay=b1001, current surface=second
 
 	dockName, bayID, err := resolveBayArg(eng, "self", "")
 	if err != nil {
@@ -591,7 +591,7 @@ func TestBayRename_SelfResolution(t *testing.T) {
 // --- dock rename self ---
 
 func TestDockRename_SelfResolution(t *testing.T) {
-	eng := selfFixture(t) // dock=labs, bay=b1, current surface=second
+	eng := selfFixture(t) // dock=labs, bay=b1001, current surface=second
 
 	dockName, _, err := eng.ResolveSelf()
 	if err != nil {
