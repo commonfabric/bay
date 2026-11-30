@@ -17,6 +17,9 @@ type Interface interface {
 
 	// Windows
 	NewWindow(session string, name string, cwd string) (string, error) // returns tmux window ID like "@4"
+	// NewWindowInBackground is NewWindow without making the window the
+	// session's current one.
+	NewWindowInBackground(session string, name string, cwd string) (string, error)
 	KillWindow(windowID string) error
 	RenameWindow(windowID string, name string) error
 	SetWindowOption(windowID string, option string, value string) error
@@ -62,6 +65,9 @@ type Interface interface {
 
 	MoveWindow(session, windowID string, targetIndex int) error
 	MoveWindowAfter(session, windowID, afterWindowID string) error
+	// MoveWindowAfterInBackground is MoveWindowAfter without making the
+	// window the session's current one.
+	MoveWindowAfterInBackground(session, windowID, afterWindowID string) error
 	FindDockEditorWindow(session string) (string, bool) // returns window ID if @bay-dock-editor=1 exists
 
 	// Client display. durationMs=0 uses tmux's display-time default.

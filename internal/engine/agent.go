@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -95,4 +96,43 @@ func quoteArgs(args []string) []string {
 		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}
 	return quoted
+}
+
+// takesPrompt reports whether the agent's command accepts a first
+// instruction as its last argument.
+func (e *Engine) takesPrompt(agentName string) bool {
+	info, ok := e.Config.ResolveAgent(agentName)
+	if !ok {
+		return false
+	}
+	fields := strings.Fields(info.Command)
+	if len(fields) == 0 {
+		return false
+	}
+	base := filepath.Base(fields[0])
+	return base == "claude" || base == "codex"
+}
+
+// CanStartAgent reports, as an error, why an agent cannot be started with
+// a first instruction in a new bay of the dock.
+func (e *Engine) CanStartAgent(dockName, requested string) error {
+	m, err := e.LoadManifest()
+	if err != nil {
+		return err
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return fmt.Errorf("unknown dock %q", dockName)
+	}
+	if dock.Path == "" {
+		return fmt.Errorf("dock %q has no checkout", dockName)
+	}
+	agent, err := e.resolveBayAgent(dockName, m, requested, true)
+	if err != nil {
+		return err
+	}
+	if !e.takesPrompt(agent) {
+		return fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agent)
+	}
+	return nil
 }

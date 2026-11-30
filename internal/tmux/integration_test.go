@@ -488,6 +488,30 @@ func TestIntegration_WindowTargetsNameTheSession(t *testing.T) {
 	}
 }
 
+// TestIntegration_BackgroundWindowKeepsTheCurrentWindow checks that
+// creating and moving a window in the background leaves the session's
+// current window current.
+func TestIntegration_BackgroundWindowKeepsTheCurrentWindow(t *testing.T) {
+	s, first, _ := setupSession(t)
+	s.mustCmd("new-window", "-d", "-t", "=test:")
+	r := s.realImplementation(t)
+
+	win, err := r.NewWindowInBackground("test", "bg", "/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.firstWindowID("test"); got != first {
+		t.Errorf("after creating, current window = %s, want %s", got, first)
+	}
+	windows := strings.Split(s.mustCmd("list-windows", "-t", "=test", "-F", "#{window_id}"), "\n")
+	if err := r.MoveWindowAfterInBackground("test", win, windows[len(windows)-1]); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.firstWindowID("test"); got != first {
+		t.Errorf("after moving, current window = %s, want %s", got, first)
+	}
+}
+
 // TestIntegration_KillSessionKillsWindowsLinkedElsewhere checks that a
 // window of a killed session does not keep running in another session it
 // is linked into.

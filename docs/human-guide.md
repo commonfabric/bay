@@ -277,6 +277,23 @@ doesn't push the whole view sideways. Pipe the output or set
 always uses the full 80-character description cap. Use `bay show`,
 `bay ls --json`, or `bay tree --json` for full names and branches.
 
+#### Spinning a topic off
+
+When a conversation wanders onto other work, tell the agent to spin that
+topic off. It runs `bay spinoff`, which makes a docket item for the topic
+with a brief of the conversation and the exact messages since it began,
+logs the move on the original item, and starts an agent on the new item
+without leaving the window you are in. With `--wait` the item is saved and
+no agent is started.
+
+The new item goes under the original when that is an area and beside it
+when that is a goal, unless `--under <item>` or `--top` is given.
+
+`bay spinoff --show <item>` prints what an agent would be given: its first
+instruction and the item's record, including the Handoff.
+`bay spinoff --start <item>` creates the bay and starts the agent. An agent
+opened in the bay in any other way is given no instruction.
+
 #### Lifecycle state
 
 A bay's session can record where the bay's work is with one mark, its
@@ -752,6 +769,10 @@ bay role [id] [<role>]                   # print or set the role (--clear = prim
 bay state [id] [<state>]                 # print or set the lifecycle state (--clear removes it)
 bay item --all [--json]                  # every bay that names an item (fast; no git checks)
 bay new --item <name> [--role <role>]    # create a bay with its item and role
+bay new --background                     # create a bay without switching to it
+bay spinoff <name> ...                   # move a topic to its own item and session
+bay spinoff --show <item>                # what an agent on the item would be given
+bay spinoff --start <item>               # create the item's bay and start an agent
 bay ls                                   # list bays in current dock
 bay ls --json                            # machine-readable bay list
 bay tree                                 # full tree (bays + surfaces)
