@@ -965,6 +965,25 @@ func TestIgnoredFilesKeepTheBay(t *testing.T) {
 	f := setup(t)
 	f.git.SetIgnoredFiles(f.path, git.Ignored{}, errors.New("cannot be read"))
 	f.wantKept(manifest.BlockError)
+	if f.reads != 1 {
+		t.Error("the close went on after ignored files could not be read")
+	}
+	// The content that must not change after the question has them in it.
+	f = setup(t)
+	m, _ := f.eng.LoadManifest()
+	dock := m.FindDock("labs")
+	var contents []string
+	for _, hash := range []string{"a", "b"} {
+		f.git.SetIgnoredFiles(f.path, git.Ignored{Hash: hash}, nil)
+		content, err := f.eng.ContentOf(dock, dock.FindBayByID(f.bay.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents = append(contents, content)
+	}
+	if contents[0] == contents[1] {
+		t.Error("a change of an ignored file does not change the content")
+	}
 	// Added after the check, and before the removal.
 	for _, at := range []int{2, 3} {
 		f := setup(t)
