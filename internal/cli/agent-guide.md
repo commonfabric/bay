@@ -959,7 +959,20 @@ alerts (`docket alert`). In a terminal the page stays open and takes keys;
 with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on
 the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
-`docket answer`, `y` runs `docket answer`, and `c` runs `docket clear`.
+`docket answer`, `a` and `y` run `docket answer`, and `c` runs
+`docket clear`.
+
+After the person answers or reverses an entry on the page, the page types
+one line into the Claude session of the bay the entry came from:
+
+    docket: <item> <id> was answered on the status page. Run docket show <item> and act on it.
+
+(`reversed` for a reversal.) The line is from the person's view, not from
+the person. Run `docket show <item>`, read the entry's answer, and act on
+it as on an answer given in the session. An answer that accepts a
+recommendation reads `Accepted the recommendation: <its words>`. An entry
+records the bay it came from when it is asked with `docket ask`; for an
+older entry, `docket claim <item> <id>` run from the bay records it.
 
 ### Surface commands
 

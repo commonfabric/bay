@@ -170,11 +170,20 @@ On a status page:
   r               on a decision: type what to do instead and reverse it
                   (docket reverse). On a trial: type what to change
                   (docket answer). Esc gives up the line
-  y               on a trial: accept it (docket answer ... accepted)
+  a               on a question: type your answer under it (docket
+                  answer). Esc gives up the line
+  y               on a trial: accept it (docket answer ... accepted). On
+                  a question: accept its recommendation, which the bar
+                  shows
+                  After an answer or a reversal, the view types one line
+                  into the session of the bay the entry came from,
+                  telling it to read the answer in docket. It types
+                  nothing when that session's input box holds text you
+                  typed, or when it waits on a prompt; the bar says so
   c               on an alert: type what fixed it and clear the alert
                   (docket clear)
-  Enter           go to the entry's item in the list and show its window,
-                  where a question is answered; on an alert, the item
+  Enter           go to the entry's item in the list and show its window;
+                  on an alert, the item
                   that owns the fix; with no entry, the page's own item
   o               show the item's whole record; o again returns
   s               show the row's window again
