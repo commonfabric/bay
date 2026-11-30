@@ -1017,6 +1017,15 @@ func sameContent(eng *engine.Engine, b docket.BayClose) error {
 	return nil
 }
 
+// closeShown closes a bay whose loss the person was shown.
+func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) {
+	dock, bayID, _ := strings.Cut(b.Ref, "/")
+	if err := eng.BayCloseApproved(dock, bayID, b.Snapshot); err != nil {
+		return "", fmt.Errorf("%s is left: %w", b.Ref, err)
+	}
+	return b.Ref + " is closed", nil
+}
+
 // closeBay closes a bay with 'bay close', which refuses a bay with
 // uncommitted changes unless it is forced. A bay that no longer exists is
 // taken off its item instead.
@@ -1040,10 +1049,7 @@ func closeBay(b docket.BayClose) (note string, err error) {
 		if err != nil {
 			return "", err
 		}
-		if err := eng.BayCloseApproved(dock, bayID, b.Snapshot); err != nil {
-			return "", fmt.Errorf("%s is left: %w", b.Ref, err)
-		}
-		return b.Ref + " is closed", nil
+		return closeShown(eng, b)
 	}
 	self, err := os.Executable()
 	if err != nil {

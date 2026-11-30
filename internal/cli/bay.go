@@ -266,11 +266,17 @@ func runBayClose(eng *engine.Engine, dockName, bayID string, force, tap bool) er
 			closeForce = true
 		}
 	}
-	if !closeForce && stdinIsTTY() {
-		return closeAsking(eng, dockName, bayID, os.Stdin, os.Stderr)
+	if !closeForce && canAsk() {
+		return closeAsking(eng, dockName, bayID, askIn, os.Stderr)
 	}
 	return eng.BayClose(dockName, bayID, closeForce)
 }
+
+// canAsk and askIn are variables so that tests can answer.
+var (
+	canAsk           = stdinIsTTY
+	askIn  io.Reader = os.Stdin
+)
 
 // closeAsking closes a bay. When that would lose something it names it and
 // asks first.

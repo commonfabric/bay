@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
@@ -115,3 +117,34 @@ func TestTheFirstPressNamesWhatIsLost(t *testing.T) {
 type slowLeft struct{ *git.Mock }
 
 func (slowLeft) LeftBehind(string) ([]string, error) { time.Sleep(3 * time.Second); return nil, nil }
+
+func TestBayCloseAsksOnlyAtATerminal(t *testing.T) {
+	defer func(f func() bool, in io.Reader) { canAsk, askIn = f, in }(canAsk, askIn)
+	for _, terminal := range []bool{false, true} {
+		for _, force := range []bool{false, true} {
+			eng, g, bay := askingEngine(t)
+			g.SetDirtyFiles(bay.Path, 1)
+			canAsk = func() bool { return terminal }
+			read := 0
+			askIn = slowReader{func() { read++ }}
+			err := runBayClose(eng, "labs", bay.ID, force, false)
+			closed := len(g.RemovedWorktrees()) == 1
+			if want := terminal || force; closed != want || (err == nil) != want || (read > 0) != (terminal && !force) {
+				t.Errorf("terminal %v, force %v: closed %v, read %d, %v", terminal, force, closed, read, err)
+			}
+		}
+	}
+}
+
+func TestCloseShown(t *testing.T) {
+	eng, g, bay := askingEngine(t)
+	g.SetLeftBehind(bay.Path, []string{"abc1234"}, nil)
+	b := docket.BayClose{Ref: "labs/" + bay.ID, Snapshot: "other"}
+	if _, err := closeShown(eng, b); err == nil || len(g.RemovedWorktrees()) != 0 {
+		t.Error("closed though it is not what was shown", err)
+	}
+	b.Snapshot = inspectBay(eng, b.Ref).Snapshot
+	if _, err := closeShown(eng, b); err != nil || len(g.RemovedWorktrees()) != 1 {
+		t.Error(err)
+	}
+}
