@@ -239,6 +239,55 @@ func (r *Real) HasUnpushedCommits(path string) (bool, error) {
 	return r.hasPatchUniqueCommitsAboveDefault(path)
 }
 
+// BranchLanded tests the branch and not HEAD, which may be elsewhere.
+func (r *Real) BranchLanded(path, branch string) (bool, error) {
+	ref := "refs/heads/" + branch
+	out, err := gitOutput(path, "rev-list", "--max-count=1", ref, "--not", "--remotes")
+	if err != nil {
+		return false, err
+	}
+	if out == "" {
+		return true, nil
+	}
+	defaultBranch, err := r.DefaultBranch(path)
+	if err != nil {
+		return false, fmt.Errorf("cannot determine default branch: %w", err)
+	}
+	remoteDefault := "origin/" + defaultBranch
+	// git cherry leaves merge commits out, so a branch that has one of its
+	// own is not shown to have landed.
+	merges, err := gitOutput(path, "rev-list", "--merges", "--max-count=1", remoteDefault+".."+ref)
+	if err != nil {
+		return false, err
+	}
+	if merges != "" {
+		return false, nil
+	}
+	out, err = gitOutput(path, "cherry", remoteDefault, ref)
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "+") {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// BranchIsHead reports whether branch names the commit checked out at path.
+func (r *Real) BranchIsHead(path, branch string) (bool, error) {
+	tip, err := revParse(path, "refs/heads/"+branch)
+	if err != nil {
+		return false, err
+	}
+	head, err := revParse(path, "HEAD")
+	if err != nil {
+		return false, err
+	}
+	return tip == head, nil
+}
+
 func (r *Real) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 	pr = strings.TrimPrefix(strings.TrimSpace(pr), "#")
 	if pr == "" {

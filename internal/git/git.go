@@ -90,6 +90,14 @@ type Interface interface {
 	// PRState returns a PR's state as gh reports it: OPEN, MERGED or CLOSED.
 	PRState(path, pr string) (string, error)
 
+	// BranchLanded reports whether every commit of a local branch is on a
+	// remote branch, or is on the remote default branch as an equal patch.
+	BranchLanded(path, branch string) (bool, error)
+
+	// BranchIsHead reports whether a local branch names the commit that is
+	// checked out at path.
+	BranchIsHead(path, branch string) (bool, error)
+
 	// Default branch
 	DefaultBranch(repoPath string) (string, error)
 }

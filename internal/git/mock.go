@@ -13,31 +13,32 @@ type Call struct {
 
 // repoState holds the simulated state for a single repository path.
 type repoState struct {
-	notGitRepo      bool // inverted so the zero value keeps the "is a repo" default
-	dirty           bool
-	unpushed        bool
-	branch          string
-	defaultBranch   string
-	unmerged        int
-	dirtyFiles      int
-	head            string
-	ignoredFiles    Ignored
-	ignoredErr      error
-	otherBase       bool
-	remoteGone      bool
-	prStates        map[string]string
-	fetchErr        error
-	checkErr        error
-	prErr           error
-	ignored         map[string]bool
-	worktrees       map[string]bool
-	prs             map[string]string // branch → PR number
-	recoverableRef  string            // non-empty when dirty tree matches a durable ref
-	mergedPRs       map[string]bool   // PR number → local HEAD is contained in merged PR
-	merged          map[string]bool   // branch → merged
-	branchExists    map[string]bool   // branch → exists (local or remote)
-	deleteBranchErr bool              // when true, DeleteBranch returns an error
-	repoRoot        string
+	notGitRepo       bool // inverted so the zero value keeps the "is a repo" default
+	dirty            bool
+	unpushed         bool
+	branch           string
+	defaultBranch    string
+	unmerged         int
+	dirtyFiles       int
+	head             string
+	ignoredFiles     Ignored
+	ignoredErr       error
+	otherBase        bool
+	remoteGone       bool
+	prStates         map[string]string
+	fetchErr         error
+	checkErr         error
+	prErr            error
+	ignored          map[string]bool
+	worktrees        map[string]bool
+	prs              map[string]string // branch → PR number
+	recoverableRef   string            // non-empty when dirty tree matches a durable ref
+	mergedPRs        map[string]bool   // PR number → local HEAD is contained in merged PR
+	merged           map[string]bool   // branch → merged
+	branchExists     map[string]bool   // branch → exists (local or remote)
+	deleteBranchErr  bool              // when true, DeleteBranch returns an error
+	repoRoot         string
+	unlandedBranches map[string]bool
 	// excludeMatches[excludeFile] → {tracked, untracked}. Set via
 	// SetExcludeMatches for tests exercising .worktreeinclude expansion.
 	excludeMatches map[string]excludeMatch
@@ -359,6 +360,27 @@ func (m *Mock) PRState(path, pr string) (string, error) {
 		return state, nil
 	}
 	return "", fmt.Errorf("mock: no state for PR %s", pr)
+}
+
+// SetBranchUnlanded configures a branch to hold commits that are nowhere
+// else. SetUnpushed on the path does the same for every branch.
+func (m *Mock) SetBranchUnlanded(path, branch string) {
+	r := m.repo(path)
+	if r.unlandedBranches == nil {
+		r.unlandedBranches = map[string]bool{}
+	}
+	r.unlandedBranches[branch] = true
+}
+
+func (m *Mock) BranchLanded(path, branch string) (bool, error) {
+	m.record("BranchLanded", path, branch)
+	r := m.repo(path)
+	return !r.unpushed && !r.unlandedBranches[branch], nil
+}
+
+func (m *Mock) BranchIsHead(path, branch string) (bool, error) {
+	m.record("BranchIsHead", path, branch)
+	return !m.repo(path).unlandedBranches[branch], nil
 }
 
 func (m *Mock) LocalHeadInMergedPR(path string, pr string) (bool, error) {

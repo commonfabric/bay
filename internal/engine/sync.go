@@ -310,7 +310,7 @@ func (e *Engine) probeBaySync(dock *manifest.Dock, bay *manifest.Bay, sessionOwn
 				update.detachedBranch = bay.Worktree.Branch
 				// Check now (in the probe) so the apply phase doesn't
 				// hold the manifest lock during a shell-out.
-				if unpushed, upErr := e.HasUnlandedCommits(bay); upErr == nil && !unpushed {
+				if e.branchSafeToDelete(bay, bay.Worktree.Branch) {
 					update.branchSafeToDelete = true
 				}
 			}
