@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // movedRe matches a checkout's entry in HEAD's log.
@@ -230,6 +231,15 @@ func (r *Real) LogState(path string) (string, error) {
 	return fmt.Sprintf("%x", sum.Sum(nil)), nil
 }
 
+// LocalBranchExists reports whether a local branch exists.
+func (r *Real) LocalBranchExists(path, branch string) (bool, error) {
+	err := localCmd("git", "-C", path, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run()
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Held reports whether every commit of rev is on a branch that the remote
 // has now, or on the remote default branch as equal patches or as one
 // squashed patch.
@@ -257,11 +267,11 @@ func (r *Real) remoteHeads(path string) func() ([]string, error) {
 			return nil, err
 		}
 		for remote := range strings.FieldsSeq(remotes) {
-			out, err := network("git", "-C", path, "ls-remote", "--heads", remote).Output()
+			out, err := lsRemote(path, remote)
 			if err != nil {
-				return nil, fmt.Errorf("git ls-remote %s: %w", remote, err)
+				return nil, err
 			}
-			for line := range strings.SplitSeq(string(out), "\n") {
+			for line := range strings.SplitSeq(out, "\n") {
 				if sha, _, ok := strings.Cut(line, "\t"); ok && hashRe.MatchString(sha) {
 					on["^"+sha] = true
 				}
@@ -269,6 +279,76 @@ func (r *Real) remoteHeads(path string) func() ([]string, error) {
 		}
 		return slices.Sorted(maps.Keys(on)), nil
 	})
+}
+
+// remoteTimeout bounds one question to a remote, and RemoteAnswerFor is how long
+// its answer, or its failure, serves the questions that follow.
+var (
+	remoteTimeout   = 15 * time.Second
+	RemoteAnswerFor = 5 * time.Second
+)
+
+type remoteAnswer struct {
+	at  time.Time
+	out string
+	err error
+}
+
+var (
+	remoteMu      sync.Mutex
+	remoteAnswers = map[string]remoteAnswer{}
+)
+
+// lsRemote lists the branches a remote has.
+func lsRemote(path, remote string) (string, error) {
+	url, err := gitOutput(path, "remote", "get-url", remote)
+	if err != nil {
+		return "", err
+	}
+	repo, err := gitOutput(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	key := repo + "\x00" + remote + "\x00" + url
+	remoteMu.Lock()
+	defer remoteMu.Unlock()
+	if a, ok := remoteAnswers[key]; ok && time.Since(a.at) < RemoteAnswerFor {
+		return a.out, a.err
+	}
+	out, err := bounded(remoteTimeout, "git", "-C", path, "ls-remote", "--heads", remote).Output()
+	if err != nil {
+		err = fmt.Errorf("git ls-remote %s: %w", remote, err)
+	}
+	remoteAnswers[key] = remoteAnswer{time.Now(), string(out), err}
+	return string(out), err
+}
+
+// ForgetRemote makes the next question to a remote ask it anew.
+func (r *Real) ForgetRemote() {
+	remoteMu.Lock()
+	defer remoteMu.Unlock()
+	clear(remoteAnswers)
+}
+
+// Doing names an operation that git has begun in a worktree and not ended,
+// or "" when there is none.
+func (r *Real) Doing(path string) (string, error) {
+	for _, op := range []struct{ file, name string }{
+		{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"},
+		{"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}, {"BISECT_LOG", "bisect"},
+		{"sequencer", "cherry-pick or revert"},
+	} {
+		p, err := gitOutput(path, "rev-parse", "--path-format=absolute", "--git-path", op.file)
+		if err != nil {
+			return "", err
+		}
+		if _, err := os.Lstat(p); err == nil {
+			return op.name, nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 // hashRe matches the whole name of an object.
@@ -371,33 +451,46 @@ func (r *Real) equalPatches(path, rev string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("cannot determine default branch: %w", err)
 	}
-	remote := "origin/" + defaultBranch
-	// git cherry leaves merge commits out.
-	merges, err := gitOutput(path, "rev-list", "--merges", "--max-count=1", remote+".."+rev)
-	if err != nil || merges != "" {
-		return false, err
+	remote := "refs/remotes/origin/" + defaultBranch
+	n, err := r.unequal(path, remote, rev)
+	return n == 0, err
+}
+
+// unequal counts the commits of rev that have no commit of remote with the
+// same patch, to the byte. With a merge among them all are counted, because
+// git cherry leaves merges out.
+func (r *Real) unequal(path, remote, rev string) (int, error) {
+	out, err := gitOutput(path, "rev-list", "--parents", remote+".."+rev)
+	if err != nil || out == "" {
+		return 0, err
 	}
-	out, err := gitOutput(path, "cherry", remote, rev)
-	if err != nil {
-		return false, err
+	lines := strings.Split(out, "\n")
+	for _, line := range lines {
+		if len(strings.Fields(line)) > 2 {
+			return len(lines), nil
+		}
 	}
-	var equal []string
+	if out, err = gitOutput(path, "cherry", remote, rev); err != nil {
+		return 0, err
+	}
+	n := 0
 	for line := range strings.SplitSeq(out, "\n") {
 		mark, commit, _ := strings.Cut(line, " ")
-		if mark == "+" {
-			return false, nil
+		if commit == "" {
+			continue
 		}
-		if commit != "" {
-			equal = append(equal, commit)
+		// git cherry ignores whitespace, and takes empty commits for equal.
+		equal := false
+		if mark == "-" {
+			if equal, err = r.onDefault(path, remote, commit+"^", commit); err != nil {
+				return 0, err
+			}
+		}
+		if !equal {
+			n++
 		}
 	}
-	// git cherry ignores whitespace, and takes empty commits for equal.
-	for _, commit := range equal {
-		if ok, err := r.onDefault(path, remote, commit+"^", commit); !ok || err != nil {
-			return false, err
-		}
-	}
-	return true, nil
+	return n, nil
 }
 
 // landedCache holds the answers of landed. An answer depends on the commit,
@@ -435,7 +528,7 @@ func (r *Real) squashed(path, rev string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("cannot determine default branch: %w", err)
 	}
-	remote := "origin/" + defaultBranch
+	remote := "refs/remotes/origin/" + defaultBranch
 	base, err := gitOutput(path, "merge-base", remote, rev)
 	if err != nil {
 		return false, nil // no common history

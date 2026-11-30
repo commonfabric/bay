@@ -86,8 +86,15 @@ type Interface interface {
 	// at path, that HEAD is no longer on, and whose work is nowhere else.
 	// It names NoLog when git has no log to tell from.
 	LeftBehind(path string) ([]string, error)
+	// Doing names an operation, such as a rebase, that git has begun at
+	// path and not ended.
+	Doing(path string) (string, error)
 	// LogState names the content of the logs LeftBehind reads.
 	LogState(path string) (string, error)
+	// ForgetRemote makes the next question to a remote ask it anew.
+	ForgetRemote()
+	// LocalBranchExists reports whether a local branch exists.
+	LocalBranchExists(path, branch string) (bool, error)
 	// Held reports whether every commit of rev is on a branch that the
 	// remote has now, or on the default branch in other commits.
 	Held(path, rev string) (bool, error)

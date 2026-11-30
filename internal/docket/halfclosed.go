@@ -164,29 +164,15 @@ func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 		return ref + ": not checked (" + b.Detail + "), so it is left", false
 	}
 	var parts []string
-	if b.Files > 0 {
-		parts = append(parts, "loses "+filesText(b))
+	for _, loss := range b.Losses() {
+		parts = append(parts, "loses "+loss)
 	}
-	if b.Ignored > 0 {
-		parts = append(parts, "loses "+ignoredText(b))
-	}
-	if b.Commits > 0 {
-		commits := count(b.Commits, "unmerged commit")
-		if b.Branch == "" {
-			parts = append(parts, "loses "+commits+" that may be on no branch")
-		} else {
-			parts = append(parts, commits+" may be left only on branch "+b.Branch)
-		}
-	}
-	if b.Left > 0 {
-		parts = append(parts, leftText(b)+" may be lost")
-	}
-	if b.NoLog {
-		parts = append(parts, "git has no full log, so dropped commits cannot be told")
+	if b.Commits > 0 && !b.Unheld {
+		parts = append(parts, count(b.Commits, "unmerged commit")+" that the remote has")
 	}
 	// git removes ignored files, and the log of what was checked out,
 	// without being forced.
-	return ref + ": " + strings.Join(parts, "; "), b.Kind != manifest.BlockIgnored && b.Kind != manifest.BlockLeft
+	return ref + ": " + strings.Join(parts, "; "), b.Files > 0 || b.Commits > 0 || b.Doing != ""
 }
 
 // Finish is a half-closed item's bays to close now.
@@ -246,7 +232,12 @@ func (s *Sidebar) AskBayClose(b BayClose, found FinishBay) {
 	b.Snapshot = found.Snapshot
 	text, _ := Loss(b.Ref, found.Found)
 	if found.Found != nil && found.Found.Kind == manifest.BlockError {
+		b.Snapshot, b.Failed = "", true
 		text = b.Ref + ": what it would lose could not be checked (" + found.Found.Detail + ")"
+		if !b.Force {
+			s.notice = text + "; X closes it anyway"
+			return
+		}
 	}
 	s.bayClose, s.pending, s.details = b, "x", []string{text}
 }
@@ -434,6 +425,9 @@ func bayLeft(ref string, b *manifest.CloseBlock) string {
 	}
 	if b.Left > 0 {
 		parts = append(parts, count(b.Left, "old commit"))
+	}
+	if b.Doing != "" {
+		parts = append(parts, b.Doing+" begun")
 	}
 	if b.NoLog {
 		parts = append(parts, "no full log of what was checked out")

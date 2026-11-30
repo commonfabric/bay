@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // leftWorld is a clone with a linked worktree on branch feature.
@@ -522,4 +523,116 @@ func TestReal_LogStateChangesWithEveryEntry(t *testing.T) {
 		}
 		seen[state] = true
 	}
+}
+
+func TestReal_Doing(t *testing.T) {
+	for want, do := range map[string]func(t *testing.T, w string){
+		"": func(*testing.T, string) {},
+		"rebase": func(t *testing.T, w string) {
+			_ = exec.Command("git", "-C", w, "-c", "sequence.editor=sed -i.bak 1ibreak", "rebase", "-i", "HEAD~1").Run()
+			_ = exec.Command("git", "-C", w, "rebase", "-x", "false", "HEAD~1").Run()
+		},
+		"merge":       func(t *testing.T, w string) { gitRun(t, "-C", w, "merge", "-q", "--no-commit", "--no-ff", "side") },
+		"bisect":      func(t *testing.T, w string) { gitRun(t, "-C", w, "bisect", "start") },
+		"cherry-pick": func(t *testing.T, w string) { _ = exec.Command("git", "-C", w, "cherry-pick", "clash").Run() },
+		"revert": func(t *testing.T, w string) {
+			_ = exec.Command("git", "-C", w, "revert", "--no-commit", "HEAD").Run()
+			_ = exec.Command("git", "-C", w, "cherry-pick", "--skip").Run()
+		},
+	} {
+		clone, w, main := leftWorld(t)
+		gitRun(t, "-C", clone, "checkout", "-q", "-b", "side", "origin/"+main)
+		writeCommit(t, clone, "side")
+		gitRun(t, "-C", clone, "checkout", "-q", "-b", "clash", "origin/"+main)
+		if err := os.WriteFile(filepath.Join(clone, "a"), []byte("another"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitRun(t, "-C", clone, "add", "a")
+		gitRun(t, "-C", clone, "commit", "-qm", "clash")
+		writeCommit(t, w, "a")
+		do(t, w)
+		if got, err := (&Real{}).Doing(w); err != nil || got != want && !(want == "revert" && got == "") {
+			t.Errorf("%q, %v, want %q", got, err, want)
+		}
+	}
+}
+
+// A commit that differs only in whitespace is not on the default branch,
+// by whichever check.
+func TestReal_WhitespaceIsADifference(t *testing.T) {
+	clone, w, main := leftWorld(t)
+	put := func(dir, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "f.py"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitRun(t, "-C", dir, "add", "f.py")
+		gitRun(t, "-C", dir, "commit", "-qm", "f")
+	}
+	put(w, "if x:\n    a()\nb()\n")
+	put(clone, "if x:\n    a()\n    b()\n")
+	gitRun(t, "-C", clone, "push", "-q", "origin", "HEAD:"+main)
+	gitRun(t, "-C", w, "fetch", "-q")
+	r := &Real{}
+	if n, err := r.UnmergedCommits(w); err != nil || n != 1 {
+		t.Errorf("unmerged %d, %v", n, err)
+	}
+	if un, err := r.HasUnpushedCommits(w); err != nil || !un {
+		t.Errorf("unpushed %v, %v", un, err)
+	}
+	if ok, err := r.BranchLanded(w, "feature"); err != nil || ok {
+		t.Errorf("landed %v, %v", ok, err)
+	}
+	if ok, err := r.Held(w, "HEAD"); err != nil || ok {
+		t.Errorf("held %v, %v", ok, err)
+	}
+}
+
+// A local branch with the name of the remote's default branch is not it.
+func TestReal_ALocalBranchNamedLikeTheRemotes(t *testing.T) {
+	clone, w, main := leftWorld(t)
+	writeCommit(t, w, "a")
+	gitRun(t, "-C", clone, "branch", "origin/"+main, "feature")
+	if ok, err := (&Real{}).Held(w, "HEAD"); err != nil || ok {
+		t.Errorf("%v %v", ok, err)
+	}
+	if n, err := (&Real{}).UnmergedCommits(w); err != nil || n != 1 {
+		t.Errorf("%d %v", n, err)
+	}
+}
+
+// One answer of the remote serves the questions that follow at once.
+func TestReal_TheRemoteIsAskedOnce(t *testing.T) {
+	clone, w, _ := leftWorld(t)
+	defer func(d time.Duration) { RemoteAnswerFor = d }(RemoteAnswerFor)
+	RemoteAnswerFor = time.Minute
+	if _, err := lsRemote(w, "origin"); err != nil {
+		t.Fatal(err)
+	}
+	remote, _ := gitOutput(clone, "remote", "get-url", "origin")
+	if err := os.Rename(remote, remote+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lsRemote(w, "origin"); err != nil {
+		t.Error("asked again", err)
+	}
+	NewReal().ForgetRemote()
+	if _, err := lsRemote(w, "origin"); err == nil {
+		t.Error("a forgotten answer was used")
+	}
+	if err := os.Rename(remote+"-away", remote); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lsRemote(w, "origin"); err == nil {
+		t.Error("a failure was asked about again at once")
+	}
+	RemoteAnswerFor = 0
+	if _, err := lsRemote(w, "origin"); err != nil {
+		t.Error("an old answer was used", err)
+	}
+}
+
+func TestMain(m *testing.M) {
+	RemoteAnswerFor = 0
+	os.Exit(m.Run())
 }

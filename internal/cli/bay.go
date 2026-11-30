@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -248,6 +247,10 @@ needs a deliberate double-tap before uncommitted changes are discarded.`,
 }
 
 func runBayClose(eng *engine.Engine, dockName, bayID string, force, tap bool) error {
+	return runBayCloseWith(eng, dockName, bayID, force, tap, canAsk())
+}
+
+func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask bool) error {
 	if tap && !confirmBayCloseTap(homeCloseFlash(eng), dockName, bayID, func() string {
 		return bayCloseTapMessage(eng, dockName, bayID, force)
 	}) {
@@ -266,7 +269,7 @@ func runBayClose(eng *engine.Engine, dockName, bayID string, force, tap bool) er
 			closeForce = true
 		}
 	}
-	if !closeForce && canAsk() {
+	if !closeForce && ask {
 		return closeAsking(eng, dockName, bayID, askIn, os.Stderr)
 	}
 	return eng.BayClose(dockName, bayID, closeForce)
@@ -282,17 +285,13 @@ var (
 // asks first.
 func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out io.Writer) error {
 	err := eng.BayClose(dockName, bayID, false)
-	var refused *engine.LossRefusal
-	if err == nil || !lossOf(eng, dockName, bayID, err, &refused) {
-		return err
+	if err == nil {
+		return nil
 	}
 	found := inspectBay(eng, dockName+"/"+bayID)
-	if found.Found == nil || found.Found.Kind == manifest.BlockError || found.Snapshot == "" {
+	// What could not be checked is not asked about.
+	if found.Found == nil || found.Found.Kind == manifest.BlockError || len(found.Found.Losses()) == 0 {
 		return err
-	}
-	// Commits that the remote has are found too, and are not lost.
-	if refused.Block.Kind != manifest.BlockCommits && found.Found.Kind == manifest.BlockCommits {
-		found.Found.Kind = refused.Block.Kind
 	}
 	fmt.Fprintf(out, "Closing %s:%s loses:\n", dockName, bayID)
 	for _, loss := range found.Found.Losses() {
@@ -306,35 +305,8 @@ func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out i
 	return eng.BayCloseApproved(dockName, bayID, found.Snapshot)
 }
 
-// lossOf reports whether a close was refused for what it would lose. The
-// checks for uncommitted files and unlanded commits refuse first, in their
-// own words.
-func lossOf(eng *engine.Engine, dockName, bayID string, err error, refused **engine.LossRefusal) bool {
-	if errors.As(err, refused) {
-		return true
-	}
-	m, loadErr := eng.LoadManifest()
-	if loadErr != nil {
-		return false
-	}
-	dock := m.FindDock(dockName)
-	if dock == nil || dock.FindBayByID(bayID) == nil {
-		return false
-	}
-	bay := dock.FindBayByID(bayID)
-	if bay.Type != manifest.BayTypeWorktree {
-		return false
-	}
-	block := eng.CloseReason(dock, bay)
-	if block == nil || block.Kind == manifest.BlockError {
-		return false
-	}
-	*refused = &engine.LossRefusal{Block: block}
-	return true
-}
-
 // tapProbe is how long the first press waits to learn what would be lost.
-var tapProbe = time.Second
+var tapProbe = 3 * time.Second
 
 // lossesInTime says what closing a bay would lose, or "" when that is
 // nothing. It does not wait longer than tapProbe.
@@ -356,7 +328,7 @@ func lossesInTime(eng *engine.Engine, dockName, bayID string) string {
 		case block == nil:
 			done <- ""
 		case block.Kind == manifest.BlockError:
-			done <- "what could not be checked (" + block.Detail + ")"
+			done <- "NOT CHECKED (" + block.Detail + ")"
 		default:
 			done <- strings.Join(block.Losses(), "; ")
 		}
@@ -365,7 +337,7 @@ func lossesInTime(eng *engine.Engine, dockName, bayID string) string {
 	case losses := <-done:
 		return losses
 	case <-time.After(tapProbe):
-		return "what could not be checked in time"
+		return "NOT CHECKED in time: it may hold work that is nowhere else"
 	}
 }
 
@@ -385,6 +357,9 @@ func bayCloseTapMessage(eng *engine.Engine, dockName, bayID string, force bool) 
 	if force && bay.Path != "" {
 		if _, statErr := os.Stat(bay.Path); statErr == nil {
 			if losses := lossesInTime(eng, dockName, bayID); losses != "" {
+				if strings.HasPrefix(losses, "NOT CHECKED") {
+					return fmt.Sprintf("%s; press again to close %q anyway", losses, label)
+				}
 				return fmt.Sprintf("press again to close %q and lose %s", label, losses)
 			}
 			if dirty, err := eng.HasBlockingDirtyChanges(bay); err == nil && dirty {

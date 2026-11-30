@@ -4616,14 +4616,14 @@ func TestBayCloseApproved(t *testing.T) {
 		mock.SetLeftBehind(bay.Path, []string{"abc"}, nil)
 		m, _ := eng.LoadManifest()
 		dock := m.FindDock("labs")
-		content, err := eng.ContentOf(dock, dock.FindBayByID(bay.ID))
+		look, err := eng.LookAt(dock, dock.FindBayByID(bay.ID))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if changes {
 			mock.SetLogState(bay.Path, "another")
 		}
-		err = eng.BayCloseApproved("labs", bay.ID, content)
+		err = eng.BayCloseApproved("labs", bay.ID, look.Content)
 		if removed := len(mock.Calls("RemoveWorktree")) > 0; removed == changes || (err != nil) != changes {
 			t.Errorf("changed %v: removed %v, %v", changes, removed, err)
 		}

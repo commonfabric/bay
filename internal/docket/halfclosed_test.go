@@ -520,7 +520,7 @@ func TestLossNamesUncommittedFiles(t *testing.T) {
 
 func TestLossNamesWhatWasLeftBehind(t *testing.T) {
 	b := &manifest.CloseBlock{Kind: manifest.BlockLeft, Left: 2, LeftNames: "abc\nbranch x"}
-	if text, force := Loss("bay/b5", b); force || !strings.Contains(text, "2 old commits (abc, branch x) may be lost") {
+	if text, force := Loss("bay/b5", b); force || text != "bay/b5: loses 2 old commits (abc, branch x)" {
 		t.Error(text, force)
 	}
 	if text := bayLeft("bay/b5", b); !strings.Contains(text, "2 old commits") {
@@ -565,15 +565,20 @@ func TestClosingABayAloneSaysWhatIsLost(t *testing.T) {
 			"ignored file (.env)":       {Kind: manifest.BlockIgnored, Ignored: 1, IgnoredNames: ".env"},
 			"could not be checked (no)": {Kind: manifest.BlockError, Detail: "no"},
 		} {
-			s.pending, s.bayClose = "", BayClose{}
+			s.pending, s.bayClose, s.details, s.notice = "", BayClose{}, nil, ""
 			if a := s.startClose(force); a != InspectBay || s.pending != "" {
 				t.Fatal(a, s.pending)
 			}
 			s.AskBayClose(s.BayAsked(), FinishBay{Found: b, Snapshot: "x"})
-			if text := strings.Join(s.details, " "); !strings.Contains(text, want) {
+			// What could not be checked is asked about only with X.
+			failed := b.Kind == manifest.BlockError
+			if asks := !s.Idle(); asks != (!failed || force) {
+				t.Errorf("force %v, %s: asks %v", force, want, asks)
+			}
+			if text := strings.Join(s.details, " ") + s.notice; !strings.Contains(text, want) {
 				t.Errorf("force %v: %q", force, text)
 			}
-			if got := s.BayCloseRequest(); got.Snapshot != "x" || got.Force != force {
+			if got := s.BayCloseRequest(); !s.Idle() && (got.Force != force || got.Failed != failed || (got.Snapshot == "x") == failed) {
 				t.Errorf("%+v", got)
 			}
 		}
@@ -628,7 +633,7 @@ func TestAHalfClosedAreaWithItemsListsItsBays(t *testing.T) {
 
 func TestAMissingLogIsSaid(t *testing.T) {
 	b := &manifest.CloseBlock{Kind: manifest.BlockLeft, NoLog: true}
-	if text, force := Loss("bay/b5", b); text != "bay/b5: git has no full log, so dropped commits cannot be told" || force {
+	if text, force := Loss("bay/b5", b); text != "bay/b5: loses any commit dropped there before, which git has no full log of" || force {
 		t.Error(text, force)
 	}
 	if text := bayLeft("bay/b5", b); !strings.Contains(text, "no full log") || strings.Contains(text, "old commit") {

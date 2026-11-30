@@ -826,6 +826,8 @@ type BayClose struct {
 	Force bool   // close it even with uncommitted changes
 	// Snapshot names the content the bay had when the person was asked.
 	Snapshot string
+	// Failed says that what it would lose could not be checked.
+	Failed bool
 }
 
 // move steps the cursor by delta rows and reports whether it moved.

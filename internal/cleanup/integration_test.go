@@ -9,6 +9,7 @@
 package cleanup
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -62,6 +63,7 @@ func (w *world) write(path, text string) {
 func (w *world) useSocket(name string) { w.t.Setenv("BAY_TEST_SOCKET", filepath.Join(w.dir, name)) }
 
 func realWorld(t *testing.T) *world {
+	git.RemoteAnswerFor = 0
 	t.Helper()
 	program, err := exec.LookPath("tmux")
 	if err != nil {
@@ -407,13 +409,13 @@ func (w *world) approve() engine.ItemClose {
 	m, _ := w.eng.LoadManifest()
 	d := m.FindDock("lab")
 	b := d.FindBayByID(w.bay.ID)
-	content, err := w.eng.ContentOf(d, b)
+	look, err := w.eng.LookAt(d, b)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	found := w.eng.InspectClose(d, b)
 	return engine.ItemClose{Dock: "lab", Bay: b.ID, Item: "job", Path: b.Path,
-		Approved: &engine.Approved{Content: content, Loses: found != nil && found.Kind != manifest.BlockIgnored, LosesFiles: found != nil && found.Files > 0},
+		Approved: &engine.Approved{Content: look.Content, Loses: found != nil && found.Kind != manifest.BlockIgnored, LosesFiles: found != nil && found.Files > 0},
 		Still:    func(*manifest.Dock, *manifest.Bay) error { return nil }}
 }
 
@@ -621,6 +623,167 @@ func TestIntegration_ACommitOnABranchTheRemoteDeletedKeepsTheBay(t *testing.T) {
 			w.emptied(t)
 			if b := w.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockCommits {
 				t.Errorf("%+v", b)
+			}
+		})
+	}
+}
+
+func (w *world) commit(name, text string) string {
+	w.write(filepath.Join(w.bay.Path, name), text)
+	w.run(w.bay.Path, "git", "add", name)
+	w.run(w.bay.Path, "git", "commit", "-q", "-m", name)
+	return w.run(w.bay.Path, "git", "rev-parse", "HEAD")
+}
+
+func (w *world) branch(name string) {
+	w.run(w.bay.Path, "git", "checkout", "-q", "-b", name)
+	w.edit(w.bay.ID, func(b *manifest.Bay) { b.Worktree.Branch = name })
+}
+
+// holders are the refs that hold a commit, without the local copies of the
+// remote's branches.
+func (w *world) holders(sha string) string {
+	return w.run(filepath.Join(w.dir, "repo"), "git", "for-each-ref", "--format=%(refname)", "--contains", sha, "refs/heads", "refs/tags")
+}
+
+func TestIntegration_AWhitespaceDifferenceKeepsTheBay(t *testing.T) {
+	for _, how := range []string{"cleanup", "emptied", "bay close"} {
+		t.Run(how, func(t *testing.T) {
+			w := realWorld(t)
+			w.newBay("other")
+			w.branch("work")
+			w.commit("f.py", "if x:\n    a()\nb()\n")
+			repo := filepath.Join(w.dir, "repo")
+			w.write(filepath.Join(repo, "f.py"), "if x:\n    a()\n    b()\n")
+			w.run(repo, "git", "add", "f.py")
+			w.run(repo, "git", "commit", "-q", "-m", "f")
+			w.run(repo, "git", "push", "-q", "origin", "main")
+			w.run(repo, "git", "fetch", "-q")
+			switch how {
+			case "cleanup":
+				w.c.Run()
+			case "emptied":
+				w.item.Status, w.item.Cleanup = "open", ""
+				w.emptied(t)
+			default:
+				if err := w.eng.BayClose("lab", w.bay.ID, false); err == nil {
+					t.Error("closed")
+				}
+			}
+			if w.now() == nil {
+				t.Error("the bay is gone")
+			}
+		})
+	}
+}
+
+// The remote deleted the branch, and only the local copy of it is left: a
+// close that was agreed to keeps the branch it said would stay.
+func TestIntegration_AnAgreedCloseKeepsTheOnlyBranch(t *testing.T) {
+	for _, how := range []string{"agreed", "forced", "tidy"} {
+		t.Run(how, func(t *testing.T) {
+			w := realWorld(t)
+			w.newBay("other")
+			w.item.Status, w.item.Cleanup = "open", ""
+			w.branch("work")
+			sha := w.commit("work.txt", "a day of work")
+			w.run(w.bay.Path, "git", "push", "-q", "-u", "origin", "work")
+			w.run(w.run(w.bay.Path, "git", "remote", "get-url", "origin"), "git", "update-ref", "-d", "refs/heads/work")
+			switch how {
+			case "tidy":
+				_, _ = w.eng.BayTidy("lab", w.bay.ID)
+			case "forced":
+				if err := w.eng.BayClose("lab", w.bay.ID, true); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				m, _ := w.eng.LoadManifest()
+				d := m.FindDock("lab")
+				look, err := w.eng.LookAt(d, d.FindBayByID(w.bay.ID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if text := strings.Join(look.Block.Losses(), "; "); !strings.Contains(text, "only the local branch work has") {
+					t.Error(text)
+				}
+				if err := w.eng.BayCloseApproved("lab", w.bay.ID, look.Content); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := w.holders(sha); got != "refs/heads/work" {
+				t.Errorf("held by %q", got)
+			}
+		})
+	}
+}
+
+func TestIntegration_APausedRebaseKeepsTheBay(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		for _, how := range []string{"bay close", "emptied", "cleanup"} {
+			t.Run(fmt.Sprintf("%s, stale %v", how, stale), func(t *testing.T) {
+				w := realWorld(t)
+				w.newBay("other")
+				w.branch("work")
+				sha := w.commit("work.txt", "a day of work")
+				if stale {
+					w.run(w.bay.Path, "git", "push", "-q", "-u", "origin", "work")
+					w.run(w.run(w.bay.Path, "git", "remote", "get-url", "origin"), "git", "update-ref", "-d", "refs/heads/work")
+				}
+				editor := filepath.Join(w.dir, "editor.sh")
+				w.write(editor, "#!/bin/sh\n{ echo break; cat \"$1\"; } > \"$1.n\" && mv \"$1.n\" \"$1\"\n")
+				if err := os.Chmod(editor, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				w.run(w.bay.Path, "git", "-c", "sequence.editor="+editor, "rebase", "-q", "-i", "origin/main")
+				switch how {
+				case "cleanup":
+					w.c.Run()
+				case "emptied":
+					w.item.Status, w.item.Cleanup = "open", ""
+					w.emptied(t)
+				default:
+					if err := w.eng.BayClose("lab", w.bay.ID, false); err == nil {
+						t.Error("closed")
+					}
+				}
+				if w.now() == nil || w.holders(sha) != "refs/heads/work" {
+					t.Errorf("bay %v, held by %q", w.now() != nil, w.holders(sha))
+				}
+			})
+		}
+	}
+}
+
+// The remote loses the branch between the question and the removal, within
+// the time its answer serves other questions.
+func TestIntegration_ARemovalAsksTheRemoteAnew(t *testing.T) {
+	for _, how := range []string{"agreed", "bay close", "cleanup"} {
+		t.Run(how, func(t *testing.T) {
+			w := realWorld(t)
+			w.newBay("other")
+			git.RemoteAnswerFor = time.Minute
+			t.Cleanup(func() { git.RemoteAnswerFor = 0 })
+			w.branch("work")
+			w.commit("work.txt", "a day of work")
+			w.run(w.bay.Path, "git", "push", "-q", "-u", "origin", "work")
+			m, _ := w.eng.LoadManifest()
+			d := m.FindDock("lab")
+			look, err := w.eng.LookAt(d, d.FindBayByID(w.bay.ID))
+			if err != nil || look.Block.Unheld {
+				t.Fatalf("%+v %v", look.Block, err)
+			}
+			w.run(w.run(w.bay.Path, "git", "remote", "get-url", "origin"), "git", "update-ref", "-d", "refs/heads/work")
+			switch how {
+			case "agreed":
+				err = w.eng.BayCloseApproved("lab", w.bay.ID, look.Content)
+			case "bay close":
+				err = w.eng.BayClose("lab", w.bay.ID, false)
+			default:
+				w.c.Run()
+				err = errors.New("kept")
+			}
+			if err == nil || w.now() == nil {
+				t.Errorf("removed by an old answer: %v", err)
 			}
 		})
 	}

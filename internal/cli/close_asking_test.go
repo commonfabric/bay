@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -59,8 +60,8 @@ func TestCloseAsking(t *testing.T) {
 			g.SetIgnoredFiles(p, git.Ignored{Count: 1, Names: []string{".env"}}, nil)
 		}, "y\n", "1 ignored file (.env)", true},
 		"no log, yes":               {func(g *git.Mock, p string) { g.SetLeftBehind(p, []string{git.NoLog}, nil) }, "y\n", "no full log", true},
-		"unpushed, yes":             {func(g *git.Mock, p string) { g.SetUnmerged(p, 2); g.SetUnpushed(p, true) }, "y\n", "2 commits that are nowhere else", true},
-		"unpushed, no":              {func(g *git.Mock, p string) { g.SetUnmerged(p, 1); g.SetUnpushed(p, true) }, "n\n", "1 commit that is nowhere else", false},
+		"unpushed, yes":             {func(g *git.Mock, p string) { g.SetUnmerged(p, 2); g.SetUnpushed(p, true) }, "y\n", "2 commits that nothing else has", true},
+		"unpushed, no":              {func(g *git.Mock, p string) { g.SetUnmerged(p, 1); g.SetUnpushed(p, true) }, "n\n", "1 commit that nothing else has", false},
 		"pushed, and an old commit": {func(g *git.Mock, p string) { g.SetUnmerged(p, 3); old(g, p) }, "y\n", "1 old commit", true},
 		"cannot be checked":         {func(g *git.Mock, p string) { g.SetLeftBehind(p, nil, os.ErrPermission) }, "y\n", "", false},
 	} {
@@ -75,7 +76,7 @@ func TestCloseAsking(t *testing.T) {
 			if asked := strings.Contains(out.String(), "[y/N]"); asked != (c.names != "") || !strings.Contains(out.String(), c.names) {
 				t.Errorf("%q", out.String())
 			}
-			if strings.Contains(name, "pushed, and") && strings.Contains(out.String(), "nowhere else") {
+			if strings.Contains(name, "pushed, and") && strings.Contains(out.String(), "nothing else has") {
 				t.Errorf("pushed commits are said to be lost: %q", out.String())
 			}
 		})
@@ -146,5 +147,112 @@ func TestCloseShown(t *testing.T) {
 	b.Snapshot = inspectBay(eng, b.Ref).Snapshot
 	if _, err := closeShown(eng, b); err != nil || len(g.RemovedWorktrees()) != 1 {
 		t.Error(err)
+	}
+}
+
+// Everything that would be lost is named, whatever is found first.
+func TestEveryQuestionNamesEverything(t *testing.T) {
+	eng, g, bay := askingEngine(t)
+	g.SetDirtyFiles(bay.Path, 1)
+	g.SetUnmerged(bay.Path, 2)
+	g.SetHeld(bay.Path, false, nil)
+	g.SetDoing(bay.Path, "rebase")
+	g.SetIgnoredFiles(bay.Path, git.Ignored{Count: 1, Names: []string{".env"}}, nil)
+	g.SetLeftBehind(bay.Path, []string{"abc1234", git.NoLog}, nil)
+	ref := "labs/" + bay.ID
+	var out bytes.Buffer
+	_ = closeAsking(eng, "labs", bay.ID, strings.NewReader("n\n"), &out)
+	view, _ := docket.Loss(ref, inspectBay(eng, ref).Found)
+	for what, text := range map[string]string{"bay close": out.String(), "the first press": bayCloseTapMessage(eng, "labs", bay.ID, true), "x": view} {
+		for _, want := range []string{"1 uncommitted file (file1)", "2 commits that nothing else has", "a rebase that was begun",
+			"1 ignored file (.env)", "1 old commit (abc1234)", "no full log"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not name %q: %q", what, want, text)
+			}
+		}
+	}
+}
+
+type failing struct {
+	*git.Mock
+	what string
+}
+
+func (f failing) fail(what string) error {
+	if f.what == what {
+		return errors.New("cannot be asked")
+	}
+	return nil
+}
+func (f failing) UnmergedCommits(p string) (int, error) {
+	n, _ := f.Mock.UnmergedCommits(p)
+	return n, f.fail("unmerged")
+}
+func (f failing) Held(p, rev string) (bool, error)      { return false, f.fail("held") }
+func (f failing) Doing(p string) (string, error)        { return "", f.fail("doing") }
+func (f failing) LogState(p string) (string, error)     { return "", f.fail("logs") }
+func (f failing) LeftBehind(p string) ([]string, error) { return nil, f.fail("left") }
+
+// What cannot be checked is never asked about, and only force closes it.
+func TestAFailedCheckIsNotAskedAbout(t *testing.T) {
+	for _, what := range []string{"unmerged", "held", "doing", "logs", "left"} {
+		eng, g, bay := askingEngine(t)
+		g.SetDirtyFiles(bay.Path, 3)
+		g.SetUnmerged(bay.Path, 1)
+		eng.Git = failing{g, what}
+		ref := "labs/" + bay.ID
+		var out bytes.Buffer
+		if err := closeAsking(eng, "labs", bay.ID, strings.NewReader("y\n"), &out); err == nil || out.Len() > 0 {
+			t.Errorf("%s: asked %q, %v", what, out.String(), err)
+		}
+		found := inspectBay(eng, ref)
+		if found.Found == nil || found.Found.Kind != manifest.BlockError || found.Snapshot != "" {
+			t.Errorf("%s: %+v", what, found)
+		}
+		s := docket.NewSidebar(map[string]docket.Item{"a": {Name: "a", Kind: "goal", Status: "open", Level: "front"}})
+		s.AskBayClose(docket.BayClose{Item: "a", Ref: ref}, found)
+		if !s.Idle() || !strings.Contains(s.Notice(), "could not be checked") {
+			t.Errorf("%s: x asks; notice %q", what, s.Notice())
+		}
+		s.AskBayClose(docket.BayClose{Item: "a", Ref: ref, Force: true}, found)
+		if s.Idle() {
+			t.Errorf("%s: X does not ask", what)
+		}
+		if _, err := closeBay(docket.BayClose{Ref: ref, Failed: true}); err == nil {
+			t.Errorf("%s: closed", what)
+		}
+		if err := eng.BayCloseApproved("labs", bay.ID, found.Snapshot); err == nil {
+			t.Errorf("%s: an empty agreement closes", what)
+		}
+		// The content is compared only when the person is asked.
+		if what != "logs" && !strings.Contains(bayCloseTapMessage(eng, "labs", bay.ID, true), "NOT CHECKED") {
+			t.Errorf("%s: the first press does not say that nothing was checked", what)
+		}
+		if len(g.RemovedWorktrees()) != 0 {
+			t.Fatalf("%s: removed", what)
+		}
+	}
+}
+
+// Only what is found afterwards changed: a commit the remote lost since.
+func TestAnAgreementCoversOnlyWhatWasShown(t *testing.T) {
+	eng, g, bay := askingEngine(t)
+	g.SetDirtyFiles(bay.Path, 1)
+	g.SetUnmerged(bay.Path, 1)
+	var out bytes.Buffer
+	if err := closeAsking(eng, "labs", bay.ID, slowReader{func() { g.SetHeld(bay.Path, false, nil) }}, &out); err == nil || len(g.RemovedWorktrees()) != 0 {
+		t.Errorf("closed: %v", err)
+	}
+}
+
+// The palette holds the terminal, so it asks nothing.
+func TestThePaletteDoesNotAsk(t *testing.T) {
+	defer func(f func() bool, in io.Reader) { canAsk, askIn = f, in }(canAsk, askIn)
+	eng, g, bay := askingEngine(t)
+	g.SetDirtyFiles(bay.Path, 1)
+	canAsk = func() bool { return true }
+	askIn = slowReader{func() { t.Error("read") }}
+	if err := runBayCloseWith(eng, "labs", bay.ID, false, false, false); err == nil || len(g.RemovedWorktrees()) != 0 {
+		t.Error("closed", err)
 	}
 }

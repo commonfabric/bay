@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -60,9 +61,9 @@ func (e *Engine) Ignored(dock *manifest.Dock, bay *manifest.Bay, hash bool) (git
 	})
 }
 
-// ContentOf names the whole content of the bay's worktree, what git ignores
+// contentOf names the whole content of the bay's worktree, what git ignores
 // included, apart from what can be made again.
-func (e *Engine) ContentOf(dock *manifest.Dock, bay *manifest.Bay) (string, error) {
+func (e *Engine) contentOf(dock *manifest.Dock, bay *manifest.Bay) (string, error) {
 	snapshot, err := e.Git.Snapshot(bay.Path)
 	if err != nil {
 		return "", err
@@ -124,19 +125,122 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 	if bay.Worktree != nil {
 		block.PR = bay.Worktree.PR
 	}
-	switch {
-	case files > 0:
-		block.Kind = manifest.BlockFiles
-	case commits > 0:
-		block.Kind = manifest.BlockCommits
-	case ignored.Count > 0:
-		block.Kind = manifest.BlockIgnored
-	case block.Left > 0 || block.NoLog:
-		block.Kind = manifest.BlockLeft
-	default:
+	if block.Doing, err = e.Git.Doing(bay.Path); err != nil {
+		return failed(err)
+	}
+	if commits > 0 {
+		held, err := e.headHeld(bay)
+		if err != nil {
+			return failed(err)
+		}
+		block.Unheld = !held
+	}
+	// The branch bay records goes with the bay.
+	if bay.Worktree != nil && bay.Worktree.Branch != "" && bay.Worktree.Branch != branch {
+		other, err := e.otherBranch(bay)
+		if err != nil {
+			return failed(err)
+		}
+		if other != "" && !slices.Contains(left, other) {
+			left = append(left, other)
+			block.Left, block.LeftNames = len(left), lineOf(left)
+		}
+	}
+	block.Kind = kindOf(block)
+	if block.Kind == "" {
 		return nil
 	}
 	return block
+}
+
+// kindOf is the first reason in a block that says what a bay holds, or ""
+// when it holds nothing.
+func kindOf(b *manifest.CloseBlock) string {
+	switch {
+	case b.Files > 0:
+		return manifest.BlockFiles
+	case b.Commits > 0:
+		return manifest.BlockCommits
+	case b.Doing != "":
+		return manifest.BlockDoing
+	case b.Ignored > 0:
+		return manifest.BlockIgnored
+	case b.Left > 0 || b.NoLog:
+		return manifest.BlockLeft
+	}
+	return ""
+}
+
+// headHeld reports whether HEAD's commits are on a branch that the remote
+// has now, on the default branch in other commits, or in a PR merged into
+// the default branch.
+func (e *Engine) headHeld(bay *manifest.Bay) (bool, error) {
+	if e.inMergedPR(bay) {
+		return true, nil
+	}
+	return e.Git.Held(bay.Path, "HEAD")
+}
+
+// inMergedPR reports whether HEAD is in a PR merged into the default
+// branch.
+func (e *Engine) inMergedPR(bay *manifest.Bay) bool {
+	if !e.localHeadInMergedPR(bay) {
+		return false
+	}
+	onDefault, err := e.Git.PRBaseIsDefault(bay.Path, bay.Worktree.PR)
+	return err == nil && onDefault
+}
+
+// otherBranch names the branch bay records, which is not the one checked
+// out, when only it has its commits.
+func (e *Engine) otherBranch(bay *manifest.Bay) (string, error) {
+	branch := bay.Worktree.Branch
+	exists, err := e.Git.LocalBranchExists(bay.Path, branch)
+	if err != nil || !exists {
+		return "", err
+	}
+	landed, err := e.Git.BranchLanded(bay.Path, branch)
+	if err != nil || landed {
+		return "", err
+	}
+	return "branch " + branch, nil
+}
+
+// Look is what closing a bay now would lose. Block is nil when that is
+// nothing. Content names it and the worktree's whole content: two looks
+// with the same Content found the same.
+type Look struct {
+	Block   *manifest.CloseBlock
+	Content string
+}
+
+// LookAt finds what closing a bay now would lose. Each question to the
+// person shows its Block, and each removal the person agreed to compares its
+// Content. What cannot be checked, or is changing, is an error.
+func (e *Engine) LookAt(dock *manifest.Dock, bay *manifest.Bay) (Look, error) {
+	if bay.Type != manifest.BayTypeWorktree {
+		return Look{}, nil
+	}
+	before, err := e.contentOf(dock, bay)
+	if err != nil {
+		return Look{}, err
+	}
+	block := e.InspectClose(dock, bay)
+	if block != nil && block.Kind == manifest.BlockError {
+		return Look{}, errors.New(block.Detail)
+	}
+	after, err := e.contentOf(dock, bay)
+	if err != nil {
+		return Look{}, err
+	}
+	if before != after {
+		return Look{}, errors.New("it is changing")
+	}
+	found, err := json.Marshal(block)
+	if err != nil {
+		return Look{}, err
+	}
+	return Look{Block: block, Content: after + " " + string(found)}, nil
 }
 
 // CheckClose says what stops the bay from being closed with its item, or
@@ -174,13 +278,8 @@ func (e *Engine) CheckClose(dock *manifest.Dock, bay *manifest.Bay, dropped bool
 	}
 	// landed is the reason that is left when the commits are none.
 	landed := func() *manifest.CloseBlock {
-		block.Commits = 0
-		switch {
-		case block.Ignored > 0:
-			block.Kind = manifest.BlockIgnored
-		case block.Left > 0 || block.NoLog:
-			block.Kind = manifest.BlockLeft
-		default:
+		block.Commits, block.Unheld = 0, false
+		if block.Kind = kindOf(block); block.Kind == "" {
 			return nil
 		}
 		return block
@@ -288,7 +387,7 @@ type ItemClose struct {
 
 // Approved is what the person was shown of a bay's worktree.
 type Approved struct {
-	Content    string // as ContentOf named it
+	Content    string // as LookAt named it
 	Loses      bool   // it holds files or commits that the close loses
 	LosesFiles bool   // it holds uncommitted files
 }
@@ -452,12 +551,13 @@ func (e *Engine) unchanged(c ItemClose, dock *manifest.Dock, bay *manifest.Bay) 
 	if bay.Type != manifest.BayTypeWorktree || c.Path == "" {
 		return nil
 	}
+	e.Git.ForgetRemote()
 	if c.Approved != nil {
-		now, err := e.ContentOf(dock, bay)
+		now, err := e.LookAt(dock, bay)
 		if err != nil {
 			return err
 		}
-		if now != c.Approved.Content {
+		if now.Content != c.Approved.Content {
 			return errors.New("it has changed since you were asked; press x again")
 		}
 		return nil
@@ -475,6 +575,13 @@ func (e *Engine) unchanged(c ItemClose, dock *manifest.Dock, bay *manifest.Bay) 
 	}
 	if files > 0 {
 		return fmt.Errorf("files were changed while it was being closed")
+	}
+	doing, err := e.Git.Doing(c.Path)
+	if err != nil {
+		return err
+	}
+	if doing != "" {
+		return fmt.Errorf("a %s was begun while it was being closed", doing)
 	}
 	ignored, err := e.Ignored(dock, bay, false)
 	if err != nil {
@@ -555,42 +662,20 @@ func (e *Engine) CloseReason(dock *manifest.Dock, bay *manifest.Bay) *manifest.C
 	if block == nil || block.Kind == manifest.BlockError {
 		return block
 	}
-	failed := func(err error) *manifest.CloseBlock {
-		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
-	}
+	stays := *block
 	if block.Files > 0 {
 		_, blocking, err := e.CheckDirtyChanges(bay)
 		if err != nil {
-			return failed(err)
+			return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
 		}
-		if blocking {
-			block.Kind = manifest.BlockFiles
-			return block
-		}
-	}
-	if block.Commits > 0 {
-		unlanded, err := e.HasUnlandedCommits(bay)
-		if err != nil {
-			return failed(err)
-		}
-		if !unlanded && !e.localHeadInMergedPR(bay) {
-			held, err := e.Git.Held(bay.Path, "HEAD")
-			if err != nil {
-				return failed(err)
-			}
-			unlanded = !held
-		}
-		if unlanded {
-			block.Kind = manifest.BlockCommits
-			return block
+		if !blocking {
+			stays.Files = 0
 		}
 	}
-	switch {
-	case block.Ignored > 0:
-		block.Kind = manifest.BlockIgnored
-	case block.Left > 0 || block.NoLog:
-		block.Kind = manifest.BlockLeft
-	default:
+	if !block.Unheld {
+		stays.Commits = 0
+	}
+	if block.Kind = kindOf(&stays); block.Kind == "" {
 		return nil
 	}
 	return block

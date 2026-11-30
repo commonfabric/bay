@@ -463,6 +463,9 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
+	// What decides about a removal is not an answer of some seconds ago.
+	e.Git.ForgetRemote()
+
 	// Safety checks for worktree bays + determine if the branch
 	// is safe to delete after the worktree is removed. The gate is
 	// HasUnpushedCommits, not git's merge-into-default check: a
@@ -646,7 +649,7 @@ func (e *Engine) branchSafeToDelete(bay *manifest.Bay, branch string) bool {
 		return true
 	}
 	isHead, err := e.Git.BranchIsHead(bay.Path, branch)
-	return err == nil && isHead && e.localHeadInMergedPR(bay)
+	return err == nil && isHead && e.inMergedPR(bay)
 }
 
 func (e *Engine) localHeadInMergedPR(bay *manifest.Bay) bool {
@@ -679,9 +682,15 @@ func (e *Engine) CheckDirtyChanges(bay *manifest.Bay) (dirty bool, blocking bool
 		return false, false, nil
 	}
 
-	matches, _, err := e.Git.WorktreeMatchesRecoverableRef(bay.Path)
+	matches, ref, err := e.Git.WorktreeMatchesRecoverableRef(bay.Path)
 	if err != nil {
 		return true, true, fmt.Errorf("could not verify changes against recoverable refs: %w", err)
+	}
+	// The local copy of a remote branch outlives the branch.
+	if matches && strings.HasPrefix(ref, "refs/remotes/") {
+		if matches, err = e.Git.Held(bay.Path, ref); err != nil {
+			return true, true, fmt.Errorf("could not verify changes against the remote: %w", err)
+		}
 	}
 	return true, !matches, nil
 }
@@ -898,7 +907,7 @@ func pathExists(path string) bool {
 }
 
 // BayCloseApproved closes a bay whose loss the person was shown and agreed
-// to. content is what ContentOf named when they were asked; a bay that
+// to. content is what LookAt named when they were asked; a bay that
 // holds something else now is not closed.
 func (e *Engine) BayCloseApproved(dockName, bayID, content string) error {
 	confirm := func() error {
@@ -910,14 +919,18 @@ func (e *Engine) BayCloseApproved(dockName, bayID, content string) error {
 		if dock == nil || dock.FindBayByID(bayID) == nil {
 			return fmt.Errorf("bay %s/%s no longer exists", dockName, bayID)
 		}
-		now, err := e.ContentOf(dock, dock.FindBayByID(bayID))
+		e.Git.ForgetRemote()
+		now, err := e.LookAt(dock, dock.FindBayByID(bayID))
 		if err != nil {
-			return err
+			return fmt.Errorf("what closing it would lose could not be checked: %w", err)
 		}
-		if now != content {
+		if now.Content != content {
 			return errors.New("it has changed since you were asked; ask again")
 		}
 		return nil
+	}
+	if content == "" {
+		return errors.New("nothing was agreed to")
 	}
 	return e.bayClose(dockName, bayID, false, removal{confirm: confirm, loses: true, losesFiles: true}, nil)
 }

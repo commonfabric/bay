@@ -24,6 +24,8 @@ type repoState struct {
 	ignoredFiles     Ignored
 	logState         string
 	notHeld          bool
+	doing            string
+	otherBranch      string
 	heldErr          error
 	ignoredErr       error
 	otherBase        bool
@@ -358,9 +360,27 @@ func (m *Mock) LogState(path string) (string, error) {
 // SetLogState configures what LogState names.
 func (m *Mock) SetLogState(path, state string) { m.repo(path).logState = state }
 
+func (m *Mock) ForgetRemote() { m.record("ForgetRemote", "") }
+
+func (m *Mock) LocalBranchExists(path, branch string) (bool, error) {
+	m.record("LocalBranchExists", path, branch)
+	return m.repo(path).otherBranch == branch && branch != "", nil
+}
+
+// SetOtherBranch names a local branch that exists and is not checked out.
+func (m *Mock) SetOtherBranch(path, branch string) { m.repo(path).otherBranch = branch }
+
+func (m *Mock) Doing(path string) (string, error) {
+	m.record("Doing", path)
+	return m.repo(path).doing, nil
+}
+
+// SetDoing configures what Doing names.
+func (m *Mock) SetDoing(path, what string) { m.repo(path).doing = what }
+
 func (m *Mock) Held(path, rev string) (bool, error) {
 	m.record("Held", path, rev)
-	return !m.repo(path).notHeld, m.repo(path).heldErr
+	return !m.repo(path).notHeld && !(rev == "HEAD" && m.repo(path).unpushed), m.repo(path).heldErr
 }
 
 // SetHeld configures what Held reports, which is true at first.

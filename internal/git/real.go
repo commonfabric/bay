@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -241,43 +240,7 @@ func (r *Real) HasUnpushedCommits(path string) (bool, error) {
 
 // BranchLanded tests the branch and not HEAD, which may be elsewhere.
 func (r *Real) BranchLanded(path, branch string) (bool, error) {
-	return r.revLanded(path, "refs/heads/"+branch)
-}
-
-// revLanded reports whether every commit of a revision is on a remote
-// branch, or is on the remote default branch as an equal patch.
-func (r *Real) revLanded(path, ref string) (bool, error) {
-	out, err := gitOutput(path, "rev-list", "--max-count=1", ref, "--not", "--remotes")
-	if err != nil {
-		return false, err
-	}
-	if out == "" {
-		return true, nil
-	}
-	defaultBranch, err := r.DefaultBranch(path)
-	if err != nil {
-		return false, fmt.Errorf("cannot determine default branch: %w", err)
-	}
-	remoteDefault := "origin/" + defaultBranch
-	// git cherry leaves merge commits out, so a branch that has one of its
-	// own is not shown to have landed.
-	merges, err := gitOutput(path, "rev-list", "--merges", "--max-count=1", remoteDefault+".."+ref)
-	if err != nil {
-		return false, err
-	}
-	if merges != "" {
-		return false, nil
-	}
-	out, err = gitOutput(path, "cherry", remoteDefault, ref)
-	if err != nil {
-		return false, err
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, "+") {
-			return false, nil
-		}
-	}
-	return true, nil
+	return r.Held(path, "refs/heads/"+branch)
 }
 
 // BranchIsHead reports whether branch names the commit checked out at path.
@@ -351,39 +314,11 @@ func (r *Real) UnmergedCommits(path string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("cannot determine default branch: %w", err)
 	}
-	remoteDefault := "origin/" + defaultBranch
+	remoteDefault := "refs/remotes/origin/" + defaultBranch
 	if _, err := revParse(path, remoteDefault); err != nil {
 		return 0, fmt.Errorf("cannot resolve %s: %w", remoteDefault, err)
 	}
-	out, err := gitOutput(path, "rev-list", "--count", remoteDefault+"..HEAD")
-	if err != nil {
-		return 0, err
-	}
-	ahead, err := strconv.Atoi(out)
-	if err != nil {
-		return 0, fmt.Errorf("git rev-list --count: %w", err)
-	}
-	if ahead == 0 {
-		return 0, nil
-	}
-	// git cherry leaves merge commits out, so a history with one is
-	// counted by commit and not by patch.
-	if hasMerge, err := hasMergeCommitsAbove(path, remoteDefault); err != nil {
-		return 0, err
-	} else if hasMerge {
-		return ahead, nil
-	}
-	out, err = gitOutput(path, "cherry", remoteDefault, "HEAD")
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for line := range strings.SplitSeq(out, "\n") {
-		if strings.HasPrefix(line, "+") {
-			n++
-		}
-	}
-	return n, nil
+	return r.unequal(path, remoteDefault, "HEAD")
 }
 
 // DirtyFiles counts the files with uncommitted changes.
@@ -545,36 +480,12 @@ func (r *Real) hasPatchUniqueCommitsAboveDefault(path string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("cannot determine default branch: %w", err)
 	}
-	remoteDefault := "origin/" + defaultBranch
+	remoteDefault := "refs/remotes/origin/" + defaultBranch
 	if _, err := revParse(path, remoteDefault); err != nil {
 		return false, fmt.Errorf("cannot resolve %s: %w", remoteDefault, err)
 	}
-	if hasMerge, err := hasMergeCommitsAbove(path, remoteDefault); err != nil {
-		return false, err
-	} else if hasMerge {
-		return true, nil
-	}
-
-	cmd := localCmd("git", "-C", path, "cherry", remoteDefault, "HEAD")
-	out, err := cmd.Output()
-	if err != nil {
-		return false, fmt.Errorf("git cherry %s HEAD: %w", remoteDefault, err)
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "+") {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func hasMergeCommitsAbove(path, upstream string) (bool, error) {
-	cmd := localCmd("git", "-C", path, "rev-list", "--merges", "--max-count=1", upstream+"..HEAD")
-	out, err := cmd.Output()
-	if err != nil {
-		return false, fmt.Errorf("git rev-list --merges %s..HEAD: %w", upstream, err)
-	}
-	return strings.TrimSpace(string(out)) != "", nil
+	n, err := r.unequal(path, remoteDefault, "HEAD")
+	return n > 0, err
 }
 
 func (r *Real) CurrentBranch(path string) (string, error) {

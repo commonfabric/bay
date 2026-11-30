@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -730,20 +731,11 @@ func inspectBay(eng *engine.Engine, ref string) docket.FinishBay {
 	}
 	bay := d.FindBayByID(id)
 	found.Named, found.Path = bay.Item, bay.Path
-	if bay.Type != manifest.BayTypeWorktree {
-		return found
-	}
-	if found.Snapshot, err = eng.ContentOf(d, bay); err != nil {
-		return failed(err)
-	}
-	found.Found = eng.InspectClose(d, bay)
-	after, err := eng.ContentOf(d, bay)
+	look, err := eng.LookAt(d, bay)
 	if err != nil {
 		return failed(err)
 	}
-	if after != found.Snapshot {
-		return failed(errors.New("it is changing"))
-	}
+	found.Found, found.Snapshot = look.Block, look.Content
 	return found
 }
 
@@ -984,37 +976,14 @@ func followUp(of, parent, text string) (name string, err error) {
 	return name, nil
 }
 
-// unchangedSince returns an error when a bay does not hold what the person
-// was shown.
-func unchangedSince(b docket.BayClose) error {
-	if b.Snapshot == "" {
-		return nil
-	}
-	eng, err := newEngine()
-	if err != nil {
-		return err
-	}
-	return sameContent(eng, b)
-}
+// closeTimeout bounds a 'bay close' that the list runs. A worktree can take
+// minutes to remove.
+const closeTimeout = 10 * time.Minute
 
-func sameContent(eng *engine.Engine, b docket.BayClose) error {
-	dockName, id, _ := strings.Cut(b.Ref, "/")
-	m, err := eng.LoadManifest()
-	if err != nil {
-		return err
-	}
-	dock := m.FindDock(dockName)
-	if dock == nil || dock.FindBayByID(id) == nil {
-		return fmt.Errorf("bay %s is not found", b.Ref)
-	}
-	now, err := eng.ContentOf(dock, dock.FindBayByID(id))
-	if err != nil {
-		return err
-	}
-	if now != b.Snapshot {
-		return fmt.Errorf("%s has changed since you were asked; press x again", b.Ref)
-	}
-	return nil
+func boundedCommand(limit time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
 // closeShown closes a bay whose loss the person was shown.
@@ -1031,7 +1000,7 @@ func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) 
 // taken off its item instead.
 func closeBay(b docket.BayClose) (note string, err error) {
 	if b.Gone {
-		out, err := exec.Command("docket", "site", b.Item, "bay", b.Ref, "--remove").CombinedOutput()
+		out, err := boundedCommand(docketTimeout, "docket", "site", b.Item, "bay", b.Ref, "--remove")
 		if err != nil {
 			return "", fmt.Errorf("docket site --remove: %s", strings.TrimSpace(string(out)))
 		}
@@ -1041,8 +1010,8 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	if !ok {
 		return "", fmt.Errorf("%s does not name a dock and a bay", b.Ref)
 	}
-	if err := unchangedSince(b); err != nil {
-		return "", err
+	if !b.Force && b.Failed {
+		return "", fmt.Errorf("%s is left: what closing it would lose could not be checked; X closes it anyway", b.Ref)
 	}
 	if b.Snapshot != "" && !b.Force {
 		eng, err := newEngine()
@@ -1059,7 +1028,7 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	if b.Force {
 		args = append(args, "--force")
 	}
-	out, err := exec.Command(self, args...).CombinedOutput()
+	out, err := boundedCommand(closeTimeout, self, args...)
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if !b.Force {

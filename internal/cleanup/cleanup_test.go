@@ -983,11 +983,11 @@ func TestIgnoredFilesKeepTheBay(t *testing.T) {
 	var contents []string
 	for _, hash := range []string{"a", "b"} {
 		f.git.SetIgnoredFiles(f.path, git.Ignored{Hash: hash}, nil)
-		content, err := f.eng.ContentOf(dock, dock.FindBayByID(f.bay.ID))
+		look, err := f.eng.LookAt(dock, dock.FindBayByID(f.bay.ID))
 		if err != nil {
 			t.Fatal(err)
 		}
-		contents = append(contents, content)
+		contents = append(contents, look.Content)
 	}
 	if contents[0] == contents[1] {
 		t.Error("a change of an ignored file does not change the content")
@@ -1222,7 +1222,7 @@ func TestCleanupReadsNoIgnoredFile(t *testing.T) {
 	}
 	f = setup(t)
 	f.eng.Git = readsIgnored{f.git, &n}
-	if _, err := f.eng.ContentOf(f.dock(), f.now()); err != nil || n != 1 {
+	if _, err := f.eng.LookAt(f.dock(), f.now()); err != nil || n != 2 {
 		t.Errorf("what is shown does not include the content: %d %v", n, err)
 	}
 }
