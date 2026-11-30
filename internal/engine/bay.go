@@ -416,6 +416,9 @@ type removal struct {
 	loses, losesFiles bool
 	// gone says that the worktree was removed before.
 	gone bool
+	// keepIgnored stops the close when the worktree holds files that git
+	// ignores and that cannot be made again.
+	keepIgnored bool
 }
 
 // closeBayStateConfirmed closes a bay's state in the way how says.
@@ -492,6 +495,21 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			if _, statErr := os.Stat(bay.Path); statErr == nil {
 				branchSafeToDelete = e.branchSafeToDelete(bay, bay.Worktree.Branch)
 			}
+		}
+	}
+
+	if how.keepIgnored && bay.Type == manifest.BayTypeWorktree {
+		// A worktree that is missing holds nothing.
+		if _, err := os.Stat(bay.Path); err == nil {
+			ignored, err := e.Ignored(dock, bay, false)
+			if err != nil {
+				return closeBayResult{}, err
+			}
+			if ignored.Count > 0 {
+				return closeBayResult{}, errIgnoredFiles
+			}
+		} else if !os.IsNotExist(err) {
+			return closeBayResult{}, err
 		}
 	}
 

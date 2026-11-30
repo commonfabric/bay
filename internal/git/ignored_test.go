@@ -185,3 +185,163 @@ func TestReal_IgnoredFilesThatCannotBeRead(t *testing.T) {
 		t.Errorf("no error: %+v", got)
 	}
 }
+
+func TestReal_IgnoredFilesThatAreCopies(t *testing.T) {
+	const rules = "CLAUDE.local.md\n.env\nkeep/\nlink\n*.big\n"
+	write := func(t *testing.T, root, name, text string) {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	big := make([]byte, 64<<10+10)
+	for name, c := range map[string]struct {
+		make  func(t *testing.T, checkout, bay string)
+		names []string
+	}{
+		"the same": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "CLAUDE.local.md", "a\n")
+			write(t, bay, "CLAUDE.local.md", "a\n")
+		}, nil},
+		"empty": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "")
+			write(t, bay, ".env", "")
+		}, nil},
+		"edited": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a\n")
+			write(t, bay, ".env", "a\nb\n")
+		}, []string{".env"}},
+		"edited, the same size": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a\n")
+			write(t, bay, ".env", "b\n")
+		}, []string{".env"}},
+		"large and the same": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "x.big", string(big))
+			write(t, bay, "x.big", string(big))
+		}, nil},
+		"large and different at the end": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "x.big", string(big))
+			write(t, bay, "x.big", string(big[1:])+"z")
+		}, []string{"x.big"}},
+		"not in the checkout": {func(t *testing.T, checkout, bay string) { write(t, bay, ".env", "a") }, []string{".env"}},
+		"no pattern matches": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "other.env", "a")
+			write(t, bay, "other.env", "a")
+		}, []string{"other.env"}},
+		"tracked in the checkout": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a")
+			gitRun(t, "-C", checkout, "add", "-f", ".env")
+			write(t, bay, ".env", "a")
+		}, []string{".env"}},
+		"in an ignored folder": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "keep/a", "a")
+			write(t, checkout, "keep/b", "b")
+			write(t, bay, "keep/a", "a")
+			write(t, bay, "keep/b", "c")
+		}, []string{"keep/ (1)"}},
+		"a folder in the checkout": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env/a", "a")
+			write(t, bay, ".env", "a")
+		}, []string{".env"}},
+		"a file in the checkout, a folder here": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "keep", "a")
+			write(t, bay, "keep/a", "a")
+		}, []string{"keep/ (1)"}},
+		"a link here": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "link", "a")
+			if err := os.Symlink(filepath.Join(checkout, "link"), filepath.Join(bay, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		"a link in the checkout to this file": {func(t *testing.T, checkout, bay string) {
+			write(t, bay, "link", "a")
+			if err := os.Symlink(filepath.Join(bay, "link"), filepath.Join(checkout, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		"a linked folder in the checkout to this folder": {func(t *testing.T, checkout, bay string) {
+			write(t, bay, "keep/a", "a")
+			if err := os.Symlink(filepath.Join(bay, "keep"), filepath.Join(checkout, "keep")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"keep/ (1)"}},
+		"no list of patterns": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a")
+			write(t, bay, ".env", "a")
+			if err := os.Remove(filepath.Join(checkout, ".worktreeinclude")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{".env"}},
+		"only the bay's list names it": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a")
+			write(t, bay, ".env", "a")
+			write(t, checkout, ".worktreeinclude", "link\n")
+		}, []string{".env"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkout := setupRemoteAndClone(t)
+			write(t, checkout, ".gitignore", rules+"other.env\n")
+			write(t, checkout, ".worktreeinclude", rules)
+			gitRun(t, "-C", checkout, "add", ".gitignore", ".worktreeinclude")
+			gitRun(t, "-C", checkout, "commit", "-m", "rules")
+			bay := filepath.Join(t.TempDir(), "bay")
+			gitRun(t, "-C", checkout, "worktree", "add", "-b", "work", bay)
+			c.make(t, checkout, bay)
+			got, err := (&Real{}).IgnoredFiles(bay, Rebuildable{Checkout: checkout, Include: ".worktreeinclude"})
+			if err != nil || !slices.Equal(got.Names, c.names) {
+				t.Errorf("%q, %v, want %q", got.Names, err, c.names)
+			}
+		})
+	}
+}
+
+// A worktree that is the checkout is no copy of the checkout.
+func TestReal_IgnoredFilesOfTheCheckout(t *testing.T) {
+	root := setupRemoteAndClone(t)
+	for name, text := range map[string]string{".git/info/exclude": ".env\n", ".worktreeinclude": ".env\n", ".env": "a"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Checkout: root, Include: ".worktreeinclude"})
+	if err != nil || got.Count != 1 {
+		t.Errorf("%+v %v", got, err)
+	}
+}
+
+// Text that was approved changes when the copy or what it was copied from does.
+func TestReal_IgnoredFilesHashOfACopy(t *testing.T) {
+	checkout := setupRemoteAndClone(t)
+	write := func(root, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(checkout, ".git/info/exclude", ".env\n")
+	write(checkout, ".worktreeinclude", ".env\n")
+	write(checkout, ".env", "a")
+	bay := filepath.Join(t.TempDir(), "bay")
+	gitRun(t, "-C", checkout, "worktree", "add", "-b", "work", bay)
+	write(bay, ".env", "a")
+	take := func() string {
+		t.Helper()
+		got, err := (&Real{}).IgnoredFiles(bay, Rebuildable{Checkout: checkout, Include: ".worktreeinclude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Hash
+	}
+	same := take()
+	write(bay, ".env", "b")
+	edited := take()
+	write(bay, ".env", "a")
+	write(checkout, ".env", "c")
+	if moved := take(); same == edited || same == moved {
+		t.Errorf("%s %s %s", same, edited, moved)
+	}
+}

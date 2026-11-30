@@ -51,6 +51,9 @@ func (e *Engine) Ignored(dock *manifest.Dock, bay *manifest.Bay, hash bool) (git
 	return e.Git.IgnoredFiles(bay.Path, git.Rebuildable{
 		Dirs:   dirs,
 		NoHash: !hash,
+		// What bay new and dock sync copy.
+		Checkout: config.ExpandPath(dock.Path),
+		Include:  worktreeIncludeName,
 		// What ensureBayAwareness writes in a file that was not there.
 		Files: map[string]string{"CLAUDE.local.md": bayAwarenessBlock + "\n"},
 	})
@@ -523,11 +526,23 @@ func (e *Engine) recordRefusedClose(dockName, bayID string, cause error) {
 		return
 	}
 	block := e.InspectClose(dock, bay)
-	// Ignored files and what was left behind do not stop the close of an emptied bay.
-	if block == nil || block.Kind == manifest.BlockError || block.Kind == manifest.BlockIgnored || block.Kind == manifest.BlockLeft {
+	// What was left behind, and commits that are pushed, do not stop the
+	// close of an emptied bay.
+	if errors.Is(cause, errIgnoredFiles) && block != nil && block.Ignored > 0 {
+		block.Kind = manifest.BlockIgnored
+	} else if block == nil || block.Kind == manifest.BlockError || block.Kind == manifest.BlockIgnored || block.Kind == manifest.BlockLeft {
 		block = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: cause.Error()}
 	}
 	_ = e.SetCloseBlock(dockName, bayID, "", block)
+}
+
+// errIgnoredFiles stops the close of an emptied bay.
+var errIgnoredFiles = errors.New("it holds files that git ignores")
+
+// closeEmptied closes a bay whose last window went away, unless its
+// worktree holds files that git ignores and that cannot be made again.
+func (e *Engine) closeEmptied(dockName, bayID string) error {
+	return e.bayClose(dockName, bayID, false, removal{keepIgnored: true}, nil)
 }
 
 // itemMarked reports whether cleanup alone decides about a bay.

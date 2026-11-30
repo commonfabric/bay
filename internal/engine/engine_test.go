@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -4379,5 +4380,95 @@ func TestValidateDockNameReservesALeadingUnderscore(t *testing.T) {
 		if err := ValidateDockName(name); (err == nil) != ok {
 			t.Errorf("ValidateDockName(%q) = %v", name, err)
 		}
+	}
+}
+
+func TestSyncAll_IgnoredFilesKeepAnEmptiedBay(t *testing.T) {
+	for _, item := range []string{"job", ""} {
+		for name, c := range map[string]struct {
+			found  git.Ignored
+			err    error
+			pushed bool // commits that are pushed and not merged
+			kind   string
+		}{
+			"ignored":            {git.Ignored{Count: 2, Names: []string{".env", "x"}}, nil, false, manifest.BlockIgnored},
+			"ignored and pushed": {git.Ignored{Count: 2, Names: []string{".env", "x"}}, nil, true, manifest.BlockIgnored},
+			"unreadable":         {git.Ignored{}, errors.New("cannot be read"), false, manifest.BlockError},
+			"none":               {git.Ignored{}, nil, false, ""},
+		} {
+			t.Run(name+" "+item, func(t *testing.T) {
+				defer withZeroGrace()()
+				eng, _ := testEngine(t)
+				bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Item: item})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				eng.ItemCleanup = func(string) (bool, error) { return false, nil }
+				mock := eng.Git.(*git.Mock)
+				mock.SetIgnoredFiles(bay.Path, c.found, c.err)
+				if c.pushed {
+					mock.SetUnmerged(bay.Path, 1)
+				}
+				if err := eng.SurfaceClose("labs", bay.ID, bay.Surfaces[0].Name, false); err != nil {
+					t.Fatal(err)
+				}
+				eng.SyncAll()
+				m, _ := eng.LoadManifest()
+				now := m.FindDock("labs").FindBayByID(bay.ID)
+				removed := len(mock.Calls("RemoveWorktree"))
+				if c.kind == "" {
+					if now != nil || removed != 1 {
+						t.Fatalf("%+v %d", now, removed)
+					}
+					return
+				}
+				if now == nil || removed != 0 {
+					t.Fatal("the bay was closed")
+				}
+				b := now.CloseBlocked
+				if b == nil || b.Kind != c.kind || b.Ignored != c.found.Count || now.PendingCloseAt != 0 {
+					t.Fatalf("%+v %+v", now, b)
+				}
+				if c.kind == manifest.BlockIgnored && b.Short() != "2 ignored files" {
+					t.Error(b.Short())
+				}
+				// A close that the person asks for is not stopped by them.
+				if err := eng.BayClose("labs", bay.ID, false); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+}
+
+// Every way an emptied bay is checked passes the dock's checkout.
+type seesRebuildable struct {
+	*git.Mock
+	got *git.Rebuildable
+}
+
+func (s seesRebuildable) IgnoredFiles(path string, r git.Rebuildable) (git.Ignored, error) {
+	*s.got = r
+	return s.Mock.IgnoredFiles(path, r)
+}
+
+func TestIgnored_ComparesWithTheDocksCheckout(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got git.Rebuildable
+	eng.Git = seesRebuildable{eng.Git.(*git.Mock), &got}
+	m, _ := eng.LoadManifest()
+	dock := m.FindDock("labs")
+	if _, err := eng.Ignored(dock, bay, false); err != nil {
+		t.Fatal(err)
+	}
+	if got.Checkout != dock.Path || got.Checkout == "" || got.Include != ".worktreeinclude" {
+		t.Errorf("%+v", got)
 	}
 }

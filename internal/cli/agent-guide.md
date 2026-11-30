@@ -509,12 +509,15 @@ surfaces, sync runs `BayClose(force=false)` — clean + landed
 finalizes the teardown; dirty or unlanded clears `PendingCloseAt`
 to stop retries and leaves a permanent orphan for the user to
 resolve manually. The reason is recorded as `Bay.CloseBlocked`.
+Git-ignored files that cannot be rebuilt, such as `.env`, also keep the
+bay, with the same exceptions as when an item closes: rebuildable folders, and
+files that `.worktreeinclude` matches and that equal the dock checkout's.
 
 **Closing a docket item closes its bays.** `docket close` marks the item,
 and the monitor then closes each of its bays, at least a minute after the
 later of the close and the time the bay was given the item,
 when the bay has no uncommitted files and no git-ignored files that
-cannot be rebuilt, no commit that was checked out in it before and is
+cannot be rebuilt or copied again from the dock's checkout, no commit that was checked out in it before and is
 nowhere else (`old commits`; push it first), its commits are on the default branch or in a PR
 merged into it (for a dropped item, on the bay's branch on the remote is
 enough), and nothing runs in its windows but idle shells and idle

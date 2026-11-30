@@ -1,8 +1,10 @@
 package git
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // Ignored is what a worktree holds that git ignores and that cannot be
@@ -28,6 +31,12 @@ type Rebuildable struct {
 	Dirs []string
 	// Files are the whole content of files at the worktree's root.
 	Files map[string]string
+	// Checkout is the checkout that files are copied from into a new
+	// worktree, and Include is the name of the file there whose patterns
+	// say which. A file of the worktree that is a regular file, that a
+	// pattern matches, that git does not track in the checkout, and whose
+	// content is that of the checkout's file now, can be copied again.
+	Checkout, Include string
 	// NoHash leaves the files unread, and Ignored.Hash empty.
 	NoHash bool
 }
@@ -47,6 +56,20 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 		return Ignored{}, err
 	}
 	s := scan{root: path, dirs: map[string]bool{}, tracked: map[string]bool{}, hash: sha256.New(), noHash: rebuildable.NoHash}
+	// A worktree is not a copy of itself.
+	if rebuildable.Checkout != "" {
+		checkout, err := os.Stat(rebuildable.Checkout)
+		if err != nil {
+			return Ignored{}, err
+		}
+		root, err := os.Stat(path)
+		if err != nil {
+			return Ignored{}, err
+		}
+		if !os.SameFile(checkout, root) {
+			s.checkout, s.include = rebuildable.Checkout, rebuildable.Include
+		}
+	}
 	for _, name := range rebuildable.Dirs {
 		s.dirs[name] = true
 	}
@@ -124,6 +147,84 @@ type scan struct {
 	tracked map[string]bool // folders git tracks something in
 	hash    hash.Hash
 	noHash  bool
+
+	checkout, include string
+	copied            map[string]bool // what the patterns match; nil before they are asked
+}
+
+// isCopy reports whether a file is the same as the checkout's file that it
+// was copied from. The patterns are asked once, and only when the checkout
+// has a file of the same name and size.
+func (s *scan) isCopy(rel string, d fs.DirEntry) (bool, error) {
+	if s.checkout == "" || !d.Type().IsRegular() {
+		return false, nil
+	}
+	src := filepath.Join(s.checkout, rel)
+	from, err := os.Lstat(src)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	info, err := d.Info()
+	if err != nil {
+		return false, err
+	}
+	if !from.Mode().IsRegular() || from.Size() != info.Size() || os.SameFile(from, info) {
+		return false, nil
+	}
+	if s.copied == nil {
+		s.copied = map[string]bool{}
+		_, err := os.Stat(filepath.Join(s.checkout, s.include))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		if err == nil {
+			names, err := lsFilesMatching(s.checkout, s.include, "--others")
+			if err != nil {
+				return false, err
+			}
+			for _, name := range names {
+				s.copied[name] = true
+			}
+		}
+	}
+	if !s.copied[filepath.ToSlash(rel)] {
+		return false, nil
+	}
+	return sameContent(src, filepath.Join(s.root, rel))
+}
+
+// sameContent reports whether two files hold the same bytes.
+func sameContent(a, b string) (bool, error) {
+	fa, err := os.Open(a)
+	if err != nil {
+		return false, err
+	}
+	defer fa.Close()
+	fb, err := os.Open(b)
+	if err != nil {
+		return false, err
+	}
+	defer fb.Close()
+	var bufA, bufB [64 << 10]byte
+	for {
+		n, errA := io.ReadFull(fa, bufA[:])
+		m, errB := io.ReadFull(fb, bufB[:])
+		if n != m || !bytes.Equal(bufA[:n], bufB[:m]) {
+			return false, nil
+		}
+		ended := func(err error) bool { return err == io.EOF || err == io.ErrUnexpectedEOF }
+		switch {
+		case errA != nil && !ended(errA):
+			return false, errA
+		case errB != nil && !ended(errB):
+			return false, errB
+		case errA != nil || errB != nil:
+			return errA != nil && errB != nil, nil
+		}
+	}
 }
 
 // holds reports whether a regular file's whole content is want.
@@ -214,6 +315,13 @@ func (s *scan) count(name string) (n int, dir bool, err error) {
 					return fs.SkipDir
 				}
 			}
+			return nil
+		}
+		same, err := s.isCopy(rel, d)
+		if err != nil {
+			return err
+		}
+		if same {
 			return nil
 		}
 		n++

@@ -526,3 +526,18 @@ func TestLossNamesWhatWasLeftBehind(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+func TestAPromptsLinesFitAboveTheBarsAtAnyHeight(t *testing.T) {
+	for height := 1; height < 12; height++ {
+		s := closedList()
+		s.pending = "x"
+		s.details = []string{"one", "two", "three"}
+		lines, _ := s.RenderLines(60, height)
+		if s.footAt != len(lines)-1 || len(lines) > max(height, 2) {
+			t.Errorf("height %d: %d lines, foot at %d", height, len(lines), s.footAt)
+		}
+		if s.cut != (height < s.bars+1+3) {
+			t.Errorf("height %d: cut %v", height, s.cut)
+		}
+	}
+}

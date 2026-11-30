@@ -366,7 +366,9 @@ adding a surface back (`bay sf new --bay <id>`); the pending close
 cancels. If you don't act, bay runs `bay close` with the normal
 safety gates: clean bays whose commits are pushed or already
 landed on the default branch get cleaned up; dirty bays or
-bays with unlanded commits stay in place. Bay records why, and the
+bays with unlanded commits stay in place, and so do bays with files
+that git ignores, such as `.env`, with the exceptions listed under
+[Closing a docket item](#closing-a-docket-item). Bay records why, and the
 docket view shows it on the item's row, as `(not closed: 3 files)`.
 
 ### Closing a docket item
@@ -403,7 +405,11 @@ was given the item, for each bay that:
   depth, and those named as below. One that is a symlink, that git tracks
   a file in, or that holds a git repository counts all the same.
   `CLAUDE.local.md` at the root does not count while it holds only what
-  bay wrote. A submodule that is checked out counts.
+  bay wrote. A submodule that is checked out counts. A file that the
+  `.worktreeinclude` of the dock's checkout matches does not count while
+  it is the same, byte for byte, as the checkout's file is now. One that
+  was edited in the bay counts, and so does one whose file in the
+  checkout has changed or is gone since.
 
 To name more folders that are made again, list them for the dock in
 bay's config:
