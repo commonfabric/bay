@@ -178,7 +178,7 @@ func TestTheCursorReturnsToTheShownRowWhenItsOwnRowLeavesTheList(t *testing.T) {
 	s.Key("j")          // restart again
 	items := tree()
 	gone := items["restart"]
-	gone.Status = "closed"
+	gone.Status, gone.Sites = "closed", nil
 	items["restart"] = gone
 	s.SetItems(items)
 	if s.Current().Name == "restart" {
@@ -1504,7 +1504,11 @@ func TestBookmarkKeysFromTheRightSideActWhileAFilterIsTyped(t *testing.T) {
 }
 
 func TestXClosesAnItemOnlyWithNothingListedUnderIt(t *testing.T) {
-	s := NewSidebar(tree())
+	items := tree()
+	restart := items["restart"]
+	restart.Questions = nil
+	items["restart"] = restart
+	s := NewSidebar(items)
 	press := func(keys ...string) (a Action) {
 		for _, k := range keys {
 			a = s.Key(k)
@@ -1545,10 +1549,10 @@ func TestXClosesAnItemOnlyWithNothingListedUnderIt(t *testing.T) {
 	}
 	// sidebar lists two bays, shown as rows under it.
 	press("j")
-	if press("x"); s.Notice() != "sidebar lists 2 bays; take all but one off it first" {
-		t.Errorf("sidebar: %q", s.Notice())
+	if a := press("x"); a != None || s.Notice() != "" || s.pending != "x" {
+		t.Errorf("sidebar: %v %q", a, s.Notice())
 	}
-	press("g")
+	press("esc", "g")
 	if press("x"); s.Notice() != "the desk cannot be closed" {
 		t.Errorf("desk: %q", s.Notice())
 	}

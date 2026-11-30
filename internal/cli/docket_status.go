@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
 func newDocketStatusCmd() *cobra.Command {
-	return &cobra.Command{
+	var closing bool
+	cmd := &cobra.Command{
 		Use:   "status <item>",
 		Short: "Show the status page of a docket item or area",
 		Long: `Show the status page of a docket item or area: its mark beside its state
@@ -33,14 +35,48 @@ accepts a trial, r on a trial says what to change, and c clears an alert.
 o shows the item's whole record. Without a terminal the page is printed.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runStatus(args[0])
+			return runStatus(args[0], closing)
 		},
 	}
+	cmd.Flags().BoolVar(&closing, "closing", false, "show what closing the item would ignore: its open questions and trials in full")
+	return cmd
+}
+
+// foundBays keeps what was last found in the bays of a half-closed item,
+// so that a page that is built again every two seconds does not run git
+// each time.
+var foundBays struct {
+	at    time.Time
+	item  string
+	found map[string]*manifest.CloseBlock
+}
+
+const foundFor = 30 * time.Second
+
+func findInBays(item docket.Item, missing map[string]bool) map[string]*manifest.CloseBlock {
+	if item.Status != "closed" || len(item.BayRefs()) == 0 {
+		return nil
+	}
+	if foundBays.item == item.Name && time.Since(foundBays.at) < foundFor {
+		return foundBays.found
+	}
+	eng, err := newEngine()
+	if err != nil {
+		return nil
+	}
+	found := map[string]*manifest.CloseBlock{}
+	for _, ref := range item.BayRefs() {
+		if !missing[ref] {
+			found[ref] = inspectBay(eng, ref)
+		}
+	}
+	foundBays.at, foundBays.item, foundBays.found = time.Now(), item.Name, found
+	return found
 }
 
 // statusPage builds the status page of the named item from docket's
 // files, bay's state file and tmux.
-func statusPage(stateDir, name string, width int) (docket.Page, error) {
+func statusPage(stateDir, name string, width int, closing bool) (docket.Page, error) {
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
 		return docket.Page{}, err
@@ -54,14 +90,20 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 	if name == docket.RootItem {
 		problems = doctorCache.findings(stateDir)
 	}
-	return docket.StatusPage(docket.PageSource{
+	missing := missingBays(items)
+	src := docket.PageSource{
 		Problems:  problems,
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,
-		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missingBays(items)},
+		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missing, Blocks: windows.blocks},
 		Now:       time.Now(),
-	}, name, width)
+		Found:     findInBays(items[name], missing),
+	}
+	if closing {
+		return docket.ClosingPage(src, name, width)
+	}
+	return docket.StatusPage(src, name, width)
 }
 
 // doctorCheck keeps what docket doctor last found, and runs it again only
@@ -129,14 +171,14 @@ func runDocket(args ...string) (string, error) {
 	return text, err
 }
 
-func runStatus(name string) error {
+func runStatus(name string, closing bool) error {
 	stateDir, err := docket.StateDir()
 	if err != nil {
 		return err
 	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
-		page, err := statusPage(stateDir, name, 100)
+		page, err := statusPage(stateDir, name, 100, closing)
 		if err != nil {
 			return err
 		}
@@ -165,7 +207,7 @@ func runStatus(name string) error {
 	// at the next change.
 	build := func() {
 		width, _ := size()
-		page, err := statusPage(stateDir, name, width)
+		page, err := statusPage(stateDir, name, width, closing)
 		if err != nil {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}

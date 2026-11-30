@@ -67,9 +67,16 @@ const KeysHelp = `In the list:
   >, <            move the item under the cursor one level away from the
                   front, or one level toward it
   x               close the item or area under the cursor: then f for
-                  finished, or d and a reason for dropped. Not done
-                  while open items are under it, or while it lists
-                  more than one bay. On a bay's row, close the bay
+                  finished, or d and a reason for dropped. Its bays are
+                  named first, and are closed a minute later once each
+                  is clean and merged (for dropped, pushed is enough)
+                  and no session in it works. F and D close the item
+                  and keep the bays. Not done while open items are
+                  under it at any depth. With questions or trials open,
+                  the right side lists them and y withdraws them as
+                  ignored. On a half-closed item (◐), finish closing
+                  it: the list first names what would be lost. On a
+                  bay's row, close the bay
                   (y confirms); a bay with uncommitted changes is
                   refused. A bay that no longer exists is taken off
                   its item. An open area is listed at its level
@@ -89,6 +96,12 @@ const KeysHelp = `In the list:
                   always shows its status page. The desk's page is
                   the page for the whole tree and begins with the
                   alerts
+  c               list, in their places, the items closed in the last 14
+                  days, or stop listing them. The levels are not
+                  changed, and / and F look in what is listed
+  R               on a closed or half-closed item: reopen it
+  N               on a closed or half-closed item: type a line to make
+                  a follow-up beside it, linked to it
   B               show a row for every bay of every item and area,
                   where x closes the bay; B again shows them only for
                   items with more than one bay

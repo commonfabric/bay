@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // RecentDays is how many days something finished stays on a status page.
@@ -39,6 +41,9 @@ type PageSource struct {
 	// Problems are what docket doctor finds in docket's files. The page
 	// for the whole tree lists them.
 	Problems []DoctorFinding
+	// Found is what was found just now in the bays of a half-closed item,
+	// by dock/bay. A nil entry found nothing that closing would lose.
+	Found map[string]*manifest.CloseBlock
 }
 
 // pageBuilder collects the lines of a page.
@@ -205,6 +210,12 @@ func (b *pageBuilder) bays(item Item) bool {
 		if b.src.Facts.Waiting[ref] {
 			text += "; its session stopped and waits for input"
 		}
+		if block := b.src.Facts.Blocks[ref]; block != nil && item.Status != "closed" {
+			text += "; bay could not close it: " + block.Short()
+			if block.Detail != "" {
+				text += " (" + block.Detail + ")"
+			}
+		}
 		b.text("bay", text)
 	}
 	return len(refs) > 0
@@ -326,7 +337,17 @@ func (b *pageBuilder) title(item Item) {
 		}
 	}
 	if item.Status == "closed" {
-		facts = append(facts, "closed")
+		closed := "closed"
+		if item.Outcome != nil {
+			closed += " as " + *item.Outcome
+		}
+		if item.ClosedAt != "" {
+			closed += " " + item.ClosedAt[:min(10, len(item.ClosedAt))]
+		}
+		if item.Note != "" {
+			closed += ": " + item.Note
+		}
+		facts = append(facts, closed)
 	}
 	if item.Name != RootItem {
 		b.line("dim", strings.Join(facts, ", "))
@@ -335,7 +356,11 @@ func (b *pageBuilder) title(item Item) {
 
 func (b *pageBuilder) item(item Item, state, history string) {
 	b.title(item)
-	b.standingLine(Stand(item, b.src.Facts))
+	if item.Status == "closed" {
+		b.halfClosed(item)
+	} else {
+		b.standingLine(Stand(item, b.src.Facts))
+	}
 
 	b.heading("Picture")
 	if state == "" {
@@ -440,6 +465,11 @@ func (b *pageBuilder) area(area Item, state string) {
 	// a line with its mark and its state in words, then its entries. The
 	// items on which all work is stopped come first, then the others that
 	// need the person, then the items with decisions only.
+	if area.Status == "closed" {
+		b.halfClosed(area)
+	}
+	b.halfBeneath(area)
+
 	b.heading("Needs you")
 	all := append([]Item{area}, items...)
 	shown := 0

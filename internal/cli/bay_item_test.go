@@ -172,7 +172,7 @@ func TestRunItem_AllListsEveryLinkedBay(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
 		t.Fatalf("%v: %s", err, out.String())
 	}
-	want := []itemRow{{"labs", "b1", "docket", "", ""}, {"labs", "b2", "docket", "helper", "pr"}}
+	want := []itemRow{{Dock: "labs", Bay: "b1", Item: "docket"}, {Dock: "labs", Bay: "b2", Item: "docket", Role: "helper", State: "pr"}}
 	if !reflect.DeepEqual(rows, want) {
 		t.Errorf("rows = %+v, want %+v", rows, want)
 	}

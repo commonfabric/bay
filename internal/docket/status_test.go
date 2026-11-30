@@ -1099,12 +1099,12 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 				}
 			default:
 				// The keys do not fit: the whole prompt is a message.
-				if !strings.HasSuffix(message, "  "+p.keys) || !strings.Contains(message, "?") && !strings.Contains(message, ":") {
+				if !strings.Contains(message, "  "+p.keys) || !strings.Contains(message, "?") && !strings.Contains(message, ":") {
 					t.Errorf("%s at %d: message %q, want the question and %q", p.name, width, message, p.keys)
 				}
 			}
 			// A hidden list always gets the message.
-			if hidden := s.PromptMessage(true); !strings.HasSuffix(hidden, "  "+p.keys) {
+			if hidden := s.PromptMessage(true); !strings.Contains(hidden, "  "+p.keys) {
 				t.Errorf("%s at %d: message for a hidden list %q", p.name, width, hidden)
 			}
 		}
