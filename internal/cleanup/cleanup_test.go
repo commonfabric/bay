@@ -1226,3 +1226,47 @@ func TestCleanupReadsNoIgnoredFile(t *testing.T) {
 		t.Errorf("what is shown does not include the content: %d %v", n, err)
 	}
 }
+
+// onRemove replaces the removal of the worktree.
+type onRemove struct {
+	*git.Mock
+	do func() error
+}
+
+func (o onRemove) RemoveWorktree(string, string, bool) error { return o.do() }
+
+func TestAMonitorThatDiesAfterItRemovedTheWorktree(t *testing.T) {
+	f := setup(t)
+	f.eng.Git = onRemove{f.git, func() error {
+		if err := os.RemoveAll(f.path); err != nil {
+			t.Fatal(err)
+		}
+		panic("the monitor dies")
+	}}
+	func() {
+		defer func() { _ = recover() }()
+		f.c.Run()
+	}()
+	f.eng.Git = f.git
+	if b := f.now(); b == nil || b.RemovingSince == 0 || b.ClosingSince == 0 {
+		t.Fatalf("%+v", b)
+	}
+	// While the claim holds, the bay is left.
+	f.c.Run()
+	if f.now() == nil {
+		t.Fatal("a claimed bay was closed")
+	}
+	f.change(func(b *manifest.Bay) { b.ClosingSince -= 1000 })
+	f.wantClosed()
+	if ok, _ := f.tmux.WindowExists(f.bay.Surfaces[0].Tmux.WindowID); ok {
+		t.Error("the window is left")
+	}
+}
+
+func TestAFailedRemovalIsNotTakenForAnUnfinishedOne(t *testing.T) {
+	f := setup(t)
+	f.eng.Git = onRemove{f.git, func() error { return errors.New("no") }}
+	if b := f.wantKept(manifest.BlockError); b.Detail == "" || f.now().RemovingSince != 0 {
+		t.Errorf("%+v", f.now())
+	}
+}
