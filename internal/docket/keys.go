@@ -51,7 +51,8 @@ const KeysHelp = `In the list:
                   area, brought into the list as ' does, with the area
                   itself unfolded so that its items are listed below.
                   On a row in an area that is in the hotlist, go to its
-                  row in the hotlist. '' goes back
+                  row in the hotlist. '' goes back. While the cursor
+                  is on either row, the other has a dim background
   [, ]            in the hotlist, move the row up or down. Elsewhere,
                   move the item up or down among the shown items under
                   the same parent, with docket set --before or --after

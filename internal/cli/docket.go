@@ -216,6 +216,7 @@ var styles = map[string]string{
 	"key":      barKey,
 	"waiting":  "\x1b[1;38;5;208m",
 	"shown":    shownStyle,
+	"twin":     twinStyle,
 	"match":    "\x1b[1;7m",
 	"heading":  "\x1b[1m",
 }
@@ -327,8 +328,12 @@ const (
 	// shownStyle draws the row the right side shows while the cursor is
 	// on another row: white text on a grey background.
 	shownStyle = "\x1b[48;5;240;38;5;255m"
-	barKey     = "\x1b[22;1m"
-	barText    = "\x1b[22;2m"
+	// twinStyle draws the other copy of the cursor's row, in the hotlist or
+	// in the tree: a darker grey background than shownStyle's. The row's
+	// spans keep their own colors on it.
+	twinStyle = "\x1b[48;5;236;38;5;252m"
+	barKey    = "\x1b[22;1m"
+	barText   = "\x1b[22;2m"
 )
 
 // barSpan returns one span of a bar with its terminal codes. The name of
@@ -345,11 +350,16 @@ func barSpan(span docket.Span) string {
 }
 
 // styled returns a line with the terminal codes for its styles.
-func styled(line docket.Line) string {
+func styled(line docket.Line) string { return styledOn(line, "") }
+
+// styledOn returns a line with the terminal codes for its styles, over the
+// given codes, which stay in effect between and after the styled spans.
+func styledOn(line docket.Line, base string) string {
 	var b strings.Builder
+	b.WriteString(base)
 	for _, span := range line.Spans {
 		if code := styles[span.Style]; code != "" {
-			b.WriteString(code + span.Text + "\x1b[0m")
+			b.WriteString(code + span.Text + "\x1b[0m" + base)
 		} else {
 			b.WriteString(span.Text)
 		}
@@ -841,6 +851,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 				b.WriteString("\x1b[7m" + text + pad + "\x1b[0m")
 			case line.Shown:
 				b.WriteString(shownStyle + text + pad + "\x1b[0m")
+			case line.Twin:
+				b.WriteString(styledOn(line, twinStyle) + pad + "\x1b[0m")
 			case line.Bar:
 				b.WriteString(barStyle)
 				for _, span := range line.Spans {
