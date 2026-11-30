@@ -274,6 +274,7 @@ func NewRootCmd(version string) *cobra.Command {
 		newPaletteCmd(), // hidden, for M-p keybinding
 		prepareWorkerCmd,
 		describeWorkerCmd,
+		newAgentSessionCmd(), // hidden, for agents' hooks
 	)
 
 	agentGuideCmd := newAgentGuideCmd()

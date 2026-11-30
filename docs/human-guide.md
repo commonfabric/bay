@@ -1440,6 +1440,18 @@ bay config editor           # check current editor
 
 Bay runs a background monitor that provides two services:
 
+### Which conversation runs in a pane
+
+`bay setup` installs `SessionStart` and `SessionEnd` hooks in
+`~/.claude/settings.json`. They record, on the pane's surface, the program,
+the login's directory, the conversation's id and its transcript file, for an
+agent started by `bay agent` or typed into a shell. A `claude -p` that an
+agent runs records nothing. `bay show --json` and `bay tree --json` give the
+record as `session`. Codex is not recorded yet. A login with a directory of
+its own needs the two hooks in its `settings.json`. The record is kept when an
+agent ends without running its hooks, so it can name a conversation that is
+no longer running.
+
 ### Waiting detection
 
 Bay detects agents that need your attention through three mechanisms,

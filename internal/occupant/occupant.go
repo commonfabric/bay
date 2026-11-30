@@ -167,6 +167,31 @@ func FindClaude(procs []Process, panePID int) *Process {
 	return &found[0]
 }
 
+// Enclosing returns the nearest Claude process that pid runs under, or nil.
+// A program that Claude runs as a hook uses it to tell which Claude that is.
+func Enclosing(procs []Process, pid int) *Process {
+	byPID := make(map[int]Process, len(procs))
+	for _, p := range procs {
+		byPID[p.PID] = p
+	}
+	for seen := map[int]bool{}; !seen[pid]; {
+		seen[pid] = true
+		p, ok := byPID[pid]
+		if !ok {
+			return nil
+		}
+		if isClaude(p) {
+			return &p
+		}
+		pid = p.PPID
+	}
+	return nil
+}
+
+// Login returns the login directory a Claude process runs under. ok is
+// false when it cannot be determined.
+func Login(sys System, pid int) (dir string, ok bool) { return loginDir(sys, pid) }
+
 // sessionRecord is the subset of <login>/sessions/<pid>.json read here.
 type sessionRecord struct {
 	PID                 int    `json:"pid"`

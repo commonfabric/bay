@@ -1416,6 +1416,12 @@ func installClaudeHooks(reader *bufio.Reader) {
 // the flag on focus.
 const agentReadyCommand = `[ -n "$TMUX" ] && tmux set-window-option -t "$TMUX_PANE" @bay-waiting 1 2>/dev/null`
 
+// agentSessionCommand is the hook for Claude's SessionStart or SessionEnd. A
+// failure never reaches the conversation.
+func agentSessionCommand(event string) string {
+	return "bay agent-session " + strings.ToLower(strings.TrimPrefix(event, "Session")) + " 2>/dev/null || true"
+}
+
 // antigravityBayHookName is the key for bay's named hook in
 // Antigravity's hooks.json. A Stop hook's stdout JSON is optional —
 // emitting nothing lets the agent stop normally — so the plain
@@ -1491,6 +1497,19 @@ func installReadySignaling(reader *bufio.Reader) {
 			label: spec.label + " → " + path,
 			write: func() error { return spec.write(path) },
 		})
+	}
+
+	if _, err := exec.LookPath("claude"); err == nil {
+		path := filepath.Join(home, ".claude", "settings.json")
+		for _, event := range []string{"SessionStart", "SessionEnd"} {
+			if claudeStyleHookConfigured(path, event) {
+				continue
+			}
+			pending = append(pending, item{
+				label: "Claude " + event + " hook (which conversation runs in a pane) → " + path,
+				write: func() error { return writeClaudeStyleHook(path, event, agentSessionCommand(event)) },
+			})
+		}
 	}
 
 	tmuxPath, tmuxContent := loadTmuxConf()

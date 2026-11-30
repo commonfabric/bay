@@ -29,6 +29,8 @@ type SurfaceInfo struct {
 	Agent   string `json:"agent,omitempty"`
 	Command string `json:"command,omitempty"`
 	Status  string `json:"status"`
+
+	Session *manifest.AgentSession `json:"session,omitempty"`
 }
 
 // BayInfo holds summary information about a bay.
@@ -454,6 +456,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 			Type:    string(s.Type),
 			Backend: string(s.Backend),
 			Status:  manifest.SyncStatusOK,
+			Session: s.Session,
 		}
 		if s.Agent != nil {
 			sInfo.Agent = *s.Agent
