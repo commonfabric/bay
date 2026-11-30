@@ -172,3 +172,20 @@ func sessionBay(t *testing.T, eng *engine.Engine) *manifest.Bay {
 	}
 	return m.FindDock("labs").FindBayByID("b1001")
 }
+
+func TestClaudeLogin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, tc := range []struct{ name, dir, want string }{
+		{"set", filepath.Join(home, ".claude2"), filepath.Join(home, ".claude2")},
+		{"not set", "", filepath.Join(home, ".claude")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CONFIG_DIR", tc.dir)
+			got, err := claudeLogin()
+			if err != nil || got != tc.want {
+				t.Errorf("claudeLogin() = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
