@@ -30,9 +30,12 @@ type CloseBlock struct {
 	// them, one to a line.
 	Left      int    `json:"left,omitempty"`
 	LeftNames string `json:"left_names,omitempty"`
-	Commits   int    `json:"commits,omitempty"`
-	PR        string `json:"pr,omitempty"`
-	Branch    string `json:"branch,omitempty"` // empty when HEAD is detached
+	// NoLog says that git's log of the worktree does not tell what was
+	// checked out there before.
+	NoLog   bool   `json:"no_log,omitempty"`
+	Commits int    `json:"commits,omitempty"`
+	PR      string `json:"pr,omitempty"`
+	Branch  string `json:"branch,omitempty"` // empty when HEAD is detached
 }
 
 // Short is the reason in the few words a row has room for.
@@ -51,6 +54,9 @@ func (b *CloseBlock) Short() string {
 	case BlockCommits:
 		return plural(b.Commits, "commit")
 	case BlockLeft:
+		if b.Left == 0 {
+			return "no log"
+		}
 		return plural(b.Left, "old commit")
 	case BlockPR:
 		return "PR open"

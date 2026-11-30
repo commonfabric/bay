@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -112,7 +113,9 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 	if err != nil {
 		return failed(err)
 	}
-	block := &manifest.CloseBlock{Left: len(left), LeftNames: lineOf(left), Files: files, FileNames: lineOf(dirty), Commits: commits, Branch: branch,
+	logged := len(left)
+	left = slices.DeleteFunc(left, func(name string) bool { return name == git.NoLog })
+	block := &manifest.CloseBlock{NoLog: len(left) < logged, Left: len(left), LeftNames: lineOf(left), Files: files, FileNames: lineOf(dirty), Commits: commits, Branch: branch,
 		Ignored: ignored.Count, IgnoredNames: lineOf(ignored.Names)}
 	if bay.Worktree != nil {
 		block.PR = bay.Worktree.PR
@@ -124,7 +127,7 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 		block.Kind = manifest.BlockCommits
 	case ignored.Count > 0:
 		block.Kind = manifest.BlockIgnored
-	case len(left) > 0:
+	case block.Left > 0 || block.NoLog:
 		block.Kind = manifest.BlockLeft
 	default:
 		return nil
@@ -171,7 +174,7 @@ func (e *Engine) CheckClose(dock *manifest.Dock, bay *manifest.Bay, dropped bool
 		switch {
 		case block.Ignored > 0:
 			block.Kind = manifest.BlockIgnored
-		case block.Left > 0:
+		case block.Left > 0 || block.NoLog:
 			block.Kind = manifest.BlockLeft
 		default:
 			return nil
@@ -481,7 +484,7 @@ func (e *Engine) unchanged(c ItemClose, dock *manifest.Dock, bay *manifest.Bay) 
 		return err
 	}
 	if len(left) > 0 {
-		return fmt.Errorf("commits were left behind while it was being closed")
+		return fmt.Errorf("commits were left behind, or git's log was lost, while it was being closed")
 	}
 	return nil
 }

@@ -1406,3 +1406,31 @@ func TestTheReasonOfAnEmptiedBayLastsThroughAPass(t *testing.T) {
 		}
 	}
 }
+
+func TestAWorktreeWithoutAFullLogIsKept(t *testing.T) {
+	for _, outcome := range []string{"finished", "dropped"} {
+		f := setup(t)
+		f.item.Outcome = &outcome
+		f.git.SetLeftBehind(f.path, []string{git.NoLog}, nil)
+		b := f.wantKept(manifest.BlockLeft)
+		if b.Short() != "no log" || b.Left != 0 || b.LeftNames != "" || !b.NoLog || !b.NeedsPerson() {
+			t.Errorf("%+v", b)
+		}
+		f.git.SetUnmerged(f.path, 1)
+		withPR(f)
+		f.git.SetLocalHeadInMergedPR(f.path, "7", true)
+		f.wantKept(manifest.BlockLeft)
+		f.git.SetLeftBehind(f.path, []string{"abc1234", git.NoLog}, nil)
+		if b := f.wantKept(manifest.BlockLeft); b.Short() != "1 old commit" || b.LeftNames != "abc1234" || !b.NoLog {
+			t.Errorf("%+v", b)
+		}
+	}
+	// Lost between the check and the removal.
+	f := setup(t)
+	f.onRead = func(n int) {
+		if n == 3 {
+			f.git.SetLeftBehind(f.path, []string{git.NoLog}, nil)
+		}
+	}
+	f.wantKept(manifest.BlockError)
+}

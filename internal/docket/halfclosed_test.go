@@ -596,3 +596,13 @@ func TestAHalfClosedAreaWithItemsListsItsBays(t *testing.T) {
 		}
 	}
 }
+
+func TestAMissingLogIsSaid(t *testing.T) {
+	b := &manifest.CloseBlock{Kind: manifest.BlockLeft, NoLog: true}
+	if text, force := Loss("bay/b5", b); text != "bay/b5: git has no full log, so dropped commits cannot be told" || force {
+		t.Error(text, force)
+	}
+	if text := bayLeft("bay/b5", b); !strings.Contains(text, "no full log") || strings.Contains(text, "old commit") {
+		t.Error(text)
+	}
+}

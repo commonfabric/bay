@@ -181,6 +181,9 @@ func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 	if b.Left > 0 {
 		parts = append(parts, leftText(b)+" may be lost")
 	}
+	if b.NoLog {
+		parts = append(parts, "git has no full log, so dropped commits cannot be told")
+	}
 	// git removes ignored files, and the log of what was checked out,
 	// without being forced.
 	return ref + ": " + strings.Join(parts, "; "), b.Kind != manifest.BlockIgnored && b.Kind != manifest.BlockLeft
@@ -412,6 +415,9 @@ func bayLeft(ref string, b *manifest.CloseBlock) string {
 	}
 	if b.Left > 0 {
 		parts = append(parts, leftText(b))
+	}
+	if b.NoLog {
+		parts = append(parts, "no full log of what was checked out")
 	}
 	if b.Branch != "" {
 		parts = append(parts, "branch "+b.Branch)

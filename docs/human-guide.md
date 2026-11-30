@@ -389,8 +389,10 @@ was given the item, for each bay that:
   or as one squashed patch. Git's logs of the worktree's HEAD and of its
   branch name those, up to 5, as `2 old commits`. A branch that is checked
   out in any worktree does not count. Commits that an amend, a rebase or a
-  reset replaced count, unless a local branch or a tag still has them. A
-  worktree whose logs are empty names none;
+  reset replaced count, unless a local branch or a tag still has them. The
+  log of HEAD must also be there and begin with the worktree's creation.
+  Otherwise dropped commits cannot be told, and the bay is kept as
+  `no log`;
 - has nothing running in any pane of its windows but idle shells and
   idle agents. A Claude session is idle when it says so and runs no
   program but a language server: an MCP server that Claude runs as a
@@ -435,7 +437,7 @@ close is never forced. `F` and `D` in the view, or
 
 A closed item with a bay left is half-closed. Its row stays in its place
 at any level, as `◐ name  41 commits`. The reasons are uncommitted files,
-commits not merged, ignored files, old commits, `PR open`, `session working`, `kept by you`,
+commits not merged, ignored files, old commits, `no log`, `PR open`, `session working`, `kept by you`,
 `closing`, `check failed`, and `not cleaned up` for an item closed before
 bay closed items' bays. Uncommitted files, ignored files, unmerged commits and old commits need you:
 the row starts with `▶` and `r` stops there. `bay docket status <item>`

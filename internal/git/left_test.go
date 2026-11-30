@@ -3,6 +3,7 @@ package git
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -158,7 +159,39 @@ func TestReal_LeftBehind(t *testing.T) {
 			if err := os.Remove(log); err != nil {
 				t.Fatal(err)
 			}
-		}, "commit"},
+		}, "commit log"},
+		"the log is emptied": {func(t *testing.T, _, w, main string) {
+			away(t, w, main)
+			log, _ := gitOutput(w, "rev-parse", "--git-path", "logs/HEAD")
+			if err := os.WriteFile(log, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "log"},
+		"the log is emptied, and written to again": {func(t *testing.T, _, w, main string) {
+			away(t, w, main)
+			writeCommit(t, w, "a")
+			log, _ := gitOutput(w, "rev-parse", "--git-path", "logs/HEAD")
+			if err := os.WriteFile(log, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, "-C", w, "commit", "-q", "--allow-empty", "-m", "b")
+		}, "log"},
+		"the branch's log is missing and HEAD's is not": {func(t *testing.T, _, w, main string) {
+			log, _ := gitOutput(w, "rev-parse", "--git-path", "logs/refs/heads/feature")
+			if err := os.Remove(log); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		"no log, and more than it names": {func(t *testing.T, _, w, main string) {
+			for _, f := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+				writeCommit(t, w, f)
+			}
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+			log, _ := gitOutput(w, "rev-parse", "--git-path", "logs/HEAD")
+			if err := os.Remove(log); err != nil {
+				t.Fatal(err)
+			}
+		}, "commit commit commit commit commit log"},
 		"more than it names": {func(t *testing.T, _, w, main string) {
 			for _, f := range []string{"a", "b", "c", "d", "e", "f", "g"} {
 				writeCommit(t, w, f)
@@ -193,7 +226,7 @@ func TestReal_LeftBehind(t *testing.T) {
 			if err := os.Remove(log); err != nil {
 				t.Fatal(err)
 			}
-		}, ""},
+		}, "log"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clone, w, main := leftWorld(t)
@@ -204,12 +237,15 @@ func TestReal_LeftBehind(t *testing.T) {
 			}
 			var kinds []string
 			for _, l := range left {
-				if strings.HasPrefix(l, "branch ") {
+				if l == NoLog {
+					kinds = append(kinds, "log")
+				} else if strings.HasPrefix(l, "branch ") {
 					kinds = append([]string{"branch"}, kinds...)
 				} else {
 					kinds = append(kinds, "commit")
 				}
 			}
+			slices.Sort(kinds[:])
 			if strings.Join(kinds, " ") != c.want {
 				t.Errorf("%v, want %q", left, c.want)
 			}
@@ -317,7 +353,7 @@ func TestReal_LeftBehindOfOneEntry(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if left, err := (&Real{}).LeftBehind(w); err != nil || len(left) != 1 || left[0] != sha[:9] {
+		if left, err := (&Real{}).LeftBehind(w); err != nil || !slices.Contains(left, sha[:9]) || len(left) != 2 {
 			t.Errorf("%v %v", left, err)
 		}
 	}

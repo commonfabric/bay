@@ -31,6 +31,11 @@ const maxSquashPaths = 500
 // compared with a change.
 const maxSquashCandidates = 300
 
+// NoLog is what LeftBehind names when git's log of the worktree's HEAD is
+// missing or empty, or does not begin with the worktree's creation. What
+// was dropped there before cannot be told.
+const NoLog = "no log"
+
 // LeftBehind names the work that was in a worktree, that HEAD is no longer
 // on, and that closing the worktree would lose or leave unseen. The logs of
 // HEAD and of the branch that is checked out name the commits that were
@@ -40,8 +45,8 @@ const maxSquashCandidates = 300
 // was checked out, though a local branch holds it; a branch that is checked
 // out in any worktree is left out. What is on a remote branch, or on the
 // remote default branch as equal patches or as one squashed patch, is not
-// named. A worktree without a log names none. It stops at maxLeft, so a
-// full answer may leave some out.
+// named. It stops at maxLeft, so a full answer may leave some out. It also
+// names NoLog.
 func (r *Real) LeftBehind(path string) ([]string, error) {
 	head, err := r.Head(path)
 	if err != nil {
@@ -55,6 +60,11 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	var left []string
+	if len(entries) == 0 || strings.Trim(entries[0].old, "0") != "" {
+		left = append(left, NoLog)
+	}
+	most := maxLeft + len(left)
 	moved, names := map[string]bool{}, map[string]bool{}
 	for _, e := range entries {
 		if m := movedRe.FindStringSubmatch(e.message); m != nil {
@@ -75,7 +85,7 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 		all[e.old], all[e.new] = true, true
 	}
 	if len(all) == 0 {
-		return nil, nil
+		return left, nil
 	}
 	// One that git has dropped cannot be lost again. A repository that
 	// cannot be read is told from that by HEAD.
@@ -86,10 +96,9 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var left []string
 	for line := range strings.SplitSeq(out, "\n") {
 		name, checkedOut, _ := strings.Cut(line, " ")
-		if len(left) >= maxLeft {
+		if len(left) >= most {
 			return left, nil
 		}
 		if name == "" || checkedOut != "" || !names[name] {
@@ -114,7 +123,7 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 	}
 	maps.Copy(lost, away)
 	for _, commit := range slices.Sorted(maps.Keys(lost)) {
-		if len(left) >= maxLeft {
+		if len(left) >= most {
 			break
 		}
 		landed, err := r.landed(path, commit)

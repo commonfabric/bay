@@ -84,6 +84,7 @@ type Interface interface {
 	IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error)
 	// LeftBehind names the commits and local branches that were checked out
 	// at path, that HEAD is no longer on, and whose work is nowhere else.
+	// It names NoLog when git has no log to tell from.
 	LeftBehind(path string) ([]string, error)
 	// WorktreeListed reports whether the repository still has a record of a
 	// worktree at path, which may not exist.

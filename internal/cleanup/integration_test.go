@@ -571,3 +571,12 @@ func TestIntegration_DroppedCommitsKeepTheBay(t *testing.T) {
 		})
 	}
 }
+
+func TestIntegration_AWorktreeWithoutALogIsKept(t *testing.T) {
+	w := realWorld(t)
+	log := w.run(w.bay.Path, "git", "rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD")
+	if err := os.Truncate(log, 0); err != nil {
+		t.Fatal(err)
+	}
+	w.kept("no log")
+}
