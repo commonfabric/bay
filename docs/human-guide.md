@@ -440,8 +440,9 @@ at any level, as `◐ name  41 commits`. The reasons are uncommitted files,
 commits not merged, ignored files, old commits, `no log`, `PR open`, `session working`, `kept by you`,
 `closing`, `check failed`, and `not cleaned up` for an item closed before
 bay closed items' bays. Uncommitted files, ignored files, unmerged commits and old commits need you:
-the row starts with `▶` and `r` stops there. `bay docket status <item>`
-says more. `docket reopen` stops the cleanup. `x` on such a row closes the
+the row starts with `▶` and `r` stops there. The item's page
+(`bay docket status <item>`) names each uncommitted file, ignored file and
+old commit on a line of its own. `docket reopen` stops the cleanup. `x` on such a row closes the
 bay as it was shown: a change since then, or a window that is not shown to
 be the bay's, stops it.
 

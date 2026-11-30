@@ -360,6 +360,7 @@ func (b *pageBuilder) item(item Item, state, history string) {
 		b.halfClosed(item)
 	} else {
 		b.standingLine(Stand(item, b.src.Facts))
+		b.notClosed(item)
 	}
 
 	b.heading("Picture")

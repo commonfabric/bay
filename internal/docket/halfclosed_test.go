@@ -496,7 +496,7 @@ func TestIgnoredFilesAreNamedAndNeedThePerson(t *testing.T) {
 	if reason != "3 ignored files" || !needs || !half {
 		t.Error(reason, needs, half)
 	}
-	if got := bayLeft("bay/b5", b); !strings.Contains(got, "3 ignored files (.env, out/ (2))") {
+	if got := bayLeft("bay/b5", b); !strings.Contains(got, "3 ignored files") {
 		t.Error(got)
 	}
 	s := closedList()
@@ -513,7 +513,7 @@ func TestLossNamesUncommittedFiles(t *testing.T) {
 	if text, force := Loss("bay/b5", b); !force || !strings.Contains(text, "2 uncommitted files (a, b)") {
 		t.Error(text, force)
 	}
-	if text := bayLeft("bay/b5", b); !strings.Contains(text, "(a, b)") {
+	if text := bayLeft("bay/b5", b); !strings.Contains(text, "2 uncommitted files") {
 		t.Error(text)
 	}
 }
@@ -523,7 +523,7 @@ func TestLossNamesWhatWasLeftBehind(t *testing.T) {
 	if text, force := Loss("bay/b5", b); force || !strings.Contains(text, "2 old commits (abc, branch x) may be lost") {
 		t.Error(text, force)
 	}
-	if text := bayLeft("bay/b5", b); !strings.Contains(text, "(abc, branch x)") {
+	if text := bayLeft("bay/b5", b); !strings.Contains(text, "2 old commits") {
 		t.Error(text)
 	}
 }
@@ -604,5 +604,50 @@ func TestAMissingLogIsSaid(t *testing.T) {
 	}
 	if text := bayLeft("bay/b5", b); !strings.Contains(text, "no full log") || strings.Contains(text, "old commit") {
 		t.Error(text)
+	}
+}
+
+func TestThePageListsWhatStopsTheClose(t *testing.T) {
+	all := &manifest.CloseBlock{Kind: manifest.BlockFiles, Files: 2, FileNames: "a/b.go\nwith  two spaces",
+		Ignored: 1, IgnoredNames: ".env", Left: 1, LeftNames: "abc1234"}
+	failed := &manifest.CloseBlock{Kind: manifest.BlockError, Detail: "offline"}
+	for name, c := range map[string]struct {
+		item            string
+		recorded, found *manifest.CloseBlock
+		checked, listed bool
+	}{
+		"recorded":                   {"half", all, nil, false, true},
+		"found now":                  {"half", block(manifest.BlockFiles), all, true, true},
+		"found now, none recorded":   {"half", nil, all, true, true},
+		"nothing now":                {"half", all, nil, true, false},
+		"what is now cannot be told": {"half", all, failed, true, true},
+		"on an open item":            {"restart", all, nil, false, true},
+	} {
+		items := closedTree()
+		ref := items[c.item].BayRefs()[0]
+		src := PageSource{StateDir: t.TempDir(), Items: items, Now: testNow, Facts: Facts{Blocks: map[string]*manifest.CloseBlock{}}}
+		if c.recorded != nil {
+			src.Facts.Blocks[ref] = c.recorded
+		}
+		if c.checked {
+			src.Found = map[string]*manifest.CloseBlock{ref: c.found}
+		}
+		page, err := StatusPage(src, c.item, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := map[string]int{}
+		for _, l := range page.Lines {
+			lines[strings.TrimSpace(l.String())]++
+		}
+		for _, want := range []string{"a/b.go", "with  two spaces", ".env", "abc1234"} {
+			n := 0
+			if c.listed {
+				n = 1
+			}
+			if lines[want] != n {
+				t.Errorf("%s: %q on %d lines of its own, want %d", name, want, lines[want], n)
+			}
+		}
 	}
 }

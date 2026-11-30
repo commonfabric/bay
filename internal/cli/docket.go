@@ -1106,12 +1106,16 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}
 		fmt.Print(b.String())
 	}
+	// stale says that the items have to be read. It stays set until they
+	// have been.
+	stale := true
 	reload := func() {
 		items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 		if err != nil {
 			flash(err.Error())
 			return
 		}
+		stale = false
 		sidebar.SetItems(items)
 		if order, err := docket.LoadRootOrder(stateDir); err == nil {
 			sidebar.SetRootOrder(order)
@@ -1326,7 +1330,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
-			stale := links.changed()
+			stale = links.changed() || stale
 			if info, err := os.Stat(stamp); err == nil && info.ModTime().After(seen) {
 				seen = info.ModTime()
 				stale = true

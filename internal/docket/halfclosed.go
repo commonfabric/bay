@@ -405,16 +405,16 @@ func bayLeft(ref string, b *manifest.CloseBlock) string {
 	}
 	var parts []string
 	if b.Files > 0 {
-		parts = append(parts, filesText(b))
+		parts = append(parts, count(b.Files, "uncommitted file"))
 	}
 	if b.Ignored > 0 {
-		parts = append(parts, ignoredText(b))
+		parts = append(parts, count(b.Ignored, "ignored file"))
 	}
 	if b.Commits > 0 {
 		parts = append(parts, count(b.Commits, "commit")+" not merged")
 	}
 	if b.Left > 0 {
-		parts = append(parts, leftText(b))
+		parts = append(parts, count(b.Left, "old commit"))
 	}
 	if b.NoLog {
 		parts = append(parts, "no full log of what was checked out")
@@ -431,6 +431,41 @@ func bayLeft(ref string, b *manifest.CloseBlock) string {
 		parts = append(parts, b.Detail)
 	}
 	return ref + ": " + strings.Join(parts, ", ")
+}
+
+// names lists what closing a bay would lose, a name to a line.
+func (b *pageBuilder) names(ref string, block *manifest.CloseBlock) {
+	for _, list := range []struct{ heading, names string }{
+		{"Uncommitted files", block.FileNames},
+		{"Ignored files", block.IgnoredNames},
+		{"Old commits", block.LeftNames},
+	} {
+		if list.names == "" {
+			continue
+		}
+		b.text("", list.heading+" in "+ref+":")
+		for name := range strings.SplitSeq(list.names, "\n") {
+			b.line("waiting", "    "+name)
+		}
+	}
+}
+
+// notClosed adds the section on an open item's bays that lost their last
+// window and could not be closed.
+func (b *pageBuilder) notClosed(item Item) {
+	headed := false
+	for _, ref := range liveBays(item, b.src.Facts.Missing) {
+		block := b.src.Facts.Blocks[ref]
+		if block == nil {
+			continue
+		}
+		if !headed {
+			b.heading("Not closed")
+			headed = true
+		}
+		b.text("bay", bayLeft(ref, block))
+		b.names(ref, block)
+	}
 }
 
 // halfClosed adds the section on what is left of a half-closed item.
@@ -452,6 +487,14 @@ func (b *pageBuilder) halfClosed(item Item) {
 		if checked {
 			b.text("bay", "now "+bayLeft(ref, found))
 		}
+		// The names are those found now, unless that could not be told.
+		if checked && (found == nil || found.Kind != manifest.BlockError) {
+			block = found
+		}
+		if block == nil {
+			continue
+		}
+		b.names(ref, block)
 	}
 	b.text("", "In the list: Enter opens the bay; x finishes closing, and says first what would be lost; R reopens the item; N makes a follow-up beside it.")
 }
