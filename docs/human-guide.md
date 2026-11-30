@@ -384,12 +384,13 @@ was given the item, for each bay that:
   closed as dropped it is enough that the remote has the commits on
   the bay's branch now. `bay close` is looser: it accepts
   pushed commits always;
-- has no commit or local branch that was checked out in it before and
-  whose commits are on no remote branch and not on the default branch,
-  as equal patches or as one squashed patch. Git's log of the worktree's
-  HEAD names those, up to 5, as `2 old commits`. A branch that is checked
-  out in any worktree does not count, nor do commits that an amend, a
-  rebase or a reset replaced. A worktree whose log is empty names none;
+- has no commit or local branch that was in it before and whose commits
+  are on no remote branch and not on the default branch, as equal patches
+  or as one squashed patch. Git's logs of the worktree's HEAD and of its
+  branch name those, up to 5, as `2 old commits`. A branch that is checked
+  out in any worktree does not count. Commits that an amend, a rebase or a
+  reset replaced count, unless a local branch or a tag still has them. A
+  worktree whose logs are empty names none;
 - has nothing running in any pane of its windows but idle shells and
   idle agents. A Claude session is idle when it says so and runs no
   program but a language server: an MCP server that Claude runs as a

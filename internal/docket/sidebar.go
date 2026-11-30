@@ -567,7 +567,7 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 				}
 				row.Folded = s.folded[item.Name] && s.filter == ""
 				out = append(out, row)
-				if s.allBays {
+				if s.allBays || (row.Half && len(bays) > 1) {
 					out = append(out, s.bayRows(item, depth)...)
 				}
 				if !row.Folded {
@@ -1253,7 +1253,13 @@ func (s *Sidebar) startClose(force bool) Action {
 	name, _, _ := strings.Cut(row.Name, " ")
 	if row.Bay != "" {
 		s.bayClose = BayClose{Item: name, Ref: row.Bay, Gone: row.Gone, Force: force && !row.Gone}
-		s.pending = "x"
+		s.pending, s.details = "x", nil
+		switch {
+		case s.bayClose.Force:
+			s.details = []string{"Uncommitted files, commits that are only here, and ignored files such as .env are lost."}
+		case !row.Gone:
+			s.details = []string{"Ignored files such as .env are deleted. Commits may be pushed and not merged."}
+		}
 		return None
 	}
 	if force {

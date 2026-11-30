@@ -553,3 +553,21 @@ func TestAClosedOrHalfClosedAreaIsDrawnByName(t *testing.T) {
 		}
 	}
 }
+
+func TestClosingABayAloneSaysWhatIsDeleted(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		s := closedList()
+		s.rows = append(s.rows, Row{Name: "half bay/b5", Bay: "bay/b5"})
+		s.cursor = len(s.rows) - 1
+		s.startClose(force)
+		if text := strings.Join(s.details, " "); !strings.Contains(text, "ignored") && !strings.Contains(text, "Ignored") ||
+			strings.Contains(text, "lost") != force {
+			t.Errorf("force %v: %q", force, text)
+		}
+		s.rows[s.cursor].Gone = true
+		s.startClose(force)
+		if len(s.details) != 0 {
+			t.Errorf("a bay that is gone: %q", s.details)
+		}
+	}
+}

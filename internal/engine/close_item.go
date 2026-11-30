@@ -528,16 +528,22 @@ func (e *Engine) recordRefusedClose(dockName, bayID string, cause error) {
 	block := e.InspectClose(dock, bay)
 	// What was left behind, and commits that are pushed, do not stop the
 	// close of an emptied bay.
-	if errors.Is(cause, errIgnoredFiles) && block != nil && block.Ignored > 0 {
-		block.Kind = manifest.BlockIgnored
+	var ignored *ignoredFiles
+	if errors.As(cause, &ignored) {
+		if block == nil || block.Kind == manifest.BlockError {
+			block = &manifest.CloseBlock{}
+		}
+		block.Kind, block.Ignored, block.IgnoredNames = manifest.BlockIgnored, ignored.found.Count, lineOf(ignored.found.Names)
 	} else if block == nil || block.Kind == manifest.BlockError || block.Kind == manifest.BlockIgnored || block.Kind == manifest.BlockLeft {
 		block = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: cause.Error()}
 	}
 	_ = e.SetCloseBlock(dockName, bayID, "", block)
 }
 
-// errIgnoredFiles stops the close of an emptied bay.
-var errIgnoredFiles = errors.New("it holds files that git ignores")
+// ignoredFiles stops the close of an emptied bay.
+type ignoredFiles struct{ found git.Ignored }
+
+func (*ignoredFiles) Error() string { return "it holds files that git ignores" }
 
 // closeEmptied closes a bay whose last window went away, unless its
 // worktree holds files that git ignores and that cannot be made again.

@@ -31,46 +31,56 @@ const maxSquashPaths = 500
 // compared with a change.
 const maxSquashCandidates = 300
 
-// LeftBehind names the work that a worktree's HEAD log shows was checked
-// out there, that HEAD is no longer on, and that is nowhere else: each
-// commit that a checkout moved away from, and each local branch that was
-// checked out, whose commits are on no remote branch and not on the remote
-// default branch as equal patches or as one squashed patch. A branch that
-// is checked out in any worktree is left out. Commits that an amend, a
-// rebase or a reset replaced are not named, because the log cannot tell a
-// replaced commit from a dropped one. A worktree without a log names none. It stops
-// at maxLeft, so a full answer may leave some out.
+// LeftBehind names the work that was in a worktree, that HEAD is no longer
+// on, and that closing the worktree would lose or leave unseen. The logs of
+// HEAD and of the branch that is checked out name the commits that were
+// there. It names each of those that no branch, tag or remote branch holds,
+// one that an amend, a rebase or a reset replaced included. It also names
+// each commit that a checkout moved away from, and each local branch that
+// was checked out, though a local branch holds it; a branch that is checked
+// out in any worktree is left out. What is on a remote branch, or on the
+// remote default branch as equal patches or as one squashed patch, is not
+// named. A worktree without a log names none. It stops at maxLeft, so a
+// full answer may leave some out.
 func (r *Real) LeftBehind(path string) ([]string, error) {
-	logPath, err := gitOutput(path, "rev-parse", "--git-path", "logs/HEAD")
+	head, err := r.Head(path)
 	if err != nil {
 		return nil, err
 	}
-	if !filepath.IsAbs(logPath) {
-		logPath = filepath.Join(path, logPath)
-	}
-	data, err := os.ReadFile(logPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	branch, err := r.CurrentBranch(path)
 	if err != nil {
 		return nil, err
 	}
-	commits, names := map[string]bool{}, map[string]bool{}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		// old new name <mail> time zone<tab>message
-		info, message, ok := strings.Cut(line, "\t")
-		m := movedRe.FindStringSubmatch(message)
-		if !ok || m == nil {
-			continue
-		}
-		old, _, _ := strings.Cut(info, " ")
-		if strings.Trim(old, "0") != "" {
-			commits[old] = true
-		}
-		names[m[1]], names[m[2]] = true, true
+	entries, err := logEntries(path, "HEAD")
+	if err != nil {
+		return nil, err
 	}
-	if len(commits) == 0 {
+	moved, names := map[string]bool{}, map[string]bool{}
+	for _, e := range entries {
+		if m := movedRe.FindStringSubmatch(e.message); m != nil {
+			moved[e.old] = true
+			names[m[1]], names[m[2]] = true, true
+		}
+	}
+	// The branch's log goes with the branch.
+	if branch != "" {
+		more, err := logEntries(path, "refs/heads/"+branch)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, more...)
+	}
+	all := map[string]bool{}
+	for _, e := range entries {
+		all[e.old], all[e.new] = true, true
+	}
+	if len(all) == 0 {
 		return nil, nil
+	}
+	// One that git has dropped cannot be lost again. A repository that
+	// cannot be read is told from that by HEAD.
+	if _, err := gitOutput(path, "cat-file", "-e", head+"^{commit}"); err != nil {
+		return nil, err
 	}
 	out, err := gitOutput(path, "for-each-ref", "--format=%(refname:lstrip=2) %(worktreepath)", "refs/heads")
 	if err != nil {
@@ -93,28 +103,19 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 			left = append(left, "branch "+name)
 		}
 	}
-	head, err := r.Head(path)
+	// What is in HEAD is checked with HEAD.
+	away, err := outside(path, moved, "^"+head)
 	if err != nil {
 		return nil, err
 	}
-	for _, commit := range slices.Sorted(maps.Keys(commits)) {
+	lost, err := outside(path, all, "^"+head, "--not", "--branches", "--tags", "--remotes", "--not")
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(lost, away)
+	for _, commit := range slices.Sorted(maps.Keys(lost)) {
 		if len(left) >= maxLeft {
 			break
-		}
-		// One that git has dropped cannot be lost again.
-		if _, err := gitOutput(path, "cat-file", "-e", commit+"^{commit}"); err != nil {
-			if _, err := gitOutput(path, "cat-file", "-e", head); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		// One in HEAD is checked with HEAD.
-		in, err := gitOutput(path, "rev-list", "--max-count=1", commit, "^"+head)
-		if err != nil {
-			return nil, err
-		}
-		if in == "" {
-			continue
 		}
 		landed, err := r.landed(path, commit)
 		if err != nil {
@@ -126,6 +127,64 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 	}
 	sort.Strings(left)
 	return left, nil
+}
+
+type logEntry struct{ old, new, message string }
+
+// logEntries reads git's log of a ref. A ref without a log has no entries.
+func logEntries(path, ref string) ([]logEntry, error) {
+	logPath, err := gitOutput(path, "rev-parse", "--git-path", "logs/"+ref)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(logPath) {
+		logPath = filepath.Join(path, logPath)
+	}
+	data, err := os.ReadFile(logPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var entries []logEntry
+	for line := range strings.SplitSeq(string(data), "\n") {
+		// old new name <mail> time zone<tab>message
+		info, message, _ := strings.Cut(line, "\t")
+		if f := strings.Fields(info); len(f) > 1 {
+			entries = append(entries, logEntry{f[0], f[1], message})
+		}
+	}
+	return entries, nil
+}
+
+// outside returns which of the commits the given revisions do not hold.
+// Commits that git no longer has are left out.
+func outside(path string, commits map[string]bool, revs ...string) (map[string]bool, error) {
+	var in strings.Builder
+	for c := range commits {
+		if strings.Trim(c, "0") != "" {
+			in.WriteString(c + "\n")
+		}
+	}
+	found := map[string]bool{}
+	if in.Len() == 0 {
+		return found, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), networkTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", path, "rev-list", "--ignore-missing", "--stdin"}, revs...)...)
+	cmd.Stdin = strings.NewReader(in.String())
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git rev-list: %w", err)
+	}
+	for c := range strings.FieldsSeq(string(out)) {
+		if commits[c] {
+			found[c] = true
+		}
+	}
+	return found, nil
 }
 
 // landed reports whether the commits of rev are all on remote branches, or

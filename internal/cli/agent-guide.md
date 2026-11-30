@@ -518,7 +518,8 @@ and the monitor then closes each of its bays, at least a minute after the
 later of the close and the time the bay was given the item,
 when the bay has no uncommitted files and no git-ignored files that
 cannot be rebuilt or copied again from the dock's checkout, no commit that was checked out in it before and is
-nowhere else (`old commits`; push it first), its commits are on the default branch or in a PR
+nowhere else, one replaced by an amend, a rebase or a reset included
+(`old commits`; push it first), its commits are on the default branch or in a PR
 merged into it (for a dropped item, on the bay's branch on the remote is
 enough), and nothing runs in its windows but idle shells and idle
 agents. So a session may close its own item: finish the turn, and the bay

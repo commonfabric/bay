@@ -1366,3 +1366,43 @@ func TestAFailedRemovalIsNotTakenForAnUnfinishedOne(t *testing.T) {
 		t.Errorf("%+v", f.now())
 	}
 }
+
+func TestTheReasonOfAnEmptiedBayLastsThroughAPass(t *testing.T) {
+	ignored := git.Ignored{Count: 1, Names: []string{".env"}}
+	for _, item := range []string{"job", ""} {
+		for name, c := range map[string]struct {
+			kind   string
+			found  git.Ignored
+			pushed int
+			want   string
+		}{
+			"ignored":                           {manifest.BlockIgnored, ignored, 0, manifest.BlockIgnored},
+			"ignored and pushed":                {manifest.BlockIgnored, ignored, 1, manifest.BlockIgnored},
+			"ignored no longer":                 {manifest.BlockIgnored, git.Ignored{}, 0, ""},
+			"ignored no longer, and pushed":     {manifest.BlockIgnored, git.Ignored{}, 1, ""},
+			"files no longer, ignored":          {manifest.BlockFiles, ignored, 0, manifest.BlockIgnored},
+			"commits, and no ignored files yet": {manifest.BlockCommits, git.Ignored{}, 1, manifest.BlockCommits},
+		} {
+			f := setup(t)
+			f.item.Status, f.item.Cleanup = "open", ""
+			f.git.SetIgnoredFiles(f.path, c.found, nil)
+			f.git.SetUnmerged(f.path, c.pushed)
+			f.change(func(b *manifest.Bay) {
+				b.Surfaces, b.Item = nil, item
+				b.CloseBlocked = &manifest.CloseBlock{Kind: c.kind, Ignored: 1, IgnoredNames: ".env"}
+			})
+			f.c.Run()
+			b := f.now()
+			if b == nil {
+				t.Fatalf("%s: the bay was removed", name)
+			}
+			got := ""
+			if b.CloseBlocked != nil {
+				got = b.CloseBlocked.Kind
+			}
+			if got != c.want {
+				t.Errorf("%q, %s: %q, want %q", item, name, got, c.want)
+			}
+		}
+	}
+}

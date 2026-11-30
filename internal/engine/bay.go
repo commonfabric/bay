@@ -506,7 +506,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 				return closeBayResult{}, err
 			}
 			if ignored.Count > 0 {
-				return closeBayResult{}, errIgnoredFiles
+				return closeBayResult{}, &ignoredFiles{ignored}
 			}
 		} else if !os.IsNotExist(err) {
 			return closeBayResult{}, err

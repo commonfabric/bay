@@ -286,6 +286,10 @@ func TestIntegration_AnEmptiedBay(t *testing.T) {
 			if (err == nil) != c.stays || (b != nil) != c.stays {
 				t.Fatalf("stays: folder %v, bay %v", err == nil, b != nil)
 			}
+			if b != nil && c.mark == "" {
+				w.c.Run()
+				b = w.now()
+			}
 			if b != nil {
 				got := ""
 				if b.CloseBlocked != nil {
@@ -513,4 +517,56 @@ func TestIntegration_AMissingFolderWithAWorktreeRecordIsKept(t *testing.T) {
 	}
 	w.c = w.cleaner()
 	w.gone()
+}
+
+// Commits that a rewrite of the branch dropped, with nothing else left.
+func TestIntegration_DroppedCommitsKeepTheBay(t *testing.T) {
+	for _, how := range []string{"checkout -B", "reset", "detached, reset, back", "amend", "rebase"} {
+		t.Run(how, func(t *testing.T) {
+			w := realWorld(t)
+			git := func(args ...string) string { return w.run(w.bay.Path, "git", args...) }
+			branch := git("symbolic-ref", "--short", "HEAD")
+			commit := func() string {
+				w.write(filepath.Join(w.bay.Path, "work.txt"), "work")
+				git("add", "work.txt")
+				git("commit", "-q", "-m", "work")
+				return git("rev-parse", "HEAD")
+			}
+			var sha string
+			switch how {
+			case "checkout -B":
+				sha = commit()
+				git("checkout", "-q", "-B", branch, "origin/main")
+			case "reset":
+				sha = commit()
+				git("reset", "-q", "--hard", "origin/main")
+			case "amend":
+				sha = commit()
+				w.write(filepath.Join(w.bay.Path, "work.txt"), "less")
+				git("commit", "-q", "-a", "--amend", "-m", "other")
+				git("push", "-q", "origin", "HEAD:main")
+			case "rebase":
+				sha = commit()
+				git("commit", "-q", "--allow-empty", "-m", "second")
+				git("-c", "sequence.editor=sed -i.bak 1d", "rebase", "-q", "-i", "origin/main")
+				git("push", "-q", "origin", "HEAD:main")
+			default:
+				git("checkout", "-q", "--detach")
+				sha = commit()
+				git("reset", "-q", "--hard", branch)
+				git("checkout", "-q", branch)
+			}
+			w.c.Run()
+			b := w.now()
+			if b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockLeft {
+				t.Fatalf("%+v", b)
+			}
+			git("tag", "kept", sha)
+			git("push", "-q", "origin", "kept")
+			if how == "reset" {
+				w.c = w.cleaner()
+				w.gone()
+			}
+		})
+	}
 }

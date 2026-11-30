@@ -85,7 +85,7 @@ func TestReal_LeftBehind(t *testing.T) {
 			writeCommit(t, w, "b")
 			gitRun(t, "-C", w, "push", "-q", "origin", "feature")
 			away(t, w, main)
-		}, ""},
+		}, "commit"},
 		"rebased, then pushed": {func(t *testing.T, clone, w, main string) {
 			writeCommit(t, clone, "m")
 			writeCommit(t, w, "a")
@@ -94,7 +94,77 @@ func TestReal_LeftBehind(t *testing.T) {
 			gitRun(t, "-C", w, "rebase", "-q", "origin/"+main)
 			gitRun(t, "-C", w, "push", "-q", "origin", "feature")
 			away(t, w, main)
+		}, "commit"},
+		"rebased, then merged": {func(t *testing.T, clone, w, main string) {
+			writeCommit(t, clone, "m")
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", clone, "push", "-q", "origin", "HEAD:"+main)
+			gitRun(t, "-C", w, "fetch", "-q")
+			gitRun(t, "-C", w, "rebase", "-q", "origin/"+main)
+			gitRun(t, "-C", w, "push", "-q", "origin", "HEAD:"+main)
 		}, ""},
+		"checkout -B": {func(t *testing.T, _, w, main string) {
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "checkout", "-q", "-B", "feature", "origin/"+main)
+		}, "commit"},
+		"reset": {func(t *testing.T, _, w, main string) {
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		}, "commit"},
+		"reset, and the commit tagged": {func(t *testing.T, _, w, main string) {
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "tag", "kept")
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		}, ""},
+		"reset, and another branch has it": {func(t *testing.T, _, w, main string) {
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "branch", "kept")
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		}, ""},
+		"reset, and pushed": {func(t *testing.T, _, w, main string) {
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "push", "-q", "origin", "feature")
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		}, ""},
+		"reset, and committed again": {func(t *testing.T, _, w, main string) {
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "reset", "-q", "--soft", "HEAD~1")
+			gitRun(t, "-C", w, "commit", "-q", "-m", "again")
+		}, "commit"},
+		"detached, reset to the branch, and back": {func(t *testing.T, _, w, main string) {
+			away(t, w, main)
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "feature")
+			gitRun(t, "-C", w, "checkout", "-q", "feature")
+		}, "commit"},
+		"two commits in one reset": {func(t *testing.T, _, w, main string) {
+			writeCommit(t, w, "a")
+			writeCommit(t, w, "b")
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		}, "commit commit"},
+		"the branch moved from elsewhere": {func(t *testing.T, clone, w, main string) {
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "checkout", "-q", "--detach", "origin/"+main)
+			gitRun(t, "-C", clone, "checkout", "-q", "feature")
+			writeCommit(t, clone, "b")
+			gitRun(t, "-C", clone, "reset", "-q", "--hard", "HEAD~2")
+			gitRun(t, "-C", clone, "checkout", "-q", "--detach")
+			gitRun(t, "-C", w, "checkout", "-q", "feature")
+		}, "commit commit"},
+		"HEAD's log is missing and the branch's is not": {func(t *testing.T, _, w, main string) {
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+			log, _ := gitOutput(w, "rev-parse", "--git-path", "logs/HEAD")
+			if err := os.Remove(log); err != nil {
+				t.Fatal(err)
+			}
+		}, "commit"},
+		"more than it names": {func(t *testing.T, _, w, main string) {
+			for _, f := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+				writeCommit(t, w, f)
+			}
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		}, "commit commit commit commit commit"},
 		"another's branch": {func(t *testing.T, clone, w, main string) {
 			gitRun(t, "-C", clone, "checkout", "-q", "-b", "other")
 			writeCommit(t, clone, "o")
@@ -205,4 +275,26 @@ func TestReal_LandedIsRememberedOnlyWhileTheRemoteStandsStill(t *testing.T) {
 	want("pushed again", true)
 	gitRun(t, "-C", clone, "update-ref", "-d", "refs/remotes/origin/work")
 	want("no longer on the remote", false)
+}
+
+// A commit that git no longer has is left out, and an object that cannot be
+// read is an error.
+func TestReal_LeftBehindOfDroppedCommits(t *testing.T) {
+	clone, w, main := leftWorld(t)
+	writeCommit(t, w, "a")
+	sha, _ := gitOutput(w, "rev-parse", "HEAD")
+	gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+	object := filepath.Join(clone, ".git", "objects", sha[:2], sha[2:])
+	if err := os.Remove(object); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := (&Real{}).LeftBehind(w); err != nil || len(left) != 0 {
+		t.Errorf("%v %v", left, err)
+	}
+	if err := os.RemoveAll(filepath.Join(clone, ".git", "objects")); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := (&Real{}).LeftBehind(w); err == nil {
+		t.Errorf("no error: %v", left)
+	}
 }
