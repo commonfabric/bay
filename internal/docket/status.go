@@ -27,6 +27,10 @@ type PageEntry struct {
 type Page struct {
 	Lines   []Line
 	Entries []PageEntry
+	// NoStart says why no session can be started for the item; "" when
+	// one can, and Start is then what is asked.
+	NoStart string
+	Start   StartAsk
 }
 
 // PageSource is what a status page is built from.
@@ -39,6 +43,8 @@ type PageSource struct {
 	// Problems are what docket doctor finds in docket's files. The page
 	// for the whole tree lists them.
 	Problems []DoctorFinding
+	// Start is what the dock of a new session is chosen from.
+	Start StartFacts
 }
 
 // pageBuilder collects the lines of a page.
@@ -299,6 +305,10 @@ func StatusPage(src PageSource, name string, width int) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
+	b.page.NoStart = StartRefusal(src.Items, name, src.Start)
+	if b.page.NoStart == "" {
+		b.page.Start = NewStartAsk(src.Items, name, src.Start)
+	}
 	if item.Kind == "area" {
 		b.area(item, state)
 	} else {
@@ -354,7 +364,11 @@ func (b *pageBuilder) item(item Item, state, history string) {
 
 	b.heading("In progress")
 	if !b.bays(item) {
-		b.text("dim", "No bay works on this item.")
+		if b.page.NoStart == "" {
+			b.text("dim", "No bay works on this item. S starts a session for it.")
+		} else {
+			b.text("dim", "No bay works on this item.")
+		}
 	}
 	for _, hold := range item.Holds {
 		b.text("held", "Waits on: "+hold.On)
@@ -500,6 +514,9 @@ func (b *pageBuilder) area(area Item, state string) {
 		}
 	}
 	section("In progress", MarkWorking, "No agent is working.")
+	if b.page.NoStart == "" {
+		b.text("dim", "This area has no session of its own. S starts one.")
+	}
 	section("Waiting outside", MarkOutside, "Nothing waits on something outside.")
 	section("Landing", MarkLanding, "Nothing is landing.")
 

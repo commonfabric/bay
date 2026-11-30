@@ -7,9 +7,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
+	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
+	"github.com/commonfabric/bay/internal/git"
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/spf13/cobra"
 )
 
@@ -18,6 +23,7 @@ type starter struct {
 	eng      *engine.Engine
 	out      io.Writer
 	stateDir string // docket's
+	archive  string // the file of bay's closed bays
 	// docket runs docket with args, and stdin as its input.
 	docket func(stdin string, args ...string) error
 }
@@ -31,7 +37,7 @@ func newStarter(out io.Writer) (starter, error) {
 	if err != nil {
 		return starter{}, err
 	}
-	return starter{eng: eng, out: out, stateDir: stateDir, docket: runDocketInput}, nil
+	return starter{eng: eng, out: out, stateDir: stateDir, archive: bayPaths().ArchiveFile, docket: runDocketInput}, nil
 }
 
 func runDocketInput(stdin string, args ...string) error {
@@ -49,7 +55,7 @@ func runDocketInput(stdin string, args ...string) error {
 }
 
 func newStartCmd() *cobra.Command {
-	var dock, agent string
+	var dock, agent, branch string
 	var show bool
 	cmd := &cobra.Command{
 		Use:   "start <item>",
@@ -59,8 +65,12 @@ func newStartCmd() *cobra.Command {
 Creates a bay for the item, without leaving the current window, and starts
 an agent in it that begins from the item's record. The item is an open goal
 or area with no primary bay, whether or not it had one before. The bay
-begins at the default branch as last fetched, also when an earlier bay of
-the item left a branch.
+begins at the default branch as last fetched, or with --branch at a branch
+that an earlier bay of the item left.
+
+Without --dock, the bay goes in the dock of the item's last closed bay, or
+the first dock recommended for the item (docket site <item> dock <dock>),
+or the dock all bays of its area are in, or else the current dock.
 
   bay start view-search               create the bay and start the agent
   bay start view-search --dock labs   in another dock
@@ -75,6 +85,9 @@ the item left a branch.
 				return s.show(args[0])
 			}
 			if dock == "" {
+				dock = s.offeredDock(args[0])
+			}
+			if dock == "" {
 				if dock, err = resolveCurrentDock(s.eng); err != nil {
 					return fmt.Errorf("%w; name the dock with --dock", err)
 				}
@@ -82,14 +95,173 @@ the item left a branch.
 			if agent == "default" {
 				agent = ""
 			}
-			return s.start(args[0], dock, agent)
+			return s.start(args[0], dock, agent, branch)
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&dock, "dock", "", "dock for the bay (defaults to the current one)")
+	f.StringVar(&dock, "dock", "", "dock for the bay (default: the item's last or recommended one, its area's, or the current one)")
 	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
+	f.StringVar(&branch, "branch", "", "existing branch to start on (default: the default branch)")
 	f.BoolVar(&show, "show", false, "print what the agent would be given, and change nothing")
 	return cmd
+}
+
+// offeredDock returns the dock to offer for the item, or "" for none.
+func (s starter) offeredDock(name string) string {
+	item, err := s.item(name)
+	if err != nil {
+		return ""
+	}
+	m, err := s.eng.LoadManifest()
+	if err != nil {
+		return ""
+	}
+	items, err := docket.LoadItems(s.stateDir)
+	if err != nil {
+		return ""
+	}
+	docket.ApplyBayLinks(items, docket.BayLinksFromManifest(m))
+	archive, err := manifest.Load(s.archive)
+	if err != nil {
+		archive = nil
+	}
+	docks, offered := docket.StartDocks(items, item.Name, docket.StartFactsFrom(m, archive))
+	if !offered {
+		return ""
+	}
+	return docks[0]
+}
+
+// startFactsCache reads bay's manifest and archive again only when their
+// files have changed.
+type startFactsCache struct {
+	stamps [2]time.Time
+	done   bool
+	facts  docket.StartFacts
+}
+
+var startFacts startFactsCache
+
+func (c *startFactsCache) load() docket.StartFacts {
+	p := bayPaths()
+	var stamps [2]time.Time
+	for k, path := range []string{p.ManifestFile, p.ArchiveFile} {
+		if info, err := os.Stat(path); err == nil {
+			stamps[k] = info.ModTime()
+		}
+	}
+	if c.done && stamps == c.stamps {
+		return c.facts
+	}
+	m, err := manifest.Load(p.ManifestFile)
+	if err != nil {
+		return c.facts
+	}
+	archive, err := manifest.Load(p.ArchiveFile)
+	if err != nil {
+		archive = nil
+	}
+	c.stamps, c.done, c.facts = stamps, true, docket.StartFactsFrom(m, archive)
+	return c.facts
+}
+
+// startResult is how a start in the background ended.
+type startResult struct {
+	item, note string
+	ok         bool
+}
+
+// startArgs are bay's arguments that start the session.
+func startArgs(r docket.StartRequest) []string {
+	args := []string{"start", r.Item, "--dock", r.Dock}
+	if r.Branch != "" {
+		args = append(args, "--branch="+r.Branch)
+	}
+	return args
+}
+
+// branchResult says whether the branch of ask holds work that is not merged.
+type branchResult struct {
+	ask      docket.StartAsk
+	unmerged bool
+}
+
+func checkBranch(ask docket.StartAsk) branchResult {
+	m, err := manifest.Load(bayPaths().ManifestFile)
+	if err != nil {
+		return branchResult{ask: ask}
+	}
+	dock := m.FindDock(ask.BranchDock)
+	if dock == nil {
+		return branchResult{ask: ask}
+	}
+	return branchResult{ask, unmergedBranch(config.ExpandPath(dock.Path), ask.Branch)}
+}
+
+// unmergedBranch reports whether the branch exists, here or on origin as
+// last fetched, and merging it would change origin's default branch. It
+// asks nothing of the network. A merge that conflicts counts as a change.
+func unmergedBranch(repo, branch string) bool {
+	run := func(args ...string) (string, error) {
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	ref := ""
+	for _, r := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch} {
+		if _, err := run("rev-parse", "--verify", "--quiet", r+"^{commit}"); err == nil {
+			ref = r
+			break
+		}
+	}
+	if ref == "" {
+		return false
+	}
+	name, err := (&git.Real{}).DefaultBranch(repo)
+	if err != nil {
+		return true
+	}
+	base := "refs/remotes/origin/" + name
+	tree, err := run("rev-parse", base+"^{tree}")
+	if err != nil {
+		return true
+	}
+	merged, err := run("merge-tree", "--write-tree", base, ref)
+	return err != nil || merged != tree
+}
+
+// startSession runs bay start as a process of its own session, so that it
+// goes on when the list ends. Its output goes to a file for the same
+// reason.
+func startSession(req docket.StartRequest) startResult {
+	r := startResult{item: req.Item}
+	fail := func(text string) startResult {
+		r.note = "no session was started for " + req.Item + ": " + text
+		return r
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return fail(err.Error())
+	}
+	out, err := os.CreateTemp("", "bay-start-*")
+	if err != nil {
+		return fail(err.Error())
+	}
+	defer os.Remove(out.Name())
+	defer out.Close()
+	cmd := exec.Command(self, startArgs(req)...)
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	runErr := cmd.Run()
+	data, _ := os.ReadFile(out.Name())
+	text := strings.TrimSpace(string(data))
+	if runErr != nil {
+		if text == "" {
+			text = runErr.Error()
+		}
+		return fail(strings.TrimPrefix(text, "Error: "))
+	}
+	r.ok, r.note = true, text
+	return r
 }
 
 // startPrompt is the first instruction of the agent started on an item.
@@ -131,7 +303,7 @@ func (s starter) show(name string) error {
 
 // start creates the item's bay and starts an agent in it. A bay recorded
 // under an old name of the item counts as the item's.
-func (s starter) start(name, dock, agent string) error {
+func (s starter) start(name, dock, agent, branch string) error {
 	item, err := s.item(name)
 	if err != nil {
 		return err
@@ -149,9 +321,20 @@ func (s starter) start(name, dock, agent string) error {
 			return fmt.Errorf("item %s already has a bay, %s; open an agent there", item.Name, b.Ref)
 		}
 	}
+	prompt := startPrompt(item.Name)
+	if branch != "" {
+		d := m.FindDock(dock)
+		if d == nil {
+			return fmt.Errorf("unknown dock %q", dock)
+		}
+		if ok, err := s.eng.Git.BranchExists(config.ExpandPath(d.Path), branch); err != nil || !ok {
+			return fmt.Errorf("dock %s has no branch %q", dock, branch)
+		}
+		prompt += " The bay is on the branch " + branch + ", which holds earlier work on the item."
+	}
 	bay, err := s.eng.BayNew(engine.BayNewOptions{
 		Dock: dock, Item: item.Name, Agent: agent, RequireAgent: true,
-		Prompt: startPrompt(item.Name), Background: true,
+		Prompt: prompt, Background: true, Branch: branch,
 	})
 	if bay == nil {
 		return err
