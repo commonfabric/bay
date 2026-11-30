@@ -153,8 +153,8 @@ func TestBayClose_LastNonHomeCreatesHomeShell(t *testing.T) {
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 		t.Fatalf("BayNew: %v", err)
 	}
-	if err := eng.BayClose("labs", "b1", true); err != nil {
-		t.Fatalf("BayClose(b1): %v", err)
+	if err := eng.BayClose("labs", "b1001", true); err != nil {
+		t.Fatalf("BayClose(b1001): %v", err)
 	}
 
 	m, err := eng.LoadManifest()
@@ -194,14 +194,14 @@ func TestBayClose_ReportsEachClosedBayButNotHomeOrARefusedClose(t *testing.T) {
 			t.Fatalf("BayNew: %v", err)
 		}
 	}
-	if err := eng.BayClose("labs", "b9", true); err == nil {
+	if err := eng.BayClose("labs", "b1009", true); err == nil {
 		t.Fatal("closing a bay that does not exist succeeded")
 	}
 	if len(closed) != 0 {
 		t.Fatalf("after a refused close: %v", closed)
 	}
-	if err := eng.BayClose("labs", "b1", true); err != nil {
-		t.Fatalf("BayClose(b1): %v", err)
+	if err := eng.BayClose("labs", "b1001", true); err != nil {
+		t.Fatalf("BayClose(b1001): %v", err)
 	}
 	if _, _, err := eng.BayCloseClean("labs", true, false); err != nil {
 		t.Fatalf("BayCloseClean: %v", err)
@@ -209,8 +209,8 @@ func TestBayClose_ReportsEachClosedBayButNotHomeOrARefusedClose(t *testing.T) {
 	if err := eng.BayClose("labs", manifest.HomeBayID, true); err != nil {
 		t.Fatalf("BayClose(home): %v", err)
 	}
-	if got := strings.Join(closed, " "); got != "labs/b1 labs/b2" {
-		t.Fatalf("closed = %q, want labs/b1 labs/b2", got)
+	if got := strings.Join(closed, " "); got != "labs/b1001 labs/b1002" {
+		t.Fatalf("closed = %q, want labs/b1001 labs/b1002", got)
 	}
 }
 
@@ -224,8 +224,8 @@ func TestBayCloseBatch_LastNonHomeCreatesHomeShell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayCloseClean: %v", err)
 	}
-	if len(closed) != 1 || closed[0] != "labs:b1" || len(skipped) != 0 {
-		t.Fatalf("closed=%v skipped=%v, want labs:b1 only", closed, skipped)
+	if len(closed) != 1 || closed[0] != "labs:b1001" || len(skipped) != 0 {
+		t.Fatalf("closed=%v skipped=%v, want labs:b1001 only", closed, skipped)
 	}
 
 	m, err := eng.LoadManifest()
@@ -265,8 +265,8 @@ func TestBayCloseCleanAndDoneSkipExistingHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayCloseClean: %v", err)
 	}
-	if len(closed) != 1 || closed[0] != "labs:b1" || len(skipped) != 0 {
-		t.Fatalf("BayCloseClean closed=%v skipped=%v, want labs:b1 only", closed, skipped)
+	if len(closed) != 1 || closed[0] != "labs:b1001" || len(skipped) != 0 {
+		t.Fatalf("BayCloseClean closed=%v skipped=%v, want labs:b1001 only", closed, skipped)
 	}
 	if home := mustEngineHome(t, eng); home == nil || len(home.Surfaces) != 1 {
 		t.Fatalf("home after BayCloseClean = %+v, want one preserved surface", home)
@@ -845,7 +845,7 @@ func TestBayClose_HomeClosesMaterializedSurfaces(t *testing.T) {
 			t.Fatalf("BayClose(home) should not kill session with non-home windows live; calls: %+v", mockTmux.Calls)
 		}
 	}
-	if _, err := eng.BayShow("labs", "b1"); err != nil {
+	if _, err := eng.BayShow("labs", "b1001"); err != nil {
 		t.Fatalf("non-home bay disappeared after BayClose(home): %v", err)
 	}
 }
@@ -1549,7 +1549,7 @@ func TestDockClose_ReportsAllItsClosedBaysInOneCall(t *testing.T) {
 	if err := eng.DockClose("labs", true); err != nil {
 		t.Fatalf("DockClose: %v", err)
 	}
-	if len(calls) != 1 || strings.Join(calls[0], " ") != "labs/b1 labs/b2 labs/b3" {
-		t.Fatalf("calls = %v, want one call with labs/b1 labs/b2 labs/b3", calls)
+	if len(calls) != 1 || strings.Join(calls[0], " ") != "labs/b1001 labs/b1002 labs/b1003" {
+		t.Fatalf("calls = %v, want one call with labs/b1001 labs/b1002 labs/b1003", calls)
 	}
 }

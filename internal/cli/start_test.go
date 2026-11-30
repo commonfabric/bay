@@ -19,7 +19,7 @@ func TestStart(t *testing.T) {
 	if err := f.start("search", "labs", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.start("search", "labs", "", ""); err == nil || !strings.Contains(err.Error(), "already has a bay, labs/b1") {
+	if err := f.start("search", "labs", "", ""); err == nil || !strings.Contains(err.Error(), "already has a bay, labs/b1001") {
 		t.Errorf("starting an item that has a bay: %v", err)
 	}
 }
@@ -46,7 +46,7 @@ func TestStartAfterTheLastBayIsClosed(t *testing.T) {
 		if err := f.start(name, "labs", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.eng.BayClose("labs", "b1", true); err != nil {
+		if err := f.eng.BayClose("labs", "b1001", true); err != nil {
 			t.Fatal(err)
 		}
 		f.out.Reset()
@@ -72,7 +72,7 @@ func TestStartRefusesAnItemWhoseBayHasItsOldName(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.stateDir, "items", "search")); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.start("find", "labs", "", ""); err == nil || !strings.Contains(err.Error(), "already has a bay, labs/b1") {
+	if err := f.start("find", "labs", "", ""); err == nil || !strings.Contains(err.Error(), "already has a bay, labs/b1001") {
 		t.Errorf("err = %v", err)
 	}
 }

@@ -13,10 +13,11 @@ PR, dirty/merged flags). Each bay has three identity concepts:
 - An **ID** — the stable CLI handle. New bays use `^b[1-9]\d*$`
   (lowercase `b` + positive integer); older persisted bays may still
   use legacy `w<N>` IDs. Set at creation, never changes for the bay's
-  lifetime, unique within a dock. The slot is released on close and may
-  later be reused by a new bay, so don't treat IDs as globally permanent
-  across close + recreate. The ID is what every command takes:
-  `bay close b1`, `bay sf show b1:agent`, `bay show b1`.
+  lifetime. A new bay's ID is a number from `b1001` up, unique over all
+  docks and never given out again. An older ID, below `b1001`, is unique
+  only within its dock and may have had an earlier bay. The
+  human guide lists the four cases in which a number can still repeat.
+  The ID is what every command takes: `bay close b1`, `bay sf show b1:agent`, `bay show b1`.
 - A **Name** — a mutable, optional display tag. Sticks once set. May
   be empty. Filled automatically when a branch is detected for the
   first time, or explicitly via `bay rename`. Names are not CLI keys —
@@ -57,10 +58,9 @@ A **full reference** is `dock:id` (e.g., `labs:b1`). A bare ID
 through to a cross-dock search (which errors on ambiguity).
 
 A bay also has a **path** — the on-disk working directory. For
-worktree bays bay assigns sequential subdirs (`b1`, `b2`, `b3`,
-...) under the dock's worktree dir. For worktree bays the path
-basename matches the bay ID. Closing and recreating a bay can leave
-gaps, and a freed trailing slot may be reused by a future bay.
+worktree bays it is a subdir named by the bay's ID (`b1001`, `b1002`,
+...) under the dock's worktree dir. A closed bay's folder name is not
+used again when its ID is from `b1001` up.
 
 A **dock** is a named tmux session grouping related bays. Each
 dock owns one local git checkout and can have a default agent type

@@ -182,18 +182,18 @@ A **bay** is a working directory with metadata. Three types:
 
 Each bay has three identity concepts:
 
-- An **ID** like `b1`, `b2`, `b3` — the stable handle. Set at creation,
-  never changes, unique within a dock. Every command that targets a
-  bay takes the ID: `bay close b1`, `bay show b1`,
-  `bay edit b1`. The ID matches the on-disk directory basename for
-  worktree bays (so `~/projects/myproject-worktrees/b1` is
-  bay `b1`). Older bays may still have legacy `w<N>` IDs and paths;
+- An **ID** like `b1001`, `b1002`, `b1003` — the stable handle. Set at creation,
+  never changes. Every command that targets a
+  bay takes the ID: `bay close b1001`, `bay show b1001`,
+  `bay edit b1001`. The ID matches the on-disk directory basename for
+  worktree bays (so `~/projects/myproject-worktrees/b1001` is
+  bay `b1001`). Older bays may still have legacy `w<N>` IDs and paths;
   those persisted IDs remain valid.
 - A **Name** like `auth-fix` — an optional friendly tag. Sticky once
   set. May be empty initially; sync fills it from the branch on first
   detection (`feature/refactor-memory` becomes `refactor-memory`).
   You can rename with `bay rename`. Names are not CLI keys — typing
-  one returns `did you mean "b1"?` with the canonical ID.
+  one returns `did you mean "b1001"?` with the canonical ID.
 - An optional **description** (see below) for richer context.
 
 A bay can also record the docket item it works on, and a **lifecycle
@@ -202,8 +202,8 @@ session sets to say where the work is (see `bay state`).
 
 Together the ID and Name produce the bay's **canonical label**:
 - `home` for the home pseudo-bay,
-- `<id>` when the Name is empty (e.g. `b2`),
-- `<id>.<name>` when both are set (e.g. `b1.auth-fix`).
+- `<id>` when the Name is empty (e.g. `b1002`),
+- `<id>.<name>` when both are set (e.g. `b1001.auth-fix`).
 
 This single label is what every human surface shows — the bay picker
 (M-g), tmux tabs, the status line, `bay ls`/`tree`/`show`, and
@@ -211,10 +211,34 @@ This single label is what every human surface shows — the bay picker
 output keeps `id` and `name` as separate fields so scripts can use
 them independently.
 
-An ID is stable for a bay's lifetime, but the slot is released
-when the bay closes — the next creation may reuse a freed
-trailing slot, while gaps in the middle of the sequence (`b1`, `b3`,
-`b7`) stay until you fill them.
+A new bay's ID is a number over all docks, from `b1001` up. It stays with
+the bay for life and is not given to another bay after the bay closes. A bay
+made before this has an ID below `b1001`, which it keeps until it closes;
+such an ID may have had an earlier bay.
+
+The next number is kept in `next-bay-number`, beside the manifest. Restoring
+a manifest backup does not change it. Each time bay gives a number out, it
+goes above the highest one in the manifest, closed bays and docket's items.
+If the file is lost, bay works the number out from those and the worktree
+folders. When one of those cannot be read, `bay new` stops and says which,
+and you write a number above every bay's, closed ones included, to the file.
+Replace every older `bay` program, and restart `bay monitor`, when you
+install this. `bay new` refuses a number that another bay has.
+
+A number can be given twice in four cases:
+
+- The number file is lost or set too low, and so is every other record of a
+  closed bay: its archive entry, its folder, and any mention in an item.
+- The number file is lost or set too low (a restored copy of the whole data
+  folder sets it too low), and the only record of a higher number is free
+  text in an item, more than 1,000 above the rest. Text can name a bay that
+  never was. A stored reference, such as the bay a question was asked from,
+  counts whatever its size. When the data folder is gone and items name
+  bays, `bay new` refuses and asks for the number.
+- An older `bay` program is still running. It picks its own number for a
+  `--dir` bay, and can pick one that another bay has or had.
+- The number file is set too low, and the closed bays' file or an item cannot
+  be read. `bay new` warns on the terminal and goes on.
 
 Bays can also carry a **description** — commit-message-style
 text with two parts:
