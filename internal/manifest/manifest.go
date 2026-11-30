@@ -208,6 +208,8 @@ type Bay struct {
 	LastFocused             int             `json:"last_focused,omitempty"`     // surface ID; 0 = none yet
 	LastActive              int64           `json:"last_active,omitempty"`      // unix timestamp; updated by bay commands
 	PendingCloseAt          int64           `json:"pending_close_at,omitempty"` // unix ts; non-zero = scheduled for auto-close at this time unless a surface is re-added first
+	CloseBlocked            *CloseBlock     `json:"close_blocked,omitempty"`    // why bay could not close this bay; nil = nothing is known to stop it
+	ClosingSince            int64           `json:"closing_since,omitempty"`    // unix ts; non-zero = the cleanup of a closed item is removing this bay
 	Surfaces                []Surface       `json:"surfaces"`
 	Prepare                 []PrepareStep   `json:"prepare"`
 	PendingSurfaces         []PendingLaunch `json:"pending_surfaces"`
@@ -1009,6 +1011,9 @@ func (b *Bay) AddSurface(s Surface) (int, error) {
 		return 0, fmt.Errorf("surface %q already exists in bay %q", s.Name, b.Name)
 	}
 	s.ID = b.NextSurfaceID()
+	// A bay with a window again is in use, so what stopped an earlier
+	// close no longer says anything.
+	b.CloseBlocked = nil
 	b.Surfaces = append(b.Surfaces, s)
 	return s.ID, nil
 }

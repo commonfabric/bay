@@ -394,14 +394,20 @@ func (e *Engine) closeBayState(dockName, bayID string, force bool) (closeBayResu
 }
 
 func (e *Engine) closeBayStateWithAdditionalClosingWindows(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (closeBayResult, error) {
-	result, err := e.removeBayState(dockName, bayID, force, additionalClosingWindowIDs)
+	return e.closeBayStateConfirmed(dockName, bayID, force, additionalClosingWindowIDs, nil)
+}
+
+// closeBayStateConfirmed runs confirm after the safety checks and
+// immediately before anything is removed. An error from it stops the close.
+func (e *Engine) closeBayStateConfirmed(dockName, bayID string, force bool, additionalClosingWindowIDs []string, confirm func() error) (closeBayResult, error) {
+	result, err := e.removeBayState(dockName, bayID, force, additionalClosingWindowIDs, confirm)
 	if err == nil && !manifest.IsReservedBayID(bayID) {
 		e.reportClosed(dockName + "/" + bayID)
 	}
 	return result, err
 }
 
-func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (closeBayResult, error) {
+func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string, confirm func() error) (closeBayResult, error) {
 	m, err := e.LoadManifest()
 	if err != nil {
 		return closeBayResult{}, err
@@ -508,6 +514,12 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			return closeBayResult{}, err
 		}
 		return closeBayResult{windowIDs: windowIDs, dismissDock: dismissDock}, nil
+	}
+
+	if confirm != nil {
+		if err := confirm(); err != nil {
+			return closeBayResult{}, err
+		}
 	}
 
 	// Remove worktree from disk. This is destructive of the worktree
@@ -821,7 +833,11 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 }
 
 func (e *Engine) BayClose(dockName, bayID string, force bool) error {
-	result, err := e.closeBayState(dockName, bayID, force)
+	return e.bayClose(dockName, bayID, force, nil)
+}
+
+func (e *Engine) bayClose(dockName, bayID string, force bool, confirm func() error) error {
+	result, err := e.closeBayStateConfirmed(dockName, bayID, force, nil, confirm)
 	if err != nil {
 		return err
 	}

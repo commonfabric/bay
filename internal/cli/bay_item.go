@@ -43,6 +43,8 @@ type itemRow struct {
 	Item  string `json:"item"`
 	Role  string `json:"role,omitempty"`
 	State string `json:"state,omitempty"`
+	// CloseBlocked is why bay could not close the bay, in a few words.
+	CloseBlocked string `json:"close_blocked,omitempty"`
 }
 
 // runItemAll backs `bay item --all`: every bay that names an item, read from
@@ -56,7 +58,11 @@ func runItemAll(eng *engine.Engine, out io.Writer, asJSON bool) error {
 	for _, d := range m.Docks {
 		for _, b := range d.Bays {
 			if b.Item != "" {
-				rows = append(rows, itemRow{Dock: d.Name, Bay: b.ID, Item: b.Item, Role: b.Role, State: b.State})
+				row := itemRow{Dock: d.Name, Bay: b.ID, Item: b.Item, Role: b.Role, State: b.State}
+				if b.CloseBlocked != nil {
+					row.CloseBlocked = b.CloseBlocked.Short()
+				}
+				rows = append(rows, row)
 			}
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -94,6 +95,12 @@ type Monitor struct {
 	// and PR/merge probing on its own cadence.
 	engine *engine.Engine
 
+	// cleanup, if set, closes the bays of closed items. It runs git and
+	// gh, so it runs apart from the prompt checks, one run at a time.
+	cleanup   func()
+	cleaning  atomic.Bool
+	cleanupAt time.Time
+
 	// tracked records which windows currently carry the monitor's red
 	// window-status-style, so we skip re-applying the style and know which
 	// windows to clear when their prompt goes away. It does NOT gate the
@@ -139,6 +146,26 @@ func (m *Monitor) SetEngine(e *engine.Engine) {
 	m.engine = e
 }
 
+// CleanupInterval is the least time from the start of one cleanup of closed
+// items' bays to the start of the next.
+const CleanupInterval = 60 * time.Second
+
+// SetCleanup sets what closes the bays of closed items. Nothing does when
+// it is not set.
+func (m *Monitor) SetCleanup(run func()) { m.cleanup = run }
+
+// dispatchCleanup starts the cleanup unless one runs or ran lately.
+func (m *Monitor) dispatchCleanup(now time.Time) {
+	if m.cleanup == nil || now.Sub(m.cleanupAt) < CleanupInterval || !m.cleaning.CompareAndSwap(false, true) {
+		return
+	}
+	m.cleanupAt = now
+	go func() {
+		defer m.cleaning.Store(false)
+		m.cleanup()
+	}()
+}
+
 // SetRuntimeStatus enables monitor-owned runtime metadata.
 func (m *Monitor) SetRuntimeStatus(path, version string) {
 	m.runtimeStatusPath = path
@@ -176,7 +203,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 			// as their parent but lose the goroutines waiting on them,
 			// and stay defunct once they exit, so hold the exec until
 			// they have been reaped.
-			if exe != "" && m.hasBinaryChanged(exe) && engine.WorkersInFlight() == 0 {
+			if exe != "" && m.hasBinaryChanged(exe) && engine.WorkersInFlight() == 0 && !m.cleaning.Load() {
 				_ = syscall.Exec(exe, os.Args, os.Environ())
 			}
 			// Errors during a check cycle are non-fatal; we log and continue.
@@ -317,6 +344,8 @@ func (m *Monitor) CheckOnce() error {
 			_ = m.clearHighlight(wid)
 		}
 	}
+
+	m.dispatchCleanup(time.Now())
 
 	// Periodic background tasks (slower cadence than prompt checking).
 	m.cycle++

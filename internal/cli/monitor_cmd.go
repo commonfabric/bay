@@ -8,9 +8,13 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 
+	"github.com/commonfabric/bay/internal/cleanup"
+	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/monitor"
+	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/spf13/cobra"
 )
 
@@ -45,7 +49,39 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 	mon := monitor.NewWithGit(eng.Tmux, eng.Git, p.ManifestFile, p.PatternsFile, p.PIDFile, cfg.Monitor.EffectiveInterval())
 	mon.SetEngine(eng)
 	mon.SetRuntimeStatus(p.MonitorStatus, cliVersion)
+	if run := itemCleanup(); run != nil {
+		mon.SetCleanup(run)
+	}
 	return mon, nil
+}
+
+// itemCleanup returns what closes the bays of closed docket items, or nil
+// when bay or docket uses other data than the user's own, and in a test.
+func itemCleanup() func() {
+	if testing.Testing() {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !cleanup.Default(home, os.Getenv("XDG_DATA_HOME"), os.Getenv("DOCKET_STATE")) {
+		return nil
+	}
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return nil
+	}
+	// The cleanup runs beside the monitor's own checks, so it has an
+	// engine of its own.
+	eng, err := newEngine()
+	if err != nil {
+		return nil
+	}
+	c := &cleanup.Cleaner{
+		Engine: eng,
+		System: occupant.RealSystem{},
+		Items:  func() (map[string]docket.Item, error) { return docket.LoadItems(stateDir) },
+		Now:    time.Now,
+	}
+	return c.Run
 }
 
 func newMonitorStartCmd() *cobra.Command {

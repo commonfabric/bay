@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -285,6 +286,74 @@ func (r *Real) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("git merge-base HEAD %s: %w", view.HeadRefOID, err)
+}
+
+// UnmergedCommits counts the commits of HEAD that are not on origin's
+// default branch, by history or as equal patches.
+func (r *Real) UnmergedCommits(path string) (int, error) {
+	defaultBranch, err := r.DefaultBranch(path)
+	if err != nil {
+		return 0, fmt.Errorf("cannot determine default branch: %w", err)
+	}
+	remoteDefault := "origin/" + defaultBranch
+	if _, err := revParse(path, remoteDefault); err != nil {
+		return 0, fmt.Errorf("cannot resolve %s: %w", remoteDefault, err)
+	}
+	out, err := gitOutput(path, "rev-list", "--count", remoteDefault+"..HEAD")
+	if err != nil {
+		return 0, err
+	}
+	ahead, err := strconv.Atoi(out)
+	if err != nil {
+		return 0, fmt.Errorf("git rev-list --count: %w", err)
+	}
+	if ahead == 0 {
+		return 0, nil
+	}
+	// git cherry leaves merge commits out, so a history with one is
+	// counted by commit and not by patch.
+	if hasMerge, err := hasMergeCommitsAbove(path, remoteDefault); err != nil {
+		return 0, err
+	} else if hasMerge {
+		return ahead, nil
+	}
+	out, err = gitOutput(path, "cherry", remoteDefault, "HEAD")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, "+") {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// DirtyFiles counts the files with uncommitted changes.
+func (r *Real) DirtyFiles(path string) (int, error) {
+	out, err := gitOutput(path, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return 0, err
+	}
+	if out == "" {
+		return 0, nil
+	}
+	return len(strings.Split(out, "\n")), nil
+}
+
+// Head returns the commit HEAD names.
+func (r *Real) Head(path string) (string, error) { return revParse(path, "HEAD") }
+
+// PRState returns a PR's state as gh reports it.
+func (r *Real) PRState(path, pr string) (string, error) {
+	cmd := exec.Command("gh", "pr", "view", strings.TrimPrefix(pr, "#"), "--json", "state", "--jq", ".state")
+	cmd.Dir = path
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("gh pr view %s: %w", pr, err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // headExistsOnRemoteBranch reports whether the current named branch's

@@ -3426,6 +3426,16 @@ func TestSyncAll_KeepsOrphanedDirtyBay(t *testing.T) {
 	if got.PendingCloseAt != 0 {
 		t.Errorf("expected PendingCloseAt cleared after gate refusal, got %d", got.PendingCloseAt)
 	}
+	// The refused close is recorded, until the bay has a window again.
+	if got.CloseBlocked == nil {
+		t.Fatal("the refused close was not recorded")
+	}
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeShell}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := eng.BayShow("labs", bay.ID); got.CloseBlocked != nil {
+		t.Errorf("the reason is still recorded: %+v", got.CloseBlocked)
+	}
 }
 
 // Unpushed commits are the other BayClose gate — orphan must

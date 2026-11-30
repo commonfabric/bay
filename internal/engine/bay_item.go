@@ -112,6 +112,12 @@ func (e *Engine) BaySetItem(dockName, bayID, item string, role *string, replace 
 		if err := checkPrimaryFree(m, item, newRole, dockName, bayID); err != nil {
 			return err
 		}
+		if beingClosed(bay) {
+			return errBayClosing
+		}
+		if bay.Item != item {
+			bay.CloseBlocked = nil
+		}
 		bay.Item = item
 		bay.Role = newRole
 		bay.LastActive = time.Now().Unix()
@@ -133,6 +139,10 @@ func (e *Engine) BayClearItem(dockName, bayID string) error {
 		if bay == nil {
 			return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 		}
+		if beingClosed(bay) {
+			return errBayClosing
+		}
+		bay.CloseBlocked = nil
 		bay.Item = ""
 		bay.Role = ""
 		bay.LastActive = time.Now().Unix()

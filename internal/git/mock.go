@@ -18,6 +18,12 @@ type repoState struct {
 	unpushed        bool
 	branch          string
 	defaultBranch   string
+	unmerged        int
+	dirtyFiles      int
+	head            string
+	prStates        map[string]string
+	fetchErr        error
+	checkErr        error
 	ignored         map[string]bool
 	worktrees       map[string]bool
 	prs             map[string]string // branch → PR number
@@ -112,6 +118,34 @@ func (m *Mock) SetDefaultBranch(repoPath, branch string) {
 func (m *Mock) SetDirty(path string, dirty bool) {
 	m.repo(path).dirty = dirty
 }
+
+// SetUnmerged configures how many commits are not on the default branch.
+func (m *Mock) SetUnmerged(path string, n int) { m.repo(path).unmerged = n }
+
+// SetDirtyFiles configures how many files have uncommitted changes, which
+// also makes the worktree dirty when there are any.
+func (m *Mock) SetDirtyFiles(path string, n int) {
+	m.repo(path).dirtyFiles = n
+	m.repo(path).dirty = n > 0
+}
+
+// SetHead configures the commit HEAD names.
+func (m *Mock) SetHead(path, head string) { m.repo(path).head = head }
+
+// SetPRState configures a PR's state.
+func (m *Mock) SetPRState(path, pr, state string) {
+	r := m.repo(path)
+	if r.prStates == nil {
+		r.prStates = map[string]string{}
+	}
+	r.prStates[pr] = state
+}
+
+// SetFetchErr makes Fetch fail.
+func (m *Mock) SetFetchErr(path string, err error) { m.repo(path).fetchErr = err }
+
+// SetCheckErr makes UnmergedCommits fail.
+func (m *Mock) SetCheckErr(path string, err error) { m.repo(path).checkErr = err }
 
 // SetUnpushed configures whether a repo has unpushed commits.
 func (m *Mock) SetUnpushed(path string, unpushed bool) {
@@ -256,6 +290,29 @@ func (m *Mock) HasUnpushedCommits(path string) (bool, error) {
 	return m.repo(path).unpushed, nil
 }
 
+func (m *Mock) UnmergedCommits(path string) (int, error) {
+	m.record("UnmergedCommits", path)
+	return m.repo(path).unmerged, m.repo(path).checkErr
+}
+
+func (m *Mock) DirtyFiles(path string) (int, error) {
+	m.record("DirtyFiles", path)
+	return m.repo(path).dirtyFiles, nil
+}
+
+func (m *Mock) Head(path string) (string, error) {
+	m.record("Head", path)
+	return m.repo(path).head, nil
+}
+
+func (m *Mock) PRState(path, pr string) (string, error) {
+	m.record("PRState", path, pr)
+	if state := m.repo(path).prStates[pr]; state != "" {
+		return state, nil
+	}
+	return "", fmt.Errorf("mock: no state for PR %s", pr)
+}
+
 func (m *Mock) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 	m.record("LocalHeadInMergedPR", path, pr)
 	return m.repo(path).mergedPRs[pr], nil
@@ -328,7 +385,7 @@ func (m *Mock) SetLocalHeadInMergedPR(path, pr string, landed bool) {
 
 func (m *Mock) Fetch(path string) error {
 	m.record("Fetch", path)
-	return nil
+	return m.repo(path).fetchErr
 }
 
 func (m *Mock) IsMergedIntoDefault(path, branch string) (bool, error) {

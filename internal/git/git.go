@@ -64,6 +64,18 @@ type Interface interface {
 	Fetch(path string) error
 	IsMergedIntoDefault(path, branch string) (bool, error)
 
+	// UnmergedCommits counts the commits of HEAD that are not on the
+	// remote default branch, by history or as equal patches. Being pushed
+	// to another branch does not count as merged.
+	UnmergedCommits(path string) (int, error)
+	// DirtyFiles counts the files with uncommitted changes, untracked
+	// files included.
+	DirtyFiles(path string) (int, error)
+	// Head returns the commit HEAD names.
+	Head(path string) (string, error)
+	// PRState returns a PR's state as gh reports it: OPEN, MERGED or CLOSED.
+	PRState(path, pr string) (string, error)
+
 	// Default branch
 	DefaultBranch(repoPath string) (string, error)
 }

@@ -1,0 +1,60 @@
+package manifest
+
+import "fmt"
+
+// The kinds of reason bay has for not closing a bay.
+const (
+	BlockFiles   = "files"   // uncommitted files
+	BlockCommits = "commits" // commits that are not merged
+	BlockPR      = "pr"      // an open PR holds the commits
+	BlockSession = "session" // a session is working, or may be
+	BlockError   = "error"   // a check could not be made, or the close failed
+)
+
+// CloseBlock says why bay could not close a bay: the bay was emptied, or
+// its item was closed.
+type CloseBlock struct {
+	Kind    string `json:"kind"`
+	Detail  string `json:"detail,omitempty"` // on BlockSession and BlockError, what was found
+	Files   int    `json:"files,omitempty"`
+	Commits int    `json:"commits,omitempty"`
+	PR      string `json:"pr,omitempty"`
+	Branch  string `json:"branch,omitempty"` // empty when HEAD is detached
+}
+
+// Short is the reason in the few words a row has room for.
+func (b *CloseBlock) Short() string {
+	plural := func(n int, thing string) string {
+		if n == 1 {
+			return "1 " + thing
+		}
+		return fmt.Sprintf("%d %ss", n, thing)
+	}
+	switch b.Kind {
+	case BlockFiles:
+		return plural(b.Files, "file")
+	case BlockCommits:
+		return plural(b.Commits, "commit")
+	case BlockPR:
+		return "PR open"
+	case BlockSession:
+		if b.Detail != "" {
+			return b.Detail
+		}
+		return "session working"
+	}
+	return "check failed"
+}
+
+// NeedsPerson reports whether only the person can settle the reason.
+func (b *CloseBlock) NeedsPerson() bool {
+	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits)
+}
+
+// Same reports whether two reasons are equal; either may be nil.
+func (b *CloseBlock) Same(o *CloseBlock) bool {
+	if b == nil || o == nil {
+		return b == o
+	}
+	return *b == *o
+}
