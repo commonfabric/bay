@@ -51,6 +51,12 @@ func TestReal_BranchLandedTestsTheBranchAndNotHEAD(t *testing.T) {
 	want("pushed", true)
 	gitRun(t, "-C", clone, "merge", "-m", "m", "--no-ff", "origin/"+main)
 	want("a merge commit of its own", false)
+	// A branch whose only commit of its own is a merge.
+	gitRun(t, "-C", clone, "checkout", "-b", "merged", "origin/"+main+"~1")
+	gitRun(t, "-C", clone, "merge", "-m", "m", "--no-ff", "origin/"+main)
+	if landed, err := r.BranchLanded(clone, "merged"); err != nil || landed {
+		t.Errorf("a merge commit alone: %v %v", landed, err)
+	}
 	if _, err := r.BranchLanded(clone, "none"); err == nil {
 		t.Error("no error for a branch that is not there")
 	}
