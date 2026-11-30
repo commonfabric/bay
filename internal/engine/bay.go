@@ -455,7 +455,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			}
 			// Safety checks passed → branch work exists remotely or has landed.
 			if bay.Worktree != nil && bay.Worktree.Branch != "" {
-				branchSafeToDelete = true
+				branchSafeToDelete = e.branchSafeToDelete(bay, bay.Worktree.Branch)
 			}
 		}
 	} else if force && bay.Type == manifest.BayTypeWorktree {
@@ -464,10 +464,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		// fails — just skip the branch delete.
 		if bay.Worktree != nil && bay.Worktree.Branch != "" {
 			if _, statErr := os.Stat(bay.Path); statErr == nil {
-				unpushed, err := e.HasUnlandedCommits(bay)
-				if err == nil && !unpushed {
-					branchSafeToDelete = true
-				}
+				branchSafeToDelete = e.branchSafeToDelete(bay, bay.Worktree.Branch)
 			}
 		}
 	}
@@ -579,6 +576,17 @@ func (e *Engine) HasUnlandedCommits(bay *manifest.Bay) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// branchSafeToDelete reports whether deleting a local branch loses nothing.
+// It tests the branch, because HEAD may be detached or on another branch.
+// The merged PR of a bay vouches only for what is checked out.
+func (e *Engine) branchSafeToDelete(bay *manifest.Bay, branch string) bool {
+	if landed, err := e.Git.BranchLanded(bay.Path, branch); err == nil && landed {
+		return true
+	}
+	isHead, err := e.Git.BranchIsHead(bay.Path, branch)
+	return err == nil && isHead && e.localHeadInMergedPR(bay)
 }
 
 func (e *Engine) localHeadInMergedPR(bay *manifest.Bay) bool {
@@ -777,6 +785,8 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	// still leaves a usable, if slightly stale, base to detach onto.
 	_ = e.Git.Fetch(repoPath)
 
+	// Asked while the branch is still checked out.
+	branchSafe := e.branchSafeToDelete(bay, branch)
 	if err := e.Git.CheckoutDetach(bay.Path, "origin/"+defaultBranch); err != nil {
 		return TidyResult{}, fmt.Errorf("detaching worktree: %w", err)
 	}
@@ -785,8 +795,10 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	// delete it. The safety checks above proved the work is landed or
 	// pushed, so the local copy is recoverable from origin if needed.
 	deletedBranch := ""
-	if delErr := e.Git.DeleteBranch(repoPath, branch); delErr == nil {
-		deletedBranch = branch
+	if branchSafe {
+		if delErr := e.Git.DeleteBranch(repoPath, branch); delErr == nil {
+			deletedBranch = branch
+		}
 	}
 
 	// The bay is now a clean base for reuse. Clear stale metadata so display
