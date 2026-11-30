@@ -403,6 +403,13 @@ func (e *Engine) List() ([]DockInfo, error) {
 		}
 		docks = append(docks, info)
 	}
+	var bays []*BayInfo
+	for i := range docks {
+		for j := range docks[i].Bays {
+			bays = append(bays, &docks[i].Bays[j])
+		}
+	}
+	e.markEnded(bays...)
 	return docks, nil
 }
 
@@ -510,5 +517,6 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 	agent := e.resolvedDockAgent(dockName, m)
 	waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dockName)
 	info := e.buildBayInfo(bay, agent, waitingWindows)
+	e.markEnded(&info)
 	return &info, nil
 }

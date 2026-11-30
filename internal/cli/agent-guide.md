@@ -280,9 +280,9 @@ Field semantics:
 - `waiting` — true if any surface in the bay has an agent
   waiting for input.
 - `session` — on a surface, the Claude conversation that reported itself
-  in the pane (also in `bay show --json`). Absent when none has. It can be
-  stale: check that `pid` is running and started at `start` before relying
-  on it. `start` and `reported_at` are Unix seconds.
+  in the pane (also in `bay show --json`). Absent when none has. `ended`
+  is true when its process is no longer running. `start` and `reported_at`
+  are Unix seconds.
 
 Use `bay tree --json --rows` for denormalized rows across the hierarchy
 (easier to filter):

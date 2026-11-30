@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/commonfabric/bay/internal/config"
 )
@@ -512,6 +513,10 @@ type AgentSession struct {
 	PID        int    `json:"pid"`
 	Start      int64  `json:"start"`       // when the process started, unix seconds
 	ReportedAt int64  `json:"reported_at"` // when the conversation started in it, unix seconds
+
+	// Ended is true of a record that outlived its process: in the archive,
+	// and in what show and tree print. The manifest does not hold it.
+	Ended bool `json:"ended,omitempty"`
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.
@@ -777,7 +782,13 @@ func LockedUpdate(path string, fn func(m *Manifest) error) error {
 
 // LockedUpdateMaybe atomically loads the manifest, calls fn, and saves only if fn reports changes.
 func LockedUpdateMaybe(path string, fn func(m *Manifest) (bool, error)) error {
-	return WithLock(path, func() error {
+	return LockedUpdateMaybeWithin(path, 0, fn)
+}
+
+// LockedUpdateMaybeWithin is LockedUpdateMaybe that gives up with ErrLocked
+// when the lock is not free within wait. A wait of 0 has no limit.
+func LockedUpdateMaybeWithin(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
+	return withLock(path, wait, func() error {
 		var m *Manifest
 		data, readErr := os.ReadFile(path)
 		if readErr != nil {

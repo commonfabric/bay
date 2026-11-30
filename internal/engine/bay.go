@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -547,6 +548,12 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			archiveDock = archive.FindDock(dockName)
 		}
 		archived := *bay
+		archived.Surfaces = slices.Clone(bay.Surfaces)
+		for i := range archived.Surfaces {
+			if s := &archived.Surfaces[i]; s.Session != nil {
+				s.Session = endedSession(s.Session)
+			}
+		}
 		for i := 2; archiveDock.FindBay(archived.Name) != nil; i++ {
 			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)
 		}

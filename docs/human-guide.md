@@ -1555,13 +1555,18 @@ agent started by `bay agent` or typed into a shell. A `claude -p` that an
 agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
 shell is recorded while it runs. `bay show --json` and `bay tree --json` give
 the record as `session`. Codex is not recorded yet. A login with a directory
-of its own needs the two hooks in its `settings.json`.
+of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
+that file and keeps its other values and the order of its keys; it lays the
+file out with two-space indents.
 
-The record can be wrong in two cases. It is kept when an agent ends without
-running its hooks, so it can name a conversation that is no longer running:
-check that `pid` is running and started at `start`. And it is missing when an
-agent is stopped (Ctrl-Z), another is run in the same pane and ends, and the
-first is continued.
+A record whose process is not running has `"ended": true` there, such as
+after an agent was killed. A closed bay's records are kept in the archive,
+marked the same way.
+
+The record is missing in three cases: an agent is stopped (Ctrl-Z), another
+is run in the same pane and ends, and the first is continued; another bay
+command holds the manifest for half a second while the hook runs; or bay
+takes more than 3 seconds to save a pane it has just opened.
 
 ## Listing views
 

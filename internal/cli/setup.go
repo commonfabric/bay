@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -1428,6 +1429,9 @@ func agentSessionCommand(event string) string {
 	return "bay agent-session " + strings.ToLower(strings.TrimPrefix(event, "Session")) + " 2>/dev/null || true"
 }
 
+// agentSessionTimeout is how many seconds Claude lets the hook run.
+const agentSessionTimeout = 5
+
 // antigravityBayHookName is the key for bay's named hook in
 // Antigravity's hooks.json. A Stop hook's stdout JSON is optional —
 // emitting nothing lets the agent stop normally — so the plain
@@ -1567,7 +1571,7 @@ func installSessionHooks(reader *bufio.Reader) {
 		return
 	}
 	for _, event := range pending {
-		if err := addClaudeHook(path, event, agentSessionCommand(event)); err != nil {
+		if err := addClaudeHook(path, event, agentSessionCommand(event), agentSessionTimeout); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
 			return
 		}
@@ -1575,32 +1579,194 @@ func installSessionHooks(reader *bufio.Reader) {
 	fmt.Println("Installed.")
 }
 
-// readClaudeSettings reads settings.json, keeping numbers as written. A file
-// that does not exist is empty settings.
-func readClaudeSettings(path string) (map[string]any, error) {
-	settings := map[string]any{}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return settings, nil
-	}
+// claudeHook is one command of a hook event in settings.json.
+type claudeHook struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	Timeout int    `json:"timeout,omitempty"` // seconds
+}
+
+// jsonObject is an object's fields in order, each value as written.
+type jsonObject []jsonField
+
+type jsonField struct {
+	key   string
+	value json.RawMessage
+}
+
+// parseJSONObject reads an object, or null as an empty one. A repeated key,
+// or anything after the object, is an error.
+func parseJSONObject(data []byte) (jsonObject, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
 	if err != nil {
 		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&settings); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+	var obj jsonObject
+	if tok != nil {
+		if tok != json.Delim('{') {
+			return nil, fmt.Errorf("not an object")
+		}
+		for dec.More() {
+			tok, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			key, _ := tok.(string)
+			if obj.get(key) != nil {
+				return nil, fmt.Errorf("the key %q is repeated", key)
+			}
+			var value json.RawMessage
+			if err := dec.Decode(&value); err != nil {
+				return nil, err
+			}
+			obj = append(obj, jsonField{key, value})
+		}
+		if _, err := dec.Token(); err != nil {
+			return nil, err
+		}
 	}
-	if settings == nil {
-		settings = map[string]any{}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("there is text after the first value")
 	}
-	return settings, nil
+	return obj, nil
+}
+
+// get returns a key's value, or nil.
+func (o jsonObject) get(key string) json.RawMessage {
+	for _, f := range o {
+		if f.key == key {
+			return f.value
+		}
+	}
+	return nil
+}
+
+// set replaces a key's value where it stands, or adds the key at the end.
+func (o *jsonObject) set(key string, value json.RawMessage) {
+	for i := range *o {
+		if (*o)[i].key == key {
+			(*o)[i].value = value
+			return
+		}
+	}
+	*o = append(*o, jsonField{key, value})
+}
+
+func (o jsonObject) encode() (json.RawMessage, error) {
+	var out bytes.Buffer
+	for i, f := range o {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		key, err := encodeJSON(f.key)
+		if err != nil {
+			return nil, err
+		}
+		out.Write(key)
+		out.WriteByte(':')
+		out.Write(f.value)
+	}
+	return json.RawMessage("{" + out.String() + "}"), nil
+}
+
+// encodeJSON is json.Marshal that leaves &, < and > as they are.
+func encodeJSON(v any) (json.RawMessage, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(v)
+	return bytes.TrimSpace(out.Bytes()), err
+}
+
+// updateClaudeHooks replaces an event's list of hook groups in settings.json
+// and leaves every other value, and the order of the keys, as they are. A
+// file that does not exist is empty settings. A file it does not understand
+// is an error, and stays unchanged.
+func updateClaudeHooks(path, event string, change func(groups []json.RawMessage) []json.RawMessage) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data = []byte("{}")
+	} else if err != nil {
+		return err
+	}
+	settings, err := parseJSONObject(data)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	var hooks jsonObject
+	if raw := settings.get("hooks"); raw != nil {
+		if hooks, err = parseJSONObject(raw); err != nil {
+			return fmt.Errorf("%s: hooks: %w", path, err)
+		}
+	}
+	var groups []json.RawMessage
+	if raw := hooks.get(event); raw != nil {
+		if err := json.Unmarshal(raw, &groups); err != nil {
+			return fmt.Errorf("%s: hooks.%s is not a list", path, event)
+		}
+	}
+	list, err := encodeJSON(change(groups))
+	if err != nil {
+		return err
+	}
+	hooks.set(event, list)
+	raw, err := hooks.encode()
+	if err != nil {
+		return err
+	}
+	settings.set("hooks", raw)
+	if raw, err = settings.encode(); err != nil {
+		return err
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, raw, "", "  "); err != nil {
+		return err
+	}
+	out.WriteByte('\n')
+	return replaceFile(path, out.Bytes())
+}
+
+// replaceFile writes a file in one step. Through a symbolic link it replaces
+// the file that the link leads to, which must exist.
+func replaceFile(path string, data []byte) error {
+	mode := os.FileMode(0o644)
+	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("%s is a link to a file that does not exist", path)
+		}
+		target = path
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if fi, err := os.Stat(target); err != nil {
+		return err
+	} else {
+		mode = fi.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), target)
 }
 
 // claudeHookHasCommand reports whether the event's hooks run command.
 func claudeHookHasCommand(path, event, command string) bool {
-	settings, err := readClaudeSettings(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
+		return false
+	}
+	var settings map[string]any
+	if json.Unmarshal(data, &settings) != nil {
 		return false
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
@@ -1617,42 +1783,20 @@ func claudeHookHasCommand(path, event, command string) bool {
 	return false
 }
 
+// claudeHookGroup is a group of one command.
+func claudeHookGroup(command string, timeout int) (json.RawMessage, error) {
+	return encodeJSON(map[string]any{"hooks": []claudeHook{{Type: "command", Command: command, Timeout: timeout}}})
+}
+
 // addClaudeHook adds a command to an event's hooks, after those there.
-func addClaudeHook(path, event, command string) error {
-	settings, err := readClaudeSettings(path)
+func addClaudeHook(path, event, command string, timeout int) error {
+	group, err := claudeHookGroup(command, timeout)
 	if err != nil {
 		return err
 	}
-	hooks, ok := settings["hooks"].(map[string]any)
-	if !ok && settings["hooks"] != nil {
-		return fmt.Errorf("%s: hooks is not an object", path)
-	}
-	if hooks == nil {
-		hooks = map[string]any{}
-	}
-	groups, ok := hooks[event].([]any)
-	if !ok && hooks[event] != nil {
-		return fmt.Errorf("%s: hooks.%s is not a list", path, event)
-	}
-	hooks[event] = append(groups, map[string]any{
-		"hooks": []any{map[string]any{"type": "command", "command": command}},
+	return updateClaudeHooks(path, event, func(groups []json.RawMessage) []json.RawMessage {
+		return append(groups, group)
 	})
-	settings["hooks"] = hooks
-	return writeClaudeSettings(path, settings)
-}
-
-func writeClaudeSettings(path string, settings map[string]any) error {
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(settings); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, out.Bytes(), 0o644)
 }
 
 // claudeStyleHookConfigured reports whether settings.json has any entry
@@ -1677,26 +1821,13 @@ func claudeStyleHookConfigured(settingsPath, eventName string) bool {
 // writeClaudeStyleHook merges a single hook event into settings.json,
 // preserving any existing top-level fields and other hook events.
 func writeClaudeStyleHook(settingsPath, eventName, command string) error {
-	settings, err := readClaudeSettings(settingsPath)
+	group, err := claudeHookGroup(command, 0)
 	if err != nil {
 		return err
 	}
-
-	hookEntry := []any{
-		map[string]any{
-			"hooks": []any{
-				map[string]any{"type": "command", "command": command},
-			},
-		},
-	}
-	hooks, ok := settings["hooks"].(map[string]any)
-	if !ok {
-		hooks = make(map[string]any)
-	}
-	hooks[eventName] = hookEntry
-	settings["hooks"] = hooks
-
-	return writeClaudeSettings(settingsPath, settings)
+	return updateClaudeHooks(settingsPath, eventName, func([]json.RawMessage) []json.RawMessage {
+		return []json.RawMessage{group}
+	})
 }
 
 // antigravityHookConfigured reports whether Antigravity's hooks.json

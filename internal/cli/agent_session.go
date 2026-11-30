@@ -52,7 +52,7 @@ func newAgentSessionCmd() *cobra.Command {
 // gives the hook its environment.
 func claudeLogin() (string, error) {
 	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return dir, nil
+		return filepath.Abs(dir)
 	}
 	home, err := os.UserHomeDir()
 	return filepath.Join(home, ".claude"), err
@@ -61,6 +61,10 @@ func claudeLogin() (string, error) {
 // paneWait is how long a start waits for bay to save the pane it launched
 // the agent in.
 const paneWait = 3 * time.Second
+
+// newPaneAge is how long after a pane's first process started the pane can
+// still be one that bay has not saved yet.
+const newPaneAge = 5 * time.Second
 
 // agentSessionHook is one run of a hook.
 type agentSessionHook struct {
@@ -87,7 +91,18 @@ func runAgentSession(eng *engine.Engine, sys occupant.System, h agentSessionHook
 	if hook.SessionID == "" {
 		return fmt.Errorf("the hook's input has no session_id")
 	}
-	dockName, bayID, surface, err := hookPane(eng, h)
+	procs, err := sys.Processes()
+	if err != nil {
+		return err
+	}
+	proc := occupant.Enclosing(procs, h.CallerPID)
+	if proc == nil {
+		return fmt.Errorf("not run by claude")
+	}
+	if occupant.Enclosing(procs, proc.PPID) != nil || occupant.UnderProgram(procs, proc.PID, otherAgents()) {
+		return nil
+	}
+	dockName, bayID, surface, err := hookPane(eng, procs, h)
 	if errors.Is(err, errNotBayPane) {
 		return nil
 	}
@@ -96,14 +111,6 @@ func runAgentSession(eng *engine.Engine, sys occupant.System, h agentSessionHook
 	}
 	if bayID == "" {
 		return nil
-	}
-	procs, err := sys.Processes()
-	if err != nil {
-		return err
-	}
-	proc := occupant.Enclosing(procs, h.CallerPID)
-	if proc == nil {
-		return fmt.Errorf("not run by claude")
 	}
 	m, err := eng.LoadManifest()
 	if err != nil {
@@ -122,9 +129,6 @@ func runAgentSession(eng *engine.Engine, sys occupant.System, h agentSessionHook
 		return err
 	}
 	if outer := occupant.FindClaude(procs, live[surface]); outer == nil || outer.PID != proc.PID {
-		return nil
-	}
-	if occupant.UnderProgram(procs, proc.PID, otherAgents()) {
 		return nil
 	}
 	if h.Event == "end" {
@@ -153,17 +157,36 @@ func otherAgents() map[string]bool {
 }
 
 // hookPane is surfaceOfCurrentPane. Bay starts an agent before it saves the
-// agent's pane, so a start in a dock's folder waits for a pane that is not
-// in the manifest.
-func hookPane(eng *engine.Engine, h agentSessionHook) (dock, bay, surface string, err error) {
+// agent's pane, so a start in a dock's folder waits for a pane that is new
+// and not in the manifest.
+func hookPane(eng *engine.Engine, procs []occupant.Process, h agentSessionHook) (dock, bay, surface string, err error) {
 	deadline := time.Now().Add(h.Wait)
 	for {
 		dock, bay, surface, err = surfaceOfCurrentPane(eng)
-		if !errors.Is(err, errNotBayPane) || h.Event != "start" || !time.Now().Before(deadline) || !inDockFolder(eng) {
+		if !errors.Is(err, errNotBayPane) || h.Event != "start" || !time.Now().Before(deadline) || !inNewPane(eng, procs, h.Now) || !inDockFolder(eng) {
 			return dock, bay, surface, err
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// inNewPane reports whether the current pane's first process started within
+// newPaneAge of now.
+func inNewPane(eng *engine.Engine, procs []occupant.Process, now time.Time) bool {
+	pane, err := eng.Tmux.CurrentPaneID()
+	if err != nil {
+		return false
+	}
+	pid, err := eng.Tmux.GetPanePID(pane)
+	if err != nil {
+		return false
+	}
+	for _, p := range procs {
+		if p.PID == pid {
+			return now.Sub(p.Start) <= newPaneAge
+		}
+	}
+	return false
 }
 
 // inDockFolder reports whether the working directory is a dock's, and the
