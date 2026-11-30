@@ -239,34 +239,104 @@ func TestIntegration_ARunningProgramKeepsTheBay(t *testing.T) {
 	w.kept("running sleep")
 }
 
-// The last window of a bay that is kept goes away.
-func TestIntegration_AnEmptiedBayOfAMarkedItemIsLeftToCleanup(t *testing.T) {
+// emptied ends the bay's last window and the wait after it.
+func (w *world) emptied(t *testing.T) {
+	t.Helper()
+	w.run(w.dir, "tmux", "kill-window", "-t", w.window())
+	w.eng.SyncAll()
+	w.edit(w.bay.ID, func(b *manifest.Bay) {
+		if b.PendingCloseAt == 0 || len(b.Surfaces) > 0 {
+			t.Fatalf("the bay is not emptied: %+v", b)
+		}
+		b.PendingCloseAt = 1
+	})
+	w.eng.SyncAll()
+}
+
+// The last window of a bay goes away. Cleanup alone decides about the bays
+// of an item that docket marked. Another bay is closed, unless it holds
+// ignored files.
+func TestIntegration_AnEmptiedBay(t *testing.T) {
 	for _, c := range []struct {
 		name, status, mark string
+		file               string // an ignored file in the bay
 		stays              bool
-	}{{"wanted", "closed", "wanted", true}, {"kept", "closed", "kept", true}, {"open", "open", "", false}, {"old", "closed", "", false}} {
+		reason             string // what is recorded when the bay was emptied
+	}{
+		{"wanted", "closed", "wanted", "", true, ""},
+		{"kept", "closed", "kept", "", true, ""},
+		{"open", "open", "", "", false, ""},
+		{"old", "closed", "", "", false, ""},
+		{"wanted, ignored", "closed", "wanted", ".env", true, ""},
+		{"kept, ignored", "closed", "kept", ".env", true, ""},
+		{"open, ignored", "open", "", ".env", true, "1 ignored file"},
+		{"old, ignored", "closed", "", ".env", true, "1 ignored file"},
+		{"open, rebuildable", "open", "", "node_modules/x", false, ""},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := realWorld(t)
 			w.newBay("other") // keeps the dock's session
-			w.write(filepath.Join(w.bay.Path, ".env"), "secret")
-			w.item.Status, w.item.Cleanup = c.status, c.mark
-			w.run(w.dir, "tmux", "kill-window", "-t", w.window())
-			w.eng.SyncAll()
-			w.edit(w.bay.ID, func(b *manifest.Bay) {
-				if b.PendingCloseAt == 0 || len(b.Surfaces) > 0 {
-					t.Fatalf("the bay is not emptied: %+v", b)
-				}
-				b.PendingCloseAt = 1
-			})
-			w.eng.SyncAll()
-			_, err := os.Stat(filepath.Join(w.bay.Path, ".env"))
-			if (err == nil) != c.stays || (w.now() != nil) != c.stays {
-				t.Errorf("stays: file %v, bay %v", err == nil, w.now() != nil)
+			if c.file != "" {
+				w.write(filepath.Join(w.bay.Path, c.file), "secret")
 			}
-			if c.mark == "wanted" {
+			w.item.Status, w.item.Cleanup = c.status, c.mark
+			w.emptied(t)
+			_, err := os.Stat(w.bay.Path)
+			b := w.now()
+			if (err == nil) != c.stays || (b != nil) != c.stays {
+				t.Fatalf("stays: folder %v, bay %v", err == nil, b != nil)
+			}
+			if b != nil {
+				got := ""
+				if b.CloseBlocked != nil {
+					got = b.CloseBlocked.Short()
+				}
+				if got != c.reason {
+					t.Errorf("reason %q, want %q", got, c.reason)
+				}
+			}
+			if c.mark == "wanted" && c.file != "" {
 				w.kept("1 ignored file")
 			}
 		})
+	}
+}
+
+// A copy of the checkout's file does not keep a bay, whether its item was
+// closed or it lost its last window.
+func TestIntegration_ACopyOfTheCheckoutsFileDoesNotKeepTheBay(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		for _, edited := range []bool{false, true} {
+			t.Run(fmt.Sprintf("emptied %v, edited %v", empty, edited), func(t *testing.T) {
+				w := realWorld(t)
+				w.newBay("other")
+				m, err := w.eng.LoadManifest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkout := m.FindDock("lab").Path
+				w.write(filepath.Join(checkout, ".worktreeinclude"), ".env\n")
+				w.write(filepath.Join(checkout, ".env"), "secret")
+				text := "secret"
+				if edited {
+					text = "edited"
+				}
+				w.write(filepath.Join(w.bay.Path, ".env"), text)
+				if !empty {
+					if edited {
+						w.kept("1 ignored file")
+					} else {
+						w.gone()
+					}
+					return
+				}
+				w.item.Status, w.item.Cleanup = "open", ""
+				w.emptied(t)
+				if (w.now() != nil) != edited {
+					t.Errorf("the bay stays: %v", w.now() != nil)
+				}
+			})
+		}
 	}
 }
 
