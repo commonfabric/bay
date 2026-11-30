@@ -64,6 +64,14 @@ type Interface interface {
 	Fetch(path string) error
 	IsMergedIntoDefault(path, branch string) (bool, error)
 
+	// BranchLanded reports whether every commit of a local branch is on a
+	// remote branch, or is on the remote default branch as an equal patch.
+	BranchLanded(path, branch string) (bool, error)
+
+	// BranchIsHead reports whether a local branch names the commit that is
+	// checked out at path.
+	BranchIsHead(path, branch string) (bool, error)
+
 	// Default branch
 	DefaultBranch(repoPath string) (string, error)
 }
