@@ -1170,3 +1170,59 @@ func (f *fixture) dock() *manifest.Dock {
 	}
 	return m.FindDock("labs")
 }
+
+// One window is the bay's, and another that it records is not.
+func TestOneOfTwoWindowsIsAnothers(t *testing.T) {
+	for name, attrs := range map[string]func(win, pane string) manifest.TmuxAttrs{
+		"window": func(win, pane string) manifest.TmuxAttrs { return manifest.TmuxAttrs{WindowID: win, PaneID: "%999"} },
+		"pane":   func(win, pane string) manifest.TmuxAttrs { return manifest.TmuxAttrs{WindowID: "@999", PaneID: pane} },
+	} {
+		f := setup(t)
+		if err := f.tmux.NewSession("_docket"); err != nil {
+			t.Fatal(err)
+		}
+		win, _ := f.tmux.NewWindow("_docket", "view", "/elsewhere")
+		panes, _ := f.tmux.ListPanes(win)
+		a := attrs(win, panes[0].ID)
+		f.change(func(b *manifest.Bay) {
+			b.Surfaces = append(b.Surfaces, manifest.Surface{ID: 9, Name: "more", Tmux: &a})
+		})
+		if b := f.wantKept(manifest.BlockSession); b.Detail != "session unknown" {
+			t.Errorf("%s: %+v", name, b)
+		}
+	}
+	// One that tmux does not have is gone, and the other is looked at.
+	f := setup(t)
+	f.change(func(b *manifest.Bay) {
+		b.Surfaces = append(b.Surfaces, manifest.Surface{ID: 9, Name: "more", Tmux: &manifest.TmuxAttrs{WindowID: "@999", PaneID: "%999"}})
+	})
+	f.wantClosed()
+}
+
+// readsIgnored counts the questions about ignored files that read them.
+type readsIgnored struct {
+	*git.Mock
+	n *int
+}
+
+func (r readsIgnored) IgnoredFiles(path string, re git.Rebuildable) (git.Ignored, error) {
+	if !re.NoHash {
+		*r.n++
+	}
+	return r.Mock.IgnoredFiles(path, re)
+}
+
+func TestCleanupReadsNoIgnoredFile(t *testing.T) {
+	f := setup(t)
+	n := 0
+	f.eng.Git = readsIgnored{f.git, &n}
+	f.wantClosed()
+	if n != 0 {
+		t.Errorf("%d times", n)
+	}
+	f = setup(t)
+	f.eng.Git = readsIgnored{f.git, &n}
+	if _, err := f.eng.ContentOf(f.dock(), f.now()); err != nil || n != 1 {
+		t.Errorf("what is shown does not include the content: %d %v", n, err)
+	}
+}

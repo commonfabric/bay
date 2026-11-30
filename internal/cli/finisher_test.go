@@ -35,6 +35,7 @@ func TestFinisher(t *testing.T) {
 		sys    *finishSystem
 		bay    *manifest.Bay
 		closed bool
+		agreed string // what the person was shown to run there
 		mp     string
 	}
 	edit := func(w *world, do func(*manifest.Bay)) {
@@ -79,6 +80,14 @@ func TestFinisher(t *testing.T) {
 			edit(w, func(b *manifest.Bay) { b.Surfaces[0].Tmux.WindowID, b.Surfaces[0].Tmux.PaneID = win, panes[0].ID })
 			w.bay.Surfaces[0].Tmux.WindowID = win
 		}, none, false, ""},
+		"a window that is not its own, agreed to": {func(w *world) {
+			_ = w.tmux.NewSession("_docket")
+			win, _ := w.tmux.NewWindow("_docket", "view", "/elsewhere")
+			panes, _ := w.tmux.ListPanes(win)
+			edit(w, func(b *manifest.Bay) { b.Surfaces[0].Tmux.WindowID, b.Surfaces[0].Tmux.PaneID = win, panes[0].ID })
+			w.bay.Surfaces[0].Tmux.WindowID = win
+			w.agreed = "session unknown"
+		}, none, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -105,6 +114,9 @@ func TestFinisher(t *testing.T) {
 			shown := inspectBay(w.eng, ref)
 			if w.sys.proc.Comm == "vim" {
 				shown.Session = "running vim"
+			}
+			if w.agreed != "" {
+				shown.Session = w.agreed
 			}
 			c.later(w)
 			_, err = finishWith(docket.Finish{Item: "job", Bays: []docket.FinishBay{shown}},
