@@ -21,6 +21,8 @@ type repoState struct {
 	unmerged        int
 	dirtyFiles      int
 	head            string
+	ignoredFiles    Ignored
+	ignoredErr      error
 	otherBase       bool
 	remoteGone      bool
 	prStates        map[string]string
@@ -314,6 +316,16 @@ func (m *Mock) Head(path string) (string, error) {
 func (m *Mock) Snapshot(path string) (string, error) {
 	m.record("Snapshot", path)
 	return m.repo(path).head, m.repo(path).checkErr
+}
+
+func (m *Mock) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error) {
+	m.record("IgnoredFiles", append([]string{path}, rebuildable.Dirs...)...)
+	return m.repo(path).ignoredFiles, m.repo(path).ignoredErr
+}
+
+// SetIgnoredFiles configures what IgnoredFiles finds.
+func (m *Mock) SetIgnoredFiles(path string, found Ignored, err error) {
+	m.repo(path).ignoredFiles, m.repo(path).ignoredErr = found, err
 }
 
 func (m *Mock) PRBaseIsDefault(path, pr string) (bool, error) {

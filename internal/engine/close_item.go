@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
@@ -26,10 +28,42 @@ func surfacesOf(bay *manifest.Bay) string {
 	return b.String()
 }
 
+// maxIgnoredNames is how many ignored names a reason holds.
+const maxIgnoredNames = 30
+
+// Ignored finds what git ignores in the bay's worktree, apart from what
+// can be made again.
+func (e *Engine) Ignored(dock *manifest.Dock, bay *manifest.Bay) (git.Ignored, error) {
+	dirs, err := config.Rebuildable(e.Config, dock.Name, config.ExpandPath(dock.Path))
+	if err != nil {
+		return git.Ignored{}, err
+	}
+	return e.Git.IgnoredFiles(bay.Path, git.Rebuildable{
+		Dirs: dirs,
+		// What ensureBayAwareness writes in a file that was not there.
+		Files: map[string]string{"CLAUDE.local.md": bayAwarenessBlock + "\n"},
+	})
+}
+
+// ContentOf names the whole content of the bay's worktree, what git ignores
+// included, apart from what can be made again.
+func (e *Engine) ContentOf(dock *manifest.Dock, bay *manifest.Bay) (string, error) {
+	snapshot, err := e.Git.Snapshot(bay.Path)
+	if err != nil {
+		return "", err
+	}
+	ignored, err := e.Ignored(dock, bay)
+	if err != nil {
+		return "", err
+	}
+	return snapshot + " " + ignored.Hash, nil
+}
+
 // InspectClose says what closing the bay would lose, from git alone: its
-// uncommitted files, and its commits that are not merged. It returns nil
+// uncommitted files, its commits that are not merged, and the files that
+// git ignores and that cannot be made again. It returns nil
 // when there is nothing. A check that cannot be made is a BlockError.
-func (e *Engine) InspectClose(bay *manifest.Bay) *manifest.CloseBlock {
+func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.CloseBlock {
 	if bay.Type != manifest.BayTypeWorktree {
 		return nil
 	}
@@ -51,7 +85,16 @@ func (e *Engine) InspectClose(bay *manifest.Bay) *manifest.CloseBlock {
 	if err != nil {
 		return failed(err)
 	}
-	block := &manifest.CloseBlock{Files: files, Commits: commits, Branch: branch}
+	ignored, err := e.Ignored(dock, bay)
+	if err != nil {
+		return failed(err)
+	}
+	names := ignored.Names
+	if len(names) > maxIgnoredNames {
+		names = append(append([]string{}, names[:maxIgnoredNames]...), fmt.Sprintf("and %d more", len(names)-maxIgnoredNames))
+	}
+	block := &manifest.CloseBlock{Files: files, Commits: commits, Branch: branch,
+		Ignored: ignored.Count, IgnoredNames: strings.Join(names, "\n")}
 	if bay.Worktree != nil {
 		block.PR = bay.Worktree.PR
 	}
@@ -60,6 +103,8 @@ func (e *Engine) InspectClose(bay *manifest.Bay) *manifest.CloseBlock {
 		block.Kind = manifest.BlockFiles
 	case commits > 0:
 		block.Kind = manifest.BlockCommits
+	case ignored.Count > 0:
+		block.Kind = manifest.BlockIgnored
 	default:
 		return nil
 	}
@@ -70,7 +115,7 @@ func (e *Engine) InspectClose(bay *manifest.Bay) *manifest.CloseBlock {
 // nil when nothing in its worktree does. The worktree must be clean. Its
 // commits must be on the default branch or in a merged PR; for a dropped
 // item it is enough that they are pushed.
-func (e *Engine) CheckClose(bay *manifest.Bay, dropped bool) *manifest.CloseBlock {
+func (e *Engine) CheckClose(dock *manifest.Dock, bay *manifest.Bay, dropped bool) *manifest.CloseBlock {
 	if bay.Type != manifest.BayTypeWorktree {
 		return nil
 	}
@@ -91,12 +136,20 @@ func (e *Engine) CheckClose(bay *manifest.Bay, dropped bool) *manifest.CloseBloc
 				Detail: "the branch " + bay.Worktree.Branch + " is recorded and is not checked out"}
 		}
 	}
-	block := e.InspectClose(bay)
+	block := e.InspectClose(dock, bay)
 	if block == nil || block.Kind != manifest.BlockCommits {
 		return block
 	}
 	failed := func(err error) *manifest.CloseBlock {
 		block.Kind, block.Detail = manifest.BlockError, err.Error()
+		return block
+	}
+	// landed is the reason that is left when the commits are none.
+	landed := func() *manifest.CloseBlock {
+		if block.Ignored == 0 {
+			return nil
+		}
+		block.Kind, block.Commits = manifest.BlockIgnored, 0
 		return block
 	}
 	// When GitHub cannot be asked about the PR, commits that are not
@@ -114,7 +167,7 @@ func (e *Engine) CheckClose(bay *manifest.Bay, dropped bool) *manifest.CloseBloc
 				return failed(baseErr)
 			}
 			if onDefault {
-				return nil
+				return landed()
 			}
 		}
 		lookup = err
@@ -136,7 +189,7 @@ func (e *Engine) CheckClose(bay *manifest.Bay, dropped bool) *manifest.CloseBloc
 			return failed(err)
 		}
 		if pushed {
-			return nil
+			return landed()
 		}
 		return block
 	}
@@ -230,7 +283,16 @@ func (e *Engine) CloseForItem(dockName, bayID, item, path, head string, still fu
 		if now != surfaces {
 			return added
 		}
-		if path != "" {
+		m, err := e.LoadManifest()
+		if err != nil {
+			return err
+		}
+		bay, err := namedBay(m, dockName, bayID, item, path)
+		if err != nil {
+			return err
+		}
+		lastDock, last = *m.FindDock(dockName), *bay
+		if path != "" && bay.Type == manifest.BayTypeWorktree {
 			now, err := e.Git.Head(path)
 			if err != nil {
 				return err
@@ -245,14 +307,19 @@ func (e *Engine) CloseForItem(dockName, bayID, item, path, head string, still fu
 			if files > 0 {
 				return fmt.Errorf("files were changed while it was being closed")
 			}
+			ignored, err := e.Ignored(&lastDock, &last)
+			if err != nil {
+				return err
+			}
+			if ignored.Count > 0 {
+				return fmt.Errorf("ignored files were added while it was being closed")
+			}
 		}
 		// The checks take time: the claim and the windows are read last.
-		m, err := e.LoadManifest()
-		if err != nil {
+		if m, err = e.LoadManifest(); err != nil {
 			return err
 		}
-		bay, err := namedBay(m, dockName, bayID, item, path)
-		if err != nil {
+		if bay, err = namedBay(m, dockName, bayID, item, path); err != nil {
 			return err
 		}
 		if !beingClosed(bay) || surfacesOf(bay) != surfaces {
@@ -325,8 +392,9 @@ func (e *Engine) recordRefusedClose(dockName, bayID string, cause error) {
 	if bay == nil {
 		return
 	}
-	block := e.InspectClose(bay)
-	if block == nil || block.Kind == manifest.BlockError {
+	block := e.InspectClose(dock, bay)
+	// Ignored files do not stop the close of an emptied bay.
+	if block == nil || block.Kind == manifest.BlockError || block.Kind == manifest.BlockIgnored {
 		block = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: cause.Error()}
 	}
 	_ = e.SetCloseBlock(dockName, bayID, "", block)

@@ -134,12 +134,17 @@ func openBeneath(items map[string]Item, rootOrder []string, name string) []strin
 	return open
 }
 
+// ignoredText counts and names the ignored files of a reason.
+func ignoredText(b *manifest.CloseBlock) string {
+	return count(b.Ignored, "ignored file") + " (" + strings.ReplaceAll(b.IgnoredNames, "\n", ", ") + ")"
+}
+
 // Loss says what closing a bay now would lose, from what was found in its
 // worktree, and whether the close must be forced. A nil block holds
-// nothing uncommitted or unmerged.
+// nothing uncommitted, ignored or unmerged.
 func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 	if b == nil {
-		return ref + ": no uncommitted files or unmerged commits", false
+		return ref + ": no uncommitted or ignored files, and no unmerged commits", false
 	}
 	if b.Kind == manifest.BlockError {
 		return ref + ": not checked (" + b.Detail + "), so it is left", false
@@ -147,6 +152,9 @@ func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 	var parts []string
 	if b.Files > 0 {
 		parts = append(parts, "loses "+count(b.Files, "uncommitted file"))
+	}
+	if b.Ignored > 0 {
+		parts = append(parts, "loses "+ignoredText(b))
 	}
 	if b.Commits > 0 {
 		commits := count(b.Commits, "unmerged commit")
@@ -156,7 +164,8 @@ func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 			parts = append(parts, commits+" may be left only on branch "+b.Branch)
 		}
 	}
-	return ref + ": " + strings.Join(parts, "; "), true
+	// git removes ignored files without being forced.
+	return ref + ": " + strings.Join(parts, "; "), b.Kind != manifest.BlockIgnored
 }
 
 // Finish is a half-closed item's bays to close now.
@@ -364,11 +373,14 @@ func (s *Sidebar) markClosed(row *Row, item Item) {
 // baySpan says a bay's state on the page of a half-closed item.
 func bayLeft(ref string, b *manifest.CloseBlock) string {
 	if b == nil {
-		return ref + ": no uncommitted files, and every commit is merged"
+		return ref + ": no uncommitted or ignored files, and every commit is merged"
 	}
 	var parts []string
 	if b.Files > 0 {
 		parts = append(parts, count(b.Files, "uncommitted file"))
+	}
+	if b.Ignored > 0 {
+		parts = append(parts, ignoredText(b))
 	}
 	if b.Commits > 0 {
 		parts = append(parts, count(b.Commits, "commit")+" not merged")

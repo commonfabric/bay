@@ -385,20 +385,40 @@ does it, at least a minute after the item was closed, for each bay that:
   program but a language server: an MCP server that Claude runs as a
   program keeps the bay, shown as `running node`. A Codex session is
   idle when every turn begun in the bay's folder has ended. What cannot
-  be told keeps the bay.
+  be told keeps the bay;
+- holds no file that git ignores, such as `.env` or a folder of results.
+  Folders that are made again do not count: `.venv`, `node_modules`,
+  `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`, at any
+  depth, and those named as below. One that is a symlink, that git tracks
+  a file in, or that holds a git repository counts all the same.
+  `CLAUDE.local.md` at the root does not count while it holds only what
+  bay wrote. A submodule that is checked out counts.
 
-Files that git ignores are not looked at, and go with the worktree.
+To name more folders that are made again, list them for the dock in
+bay's config:
+
+```toml
+[docks.loom]
+rebuildable = ["target", ".tox"]
+```
+
+A repository can name them in its `.bay.toml`, as
+`rebuildable = ["target"]`. That file is used only when the dock trusts
+it (`trust_repo_bay_toml = true`), and is read from the dock's checkout,
+not from the bay. A name is one folder's name, with no `/` and no `*`.
+A name that is not valid keeps the bay, shown as `check failed`.
 
 A bay that fails is kept with the reason, and is tried again within a
 minute, and less often, up to every 15 minutes, while nothing in it
-changes. While a bay is being removed, nothing can be started in it. The close is never forced. `F` and `D` in the view, or
+changes. While a bay is being removed, nothing can be started in it. The
+close is never forced. `F` and `D` in the view, or
 `docket close --keep-bays`, close the item and keep its bays.
 
 A closed item with a bay left is half-closed. Its row stays in its place
 at any level, as `◐ name  41 commits`. The reasons are uncommitted files,
-commits not merged, `PR open`, `session working`, `kept by you`,
+commits not merged, ignored files, `PR open`, `session working`, `kept by you`,
 `closing`, `check failed`, and `not cleaned up` for an item closed before
-bay closed items' bays. Uncommitted files and unmerged commits need you:
+bay closed items' bays. Uncommitted files, ignored files and unmerged commits need you:
 the row starts with `▶` and `r` stops there. `bay docket status <item>`
 says more. `docket reopen` stops the cleanup.
 

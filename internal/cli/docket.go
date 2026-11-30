@@ -698,18 +698,23 @@ func inspectBay(eng *engine.Engine, ref string) docket.FinishBay {
 		return found
 	}
 	dock, id, _ := strings.Cut(ref, "/")
-	bay, err := eng.BayShow(dock, id)
+	m, err := eng.LoadManifest()
 	if err != nil {
 		return failed(err)
 	}
+	d := m.FindDock(dock)
+	if d == nil || d.FindBayByID(id) == nil {
+		return failed(fmt.Errorf("bay %s is not found", ref))
+	}
+	bay := d.FindBayByID(id)
 	if bay.Type != manifest.BayTypeWorktree {
 		return found
 	}
-	if found.Snapshot, err = eng.Git.Snapshot(bay.Path); err != nil {
+	if found.Snapshot, err = eng.ContentOf(d, bay); err != nil {
 		return failed(err)
 	}
-	found.Found = eng.InspectClose(bay)
-	after, err := eng.Git.Snapshot(bay.Path)
+	found.Found = eng.InspectClose(d, bay)
+	after, err := eng.ContentOf(d, bay)
 	if err != nil {
 		return failed(err)
 	}
@@ -802,8 +807,9 @@ func finishWith(f docket.Finish, inspect func(ref string) (docket.FinishBay, str
 		// The close is forced only when it must be: for uncommitted files,
 		// and for commits that an unforced close refuses.
 		_, force := docket.Loss(b.Ref, found)
-		_, err := closeOne(docket.BayClose{Item: f.Item, Ref: b.Ref, Force: force && found.Kind != manifest.BlockCommits})
-		if err != nil && force && found.Kind == manifest.BlockCommits {
+		first := force && found.Kind == manifest.BlockFiles
+		_, err := closeOne(docket.BayClose{Item: f.Item, Ref: b.Ref, Force: first})
+		if err != nil && force && !first {
 			_, err = closeOne(docket.BayClose{Item: f.Item, Ref: b.Ref, Force: true})
 		}
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -934,5 +935,85 @@ func TestAReusedWindowOrPaneIDAlone(t *testing.T) {
 		if ok, _ := f.tmux.WindowExists(win); !ok {
 			t.Errorf("%s: another window was killed", name)
 		}
+	}
+}
+
+func TestIgnoredFilesKeepTheBay(t *testing.T) {
+	found := git.Ignored{Count: 3, Names: []string{".env", "out/ (2)"}, Hash: "x"}
+	for _, outcome := range []string{"finished", "dropped"} {
+		f := setup(t)
+		f.item.Outcome = &outcome
+		f.git.SetIgnoredFiles(f.path, found, nil)
+		b := f.wantKept(manifest.BlockIgnored)
+		if b.Short() != "3 ignored files" || !b.NeedsPerson() || b.IgnoredNames != ".env\nout/ (2)" {
+			t.Errorf("%+v", b)
+		}
+		// Merged or pushed commits leave the ignored files as the reason.
+		f.git.SetUnmerged(f.path, 1)
+		withPR(f)
+		f.git.SetLocalHeadInMergedPR(f.path, "7", true)
+		f.wantKept(manifest.BlockIgnored)
+		f.git.SetLocalHeadInMergedPR(f.path, "7", false)
+		f.git.SetPRState(f.path, "7", "OPEN")
+		if outcome == "dropped" {
+			f.wantKept(manifest.BlockIgnored)
+		}
+		f.git.SetLocalHeadInMergedPR(f.path, "7", true)
+		f.git.SetIgnoredFiles(f.path, git.Ignored{}, nil)
+		f.wantClosed()
+	}
+	f := setup(t)
+	f.git.SetIgnoredFiles(f.path, git.Ignored{}, errors.New("cannot be read"))
+	f.wantKept(manifest.BlockError)
+	// Added after the check, and before the removal.
+	for _, at := range []int{2, 3} {
+		f := setup(t)
+		f.onRead = func(n int) {
+			if n == at {
+				f.git.SetIgnoredFiles(f.path, found, nil)
+			}
+		}
+		f.wantKept(manifest.BlockError)
+	}
+	// More names than a reason holds.
+	f = setup(t)
+	many := git.Ignored{Count: 40}
+	for k := range 40 {
+		many.Names = append(many.Names, fmt.Sprint("f", k))
+	}
+	f.git.SetIgnoredFiles(f.path, many, nil)
+	if b := f.wantKept(manifest.BlockIgnored); !strings.HasSuffix(b.IgnoredNames, "f29\nand 10 more") {
+		t.Errorf("%+v", b)
+	}
+}
+
+func TestRebuildableNamesComeFromConfig(t *testing.T) {
+	yes := true
+	for _, trusted := range []bool{false, true} {
+		f := setup(t)
+		m, _ := f.eng.LoadManifest()
+		write := func(dir, text string) {
+			if err := os.WriteFile(filepath.Join(dir, ".bay.toml"), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(m.FindDock("labs").Path, `rebuildable = ["fromrepo"]`)
+		write(f.path, `rebuildable = ["frombay"]`)
+		d := config.DockConfig{Rebuildable: []string{"fromdock"}}
+		if trusted {
+			d.TrustRepoBayToml = &yes
+		}
+		f.eng.Config.Docks["labs"] = d
+		f.wantClosed()
+		args := strings.Join(f.git.Calls("IgnoredFiles")[0].Args, " ")
+		if !strings.Contains(args, "fromdock") || !strings.Contains(args, "node_modules") ||
+			strings.Contains(args, "fromrepo") != trusted || strings.Contains(args, "frombay") {
+			t.Errorf("trusted %v: %s", trusted, args)
+		}
+	}
+	for _, bad := range []string{"", ".", "..", "a/b", "*", ".git"} {
+		f := setup(t)
+		f.eng.Config.Docks["labs"] = config.DockConfig{Rebuildable: []string{bad}}
+		f.wantKept(manifest.BlockError)
 	}
 }

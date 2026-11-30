@@ -22,6 +22,8 @@ func TestCloseArgs(t *testing.T) {
 
 func TestFinishForcesOnlyWhatThePersonWasShown(t *testing.T) {
 	files := &manifest.CloseBlock{Kind: manifest.BlockFiles, Files: 3}
+	ignored := &manifest.CloseBlock{Kind: manifest.BlockIgnored, Ignored: 2, IgnoredNames: ".env\nkey"}
+	both := &manifest.CloseBlock{Kind: manifest.BlockCommits, Commits: 1, Ignored: 2, IgnoredNames: ".env\nkey"}
 	failed := &manifest.CloseBlock{Kind: manifest.BlockError, Detail: "no"}
 	commits := &manifest.CloseBlock{Kind: manifest.BlockCommits, Commits: 2}
 	for name, c := range map[string]struct {
@@ -40,6 +42,10 @@ func TestFinishForcesOnlyWhatThePersonWasShown(t *testing.T) {
 		"another item's bay":         {files, files, "other", true, nil, ""},
 		"same counts, other content": {files, files, "job", true, nil, "other"},
 		"commits, other content":     {commits, commits, "job", true, nil, "other"},
+		"ignored files":              {ignored, ignored, "job", false, []bool{false}, ""},
+		"ignored, refused":           {ignored, ignored, "job", true, []bool{false}, ""},
+		"ignored and commits":        {both, both, "job", true, []bool{false, true}, ""},
+		"ignored, other content":     {ignored, ignored, "job", true, nil, "other"},
 		"unchecked":                  {failed, failed, "job", true, nil, ""},
 		"clean and refused":          {nil, nil, "job", true, []bool{false}, ""},
 	} {

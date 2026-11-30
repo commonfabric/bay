@@ -6,6 +6,7 @@ import "fmt"
 const (
 	BlockFiles   = "files"   // uncommitted files
 	BlockCommits = "commits" // commits that are not merged
+	BlockIgnored = "ignored" // files that git ignores
 	BlockPR      = "pr"      // an open PR holds the commits
 	BlockSession = "session" // a session is working, or may be
 	BlockError   = "error"   // a check could not be made, or the close failed
@@ -14,12 +15,16 @@ const (
 // CloseBlock says why bay could not close a bay: the bay was emptied, or
 // its item was closed.
 type CloseBlock struct {
-	Kind    string `json:"kind"`
-	Detail  string `json:"detail,omitempty"` // on BlockSession and BlockError, what was found
-	Files   int    `json:"files,omitempty"`
-	Commits int    `json:"commits,omitempty"`
-	PR      string `json:"pr,omitempty"`
-	Branch  string `json:"branch,omitempty"` // empty when HEAD is detached
+	Kind   string `json:"kind"`
+	Detail string `json:"detail,omitempty"` // on BlockSession and BlockError, what was found
+	Files  int    `json:"files,omitempty"`
+	// Ignored counts the files that git ignores, and IgnoredNames names
+	// them, one to a line, a folder with the number of files in it.
+	Ignored      int    `json:"ignored,omitempty"`
+	IgnoredNames string `json:"ignored_names,omitempty"`
+	Commits      int    `json:"commits,omitempty"`
+	PR           string `json:"pr,omitempty"`
+	Branch       string `json:"branch,omitempty"` // empty when HEAD is detached
 }
 
 // Short is the reason in the few words a row has room for.
@@ -33,6 +38,8 @@ func (b *CloseBlock) Short() string {
 	switch b.Kind {
 	case BlockFiles:
 		return plural(b.Files, "file")
+	case BlockIgnored:
+		return plural(b.Ignored, "ignored file")
 	case BlockCommits:
 		return plural(b.Commits, "commit")
 	case BlockPR:
@@ -48,7 +55,7 @@ func (b *CloseBlock) Short() string {
 
 // NeedsPerson reports whether only the person can settle the reason.
 func (b *CloseBlock) NeedsPerson() bool {
-	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits)
+	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits || b.Kind == BlockIgnored)
 }
 
 // Same reports whether two reasons are equal; either may be nil.

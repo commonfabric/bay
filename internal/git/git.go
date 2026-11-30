@@ -77,6 +77,9 @@ type Interface interface {
 	// index, and the files, untracked ones included and ignored ones not.
 	// It is the same only while none of them changes.
 	Snapshot(path string) (string, error)
+	// IgnoredFiles finds what git ignores in a worktree, apart from what
+	// can be made again.
+	IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error)
 	// PRBaseIsDefault reports whether a PR is against the default branch.
 	PRBaseIsDefault(path, pr string) (bool, error)
 	// RemoteHasHead asks the remote whether the branch checked out, or the

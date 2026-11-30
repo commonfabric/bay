@@ -465,10 +465,12 @@ func TestLoss(t *testing.T) {
 		want  string
 		force bool
 	}{
-		{nil, "bay/b5: no uncommitted files or unmerged commits", false},
+		{nil, "bay/b5: no uncommitted or ignored files, and no unmerged commits", false},
 		// What could not be checked cannot be named, so it is not forced.
 		{&manifest.CloseBlock{Kind: manifest.BlockError, Detail: "offline", Files: 2}, "bay/b5: not checked (offline), so it is left", false},
 		{&manifest.CloseBlock{Kind: manifest.BlockFiles, Files: 2}, "bay/b5: loses 2 uncommitted files", true},
+		{&manifest.CloseBlock{Kind: manifest.BlockIgnored, Ignored: 3, IgnoredNames: ".env\nout/ (2)"},
+			"bay/b5: loses 3 ignored files (.env, out/ (2))", false},
 	} {
 		if text, force := Loss("bay/b5", c.b); text != c.want || force != c.force {
 			t.Errorf("%q %v, want %q %v", text, force, c.want, c.force)
@@ -482,6 +484,25 @@ func TestXOnAHalfClosedItemSaysWhatItEnds(t *testing.T) {
 	screen(t, s, 36, 24)
 	s.AskFinish(Finish{Item: "half", Bays: []FinishBay{{Ref: "bay/b5", Session: "session working"}}})
 	if out := strings.Join(strings.Fields(screen(t, s, 36, 24)), " "); !strings.Contains(out, "session working") {
+		t.Error(out)
+	}
+}
+
+func TestIgnoredFilesAreNamedAndNeedThePerson(t *testing.T) {
+	b := &manifest.CloseBlock{Kind: manifest.BlockIgnored, Ignored: 3, IgnoredNames: ".env\nout/ (2)"}
+	item := Item{Name: "half", Status: "closed", Cleanup: "wanted", Sites: []Site{{Kind: "bay", Ref: "bay/b5"}}}
+	reason, needs, half := HalfClosed(item, Facts{Blocks: map[string]*manifest.CloseBlock{"bay/b5": b}})
+	if reason != "3 ignored files" || !needs || !half {
+		t.Error(reason, needs, half)
+	}
+	if got := bayLeft("bay/b5", b); !strings.Contains(got, "3 ignored files (.env, out/ (2))") {
+		t.Error(got)
+	}
+	s := closedList()
+	goTo(t, s, "half")
+	screen(t, s, 36, 24)
+	s.AskFinish(Finish{Item: "half", Bays: []FinishBay{{Ref: "bay/b5", Found: b}}})
+	if out := strings.Join(strings.Fields(screen(t, s, 36, 24)), " "); !strings.Contains(out, ".env") || !strings.Contains(out, "out/ (2)") {
 		t.Error(out)
 	}
 }

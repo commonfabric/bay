@@ -79,6 +79,8 @@ func find(items map[string]docket.Item, name string) (docket.Item, bool) {
 
 // Run makes one pass over the bays.
 func (c *Cleaner) Run() {
+	// Config that cannot be read leaves what was read before.
+	_ = c.Engine.ReloadConfig()
 	items, err := c.Items()
 	if err != nil {
 		return
@@ -144,13 +146,15 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 	if item.Outcome != nil {
 		outcome = *item.Outcome
 	}
-	state := fmt.Sprint(bay.Path, head, files, item.ClosedAt, outcome)
+	// A failure to read this is found again by CheckClose.
+	ignored, _ := c.Engine.Ignored(dock, bay)
+	state := fmt.Sprint(bay.Path, head, files, ignored.Count, item.ClosedAt, outcome)
 	last, waited := c.checks[key]
 	if waited && last.state == state && bay.CloseBlocked != nil &&
 		bay.CloseBlocked.Kind != manifest.BlockSession && c.Now().Before(last.next) {
 		return
 	}
-	if b := c.Engine.CheckClose(bay, outcome == "dropped"); b != nil {
+	if b := c.Engine.CheckClose(dock, bay, outcome == "dropped"); b != nil {
 		wait := time.Minute
 		if waited && last.state == state {
 			wait = min(last.wait*2, maxBackoff)
@@ -202,8 +206,10 @@ func (c *Cleaner) recheck(dock *manifest.Dock, bay *manifest.Bay, item docket.It
 	if item.Status == "closed" && item.Cleanup == "wanted" {
 		return // closed too lately to be looked at
 	}
-	if len(bay.Surfaces) == 0 && c.Engine.InspectClose(bay) != nil {
-		return
+	if len(bay.Surfaces) == 0 {
+		if b := c.Engine.InspectClose(dock, bay); b != nil && b.Kind != manifest.BlockIgnored {
+			return
+		}
 	}
 	_ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, nil)
 }
