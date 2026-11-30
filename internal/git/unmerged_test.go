@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeCommit(t *testing.T, clone, name string) {
@@ -122,4 +123,68 @@ func TestReal_SnapshotChangesWithTheContentAndNotTheCounts(t *testing.T) {
 	take("committed")
 	gitRun(t, "-C", clone, "commit", "--amend", "-m", "b")
 	take("amended")
+}
+
+func TestReal_RemoteHasHead(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := &Real{}
+	want := func(want bool, when string) {
+		t.Helper()
+		if got, err := r.RemoteHasHead(clone); err != nil || got != want {
+			t.Errorf("%s: %v, %v", when, got, err)
+		}
+	}
+	gitRun(t, "-C", clone, "checkout", "-b", "work")
+	writeCommit(t, clone, "x")
+	want(false, "not pushed")
+	gitRun(t, "-C", clone, "push", "-u", "origin", "work")
+	want(true, "pushed")
+	writeCommit(t, clone, "y")
+	want(false, "ahead")
+	gitRun(t, "-C", clone, "reset", "--hard", "HEAD~1")
+	// Deleted on the remote, while the local copy of it stays.
+	remote, err := gitOutput(clone, "remote", "get-url", "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", remote, "update-ref", "-d", "refs/heads/work")
+	if _, err := revParse(clone, "origin/work"); err != nil {
+		t.Fatal("the local copy is gone")
+	}
+	want(false, "deleted on the remote")
+	gitRun(t, "-C", clone, "checkout", "--detach")
+	want(false, "detached")
+}
+
+func TestANetworkCommandIsStopped(t *testing.T) {
+	old := networkTimeout
+	networkTimeout = 200 * time.Millisecond
+	defer func() { networkTimeout = old }()
+	start := time.Now()
+	// The child of the shell keeps the output open after the shell is killed.
+	if _, err := network("sh", "-c", "sleep 20; echo").CombinedOutput(); err == nil {
+		t.Error("no error")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %v", took)
+	}
+}
+
+func TestReal_PRBaseIsDefault(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := &Real{}
+	main, err := r.DefaultBranch(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for base, want := range map[string]bool{main: true, "feature": false} {
+		if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\necho "+base+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.PRBaseIsDefault(clone, "#7"); err != nil || got != want {
+			t.Errorf("%s: %v, %v", base, got, err)
+		}
+	}
 }

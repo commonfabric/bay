@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Real implements Interface by executing git commands via os/exec.
@@ -245,7 +247,7 @@ func (r *Real) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 	if _, lookErr := exec.LookPath("gh"); lookErr != nil {
 		return false, fmt.Errorf("gh not installed")
 	}
-	cmd := exec.Command("gh", "pr", "view", pr, "--json", "state,headRefOid,mergedAt")
+	cmd := network("gh", "pr", "view", pr, "--json", "state,headRefOid,mergedAt")
 	cmd.Dir = path
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -366,9 +368,65 @@ func (r *Real) Snapshot(path string) (string, error) {
 	return strings.Join([]string{head, branch, index, files}, " "), nil
 }
 
+// networkTimeout bounds each command that asks the remote or GitHub. A
+// var so that tests can set it.
+var networkTimeout = time.Minute
+
+// network is exec.Command for a program that uses the network. The program
+// is stopped when it takes longer than networkTimeout. What it started may
+// hold its output open, so the wait for that is bounded too.
+func network(name string, args ...string) *exec.Cmd {
+	ctx, cancel := context.WithTimeout(context.Background(), networkTimeout)
+	context.AfterFunc(ctx, cancel)
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+// PRBaseIsDefault reports whether a PR is against the default branch.
+func (r *Real) PRBaseIsDefault(path, pr string) (bool, error) {
+	cmd := network("gh", "pr", "view", strings.TrimPrefix(pr, "#"), "--json", "baseRefName", "--jq", ".baseRefName")
+	cmd.Dir = path
+	out, err := cmd.Output()
+	if err != nil {
+		return false, fmt.Errorf("gh pr view %s: %w", pr, err)
+	}
+	main, err := r.DefaultBranch(path)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == main, nil
+}
+
+// RemoteHasHead asks the remote whether it has HEAD on its branch now.
+func (r *Real) RemoteHasHead(path string) (bool, error) {
+	branch, err := r.CurrentBranch(path)
+	if err != nil || branch == "" {
+		return false, err
+	}
+	refs := []string{"refs/heads/" + branch}
+	if up, err := gitOutput(path, "rev-parse", "--symbolic-full-name", "@{upstream}"); err == nil {
+		if name, ok := strings.CutPrefix(up, "refs/remotes/origin/"); ok {
+			refs = append(refs, "refs/heads/"+name)
+		}
+	}
+	out, err := network("git", append([]string{"-C", path, "ls-remote", "origin"}, refs...)...).Output()
+	if err != nil {
+		return false, fmt.Errorf("git ls-remote: %w", err)
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		sha, _, ok := strings.Cut(line, "\t")
+		// A commit that has not been fetched cannot be compared.
+		if ok && exec.Command("git", "-C", path, "merge-base", "--is-ancestor", "HEAD", sha).Run() == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // PRState returns a PR's state as gh reports it.
 func (r *Real) PRState(path, pr string) (string, error) {
-	cmd := exec.Command("gh", "pr", "view", strings.TrimPrefix(pr, "#"), "--json", "state", "--jq", ".state")
+	cmd := network("gh", "pr", "view", strings.TrimPrefix(pr, "#"), "--json", "state", "--jq", ".state")
 	cmd.Dir = path
 	out, err := cmd.Output()
 	if err != nil {
@@ -536,7 +594,7 @@ func (r *Real) PRForBranch(path, branch string) (string, error) {
 	if _, lookErr := exec.LookPath("gh"); lookErr != nil {
 		return "", fmt.Errorf("gh not installed")
 	}
-	cmd := exec.Command("gh", "pr", "view", branch, "--json", "number", "-q", ".number")
+	cmd := network("gh", "pr", "view", branch, "--json", "number", "-q", ".number")
 	cmd.Dir = path
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -553,7 +611,7 @@ func (r *Real) PRForBranch(path, branch string) (string, error) {
 }
 
 func (r *Real) Fetch(path string) error {
-	cmd := exec.Command("git", "-C", path, "fetch", "--quiet")
+	cmd := network("git", "-C", path, "fetch", "--quiet")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch: %s: %w", strings.TrimSpace(string(out)), err)
 	}

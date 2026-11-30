@@ -36,7 +36,7 @@ func TestItemAllSaysWhyABayCouldNotBeClosed(t *testing.T) {
 
 // A test binary never gets a cleanup, whatever data it uses.
 func TestNoCleanupInATest(t *testing.T) {
-	if itemCleanup() != nil {
+	if itemCleanup("") != nil {
 		t.Error("the cleanup runs in a test")
 	}
 }

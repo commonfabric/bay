@@ -65,3 +65,19 @@ func TestFinishForcesOnlyWhatThePersonWasShown(t *testing.T) {
 		})
 	}
 }
+
+func TestFinishEndsOnlyASessionThePersonWasShown(t *testing.T) {
+	for _, c := range []struct {
+		shown, now string
+		closes     bool
+	}{{"", "", true}, {"session working", "session working", true}, {"session working", "", true},
+		{"", "session working", false}, {"running vim", "session working", false}} {
+		closed := false
+		_, err := finishWith(docket.Finish{Item: "job", Bays: []docket.FinishBay{{Ref: "bay/b5", Session: c.shown}}},
+			func(string) (docket.FinishBay, string) { return docket.FinishBay{Session: c.now}, "job" },
+			func(docket.BayClose) (string, error) { closed = true; return "", nil })
+		if closed != c.closes || (err == nil) != c.closes {
+			t.Errorf("%+v: closed %v, %v", c, closed, err)
+		}
+	}
+}

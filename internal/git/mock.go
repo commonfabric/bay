@@ -21,6 +21,8 @@ type repoState struct {
 	unmerged        int
 	dirtyFiles      int
 	head            string
+	otherBase       bool
+	remoteGone      bool
 	prStates        map[string]string
 	fetchErr        error
 	checkErr        error
@@ -313,6 +315,22 @@ func (m *Mock) Snapshot(path string) (string, error) {
 	m.record("Snapshot", path)
 	return m.repo(path).head, m.repo(path).checkErr
 }
+
+func (m *Mock) PRBaseIsDefault(path, pr string) (bool, error) {
+	m.record("PRBaseIsDefault", path, pr)
+	return !m.repo(path).otherBase, nil
+}
+
+// SetPRBaseOther makes PRs at path be against another branch than the default.
+func (m *Mock) SetPRBaseOther(path string) { m.repo(path).otherBase = true }
+
+func (m *Mock) RemoteHasHead(path string) (bool, error) {
+	m.record("RemoteHasHead", path)
+	return !m.repo(path).remoteGone, nil
+}
+
+// SetRemoteGone makes the remote no longer have the branch checked out.
+func (m *Mock) SetRemoteGone(path string) { m.repo(path).remoteGone = true }
 
 func (m *Mock) PRState(path, pr string) (string, error) {
 	m.record("PRState", path, pr)

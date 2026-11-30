@@ -833,10 +833,13 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 }
 
 func (e *Engine) BayClose(dockName, bayID string, force bool) error {
-	return e.bayClose(dockName, bayID, force, nil)
+	return e.bayClose(dockName, bayID, force, nil, nil)
 }
 
-func (e *Engine) bayClose(dockName, bayID string, force bool, confirm func() error) error {
+// bayClose closes a bay. With own, which is asked immediately before each
+// kill, only the windows it says are the bay's own are killed, and no
+// window is renamed.
+func (e *Engine) bayClose(dockName, bayID string, force bool, confirm func() error, own func(windowID string) bool) error {
 	result, err := e.closeBayStateConfirmed(dockName, bayID, force, nil, confirm)
 	if err != nil {
 		return err
@@ -849,12 +852,18 @@ func (e *Engine) bayClose(dockName, bayID string, force bool, confirm func() err
 	// it's running in one of these panes, but the user-visible state is
 	// already correct.
 	for _, id := range result.windowIDs {
+		if own != nil && !own(id) {
+			continue
+		}
 		if !manifest.IsReservedBayID(bayID) {
 			e.ensureHomeIfLastWindow(dockName, id)
 		}
 		_ = e.Tmux.KillWindow(id)
 	}
 
+	if own != nil {
+		return nil
+	}
 	// Re-evaluate tab name lengths now that bay count changed.
 	e.refreshDockWindowNamesByName(dockName)
 	return nil

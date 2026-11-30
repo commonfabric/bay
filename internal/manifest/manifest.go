@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/commonfabric/bay/internal/config"
 )
@@ -1006,7 +1007,11 @@ func (b *Bay) FindSurfaceByID(id int) *Surface {
 }
 
 // AddSurface adds a surface with an auto-assigned ID. Returns the assigned ID.
+// A bay that cleanup is removing gets none.
 func (b *Bay) AddSurface(s Surface) (int, error) {
+	if b.BeingClosed(time.Now().Unix()) {
+		return 0, ErrBayClosing
+	}
 	if b.FindSurface(s.Name) != nil {
 		return 0, fmt.Errorf("surface %q already exists in bay %q", s.Name, b.Name)
 	}

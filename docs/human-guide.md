@@ -376,15 +376,22 @@ does it, at least a minute after the item was closed, for each bay that:
 
 - has no uncommitted files;
 - has every commit on the default branch, by history or as equal
-  patches, or in a merged PR. For an item closed as dropped it is
-  enough that the commits are pushed. `bay close` is looser: it accepts
+  patches, or in a PR merged into the default branch. For an item
+  closed as dropped it is enough that the remote has the commits on
+  the bay's branch now. `bay close` is looser: it accepts
   pushed commits always;
-- has no agent session that is working. A Claude session counts as not
-  working only when it is idle. Bay cannot tell whether a Codex session
-  is working, so a Codex session keeps the bay until it is ended.
+- has nothing running in any pane of its windows but idle shells and
+  idle agents. A Claude session is idle when it says so and runs no
+  program but a language server: an MCP server that Claude runs as a
+  program keeps the bay, shown as `running node`. A Codex session is
+  idle when every turn begun in the bay's folder has ended. What cannot
+  be told keeps the bay.
 
-A bay that fails is kept with the reason, and is tried again every
-minute. The close is never forced. `F` and `D` in the view, or
+Files that git ignores are not looked at, and go with the worktree.
+
+A bay that fails is kept with the reason, and is tried again within a
+minute, and less often, up to every 15 minutes, while nothing in it
+changes. While a bay is being removed, nothing can be started in it. The close is never forced. `F` and `D` in the view, or
 `docket close --keep-bays`, close the item and keep its bays.
 
 A closed item with a bay left is half-closed. Its row stays in its place
@@ -396,7 +403,7 @@ the row starts with `▶` and `r` stops there. `bay docket status <item>`
 says more. `docket reopen` stops the cleanup.
 
 Nothing is closed this way when bay or docket uses other data than the
-default (`XDG_DATA_HOME`, `DOCKET_STATE`), or when the monitor does not
+default (`HOME`, `XDG_DATA_HOME`, `DOCKET_STATE`), or when the monitor does not
 run.
 
 `bay sf close --force` and direct `bay close` are unaffected —

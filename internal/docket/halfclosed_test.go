@@ -458,3 +458,30 @@ func TestTheTimeOfAnOlderClosingComesFromTheLog(t *testing.T) {
 		t.Error(items)
 	}
 }
+
+func TestLoss(t *testing.T) {
+	for _, c := range []struct {
+		b     *manifest.CloseBlock
+		want  string
+		force bool
+	}{
+		{nil, "bay/b5: no uncommitted files or unmerged commits", false},
+		// What could not be checked cannot be named, so it is not forced.
+		{&manifest.CloseBlock{Kind: manifest.BlockError, Detail: "offline", Files: 2}, "bay/b5: not checked (offline), so it is left", false},
+		{&manifest.CloseBlock{Kind: manifest.BlockFiles, Files: 2}, "bay/b5: loses 2 uncommitted files", true},
+	} {
+		if text, force := Loss("bay/b5", c.b); text != c.want || force != c.force {
+			t.Errorf("%q %v, want %q %v", text, force, c.want, c.force)
+		}
+	}
+}
+
+func TestXOnAHalfClosedItemSaysWhatItEnds(t *testing.T) {
+	s := closedList()
+	goTo(t, s, "half")
+	screen(t, s, 36, 24)
+	s.AskFinish(Finish{Item: "half", Bays: []FinishBay{{Ref: "bay/b5", Session: "session working"}}})
+	if out := strings.Join(strings.Fields(screen(t, s, 36, 24)), " "); !strings.Contains(out, "session working") {
+		t.Error(out)
+	}
+}

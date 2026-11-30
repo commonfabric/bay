@@ -77,6 +77,11 @@ type Interface interface {
 	// index, and the files, untracked ones included and ignored ones not.
 	// It is the same only while none of them changes.
 	Snapshot(path string) (string, error)
+	// PRBaseIsDefault reports whether a PR is against the default branch.
+	PRBaseIsDefault(path, pr string) (bool, error)
+	// RemoteHasHead asks the remote whether the branch checked out, or the
+	// one it tracks, is there now and contains HEAD. A detached HEAD is not.
+	RemoteHasHead(path string) (bool, error)
 	// PRState returns a PR's state as gh reports it: OPEN, MERGED or CLOSED.
 	PRState(path, pr string) (string, error)
 

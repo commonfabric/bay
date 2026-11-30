@@ -14,9 +14,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/commonfabric/bay/internal/cleanup"
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -717,6 +719,32 @@ func inspectBay(eng *engine.Engine, ref string) docket.FinishBay {
 	return found
 }
 
+// baySession says what runs in a bay's windows, or "" when nothing does.
+func baySession(eng *engine.Engine, ref string) string {
+	dockName, id, _ := strings.Cut(ref, "/")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return err.Error()
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return ""
+	}
+	bay := dock.FindBayByID(id)
+	if bay == nil {
+		return ""
+	}
+	c := &cleanup.Cleaner{Engine: eng, System: occupant.RealSystem{}}
+	b := c.Sessions(dock, bay)
+	if b == nil {
+		return ""
+	}
+	if b.Detail != "" {
+		return b.Detail
+	}
+	return b.Short()
+}
+
 // inspectFinish finds what is left in the bays of the half-closed item the
 // row stands for.
 func inspectFinish(row docket.Row, baysOf func(string) []string) docket.Finish {
@@ -729,6 +757,7 @@ func inspectFinish(row docket.Row, baysOf func(string) []string) docket.Finish {
 			found.Found = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
 		} else {
 			found = inspectBay(eng, ref)
+			found.Session = baySession(eng, ref)
 		}
 		f.Bays = append(f.Bays, found)
 	}
@@ -746,7 +775,9 @@ func finishClose(f docket.Finish) (note string, err error) {
 	return finishWith(f, func(ref string) (docket.FinishBay, string) {
 		dock, id, _ := strings.Cut(ref, "/")
 		item, _, _ := eng.BayItem(dock, id)
-		return inspectBay(eng, ref), item
+		now := inspectBay(eng, ref)
+		now.Session = baySession(eng, ref)
+		return now, item
 	}, closeBay)
 }
 
@@ -763,7 +794,8 @@ func finishWith(f docket.Finish, inspect func(ref string) (docket.FinishBay, str
 			left = append(left, b.Ref+" could not be checked, so it is left")
 			continue
 		}
-		if !found.Same(b.Found) || now.Snapshot != b.Snapshot {
+		if !found.Same(b.Found) || now.Snapshot != b.Snapshot ||
+			(now.Session != "" && now.Session != b.Session) {
 			left = append(left, b.Ref+" has changed since you were asked; press x again")
 			continue
 		}

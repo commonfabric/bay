@@ -353,7 +353,7 @@ func (r *Real) RespawnPane(paneID string, cwd string, command string) error {
 }
 
 func (r *Real) ListPanes(windowID string) ([]Pane, error) {
-	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}")
+	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}\t#{pane_start_path}")
 	if err != nil {
 		return nil, err
 	}
@@ -362,12 +362,17 @@ func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 	}
 	var panes []Pane
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 4)
-		if len(parts) != 4 {
+		// The last pane's path is missing with its tab when it is empty,
+		// because run trims its output.
+		parts := strings.SplitN(line, "\t", 5)
+		if len(parts) == 4 {
+			parts = append(parts, "")
+		}
+		if len(parts) != 5 {
 			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
 		}
 		pid, err := strconv.Atoi(parts[1])
@@ -375,10 +380,11 @@ func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 			return nil, fmt.Errorf("parsing pane PID %q: %w", parts[1], err)
 		}
 		panes = append(panes, Pane{
-			ID:     parts[0],
-			PID:    pid,
-			Active: parts[2] == "1",
-			Dead:   parts[3] == "1",
+			ID:        parts[0],
+			PID:       pid,
+			Active:    parts[2] == "1",
+			Dead:      parts[3] == "1",
+			StartPath: parts[4],
 		})
 	}
 	return panes, nil

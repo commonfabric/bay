@@ -107,4 +107,7 @@ type Pane struct {
 	// keeps open (remain-on-exit). Its PID is stale and may since have
 	// been given to an unrelated process.
 	Dead bool
+	// StartPath is the folder the pane was started in. It does not change
+	// when a program in the pane changes folder.
+	StartPath string
 }

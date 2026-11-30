@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -10,16 +9,21 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
-// closingClaimSeconds is how long a claim on a bay holds. A claim older
-// than this was left by a cleanup that did not finish.
-const closingClaimSeconds = 300
-
-// ErrBayClosing is returned for a bay that cleanup is removing.
-var ErrBayClosing = errors.New("this bay is being closed with its item; try again in a moment")
-
 // beingClosed reports whether cleanup has a claim on the bay.
-func beingClosed(bay *manifest.Bay) bool {
-	return bay.ClosingSince != 0 && time.Now().Unix()-bay.ClosingSince < closingClaimSeconds
+func beingClosed(bay *manifest.Bay) bool { return bay.BeingClosed(time.Now().Unix()) }
+
+// surfacesOf names a bay's windows and panes as the manifest records them.
+func surfacesOf(bay *manifest.Bay) string {
+	var b strings.Builder
+	for _, s := range bay.Surfaces {
+		fmt.Fprintf(&b, "%d %s", s.ID, s.Name)
+		if s.Tmux != nil {
+			fmt.Fprintf(&b, " %s %s", s.Tmux.WindowID, s.Tmux.PaneID)
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "%d starting", len(bay.PendingSurfaces))
+	return b.String()
 }
 
 // InspectClose says what closing the bay would lose, from git alone: its
@@ -104,7 +108,14 @@ func (e *Engine) CheckClose(bay *manifest.Bay, dropped bool) *manifest.CloseBloc
 	if block.PR != "" {
 		merged, err := e.Git.LocalHeadInMergedPR(bay.Path, block.PR)
 		if err == nil && merged {
-			return nil
+			// A PR merged into another feature branch has not landed.
+			onDefault, baseErr := e.Git.PRBaseIsDefault(bay.Path, block.PR)
+			if baseErr != nil {
+				return failed(baseErr)
+			}
+			if onDefault {
+				return nil
+			}
 		}
 		lookup = err
 	}
@@ -119,7 +130,15 @@ func (e *Engine) CheckClose(bay *manifest.Bay, dropped bool) *manifest.CloseBloc
 		return block
 	}
 	if dropped {
-		return nil
+		// The local copy of a remote branch outlives the branch.
+		pushed, err := e.Git.RemoteHasHead(bay.Path)
+		if err != nil {
+			return failed(err)
+		}
+		if pushed {
+			return nil
+		}
+		return block
 	}
 	if lookup != nil {
 		return failed(lookup)
@@ -155,42 +174,79 @@ func (e *Engine) SetCloseBlock(dockName, bayID, item string, block *manifest.Clo
 }
 
 // CloseForItem closes a bay because its item was closed. The close is not
-// forced. still is called twice: before the bay is claimed, and immediately
-// before anything is removed. The claim, taken under the manifest's lock,
-// keeps the bay from being given to another item in between. An error from
-// still, a bay that no longer names item, a moved HEAD or a new
-// uncommitted file stops the close.
-func (e *Engine) CloseForItem(dockName, bayID, item, path string, still func() error) error {
-	head := func() (string, error) {
-		if path == "" {
-			return "", nil
+// forced. still is called twice, each time with the bay as the manifest
+// has it then: before the bay is claimed, and immediately before anything
+// is removed. The claim, taken under the manifest's lock, keeps the bay
+// from being given to another item and from getting a window in between.
+// An error from still, a bay that no longer names item, a HEAD other than
+// the given one, a new uncommitted file, or a window that was not there
+// when still last looked stops the close.
+func (e *Engine) CloseForItem(dockName, bayID, item, path, head string, still func(*manifest.Dock, *manifest.Bay) error) error {
+	// look reads the bay anew, asks still, and returns its windows.
+	look := func(claimed bool) (string, error) {
+		m, err := e.LoadManifest()
+		if err != nil {
+			return "", err
 		}
-		return e.Git.Head(path)
+		bay, err := namedBay(m, dockName, bayID, item, path)
+		if err != nil {
+			return "", err
+		}
+		// A bay made anew with the same id, path and item has no claim.
+		if claimed && !beingClosed(bay) {
+			return "", fmt.Errorf("bay %s/%s is another bay now", dockName, bayID)
+		}
+		return surfacesOf(bay), still(m.FindDock(dockName), bay)
 	}
-	if err := still(); err != nil {
-		return err
-	}
-	before, err := head()
+	surfaces, err := look(false)
 	if err != nil {
 		return err
 	}
+	added := fmt.Errorf("a window of bay %s/%s changed while it was being closed", dockName, bayID)
 	if err := e.withManifest(func(m *manifest.Manifest) error {
 		bay, err := namedBay(m, dockName, bayID, item, path)
 		if err != nil {
 			return err
 		}
 		if beingClosed(bay) {
-			return ErrBayClosing
+			return manifest.ErrBayClosing
+		}
+		if surfacesOf(bay) != surfaces {
+			return added
 		}
 		bay.ClosingSince = time.Now().Unix()
 		return nil
 	}); err != nil {
 		return err
 	}
+	// The bay as it was when it was removed, to tell its windows by.
+	var lastDock manifest.Dock
+	var last manifest.Bay
 	confirm := func() error {
-		if err := still(); err != nil {
+		now, err := look(true)
+		if err != nil {
 			return err
 		}
+		if now != surfaces {
+			return added
+		}
+		if path != "" {
+			now, err := e.Git.Head(path)
+			if err != nil {
+				return err
+			}
+			if now != head {
+				return fmt.Errorf("new commits were made while it was being closed")
+			}
+			files, err := e.Git.DirtyFiles(path)
+			if err != nil {
+				return err
+			}
+			if files > 0 {
+				return fmt.Errorf("files were changed while it was being closed")
+			}
+		}
+		// The checks take time: the claim and the windows are read last.
 		m, err := e.LoadManifest()
 		if err != nil {
 			return err
@@ -199,30 +255,24 @@ func (e *Engine) CloseForItem(dockName, bayID, item, path string, still func() e
 		if err != nil {
 			return err
 		}
-		// A bay made anew with the same id, path and item has no claim.
-		if !beingClosed(bay) {
-			return fmt.Errorf("bay %s/%s is another bay now", dockName, bayID)
+		if !beingClosed(bay) || surfacesOf(bay) != surfaces {
+			return added
 		}
-		if path == "" {
-			return nil
-		}
-		now, err := head()
+		lastDock, last = *m.FindDock(dockName), *bay
+		panes, err := e.BayPanes(&lastDock, &last)
 		if err != nil {
 			return err
 		}
-		if now != before {
-			return fmt.Errorf("new commits were made while it was being closed")
-		}
-		files, err := e.Git.DirtyFiles(path)
-		if err != nil {
-			return err
-		}
-		if files > 0 {
-			return fmt.Errorf("files were changed while it was being closed")
+		if panes.Foreign != "" {
+			return fmt.Errorf("%s is not shown to be the bay's", panes.Foreign)
 		}
 		return nil
 	}
-	err = e.bayClose(dockName, bayID, false, confirm)
+	own := func(windowID string) bool {
+		panes, err := e.BayPanes(&lastDock, &last)
+		return err == nil && panes.Windows[windowID]
+	}
+	err = e.bayClose(dockName, bayID, false, confirm, own)
 	if err != nil {
 		_ = e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
 			bay, findErr := namedBay(m, dockName, bayID, item, path)
@@ -247,6 +297,9 @@ func namedBay(m *manifest.Manifest, dockName, bayID, item, path string) (*manife
 	bay := dock.FindBayByID(bayID)
 	if bay == nil {
 		return nil, fmt.Errorf("bay %s/%s no longer exists", dockName, bayID)
+	}
+	if manifest.IsHomeBay(bay) {
+		return nil, fmt.Errorf("bay %s/%s is the dock's home", dockName, bayID)
 	}
 	if bay.Item != item || strings.TrimSpace(item) == "" {
 		return nil, fmt.Errorf("bay %s/%s no longer works on %s", dockName, bayID, item)

@@ -22,13 +22,14 @@ import (
 type fakeSystem struct {
 	procs  []occupant.Process
 	status string
+	home   string
 	err    error
 }
 
 func (f *fakeSystem) Processes() ([]occupant.Process, error) { return f.procs, f.err }
 func (f *fakeSystem) UnixSockets(int) ([]string, error)      { return nil, nil }
 func (f *fakeSystem) Getenv(int, string) (string, error)     { return "", nil }
-func (f *fakeSystem) HomeDir() (string, error)               { return "/home/u", nil }
+func (f *fakeSystem) HomeDir() (string, error)               { return f.home, nil }
 func (f *fakeSystem) ReadFile(path string) ([]byte, error) {
 	if f.status == "" {
 		return nil, fs.ErrNotExist
@@ -51,6 +52,8 @@ type fixture struct {
 	// onRead runs at each read of docket's items, numbered from 1.
 	onRead func(n int)
 	reads  int
+	later  time.Duration // how far the clock has moved
+	tmux   *tmux.Mock
 }
 
 // setup makes a bay of the item "job", which is closed as finished, marked
@@ -86,11 +89,11 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	finished := "finished"
-	f := &fixture{t: t, eng: eng, git: g, bay: bay, path: bay.Path, manifest: mp,
-		sys: &fakeSystem{procs: []occupant.Process{{PID: pid, PPID: 1, Comm: "-zsh"}}},
+	f := &fixture{t: t, eng: eng, git: g, bay: bay, path: bay.Path, manifest: mp, tmux: tm,
+		sys: &fakeSystem{home: dir, procs: []occupant.Process{{PID: pid, PPID: 1, Comm: "-zsh"}}},
 		item: docket.Item{Name: "job", Status: "closed", Outcome: &finished, Cleanup: "wanted",
 			ClosedAt: now.Add(-5 * time.Minute).Format(time.RFC3339)}}
-	f.c = &Cleaner{Engine: eng, System: f.sys, Now: func() time.Time { return now },
+	f.c = &Cleaner{Engine: eng, System: f.sys, Now: func() time.Time { return now.Add(f.later) },
 		Items: func() (map[string]docket.Item, error) {
 			f.reads++
 			if f.onRead != nil {
@@ -118,6 +121,7 @@ func (f *fixture) now() *manifest.Bay {
 func (f *fixture) wantClosed() {
 	f.t.Helper()
 	f.c.Run()
+	f.later += time.Hour // past any wait between checks
 	if b := f.now(); b != nil {
 		f.t.Fatalf("the bay is still there: blocked %+v", b.CloseBlocked)
 	}
@@ -135,6 +139,7 @@ func (f *fixture) wantClosed() {
 func (f *fixture) wantKept(kind string) *manifest.CloseBlock {
 	f.t.Helper()
 	f.c.Run()
+	f.later += time.Hour // past any wait between checks
 	b := f.now()
 	if b == nil || len(f.git.RemovedWorktrees()) > 0 {
 		f.t.Fatal("the bay was removed")
@@ -290,7 +295,6 @@ func TestSessions(t *testing.T) {
 		{"claude", "busy", manifest.BlockSession},
 		{"claude", "waiting", manifest.BlockSession},
 		{"claude", "", manifest.BlockSession},
-		{"/usr/local/bin/codex", "idle", manifest.BlockSession},
 	} {
 		t.Run(c.comm+c.status, func(t *testing.T) {
 			f := setup(t)
@@ -377,7 +381,11 @@ func TestWorkDoneDuringThePass(t *testing.T) {
 					change(f)
 				}
 			}
-			f.wantKept(manifest.BlockError)
+			kind := manifest.BlockError
+			if name == "a turn" {
+				kind = manifest.BlockSession
+			}
+			f.wantKept(kind)
 		})
 	}
 }
@@ -408,18 +416,61 @@ func TestABranchThatIsNotCheckedOutBlocks(t *testing.T) {
 }
 
 func TestDefault(t *testing.T) {
-	for _, c := range []struct {
-		home, xdg, state string
-		want             bool
+	// base resolves the temporary folder, which is itself behind a symlink.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(home string) Data {
+		share := filepath.Join(base, home, ".local", "share")
+		for _, d := range []string{"bay", "docket"} {
+			if err := os.MkdirAll(filepath.Join(share, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := filepath.Join(share, "bay", "manifest.json")
+		if err := os.WriteFile(m, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return Data{RealHome: filepath.Join(base, "real"), Home: filepath.Join(base, home), Manifest: m, Docket: filepath.Join(share, "docket")}
+	}
+	scratch := mk("scratch")
+	real := mk("real")
+	with := func(change func(*Data)) Data {
+		d := real
+		change(&d)
+		return d
+	}
+	share := filepath.Join(base, "real", ".local", "share")
+	linked := filepath.Join(base, "linked")
+	if err := os.Symlink(scratch.Docket, linked); err != nil {
+		t.Fatal(err)
+	}
+	sameLinked := filepath.Join(base, "same")
+	if err := os.Symlink(real.Docket, sameLinked); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		d    Data
+		want bool
 	}{
-		{"/h", "", "", true},
-		{"/h", "/h/.local/share/", "/h/.local/share/docket", true},
-		{"/h", "/tmp/x", "", false},
-		{"/h", "", "/tmp/x", false},
-		{"", "", "", false},
+		"the user's own":                 {real, true},
+		"set to the usual":               {with(func(d *Data) { d.XDGDataHome, d.DocketState = share+"/", share+"/docket" }), true},
+		"a scratch home":                 {scratch, false},
+		"a scratch home set to itself":   {with(func(d *Data) { *d = scratch; d.XDGDataHome = filepath.Dir(filepath.Dir(scratch.Manifest)) }), false},
+		"a scratch home, the real files": {with(func(d *Data) { d.Home = scratch.Home }), false},
+		"other XDG_DATA_HOME":            {with(func(d *Data) { d.XDGDataHome = "/tmp/x" }), false},
+		"other DOCKET_STATE":             {with(func(d *Data) { d.DocketState = "/tmp/x" }), false},
+		"a copied manifest":              {with(func(d *Data) { d.Manifest = scratch.Manifest }), false},
+		"a copied docket":                {with(func(d *Data) { d.Docket = scratch.Docket }), false},
+		"a link to a copied docket":      {with(func(d *Data) { d.Docket = linked }), false},
+		"a link to the real docket":      {with(func(d *Data) { d.Docket = sameLinked }), true},
+		"no manifest":                    {with(func(d *Data) { d.Manifest = filepath.Join(base, "none") }), false},
+		"no home":                        {with(func(d *Data) { d.Home = "" }), false},
+		"no user":                        {with(func(d *Data) { d.RealHome = "" }), false},
 	} {
-		if got := Default(c.home, c.xdg, c.state); got != c.want {
-			t.Errorf("Default(%q, %q, %q) = %v", c.home, c.xdg, c.state, got)
+		if got := Default(c.d); got != c.want {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }
@@ -436,5 +487,425 @@ func TestABayAnotherMonitorIsClosingIsNotMarkedAsFailed(t *testing.T) {
 	f.c.Run()
 	if bay := f.now(); bay == nil || bay.CloseBlocked != nil || bay.ClosingSince == 0 {
 		t.Errorf("%+v", bay)
+	}
+}
+
+// child adds a process below another.
+func (f *fixture) child(pid, ppid int, comm string) {
+	f.sys.procs = append(f.sys.procs, occupant.Process{PID: pid, PPID: ppid, Comm: comm, Start: now})
+}
+
+func (f *fixture) root() int { return f.sys.procs[0].PID }
+
+func TestProgramsInAPaneKeepTheBay(t *testing.T) {
+	for name, c := range map[string]struct {
+		set    func(f *fixture)
+		detail string // "" when the bay is closed
+	}{
+		"an idle shell":       {func(f *fixture) {}, ""},
+		"its forked copy":     {func(f *fixture) { f.child(600, f.root(), "-zsh") }, ""},
+		"an ended program":    {func(f *fixture) { f.child(600, f.root(), "<defunct>") }, ""},
+		"login":               {func(f *fixture) { f.sys.procs[0].Comm = "login"; f.child(600, f.root(), "-zsh") }, ""},
+		"an editor":           {func(f *fixture) { f.child(600, f.root(), "/usr/bin/vim") }, "running vim"},
+		"a script":            {func(f *fixture) { f.child(600, f.root(), "zsh") }, "running zsh"},
+		"a program in a copy": {func(f *fixture) { f.child(600, f.root(), "-zsh"); f.child(601, 600, "sleep") }, "running zsh"},
+		"an editor below login": {func(f *fixture) {
+			f.sys.procs[0].Comm = "login"
+			f.child(600, f.root(), "-zsh")
+			f.child(601, 600, "vim")
+		}, "running vim"},
+		"a program and no shell":  {func(f *fixture) { f.sys.procs[0].Comm = "less" }, "running less"},
+		"a pane with no process":  {func(f *fixture) { f.sys.procs[0].PID = 99999 }, "session unknown"},
+		"claude and its server":   {func(f *fixture) { f.occupy("claude"); f.sys.status = "idle"; f.child(600, 500, "gopls") }, ""},
+		"claude running a shell":  {func(f *fixture) { f.occupy("claude"); f.sys.status = "idle"; f.child(600, 500, "/bin/zsh") }, "running zsh"},
+		"claude, another program": {func(f *fixture) { f.occupy("claude"); f.sys.status = "idle"; f.child(600, 500, "node") }, "running node"},
+		"claude beside an editor": {func(f *fixture) { f.occupy("claude"); f.sys.status = "idle"; f.child(600, f.root(), "vim") }, "running vim"},
+		"two claudes, one working": {func(f *fixture) {
+			f.occupy("claude")
+			f.sys.status = "idle" // the record is of 500
+			f.child(501, f.root(), "claude")
+		}, "session unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			c.set(f)
+			if c.detail == "" {
+				f.wantClosed()
+			} else if b := f.wantKept(manifest.BlockSession); b.Detail != c.detail {
+				t.Errorf("%q, want %q", b.Detail, c.detail)
+			}
+		})
+	}
+}
+
+func TestAPaneBayHasNoRecordOfKeepsTheBay(t *testing.T) {
+	f := setup(t)
+	pane, err := f.tmux.SplitWindow(f.bay.Surfaces[0].Tmux.WindowID, "h", f.path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := f.tmux.GetPanePID(pane)
+	if err != nil || pid == f.root() {
+		t.Fatal(pid, err)
+	}
+	f.child(pid, 1, "vim")
+	if b := f.wantKept(manifest.BlockSession); b.Detail != "running vim" {
+		t.Errorf("%+v", b)
+	}
+	f.sys.procs[1].Comm = "-zsh"
+	f.wantClosed()
+}
+
+func (f *fixture) change(do func(b *manifest.Bay)) {
+	if err := manifest.LockedUpdate(f.manifest, func(m *manifest.Manifest) error {
+		do(m.FindDock("labs").FindBayByID(f.bay.ID))
+		return nil
+	}); err != nil {
+		f.t.Error(err)
+	}
+}
+
+func TestAWindowBeingStartedKeepsTheBay(t *testing.T) {
+	f := setup(t)
+	f.change(func(b *manifest.Bay) { b.PendingSurfaces = []manifest.PendingLaunch{{}} })
+	f.wantKept(manifest.BlockSession)
+}
+
+func TestAWindowAddedDuringThePass(t *testing.T) {
+	add := func(b *manifest.Bay) {
+		b.Surfaces = append(b.Surfaces, manifest.Surface{ID: 9, Name: "new", Type: manifest.SurfaceTypeAgent})
+	}
+	pending := func(b *manifest.Bay) { b.PendingSurfaces = []manifest.PendingLaunch{{}} }
+	for name, do := range map[string]func(*manifest.Bay){"a window": add, "one being started": pending} {
+		for _, at := range []int{2, 3} {
+			t.Run(fmt.Sprint(name, at), func(t *testing.T) {
+				f := setup(t)
+				f.onRead = func(n int) {
+					if n == at {
+						f.change(do)
+					}
+				}
+				f.c.Run()
+				if f.now() == nil || len(f.git.RemovedWorktrees()) > 0 {
+					t.Error("the bay was removed")
+				}
+			})
+		}
+	}
+}
+
+// An agent started in a later bay while an earlier one is looked at.
+func TestSessionsAreReadAnewForEachBay(t *testing.T) {
+	f := setup(t)
+	f.onRead = func(n int) {
+		if n == 2 { // after the first look at the bay's panes
+			f.occupy("claude")
+			f.sys.status = "busy"
+		}
+	}
+	f.wantKept(manifest.BlockSession)
+	// A window the manifest got after the pass began is looked at too.
+	f = setup(t)
+	f.onRead = func(n int) {
+		if n != 1 {
+			return
+		}
+		win, err := f.tmux.NewWindow("labs", "late", f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		panes, _ := f.tmux.ListPanes(win)
+		f.child(panes[0].PID, 1, "vim")
+		f.c.Engine.Git = addOnFetch{f.git, func() {
+			f.change(func(b *manifest.Bay) {
+				b.Surfaces = append(b.Surfaces, manifest.Surface{ID: 9, Name: "late",
+					Tmux: &manifest.TmuxAttrs{WindowID: win, PaneID: panes[0].ID}})
+			})
+		}}
+	}
+	if b := f.wantKept(manifest.BlockSession); b.Detail != "running vim" {
+		t.Errorf("%+v", b)
+	}
+}
+
+// addOnFetch changes the bay while its commits are being checked.
+type addOnFetch struct {
+	*git.Mock
+	do func()
+}
+
+func (a addOnFetch) Fetch(path string) error { a.do(); return a.Mock.Fetch(path) }
+
+func TestAClaimedBayGetsNoWindow(t *testing.T) {
+	f := setup(t)
+	f.onRead = func(n int) {
+		if n == 3 {
+			if err := f.eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: f.bay.ID, Type: manifest.SurfaceTypeShell}); !errors.Is(err, manifest.ErrBayClosing) {
+				t.Errorf("a window was added to a bay being closed: %v", err)
+			}
+		}
+	}
+	f.wantClosed()
+}
+
+func TestACommitPushedAfterTheCheckStopsTheClose(t *testing.T) {
+	f := setup(t)
+	f.c.Engine.Git = addOnFetch{f.git, func() { f.git.SetHead(f.path, "later") }}
+	f.wantKept(manifest.BlockError)
+}
+
+func TestAHomeBayIsNotClosed(t *testing.T) {
+	f := setup(t)
+	f.change(func(b *manifest.Bay) { b.Type = manifest.BayTypeHome })
+	f.c.Run()
+	if f.now() == nil {
+		t.Error("closed")
+	}
+	if err := f.eng.CloseForItem("labs", f.bay.ID, "job", f.path, "", func(*manifest.Dock, *manifest.Bay) error { return nil }); err == nil {
+		t.Error("CloseForItem closed a home bay")
+	}
+}
+
+func TestAPRMergedIntoAnotherBranchIsNotMerged(t *testing.T) {
+	f := setup(t)
+	withPR(f)
+	f.git.SetLocalHeadInMergedPR(f.path, "7", true)
+	f.git.SetPRState(f.path, "7", "MERGED")
+	f.git.SetPRBaseOther(f.path)
+	f.wantKept(manifest.BlockCommits)
+}
+
+func TestADroppedItemsBranchMustBeOnTheRemoteNow(t *testing.T) {
+	f := setup(t)
+	dropped := "dropped"
+	f.item.Outcome = &dropped
+	f.git.SetUnmerged(f.path, 1)
+	f.git.SetRemoteGone(f.path)
+	f.wantKept(manifest.BlockCommits)
+}
+
+func TestABlockedBayIsCheckedLessAndLessOften(t *testing.T) {
+	f := setup(t)
+	withPR(f)
+	f.git.SetPRState(f.path, "7", "OPEN")
+	for range 60 {
+		f.c.Run()
+		f.later += time.Minute
+	}
+	if n := len(f.git.Calls("Fetch")); n < 4 || n > 9 {
+		t.Errorf("%d fetches in an hour", n)
+	}
+	before := len(f.git.Calls("Fetch"))
+	f.git.SetHead(f.path, "other")
+	f.c.Run()
+	if len(f.git.Calls("Fetch")) != before+1 {
+		t.Error("a changed bay is not checked at once")
+	}
+}
+
+// rollout writes a Codex session file whose last turn events are given.
+func (f *fixture) rollout(name, cwd string, written time.Time, source string, events ...string) {
+	f.t.Helper()
+	dir := filepath.Join(f.sys.home, ".codex", "sessions", "2026", "11", "29")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	text := fmt.Sprintf(`{"type":"session_meta","payload":{"cwd":%q,"source":%s}}`+"\n", cwd, source)
+	for _, e := range events {
+		text += fmt.Sprintf(`{"type":"event_msg","payload":{"type":%q}}`+"\n", e)
+	}
+	p := filepath.Join(dir, name+".jsonl")
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.Chtimes(p, written, written); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestCodex(t *testing.T) {
+	const cli, exec, sub = `"cli"`, `"exec"`, `{"subagent":"review"}`
+	after := now.Add(time.Minute)
+	for name, c := range map[string]struct {
+		in     bool // Codex runs in the pane
+		set    func(f *fixture)
+		detail string
+	}{
+		"idle":    {true, func(f *fixture) { f.rollout("a", f.path, after, cli, "task_started", "task_complete") }, ""},
+		"aborted": {true, func(f *fixture) { f.rollout("a", f.path, after, cli, "task_started", "turn_aborted") }, ""},
+		"no turn": {true, func(f *fixture) { f.rollout("a", f.path, after, cli) }, ""},
+		"working": {true, func(f *fixture) { f.rollout("a", f.path, after, cli, "task_started") }, "Codex working"},
+		"second":  {true, func(f *fixture) { f.rollout("a", f.path, after, cli, "task_started", "task_complete", "task_started") }, "Codex working"},
+		"beneath": {true, func(f *fixture) { f.rollout("a", f.path+"/sub", after, cli, "task_started") }, "Codex working"},
+		"not newest": {true, func(f *fixture) {
+			f.rollout("a", f.path, after, cli, "task_started")
+			f.rollout("b", f.path, after.Add(time.Minute), cli, "task_started", "task_complete")
+		}, "Codex working"},
+		"exec": {true, func(f *fixture) {
+			f.rollout("a", f.path, after, exec, "task_started")
+			f.rollout("b", f.path, after, cli)
+		}, "Codex working"},
+		"subagent": {true, func(f *fixture) {
+			f.rollout("a", f.path, after, sub, "task_started")
+			f.rollout("b", f.path, after, cli)
+		}, "Codex working"},
+		"no rollout":    {true, func(f *fixture) {}, "Codex unknown"},
+		"another place": {true, func(f *fixture) { f.rollout("a", f.path+"-2", after, cli, "task_started") }, "Codex unknown"},
+		"only an older": {true, func(f *fixture) { f.rollout("a", f.path, now.Add(-time.Hour), cli, "task_started", "task_complete") }, "Codex unknown"},
+		"elsewhere working here": {false, func(f *fixture) {
+			f.child(700, 1, "codex")
+			f.rollout("a", f.path, after, cli, "task_started")
+		}, "Codex working"},
+		"cut off before any codex": {false, func(f *fixture) {
+			f.child(700, 1, "codex")
+			f.rollout("a", f.path, now.Add(-time.Hour), cli, "task_started")
+		}, ""},
+		"cut off, no codex": {false, func(f *fixture) { f.rollout("a", f.path, after, cli, "task_started") }, ""},
+		"idle, running a program": {true, func(f *fixture) {
+			f.rollout("a", f.path, after, cli)
+			f.child(601, 600, "sleep")
+		}, "running sleep"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			if c.in {
+				f.child(600, f.root(), "/usr/local/bin/codex")
+			}
+			c.set(f)
+			if c.detail == "" {
+				f.wantClosed()
+			} else if b := f.wantKept(manifest.BlockSession); b.Detail != c.detail {
+				t.Errorf("%q, want %q", b.Detail, c.detail)
+			}
+		})
+	}
+	// A turn that starts after a pass is seen by the next.
+	f := setup(t)
+	f.child(600, f.root(), "codex")
+	f.rollout("a", f.path, after, cli, "task_started")
+	f.wantKept(manifest.BlockSession)
+	f.rollout("a", f.path, after, cli, "task_started", "task_complete")
+	f.wantClosed()
+}
+
+func TestRecoverLeavesAClaimedBay(t *testing.T) {
+	f := setup(t)
+	f.change(func(b *manifest.Bay) { b.ClosingSince = time.Now().Unix() })
+	if err := f.tmux.KillWindow(f.bay.Surfaces[0].Tmux.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	f.tmux.Calls = nil
+	_, _ = f.eng.DockRecover("labs")
+	for _, c := range f.tmux.Calls {
+		if c.Method == "NewWindow" && len(c.Args) > 2 && c.Args[2] == f.path {
+			t.Errorf("a window was started in a bay being closed: %v", c.Args)
+		}
+	}
+}
+
+// reuse gives the bay's recorded window and pane ids to another window, as
+// a tmux server does after it restarts. The other window is in the given
+// session and was started in cwd.
+func (f *fixture) reuse(sessionName, cwd string) (window string) {
+	f.t.Helper()
+	if sessionName != "labs" {
+		if err := f.tmux.NewSession(sessionName); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	win, err := f.tmux.NewWindow(sessionName, "other", cwd)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	panes, _ := f.tmux.ListPanes(win)
+	f.sys.procs = []occupant.Process{{PID: panes[0].PID, PPID: 1, Comm: "-zsh"}}
+	f.change(func(b *manifest.Bay) {
+		b.Surfaces[0].Tmux.WindowID, b.Surfaces[0].Tmux.PaneID = win, panes[0].ID
+	})
+	return win
+}
+
+func TestReusedWindowIDsAreNotKilled(t *testing.T) {
+	for _, c := range []struct{ session, dir string }{{"_docket", "/elsewhere"}, {"labs", "/elsewhere"}, {"_docket", ""}} {
+		f := setup(t)
+		dir := c.dir
+		if dir == "" {
+			dir = f.path // another session's window, started in the bay
+		}
+		win := f.reuse(c.session, dir)
+		if b := f.wantKept(manifest.BlockSession); b.Detail != "session unknown" {
+			t.Errorf("%+v: %+v", c, b)
+		}
+		if ok, _ := f.tmux.WindowExists(win); !ok {
+			t.Errorf("%+v: another window was killed", c)
+		}
+	}
+	// A window whose recorded pane is gone, and which has another, is not
+	// shown to be the bay's.
+	f := setup(t)
+	win := f.reuse("labs", "/elsewhere")
+	f.change(func(b *manifest.Bay) { b.Surfaces[0].Tmux.PaneID = "%999" })
+	f.wantKept(manifest.BlockSession)
+	if ok, _ := f.tmux.WindowExists(win); !ok {
+		t.Error("another window was killed")
+	}
+}
+
+// A session without the dock's marker is not the dock's.
+func TestAWindowInASessionThatIsNotTheDocksIsNotKilled(t *testing.T) {
+	f := setup(t)
+	if err := f.tmux.SetSessionOption("labs", tmux.SessionIDOption, "another"); err != nil {
+		t.Fatal(err)
+	}
+	f.wantKept(manifest.BlockSession)
+}
+
+// swapTmux makes the recorded pane another bay's after n listings.
+type swapTmux struct {
+	*tmux.Mock
+	n       int
+	renames int
+}
+
+func (s *swapTmux) ListPanes(win string) ([]tmux.Pane, error) {
+	s.n--
+	panes, err := s.Mock.ListPanes(win)
+	if s.n < 0 {
+		for i := range panes {
+			panes[i].StartPath = "/elsewhere"
+		}
+	}
+	return panes, err
+}
+
+func (s *swapTmux) RenameWindow(win, name string) error {
+	s.renames++
+	return s.Mock.RenameWindow(win, name)
+}
+
+// The ids are checked when the bay is first looked at, before it is
+// claimed, twice before it is removed, and before the window is killed.
+func TestWindowIDsReusedDuringThePass(t *testing.T) {
+	for n := range 5 {
+		f := setup(t)
+		sw := &swapTmux{Mock: f.tmux, n: n}
+		f.eng.Tmux = sw
+		f.c.Run()
+		if ok, _ := f.tmux.WindowExists(f.bay.Surfaces[0].Tmux.WindowID); !ok {
+			t.Errorf("after %d listings the window was killed", n)
+		}
+		if removed := len(f.git.RemovedWorktrees()) > 0; removed != (n == 4) {
+			t.Errorf("after %d listings: removed %v", n, removed)
+		}
+	}
+	f := setup(t)
+	sw := &swapTmux{Mock: f.tmux, n: 100}
+	f.eng.Tmux = sw
+	f.wantClosed()
+	if ok, _ := f.tmux.WindowExists(f.bay.Surfaces[0].Tmux.WindowID); ok {
+		t.Error("the bay's own window is left")
+	}
+	if sw.renames > 0 {
+		t.Error("cleanup renamed windows")
 	}
 }

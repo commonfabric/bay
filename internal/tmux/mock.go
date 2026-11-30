@@ -48,6 +48,7 @@ type mockPane struct {
 	pid      int
 	active   bool
 	dead     bool   // set by SetPaneDead
+	start    string // the folder it was started in
 	capture  string // content returned by CapturePane
 	cursorY  int
 }
@@ -395,6 +396,7 @@ func (m *Mock) NewWindow(session string, name string, cwd string) (string, error
 		windowID: id,
 		pid:      m.nextPID(),
 		active:   true,
+		start:    cwd,
 	}
 	w.layout = newLeaf(paneID)
 	m.windows[id] = w
@@ -566,6 +568,7 @@ func (m *Mock) SplitWindow(targetID string, dir string, cwd string, before bool)
 		windowID: w.id,
 		pid:      m.nextPID(),
 		active:   false,
+		start:    cwd,
 	}
 	if before {
 		// -fb wraps the entire window's tree in a new split, with the
@@ -660,10 +663,11 @@ func (m *Mock) ListPanes(windowID string) ([]Pane, error) {
 	for _, pid := range panesInOrder(w.layout) {
 		p := m.panes[pid]
 		result = append(result, Pane{
-			ID:     p.id,
-			PID:    p.pid,
-			Active: p.active,
-			Dead:   p.dead,
+			ID:        p.id,
+			PID:       p.pid,
+			Active:    p.active,
+			Dead:      p.dead,
+			StartPath: p.start,
 		})
 	}
 	return result, nil

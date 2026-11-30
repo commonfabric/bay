@@ -1,10 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // LiveSurfacePanePIDs maps each of a bay's tmux surfaces to the root
@@ -34,6 +38,103 @@ func (e *Engine) LiveSurfacePanePIDs(dock *manifest.Dock, bay *manifest.Bay, nam
 		}
 	}
 	return pids, nil
+}
+
+// BayPanes is what tmux has of a bay's recorded windows and panes.
+type BayPanes struct {
+	// PIDs are the root processes of every live pane in the windows that
+	// are the bay's own, panes bay has no record of included.
+	PIDs []int
+	// Foreign names a window or pane that the bay records, that tmux has,
+	// and that is not shown to be the bay's. tmux gives its ids out again
+	// after its server restarts. It is empty when there is none.
+	Foreign string
+	// Windows are the windows that are the bay's own.
+	Windows map[string]bool
+}
+
+// startedIn reports whether a pane was started in path or beneath it. path
+// may no longer exist.
+func startedIn(start, path string) bool {
+	if start == "" || path == "" {
+		return false
+	}
+	under := func(d, p string) bool { return d == p || strings.HasPrefix(d, p+string(filepath.Separator)) }
+	if under(filepath.Clean(start), filepath.Clean(path)) {
+		return true
+	}
+	resolvedStart, errStart := filepath.EvalSymlinks(start)
+	resolvedPath, errPath := filepath.EvalSymlinks(path)
+	return errStart == nil && errPath == nil && under(resolvedStart, resolvedPath)
+}
+
+// BayPanes looks up a bay's recorded windows and panes. A window is the
+// bay's own when it is in the dock's verified session and each recorded
+// pane found in it was started in the bay's folder, one at least.
+func (e *Engine) BayPanes(dock *manifest.Dock, bay *manifest.Bay) (*BayPanes, error) {
+	q, err := e.newPaneQuery(dock)
+	if err != nil {
+		return nil, err
+	}
+	out := &BayPanes{Windows: map[string]bool{}}
+	foreign := func(what string) { out.Foreign = cmp.Or(out.Foreign, what) }
+	panesOf := map[string][]tmux.Pane{}
+	for _, s := range bay.Surfaces {
+		if s.Tmux == nil {
+			continue
+		}
+		win, pane := s.Tmux.WindowID, s.Tmux.PaneID
+		found := false
+		if win != "" && q != nil && q.inSession[win] {
+			list, ok := panesOf[win]
+			if !ok {
+				if list, err = e.Tmux.ListPanes(win); err != nil {
+					return nil, fmt.Errorf("listing panes of window %s: %w", win, err)
+				}
+				panesOf[win] = list
+			}
+			for _, p := range list {
+				if p.ID != pane {
+					continue
+				}
+				found = true
+				if startedIn(p.StartPath, bay.Path) {
+					out.Windows[win] = true
+				} else {
+					foreign("pane " + pane)
+				}
+			}
+		} else if win != "" {
+			exists, err := e.Tmux.WindowExists(win)
+			if err != nil {
+				return nil, fmt.Errorf("looking for window %s: %w", win, err)
+			}
+			if exists {
+				foreign("window " + win)
+			}
+		}
+		if !found && pane != "" {
+			exists, err := e.Tmux.PaneExists(pane)
+			if err != nil {
+				return nil, fmt.Errorf("looking for pane %s: %w", pane, err)
+			}
+			if exists {
+				foreign("pane " + pane)
+			}
+		}
+	}
+	for win, list := range panesOf {
+		if !out.Windows[win] {
+			foreign("window " + win)
+			continue
+		}
+		for _, p := range list {
+			if !p.Dead { // a dead pane's PID is stale
+				out.PIDs = append(out.PIDs, p.PID)
+			}
+		}
+	}
+	return out, nil
 }
 
 // LiveDockPanePIDs is LiveSurfacePanePIDs for every bay in the dock,

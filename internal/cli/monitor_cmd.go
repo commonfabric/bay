@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"os/user"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -49,7 +51,7 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 	mon := monitor.NewWithGit(eng.Tmux, eng.Git, p.ManifestFile, p.PatternsFile, p.PIDFile, cfg.Monitor.EffectiveInterval())
 	mon.SetEngine(eng)
 	mon.SetRuntimeStatus(p.MonitorStatus, cliVersion)
-	if run := itemCleanup(); run != nil {
+	if run := itemCleanup(p.ManifestFile); run != nil {
 		mon.SetCleanup(run)
 	}
 	return mon, nil
@@ -57,16 +59,24 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 
 // itemCleanup returns what closes the bays of closed docket items, or nil
 // when bay or docket uses other data than the user's own, and in a test.
-func itemCleanup() func() {
+func itemCleanup(manifestFile string) func() {
 	if testing.Testing() {
 		return nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || !cleanup.Default(home, os.Getenv("XDG_DATA_HOME"), os.Getenv("DOCKET_STATE")) {
+	// The user database, not $HOME, says where the user's own data is.
+	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	if err != nil {
 		return nil
 	}
 	stateDir, err := docket.StateDir()
 	if err != nil {
+		return nil
+	}
+	if !cleanup.Default(cleanup.Data{
+		RealHome: u.HomeDir, Home: os.Getenv("HOME"),
+		XDGDataHome: os.Getenv("XDG_DATA_HOME"), DocketState: os.Getenv("DOCKET_STATE"),
+		Manifest: manifestFile, Docket: stateDir,
+	}) {
 		return nil
 	}
 	// The cleanup runs beside the monitor's own checks, so it has an

@@ -135,11 +135,11 @@ func openBeneath(items map[string]Item, rootOrder []string, name string) []strin
 }
 
 // Loss says what closing a bay now would lose, from what was found in its
-// worktree, and whether the close must be forced. A nil block loses
-// nothing.
+// worktree, and whether the close must be forced. A nil block holds
+// nothing uncommitted or unmerged.
 func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 	if b == nil {
-		return ref + ": nothing is lost", false
+		return ref + ": no uncommitted files or unmerged commits", false
 	}
 	if b.Kind == manifest.BlockError {
 		return ref + ": not checked (" + b.Detail + "), so it is left", false
@@ -172,6 +172,9 @@ type FinishBay struct {
 	Found *manifest.CloseBlock
 	// Snapshot names the content the bay had then.
 	Snapshot string
+	// Session is what runs in the bay, which the close ends; empty when
+	// nothing does.
+	Session string
 }
 
 // AskFinish asks whether to close the bays of a half-closed item now. It
@@ -185,6 +188,9 @@ func (s *Sidebar) AskFinish(f Finish) {
 	s.details = []string{"ends their worktrees, windows and sessions now:"}
 	for _, b := range f.Bays {
 		text, _ := Loss(b.Ref, b.Found)
+		if b.Session != "" {
+			text += "; ends what runs there (" + b.Session + ")"
+		}
 		s.details = append(s.details, text)
 	}
 }
