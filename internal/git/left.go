@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // movedRe matches a checkout's entry in HEAD's log.
@@ -129,11 +131,60 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 // landed reports whether the commits of rev are all on remote branches, or
 // on the remote default branch as equal patches or as one squashed patch.
 func (r *Real) landed(path, rev string) (bool, error) {
-	ok, err := r.revLanded(path, rev)
-	if ok || err != nil {
-		return ok, err
+	key, err := landedKey(path, rev)
+	if err != nil {
+		return false, err
 	}
-	return r.squashed(path, rev)
+	landedMu.Lock()
+	known, ok := landedCache[key]
+	landedMu.Unlock()
+	if ok {
+		return known, nil
+	}
+	ok, err = r.revLanded(path, rev)
+	if !ok && err == nil {
+		ok, err = r.squashed(path, rev)
+	}
+	if err != nil {
+		return false, err
+	}
+	// The answer holds for the refs the key names. If they moved meanwhile
+	// it is of other refs, and is not kept.
+	if after, err := landedKey(path, rev); err == nil && after == key {
+		landedMu.Lock()
+		if len(landedCache) >= maxLandedCache {
+			clear(landedCache)
+		}
+		landedCache[key] = ok
+		landedMu.Unlock()
+	}
+	return ok, nil
+}
+
+// landedCache holds the answers of landed. An answer depends on the commit,
+// the remote branches and the repository alone, which the key names.
+var (
+	landedMu    sync.Mutex
+	landedCache = map[string]bool{}
+)
+
+const maxLandedCache = 5000
+
+// landedKey names what an answer of landed depends on.
+func landedKey(path, rev string) (string, error) {
+	commit, err := gitOutput(path, "rev-parse", "--verify", rev+"^{commit}")
+	if err != nil {
+		return "", err
+	}
+	repo, err := gitOutput(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	refs, err := gitOutput(path, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", "refs/remotes")
+	if err != nil {
+		return "", err
+	}
+	return commit + " " + repo + " " + fmt.Sprintf("%x", sha256.Sum256([]byte(refs))), nil
 }
 
 // squashed reports whether the whole change of rev is in one commit of the

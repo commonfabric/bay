@@ -177,3 +177,32 @@ func TestReal_WorktreeListed(t *testing.T) {
 		t.Error("no error without the repository")
 	}
 }
+
+// What landed remembers is of one commit and one state of the remote.
+func TestReal_LandedIsRememberedOnlyWhileTheRemoteStandsStill(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := NewReal()
+	main, err := r.DefaultBranch(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "checkout", "-b", "work", "origin/"+main)
+	writeCommit(t, clone, "a")
+	want := func(when string, landed bool) {
+		t.Helper()
+		for range 2 {
+			if got, err := r.landed(clone, "refs/heads/work"); err != nil || got != landed {
+				t.Errorf("%s: %v, %v", when, got, err)
+			}
+		}
+	}
+	want("local only", false)
+	gitRun(t, "-C", clone, "push", "origin", "work")
+	want("pushed", true)
+	writeCommit(t, clone, "b")
+	want("another commit", false)
+	gitRun(t, "-C", clone, "push", "origin", "work")
+	want("pushed again", true)
+	gitRun(t, "-C", clone, "update-ref", "-d", "refs/remotes/origin/work")
+	want("no longer on the remote", false)
+}
