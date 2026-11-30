@@ -1,6 +1,7 @@
 package docket
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -568,6 +569,30 @@ func TestClosingABayAloneSaysWhatIsDeleted(t *testing.T) {
 		s.startClose(force)
 		if len(s.details) != 0 {
 			t.Errorf("a bay that is gone: %q", s.details)
+		}
+	}
+}
+
+func TestAHalfClosedAreaWithItemsListsItsBays(t *testing.T) {
+	for _, bays := range []int{1, 2} {
+		items := closedTree()
+		area := items["tooling"]
+		area.Status, area.Sites = "closed", nil
+		outcome := "finished"
+		area.Outcome = &outcome
+		for k := range bays {
+			area.Sites = append(area.Sites, Site{Kind: "bay", Ref: fmt.Sprintf("bay/b7%d", k)})
+		}
+		items["tooling"] = area
+		s := NewSidebar(items)
+		n := 0
+		for _, r := range s.rows {
+			if strings.HasPrefix(r.Bay, "bay/b7") {
+				n++
+			}
+		}
+		if want := map[int]int{1: 0, 2: 2}[bays]; n != want {
+			t.Errorf("%d bays: %d rows", bays, n)
 		}
 	}
 }

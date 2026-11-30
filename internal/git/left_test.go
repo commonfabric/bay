@@ -298,3 +298,27 @@ func TestReal_LeftBehindOfDroppedCommits(t *testing.T) {
 		t.Errorf("no error: %v", left)
 	}
 }
+
+// A log may have lost some of its entries, so both sides of each are read.
+// A commit that no entry names is not named.
+func TestReal_LeftBehindOfOneEntry(t *testing.T) {
+	for _, side := range []int{0, 1} {
+		_, w, main := leftWorld(t)
+		writeCommit(t, w, "a")
+		writeCommit(t, w, "b")
+		sha, _ := gitOutput(w, "rev-parse", "HEAD")
+		gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		base, _ := gitOutput(w, "rev-parse", "HEAD")
+		entry := []string{base, base}
+		entry[side] = sha
+		for _, ref := range []string{"HEAD", "refs/heads/feature"} {
+			log, _ := gitOutput(w, "rev-parse", "--path-format=absolute", "--git-path", "logs/"+ref)
+			if err := os.WriteFile(log, []byte(entry[0]+" "+entry[1]+" a <a> 1 +0000\treset: x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if left, err := (&Real{}).LeftBehind(w); err != nil || len(left) != 1 || left[0] != sha[:9] {
+			t.Errorf("%v %v", left, err)
+		}
+	}
+}
