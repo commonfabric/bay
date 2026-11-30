@@ -584,40 +584,44 @@ func TestIntegration_AWorktreeWithoutALogIsKept(t *testing.T) {
 // The bay loses its last window, and what it dropped is nowhere else.
 func TestIntegration_AnEmptiedBayWithADroppedCommitStays(t *testing.T) {
 	for _, status := range []string{"open", "closed"} {
-		w := realWorld(t)
-		w.newBay("other")
-		git := func(args ...string) { w.run(w.bay.Path, "git", args...) }
-		git("commit", "-q", "--allow-empty", "-m", "work")
-		git("reset", "-q", "--hard", "origin/main")
-		w.item.Status, w.item.Cleanup = status, ""
-		w.emptied(t)
-		w.c.Run()
-		b := w.now()
-		if b == nil || b.CloseBlocked == nil || b.CloseBlocked.Short() != "1 old commit" {
-			t.Errorf("%s: %+v", status, b)
-		}
+		t.Run(status, func(t *testing.T) {
+			w := realWorld(t)
+			w.newBay("other")
+			git := func(args ...string) { w.run(w.bay.Path, "git", args...) }
+			git("commit", "-q", "--allow-empty", "-m", "work")
+			git("reset", "-q", "--hard", "origin/main")
+			w.item.Status, w.item.Cleanup = status, ""
+			w.emptied(t)
+			w.c.Run()
+			b := w.now()
+			if b == nil || b.CloseBlocked == nil || b.CloseBlocked.Short() != "1 old commit" {
+				t.Errorf("%s: %+v", status, b)
+			}
+		})
 	}
 }
 
 func TestIntegration_ACommitOnABranchTheRemoteDeletedKeepsTheBay(t *testing.T) {
 	for _, drop := range []bool{true, false} {
-		w := realWorld(t)
-		w.newBay("other")
-		w.write(filepath.Join(w.bay.Path, "work.txt"), "work")
-		w.run(w.bay.Path, "git", "add", "work.txt")
-		w.run(w.bay.Path, "git", "commit", "-q", "-m", "work")
-		w.run(w.bay.Path, "git", "push", "-q", "origin", "HEAD:refs/heads/topic")
-		remote := w.run(w.bay.Path, "git", "remote", "get-url", "origin")
-		w.run(remote, "git", "update-ref", "-d", "refs/heads/topic")
-		if drop {
-			w.run(w.bay.Path, "git", "reset", "-q", "--hard", "origin/main")
-			w.kept("1 old commit")
-			continue
-		}
-		w.item.Status, w.item.Cleanup = "open", ""
-		w.emptied(t)
-		if b := w.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockCommits {
-			t.Errorf("%+v", b)
-		}
+		t.Run(fmt.Sprint("dropped ", drop), func(t *testing.T) {
+			w := realWorld(t)
+			w.newBay("other")
+			w.write(filepath.Join(w.bay.Path, "work.txt"), "work")
+			w.run(w.bay.Path, "git", "add", "work.txt")
+			w.run(w.bay.Path, "git", "commit", "-q", "-m", "work")
+			w.run(w.bay.Path, "git", "push", "-q", "origin", "HEAD:refs/heads/topic")
+			remote := w.run(w.bay.Path, "git", "remote", "get-url", "origin")
+			w.run(remote, "git", "update-ref", "-d", "refs/heads/topic")
+			if drop {
+				w.run(w.bay.Path, "git", "reset", "-q", "--hard", "origin/main")
+				w.kept("1 old commit")
+				return
+			}
+			w.item.Status, w.item.Cleanup = "open", ""
+			w.emptied(t)
+			if b := w.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockCommits {
+				t.Errorf("%+v", b)
+			}
+		})
 	}
 }
