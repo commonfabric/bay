@@ -24,6 +24,7 @@ type repoState struct {
 	prStates        map[string]string
 	fetchErr        error
 	checkErr        error
+	prErr           error
 	ignored         map[string]bool
 	worktrees       map[string]bool
 	prs             map[string]string // branch → PR number
@@ -146,6 +147,9 @@ func (m *Mock) SetFetchErr(path string, err error) { m.repo(path).fetchErr = err
 
 // SetCheckErr makes UnmergedCommits fail.
 func (m *Mock) SetCheckErr(path string, err error) { m.repo(path).checkErr = err }
+
+// SetPRErr makes PRForBranch fail.
+func (m *Mock) SetPRErr(path string, err error) { m.repo(path).prErr = err }
 
 // SetUnpushed configures whether a repo has unpushed commits.
 func (m *Mock) SetUnpushed(path string, unpushed bool) {
@@ -368,6 +372,9 @@ func (m *Mock) SetDeleteBranchErr(repoPath string, fail bool) {
 
 func (m *Mock) PRForBranch(path, branch string) (string, error) {
 	m.record("PRForBranch", path, branch)
+	if err := m.repo(path).prErr; err != nil {
+		return "", err
+	}
 	pr := m.repo(path).prs[branch]
 	return pr, nil
 }

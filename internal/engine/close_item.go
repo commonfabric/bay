@@ -95,31 +95,34 @@ func (e *Engine) CheckClose(bay *manifest.Bay, dropped bool) *manifest.CloseBloc
 		block.Kind, block.Detail = manifest.BlockError, err.Error()
 		return block
 	}
+	// When GitHub cannot be asked about the PR, commits that are not
+	// pushed still need the person.
+	var lookup error
 	if block.PR == "" && block.Branch != "" {
-		pr, err := e.Git.PRForBranch(bay.Path, block.Branch)
-		if err != nil && !dropped {
-			return failed(err)
-		}
-		block.PR = pr
+		block.PR, lookup = e.Git.PRForBranch(bay.Path, block.Branch)
 	}
 	if block.PR != "" {
 		merged, err := e.Git.LocalHeadInMergedPR(bay.Path, block.PR)
-		if err != nil && !dropped {
-			return failed(err)
-		}
-		if merged {
+		if err == nil && merged {
 			return nil
 		}
+		lookup = err
 	}
 	unpushed, err := e.Git.HasUnpushedCommits(bay.Path)
 	if err != nil {
 		return failed(err)
 	}
 	if unpushed {
+		if lookup != nil {
+			block.Detail = lookup.Error()
+		}
 		return block
 	}
 	if dropped {
 		return nil
+	}
+	if lookup != nil {
+		return failed(lookup)
 	}
 	if block.PR != "" {
 		state, err := e.Git.PRState(bay.Path, block.PR)
@@ -192,8 +195,13 @@ func (e *Engine) CloseForItem(dockName, bayID, item, path string, still func() e
 		if err != nil {
 			return err
 		}
-		if _, err := namedBay(m, dockName, bayID, item, path); err != nil {
+		bay, err := namedBay(m, dockName, bayID, item, path)
+		if err != nil {
 			return err
+		}
+		// A bay made anew with the same id, path and item has no claim.
+		if !beingClosed(bay) {
+			return fmt.Errorf("bay %s/%s is another bay now", dockName, bayID)
 		}
 		if path == "" {
 			return nil

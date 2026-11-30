@@ -508,7 +508,19 @@ agent) can cancel by re-adding a surface; `SurfaceAdd` clears
 surfaces, sync runs `BayClose(force=false)` — clean + landed
 finalizes the teardown; dirty or unlanded clears `PendingCloseAt`
 to stop retries and leaves a permanent orphan for the user to
-resolve manually.
+resolve manually. The reason is recorded as `Bay.CloseBlocked`.
+
+**Closing a docket item closes its bays.** `docket close` marks the item,
+and the monitor then closes each of its bays, at least a minute later,
+when the bay has no uncommitted files, its commits are on the default
+branch or in a merged PR (for a dropped item, pushed is enough), and no
+agent session in it is working. So a session may close its own item:
+finish the turn, and the bay and the session go when the session is idle.
+Push and merge first, and write the record before closing. Otherwise the
+bay is kept, the item stays in the list as half-closed, and
+`close_blocked` in `bay item --all --json` says why. `docket close`
+refuses an item with open questions or trials; do not pass
+`--ignore-questions` yourself. `--keep-bays` keeps the bays.
 
 Direct `bay close <id>`, `--done`, `--clean`, `--all`, and
 `bay sf close --force` close immediately (no grace).
@@ -666,9 +678,13 @@ it is fast enough to run on every docket command:
 ```json
 [
   { "dock": "bay", "bay": "b20", "item": "bay-item-link" },
-  { "dock": "loom", "bay": "b42", "item": "people-restart", "role": "helper", "state": "pr" }
+  { "dock": "loom", "bay": "b42", "item": "people-restart", "role": "helper", "state": "pr",
+    "close_blocked": "3 files" }
 ]
 ```
+
+`close_blocked` is why bay could not close the bay, and is omitted when
+nothing is known to stop it.
 
 #### `bay spinoff <name>`
 
@@ -936,7 +952,10 @@ bay's lifecycle state (`bay state`), and from bay's waiting mark on the
 bay's window. Keeping `bay state` current is what makes a row read `✓`
 once its PR is open.
 
-#### `bay docket status <item>`
+#### `bay docket status <item> [--closing]`
+
+With `--closing`, print what closing the item would ignore: its open
+questions and trials in full, and the decisions not yet dismissed.
 
 Print the status page of a docket item or area: its mark beside its state
 in words, the State section of its record, the open questions, trials and

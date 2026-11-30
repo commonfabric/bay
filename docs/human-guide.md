@@ -365,7 +365,39 @@ adding a surface back (`bay sf new --bay <id>`); the pending close
 cancels. If you don't act, bay runs `bay close` with the normal
 safety gates: clean bays whose commits are pushed or already
 landed on the default branch get cleaned up; dirty bays or
-bays with unlanded commits stay in place.
+bays with unlanded commits stay in place. Bay records why, and the
+docket view shows it on the item's row, as `(not closed: 3 files)`.
+
+### Closing a docket item
+
+Closing a docket item, with `x` in the docket view or with
+`docket close`, also closes the item's bays. Bay's background monitor
+does it, at least a minute after the item was closed, for each bay that:
+
+- has no uncommitted files;
+- has every commit on the default branch, by history or as equal
+  patches, or in a merged PR. For an item closed as dropped it is
+  enough that the commits are pushed. `bay close` is looser: it accepts
+  pushed commits always;
+- has no agent session that is working. A Claude session counts as not
+  working only when it is idle. Bay cannot tell whether a Codex session
+  is working, so a Codex session keeps the bay until it is ended.
+
+A bay that fails is kept with the reason, and is tried again every
+minute. The close is never forced. `F` and `D` in the view, or
+`docket close --keep-bays`, close the item and keep its bays.
+
+A closed item with a bay left is half-closed. Its row stays in its place
+at any level, as `◐ name  41 commits`. The reasons are uncommitted files,
+commits not merged, `PR open`, `session working`, `kept by you`,
+`closing`, `check failed`, and `not cleaned up` for an item closed before
+bay closed items' bays. Uncommitted files and unmerged commits need you:
+the row starts with `▶` and `r` stops there. `bay docket status <item>`
+says more. `docket reopen` stops the cleanup.
+
+Nothing is closed this way when bay or docket uses other data than the
+default (`XDG_DATA_HOME`, `DOCKET_STATE`), or when the monitor does not
+run.
 
 `bay sf close --force` and direct `bay close` are unaffected —
 those are explicit user actions and close immediately.
@@ -1055,6 +1087,9 @@ Keys on a status page:
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
 
+`bay docket status <item> --closing` shows what closing an item would
+ignore: its open questions and trials in full.
+
 `bay docket status <item>` shows the same page in any terminal, and prints
 it when its output is not a terminal.
 
@@ -1098,7 +1133,10 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `/` | Search the text the rows show (an item's name, an area's title, a bay on its own row) in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted. `Esc` clears the search |
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
-| `x` | Close the item or area under the cursor: then `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it. Esc gives up. An item or area with open items under it is not closed, including items at levels not shown, and neither is an item that lists more than one bay. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
+| `x` | Close the item or area under the cursor: the lines above the foot name its bays and what goes. `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it; its bays are closed afterwards (see [Closing a docket item](#closing-a-docket-item)). `F` and `D` do the same and keep the bays. Esc gives up. When questions or trials are open, the right side lists each in full and `y` closes the item and withdraws them as ignored. On a half-closed item (`◐`), `x` names what closing its bays now would lose, and `y` closes them. An item or area with open items under it is not closed, at any depth and including items at levels not shown. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
+| `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
+| `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
+| `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
 | `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. `y` confirms |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
@@ -1156,9 +1194,11 @@ session's keys or options are changed.
 
 The command reads docket's files (`$DOCKET_STATE`, default
 `~/.local/share/docket`) and bay's manifest. It changes docket's items in
-four cases: `>` and `<` change the level of the item under the cursor by
+these cases: `>` and `<` change the level of the item under the cursor by
 running `docket set`, `[` and `]` move it among its siblings the same way,
-`x` closes it by running `docket close`, and the keys of a status page
+`x` closes it by running `docket close`, `R` reopens it with
+`docket reopen`, `N` makes a follow-up with `docket capture`,
+`docket link` and `docket log`, and the keys of a status page
 dismiss or reverse a decision, answer a trial and clear an alert by running
 `docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. On a bay's row, `x` and `X`
 close the bay with `bay close`. It keeps the marks and the hotlist in

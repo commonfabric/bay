@@ -272,6 +272,18 @@ func TestAFailedCheckBlocks(t *testing.T) {
 	f.wantKept(manifest.BlockError)
 }
 
+func TestAPRThatCannotBeLookedUp(t *testing.T) {
+	f := setup(t)
+	withPR(f)
+	f.git.SetPRErr(f.path, errors.New("no gh"))
+	f.wantKept(manifest.BlockError)
+	// Commits that are not pushed need the person all the same.
+	f.git.SetUnpushed(f.path, true)
+	if b := f.wantKept(manifest.BlockCommits); b.Detail != "no gh" {
+		t.Errorf("%+v", b)
+	}
+}
+
 func TestSessions(t *testing.T) {
 	for _, c := range []struct{ comm, status, kind string }{
 		{"claude", "idle", ""},
@@ -331,6 +343,23 @@ func TestABayGivenToAnotherItemDuringThePass(t *testing.T) {
 		}
 	}
 	f.wantClosed()
+}
+
+func TestABayMadeAnewDuringThePassIsNotClosed(t *testing.T) {
+	f := setup(t)
+	f.onRead = func(n int) {
+		if n != 3 {
+			return
+		}
+		// The same id, path and item, without the claim.
+		if err := manifest.LockedUpdate(f.manifest, func(m *manifest.Manifest) error {
+			m.FindDock("labs").FindBayByID(f.bay.ID).ClosingSince = 0
+			return nil
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	f.wantKept(manifest.BlockError)
 }
 
 func TestWorkDoneDuringThePass(t *testing.T) {

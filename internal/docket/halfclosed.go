@@ -179,7 +179,8 @@ func (s *Sidebar) AskFinish(f Finish) {
 		s.notice = "expand the list first (b); it has to show what would be lost"
 		return
 	}
-	s.finish, s.pending, s.details = f, "finish", nil
+	s.finish, s.pending = f, "finish"
+	s.details = []string{"ends their worktrees, windows and sessions now:"}
 	for _, b := range f.Bays {
 		text, _ := Loss(b.Ref, b.Found)
 		s.details = append(s.details, text)
