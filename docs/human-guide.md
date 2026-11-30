@@ -221,10 +221,18 @@ a manifest backup does not change it. If the file is lost, bay works the
 number out from the manifest, closed bays, worktree folders and docket's
 items (a number in an item's text counts up to 1,000 above the rest). When
 one of those cannot be read, `bay new` stops and says which, and you write a number above every
-bay's, closed ones included, to the file. Replace every older `bay` program, and restart `bay
-monitor`, when you install this: an older one can give a number of its own
-choice to a `--dir` bay. If that is the number of a bay being made, `bay
-new` stops and says so.
+bay's, closed ones included, to the file. Replace every older `bay` program, and restart `bay monitor`, when you
+install this. `bay new` refuses a number that another bay has.
+
+A number can be given twice in three cases:
+
+- The number file is lost, and so is every other record of a closed bay: its
+  archive entry, its folder, and any mention in an item.
+- The number file is lost, and the only record of a higher number is an
+  item's text that is more than 1,000 above the other records. Text can name
+  a bay that never was, so it is not believed.
+- An older `bay` program is still running. It picks its own number for a
+  `--dir` bay, and can pick one that another bay has or had.
 
 Bays can also carry a **description** — commit-message-style
 text with two parts:
