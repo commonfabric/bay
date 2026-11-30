@@ -944,8 +944,8 @@ session:
   | Mark | Meaning |
   |------|---------|
   | `▾` / `▸` in bold light blue | An area, unfolded / folded |
-  | orange `▶3` after an area's title | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
-  | dim `●`, `‖` or `✓` after an area's title | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
+  | orange `▶3` after an area's name | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
+  | dim `●`, `‖` or `✓` after an area's name | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
   | cyan `↳ dock/bay` | One bay of an item that has several |
   | orange `▶ dock/bay` | That bay waits for you |
   | yellow `?2` | Two questions wait for your answer. On an area's row or the desk's, they are the area's own or the whole tree's own, after the count for everything in it |
@@ -957,7 +957,13 @@ session:
   | dim `(back)` | The item's level, when it is not front |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
-  The one dim line at the foot of the list is not a row. It reads `? help`,
+  Rows show names: an item's or an area's row shows its name, the word that
+  `docket` commands take. The dim line above the last line shows the title
+  of the item or area under the cursor, cut to the list's width. It is
+  empty on the desk's row, and left out of a pane of one or two lines. A
+  search that matches a title only is highlighted there.
+
+  The dim line at the foot of the list is not a row. It reads `? help`,
   and it says the list's mode only when that is not the default: `(fb)`
   when the front and back levels are shown and `(fbs)` when shelved items
   are shown too, a filter, a search (`/text 2 of 5`), or that every area
@@ -1099,7 +1105,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `Enter` | Move to the right side. On an area, the right side shows the area's own bay, or else its status page |
 | `Space` | Fold or unfold the area under the cursor |
 | `u` | Unfold every area; `u` again puts the folds back as they were, dropping folds made in between. The areas above the cursor's row stay unfolded |
-| `/` | Search the text the rows show (an item's name, an area's title, a bay on its own row) in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted. `Esc` clears the search |
+| `/` | Search the names and titles of items and areas, and the bay on a bay's own row, in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted, a match in a title on the title line. `Esc` clears the search |
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
 | `x` | Close the item or area under the cursor: then `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it. Esc gives up. An item or area with open items under it is not closed, including items at levels not shown, and neither is an item that lists more than one bay. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |

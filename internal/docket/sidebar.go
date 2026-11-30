@@ -98,6 +98,7 @@ type Sidebar struct {
 	showing  string // the name of the row the right side was last asked to show
 	moved    bool   // the cursor's row left the list, and the cursor is on another row
 	top      int    // first row drawn
+	bars     int    // lines of bars the last Render drew
 	body     int    // rows the last Render had room for
 	scrolled bool   // the wheel moved the rows since the last key
 	width    int    // columns the last Render had
@@ -1313,18 +1314,22 @@ func (s *Sidebar) typeFilter(key string) Action {
 }
 
 // searchable reports whether a span of a row holds text that a search looks
-// in and highlights: an item's name, an area's title, or a bay.
+// in and highlights: an item's name, an area's name, or a bay.
 func searchable(span Span) bool {
 	return (span.Style == "" || span.Style == "area" || span.Style == "bay") && strings.TrimSpace(span.Text) != ""
 }
 
-// rowMatches reports whether the search text is in the text the row shows:
-// an item's name, an area's title, or the bay on a bay's row.
+// rowMatches reports whether the search text is in an item's or area's
+// title, or in the text the row shows: an item's or area's name, or the bay
+// on a bay's row.
 func rowMatches(r Row, text string) bool {
 	if r.Desk || text == "" {
 		return false
 	}
 	needle := strings.ToLower(text)
+	if r.Bay == "" && strings.Contains(strings.ToLower(r.Title), needle) {
+		return true
+	}
 	for _, span := range baseSpans(r) {
 		if searchable(span) && strings.Contains(strings.ToLower(span.Text), needle) {
 			return true
@@ -1563,9 +1568,6 @@ func (s *Sidebar) parentLabel() string {
 			break
 		}
 		if r.Depth < row.Depth && r.Bay == "" {
-			if r.Area {
-				return "under " + r.Title
-			}
 			return "under " + r.Name
 		}
 	}
@@ -1672,7 +1674,7 @@ func (s *Sidebar) ancestors(name string) []string {
 // Click applies a mouse press at the given line and column of the last
 // Render, both counted from 0. On a row it moves the cursor there; on an
 // area row the cursor was already on, it folds or unfolds it. On the mark at the start of the
-// first bar it collapses the sidebar, and anywhere on a collapsed sidebar
+// last bar it collapses the sidebar, and anywhere on a collapsed sidebar
 // it expands it. Elsewhere it does nothing.
 func (s *Sidebar) Click(line, column int) Action { return s.did(s.click(line, column)) }
 
@@ -1680,7 +1682,7 @@ func (s *Sidebar) click(line, column int) Action {
 	if s.width < CollapsedBelow {
 		return Expand
 	}
-	if line == s.body {
+	if line == s.body+s.bars-1 {
 		if column < 2 {
 			return Collapse
 		}
@@ -1746,8 +1748,9 @@ func (s *Sidebar) Render(width, height int) ([]string, int) {
 }
 
 // RenderLines draws the sidebar as height lines of at most width columns.
-// The rows come first. The last line is a bar: it reminds of the key that
-// lists the keys, and says the list's mode when that is not the default. The
+// The rows come first. Then come two bars: the title of the
+// item or area under the cursor, and a line that reminds of the key that
+// lists the keys and says the list's mode when that is not the default. The
 // second result is the index of the cursor's line, which is outside the
 // rows when the wheel has scrolled the cursor's row out of sight. A
 // sidebar narrower than CollapsedBelow is drawn as the bar with a mark
@@ -1756,13 +1759,18 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	s.width = width
 	if width < CollapsedBelow {
 		// The mark that expands the sidebar is where the mark that
-		// collapses it was: at the start of the first bar.
-		lines := make([]Line, max(height, Bars))
+		// collapses it was: at the start of the last bar.
+		lines := make([]Line, max(height, 1))
 		lines[len(lines)-1] = Line{Spans: clipSpans([]Span{{"»", "key"}}, width), Bar: true}
 		return lines, -1
 	}
 	s.full = width
-	body := height - Bars
+	// A pane too short for a row above both bars leaves out the title.
+	s.bars = Bars
+	if height <= Bars {
+		s.bars = 1
+	}
+	body := height - s.bars
 	if body < 1 {
 		body = 1
 	}
@@ -1789,6 +1797,9 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	}
 	for len(lines) < body {
 		lines = append(lines, Line{})
+	}
+	if s.bars > 1 {
+		lines = append(lines, Line{Spans: s.titleLine(width), Bar: true})
 	}
 	lines = append(lines, Line{Spans: s.foot(width), Bar: true})
 	return lines, s.cursor - s.top
@@ -1967,8 +1978,19 @@ func (s *Sidebar) foot(width int) []Span {
 	return clipSpans(line, width)
 }
 
-// Bars is how many lines at the foot of the list are bars.
-const Bars = 1
+// titleLine draws the title of the item or area under the cursor, with the
+// text of the search highlighted. It is empty on the desk's row.
+func (s *Sidebar) titleLine(width int) []Span {
+	row := s.rows[s.cursor]
+	if row.Desk {
+		return nil
+	}
+	return clipSpans(highlight([]Span{{row.Title, ""}}, s.found()), width)
+}
+
+// Bars is how many lines at the foot of the list are bars: the title line
+// and the foot line.
+const Bars = 2
 
 // keyHints draws a reminder of keys from pairs of a key's name and what
 // the key does.
@@ -2074,9 +2096,9 @@ func baseSpans(r Row) []Span {
 			fold = "▸"
 		}
 		if r.Empty {
-			return append([]Span{{indent + fold + " " + r.Title + " (empty)", "dim"}}, marks...)
+			return append([]Span{{indent + fold + " " + r.Name + " (empty)", "dim"}}, marks...)
 		}
-		return append([]Span{{indent + fold + " " + r.Title, "area"}}, marks...)
+		return append([]Span{{indent + fold + " " + r.Name, "area"}}, marks...)
 	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
@@ -2091,7 +2113,7 @@ func baseSpans(r Row) []Span {
 
 // WaitingMark is the mark of an item that needs the person. It is also
 // drawn in place of a bay's ↳ while the bay waits for the person, and
-// before the number of items that need the person after an area's title.
+// before the number of items that need the person after an area's name.
 const WaitingMark = "▶"
 
 // legendEntry is one line of the legend: a mark and what it means.
