@@ -430,13 +430,27 @@ func AssignBayIDs(dock *Dock) {
 		if bay.ID != "" {
 			continue
 		}
-		for currentMaxN++; currentMaxN >= FirstBayNumber || used[fmt.Sprintf("%s%d", CurrentBayIDPrefix, currentMaxN)]; currentMaxN++ {
-			if currentMaxN >= FirstBayNumber {
-				currentMaxN = 0
-			}
-		}
+		// Within 1 to FirstBayNumber-1 while one is free; past that the
+		// dock's legacy IDs have run out and the sequence goes on.
+		currentMaxN = nextLegacyNumber(used, currentMaxN)
 		bay.ID = fmt.Sprintf("%s%d", CurrentBayIDPrefix, currentMaxN)
 		used[bay.ID] = true
+	}
+}
+
+// nextLegacyNumber is the first free number after n, or the lowest free one
+// when that would reach FirstBayNumber. With none free it goes past it.
+func nextLegacyNumber(used map[string]bool, n int) int {
+	free := func(n int) bool { return !used[CurrentBayIDPrefix+strconv.Itoa(n)] }
+	for i := n + 1; i < FirstBayNumber; i++ {
+		if free(i) {
+			return i
+		}
+	}
+	for i := 1; ; i++ {
+		if free(i) {
+			return i
+		}
 	}
 }
 

@@ -66,7 +66,7 @@ func newEngine() (*engine.Engine, error) {
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
-	if os.Getenv("DOCKET_STATE") != "" || usesOwnState() {
+	if usesOwnState() || (!testing.Testing() && os.Getenv("DOCKET_STATE") != "") {
 		eng.DocketState, _ = docket.StateDir()
 	}
 	return eng, nil

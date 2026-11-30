@@ -83,7 +83,7 @@ func TestRebuildBayNumber(t *testing.T) {
 			write(t, filepath.Join(eng.DocketState, "items", "x", "item.json"), `{"name":"x","questions":[{"bay":"loom/b1040"}]}`)
 		},
 		"record": func(t *testing.T, eng *Engine, dir string) {
-			write(t, filepath.Join(eng.DocketState, "items", "x", "record.md"), "closed b1040, commit b8406141 or b123456\n")
+			write(t, filepath.Join(eng.DocketState, "items", "x", "record.md"), "closed b1040, commit b8406141 or b123456, past b99999\n")
 		},
 	}
 	for name, put := range sources {
@@ -101,12 +101,11 @@ func TestRebuildBayNumber(t *testing.T) {
 // When it is not certain which numbers were given out, none is.
 func TestRebuildBayNumber_Refuses(t *testing.T) {
 	cases := map[string]func(t *testing.T, eng *Engine, dir string){
-		"archive": func(t *testing.T, eng *Engine, dir string) { write(t, eng.archivePath, "not json") },
+		"archive": func(t *testing.T, eng *Engine, dir string) {
+			write(t, eng.archivePath, "not json")
+		},
 		"stray folder": func(t *testing.T, eng *Engine, dir string) {
 			os.MkdirAll(filepath.Join(dir, "repos", "labs-worktrees", "b999999"), 0o755)
-		},
-		"text": func(t *testing.T, eng *Engine, dir string) {
-			write(t, filepath.Join(eng.DocketState, "items", "x", "record.md"), "labs/b99999")
 		},
 		"unreadable item": func(t *testing.T, eng *Engine, dir string) {
 			os.MkdirAll(filepath.Join(eng.DocketState, "items", "a", "record.md"), 0o755)
@@ -203,5 +202,25 @@ func TestBayNew_NumbersOverAllDocks(t *testing.T) {
 	}
 	if fmt.Sprint(got) != "[b1001=b1001 b1002=b1002 b1003=b1003]" {
 		t.Errorf("ids = %v", got)
+	}
+}
+
+// A bay that an older program made and closed holds its number in the
+// archive, above the stored one.
+func TestReserveBayID_ArchiveAboveStored(t *testing.T) {
+	eng, _ := testEngine(t)
+	write(t, eng.bayNumberPath(), "1001\n")
+	write(t, eng.archivePath, `{"version":7,"docks":[{"name":"labs","bays":[{"id":"b1002","name":""}]}]}`)
+	if id := reserve(t, eng); id != "b1003" {
+		t.Errorf("got %s, want b1003", id)
+	}
+}
+
+func TestBayLabel_FolderNamedLikeAnotherBay(t *testing.T) {
+	for _, dir := range []string{"b30", "b1005"} {
+		b := &manifest.Bay{ID: "b1001", Path: "/x/" + dir}
+		if got := BayCompactLabel(b); got != "b1001" {
+			t.Errorf("%s: label %q", dir, got)
+		}
 	}
 }

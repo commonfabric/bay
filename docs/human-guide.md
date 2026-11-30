@@ -219,9 +219,9 @@ such an ID may have had an earlier bay.
 The next number is kept in `next-bay-number`, beside the manifest. Restoring
 a manifest backup does not change it. If the file is lost, bay works the
 number out from the manifest, closed bays, worktree folders and docket's
-items. When one of those cannot be read, or names a number far above any
-bay's, `bay new` stops and says which, and you write a number above every
-bay's to the file. Replace every older `bay` program, and restart `bay
+items (a number in an item's text counts up to 1,000 above the rest). When
+one of those cannot be read, `bay new` stops and says which, and you write a number above every
+bay's, closed ones included, to the file. Replace every older `bay` program, and restart `bay
 monitor`, when you install this: an older one can give a number of its own
 choice to a `--dir` bay. If that is the number of a bay being made, `bay
 new` stops and says so.

@@ -36,11 +36,17 @@ func (e *Engine) reserveBayID() (string, error) {
 		if err != nil {
 			return err
 		}
+		// A bay that an older program made and closed, or a number that
+		// was set too low by hand, is found here.
+		next = max(next, highestBayNumber(m)+1)
+		if archive, err := manifest.LoadArchive(e.archivePath); err == nil {
+			next = max(next, highestBayNumber(archive)+1)
+		}
 		for e.bayNumberInUse(m, next) {
 			next++
 		}
 		if next > maxBayNumber {
-			return fmt.Errorf("bay numbers have run out at b%d", maxBayNumber)
+			return fmt.Errorf("%s holds a number past the last one, b%d", e.bayNumberPath(), maxBayNumber)
 		}
 		if err := writeBayNumber(e.bayNumberPath(), next+1); err != nil {
 			return fmt.Errorf("storing the next bay number: %w", err)
@@ -84,7 +90,27 @@ func writeBayNumber(path string, n int) error {
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
+// highestBayNumber is the highest number among the bays' IDs, or 0.
+func highestBayNumber(m *manifest.Manifest) int {
+	highest := 0
+	for _, dock := range m.Docks {
+		for _, bay := range dock.Bays {
+			if n, ok := manifest.BayNumber(bay.ID); ok && n <= maxBayNumber {
+				highest = max(highest, n)
+			}
+		}
+	}
+	return highest
 }
 
 // bayNumberInUse reports whether a bay has the number's ID or a dock has a
@@ -110,7 +136,8 @@ func (e *Engine) bayNumberInUse(m *manifest.Manifest, n int) bool {
 // an abbreviated commit hash, so that the two are told apart in text.
 const maxBayNumber = 99999
 
-// bayWord matches a bay ID in an item's text, and no commit hash.
+// bayWord matches a bay ID in an item's text. A commit hash is too long to
+// match.
 var bayWord = regexp.MustCompile(`\bb([1-9][0-9]{3,4})\b`)
 
 // maxBayNumberLead is how far above bay's own files a number in an item can
@@ -119,8 +146,8 @@ const maxBayNumberLead = 1000
 
 // rebuildBayNumber is one more than the highest number in the manifest, the
 // archive, the worktree folders and docket's items. A source that cannot be
-// read, or a number that is not credible, is an error that says how to set
-// the number by hand.
+// read is an error that says how to set the number by hand. A number in an
+// item counts up to maxBayNumberLead above those in the other sources.
 func (e *Engine) rebuildBayNumber(m *manifest.Manifest) (int, error) {
 	next, where := manifest.FirstBayNumber, ""
 	see := func(n int, ok bool, source string) {
@@ -170,10 +197,9 @@ func (e *Engine) rebuildBayNumber(m *manifest.Manifest) (int, error) {
 		err := eachItemFile(e.DocketState, func(path string, data []byte) {
 			for _, match := range bayWord.FindAllSubmatch(data, -1) {
 				n, err := strconv.Atoi(string(match[1]))
-				if n >= limit {
-					problems = append(problems, fmt.Errorf("%s names b%d, far above any bay", path, n))
-				}
-				see(n, err == nil && n >= manifest.FirstBayNumber, path)
+				// Text can name a bay that never was, as a limit or an
+				// example does.
+				see(n, err == nil && n >= manifest.FirstBayNumber && n < limit, path)
 			}
 		})
 		if err != nil {

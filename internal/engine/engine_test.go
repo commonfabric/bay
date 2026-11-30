@@ -2158,7 +2158,6 @@ func TestBayNew_RollbackOnManifestFailure(t *testing.T) {
 		t.Fatalf("first BayNew failed: %v", err)
 	}
 
-	// Now point manifest to a non-existent path inside a read-only directory.
 	badDir := filepath.Join(dir, "readonly")
 	os.MkdirAll(badDir, 0o755)
 	// Write the current manifest content there (so load succeeds)

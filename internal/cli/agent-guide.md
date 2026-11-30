@@ -15,7 +15,9 @@ PR, dirty/merged flags). Each bay has three identity concepts:
   use legacy `w<N>` IDs. Set at creation, never changes for the bay's
   lifetime. A new bay's ID is a number from `b1001` up, unique over all
   docks and never given out again. An older ID, below `b1001`, is unique
-  only within its dock and may have had an earlier bay. The ID is what every command takes:
+  only within its dock and may have had an earlier bay. (One case
+  can repeat a number: bay losing its number file together with the record
+  of a closed bay.) The ID is what every command takes:
   `bay close b1`, `bay sf show b1:agent`, `bay show b1`.
 - A **Name** — a mutable, optional display tag. Sticks once set. May
   be empty. Filled automatically when a branch is detected for the

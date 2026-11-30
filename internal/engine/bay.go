@@ -543,7 +543,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 
 	// Archive the bay. Disambiguate name if it already exists
 	// in the archive (same bay closed and recreated before).
-	_ = manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
+	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
 		archiveDock := archive.FindDock(dockName)
 		if archiveDock == nil {
 			_ = archive.AddDock(manifest.Dock{Name: dockName})
@@ -554,7 +554,9 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)
 		}
 		return archiveDock.AddBay(archived)
-	})
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "bay: %s:%s closed, but not recorded in the archive: %v\n", dockName, bayID, err)
+	}
 
 	// Remove from manifest atomically in case another command updated the dock.
 	if err := e.withManifest(func(m *manifest.Manifest) error {
@@ -1444,7 +1446,7 @@ func BayDirTag(bay *manifest.Bay) string {
 		return ""
 	}
 	// A folder named like another bay's ID does not label this bay.
-	if _, ok := manifest.BayNumber(base); ok && bay.ID != "" && base != bay.ID {
+	if manifest.IsBayID(base) && bay.ID != "" && base != bay.ID {
 		return bay.ID
 	}
 	return base
