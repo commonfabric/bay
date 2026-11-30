@@ -430,16 +430,18 @@ func AssignBayIDs(dock *Dock) {
 		if bay.ID != "" {
 			continue
 		}
-		// Within 1 to FirstBayNumber-1 while one is free; past that the
-		// dock's legacy IDs have run out and the sequence goes on.
-		currentMaxN = nextLegacyNumber(used, currentMaxN)
+		n := nextLegacyNumber(used, currentMaxN)
+		if n == 0 {
+			continue
+		}
+		currentMaxN = n
 		bay.ID = fmt.Sprintf("%s%d", CurrentBayIDPrefix, currentMaxN)
 		used[bay.ID] = true
 	}
 }
 
 // nextLegacyNumber is the first free number after n, or the lowest free one
-// when that would reach FirstBayNumber. With none free it goes past it.
+// when that would reach FirstBayNumber, or 0 when none is free.
 func nextLegacyNumber(used map[string]bool, n int) int {
 	free := func(n int) bool { return !used[CurrentBayIDPrefix+strconv.Itoa(n)] }
 	for i := n + 1; i < FirstBayNumber; i++ {
@@ -447,11 +449,12 @@ func nextLegacyNumber(used map[string]bool, n int) int {
 			return i
 		}
 	}
-	for i := 1; ; i++ {
+	for i := 1; i < FirstBayNumber; i++ {
 		if free(i) {
 			return i
 		}
 	}
+	return 0
 }
 
 // PRCheckTTL is how long a "no PR found" answer stays valid before we re-query

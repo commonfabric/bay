@@ -36,12 +36,20 @@ func (e *Engine) reserveBayID() (string, error) {
 		if err != nil {
 			return err
 		}
-		// A bay that an older program made and closed, or a number that
-		// was set too low by hand, is found here.
+		// The stored number can be too low: a person set it, the whole data
+		// folder was restored, or an older program made a bay.
 		next = max(next, highestBayNumber(m)+1)
-		if archive, err := manifest.LoadArchive(e.archivePath); err == nil {
+		archive, err := manifest.LoadArchive(e.archivePath)
+		if err == nil {
 			next = max(next, highestBayNumber(archive)+1)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(os.Stderr, "bay: the archive was not checked for bay numbers: %v\n", err)
 		}
+		items, err := e.itemNumbers(next)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "bay: some items were not checked for bay numbers: %v\n", err)
+		}
+		next = max(next, items+1)
 		for e.bayNumberInUse(m, next) {
 			next++
 		}
@@ -71,8 +79,9 @@ func (e *Engine) readBayNumber(m *manifest.Manifest) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || n < manifest.FirstBayNumber {
+	text := strings.TrimSpace(string(data))
+	n, err := strconv.Atoi(text)
+	if err != nil || n < manifest.FirstBayNumber || strconv.Itoa(n) != text {
 		return 0, fmt.Errorf("%s holds %q, not a bay number: delete it to have the number worked out again", path, data)
 	}
 	return n, nil
@@ -146,8 +155,8 @@ const maxBayNumberLead = 1000
 
 // rebuildBayNumber is one more than the highest number in the manifest, the
 // archive, the worktree folders and docket's items. A source that cannot be
-// read is an error that says how to set the number by hand. A number in an
-// item counts up to maxBayNumberLead above those in the other sources.
+// read, or items that name bays when bay's own records are gone, is an error
+// that says how to set the number by hand.
 func (e *Engine) rebuildBayNumber(m *manifest.Manifest) (int, error) {
 	next, where := manifest.FirstBayNumber, ""
 	see := func(n int, ok bool, source string) {
@@ -157,12 +166,14 @@ func (e *Engine) rebuildBayNumber(m *manifest.Manifest) (int, error) {
 	}
 	var problems []error
 	dirs := map[string]bool{}
+	known := false // bay's records hold some bay
 	seeManifest := func(m *manifest.Manifest, source string) {
 		for _, dock := range m.Docks {
 			if dock.Path != "" || dock.WorktreeDir != "" {
 				dirs[dock.EffectiveWorktreeDir()] = true
 			}
 			for _, bay := range dock.Bays {
+				known = known || !manifest.IsHomeBay(&bay)
 				n, ok := manifest.BayNumber(bay.ID)
 				see(n, ok, source)
 				if bay.Type == manifest.BayTypeWorktree && bay.Path != "" {
@@ -192,24 +203,52 @@ func (e *Engine) rebuildBayNumber(m *manifest.Manifest) (int, error) {
 		problems = append(problems, fmt.Errorf("%s has a number that is not credible", where))
 	}
 
-	limit := next + maxBayNumberLead
-	if e.DocketState != "" {
-		err := eachItemFile(e.DocketState, func(path string, data []byte) {
-			for _, match := range bayWord.FindAllSubmatch(data, -1) {
-				n, err := strconv.Atoi(string(match[1]))
-				// Text can name a bay that never was, as a limit or an
-				// example does.
-				see(n, err == nil && n >= manifest.FirstBayNumber && n < limit, path)
-			}
-		})
-		if err != nil {
-			problems = append(problems, err)
-		}
+	items, err := e.itemNumbers(next)
+	if err != nil {
+		problems = append(problems, err)
 	}
+	if items >= manifest.FirstBayNumber && !known {
+		problems = append(problems, fmt.Errorf("bay's own records hold no bay, but items name bays up to b%d", items))
+	}
+	see(items, items > 0, "an item")
 	if len(problems) > 0 {
 		return 0, fmt.Errorf("the next bay number is not stored, and cannot be worked out:\n%w\nwrite a number above every bay's to %s", errors.Join(problems...), e.bayNumberPath())
 	}
 	return next, nil
+}
+
+// bayRef matches a stored field that names a bay, such as a question's bay.
+var bayRef = regexp.MustCompile(`"[A-Za-z0-9_.-]+[/:]b([1-9][0-9]{3,4})"`)
+
+// itemNumbers is the highest number that docket's items name, or 0. A stored
+// reference counts whatever its size. Text counts when it is less than
+// maxBayNumberLead above next or the highest reference: text can name a bay
+// that never was, as a limit or an example does. The error joins those of
+// the items that cannot be read, and the number is that of the rest.
+func (e *Engine) itemNumbers(next int) (int, error) {
+	if e.DocketState == "" {
+		return 0, nil
+	}
+	var files [][]byte
+	err := eachItemFile(e.DocketState, func(_ string, data []byte) { files = append(files, data) })
+	highest := 0
+	see := func(match []byte, limit int) {
+		if n, err := strconv.Atoi(string(match)); err == nil && n >= manifest.FirstBayNumber && n < limit {
+			highest = max(highest, n)
+		}
+	}
+	for _, data := range files {
+		for _, match := range bayRef.FindAllSubmatch(data, -1) {
+			see(match[1], maxBayNumber+1)
+		}
+	}
+	limit := max(next, highest+1) + maxBayNumberLead
+	for _, data := range files {
+		for _, match := range bayWord.FindAllSubmatch(data, -1) {
+			see(match[1], limit)
+		}
+	}
+	return highest, err
 }
 
 // eachItemFile calls see with the stored fields and the record of every

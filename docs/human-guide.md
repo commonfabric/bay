@@ -217,20 +217,24 @@ made before this has an ID below `b1001`, which it keeps until it closes;
 such an ID may have had an earlier bay.
 
 The next number is kept in `next-bay-number`, beside the manifest. Restoring
-a manifest backup does not change it. If the file is lost, bay works the
-number out from the manifest, closed bays, worktree folders and docket's
-items (a number in an item's text counts up to 1,000 above the rest). When
-one of those cannot be read, `bay new` stops and says which, and you write a number above every
-bay's, closed ones included, to the file. Replace every older `bay` program, and restart `bay monitor`, when you
+a manifest backup does not change it. Each time bay gives a number out, it
+goes above the highest one in the manifest, closed bays and docket's items.
+If the file is lost, bay works the number out from those and the worktree
+folders. When one of those cannot be read, `bay new` stops and says which,
+and you write a number above every bay's, closed ones included, to the file.
+Replace every older `bay` program, and restart `bay monitor`, when you
 install this. `bay new` refuses a number that another bay has.
 
 A number can be given twice in three cases:
 
-- The number file is lost, and so is every other record of a closed bay: its
-  archive entry, its folder, and any mention in an item.
-- The number file is lost, and the only record of a higher number is an
-  item's text that is more than 1,000 above the other records. Text can name
-  a bay that never was, so it is not believed.
+- The number file is lost or set too low, and so is every other record of a
+  closed bay: its archive entry, its folder, and any mention in an item.
+- The number file is lost or set too low (a restored copy of the whole data
+  folder sets it too low), and the only record of a higher number is free
+  text in an item, more than 1,000 above the rest. Text can name a bay that
+  never was. A stored reference, such as the bay a question was asked from,
+  counts whatever its size. When the data folder is gone and items name
+  bays, `bay new` refuses and asks for the number.
 - An older `bay` program is still running. It picks its own number for a
   `--dir` bay, and can pick one that another bay has or had.
 

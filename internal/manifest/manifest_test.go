@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -1676,5 +1677,17 @@ func TestAssignBayIDs_LeavesMachineWideNumbers(t *testing.T) {
 	AssignBayIDs(dock)
 	if got := dock.Bays[2].ID; got != "b8" {
 		t.Errorf("filled ID = %s, want b8", got)
+	}
+}
+
+func TestAssignBayIDs_FullDock(t *testing.T) {
+	dock := &Dock{}
+	for i := 1; i < FirstBayNumber; i++ {
+		dock.Bays = append(dock.Bays, Bay{ID: "b" + strconv.Itoa(i)})
+	}
+	dock.Bays = append(dock.Bays, Bay{Name: "old"})
+	AssignBayIDs(dock)
+	if got := dock.Bays[len(dock.Bays)-1].ID; got != "" {
+		t.Errorf("filled ID = %s, want none", got)
 	}
 }
