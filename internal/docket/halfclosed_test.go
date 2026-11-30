@@ -541,3 +541,15 @@ func TestAPromptsLinesFitAboveTheBarsAtAnyHeight(t *testing.T) {
 		}
 	}
 }
+
+func TestAClosedOrHalfClosedAreaIsDrawnByName(t *testing.T) {
+	for _, r := range []Row{
+		{Name: "area-name", Title: "The title", Area: true, Closed: true},
+		{Name: "area-name", Title: "The title", Area: true, Half: true},
+	} {
+		text := Line{Spans: baseSpans(r)}.String()
+		if !strings.Contains(text, "area-name") || strings.Contains(text, "The title") {
+			t.Error(text)
+		}
+	}
+}

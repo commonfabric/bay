@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -260,6 +261,21 @@ func TestReal_IgnoredFilesThatAreCopies(t *testing.T) {
 		"a link in the checkout to this file": {func(t *testing.T, checkout, bay string) {
 			write(t, bay, "link", "a")
 			if err := os.Symlink(filepath.Join(bay, "link"), filepath.Join(checkout, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		// The size of a link is the length of the name it holds.
+		"a link here, as long as the file": {func(t *testing.T, checkout, bay string) {
+			to := filepath.Join(checkout, "link")
+			write(t, checkout, "link", strings.Repeat("a", len(to)))
+			if err := os.Symlink(to, filepath.Join(bay, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		"a link in the checkout, as long as this file": {func(t *testing.T, checkout, bay string) {
+			to := filepath.Join(bay, "link")
+			write(t, bay, "link", strings.Repeat("a", len(to)))
+			if err := os.Symlink(to, filepath.Join(checkout, "link")); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"link"}},

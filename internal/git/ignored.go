@@ -55,21 +55,8 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 	if err != nil {
 		return Ignored{}, err
 	}
-	s := scan{root: path, dirs: map[string]bool{}, tracked: map[string]bool{}, hash: sha256.New(), noHash: rebuildable.NoHash}
-	// A worktree is not a copy of itself.
-	if rebuildable.Checkout != "" {
-		checkout, err := os.Stat(rebuildable.Checkout)
-		if err != nil {
-			return Ignored{}, err
-		}
-		root, err := os.Stat(path)
-		if err != nil {
-			return Ignored{}, err
-		}
-		if !os.SameFile(checkout, root) {
-			s.checkout, s.include = rebuildable.Checkout, rebuildable.Include
-		}
-	}
+	s := scan{root: path, dirs: map[string]bool{}, tracked: map[string]bool{}, hash: sha256.New(), noHash: rebuildable.NoHash,
+		checkout: rebuildable.Checkout, include: rebuildable.Include}
 	for _, name := range rebuildable.Dirs {
 		s.dirs[name] = true
 	}
@@ -171,6 +158,7 @@ func (s *scan) isCopy(rel string, d fs.DirEntry) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// A file is not a copy of itself, as in the checkout.
 	if !from.Mode().IsRegular() || from.Size() != info.Size() || os.SameFile(from, info) {
 		return false, nil
 	}
