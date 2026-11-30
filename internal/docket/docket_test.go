@@ -2223,6 +2223,53 @@ func TestOGoesBetweenAHotlistRowAndItsRowInItsArea(t *testing.T) {
 	}
 }
 
+func TestTheOtherCopyOfAHotlistRowIsMarked(t *testing.T) {
+	s := NewSidebar(tree())
+	s.SetHotlist([]string{"images", "people", "sidebar loom/b19"})
+	marked := func() string {
+		lines, _ := s.RenderLines(40, 20)
+		var out []string
+		for k, line := range lines {
+			if line.Twin {
+				out = append(out, strings.ReplaceAll(rowKey(s.Rows()[k]), hotPrefix, "*"))
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	at := func(key string) {
+		if s.cursor = s.rowKeyed(key); s.cursor < 0 {
+			t.Fatalf("no row %q", key)
+		}
+	}
+	for _, c := range []struct{ cursor, want string }{
+		{DeskRow, ""},
+		{hotPrefix + "images", ""}, // at the back level, which is not shown
+		{hotPrefix + "people", "people"},
+		{"people", "*people"},
+		{"restart", ""},
+		{hotPrefix + "sidebar loom/b19", "sidebar loom/b19"},
+		{"sidebar loom/b19", "*sidebar loom/b19"},
+		{"sidebar", ""},
+	} {
+		at(c.cursor)
+		if got := marked(); got != c.want {
+			t.Errorf("cursor on %q: marked %q, want %q", c.cursor, got, c.want)
+		}
+	}
+	// A row in a folded area is not marked, and drawing does not unfold it.
+	at("tooling")
+	s.Key(" ")
+	at(hotPrefix + "sidebar loom/b19")
+	if got := marked(); got != "" || s.rowNamed("sidebar") >= 0 {
+		t.Errorf("in a folded area: marked %q, rows %s", got, names(s))
+	}
+	// The marked row is the one o goes to.
+	s.Key("o")
+	if got := marked(); got != "*sidebar loom/b19" {
+		t.Errorf("after o: marked %q on %s", got, s.Current().Name)
+	}
+}
+
 func TestAStartedListReturnsToTheRowTheRightSideShows(t *testing.T) {
 	s := NewSidebar(tree())
 	if s.ShownKey() != "" {

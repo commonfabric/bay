@@ -277,12 +277,6 @@ func (s *Sidebar) jump(label, name string) Action {
 		s.notice = label + ": " + itemName + " is closed or gone"
 		return None
 	}
-	find := func() int {
-		if k := s.rowNamed(name); k >= 0 {
-			return k
-		}
-		return s.rowNamed(itemName)
-	}
 	steps := []func(){
 		func() {},
 		func() {
@@ -313,7 +307,7 @@ func (s *Sidebar) jump(label, name string) Action {
 	for _, step := range steps {
 		step()
 		s.rebuild()
-		if k := find(); k >= 0 {
+		if k := s.landing(name); k >= 0 {
 			s.cursor = k
 			s.leave(from)
 			return Show
@@ -617,6 +611,17 @@ func (s *Sidebar) rowNamed(name string) int {
 		}
 	}
 	return -1
+}
+
+// landing returns the index of the row a jump to the given name goes to in
+// the list as it is drawn: the row of that name, or for a bay that has no
+// row of its own, its item's row. It returns -1 when neither is drawn.
+func (s *Sidebar) landing(name string) int {
+	if k := s.rowNamed(name); k >= 0 {
+		return k
+	}
+	itemName, _, _ := strings.Cut(name, " ")
+	return s.rowNamed(itemName)
 }
 
 // hotPrefix starts the key of a row in the hotlist.
@@ -1720,6 +1725,7 @@ type Line struct {
 	Spans []Span
 	Bar   bool
 	Shown bool // the row the right side shows, when the cursor is on another row
+	Twin  bool // the other copy of the cursor's row: in the hotlist or in the tree
 }
 
 // String returns the line's text without its styles.
@@ -1779,7 +1785,7 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	}
 	s.top = max(0, min(s.top, len(s.rows)-body))
 	var lines []Line
-	shown := s.shownRow()
+	shown, twin := s.shownRow(), s.twinRow()
 	for k := s.top; k < len(s.rows) && k < s.top+body; k++ {
 		// A row's marks are drawn at its end, and the rest of the row is
 		// shortened to leave room for them.
@@ -1787,7 +1793,7 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 		if marks != "" {
 			spans = append(clipSpans(spans, width-TextWidth(marks)-1), Span{" " + marks, "key"})
 		}
-		lines = append(lines, Line{Spans: clipSpans(spans, width), Shown: k == shown && k != s.cursor && s.rows[k].Name != s.rows[s.cursor].Name})
+		lines = append(lines, Line{Spans: clipSpans(spans, width), Shown: k == shown && k != s.cursor && s.rows[k].Name != s.rows[s.cursor].Name, Twin: k == twin})
 	}
 	for len(lines) < body {
 		lines = append(lines, Line{})
@@ -2169,6 +2175,8 @@ func OtherLegend() []Line {
 		entry(Span{"*2", "key"}, "row 2 of the hotlist; type 2 to go to it"),
 		entry(Span{"shaded row", "shown"}, "the row the right side shows, when the"),
 		entry(Span{"", ""}, "cursor is on another row of the same item"),
+		entry(Span{"dim shaded row", "twin"}, "the row o goes to: the cursor's row in the"),
+		entry(Span{"", ""}, "hotlist, or in its area"),
 	}
 }
 
