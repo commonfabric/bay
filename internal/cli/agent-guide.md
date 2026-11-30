@@ -512,15 +512,18 @@ resolve manually. The reason is recorded as `Bay.CloseBlocked`.
 
 **Closing a docket item closes its bays.** `docket close` marks the item,
 and the monitor then closes each of its bays, at least a minute later,
-when the bay has no uncommitted files, its commits are on the default
-branch or in a merged PR (for a dropped item, pushed is enough), and no
-agent session in it is working. So a session may close its own item:
-finish the turn, and the bay and the session go when the session is idle.
-Push and merge first, and write the record before closing. Otherwise the
-bay is kept, the item stays in the list as half-closed, and
-`close_blocked` in `bay item --all --json` says why. `docket close`
-refuses an item with open questions or trials; do not pass
-`--ignore-questions` yourself. `--keep-bays` keeps the bays.
+when the bay has no uncommitted files and no git-ignored files that
+cannot be rebuilt, its commits are on the default branch or in a PR
+merged into it (for a dropped item, on the bay's branch on the remote is
+enough), and nothing runs in its windows but idle shells and idle
+agents. So a session may close its own item: finish the turn, and the bay
+and the session go when the session is idle. Push and merge first, and
+write the record before closing. Otherwise the bay is kept, the item
+stays in the list as half-closed, and `close_blocked` in
+`bay item --all --json` says why. `docket close` refuses an item with
+open questions or trials, and refuses `--ignore-questions` in an agent
+session. That refusal goes by the environment and is not a guarantee: do
+not work around it; ask the owner. `--keep-bays` keeps the bays.
 
 Direct `bay close <id>`, `--done`, `--clean`, `--all`, and
 `bay sf close --force` close immediately (no grace).
