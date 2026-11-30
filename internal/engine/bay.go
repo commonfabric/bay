@@ -240,6 +240,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		Path:              bayPath,
 		Description:       desc,
 		DescriptionSource: descSource,
+		ItemSince:         itemSince(opts.Item),
 		Item:              opts.Item,
 		Role:              opts.Role,
 		LastActive:        time.Now().Unix(),
@@ -394,20 +395,33 @@ func (e *Engine) closeBayState(dockName, bayID string, force bool) (closeBayResu
 }
 
 func (e *Engine) closeBayStateWithAdditionalClosingWindows(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (closeBayResult, error) {
-	return e.closeBayStateConfirmed(dockName, bayID, force, additionalClosingWindowIDs, nil)
+	return e.closeBayStateConfirmed(dockName, bayID, force, additionalClosingWindowIDs, removal{})
 }
 
-// closeBayStateConfirmed runs confirm after the safety checks and
-// immediately before anything is removed. An error from it stops the close.
-func (e *Engine) closeBayStateConfirmed(dockName, bayID string, force bool, additionalClosingWindowIDs []string, confirm func() error) (closeBayResult, error) {
-	result, err := e.removeBayState(dockName, bayID, force, additionalClosingWindowIDs, confirm)
+// removal says how a bay is removed, when it is not by a plain close.
+type removal struct {
+	// confirm runs after the safety checks and immediately before anything
+	// is removed. An error from it stops the close. With it, a worktree
+	// with uncommitted files is removed only when losesFiles is set.
+	confirm func() error
+	// loses says that the person agreed to lose what the bay holds, which
+	// confirm compares with what they were shown. The checks for
+	// uncommitted files and unlanded commits are not made.
+	loses, losesFiles bool
+	// gone says that the worktree was removed before.
+	gone bool
+}
+
+// closeBayStateConfirmed closes a bay's state in the way how says.
+func (e *Engine) closeBayStateConfirmed(dockName, bayID string, force bool, additionalClosingWindowIDs []string, how removal) (closeBayResult, error) {
+	result, err := e.removeBayState(dockName, bayID, force, additionalClosingWindowIDs, how)
 	if err == nil && !manifest.IsReservedBayID(bayID) {
 		e.reportClosed(dockName + "/" + bayID)
 	}
 	return result, err
 }
 
-func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string, confirm func() error) (closeBayResult, error) {
+func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string, how removal) (closeBayResult, error) {
 	m, err := e.LoadManifest()
 	if err != nil {
 		return closeBayResult{}, err
@@ -439,7 +453,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// default branch as landed.
 	branchSafeToDelete := false
 	forceRemoveWorktree := force
-	if bay.Type == manifest.BayTypeWorktree && !force {
+	if bay.Type == manifest.BayTypeWorktree && !force && !how.loses && !how.gone {
 		if _, statErr := os.Stat(bay.Path); statErr == nil {
 			dirty, blockingDirty, err := e.CheckDirtyChanges(bay)
 			if err != nil {
@@ -464,7 +478,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 				branchSafeToDelete = true
 			}
 		}
-	} else if force && bay.Type == manifest.BayTypeWorktree {
+	} else if (force || how.loses) && bay.Type == manifest.BayTypeWorktree {
 		// Force close: still check if the branch is pushed (best-effort)
 		// so we can clean it up. Don't block the close if the check
 		// fails — just skip the branch delete.
@@ -516,16 +530,17 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		return closeBayResult{windowIDs: windowIDs, dismissDock: dismissDock}, nil
 	}
 
-	if confirm != nil {
-		if err := confirm(); err != nil {
+	if how.confirm != nil {
+		if err := how.confirm(); err != nil {
 			return closeBayResult{}, err
 		}
+		forceRemoveWorktree = how.losesFiles
 	}
 
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
-	if bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && dock.Path != "" {
+	if bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && dock.Path != "" && !how.gone {
 		repoPath := config.ExpandPath(dock.Path)
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
 			if !force {
@@ -833,14 +848,14 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 }
 
 func (e *Engine) BayClose(dockName, bayID string, force bool) error {
-	return e.bayClose(dockName, bayID, force, nil, nil)
+	return e.bayClose(dockName, bayID, force, removal{}, nil)
 }
 
 // bayClose closes a bay. With own, which is asked immediately before each
 // kill, only the windows it says are the bay's own are killed, and no
 // window is renamed.
-func (e *Engine) bayClose(dockName, bayID string, force bool, confirm func() error, own func(windowID string) bool) error {
-	result, err := e.closeBayStateConfirmed(dockName, bayID, force, nil, confirm)
+func (e *Engine) bayClose(dockName, bayID string, force bool, how removal, own func(windowID string) bool) error {
+	result, err := e.closeBayStateConfirmed(dockName, bayID, force, nil, how)
 	if err != nil {
 		return err
 	}

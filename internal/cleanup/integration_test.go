@@ -1,0 +1,393 @@
+//go:build integration
+
+// These tests close bays with real git and tmux. Nothing they run can reach
+// the user's tmux, bay or docket: the first tmux and gh on PATH are scripts,
+// of which tmux adds a socket in the test's own folder to every command and
+// gh fails; HOME and the folders bay and docket use are in that folder; and
+// a test stops at once when tmux does not answer from that socket.
+
+package cleanup
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/engine"
+	"github.com/commonfabric/bay/internal/git"
+	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/tmux"
+)
+
+type world struct {
+	t        *testing.T
+	dir      string
+	manifest string
+	eng      *engine.Engine
+	c        *Cleaner
+	item     docket.Item
+	bay      *manifest.Bay
+}
+
+func (w *world) run(dir, name string, args ...string) string {
+	w.t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		w.t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (w *world) write(path, text string) {
+	w.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// useSocket makes every tmux command use one of the test's own sockets.
+func (w *world) useSocket(name string) { w.t.Setenv("BAY_TEST_SOCKET", filepath.Join(w.dir, name)) }
+
+func realWorld(t *testing.T) *world {
+	t.Helper()
+	program, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("no tmux")
+	}
+	// A socket's path must be short, so the folder is not t.TempDir().
+	dir, err := os.MkdirTemp("/tmp", "baycl-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t: t, dir: dir, manifest: filepath.Join(dir, "state", "manifest.json")}
+	bin := filepath.Join(dir, "bin")
+	w.write(filepath.Join(bin, "tmux"), fmt.Sprintf(
+		"#!/bin/sh\ncase \"$BAY_TEST_SOCKET\" in %s/*) ;; *) echo 'no test socket' >&2; exit 9;; esac\nexec %s -f /dev/null -S \"$BAY_TEST_SOCKET\" \"$@\"\n", dir, program))
+	w.write(filepath.Join(bin, "gh"), "#!/bin/sh\nexit 1\n")
+	w.write(filepath.Join(bin, "docket"), "#!/bin/sh\nexit 1\n")
+	home := filepath.Join(dir, "home")
+	w.write(filepath.Join(home, ".gitconfig"), "[user]\nname = t\nemail = t@example.com\n[init]\ndefaultBranch = main\n")
+	for k, v := range map[string]string{
+		"PATH": bin + ":" + os.Getenv("PATH"), "HOME": home, "SHELL": "/bin/sh", "ENV": "", "TMUX": "", "TMUX_PANE": "",
+		"XDG_DATA_HOME": filepath.Join(dir, "data"), "XDG_CONFIG_HOME": filepath.Join(dir, "config"),
+		"DOCKET_STATE": filepath.Join(dir, "docket"), "TMUX_TMPDIR": dir, "GIT_CONFIG_NOSYSTEM": "1", "CODEX_HOME": "",
+	} {
+		t.Setenv(k, v)
+	}
+	w.useSocket("s")
+	if found, _ := exec.LookPath("tmux"); found != filepath.Join(bin, "tmux") {
+		t.Fatalf("tmux is %s", found)
+	}
+	t.Cleanup(func() {
+		for _, s := range []string{"s", "other"} {
+			_ = exec.Command(program, "-S", filepath.Join(dir, s), "kill-server").Run()
+		}
+		_ = os.RemoveAll(dir)
+	})
+	w.run(dir, "git", "init", "-q", "--bare", "remote.git")
+	w.run(dir, "git", "clone", "-q", "remote.git", "repo")
+	repo := filepath.Join(dir, "repo")
+	w.write(filepath.Join(repo, ".gitignore"), ".env\nnode_modules\nCLAUDE.local.md\n")
+	w.run(repo, "git", "checkout", "-q", "-B", "main")
+	w.run(repo, "git", "add", ".")
+	w.run(repo, "git", "commit", "-q", "-m", "a")
+	w.run(repo, "git", "push", "-q", "origin", "main")
+	w.run(repo, "git", "remote", "set-head", "origin", "main")
+	w.write(w.manifest, "")
+	_ = os.Remove(w.manifest)
+	manifesttest.Save(w.manifest, &manifest.Manifest{Version: manifest.CurrentVersion,
+		Docks: []manifest.Dock{{Name: "lab", Path: repo, Bays: []manifest.Bay{}}}})
+	cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{"lab": {}}}
+	w.eng = engine.New(cfg, filepath.Join(dir, "config.toml"), w.manifest, filepath.Join(dir, "state", "archive.json"), tmux.NewReal(), git.NewReal())
+	w.bay = w.newBay("job")
+	if got := w.run(dir, "tmux", "display-message", "-p", "#{socket_path}"); got != filepath.Join(dir, "s") {
+		t.Fatalf("tmux answers from %s", got)
+	}
+	finished := "finished"
+	w.item = docket.Item{Name: "job", Status: "closed", Outcome: &finished, Cleanup: "wanted",
+		ClosedAt: time.Now().Add(-time.Hour).Format(time.RFC3339)}
+	w.c = w.cleaner()
+	w.eng.ItemCleanup = func(string) (bool, error) { return w.item.Status == "closed" && w.item.Cleanup != "", nil }
+	return w
+}
+
+func (w *world) cleaner() *Cleaner {
+	return &Cleaner{Engine: w.eng, System: occupant.RealSystem{}, Now: time.Now,
+		Items: func() (map[string]docket.Item, error) { return map[string]docket.Item{"job": w.item}, nil }}
+}
+
+func (w *world) newBay(item string) *manifest.Bay {
+	w.t.Helper()
+	bay, err := w.eng.BayNew(engine.BayNewOptions{Dock: "lab", Shell: true, Item: item})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.edit(bay.ID, func(b *manifest.Bay) { b.ItemSince -= 3600 })
+	bay, _ = w.eng.BayShow("lab", bay.ID)
+	if !strings.HasPrefix(bay.Path, w.dir+"/") {
+		w.t.Fatalf("the bay is at %s", bay.Path)
+	}
+	// The pane's shell has started when it has a process.
+	time.Sleep(500 * time.Millisecond)
+	return bay
+}
+
+func (w *world) edit(id string, do func(*manifest.Bay)) {
+	w.t.Helper()
+	if err := manifest.LockedUpdate(w.manifest, func(m *manifest.Manifest) error {
+		do(m.FindDock("lab").FindBayByID(id))
+		return nil
+	}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) now() *manifest.Bay {
+	m, err := w.eng.LoadManifest()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return m.FindDock("lab").FindBayByID(w.bay.ID)
+}
+
+func (w *world) window() string { return w.bay.Surfaces[0].Tmux.WindowID }
+
+func (w *world) windows() string {
+	return w.run(w.dir, "tmux", "list-windows", "-a", "-F", "#{window_id}")
+}
+
+func (w *world) gone() {
+	w.t.Helper()
+	w.c.Run()
+	if b := w.now(); b != nil {
+		w.t.Fatalf("the bay stays: %+v", b.CloseBlocked)
+	}
+	if _, err := os.Stat(w.bay.Path); err == nil {
+		w.t.Error("the worktree stays")
+	}
+	for _, id := range strings.Fields(w.windows()) {
+		if id == w.window() {
+			w.t.Error("the bay's window stays")
+		}
+	}
+}
+
+func (w *world) kept(short string) {
+	w.t.Helper()
+	w.c = w.cleaner() // without what an earlier pass remembers
+	w.c.Run()
+	b := w.now()
+	if b == nil {
+		w.t.Fatal("the bay was removed")
+	}
+	if _, err := os.Stat(b.Path); err != nil {
+		w.t.Error("the worktree was removed")
+	}
+	if b.CloseBlocked == nil || b.CloseBlocked.Short() != short {
+		w.t.Errorf("blocked %+v, want %q", b.CloseBlocked, short)
+	}
+}
+
+func TestIntegration_ACleanMergedBayIsRemoved(t *testing.T) {
+	w := realWorld(t)
+	w.write(filepath.Join(w.bay.Path, "node_modules", "x", "y.js"), "1")
+	w.gone()
+}
+
+func TestIntegration_WhatWouldBeLostKeepsTheBay(t *testing.T) {
+	w := realWorld(t)
+	w.write(filepath.Join(w.bay.Path, ".env"), "secret")
+	w.write(filepath.Join(w.bay.Path, "node_modules", "y.js"), "1")
+	w.kept("1 ignored file")
+	_ = os.Remove(filepath.Join(w.bay.Path, ".env"))
+	w.write(filepath.Join(w.bay.Path, "new"), "1")
+	w.kept("1 file")
+	w.run(w.bay.Path, "git", "add", "new")
+	w.run(w.bay.Path, "git", "commit", "-q", "-m", "b")
+	w.kept("1 commit")
+	w.run(w.bay.Path, "git", "push", "-q", "origin", "HEAD:main")
+	w.c = w.cleaner() // without the wait before a kept bay is checked again
+	w.gone()
+}
+
+func TestIntegration_ARunningProgramKeepsTheBay(t *testing.T) {
+	w := realWorld(t)
+	w.run(w.dir, "tmux", "send-keys", "-t", w.bay.Surfaces[0].Tmux.PaneID, "sleep 300", "Enter")
+	time.Sleep(time.Second)
+	w.kept("running sleep")
+	w.run(w.dir, "tmux", "send-keys", "-t", w.bay.Surfaces[0].Tmux.PaneID, "C-c")
+	time.Sleep(time.Second)
+	// A pane bay has no record of.
+	w.run(w.dir, "tmux", "split-window", "-d", "-t", w.window(), "-c", w.bay.Path, "sleep 300")
+	time.Sleep(time.Second)
+	w.kept("running sleep")
+}
+
+// The last window of a bay that is kept goes away.
+func TestIntegration_AnEmptiedBayOfAMarkedItemIsLeftToCleanup(t *testing.T) {
+	for _, c := range []struct {
+		name, status, mark string
+		stays              bool
+	}{{"wanted", "closed", "wanted", true}, {"kept", "closed", "kept", true}, {"open", "open", "", false}, {"old", "closed", "", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			w := realWorld(t)
+			w.newBay("other") // keeps the dock's session
+			w.write(filepath.Join(w.bay.Path, ".env"), "secret")
+			w.item.Status, w.item.Cleanup = c.status, c.mark
+			w.run(w.dir, "tmux", "kill-window", "-t", w.window())
+			w.eng.SyncAll()
+			w.edit(w.bay.ID, func(b *manifest.Bay) {
+				if b.PendingCloseAt == 0 || len(b.Surfaces) > 0 {
+					t.Fatalf("the bay is not emptied: %+v", b)
+				}
+				b.PendingCloseAt = 1
+			})
+			w.eng.SyncAll()
+			_, err := os.Stat(filepath.Join(w.bay.Path, ".env"))
+			if (err == nil) != c.stays || (w.now() != nil) != c.stays {
+				t.Errorf("stays: file %v, bay %v", err == nil, w.now() != nil)
+			}
+			if c.mark == "wanted" {
+				w.kept("1 ignored file")
+			}
+		})
+	}
+}
+
+func TestIntegration_AnUnreadableDocketLeavesAnEmptiedBay(t *testing.T) {
+	w := realWorld(t)
+	w.newBay("other")
+	w.eng.ItemCleanup = func(string) (bool, error) { return false, os.ErrPermission }
+	w.run(w.dir, "tmux", "kill-window", "-t", w.window())
+	w.eng.SyncAll()
+	w.edit(w.bay.ID, func(b *manifest.Bay) { b.PendingCloseAt = 1 })
+	w.eng.SyncAll()
+	if w.now() == nil || w.now().PendingCloseAt != 1 {
+		t.Fatalf("%+v", w.now())
+	}
+	w.eng.ItemCleanup = func(string) (bool, error) { return false, nil }
+	w.eng.SyncAll()
+	if w.now() != nil {
+		t.Error("the bay is not closed once docket can be read")
+	}
+}
+
+func TestIntegration_ATmuxThatDoesNotHaveTheBayKeepsIt(t *testing.T) {
+	w := realWorld(t)
+	w.run(w.dir, "tmux", "send-keys", "-t", w.bay.Surfaces[0].Tmux.PaneID, "sleep 300", "Enter")
+	// No server at the socket.
+	w.useSocket("other")
+	w.kept("session unknown")
+	// Another server, without the dock's session.
+	w.run(w.dir, "tmux", "new-session", "-d", "-s", "else")
+	w.kept("session unknown")
+	// Another server with a session of the dock's name.
+	w.run(w.dir, "tmux", "new-session", "-d", "-s", "lab")
+	w.kept("session unknown")
+	// The dock's session, marked, without the bay's window.
+	m, _ := w.eng.LoadManifest()
+	w.run(w.dir, "tmux", "set-option", "-t", "=lab:", tmux.SessionIDOption, m.FindDock("lab").SessionID)
+	w.kept("session unknown")
+}
+
+// A restarted server gives the bay's ids to other windows.
+func TestIntegration_ReusedIDs(t *testing.T) {
+	w := realWorld(t)
+	m, _ := w.eng.LoadManifest()
+	marker := m.FindDock("lab").SessionID
+	w.run(w.dir, "tmux", "kill-server")
+	time.Sleep(300 * time.Millisecond)
+	w.run(w.dir, "tmux", "new-session", "-d", "-s", "lab", "-c", w.dir)
+	for range 6 {
+		w.run(w.dir, "tmux", "new-window", "-d", "-t", "=lab:", "-c", w.dir)
+	}
+	before := w.windows()
+	if !strings.Contains(before, w.window()) {
+		t.Fatalf("%s is not given out again: %s", w.window(), before)
+	}
+	w.kept("session unknown")
+	w.run(w.dir, "tmux", "set-option", "-t", "=lab:", tmux.SessionIDOption, marker)
+	w.kept("session unknown")
+	if after := w.windows(); after != before {
+		t.Errorf("windows were %q and are %q", before, after)
+	}
+}
+
+func (w *world) approve() engine.ItemClose {
+	m, _ := w.eng.LoadManifest()
+	d := m.FindDock("lab")
+	b := d.FindBayByID(w.bay.ID)
+	content, err := w.eng.ContentOf(d, b)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	found := w.eng.InspectClose(d, b)
+	return engine.ItemClose{Dock: "lab", Bay: b.ID, Item: "job", Path: b.Path,
+		Approved: &engine.Approved{Content: content, Loses: found != nil && found.Kind != manifest.BlockIgnored, LosesFiles: found != nil && found.Files > 0},
+		Still:    func(*manifest.Dock, *manifest.Bay) error { return nil }}
+}
+
+func TestIntegration_AFinishLosesOnlyWhatWasShown(t *testing.T) {
+	for name, change := range map[string]func(w *world){
+		"nothing": func(w *world) {},
+		"commits": func(w *world) { w.run(w.bay.Path, "git", "commit", "-q", "--allow-empty", "-m", "local") },
+		"files":   func(w *world) { w.write(filepath.Join(w.bay.Path, "f"), "1") },
+		"ignored": func(w *world) { w.write(filepath.Join(w.bay.Path, ".env"), "1") },
+		"ignored file": func(w *world) {
+			w.write(filepath.Join(w.bay.Path, ".env"), "1")
+			w.write(filepath.Join(w.bay.Path, "f"), "1")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := realWorld(t)
+			change(w)
+			it := w.approve()
+			// Written after the first look, while the bay is claimed.
+			looks := 0
+			it.Still = func(*manifest.Dock, *manifest.Bay) error {
+				if looks++; looks == 2 {
+					w.write(filepath.Join(w.bay.Path, "late"), "unnamed")
+				}
+				return nil
+			}
+			if err := w.eng.CloseForItem(it); err == nil {
+				t.Fatal("closed with a file that was not shown")
+			}
+			if _, err := os.Stat(filepath.Join(w.bay.Path, "late")); err != nil || w.now() == nil || w.now().ClosingSince != 0 || w.now().RemovingSince != 0 {
+				t.Errorf("%v %+v", err, w.now())
+			}
+			_ = os.Remove(filepath.Join(w.bay.Path, "late"))
+			if err := w.eng.CloseForItem(w.approve()); err != nil || w.now() != nil {
+				t.Errorf("not closed: %v", err)
+			}
+		})
+	}
+}
+
+func TestIntegration_ARemovalThatWasNotFinishedIsFinished(t *testing.T) {
+	w := realWorld(t)
+	w.run(filepath.Join(w.dir, "repo"), "git", "worktree", "remove", w.bay.Path)
+	// Without the mark, a folder that is gone says nothing.
+	w.c.Run()
+	if b := w.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockError {
+		t.Fatalf("%+v", b)
+	}
+	w.edit(w.bay.ID, func(b *manifest.Bay) { b.RemovingSince = time.Now().Unix() - 1000 })
+	w.gone()
+}

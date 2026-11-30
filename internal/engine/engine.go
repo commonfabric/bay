@@ -33,6 +33,11 @@ type Engine struct {
 	// command that closes several bays calls it once for all of them.
 	BaysClosed func(refs []string)
 
+	// ItemCleanup, when set, says what docket has of a bay's item: whether
+	// docket marked the item, when it was closed, for cleanup to decide
+	// about its bays. An error says that docket could not be read.
+	ItemCleanup func(item string) (marked bool, err error)
+
 	// closedBatch holds closed bays for BaysClosed while a command that
 	// closes several bays runs; see batchClosed.
 	closedBatch *[]string

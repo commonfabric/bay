@@ -188,6 +188,8 @@ type Finish struct {
 type FinishBay struct {
 	Ref   string
 	Found *manifest.CloseBlock
+	// Named is the bay's item as the bay names it, and Path its folder.
+	Named, Path string
 	// Snapshot names the content the bay had then.
 	Snapshot string
 	// Foreign names a window or pane that the bay records and that is not

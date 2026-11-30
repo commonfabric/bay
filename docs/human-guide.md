@@ -372,7 +372,8 @@ docket view shows it on the item's row, as `(not closed: 3 files)`.
 
 Closing a docket item, with `x` in the docket view or with
 `docket close`, also closes the item's bays. Bay's background monitor
-does it, at least a minute after the item was closed, for each bay that:
+does it, at least a minute after the item was closed and after the bay
+was given the item, for each bay that:
 
 - has no uncommitted files;
 - has every commit on the default branch, by history or as equal
@@ -386,6 +387,9 @@ does it, at least a minute after the item was closed, for each bay that:
   program keeps the bay, shown as `running node`. A Codex session is
   idle when every turn begun in the bay's folder has ended. What cannot
   be told keeps the bay;
+- has its windows in tmux, if it has any recorded. A bay whose windows
+  tmux does not have, as after a reboot, is kept as `session unknown`
+  until `bay recover` brings them back or the bay is closed by hand;
 - holds no file that git ignores, such as `.env` or a folder of results.
   Folders that are made again do not count: `.venv`, `node_modules`,
   `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`, at any
@@ -410,7 +414,8 @@ A name that is not valid keeps the bay, shown as `check failed`.
 
 A bay that fails is kept with the reason, and is tried again within a
 minute, and less often, up to every 15 minutes, while nothing in it
-changes. While a bay is being removed, nothing can be started in it. The
+changes. That ignored files are gone is noticed at the next try. While a
+bay is being removed, nothing can be started in it. The
 close is never forced. `F` and `D` in the view, or
 `docket close --keep-bays`, close the item and keep its bays.
 
@@ -420,7 +425,13 @@ commits not merged, ignored files, `PR open`, `session working`, `kept by you`,
 `closing`, `check failed`, and `not cleaned up` for an item closed before
 bay closed items' bays. Uncommitted files, ignored files and unmerged commits need you:
 the row starts with `▶` and `r` stops there. `bay docket status <item>`
-says more. `docket reopen` stops the cleanup.
+says more. `docket reopen` stops the cleanup. `x` on such a row closes the
+bay as it was shown: a change since then, or a window that is not shown to
+be the bay's, stops it.
+
+The bays of an item that `docket close` marked are left to this. When
+their last window goes away they are not closed a minute later, as other
+bays are. While docket cannot be read, no bay that names an item is.
 
 Nothing is closed this way when bay or docket uses other data than the
 default (`HOME`, `XDG_DATA_HOME`, `DOCKET_STATE`), or when the monitor does not

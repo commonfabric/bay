@@ -207,3 +207,29 @@ func TestReal_DirtyNames(t *testing.T) {
 		t.Errorf("%q, %v", names, err)
 	}
 }
+
+func TestReal_ALocalGitThatHangsIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	defer func(d time.Duration) { localTimeout = d }(localTimeout)
+	localTimeout = 100 * time.Millisecond
+	r := &Real{}
+	start := time.Now()
+	for name, ask := range map[string]func() error{
+		"Head":            func() error { _, err := r.Head(dir); return err },
+		"DirtyNames":      func() error { _, err := r.DirtyNames(dir); return err },
+		"UnmergedCommits": func() error { _, err := r.UnmergedCommits(dir); return err },
+		"IgnoredFiles":    func() error { _, err := r.IgnoredFiles(dir, Rebuildable{}); return err },
+		"Snapshot":        func() error { _, err := r.Snapshot(dir); return err },
+	} {
+		if ask() == nil {
+			t.Error(name)
+		}
+	}
+	if time.Since(start) > 20*time.Second {
+		t.Error("not bounded")
+	}
+}

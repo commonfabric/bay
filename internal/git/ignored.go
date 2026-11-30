@@ -28,6 +28,8 @@ type Rebuildable struct {
 	Dirs []string
 	// Files are the whole content of files at the worktree's root.
 	Files map[string]string
+	// NoHash leaves the files unread, and Ignored.Hash empty.
+	NoHash bool
 }
 
 // maxHashed is the size above which a file's size and time stand for its
@@ -44,7 +46,7 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 	if err != nil {
 		return Ignored{}, err
 	}
-	s := scan{root: path, dirs: map[string]bool{}, tracked: map[string]bool{}, hash: sha256.New()}
+	s := scan{root: path, dirs: map[string]bool{}, tracked: map[string]bool{}, hash: sha256.New(), noHash: rebuildable.NoHash}
 	for _, name := range rebuildable.Dirs {
 		s.dirs[name] = true
 	}
@@ -110,7 +112,9 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 		}
 		found.Names = append(found.Names, name)
 	}
-	found.Hash = hex.EncodeToString(s.hash.Sum(nil))
+	if !s.noHash {
+		found.Hash = hex.EncodeToString(s.hash.Sum(nil))
+	}
 	return found, nil
 }
 
@@ -119,6 +123,7 @@ type scan struct {
 	dirs    map[string]bool // rebuildable names
 	tracked map[string]bool // folders git tracks something in
 	hash    hash.Hash
+	noHash  bool
 }
 
 // holds reports whether a regular file's whole content is want.
@@ -212,6 +217,9 @@ func (s *scan) count(name string) (n int, dir bool, err error) {
 			return nil
 		}
 		n++
+		if s.noHash {
+			return nil
+		}
 		return s.add(p, rel, d)
 	})
 	return n, dir, err

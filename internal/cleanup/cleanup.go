@@ -26,7 +26,9 @@ type Cleaner struct {
 	Items func() (map[string]docket.Item, error)
 	Now   func() time.Time
 
+	pass     *pass              // what this pass has read, for the first look at each bay
 	codexCwd map[string]string  // the folder each rollout's session began in
+	codexLog map[string]keptLog // what each rollout said when it was last read
 	checks   map[string]backoff // for each bay that stays blocked
 }
 
@@ -63,8 +65,11 @@ func samePlace(a, b string) bool {
 }
 
 // wanted reports whether the item's bays are to be closed now.
-func (c *Cleaner) wanted(item docket.Item) bool {
-	if item.Status != "closed" || item.Cleanup != "wanted" {
+// The wait counts from the later of the item's close and the time the bay
+// was given the item.
+func (c *Cleaner) wanted(item docket.Item, bay *manifest.Bay) bool {
+	if item.Status != "closed" || item.Cleanup != "wanted" ||
+		c.Now().Sub(time.Unix(bay.ItemSince, 0)) < Wait {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339, item.ClosedAt)
@@ -89,6 +94,8 @@ func (c *Cleaner) Run() {
 	if err != nil {
 		return
 	}
+	c.pass = &pass{}
+	defer func() { c.pass = nil }()
 	for d := range m.Docks {
 		dock := &m.Docks[d]
 		for b := range dock.Bays {
@@ -98,7 +105,7 @@ func (c *Cleaner) Run() {
 			}
 			item, ok := find(items, bay.Item)
 			switch {
-			case bay.Item != "" && ok && c.wanted(item):
+			case bay.Item != "" && ok && c.wanted(item, bay):
 				c.closeBay(dock, bay, item)
 			case bay.CloseBlocked != nil:
 				c.recheck(dock, bay, item)
@@ -124,10 +131,8 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 	block := func(b *manifest.CloseBlock) {
 		_ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, b)
 	}
-	// The sessions are asked first: it is the cheaper check, and a
-	// working session's files and commits are still changing.
-	if b := c.Sessions(dock, bay); b != nil {
-		block(b)
+	if engine.Unfinished(bay) {
+		c.finishRemoval(dock, bay, item, block)
 		return
 	}
 	// HEAD is read before the commits are checked, so that a commit made
@@ -140,18 +145,22 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 			return
 		}
 	}
+	// What is cheap to read says whether a bay that was kept has changed.
+	// The ignored files are not read for it: that they went is noticed at
+	// the next check.
 	key := dock.Name + "/" + bay.ID
+	outcome := outcomeOf(item)
 	files, _ := c.Engine.Git.DirtyFiles(bay.Path)
-	outcome := ""
-	if item.Outcome != nil {
-		outcome = *item.Outcome
-	}
-	// A failure to read this is found again by CheckClose.
-	ignored, _ := c.Engine.Ignored(dock, bay)
-	state := fmt.Sprint(bay.Path, head, files, ignored.Count, item.ClosedAt, outcome)
+	state := fmt.Sprint(bay.Path, head, files, item.ClosedAt, outcome)
 	last, waited := c.checks[key]
 	if waited && last.state == state && bay.CloseBlocked != nil &&
 		bay.CloseBlocked.Kind != manifest.BlockSession && c.Now().Before(last.next) {
+		return
+	}
+	// The sessions are asked first: a working session's files and commits
+	// are still changing.
+	if b := c.sessions(dock, bay, c.pass); b != nil {
+		block(b)
 		return
 	}
 	if b := c.Engine.CheckClose(dock, bay, outcome == "dropped"); b != nil {
@@ -167,14 +176,29 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 		return
 	}
 	delete(c.checks, key)
+	c.close(engine.ItemClose{Dock: dock.Name, Bay: bay.ID, Item: bay.Item, Path: bay.Path, Head: head}, item, block)
+}
+
+func outcomeOf(item docket.Item) string {
+	if item.Outcome != nil {
+		return *item.Outcome
+	}
+	return ""
+}
+
+// close closes a bay that was found to hold nothing, or records why not.
+// Everything is read anew, and nothing that this pass read is used.
+func (c *Cleaner) close(it engine.ItemClose, item docket.Item, block func(*manifest.CloseBlock)) {
 	stopped := false
-	still := func(dock *manifest.Dock, bay *manifest.Bay) error {
+	it.Still = func(dock *manifest.Dock, bay *manifest.Bay) error {
 		items, err := c.Items()
 		if err != nil {
 			return err
 		}
 		now, ok := find(items, bay.Item)
-		if !ok || !c.wanted(now) {
+		// An item that was reopened and closed again may have another
+		// outcome, which asks for other checks.
+		if !ok || !c.wanted(now, bay) || now.ClosedAt != item.ClosedAt || outcomeOf(now) != outcomeOf(item) {
 			stopped = true
 			return fmt.Errorf("%s is no longer to be cleaned up", bay.Item)
 		}
@@ -183,7 +207,7 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 		}
 		return nil
 	}
-	err := c.Engine.CloseForItem(dock.Name, bay.ID, bay.Item, bay.Path, head, still)
+	err := c.Engine.CloseForItem(it)
 	// Another monitor may have the bay; it reports what it finds.
 	if err == nil || stopped || errors.Is(err, manifest.ErrBayClosing) {
 		return
@@ -193,6 +217,16 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 		return
 	}
 	block(&manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()})
+}
+
+// finishRemoval closes a bay whose worktree an earlier pass removed after
+// every check, and which that pass did not finish closing.
+func (c *Cleaner) finishRemoval(dock *manifest.Dock, bay *manifest.Bay, item docket.Item, block func(*manifest.CloseBlock)) {
+	if b := c.sessions(dock, bay, c.pass); b != nil {
+		block(b)
+		return
+	}
+	c.close(engine.ItemClose{Dock: dock.Name, Bay: bay.ID, Item: bay.Item, Path: bay.Path, Gone: true}, item, block)
 }
 
 // keptBay is a reason found while a bay was being closed.
@@ -207,6 +241,14 @@ func (c *Cleaner) recheck(dock *manifest.Dock, bay *manifest.Bay, item docket.It
 		return // closed too lately to be looked at
 	}
 	if len(bay.Surfaces) == 0 {
+		key := "recheck " + dock.Name + "/" + bay.ID
+		if last, ok := c.checks[key]; ok && last.state == bay.Item && c.Now().Before(last.next) {
+			return
+		}
+		if c.checks == nil {
+			c.checks = map[string]backoff{}
+		}
+		c.checks[key] = backoff{bay.Item, maxBackoff, c.Now().Add(maxBackoff)}
 		if b := c.Engine.InspectClose(dock, bay); b != nil && b.Kind != manifest.BlockIgnored {
 			return
 		}

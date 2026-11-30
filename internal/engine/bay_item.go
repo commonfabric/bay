@@ -115,6 +115,8 @@ func (e *Engine) BaySetItem(dockName, bayID, item string, role *string, replace 
 		if beingClosed(bay) {
 			return manifest.ErrBayClosing
 		}
+		bay.ItemSince = time.Now().Unix()
+		bay.RemovingSince = 0
 		if bay.Item != item {
 			bay.CloseBlocked = nil
 		}
@@ -144,6 +146,7 @@ func (e *Engine) BayClearItem(dockName, bayID string) error {
 		}
 		bay.CloseBlocked = nil
 		bay.Item = ""
+		bay.ItemSince, bay.RemovingSince = 0, 0
 		bay.Role = ""
 		bay.LastActive = time.Now().Unix()
 		return nil

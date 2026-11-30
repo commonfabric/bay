@@ -32,12 +32,12 @@ func (r *Real) Clone(url, destPath string) error {
 }
 
 func (r *Real) IsGitRepo(path string) bool {
-	cmd := exec.Command("git", "-C", path, "rev-parse", "--git-dir")
+	cmd := localCmd("git", "-C", path, "rev-parse", "--git-dir")
 	return cmd.Run() == nil
 }
 
 func (r *Real) RepoRoot(path string) (string, error) {
-	cmd := exec.Command("git", "-C", path, "rev-parse", "--show-toplevel")
+	cmd := localCmd("git", "-C", path, "rev-parse", "--show-toplevel")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("not a git repository: %s", path)
@@ -90,7 +90,7 @@ func (r *Real) RemoveWorktree(repoPath, worktreePath string, force bool) error {
 }
 
 func (r *Real) IsDirty(path string) (bool, error) {
-	cmd := exec.Command("git", "-C", path, "status", "--porcelain")
+	cmd := localCmd("git", "-C", path, "status", "--porcelain")
 	out, err := cmd.Output()
 	if err != nil {
 		return false, fmt.Errorf("git status: %w", err)
@@ -179,7 +179,7 @@ func currentWorktreeTree(path string) (string, error) {
 }
 
 func hasStagedChanges(path string) (bool, error) {
-	cmd := exec.Command("git", "-C", path, "diff", "--cached", "--quiet")
+	cmd := localCmd("git", "-C", path, "diff", "--cached", "--quiet")
 	err := cmd.Run()
 	if err == nil {
 		return false, nil
@@ -195,7 +195,7 @@ func currentIndexTree(path string) (string, error) {
 }
 
 func runGitWithIndex(path, indexPath string, args ...string) error {
-	cmd := exec.Command("git", append([]string{"-C", path}, args...)...)
+	cmd := localCmd("git", append([]string{"-C", path}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+indexPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(string(out)), err)
@@ -204,7 +204,7 @@ func runGitWithIndex(path, indexPath string, args ...string) error {
 }
 
 func gitOutputWithIndex(path, indexPath string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", path}, args...)...)
+	cmd := localCmd("git", append([]string{"-C", path}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+indexPath)
 	out, err := cmd.Output()
 	if err != nil {
@@ -214,7 +214,7 @@ func gitOutputWithIndex(path, indexPath string, args ...string) (string, error) 
 }
 
 func gitOutput(path string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", path}, args...)...)
+	cmd := localCmd("git", append([]string{"-C", path}, args...)...)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
@@ -223,7 +223,7 @@ func gitOutput(path string, args ...string) (string, error) {
 }
 
 func (r *Real) HasUnpushedCommits(path string) (bool, error) {
-	cmd := exec.Command("git", "-C", path, "log", "@{upstream}..", "--oneline")
+	cmd := localCmd("git", "-C", path, "log", "@{upstream}..", "--oneline")
 	out, err := cmd.Output()
 	if err == nil && strings.TrimSpace(string(out)) == "" {
 		return false, nil
@@ -279,7 +279,7 @@ func (r *Real) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 
 	// HEAD behind the merged PR head is also safe: every local commit is part
 	// of the merged PR. HEAD ahead of the PR head remains unsafe.
-	ancestor := exec.Command("git", "-C", path, "merge-base", "--is-ancestor", "HEAD", view.HeadRefOID)
+	ancestor := localCmd("git", "-C", path, "merge-base", "--is-ancestor", "HEAD", view.HeadRefOID)
 	err = ancestor.Run()
 	if err == nil {
 		return true, nil
@@ -342,7 +342,7 @@ func (r *Real) DirtyFiles(path string) (int, error) {
 func (r *Real) DirtyNames(path string) ([]string, error) {
 	// Each entry is two letters, a space and a name; a rename is followed
 	// by the old name. The first letter may be a space.
-	out, err := exec.Command("git", "-C", path, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	out, err := localCmd("git", "-C", path, "status", "--porcelain", "-z", "--untracked-files=all").Output()
 	if err != nil {
 		return nil, fmt.Errorf("git status: %w", err)
 	}
@@ -391,8 +391,17 @@ var networkTimeout = time.Minute
 // network is exec.Command for a program that uses the network. The program
 // is stopped when it takes longer than networkTimeout. What it started may
 // hold its output open, so the wait for that is bounded too.
-func network(name string, args ...string) *exec.Cmd {
-	ctx, cancel := context.WithTimeout(context.Background(), networkTimeout)
+func network(name string, args ...string) *exec.Cmd { return bounded(networkTimeout, name, args...) }
+
+// localTimeout bounds each git command that reads a local repository. A
+// removal of a worktree is not bounded, because stopping one leaves it half
+// done.
+var localTimeout = 2 * time.Minute
+
+func localCmd(name string, args ...string) *exec.Cmd { return bounded(localTimeout, name, args...) }
+
+func bounded(d time.Duration, name string, args ...string) *exec.Cmd {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	context.AfterFunc(ctx, cancel)
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = time.Second
@@ -433,7 +442,7 @@ func (r *Real) RemoteHasHead(path string) (bool, error) {
 	for line := range strings.SplitSeq(string(out), "\n") {
 		sha, _, ok := strings.Cut(line, "\t")
 		// A commit that has not been fetched cannot be compared.
-		if ok && exec.Command("git", "-C", path, "merge-base", "--is-ancestor", "HEAD", sha).Run() == nil {
+		if ok && localCmd("git", "-C", path, "merge-base", "--is-ancestor", "HEAD", sha).Run() == nil {
 			return true, nil
 		}
 	}
@@ -462,7 +471,7 @@ func (r *Real) headExistsOnRemoteBranch(path string) (bool, error) {
 	if _, err := revParse(path, remoteBranch); err != nil {
 		return false, nil
 	}
-	cmd := exec.Command("git", "-C", path, "merge-base", "--is-ancestor", "HEAD", remoteBranch)
+	cmd := localCmd("git", "-C", path, "merge-base", "--is-ancestor", "HEAD", remoteBranch)
 	err = cmd.Run()
 	if err == nil {
 		return true, nil
@@ -492,7 +501,7 @@ func (r *Real) hasPatchUniqueCommitsAboveDefault(path string) (bool, error) {
 		return true, nil
 	}
 
-	cmd := exec.Command("git", "-C", path, "cherry", remoteDefault, "HEAD")
+	cmd := localCmd("git", "-C", path, "cherry", remoteDefault, "HEAD")
 	out, err := cmd.Output()
 	if err != nil {
 		return false, fmt.Errorf("git cherry %s HEAD: %w", remoteDefault, err)
@@ -506,7 +515,7 @@ func (r *Real) hasPatchUniqueCommitsAboveDefault(path string) (bool, error) {
 }
 
 func hasMergeCommitsAbove(path, upstream string) (bool, error) {
-	cmd := exec.Command("git", "-C", path, "rev-list", "--merges", "--max-count=1", upstream+"..HEAD")
+	cmd := localCmd("git", "-C", path, "rev-list", "--merges", "--max-count=1", upstream+"..HEAD")
 	out, err := cmd.Output()
 	if err != nil {
 		return false, fmt.Errorf("git rev-list --merges %s..HEAD: %w", upstream, err)
@@ -515,7 +524,7 @@ func hasMergeCommitsAbove(path, upstream string) (bool, error) {
 }
 
 func (r *Real) CurrentBranch(path string) (string, error) {
-	cmd := exec.Command("git", "-C", path, "symbolic-ref", "--short", "HEAD")
+	cmd := localCmd("git", "-C", path, "symbolic-ref", "--short", "HEAD")
 	out, err := cmd.Output()
 	if err != nil {
 		// Error means detached HEAD.
@@ -525,7 +534,7 @@ func (r *Real) CurrentBranch(path string) (string, error) {
 }
 
 func (r *Real) IsIgnored(repoPath, filename string) (bool, error) {
-	cmd := exec.Command("git", "-C", repoPath, "check-ignore", "-q", filename)
+	cmd := localCmd("git", "-C", repoPath, "check-ignore", "-q", filename)
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -556,7 +565,7 @@ func (r *Real) ExpandExcludes(repoPath, excludeFile string) ([]string, []string,
 }
 
 func lsFilesMatching(repoPath, excludeFile, mode string) ([]string, error) {
-	cmd := exec.Command("git", "-C", repoPath, "ls-files", "-z", "-i", "--exclude-from="+excludeFile, mode)
+	cmd := localCmd("git", "-C", repoPath, "ls-files", "-z", "-i", "--exclude-from="+excludeFile, mode)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files %s: %w", mode, err)
@@ -570,12 +579,12 @@ func lsFilesMatching(repoPath, excludeFile, mode string) ([]string, error) {
 
 func (r *Real) BranchExists(repoPath, branchName string) (bool, error) {
 	// Check local branch.
-	local := exec.Command("git", "-C", repoPath, "rev-parse", "--verify", "refs/heads/"+branchName)
+	local := localCmd("git", "-C", repoPath, "rev-parse", "--verify", "refs/heads/"+branchName)
 	if local.Run() == nil {
 		return true, nil
 	}
 	// Check remote tracking branch.
-	remote := exec.Command("git", "-C", repoPath, "rev-parse", "--verify", "refs/remotes/origin/"+branchName)
+	remote := localCmd("git", "-C", repoPath, "rev-parse", "--verify", "refs/remotes/origin/"+branchName)
 	if remote.Run() == nil {
 		return true, nil
 	}
@@ -650,7 +659,7 @@ func (r *Real) IsMergedIntoDefault(path, branch string) (bool, error) {
 		return false, nil // local-only branch → new, not merged
 	}
 	// Check if branch is an ancestor of the default branch.
-	cmd := exec.Command("git", "-C", path, "merge-base", "--is-ancestor", branch, remoteDefault)
+	cmd := localCmd("git", "-C", path, "merge-base", "--is-ancestor", branch, remoteDefault)
 	err = cmd.Run()
 	if err == nil {
 		return true, nil // branch is merged
@@ -662,7 +671,7 @@ func (r *Real) IsMergedIntoDefault(path, branch string) (bool, error) {
 }
 
 func revParse(path, ref string) (string, error) {
-	cmd := exec.Command("git", "-C", path, "rev-parse", ref)
+	cmd := localCmd("git", "-C", path, "rev-parse", ref)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -672,7 +681,7 @@ func revParse(path, ref string) (string, error) {
 
 func (r *Real) DefaultBranch(repoPath string) (string, error) {
 	// Try the remote HEAD symref first.
-	cmd := exec.Command("git", "-C", repoPath, "symbolic-ref", "refs/remotes/origin/HEAD")
+	cmd := localCmd("git", "-C", repoPath, "symbolic-ref", "refs/remotes/origin/HEAD")
 	out, err := cmd.Output()
 	if err == nil {
 		ref := strings.TrimSpace(string(out))
@@ -690,7 +699,7 @@ func (r *Real) DefaultBranch(repoPath string) (string, error) {
 
 	// Fallback: check if "main" or "master" branch exists.
 	for _, branch := range []string{"main", "master"} {
-		cmd := exec.Command("git", "-C", repoPath, "rev-parse", "--verify", branch)
+		cmd := localCmd("git", "-C", repoPath, "rev-parse", "--verify", branch)
 		if err := cmd.Run(); err == nil {
 			return branch, nil
 		}

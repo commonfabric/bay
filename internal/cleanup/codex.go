@@ -48,54 +48,100 @@ func (c *Cleaner) codexHomes(procs []occupant.Process) ([]string, error) {
 	return homes, nil
 }
 
+// keptLog is what a rollout said when it had the given size and time.
+type keptLog struct {
+	size    int64
+	written time.Time
+	log     codexLog
+}
+
+// rollouts lists the session files under root.
+func rollouts(root string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p == root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(p, ".jsonl") {
+			files = append(files, p)
+		}
+		return nil
+	})
+	return files, err
+}
+
 // codexLogs reads every rollout of a session that began in the folder
-// path or beneath it, those of subagents and of codex exec included.
-func (c *Cleaner) codexLogs(path string, procs []occupant.Process) ([]codexLog, error) {
+// path or beneath it, those of subagents and of codex exec included. With
+// a pass, the folders are listed once for it, and a file that has the size
+// and time it had is not read again. Without one everything is read.
+func (c *Cleaner) codexLogs(path string, procs []occupant.Process, p *pass) ([]codexLog, error) {
 	homes, err := c.codexHomes(procs)
 	if err != nil {
 		return nil, err
 	}
 	if c.codexCwd == nil {
-		c.codexCwd = map[string]string{}
+		c.codexCwd, c.codexLog = map[string]string{}, map[string]keptLog{}
 	}
 	var logs []codexLog
 	for _, home := range homes {
 		root := filepath.Join(home, "sessions")
-		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				if p == root && errors.Is(err, fs.ErrNotExist) {
-					return nil
+		var files []string
+		listed := false
+		if p != nil {
+			files, listed = p.files[root]
+		}
+		if !listed {
+			if files, err = rollouts(root); err != nil {
+				return nil, err
+			}
+			if p != nil {
+				if p.files == nil {
+					p.files = map[string][]string{}
 				}
-				return err
+				p.files[root] = files
 			}
-			if d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
-				return nil
-			}
-			cwd, ok := c.codexCwd[p]
-			if !ok {
-				if cwd, err = rolloutCwd(p); err != nil {
-					return err
+		}
+		for _, file := range files {
+			cwd, known := c.codexCwd[file]
+			if p == nil || !known {
+				if cwd, err = rolloutCwd(file); err != nil {
+					return nil, err
 				}
 				// A file that has no whole first line yet is read again.
 				if cwd != "" {
-					c.codexCwd[p] = cwd
+					c.codexCwd[file] = cwd
 				}
 			}
 			if !within(cwd, path) {
-				return nil
+				continue
 			}
-			log, err := readRollout(p)
+			log, err := c.readLog(file, p != nil)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			logs = append(logs, log)
-			return nil
-		})
-		if err != nil {
-			return nil, err
 		}
 	}
 	return logs, nil
+}
+
+func (c *Cleaner) readLog(file string, mayKeep bool) (codexLog, error) {
+	info, err := os.Stat(file)
+	if err != nil {
+		return codexLog{}, err
+	}
+	kept, ok := c.codexLog[file]
+	if mayKeep && ok && kept.size == info.Size() && kept.written.Equal(info.ModTime()) {
+		return kept.log, nil
+	}
+	log, err := readRollout(file)
+	if err == nil {
+		c.codexLog[file] = keptLog{info.Size(), info.ModTime(), log}
+	}
+	return log, err
 }
 
 // within reports whether dir is path or beneath it.

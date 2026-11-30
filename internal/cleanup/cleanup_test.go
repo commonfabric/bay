@@ -84,6 +84,13 @@ func setup(t *testing.T) *fixture {
 	if err := eng.BaySetItem("labs", bay.ID, "job", nil, false); err != nil {
 		t.Fatal(err)
 	}
+	// The fixture's time stands still, and the bay got its item long ago.
+	if err := manifest.LockedUpdate(mp, func(m *manifest.Manifest) error {
+		m.FindDock("labs").FindBayByID(bay.ID).ItemSince = now.Add(-time.Hour).Unix()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	bay, _ = eng.BayShow("labs", bay.ID)
 	pid, err := tm.GetPanePID(bay.Surfaces[0].Tmux.PaneID)
 	if err != nil {
@@ -667,10 +674,11 @@ func TestAHomeBayIsNotClosed(t *testing.T) {
 		t.Errorf("%+v", f.now())
 	}
 	asked := false
-	err := f.eng.CloseForItem("labs", f.bay.ID, "job", f.path, "", func(*manifest.Dock, *manifest.Bay) error {
-		asked = true
-		return nil
-	})
+	err := f.eng.CloseForItem(engine.ItemClose{Dock: "labs", Bay: f.bay.ID, Item: "job", Path: f.path,
+		Still: func(*manifest.Dock, *manifest.Bay) error {
+			asked = true
+			return nil
+		}})
 	if err == nil || asked {
 		t.Errorf("CloseForItem went on with a home bay: %v", err)
 	}
@@ -1035,4 +1043,130 @@ func TestRebuildableNamesComeFromConfig(t *testing.T) {
 		f.eng.Config.Docks["labs"] = config.DockConfig{Rebuildable: []string{bad}}
 		f.wantKept(manifest.BlockError)
 	}
+}
+
+func TestTheWaitCountsFromWhenTheBayGotTheItem(t *testing.T) {
+	f := setup(t)
+	f.change(func(b *manifest.Bay) { b.ItemSince = now.Add(-59 * time.Second).Unix() })
+	f.c.Run()
+	if f.now() == nil {
+		t.Fatal("a bay that was just given the item was closed")
+	}
+	f.change(func(b *manifest.Bay) { b.ItemSince = now.Add(-60 * time.Second).Unix() })
+	f.wantClosed()
+	// Setting the item, again or anew, starts the wait.
+	f = setup(t)
+	before := time.Now().Unix()
+	if err := f.eng.BaySetItem("labs", f.bay.ID, "job", nil, false); err != nil || f.now().ItemSince < before {
+		t.Errorf("%v %+v", err, f.now())
+	}
+	bay, err := f.eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true, Item: "other"})
+	if err != nil || bay.ItemSince < before {
+		t.Errorf("%v %+v", err, bay)
+	}
+}
+
+func TestReclosedWithAnotherOutcomeDuringThePass(t *testing.T) {
+	for _, at := range []int{2, 3} {
+		for name, change := range map[string]func(i *docket.Item){
+			"outcome": func(i *docket.Item) { finished := "finished"; i.Outcome = &finished },
+			"time":    func(i *docket.Item) { i.ClosedAt = now.Add(-2 * time.Minute).Format(time.RFC3339) },
+		} {
+			f := setup(t)
+			dropped := "dropped"
+			f.item.Outcome = &dropped
+			f.onRead = func(n int) {
+				if n == at {
+					change(&f.item)
+				}
+			}
+			f.c.Run()
+			if f.now() == nil || len(f.git.RemovedWorktrees()) > 0 {
+				t.Errorf("%s at %d: the bay was removed", name, at)
+			}
+		}
+	}
+}
+
+// noPanes is a tmux that cannot be asked for its panes.
+type noPanes struct{ *tmux.Mock }
+
+func (noPanes) ListAllPanes() ([]tmux.Pane, error) { return nil, errors.New("no server") }
+
+func TestATmuxThatCannotBeAskedKeepsTheBay(t *testing.T) {
+	f := setup(t)
+	f.eng.Tmux = noPanes{f.tmux}
+	f.wantKept(manifest.BlockError)
+	f = setup(t)
+	if err := f.tmux.KillSession("labs"); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.wantKept(manifest.BlockSession); b.Detail != "session unknown" {
+		t.Errorf("%+v", b)
+	}
+	// The dock's session, without the bay's window.
+	f = setup(t)
+	if _, err := f.tmux.NewWindow("labs", "x", "/elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	f.change(func(b *manifest.Bay) { b.Surfaces[0].Tmux.WindowID, b.Surfaces[0].Tmux.PaneID = "@999", "%999" })
+	f.wantKept(manifest.BlockSession)
+	// A bay with no recorded window has none that could be unknown.
+	f = setup(t)
+	f.change(func(b *manifest.Bay) { b.Surfaces = nil })
+	f.wantClosed()
+}
+
+func TestAKeptBayCostsLittle(t *testing.T) {
+	f := setup(t)
+	f.git.SetIgnoredFiles(f.path, git.Ignored{Count: 1, Names: []string{".env"}}, nil)
+	ps := &countPS{fakeSystem: f.sys}
+	f.c.System = ps
+	for range 60 {
+		f.c.Run()
+		f.later += time.Minute
+	}
+	if n := len(f.git.Calls("IgnoredFiles")); n > 9 {
+		t.Errorf("the ignored files were read %d times in an hour", n)
+	}
+	if ps.n > 9 {
+		t.Errorf("the processes were listed %d times in an hour", ps.n)
+	}
+}
+
+type countPS struct {
+	*fakeSystem
+	n int
+}
+
+func (c *countPS) Processes() ([]occupant.Process, error) { c.n++; return c.fakeSystem.Processes() }
+
+// A rollout whose size and time are what they were is not read again in the
+// first look, and is in the last one.
+func TestTheLastLookReadsCodexAnew(t *testing.T) {
+	f := setup(t)
+	f.child(600, f.root(), "codex")
+	at := now.Add(time.Minute)
+	f.rollout("a", f.path, at, `"cli"`, "task_started", "turn_aborted")
+	if b := f.c.sessions(f.dock(), f.now(), &pass{}); b != nil {
+		t.Fatalf("%+v", b)
+	}
+	// The same size and time: "task_complete" is one letter longer, and
+	// "task_started" is as long as "turn_aborted".
+	f.rollout("a", f.path, at, `"cli"`, "task_started", "task_started")
+	if b := f.c.sessions(f.dock(), f.now(), &pass{}); b != nil {
+		t.Fatalf("the file was read again: %+v", b)
+	}
+	f.c.Run()
+	if b := f.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Detail != "Codex working" {
+		t.Errorf("%+v", b)
+	}
+}
+
+func (f *fixture) dock() *manifest.Dock {
+	m, err := f.eng.LoadManifest()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return m.FindDock("labs")
 }

@@ -696,6 +696,20 @@ func (m *Mock) PaneExists(paneID string) (bool, error) {
 	return ok, nil
 }
 
+func (m *Mock) ListAllPanes() ([]Pane, error) {
+	m.record("ListAllPanes")
+	if len(m.sessions) == 0 {
+		return nil, fmt.Errorf("no server running")
+	}
+	var all []Pane
+	for id, w := range m.windows {
+		for _, pid := range panesInOrder(w.layout) {
+			all = append(all, Pane{ID: pid, WindowID: id})
+		}
+	}
+	return all, nil
+}
+
 func (m *Mock) GetPaneCursorY(paneID string) (int, error) {
 	m.record("GetPaneCursorY", paneID)
 	p, ok := m.panes[paneID]

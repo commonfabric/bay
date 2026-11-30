@@ -70,14 +70,45 @@ func startedIn(start, path string) bool {
 
 // BayPanes looks up a bay's recorded windows and panes. A window is the
 // bay's own when it is in the dock's verified session and each recorded
-// pane found in it was started in the bay's folder, one at least.
+// pane found in it was started in the bay's folder, one at least. When the
+// dock's session is not found, or none of what the bay records is, nothing
+// is known of what the bay runs, and what it records is Foreign. That
+// includes a tmux server that has restarted, and one that is not the bay's.
 func (e *Engine) BayPanes(dock *manifest.Dock, bay *manifest.Bay) (*BayPanes, error) {
+	out := &BayPanes{Windows: map[string]bool{}}
+	foreign := func(what string) { out.Foreign = cmp.Or(out.Foreign, what) }
+	recorded := ""
+	for _, s := range bay.Surfaces {
+		switch {
+		case s.Tmux == nil:
+		case s.Tmux.WindowID != "":
+			recorded = cmp.Or(recorded, "window "+s.Tmux.WindowID)
+		case s.Tmux.PaneID != "":
+			recorded = cmp.Or(recorded, "pane "+s.Tmux.PaneID)
+		}
+	}
+	if recorded == "" {
+		return out, nil
+	}
 	q, err := e.newPaneQuery(dock)
 	if err != nil {
 		return nil, err
 	}
-	out := &BayPanes{Windows: map[string]bool{}}
-	foreign := func(what string) { out.Foreign = cmp.Or(out.Foreign, what) }
+	if q == nil {
+		foreign(recorded)
+		return out, nil
+	}
+	// Every pane tmux has, in one question that fails when it cannot be
+	// answered, so that "not there" is never an error.
+	all, err := e.Tmux.ListAllPanes()
+	if err != nil {
+		return nil, fmt.Errorf("listing tmux's panes: %w", err)
+	}
+	windows, panes := map[string]bool{}, map[string]bool{}
+	for _, p := range all {
+		windows[p.WindowID], panes[p.ID] = true, true
+	}
+	seen := false
 	panesOf := map[string][]tmux.Pane{}
 	for _, s := range bay.Surfaces {
 		if s.Tmux == nil {
@@ -85,7 +116,7 @@ func (e *Engine) BayPanes(dock *manifest.Dock, bay *manifest.Bay) (*BayPanes, er
 		}
 		win, pane := s.Tmux.WindowID, s.Tmux.PaneID
 		found := false
-		if win != "" && q != nil && q.inSession[win] {
+		if win != "" && q.inSession[win] {
 			list, ok := panesOf[win]
 			if !ok {
 				if list, err = e.Tmux.ListPanes(win); err != nil {
@@ -97,30 +128,18 @@ func (e *Engine) BayPanes(dock *manifest.Dock, bay *manifest.Bay) (*BayPanes, er
 				if p.ID != pane {
 					continue
 				}
-				found = true
+				found, seen = true, true
 				if startedIn(p.StartPath, bay.Path) {
 					out.Windows[win] = true
 				} else {
 					foreign("pane " + pane)
 				}
 			}
-		} else if win != "" {
-			exists, err := e.Tmux.WindowExists(win)
-			if err != nil {
-				return nil, fmt.Errorf("looking for window %s: %w", win, err)
-			}
-			if exists {
-				foreign("window " + win)
-			}
+		} else if windows[win] {
+			foreign("window " + win)
 		}
-		if !found && pane != "" {
-			exists, err := e.Tmux.PaneExists(pane)
-			if err != nil {
-				return nil, fmt.Errorf("looking for pane %s: %w", pane, err)
-			}
-			if exists {
-				foreign("pane " + pane)
-			}
+		if !found && panes[pane] {
+			foreign("pane " + pane)
 		}
 	}
 	for win, list := range panesOf {
@@ -133,6 +152,9 @@ func (e *Engine) BayPanes(dock *manifest.Dock, bay *manifest.Bay) (*BayPanes, er
 				out.PIDs = append(out.PIDs, p.PID)
 			}
 		}
+	}
+	if !seen {
+		foreign(recorded)
 	}
 	return out, nil
 }

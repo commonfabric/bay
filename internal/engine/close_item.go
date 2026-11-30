@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -40,14 +42,15 @@ func lineOf(names []string) string {
 }
 
 // Ignored finds what git ignores in the bay's worktree, apart from what
-// can be made again.
-func (e *Engine) Ignored(dock *manifest.Dock, bay *manifest.Bay) (git.Ignored, error) {
+// can be made again. Without hash the files' content is not read.
+func (e *Engine) Ignored(dock *manifest.Dock, bay *manifest.Bay, hash bool) (git.Ignored, error) {
 	dirs, err := config.Rebuildable(e.Config, dock.Name, config.ExpandPath(dock.Path))
 	if err != nil {
 		return git.Ignored{}, err
 	}
 	return e.Git.IgnoredFiles(bay.Path, git.Rebuildable{
-		Dirs: dirs,
+		Dirs:   dirs,
+		NoHash: !hash,
 		// What ensureBayAwareness writes in a file that was not there.
 		Files: map[string]string{"CLAUDE.local.md": bayAwarenessBlock + "\n"},
 	})
@@ -60,7 +63,7 @@ func (e *Engine) ContentOf(dock *manifest.Dock, bay *manifest.Bay) (string, erro
 	if err != nil {
 		return "", err
 	}
-	ignored, err := e.Ignored(dock, bay)
+	ignored, err := e.Ignored(dock, bay, true)
 	if err != nil {
 		return "", err
 	}
@@ -93,7 +96,7 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 	if err != nil {
 		return failed(err)
 	}
-	ignored, err := e.Ignored(dock, bay)
+	ignored, err := e.Ignored(dock, bay, false)
 	if err != nil {
 		return failed(err)
 	}
@@ -231,38 +234,83 @@ func (e *Engine) SetCloseBlock(dockName, bayID, item string, block *manifest.Clo
 	})
 }
 
-// CloseForItem closes a bay because its item was closed. The close is not
-// forced. still is called twice, each time with the bay as the manifest
-// has it then: before the bay is claimed, and immediately before anything
-// is removed. The claim, taken under the manifest's lock, keeps the bay
-// from being given to another item and from getting a window in between.
-// An error from still, a bay that no longer names item, a HEAD other than
-// the given one, a new uncommitted file, or a window that was not there
-// when still last looked stops the close.
-func (e *Engine) CloseForItem(dockName, bayID, item, path, head string, still func(*manifest.Dock, *manifest.Bay) error) error {
-	// look reads the bay anew, asks still, and returns its windows.
+// itemSince is what a new bay records as the time its item was set.
+func itemSince(item string) int64 {
+	if item == "" {
+		return 0
+	}
+	return time.Now().Unix()
+}
+
+// ItemClose is a close of one bay because its item was closed.
+type ItemClose struct {
+	Dock, Bay string
+	Item      string // as the bay names it
+	Path      string
+	// Still is asked twice, each time with the bay as the manifest has it
+	// then: before the bay is claimed, and immediately before anything is
+	// removed. An error from it stops the close.
+	Still func(*manifest.Dock, *manifest.Bay) error
+	// Head is the commit that was checked. It is not used with Approved.
+	Head string
+	// Approved is what the person agreed to lose. Without it the worktree
+	// must hold nothing uncommitted or ignored.
+	Approved *Approved
+	// Gone says that an earlier close passed its checks, removed the
+	// worktree and did not finish.
+	Gone bool
+}
+
+// Approved is what the person was shown of a bay's worktree.
+type Approved struct {
+	Content    string // as ContentOf named it
+	Loses      bool   // it holds files or commits that the close loses
+	LosesFiles bool   // it holds uncommitted files
+}
+
+// worktreeGone reports whether a path is known not to exist.
+func worktreeGone(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// Unfinished reports whether cleanup removed the bay's worktree and did not
+// finish closing the bay.
+func Unfinished(bay *manifest.Bay) bool {
+	return bay.RemovingSince != 0 && !beingClosed(bay) &&
+		bay.Type == manifest.BayTypeWorktree && worktreeGone(bay.Path)
+}
+
+// CloseForItem closes a bay because its item was closed. The claim, taken
+// under the manifest's lock, keeps the bay from being given to another item
+// and from getting a window while it is closed. A bay that no longer names
+// the item, a worktree that is not what was checked or approved, a window
+// that was not there when Still last looked, or one that is not shown to be
+// the bay's, stops the close. Only the bay's own windows are killed.
+func (e *Engine) CloseForItem(c ItemClose) error {
+	// look reads the bay anew, asks Still, and returns its windows.
 	look := func(claimed bool) (string, error) {
 		m, err := e.LoadManifest()
 		if err != nil {
 			return "", err
 		}
-		bay, err := namedBay(m, dockName, bayID, item, path)
+		bay, err := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)
 		if err != nil {
 			return "", err
 		}
 		// A bay made anew with the same id, path and item has no claim.
 		if claimed && !beingClosed(bay) {
-			return "", fmt.Errorf("bay %s/%s is another bay now", dockName, bayID)
+			return "", fmt.Errorf("bay %s/%s is another bay now", c.Dock, c.Bay)
 		}
-		return surfacesOf(bay), still(m.FindDock(dockName), bay)
+		return surfacesOf(bay), c.Still(m.FindDock(c.Dock), bay)
 	}
 	surfaces, err := look(false)
 	if err != nil {
 		return err
 	}
-	added := fmt.Errorf("a window of bay %s/%s changed while it was being closed", dockName, bayID)
+	added := fmt.Errorf("a window of bay %s/%s changed while it was being closed", c.Dock, c.Bay)
 	if err := e.withManifest(func(m *manifest.Manifest) error {
-		bay, err := namedBay(m, dockName, bayID, item, path)
+		bay, err := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)
 		if err != nil {
 			return err
 		}
@@ -271,6 +319,9 @@ func (e *Engine) CloseForItem(dockName, bayID, item, path, head string, still fu
 		}
 		if surfacesOf(bay) != surfaces {
 			return added
+		}
+		if c.Gone && !Unfinished(bay) {
+			return fmt.Errorf("the worktree of bay %s/%s was not removed by cleanup", c.Dock, c.Bay)
 		}
 		bay.ClosingSince = time.Now().Unix()
 		return nil
@@ -292,70 +343,105 @@ func (e *Engine) CloseForItem(dockName, bayID, item, path, head string, still fu
 		if err != nil {
 			return err
 		}
-		bay, err := namedBay(m, dockName, bayID, item, path)
+		bay, err := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)
 		if err != nil {
 			return err
 		}
-		lastDock, last = *m.FindDock(dockName), *bay
-		if path != "" && bay.Type == manifest.BayTypeWorktree {
-			now, err := e.Git.Head(path)
-			if err != nil {
-				return err
-			}
-			if now != head {
-				return fmt.Errorf("new commits were made while it was being closed")
-			}
-			files, err := e.Git.DirtyFiles(path)
-			if err != nil {
-				return err
-			}
-			if files > 0 {
-				return fmt.Errorf("files were changed while it was being closed")
-			}
-			ignored, err := e.Ignored(&lastDock, &last)
-			if err != nil {
-				return err
-			}
-			if ignored.Count > 0 {
-				return fmt.Errorf("ignored files were added while it was being closed")
-			}
-		}
-		// The checks take time: the claim and the windows are read last.
-		if m, err = e.LoadManifest(); err != nil {
+		if err := e.unchanged(c, m.FindDock(c.Dock), bay); err != nil {
 			return err
 		}
-		if bay, err = namedBay(m, dockName, bayID, item, path); err != nil {
-			return err
-		}
-		if !beingClosed(bay) || surfacesOf(bay) != surfaces {
-			return added
-		}
-		lastDock, last = *m.FindDock(dockName), *bay
-		panes, err := e.BayPanes(&lastDock, &last)
+		panes, err := e.BayPanes(m.FindDock(c.Dock), bay)
 		if err != nil {
 			return err
 		}
 		if panes.Foreign != "" {
 			return fmt.Errorf("%s is not shown to be the bay's", panes.Foreign)
 		}
-		return nil
+		// The checks take time: the claim and the windows are read last,
+		// and the removal is recorded with them.
+		return e.withManifest(func(m *manifest.Manifest) error {
+			bay, err := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)
+			if err != nil {
+				return err
+			}
+			if !beingClosed(bay) || surfacesOf(bay) != surfaces {
+				return added
+			}
+			bay.RemovingSince = time.Now().Unix()
+			lastDock, last = *m.FindDock(c.Dock), *bay
+			return nil
+		})
 	}
 	own := func(windowID string) bool {
 		panes, err := e.BayPanes(&lastDock, &last)
 		return err == nil && panes.Windows[windowID]
 	}
-	err = e.bayClose(dockName, bayID, false, confirm, own)
+	how := removal{confirm: confirm, gone: c.Gone}
+	if c.Approved != nil {
+		how.loses, how.losesFiles = c.Approved.Loses, c.Approved.LosesFiles
+	}
+	err = e.bayClose(c.Dock, c.Bay, false, how, own)
 	if err != nil {
 		_ = e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
-			bay, findErr := namedBay(m, dockName, bayID, item, path)
+			bay, findErr := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)
 			if findErr != nil || bay.ClosingSince == 0 {
 				return false, nil
 			}
 			bay.ClosingSince = 0
+			// The removal may have failed after the folder went.
+			if !worktreeGone(bay.Path) {
+				bay.RemovingSince = 0
+			}
 			return true, nil
 		})
 	}
 	return err
+}
+
+// unchanged reports, as an error, that a bay's worktree is not what was
+// checked or approved. It reads everything anew.
+func (e *Engine) unchanged(c ItemClose, dock *manifest.Dock, bay *manifest.Bay) error {
+	if c.Gone {
+		if !worktreeGone(bay.Path) {
+			return fmt.Errorf("the worktree of bay %s/%s exists again", c.Dock, c.Bay)
+		}
+		return nil
+	}
+	if bay.Type != manifest.BayTypeWorktree || c.Path == "" {
+		return nil
+	}
+	if c.Approved != nil {
+		now, err := e.ContentOf(dock, bay)
+		if err != nil {
+			return err
+		}
+		if now != c.Approved.Content {
+			return errors.New("it has changed since you were asked; press x again")
+		}
+		return nil
+	}
+	now, err := e.Git.Head(c.Path)
+	if err != nil {
+		return err
+	}
+	if now != c.Head {
+		return fmt.Errorf("new commits were made while it was being closed")
+	}
+	files, err := e.Git.DirtyFiles(c.Path)
+	if err != nil {
+		return err
+	}
+	if files > 0 {
+		return fmt.Errorf("files were changed while it was being closed")
+	}
+	ignored, err := e.Ignored(dock, bay, false)
+	if err != nil {
+		return err
+	}
+	if ignored.Count > 0 {
+		return fmt.Errorf("ignored files were added while it was being closed")
+	}
+	return nil
 }
 
 // namedBay finds the bay that names item and has the given path. Bay ids
@@ -403,4 +489,24 @@ func (e *Engine) recordRefusedClose(dockName, bayID string, cause error) {
 		block = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: cause.Error()}
 	}
 	_ = e.SetCloseBlock(dockName, bayID, "", block)
+}
+
+// itemMarked reports whether cleanup alone decides about a bay.
+func (e *Engine) itemMarked(dockName, bayID string) (bool, error) {
+	if e.ItemCleanup == nil {
+		return false, nil
+	}
+	m, err := e.LoadManifest()
+	if err != nil {
+		return false, err
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return false, nil
+	}
+	bay := dock.FindBayByID(bayID)
+	if bay == nil || bay.Item == "" {
+		return false, nil
+	}
+	return e.ItemCleanup(bay.Item)
 }

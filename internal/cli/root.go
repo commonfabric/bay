@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
 	gitpkg "github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/picker"
@@ -65,7 +66,29 @@ func newEngine() (*engine.Engine, error) {
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
+	if !testing.Testing() {
+		eng.ItemCleanup = itemMarkedInDocket
+	}
 	return eng, nil
+}
+
+// itemMarkedInDocket reports whether docket marked an item for cleanup when
+// it was closed, to close its bays or to keep them. A docket with no items
+// folder cannot be read.
+func itemMarkedInDocket(item string) (bool, error) {
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "items")); err != nil {
+		return false, err
+	}
+	items, err := docket.LoadItems(stateDir)
+	if err != nil {
+		return false, err
+	}
+	i := items[docket.Renamed(item, docket.Renames(items))]
+	return i.Status == "closed" && i.Cleanup != "", nil
 }
 
 // tellDocketBaysClosed takes closed bays off the docket items that name
@@ -86,13 +109,13 @@ func tellDocketBaysClosed(refs []string) {
 			return
 		}
 	}
-	docket, err := exec.LookPath("docket")
+	program, err := exec.LookPath("docket")
 	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), docketTimeout)
 	defer cancel()
-	_ = exec.CommandContext(ctx, docket, append([]string{"gone", "bay"}, refs...)...).Run()
+	_ = exec.CommandContext(ctx, program, append([]string{"gone", "bay"}, refs...)...).Run()
 }
 
 const bayHelpTemplate = `Bay — bay management for tmux and git worktrees.

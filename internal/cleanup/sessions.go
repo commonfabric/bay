@@ -40,7 +40,19 @@ func running(p occupant.Process) *manifest.CloseBlock {
 // Sessions returns a reason to keep the bay when anything runs in a pane
 // of one of its windows, recorded by bay or not, or when it cannot be told
 // that nothing does. An idle shell and an idle agent do not count.
+// Everything is read anew.
 func (c *Cleaner) Sessions(dock *manifest.Dock, bay *manifest.Bay) *manifest.CloseBlock {
+	return c.sessions(dock, bay, nil)
+}
+
+// pass is what one pass over the bays has read. It serves the first look at
+// each bay, and never the last one before a removal.
+type pass struct {
+	procs []occupant.Process
+	files map[string][]string // the rollouts under each Codex folder
+}
+
+func (c *Cleaner) sessions(dock *manifest.Dock, bay *manifest.Bay, p *pass) *manifest.CloseBlock {
 	unknown := func(format string, args ...any) *manifest.CloseBlock {
 		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: fmt.Sprintf(format, args...)}
 	}
@@ -54,9 +66,17 @@ func (c *Cleaner) Sessions(dock *manifest.Dock, bay *manifest.Bay) *manifest.Clo
 	if panes.Foreign != "" {
 		return session("session unknown")
 	}
-	procs, err := c.System.Processes()
-	if err != nil {
-		return unknown("the processes cannot be listed: %v", err)
+	var procs []occupant.Process
+	if p != nil {
+		procs = p.procs
+	}
+	if procs == nil {
+		if procs, err = c.System.Processes(); err != nil {
+			return unknown("the processes cannot be listed: %v", err)
+		}
+		if p != nil {
+			p.procs = procs
+		}
 	}
 	t := newTree(procs)
 	var codex []occupant.Process
@@ -69,13 +89,13 @@ func (c *Cleaner) Sessions(dock *manifest.Dock, bay *manifest.Bay) *manifest.Clo
 			return b
 		}
 	}
-	return c.codex(bay, procs, codex, unknown)
+	return c.codex(bay, procs, codex, p, unknown)
 }
 
 // codex looks at the turns of Codex sessions that began in the bay. inBay
 // are the Codex processes in its panes.
-func (c *Cleaner) codex(bay *manifest.Bay, procs, inBay []occupant.Process, unknown func(string, ...any) *manifest.CloseBlock) *manifest.CloseBlock {
-	logs, err := c.codexLogs(bay.Path, procs)
+func (c *Cleaner) codex(bay *manifest.Bay, procs, inBay []occupant.Process, p *pass, unknown func(string, ...any) *manifest.CloseBlock) *manifest.CloseBlock {
+	logs, err := c.codexLogs(bay.Path, procs, p)
 	if err != nil {
 		return unknown("Codex's sessions cannot be read: %v", err)
 	}

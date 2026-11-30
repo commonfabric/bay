@@ -48,6 +48,9 @@ type Interface interface {
 
 	// Pane state
 	PaneExists(paneID string) (bool, error)
+	// ListAllPanes lists every pane of the server. A server that cannot be
+	// asked, or is not running, is an error.
+	ListAllPanes() ([]Pane, error)
 	GetPaneCursorY(paneID string) (int, error)
 
 	// Current context
@@ -110,4 +113,6 @@ type Pane struct {
 	// StartPath is the folder the pane was started in. It does not change
 	// when a program in the pane changes folder.
 	StartPath string
+	// WindowID is set by ListAllPanes only.
+	WindowID string
 }

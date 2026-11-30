@@ -266,6 +266,18 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		if stillEmpty, err := e.bayIsEmpty(o.dock, o.bay); err != nil || !stillEmpty {
 			continue
 		}
+		// Cleanup alone decides about the bays of an item that docket
+		// marked when it was closed. While docket cannot be read, a bay
+		// that names an item is left, and is looked at again in the next
+		// pass.
+		marked, err := e.itemMarked(o.dock, o.bay)
+		if err != nil {
+			continue
+		}
+		if marked {
+			e.clearPendingClose(o.dock, o.bay)
+			continue
+		}
 		if err := e.BayClose(o.dock, o.bay, false); err != nil {
 			e.clearPendingClose(o.dock, o.bay)
 			e.recordRefusedClose(o.dock, o.bay, err)

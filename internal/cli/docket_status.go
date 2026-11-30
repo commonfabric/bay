@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -51,7 +52,22 @@ var foundBays struct {
 	found map[string]*manifest.CloseBlock
 }
 
-const foundFor = 30 * time.Second
+const foundFor = 2 * time.Minute
+
+// lookInBay says what closing a bay now would lose. It reads the content
+// of nothing.
+func lookInBay(eng *engine.Engine, ref string) *manifest.CloseBlock {
+	dockName, id, _ := strings.Cut(ref, "/")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil || dock.FindBayByID(id) == nil {
+		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: "bay " + ref + " is not found"}
+	}
+	return eng.InspectClose(dock, dock.FindBayByID(id))
+}
 
 func findInBays(item docket.Item, missing map[string]bool) map[string]*manifest.CloseBlock {
 	if item.Status != "closed" || len(item.BayRefs()) == 0 {
@@ -67,7 +83,7 @@ func findInBays(item docket.Item, missing map[string]bool) map[string]*manifest.
 	found := map[string]*manifest.CloseBlock{}
 	for _, ref := range item.BayRefs() {
 		if !missing[ref] {
-			found[ref] = inspectBay(eng, ref).Found
+			found[ref] = lookInBay(eng, ref)
 		}
 	}
 	foundBays.at, foundBays.item, foundBays.found = time.Now(), item.Name, found

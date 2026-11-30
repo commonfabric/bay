@@ -722,6 +722,7 @@ func inspectBay(eng *engine.Engine, ref string) docket.FinishBay {
 		return failed(fmt.Errorf("bay %s is not found", ref))
 	}
 	bay := d.FindBayByID(id)
+	found.Named, found.Path = bay.Item, bay.Path
 	if bay.Type != manifest.BayTypeWorktree {
 		return found
 	}
@@ -766,7 +767,7 @@ func stillClosed(name string) bool {
 		return false
 	}
 	items, err := docket.LoadItems(stateDir)
-	return err == nil && items[name].Status == "closed"
+	return err == nil && items[docket.Renamed(name, docket.Renames(items))].Status == "closed"
 }
 
 // baySession says what runs in a bay's windows, or "" when nothing does.
@@ -785,11 +786,14 @@ func baySession(eng *engine.Engine, ref string) string {
 		return ""
 	}
 	c := &cleanup.Cleaner{Engine: eng, System: occupant.RealSystem{}}
-	b := c.Sessions(dock, bay)
-	if b == nil {
+	return sessionText(c.Sessions(dock, bay))
+}
+
+func sessionText(b *manifest.CloseBlock) string {
+	switch {
+	case b == nil:
 		return ""
-	}
-	if b.Detail != "" {
+	case b.Detail != "":
 		return b.Detail
 	}
 	return b.Short()
@@ -815,60 +819,48 @@ func inspectFinish(row docket.Row, baysOf func(string) []string) docket.Finish {
 	return f
 }
 
-// finishClose closes the bays the person agreed to close. A bay that has
-// changed since they were told what it holds is left, and so is one that
-// now works on another item.
+// finishClose closes the bays the person agreed to close. Each is closed
+// as cleanup closes one, under a claim, with what the person was shown
+// compared immediately before the removal.
 func finishClose(f docket.Finish) (note string, err error) {
 	eng, err := newEngine()
 	if err != nil {
 		return "", err
 	}
-	return finishWith(f, func(ref string) (docket.FinishBay, string) {
-		dock, id, _ := strings.Cut(ref, "/")
-		item, _, _ := eng.BayItem(dock, id)
-		now := inspectBay(eng, ref)
-		now.Session = baySession(eng, ref)
-		now.Foreign = foreignWindow(eng, ref)
-		return now, item
-	}, func() bool { return stillClosed(f.Item) }, closeBay)
+	return finishWith(f, finisher(eng, occupant.RealSystem{}, stillClosed))
 }
 
-func finishWith(f docket.Finish, inspect func(ref string) (docket.FinishBay, string), closed func() bool, closeOne func(docket.BayClose) (string, error)) (note string, err error) {
+// finisher closes one bay of a half-closed item.
+func finisher(eng *engine.Engine, sys occupant.System, closed func(item string) bool) func(item string, b docket.FinishBay) error {
+	return func(item string, b docket.FinishBay) error {
+		dock, id, _ := strings.Cut(b.Ref, "/")
+		_, loses := docket.Loss(b.Ref, b.Found)
+		c := &cleanup.Cleaner{Engine: eng, System: sys}
+		return eng.CloseForItem(engine.ItemClose{
+			Dock: dock, Bay: id, Item: b.Named, Path: b.Path,
+			Approved: &engine.Approved{Content: b.Snapshot, Loses: loses, LosesFiles: b.Found != nil && b.Found.Files > 0},
+			Still: func(d *manifest.Dock, bay *manifest.Bay) error {
+				if !closed(item) {
+					return errors.New(item + " is open again")
+				}
+				if runs := sessionText(c.Sessions(d, bay)); runs != "" && runs != b.Session {
+					return errors.New("what runs there has changed since you were asked; press x again")
+				}
+				return nil
+			},
+		})
+	}
+}
+
+func finishWith(f docket.Finish, closeOne func(item string, b docket.FinishBay) error) (note string, err error) {
 	var left []string
 	for _, b := range f.Bays {
-		now, item := inspect(b.Ref)
-		found := now.Found
-		// Read last, so that little time is left for a reopen.
-		if !closed() {
-			return "", errors.New(f.Item + " is open again, so its bays are left")
-		}
-		if now.Foreign != "" {
-			left = append(left, b.Ref+" is left: "+now.Foreign+" is not shown to be its own")
-			continue
-		}
-		if item != f.Item {
-			left = append(left, b.Ref+" no longer works on "+f.Item)
-			continue
-		}
-		if (found != nil && found.Kind == manifest.BlockError) || (b.Found != nil && b.Found.Kind == manifest.BlockError) {
+		if b.Found != nil && b.Found.Kind == manifest.BlockError {
 			left = append(left, b.Ref+" could not be checked, so it is left")
 			continue
 		}
-		if !found.Same(b.Found) || now.Snapshot != b.Snapshot ||
-			(now.Session != "" && now.Session != b.Session) {
-			left = append(left, b.Ref+" has changed since you were asked; press x again")
-			continue
-		}
-		// The close is forced only when it must be: for uncommitted files,
-		// and for commits that an unforced close refuses.
-		_, force := docket.Loss(b.Ref, found)
-		first := force && found.Kind == manifest.BlockFiles
-		_, err := closeOne(docket.BayClose{Item: f.Item, Ref: b.Ref, Force: first})
-		if err != nil && force && !first {
-			_, err = closeOne(docket.BayClose{Item: f.Item, Ref: b.Ref, Force: true})
-		}
-		if err != nil {
-			left = append(left, err.Error())
+		if err := closeOne(f.Item, b); err != nil {
+			left = append(left, b.Ref+" is left: "+err.Error())
 		}
 	}
 	if len(left) > 0 {
