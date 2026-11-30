@@ -1416,10 +1416,16 @@ func TestAWorktreeWithoutAFullLogIsKept(t *testing.T) {
 		if b.Short() != "no log" || b.Left != 0 || b.LeftNames != "" || !b.NoLog || !b.NeedsPerson() {
 			t.Errorf("%+v", b)
 		}
+		// Commits in a merged PR say nothing about what was dropped.
+		f = setup(t)
+		f.item.Outcome = &outcome
+		f.git.SetLeftBehind(f.path, []string{git.NoLog}, nil)
 		f.git.SetUnmerged(f.path, 1)
 		withPR(f)
 		f.git.SetLocalHeadInMergedPR(f.path, "7", true)
 		f.wantKept(manifest.BlockLeft)
+		f = setup(t)
+		f.item.Outcome = &outcome
 		f.git.SetLeftBehind(f.path, []string{"abc1234", git.NoLog}, nil)
 		if b := f.wantKept(manifest.BlockLeft); b.Short() != "1 old commit" || b.LeftNames != "abc1234" || !b.NoLog {
 			t.Errorf("%+v", b)
