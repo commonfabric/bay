@@ -969,7 +969,12 @@ session:
   left out first (`▶7`, then the note that all is unfolded, then `? help`,
   then the levels, the filter and the search). While a key waits for
   another key or for typing (a filter, a search, a mark's letter, the
-  reason for dropping an item), the line shows that instead. What a mark
+  reason for dropping an item), the line shows that instead. A prompt that
+  waits for one key always shows the keys it accepts, such as
+  `f finished  d dropped  esc cancels`; its question is shortened or left
+  out first. When the list is too narrow for the keys, or is collapsed or
+  hidden, the whole prompt is shown on the bottom row of the terminal
+  until you press the key. What a mark
   means is in the legend (`?`) and on the status page (`s`).
 
   What a key has to tell you, such as that no row needs you or that the
@@ -1109,6 +1114,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | Click | Go to the row; a click on an area row the cursor is already on folds or unfolds it; on `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
 | Drag | On the line between the panes, change the list's width. Expanding a collapsed list gives it the width it had. A double click on that line gives the first width again. The width is saved, and the list starts at it the next time the view starts |
 | Wheel | Scroll the list. The cursor stays on its row, which can go out of sight; the next key brings it back |
+| `,` / `.` | Go back / forward through the rows that jumps left, as `Ctrl+o` and `Ctrl+i` do in vim. A jump is a move by `-`, `!`, `'`, a digit, `o`, `r`, or a search (`/`, `n`, `p`). The list keeps the last thirty such rows, each once, at the place of the last jump that left it. The first step back adds the row you are on, so `.` returns to it. A row whose item has been closed is passed over. `''` still switches between the last two rows |
 | `-` | Go to the row's parent: from a bay's row to its item, from an item or an area to the item or area it is under, and from a row at the top of the tree to the desk. A row of the hotlist goes to what holds its item in the tree. A parent that is not in the list is brought in as a jump to a mark brings a row in. `''` goes back to the row you left |
 | `!` | Go to the desk's row and show the status page for the whole tree, whatever the right side was showing. `!` again returns the cursor to the row it left and the right side to what it showed, a window or a page. `''` returns too. Moving the cursor off the desk's row ends it |
 | `?` | Show the help |
@@ -1127,6 +1133,7 @@ Keys from either side of the `_docket` session:
 | `Option+Space` | Fold or unfold the area under the cursor |
 | `Option+?` | Switch between the window and the status page, as `s` does. In this session it replaces bay's description popup |
 | `Option+-` | Go to the row's parent, as `-` does |
+| `Option+,` / `Option+.` | Go back / forward through the jumps, as `,` and `.` do |
 | `Option+!` | Go to the status page for the whole tree, or back from it, as `!` does |
 | `Option+B` | Collapse or expand the list |
 | `Option+'` and a letter | Go to a mark, or with a digit to that row of the hotlist, as `'` does; `Option+'` then `'` returns to the row the last jump left |
@@ -1161,7 +1168,8 @@ the root item's folder, as `items/_root/marks.json` and
 removes them when it saves. It keeps the list's width in
 `docket-view-width.json` in bay's data folder. The row the right side
 shows is kept in `docket-view-row.json` in bay's data folder, so that a
-list that starts again puts its cursor back on that row. It writes
+list that starts again puts its cursor back on that row; a row whose
+level the list does not show as it starts is brought in. It writes
 nothing else.
 
 ### Infrastructure

@@ -219,7 +219,7 @@ func TestTheFootIsOneLineThatSaysTheModeOnlyWhenItIsNotTheDefault(t *testing.T) 
 	}
 	s.Key("esc")
 	s.Key("m")
-	if got := foot(); got != "« mark this row: press a letter  esc cancels" {
+	if got := foot(); got != "« mark this row:  a-z marks  esc cancels" {
 		t.Errorf("foot while a mark's letter is awaited = %q", got)
 	}
 	s.Key("esc")
@@ -918,5 +918,217 @@ func TestMinusGoesToTheRowsParentAndTwoQuotesGoBack(t *testing.T) {
 	s.Key("f12")
 	if a := s.Key("-"); a != Show || s.Current().Name != "people" {
 		t.Errorf("F12 - under a filter: %v on %s", a, s.Current().Name)
+	}
+}
+
+func TestARestartedListReturnsToARowWhoseLevelIsNotShownAtTheStart(t *testing.T) {
+	// The list starts with the front level only, and the levels shown are
+	// not kept between starts. The row the right side showed is at the
+	// back level, so it is not in the list as it starts.
+	s := NewSidebar(tree())
+	if s.rowNamed("images") >= 0 {
+		t.Fatal("images is listed at the start; the test needs a row that is not")
+	}
+	if !s.ReturnTo("images") || s.Current().Name != "images" {
+		t.Errorf("after the restart the cursor is on %q, want images", s.Current().Name)
+	}
+	// Bringing the row in is not a jump: '' has no row to go back to.
+	s.Key("'")
+	if a := s.Key("'"); a != None || s.Current().Name != "images" {
+		t.Errorf("'' after the restart: %v on %s", a, s.Current().Name)
+	}
+	// A saved row whose item is closed or gone leaves the cursor at the top.
+	s = NewSidebar(tree())
+	for _, key := range []string{"old", "nothing", ""} {
+		if s.ReturnTo(key) || !s.Current().Desk {
+			t.Errorf("ReturnTo(%q): on %s", key, s.Current().Name)
+		}
+	}
+	// The list's startup calls after ReturnTo leave the cursor where it is.
+	s = NewSidebar(tree())
+	s.ReturnTo("tooling")
+	s.SetProblems(2)
+	s.SetWaiting(map[string]bool{"loom/b7": true})
+	s.SetStates(map[string]string{"bay/b8": "building"})
+	s.SetItems(tree())
+	if s.Current().Name != "tooling" {
+		t.Errorf("after the startup calls the cursor is on %q, want tooling", s.Current().Name)
+	}
+}
+
+func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
+	items := tree()
+	items["top"] = Item{Name: "top", Title: "Top", Kind: "goal", Status: "open", Level: "front"}
+	s := NewSidebar(items)
+	at := func() string { return s.Current().Name }
+	walk := func(key, want string) {
+		t.Helper()
+		if a := s.Key(key); a != Show || at() != want {
+			t.Errorf("%s: %v on %s, want %s", key, a, at(), want)
+		}
+	}
+	if a := s.Key(","); a != None || s.Notice() != "no earlier jump" {
+		t.Errorf("comma with no jump: %v %q", a, s.Notice())
+	}
+	for at() != "sidebar loom/b19" {
+		s.Key("j")
+	}
+	// Three jumps: to the item, to its area, to the desk.
+	s.Key("-")
+	s.Key("-")
+	s.Key("-")
+	if !s.Current().Desk {
+		t.Fatalf("on %s", at())
+	}
+	walk(",", "tooling")
+	walk(",", "sidebar")
+	walk(",", "sidebar loom/b19")
+	if a := s.Key(","); a != None || s.Notice() != "no earlier jump" || at() != "sidebar loom/b19" {
+		t.Errorf("comma at the oldest: %v %q on %s", a, s.Notice(), at())
+	}
+	walk(".", "sidebar")
+	walk(".", "tooling")
+	walk(".", DeskRow)
+	if a := s.Key("."); a != None || s.Notice() != "no later jump" {
+		t.Errorf("full stop at the newest: %v %q", a, s.Notice())
+	}
+	// '' still switches between the last two rows, also after a walk.
+	walk(",", "tooling")
+	s.Key("'")
+	walk("'", DeskRow)
+	s.Key("'")
+	walk("'", "tooling")
+	// A jump made in the middle of a walk joins the end of the list, and
+	// the walk back then starts from it.
+	s.Key("!")
+	walk(",", "tooling")
+	// r, a search and a hotlist row are jumps too.
+	s = NewSidebar(items)
+	s.Key("r")
+	first := at()
+	for _, k := range []string{"/", "t", "o", "p", "enter"} {
+		s.Key(k)
+	}
+	if at() != "top" {
+		t.Fatalf("the search went to %s", at())
+	}
+	s.Key("*")
+	s.Key("g")
+	s.Key("1")
+	// Each row is in the list once, at the place of the last jump that
+	// left it: the desk was left twice, by r and by the hotlist's digit.
+	walk(",", DeskRow)
+	walk(",", first)
+	if a := s.Key(","); a != None || at() != first {
+		t.Errorf("comma at the oldest: %v on %s", a, at())
+	}
+	// A row that has left the tree is passed over.
+	s = NewSidebar(items)
+	for at() != "top" {
+		s.Key("j")
+	}
+	s.Key("-")
+	for at() != "restart" {
+		s.Key("j")
+	}
+	s.Key("-")
+	closed := tree()
+	s.SetItems(closed)
+	walk(",", "restart")
+	if a := s.Key(","); a != None || at() != "restart" {
+		t.Errorf("comma past a row that is gone: %v on %s", a, at())
+	}
+	// Option-, and Option-. send F12 and the key, which act while a filter
+	// is typed. Ctrl-o and Tab are not keys of the list.
+	if keys, _ := ParseKeys("\x0f\t"); len(keys) != 0 {
+		t.Errorf("ParseKeys = %v", keys)
+	}
+	s.Key("F")
+	s.Key("f12")
+	if a := s.Key("."); a != Show || at() != "people" {
+		t.Errorf("F12 full stop while a filter is typed: %v on %s", a, at())
+	}
+}
+
+func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
+	items := tree()
+	items["a-goal-with-a-rather-long-name"] = Item{Name: "a-goal-with-a-rather-long-name", Kind: "goal",
+		Parent: ptr("people"), Status: "open", Level: "front", Sites: []Site{{"bay", "loom/b77"}, {"bay", "loom/b78"}}}
+	to := func(s *Sidebar, name string) {
+		t.Helper()
+		s.Key("g")
+		for s.Current().Name != name {
+			if a := s.Key("j"); a == None {
+				t.Fatalf("no row named %s", name)
+			}
+		}
+	}
+	prompts := []struct {
+		name  string
+		start func(s *Sidebar)
+		keys  string
+	}{
+		{"m", func(s *Sidebar) { to(s, "restart"); s.Key("m") }, "a-z marks  esc cancels"},
+		{"'", func(s *Sidebar) { s.Key("'") }, "a-z goes  ' back  esc cancels"},
+		{"x on an item", func(s *Sidebar) { to(s, "restart"); s.Key("x") }, "f finished  d dropped  esc cancels"},
+		{"x on a bay", func(s *Sidebar) { to(s, "a-goal-with-a-rather-long-name loom/b77"); s.Key("x") }, "y closes it  esc cancels"},
+		{"X on a bay", func(s *Sidebar) { to(s, "a-goal-with-a-rather-long-name loom/b77"); s.Key("X") }, "y loses changes  esc cancels"},
+		{"x on a bay that is gone", func(s *Sidebar) {
+			s.SetMissing(map[string]bool{"loom/b77": true})
+			to(s, "a-goal-with-a-rather-long-name loom/b77")
+			s.Key("x")
+		}, "y takes it off  esc cancels"},
+	}
+	for _, p := range prompts {
+		for _, width := range []int{CollapsedBelow, 36, 48} {
+			s := NewSidebar(items)
+			s.RenderLines(width, 16)
+			p.start(s)
+			lines, _ := s.RenderLines(width, 16)
+			foot := lines[15].String()
+			if w := TextWidth(foot); w > width {
+				t.Errorf("%s at %d: foot %q is %d columns", p.name, width, foot, w)
+			}
+			message := s.PromptMessage(false)
+			switch {
+			case 2+TextWidth(p.keys) <= width:
+				// The keys fit: the foot shows them all, and no message
+				// is needed.
+				if !strings.Contains(foot, p.keys) || message != "" {
+					t.Errorf("%s at %d: foot %q lacks %q (message %q)", p.name, width, foot, p.keys, message)
+				}
+			default:
+				// The keys do not fit: the whole prompt is a message.
+				if !strings.HasSuffix(message, "  "+p.keys) || !strings.Contains(message, "?") && !strings.Contains(message, ":") {
+					t.Errorf("%s at %d: message %q, want the question and %q", p.name, width, message, p.keys)
+				}
+			}
+			// A hidden list always gets the message.
+			if hidden := s.PromptMessage(true); !strings.HasSuffix(hidden, "  "+p.keys) {
+				t.Errorf("%s at %d: message for a hidden list %q", p.name, width, hidden)
+			}
+		}
+	}
+	// The question gives way before the keys: in full at 60 columns, short
+	// at 48, absent at 36.
+	s := NewSidebar(items)
+	to(s, "restart")
+	s.Key("x")
+	wide, _ := s.RenderLines(60, 16)
+	middle, _ := s.RenderLines(48, 16)
+	narrow, _ := s.RenderLines(36, 16)
+	if got := wide[15].String(); !strings.HasPrefix(got, "« close restart?  f finished  d dropped  esc cancels") {
+		t.Errorf("60 columns: %q", got)
+	}
+	if got := middle[15].String(); !strings.HasPrefix(got, "« close?  f finished  d dropped  esc cancels") {
+		t.Errorf("48 columns: %q", got)
+	}
+	if got := strings.TrimRight(narrow[15].String(), " "); got != "« f finished  d dropped  esc cancels" {
+		t.Errorf("36 columns: %q", got)
+	}
+	// With no prompt there is no message.
+	s.Key("esc")
+	if got := s.PromptMessage(true); got != "" {
+		t.Errorf("message with no prompt: %q", got)
 	}
 }

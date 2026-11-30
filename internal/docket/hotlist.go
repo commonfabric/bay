@@ -147,7 +147,8 @@ func (s *Sidebar) otherPlace() Action {
 	}
 	for k, r := range s.rows {
 		if r.HotRow && r.Name == row.Name {
-			s.cursor, s.back = k, rowKey(row)
+			s.cursor = k
+			s.leave(rowKey(row))
 			return Show
 		}
 	}
