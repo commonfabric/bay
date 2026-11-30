@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
 	gitpkg "github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/picker"
@@ -65,6 +66,11 @@ func newEngine() (*engine.Engine, error) {
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
+	if !testing.Testing() {
+		if eng.DocketState, err = docket.StateDir(); err != nil {
+			return nil, err
+		}
+	}
 	return eng, nil
 }
 

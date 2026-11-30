@@ -174,11 +174,11 @@ func TestSpinoffStartsAnAgentInTheBackground(t *testing.T) {
 	if f.count("NewWindowInBackground") != 1 {
 		t.Error("the window was not created in the background")
 	}
-	item, _, err := f.eng.BayItem("labs", "b1")
+	item, _, err := f.eng.BayItem("labs", "b1001")
 	if err != nil || item != "keys" {
 		t.Errorf("bay's item = %q, %v", item, err)
 	}
-	if !f.called("site keys bay labs/b1") {
+	if !f.called("site keys bay labs/b1001") {
 		t.Errorf("calls = %v", f.calls)
 	}
 	var respawn []string
@@ -262,7 +262,7 @@ func TestSpinoffStart(t *testing.T) {
 	if err := f.start("search", "labs", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.start("search", "labs", ""); err == nil || !strings.Contains(err.Error(), "already has a bay, labs/b1") {
+	if err := f.start("search", "labs", ""); err == nil || !strings.Contains(err.Error(), "already has a bay, labs/b1001") {
 		t.Errorf("starting an item that has a bay: %v", err)
 	}
 }

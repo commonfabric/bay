@@ -47,6 +47,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	var bayPath string
 	var worktreeAttrs *manifest.WorktreeAttrs
 	var branchExists bool
+	var bayID string
 
 	nameExplicit := opts.Name != ""
 	if manifest.IsReservedBayID(opts.Name) {
@@ -96,6 +97,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if _, err := os.Stat(bayPath); err != nil {
 			return nil, fmt.Errorf("external directory %q: %w", bayPath, err)
 		}
+		if bayID, err = e.reserveBayID(); err != nil {
+			return nil, err
+		}
 	} else {
 		// Worktree bay.
 		bayType = manifest.BayTypeWorktree
@@ -108,10 +112,13 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if err := os.MkdirAll(wtDir, 0o755); err != nil {
 			return nil, fmt.Errorf("creating worktree dir: %w", err)
 		}
-		// Worktree dirs are sequential (b1, b2, ...) and independent of
-		// the bay name. The name can be renamed or auto-updated as
+		// The worktree dir is named by the bay's number and independent
+		// of the bay name. The name can be renamed or auto-updated as
 		// work pivots, but the on-disk directory stays stable.
-		bayPath = filepath.Join(wtDir, nextBayDir(wtDir, dock))
+		if bayID, err = e.reserveBayID(); err != nil {
+			return nil, err
+		}
+		bayPath = filepath.Join(wtDir, bayID)
 
 		repoPath := config.ExpandPath(dock.Path)
 
@@ -235,6 +242,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		descSource = manifest.DescriptionSourceUser
 	}
 	bay := manifest.Bay{
+		ID:                bayID,
 		Name:              displayName,
 		Type:              bayType,
 		Path:              bayPath,
@@ -275,9 +283,8 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if err := dock.AddBay(bay); err != nil {
 			return err
 		}
-		// Fill in the ID for the bay we just added. Lookups by Name
-		// fail when finalName is empty, so resolve by path instead.
-		manifest.AssignBayIDs(dock)
+		// Lookups by Name fail when finalName is empty, so resolve by
+		// path instead.
 		addedBay := findBayByPath(dock, bayPath)
 		if addedBay == nil {
 			return fmt.Errorf("bay at %q not found after creation", bayPath)
@@ -1840,32 +1847,6 @@ func copyWorktreeIncludeFiles(repoRoot, worktreePath string, files []string) err
 		}
 	}
 	return nil
-}
-
-// nextBayDir returns the next sequential directory basename (b1, b2,
-// ...) that is unclaimed — neither present on disk under wtDir nor recorded
-// as the basename of any bay's Path in the dock. Worktree directory
-// names are intentionally decoupled from bay names so that renaming
-// or repurposing a bay doesn't leave a stale dirname on disk.
-func nextBayDir(wtDir string, dock *manifest.Dock) string {
-	claimed := map[string]bool{}
-	if dock != nil {
-		for _, bay := range dock.Bays {
-			if bay.Path != "" {
-				claimed[filepath.Base(bay.Path)] = true
-			}
-		}
-	}
-	for i := 1; ; i++ {
-		name := fmt.Sprintf("%s%d", manifest.CurrentBayIDPrefix, i)
-		if claimed[name] {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(wtDir, name)); err == nil {
-			continue
-		}
-		return name
-	}
 }
 
 // positionNewWindow moves a newly created window so that tmux tab order

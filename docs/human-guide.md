@@ -182,18 +182,18 @@ A **bay** is a working directory with metadata. Three types:
 
 Each bay has three identity concepts:
 
-- An **ID** like `b1`, `b2`, `b3` — the stable handle. Set at creation,
+- An **ID** like `b1001`, `b1002`, `b1003` — the stable handle. Set at creation,
   never changes, unique within a dock. Every command that targets a
-  bay takes the ID: `bay close b1`, `bay show b1`,
-  `bay edit b1`. The ID matches the on-disk directory basename for
-  worktree bays (so `~/projects/myproject-worktrees/b1` is
-  bay `b1`). Older bays may still have legacy `w<N>` IDs and paths;
+  bay takes the ID: `bay close b1001`, `bay show b1001`,
+  `bay edit b1001`. The ID matches the on-disk directory basename for
+  worktree bays (so `~/projects/myproject-worktrees/b1001` is
+  bay `b1001`). Older bays may still have legacy `w<N>` IDs and paths;
   those persisted IDs remain valid.
 - A **Name** like `auth-fix` — an optional friendly tag. Sticky once
   set. May be empty initially; sync fills it from the branch on first
   detection (`feature/refactor-memory` becomes `refactor-memory`).
   You can rename with `bay rename`. Names are not CLI keys — typing
-  one returns `did you mean "b1"?` with the canonical ID.
+  one returns `did you mean "b1001"?` with the canonical ID.
 - An optional **description** (see below) for richer context.
 
 A bay can also record the docket item it works on, and a **lifecycle
@@ -202,8 +202,8 @@ session sets to say where the work is (see `bay state`).
 
 Together the ID and Name produce the bay's **canonical label**:
 - `home` for the home pseudo-bay,
-- `<id>` when the Name is empty (e.g. `b2`),
-- `<id>.<name>` when both are set (e.g. `b1.auth-fix`).
+- `<id>` when the Name is empty (e.g. `b1002`),
+- `<id>.<name>` when both are set (e.g. `b1001.auth-fix`).
 
 This single label is what every human surface shows — the bay picker
 (M-g), tmux tabs, the status line, `bay ls`/`tree`/`show`, and
@@ -211,10 +211,16 @@ This single label is what every human surface shows — the bay picker
 output keeps `id` and `name` as separate fields so scripts can use
 them independently.
 
-An ID is stable for a bay's lifetime, but the slot is released
-when the bay closes — the next creation may reuse a freed
-trailing slot, while gaps in the middle of the sequence (`b1`, `b3`,
-`b7`) stay until you fill them.
+A bay's ID is a number over all docks, from `b1001` up. It stays with the
+bay for life and is not given to another bay after the bay closes, so an ID
+in a record or a message always means the same bay. Bay keeps the next number
+in its manifest. Each time it gives one out it also looks at the manifest's
+bays, closed bays, worktree folders and docket's items, and goes above the
+highest it finds (an item's text counts only up to 1,000 above the rest),
+so a manifest restored from a backup gives out no number
+that one of them holds. A bay made before this has an ID below `b1001`, which
+it keeps until it closes. Before the first number is written, bay copies the
+manifest to `manifest.json.before-bay-numbers`.
 
 Bays can also carry a **description** — commit-message-style
 text with two parts:

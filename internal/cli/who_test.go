@@ -37,7 +37,7 @@ func (f *whoFakeSystem) ReadFile(path string) ([]byte, error) {
 }
 func (f *whoFakeSystem) HomeDir() (string, error) { return "/home/u", nil }
 
-// whoFixture makes bay labs:b1 with surfaces "shell" plus the given
+// whoFixture makes bay labs:b1001 with surfaces "shell" plus the given
 // extra names, and returns each surface's pane pid.
 func whoFixture(t *testing.T, extra ...string) (*engine.Engine, map[string]int) {
 	t.Helper()
@@ -54,11 +54,11 @@ func whoFixtureTmux(t *testing.T, extra ...string) (*engine.Engine, *tmux.Mock, 
 	}
 	os.MkdirAll(bay.Path, 0o755)
 	for _, name := range extra {
-		if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: name, SplitDir: "v"}); err != nil {
+		if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: name, SplitDir: "v"}); err != nil {
 			t.Fatalf("SurfaceAdd %s: %v", name, err)
 		}
 	}
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	pids := map[string]int{}
 	for _, s := range bay.Surfaces {
 		pid, err := mockTmux.GetPanePID(s.Tmux.PaneID)
@@ -83,25 +83,25 @@ func TestRunWho_ExplicitSurfaceOtherLogin(t *testing.T) {
 	sys := &whoFakeSystem{
 		procs: shellWithClaude(pids["agent"], 500),
 		env:   map[int]map[string]string{500: {"CLAUDE_CONFIG_DIR": "/home/u/.claude2"}},
-		files: map[string]string{"/home/u/.claude2/sessions/500.json": `{"pid":500,"name":"b1-ab","status":"idle"}`},
+		files: map[string]string{"/home/u/.claude2/sessions/500.json": `{"pid":500,"name":"b1001-ab","status":"idle"}`},
 	}
-	res, err := runWho(eng, sys, "labs:b1:agent")
+	res, err := runWho(eng, sys, "labs:b1001:agent")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !res.Occupied || res.Address != "uds:/tmp/cc-socks/500.sock" || res.Login != "/home/u/.claude2" ||
-		res.SessionName != "b1-ab" || res.Status != "idle" || res.BayAddress != "labs:b1:agent" {
+		res.SessionName != "b1001-ab" || res.Status != "idle" || res.BayAddress != "labs:b1001:agent" {
 		t.Fatalf("unexpected result %+v", res)
 	}
 }
 
 func TestRunWho_BaySurfaceShortForm(t *testing.T) {
 	eng, pids := whoFixture(t, "agent2")
-	res, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pids["agent2"], 500)}, "b1:agent2")
+	res, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pids["agent2"], 500)}, "b1001:agent2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Dock != "labs" || res.Bay != "b1" || res.Surface != "agent2" || res.PID != 500 {
+	if res.Dock != "labs" || res.Bay != "b1001" || res.Surface != "agent2" || res.PID != 500 {
 		t.Fatalf("unexpected result %+v", res)
 	}
 }
@@ -109,7 +109,7 @@ func TestRunWho_BaySurfaceShortForm(t *testing.T) {
 func TestRunWho_DefaultPrefersAgent(t *testing.T) {
 	eng, pids := whoFixture(t, "agent")
 	procs := append(shellWithClaude(pids["agent"], 500), shellWithClaude(pids["shell"], 600)...)
-	res, err := runWho(eng, &whoFakeSystem{procs: procs}, "b1")
+	res, err := runWho(eng, &whoFakeSystem{procs: procs}, "b1001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestRunWho_DefaultFindsClaudeInShellSurface(t *testing.T) {
 	// Claude running in a surface typed and named "shell", while the
 	// "agent" surface is empty: resolution goes by process, not type.
 	eng, pids := whoFixture(t, "agent")
-	res, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pids["shell"], 600)}, "labs:b1")
+	res, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pids["shell"], 600)}, "labs:b1001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestRunWho_DefaultFindsClaudeInShellSurface(t *testing.T) {
 func TestRunWho_SeveralCandidatesNoAgentFails(t *testing.T) {
 	eng, pids := whoFixture(t, "agent2")
 	procs := append(shellWithClaude(pids["agent2"], 500), shellWithClaude(pids["shell"], 600)...)
-	_, err := runWho(eng, &whoFakeSystem{procs: procs}, "b1")
+	_, err := runWho(eng, &whoFakeSystem{procs: procs}, "b1001")
 	if err == nil {
 		t.Fatal("expected an error listing candidates")
 	}
@@ -149,7 +149,7 @@ func TestRunWho_NoOccupant(t *testing.T) {
 	eng, pids := whoFixture(t, "agent")
 	sys := &whoFakeSystem{procs: []occupant.Process{{PID: pids["agent"], PPID: 1, Comm: "-zsh"}}}
 
-	res, err := runWho(eng, sys, "labs:b1:agent")
+	res, err := runWho(eng, sys, "labs:b1001:agent")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestRunWho_NoOccupant(t *testing.T) {
 	}
 
 	// Bare bay with nothing running anywhere reports the agent surface.
-	res, err = runWho(eng, sys, "b1")
+	res, err = runWho(eng, sys, "b1001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,18 +169,18 @@ func TestRunWho_NoOccupant(t *testing.T) {
 
 func TestRunWho_NoOccupantNoAgentSurface(t *testing.T) {
 	eng, _ := whoFixture(t)
-	res, err := runWho(eng, &whoFakeSystem{}, "b1")
+	res, err := runWho(eng, &whoFakeSystem{}, "b1001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Occupied || res.Surface != "" || res.BayAddress != "labs:b1" {
+	if res.Occupied || res.Surface != "" || res.BayAddress != "labs:b1001" {
 		t.Fatalf("unexpected result %+v", res)
 	}
 }
 
 func TestRunWho_Errors(t *testing.T) {
 	eng, _ := whoFixture(t)
-	for _, target := range []string{"labs:b1:nosuch", "b99", "a:b:c:d", "labs::agent"} {
+	for _, target := range []string{"labs:b1001:nosuch", "b99", "a:b:c:d", "labs::agent"} {
 		if _, err := runWho(eng, &whoFakeSystem{}, target); err == nil {
 			t.Errorf("runWho(%q): expected error", target)
 		}
@@ -196,7 +196,7 @@ func TestRunWho_PaneFromAnotherSessionIsNotTrusted(t *testing.T) {
 	if err := mockTmux.SetSessionOption("labs", tmux.SessionIDOption, "someone-else"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := runWho(eng, sys, "labs:b1:agent")
+	res, err := runWho(eng, sys, "labs:b1001:agent")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,11 +207,11 @@ func TestRunWho_PaneFromAnotherSessionIsNotTrusted(t *testing.T) {
 
 func TestRunWho_DoesNotWriteManifest(t *testing.T) {
 	// bay who is read-only: unlike SyncAll, it must not prune or close
-	// other bays. Bay b2 has lost its window, which a sync would record.
+	// other bays. Bay b1002 has lost its window, which a sync would record.
 	eng, mockTmux, pids := whoFixtureTmux(t, "agent")
 	b2, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
-		t.Fatalf("BayNew b2: %v", err)
+		t.Fatalf("BayNew b1002: %v", err)
 	}
 	if err := mockTmux.KillWindow(b2.Surfaces[0].Tmux.WindowID); err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestRunWho_DoesNotWriteManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pids["agent"], 500)}, "labs:b1"); err != nil {
+	if _, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pids["agent"], 500)}, "labs:b1001"); err != nil {
 		t.Fatal(err)
 	}
 	m, _ = eng.LoadManifest()
@@ -233,7 +233,7 @@ func TestRunWho_DoesNotWriteManifest(t *testing.T) {
 
 func TestRunWho_NoArgIsCurrentPaneEvenWithSelfSurface(t *testing.T) {
 	eng, mockTmux, pids := whoFixtureTmux(t, "agent", "self")
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	agent := bay.FindSurface("agent")
 	mockTmux.SetCurrentWindowID(agent.Tmux.WindowID)
 	mockTmux.SetCurrentPaneID(agent.Tmux.PaneID)
@@ -241,7 +241,7 @@ func TestRunWho_NoArgIsCurrentPaneEvenWithSelfSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.BayAddress != "labs:b1:agent" || res.PID != 500 {
+	if res.BayAddress != "labs:b1001:agent" || res.PID != 500 {
 		t.Fatalf("unexpected result %+v", res)
 	}
 }
@@ -259,21 +259,21 @@ func TestRunWho_TmuxFailureIsAnError(t *testing.T) {
 	eng, mockTmux, pids := whoFixtureTmux(t, "agent")
 	eng.Tmux = failingListPanes{mockTmux}
 	procs := append(shellWithClaude(pids["agent"], 500), shellWithClaude(pids["shell"], 600)...)
-	if res, err := runWho(eng, &whoFakeSystem{procs: procs}, "b1"); err == nil {
+	if res, err := runWho(eng, &whoFakeSystem{procs: procs}, "b1001"); err == nil {
 		t.Fatalf("expected an error, got %+v", res)
 	}
 }
 
 func TestRunWho_NoArgUsesPaneNotWorkingDirectory(t *testing.T) {
-	// An agent in b1's pane that has cd'd into b2's worktree is still b1.
+	// An agent in b1001's pane that has cd'd into b1002's worktree is still b1001.
 	eng, mockTmux, pids := whoFixtureTmux(t, "agent")
 	b2, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
-		t.Fatalf("BayNew b2: %v", err)
+		t.Fatalf("BayNew b1002: %v", err)
 	}
 	os.MkdirAll(b2.Path, 0o755)
 	t.Chdir(b2.Path)
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	agent := bay.FindSurface("agent")
 	mockTmux.SetCurrentWindowID(agent.Tmux.WindowID)
 	mockTmux.SetCurrentPaneID(agent.Tmux.PaneID)
@@ -281,8 +281,8 @@ func TestRunWho_NoArgUsesPaneNotWorkingDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.BayAddress != "labs:b1:agent" {
-		t.Fatalf("got %s, want labs:b1:agent", res.BayAddress)
+	if res.BayAddress != "labs:b1001:agent" {
+		t.Fatalf("got %s, want labs:b1001:agent", res.BayAddress)
 	}
 }
 
@@ -306,17 +306,17 @@ func TestRunWho_ExplicitSurfaceIgnoresOtherWindows(t *testing.T) {
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 		t.Fatalf("BayNew: %v", err)
 	}
-	if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "agent"}); err != nil {
+	if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "agent"}); err != nil {
 		t.Fatalf("SurfaceAdd: %v", err)
 	}
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	shell, agent := bay.FindSurface("shell"), bay.FindSurface("agent")
 	if shell.Tmux.WindowID == agent.Tmux.WindowID {
 		t.Fatalf("fixture: want agent in its own window")
 	}
 	pid, _ := mockTmux.GetPanePID(agent.Tmux.PaneID)
 	eng.Tmux = failingListPanesFor{mockTmux, shell.Tmux.WindowID}
-	res, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pid, 500)}, "labs:b1:agent")
+	res, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pid, 500)}, "labs:b1001:agent")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,15 +326,15 @@ func TestRunWho_ExplicitSurfaceIgnoresOtherWindows(t *testing.T) {
 }
 
 func TestRunWho_NoArgSkipsStalePaneRecord(t *testing.T) {
-	// b1's shell record carries a pane ID that now belongs to b2's agent
-	// (as after a tmux restart). From that pane, the caller is b2:agent.
+	// b1001's shell record carries a pane ID that now belongs to b1002's agent
+	// (as after a tmux restart). From that pane, the caller is b1002:agent.
 	eng, mockTmux, _, dir := testNavEngine(t)
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true}); err != nil {
-		t.Fatalf("BayNew b1: %v", err)
+		t.Fatalf("BayNew b1001: %v", err)
 	}
 	b2, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
-		t.Fatalf("BayNew b2: %v", err)
+		t.Fatalf("BayNew b1002: %v", err)
 	}
 	os.MkdirAll(b2.Path, 0o755)
 	if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: b2.ID, Type: manifest.SurfaceTypeShell, Name: "agent", SplitDir: "v"}); err != nil {
@@ -343,7 +343,7 @@ func TestRunWho_NoArgSkipsStalePaneRecord(t *testing.T) {
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
 	agent := dock.FindBayByID(b2.ID).FindSurface("agent")
-	dock.FindBayByID("b1").FindSurface("shell").Tmux.PaneID = agent.Tmux.PaneID
+	dock.FindBayByID("b1001").FindSurface("shell").Tmux.PaneID = agent.Tmux.PaneID
 	if err := manifesttest.Save(filepath.Join(dir, "manifest.json"), m); err != nil {
 		t.Fatal(err)
 	}
@@ -363,10 +363,10 @@ func TestRunWho_DeadPaneIsNotFollowed(t *testing.T) {
 	// A pane kept by remain-on-exit reports its exited process's PID,
 	// which the OS may have reused for a Claude in another bay.
 	eng, mockTmux, pids := whoFixtureTmux(t, "agent")
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	mockTmux.SetPaneDead(bay.FindSurface("agent").Tmux.PaneID, true)
 	sys := &whoFakeSystem{procs: []occupant.Process{{PID: pids["agent"], PPID: 1, Comm: "claude"}}}
-	res, err := runWho(eng, sys, "labs:b1:agent")
+	res, err := runWho(eng, sys, "labs:b1001:agent")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,6 +24,10 @@ type Engine struct {
 	manifestPath string
 	archivePath  string
 
+	// DocketState is docket's state directory, whose items are read when a
+	// bay number is given out. Empty reads none.
+	DocketState string
+
 	// startWorker dispatches a detached prepare-worker process. Tests
 	// override this to record calls without forking.
 	startWorker func(exe string, args []string) error

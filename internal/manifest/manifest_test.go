@@ -1670,3 +1670,11 @@ func TestDescribeStatus_JSON(t *testing.T) {
 		t.Errorf("round trip = %+v, want %+v", parsed.Describe, m.Describe)
 	}
 }
+
+func TestAssignBayIDs_LeavesMachineWideNumbers(t *testing.T) {
+	dock := &Dock{Bays: []Bay{{ID: "b7"}, {ID: "b1005"}, {Name: "old"}}}
+	AssignBayIDs(dock)
+	if got := dock.Bays[2].ID; got != "b8" {
+		t.Errorf("filled ID = %s, want b8", got)
+	}
+}

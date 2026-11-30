@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -178,4 +179,34 @@ func ListBackups(manifestPath string) ([]string, error) {
 	// Sort newest first.
 	sort.Sort(sort.Reverse(sort.StringSlice(names)))
 	return names, nil
+}
+
+// beforeBayNumbers is the suffix of the copy made of a manifest before
+// NextBayNumber is first written to it. The rolling backups' pruning does
+// not remove it.
+const beforeBayNumbers = ".before-bay-numbers"
+
+// backupBeforeBayNumbers saves data, the manifest as it is on disk, when it
+// has no bay number counter. A copy that exists is kept.
+func backupBeforeBayNumbers(path string, data []byte) error {
+	var onDisk struct {
+		NextBayNumber int `json:"next_bay_number"`
+	}
+	if err := json.Unmarshal(data, &onDisk); err != nil {
+		return err
+	}
+	if onDisk.NextBayNumber != 0 {
+		return nil
+	}
+	backup := path + beforeBayNumbers
+	if _, err := os.Stat(backup); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	tmp := backup + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, backup)
 }
