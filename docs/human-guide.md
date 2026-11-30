@@ -1158,7 +1158,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `-` | Go to the row's parent: from a bay's row to its item, from an item or an area to the item or area it is under, and from a row at the top of the tree to the desk. A row of the hotlist goes to what holds its item in the tree. A parent that is not in the list is brought in as a jump to a mark brings a row in. `''` goes back to the row you left |
 | `!` | Go to the desk's row and show the status page for the whole tree, whatever the right side was showing. `!` again returns the cursor to the row it left and the right side to what it showed, a window or a page. `''` returns too. Moving the cursor off the desk's row ends it |
 | `?` | Show the help |
-| `q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running |
+| `Q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running. `q` does nothing but say so |
 
 Keys from either side of the `_docket` session:
 
@@ -1180,7 +1180,7 @@ Keys from either side of the `_docket` session:
 | `Option+M` and a letter | Mark the row the right side shows, as `m` does; the same mark again takes it off |
 | `Option+1` to `Option+9` | Go to that row of the hotlist, as `1` to `9` do |
 | `Option+d` | Move between the list and the right side |
-| `Option+D` | Leave the view, as `q` does |
+| `Option+D` | Leave the view, as `Q` does |
 
 The keys that move the cursor, fold, or use marks from either side work
 while the list is collapsed and while a pane of the view is zoomed. When the list cannot be

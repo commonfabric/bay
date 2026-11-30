@@ -1159,6 +1159,8 @@ func (s *Sidebar) key(key string) Action {
 	case "?":
 		return Help
 	case "q":
+		s.notice = "Q leaves the view; q does nothing"
+	case "Q":
 		return Quit
 	}
 	return None
