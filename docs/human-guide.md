@@ -1440,18 +1440,6 @@ bay config editor           # check current editor
 
 Bay runs a background monitor that provides two services:
 
-### Which conversation runs in a pane
-
-`bay setup` installs `SessionStart` and `SessionEnd` hooks in
-`~/.claude/settings.json`. They record, on the pane's surface, the program,
-the login's directory, the conversation's id and its transcript file, for an
-agent started by `bay agent` or typed into a shell. A `claude -p` that an
-agent runs records nothing. `bay show --json` and `bay tree --json` give the
-record as `session`. Codex is not recorded yet. A login with a directory of
-its own needs the two hooks in its `settings.json`. The record is kept when an
-agent ends without running its hooks, so it can name a conversation that is
-no longer running.
-
 ### Waiting detection
 
 Bay detects agents that need your attention through three mechanisms,
@@ -1557,6 +1545,23 @@ data directory (`~/.local/share/bay/monitor.log`, or under
 `$XDG_DATA_HOME/bay`). If that file can't be written, the error
 output is discarded and the monitor still starts. Check that file when
 the monitor stops unexpectedly.
+
+### Which conversation runs in a pane
+
+`bay setup` offers `SessionStart` and `SessionEnd` hooks for
+`~/.claude/settings.json`. They record, on the pane's surface, the program,
+the login's directory, the conversation's id and its transcript file, for an
+agent started by `bay agent` or typed into a shell. A `claude -p` that an
+agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
+shell is recorded while it runs. `bay show --json` and `bay tree --json` give
+the record as `session`. Codex is not recorded yet. A login with a directory
+of its own needs the two hooks in its `settings.json`.
+
+The record can be wrong in two cases. It is kept when an agent ends without
+running its hooks, so it can name a conversation that is no longer running:
+check that `pid` is running and started at `start`. And it is missing when an
+agent is stopped (Ctrl-Z), another is run in the same pane and ends, and the
+first is continued.
 
 ## Listing views
 

@@ -537,6 +537,7 @@ func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock) bool {
 			}
 			if dstSurface.Tmux.PaneID != srcSurface.Tmux.PaneID {
 				dstSurface.Tmux.PaneID = srcSurface.Tmux.PaneID
+				dstSurface.Session = nil // it ran in the pane that is gone
 				changed = true
 			}
 		}

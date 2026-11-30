@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,6 +102,9 @@ Do you want to proceed
 			// the tmux hook that auto-clears the flag on focus. One
 			// prompt, all-or-nothing — these pieces only work as a unit.
 			installReadySignaling(reader)
+
+			// Claude hooks that record which conversation runs in a pane.
+			installSessionHooks(reader)
 
 			// Configure defaults
 			configureAgent(reader, configPath)
@@ -1499,19 +1505,6 @@ func installReadySignaling(reader *bufio.Reader) {
 		})
 	}
 
-	if _, err := exec.LookPath("claude"); err == nil {
-		path := filepath.Join(home, ".claude", "settings.json")
-		for _, event := range []string{"SessionStart", "SessionEnd"} {
-			if claudeStyleHookConfigured(path, event) {
-				continue
-			}
-			pending = append(pending, item{
-				label: "Claude " + event + " hook (which conversation runs in a pane) → " + path,
-				write: func() error { return writeClaudeStyleHook(path, event, agentSessionCommand(event)) },
-			})
-		}
-	}
-
 	tmuxPath, tmuxContent := loadTmuxConf()
 	if !hasMarkerLine(tmuxContent, bayHooksMarker) {
 		pending = append(pending, item{
@@ -1543,6 +1536,125 @@ func installReadySignaling(reader *bufio.Reader) {
 	fmt.Println("Installed.")
 }
 
+// installSessionHooks adds the hooks that record which Claude conversation
+// runs in a pane. They go beside any hooks the user has for those events.
+func installSessionHooks(reader *bufio.Reader) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	if _, err := exec.LookPath("claude"); err != nil {
+		return
+	}
+	path := filepath.Join(home, ".claude", "settings.json")
+	var pending []string
+	for _, event := range []string{"SessionStart", "SessionEnd"} {
+		if !claudeHookHasCommand(path, event, agentSessionCommand(event)) {
+			pending = append(pending, event)
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	fmt.Println()
+	fmt.Println("Record which Claude conversation runs in each pane? Bay keeps its id, login and transcript path.")
+	for _, event := range pending {
+		fmt.Printf("  - Claude %s hook → %s\n", event, path)
+	}
+	fmt.Print("Install? [Y/n] ")
+	answer, _ := reader.ReadString('\n')
+	if strings.TrimSpace(strings.ToLower(answer)) == "n" {
+		return
+	}
+	for _, event := range pending {
+		if err := addClaudeHook(path, event, agentSessionCommand(event)); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
+			return
+		}
+	}
+	fmt.Println("Installed.")
+}
+
+// readClaudeSettings reads settings.json, keeping numbers as written. A file
+// that does not exist is empty settings.
+func readClaudeSettings(path string) (map[string]any, error) {
+	settings := map[string]any{}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return settings, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&settings); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	return settings, nil
+}
+
+// claudeHookHasCommand reports whether the event's hooks run command.
+func claudeHookHasCommand(path, event, command string) bool {
+	settings, err := readClaudeSettings(path)
+	if err != nil {
+		return false
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	groups, _ := hooks[event].([]any)
+	for _, g := range groups {
+		group, _ := g.(map[string]any)
+		list, _ := group["hooks"].([]any)
+		for _, h := range list {
+			if hook, _ := h.(map[string]any); hook["command"] == command {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// addClaudeHook adds a command to an event's hooks, after those there.
+func addClaudeHook(path, event, command string) error {
+	settings, err := readClaudeSettings(path)
+	if err != nil {
+		return err
+	}
+	hooks, ok := settings["hooks"].(map[string]any)
+	if !ok && settings["hooks"] != nil {
+		return fmt.Errorf("%s: hooks is not an object", path)
+	}
+	if hooks == nil {
+		hooks = map[string]any{}
+	}
+	groups, ok := hooks[event].([]any)
+	if !ok && hooks[event] != nil {
+		return fmt.Errorf("%s: hooks.%s is not a list", path, event)
+	}
+	hooks[event] = append(groups, map[string]any{
+		"hooks": []any{map[string]any{"type": "command", "command": command}},
+	})
+	settings["hooks"] = hooks
+	return writeClaudeSettings(path, settings)
+}
+
+func writeClaudeSettings(path string, settings map[string]any) error {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(settings); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, out.Bytes(), 0o644)
+}
+
 // claudeStyleHookConfigured reports whether settings.json has any entry
 // under hooks[eventName].
 func claudeStyleHookConfigured(settingsPath, eventName string) bool {
@@ -1565,13 +1677,9 @@ func claudeStyleHookConfigured(settingsPath, eventName string) bool {
 // writeClaudeStyleHook merges a single hook event into settings.json,
 // preserving any existing top-level fields and other hook events.
 func writeClaudeStyleHook(settingsPath, eventName, command string) error {
-	var settings map[string]any
-	if data, err := os.ReadFile(settingsPath); err == nil {
-		if err := json.Unmarshal(data, &settings); err != nil {
-			return fmt.Errorf("parse %s: %w", settingsPath, err)
-		}
-	} else {
-		settings = make(map[string]any)
+	settings, err := readClaudeSettings(settingsPath)
+	if err != nil {
+		return err
 	}
 
 	hookEntry := []any{
@@ -1588,14 +1696,7 @@ func writeClaudeStyleHook(settingsPath, eventName, command string) error {
 	hooks[eventName] = hookEntry
 	settings["hooks"] = hooks
 
-	data, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(settingsPath, append(data, '\n'), 0o644)
+	return writeClaudeSettings(settingsPath, settings)
 }
 
 // antigravityHookConfigured reports whether Antigravity's hooks.json

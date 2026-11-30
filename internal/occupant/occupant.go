@@ -188,9 +188,22 @@ func Enclosing(procs []Process, pid int) *Process {
 	return nil
 }
 
-// Login returns the login directory a Claude process runs under. ok is
-// false when it cannot be determined.
-func Login(sys System, pid int) (dir string, ok bool) { return loginDir(sys, pid) }
+// UnderProgram reports whether pid runs under a process whose program name
+// is in names.
+func UnderProgram(procs []Process, pid int, names map[string]bool) bool {
+	byPID := make(map[int]Process, len(procs))
+	for _, p := range procs {
+		byPID[p.PID] = p
+	}
+	p, ok := byPID[pid]
+	for seen := map[int]bool{}; ok && !seen[p.PID]; {
+		seen[p.PID] = true
+		if p, ok = byPID[p.PPID]; ok && names[filepath.Base(p.Comm)] {
+			return true
+		}
+	}
+	return false
+}
 
 // sessionRecord is the subset of <login>/sessions/<pid>.json read here.
 type sessionRecord struct {
