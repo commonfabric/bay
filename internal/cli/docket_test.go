@@ -143,3 +143,11 @@ func TestViewBayKeysAreAllOnesTheViewKnowsHowToBind(t *testing.T) {
 		}
 	}
 }
+
+func TestTheTwinBackgroundContinuesAfterAStyledSpan(t *testing.T) {
+	line := docket.Line{Spans: []docket.Span{{Text: "▾ people", Style: "area"}, {Text: " x"}}}
+	want := twinStyle + styles["area"] + "▾ people\x1b[0m" + twinStyle + " x"
+	if got := styledOn(line, twinStyle); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

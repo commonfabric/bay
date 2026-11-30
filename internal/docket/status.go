@@ -333,7 +333,7 @@ func (b *pageBuilder) title(item Item) {
 	facts := []string{item.Kind, item.Level}
 	if item.Parent != nil {
 		if parent, ok := b.src.Items[*item.Parent]; ok {
-			facts = append(facts, "under "+parent.Title)
+			facts = append(facts, "under "+parent.Name)
 		}
 	}
 	if item.Status == "closed" {

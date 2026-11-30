@@ -21,8 +21,8 @@ const KeysHelp = `In the list:
   Enter           move to the right side, also from an area
   Space           fold or unfold the area under the cursor
   u               unfold every area; u again puts the folds back
-  /               search the text the rows show (an item's name, an
-                  area's title, a bay on its own row) in the levels
+  /               search names and titles of items and areas, and the
+                  bay on a bay's own row, in the levels
                   shown, folded areas included. The cursor moves to
                   the first match as you type, and the right side
                   stays as it is. Enter
@@ -51,7 +51,8 @@ const KeysHelp = `In the list:
                   area, brought into the list as ' does, with the area
                   itself unfolded so that its items are listed below.
                   On a row in an area that is in the hotlist, go to its
-                  row in the hotlist. '' goes back
+                  row in the hotlist. '' goes back. While the cursor
+                  is on either row, the other has a dim background
   [, ]            in the hotlist, move the row up or down. Elsewhere,
                   move the item up or down among the shown items under
                   the same parent, with docket set --before or --after
