@@ -65,6 +65,7 @@ type BayInfo struct {
 // forwarded so the home pseudo-bay short-circuits to "home".
 func (b BayInfo) Label() string {
 	return BayCompactLabel(&manifest.Bay{
+		ID:   b.ID,
 		Type: manifest.BayType(b.Type),
 		Name: b.Name,
 		Path: b.Path,

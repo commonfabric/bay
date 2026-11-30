@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -1668,5 +1669,25 @@ func TestDescribeStatus_JSON(t *testing.T) {
 	}
 	if parsed.Describe == nil || *parsed.Describe != *m.Describe {
 		t.Errorf("round trip = %+v, want %+v", parsed.Describe, m.Describe)
+	}
+}
+
+func TestAssignBayIDs_LeavesMachineWideNumbers(t *testing.T) {
+	dock := &Dock{Bays: []Bay{{ID: "b7"}, {ID: "b1005"}, {Name: "old"}}}
+	AssignBayIDs(dock)
+	if got := dock.Bays[2].ID; got != "b8" {
+		t.Errorf("filled ID = %s, want b8", got)
+	}
+}
+
+func TestAssignBayIDs_FullDock(t *testing.T) {
+	dock := &Dock{}
+	for i := 1; i < FirstBayNumber; i++ {
+		dock.Bays = append(dock.Bays, Bay{ID: "b" + strconv.Itoa(i)})
+	}
+	dock.Bays = append(dock.Bays, Bay{Name: "old"})
+	AssignBayIDs(dock)
+	if got := dock.Bays[len(dock.Bays)-1].ID; got != "" {
+		t.Errorf("filled ID = %s, want none", got)
 	}
 }

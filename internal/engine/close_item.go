@@ -493,8 +493,8 @@ func (e *Engine) unchanged(c ItemClose, dock *manifest.Dock, bay *manifest.Bay) 
 	return nil
 }
 
-// namedBay finds the bay that names item and has the given path. Bay ids
-// are reused after a close, and the path tells two uses of an id apart as
+// namedBay finds the bay that names item and has the given path. An older
+// bay's id may have been given out twice, and the path tells the two apart as
 // far as the manifest can.
 func namedBay(m *manifest.Manifest, dockName, bayID, item, path string) (*manifest.Bay, error) {
 	dock := m.FindDock(dockName)

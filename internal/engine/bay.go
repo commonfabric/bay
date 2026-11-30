@@ -54,6 +54,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	var bayPath string
 	var worktreeAttrs *manifest.WorktreeAttrs
 	var branchExists bool
+	var bayID string
 
 	nameExplicit := opts.Name != ""
 	if manifest.IsReservedBayID(opts.Name) {
@@ -103,6 +104,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if _, err := os.Stat(bayPath); err != nil {
 			return nil, fmt.Errorf("external directory %q: %w", bayPath, err)
 		}
+		if bayID, err = e.reserveBayID(); err != nil {
+			return nil, err
+		}
 	} else {
 		// Worktree bay.
 		bayType = manifest.BayTypeWorktree
@@ -115,10 +119,13 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if err := os.MkdirAll(wtDir, 0o755); err != nil {
 			return nil, fmt.Errorf("creating worktree dir: %w", err)
 		}
-		// Worktree dirs are sequential (b1, b2, ...) and independent of
-		// the bay name. The name can be renamed or auto-updated as
+		// The worktree dir is named by the bay's number and independent
+		// of the bay name. The name can be renamed or auto-updated as
 		// work pivots, but the on-disk directory stays stable.
-		bayPath = filepath.Join(wtDir, nextBayDir(wtDir, dock))
+		if bayID, err = e.reserveBayID(); err != nil {
+			return nil, err
+		}
+		bayPath = filepath.Join(wtDir, bayID)
 
 		repoPath := config.ExpandPath(dock.Path)
 
@@ -186,7 +193,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 
 	// Create tmux window and position it at the end of existing bay
 	// windows so new bays appear rightmost in the tab bar.
-	initialWindowLabel := BayCompactLabel(&manifest.Bay{Name: displayName, Path: bayPath})
+	initialWindowLabel := BayCompactLabel(&manifest.Bay{ID: bayID, Name: displayName, Path: bayPath})
 	newWindow := e.Tmux.NewWindow
 	if opts.Background {
 		newWindow = e.Tmux.NewWindowInBackground
@@ -242,6 +249,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		descSource = manifest.DescriptionSourceUser
 	}
 	bay := manifest.Bay{
+		ID:                bayID,
 		Name:              displayName,
 		Type:              bayType,
 		Path:              bayPath,
@@ -279,13 +287,17 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if err := checkPrimaryFree(m, bay.Item, bay.Role, "", ""); err != nil {
 			return err
 		}
+		for i := range m.Docks {
+			if m.Docks[i].FindBayByID(bay.ID) != nil {
+				return fmt.Errorf("bay ID %s is already in use in dock %q; an older bay program may be running", bay.ID, m.Docks[i].Name)
+			}
+		}
 		bay.Name = finalName
 		if err := dock.AddBay(bay); err != nil {
 			return err
 		}
-		// Fill in the ID for the bay we just added. Lookups by Name
-		// fail when finalName is empty, so resolve by path instead.
-		manifest.AssignBayIDs(dock)
+		// Lookups by Name fail when finalName is empty, so resolve by
+		// path instead.
 		addedBay := findBayByPath(dock, bayPath)
 		if addedBay == nil {
 			return fmt.Errorf("bay at %q not found after creation", bayPath)
@@ -301,7 +313,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		return nil, err
 	}
 	if finalName != displayName {
-		finalWindowLabel := BayCompactLabel(&manifest.Bay{Name: finalName, Path: bayPath})
+		finalWindowLabel := BayCompactLabel(&manifest.Bay{ID: bayID, Name: finalName, Path: bayPath})
 		_ = e.Tmux.RenameWindow(windowID, finalWindowLabel)
 	}
 
@@ -574,7 +586,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 
 	// Archive the bay. Disambiguate name if it already exists
 	// in the archive (same bay closed and recreated before).
-	_ = manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
+	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
 		archiveDock := archive.FindDock(dockName)
 		if archiveDock == nil {
 			_ = archive.AddDock(manifest.Dock{Name: dockName})
@@ -585,7 +597,9 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)
 		}
 		return archiveDock.AddBay(archived)
-	})
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "bay: %s:%s closed, but not recorded in the archive: %v\n", dockName, bayID, err)
+	}
 
 	// Remove from manifest atomically in case another command updated the dock.
 	if err := e.withManifest(func(m *manifest.Manifest) error {
@@ -1531,7 +1545,7 @@ func (e *Engine) ResolveByWindowID(tmuxWindowID string) (dockName, bayID string,
 
 // BayDirTag returns the path-derived display tag for a bay.
 // For worktree bays this is usually the stable worktree directory
-// basename (b1, b2, ...; legacy bays may still be w<N>).
+// basename (b1001, b1002, ...; legacy bays may still be w<N>).
 func BayDirTag(bay *manifest.Bay) string {
 	if bay == nil || bay.Path == "" {
 		return ""
@@ -1540,6 +1554,10 @@ func BayDirTag(bay *manifest.Bay) string {
 	base := filepath.Base(clean)
 	if base == "." || base == string(filepath.Separator) {
 		return ""
+	}
+	// A folder named like another bay's ID does not label this bay.
+	if manifest.IsBayID(base) && bay.ID != "" && base != bay.ID {
+		return bay.ID
 	}
 	return base
 }
@@ -1950,32 +1968,6 @@ func copyWorktreeIncludeFiles(repoRoot, worktreePath string, files []string) err
 		}
 	}
 	return nil
-}
-
-// nextBayDir returns the next sequential directory basename (b1, b2,
-// ...) that is unclaimed — neither present on disk under wtDir nor recorded
-// as the basename of any bay's Path in the dock. Worktree directory
-// names are intentionally decoupled from bay names so that renaming
-// or repurposing a bay doesn't leave a stale dirname on disk.
-func nextBayDir(wtDir string, dock *manifest.Dock) string {
-	claimed := map[string]bool{}
-	if dock != nil {
-		for _, bay := range dock.Bays {
-			if bay.Path != "" {
-				claimed[filepath.Base(bay.Path)] = true
-			}
-		}
-	}
-	for i := 1; ; i++ {
-		name := fmt.Sprintf("%s%d", manifest.CurrentBayIDPrefix, i)
-		if claimed[name] {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(wtDir, name)); err == nil {
-			continue
-		}
-		return name
-	}
 }
 
 // positionNewWindow moves a newly created window so that tmux tab order

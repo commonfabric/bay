@@ -91,7 +91,7 @@ func TestValidateBayName(t *testing.T) {
 		wantErr bool
 	}{
 		// Reserved — rejected.
-		{"b1", true},
+		{"b1001", true},
 		{"b42", true},
 		{"w1", true},
 		{"w42", true},
@@ -126,7 +126,7 @@ func TestValidateBayName(t *testing.T) {
 }
 
 // TestAbbreviateBranch_AvoidsReservedPattern guards the case where a
-// branch like fix/b1 would otherwise produce a Name matching the
+// branch like fix/b1001 would otherwise produce a Name matching the
 // reserved ID pattern; abbreviateBranch must prefix it so the result
 // stays a legal Name.
 func TestAbbreviateBranch_AvoidsReservedPattern(t *testing.T) {
@@ -134,9 +134,9 @@ func TestAbbreviateBranch_AvoidsReservedPattern(t *testing.T) {
 		branch string
 		want   string
 	}{
-		{"fix/b1", branchAbbrevReservedPrefix + "b1"},
+		{"fix/b1001", branchAbbrevReservedPrefix + "b1001"},
 		{"feature/b42", branchAbbrevReservedPrefix + "b42"},
-		{"b3", branchAbbrevReservedPrefix + "b3"},
+		{"b1003", branchAbbrevReservedPrefix + "b1003"},
 		{"fix/w1", branchAbbrevReservedPrefix + "w1"},
 		{"feature/w42", branchAbbrevReservedPrefix + "w42"},
 		{"w3", branchAbbrevReservedPrefix + "w3"},
@@ -476,8 +476,8 @@ func TestBayNew_Worktree(t *testing.T) {
 	if bay.Type != manifest.BayTypeWorktree {
 		t.Errorf("type = %q, want worktree", bay.Type)
 	}
-	if bay.ID != "b1" {
-		t.Errorf("id = %q, want b1", bay.ID)
+	if bay.ID != "b1001" {
+		t.Errorf("id = %q, want b1001", bay.ID)
 	}
 	if len(bay.Surfaces) != 1 {
 		t.Fatalf("surfaces = %d, want 1", len(bay.Surfaces))
@@ -498,17 +498,17 @@ func TestBayNew_Worktree(t *testing.T) {
 	// Verify manifest persisted
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
-	if dock == nil || dock.FindBayByID("b1") == nil {
+	if dock == nil || dock.FindBayByID("b1001") == nil {
 		t.Error("bay not in manifest")
 	}
 
-	// Second bay gets b2.
+	// Second bay gets b1002.
 	bay2, err := eng.BayNew(BayNewOptions{Dock: "labs"})
 	if err != nil {
 		t.Fatalf("second BayNew failed: %v", err)
 	}
-	if bay2.ID != "b2" {
-		t.Errorf("second bay id = %q, want b2", bay2.ID)
+	if bay2.ID != "b1002" {
+		t.Errorf("second bay id = %q, want b1002", bay2.ID)
 	}
 }
 
@@ -618,8 +618,8 @@ func TestBayNew_ShellIgnoresInvalidDefaultAgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayNew failed: %v", err)
 	}
-	if bay.ID != "b1" {
-		t.Fatalf("id = %q, want b1", bay.ID)
+	if bay.ID != "b1001" {
+		t.Fatalf("id = %q, want b1001", bay.ID)
 	}
 	if len(bay.Surfaces) != 1 || bay.Surfaces[0].Type != manifest.SurfaceTypeShell {
 		t.Fatalf("surfaces = %#v, want single shell surface", bay.Surfaces)
@@ -715,26 +715,27 @@ func TestBayNew_SequentialDefaultNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first BayNew: %v", err)
 	}
-	if bay1.ID != "b1" {
-		t.Errorf("first bay id = %q, want b1", bay1.ID)
+	if bay1.ID != "b1001" {
+		t.Errorf("first bay id = %q, want b1001", bay1.ID)
 	}
 
 	bay2, err := eng.BayNew(BayNewOptions{Dock: "labs"})
 	if err != nil {
 		t.Fatalf("second BayNew: %v", err)
 	}
-	if bay2.ID != "b2" {
-		t.Errorf("second bay id = %q, want b2", bay2.ID)
+	if bay2.ID != "b1002" {
+		t.Errorf("second bay id = %q, want b1002", bay2.ID)
 	}
 
-	// Close b1, create another — the free trailing slot can be reused.
-	eng.BayClose("labs", "b1", true)
+	// Close both, create another: a closed bay's ID is not given out again.
+	eng.BayClose("labs", "b1002", true)
+	eng.BayClose("labs", "b1001", true)
 	bay3, err := eng.BayNew(BayNewOptions{Dock: "labs"})
 	if err != nil {
 		t.Fatalf("third BayNew: %v", err)
 	}
-	if bay3.ID != "b1" {
-		t.Errorf("third bay id = %q, want b1 (reuse after close)", bay3.ID)
+	if bay3.ID != "b1003" {
+		t.Errorf("third bay id = %q, want b1003 (no reuse after close)", bay3.ID)
 	}
 }
 
@@ -746,11 +747,11 @@ func TestSurfaceAdd_PersistsTmuxPaneID(t *testing.T) {
 		t.Fatalf("BayNew failed: %v", err)
 	}
 
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "codex", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "codex", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd failed: %v", err)
 	}
 
-	bay, err := eng.BayShow("labs", "b1")
+	bay, err := eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
@@ -769,12 +770,12 @@ func TestSurfaceAdd_UnknownAgentFailsWithoutPersistingSurface(t *testing.T) {
 		t.Fatalf("BayNew failed: %v", err)
 	}
 
-	err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "ghostwriter", SplitDir: "v"})
+	err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "ghostwriter", SplitDir: "v"})
 	if err == nil || !strings.Contains(err.Error(), `unknown agent "ghostwriter"`) {
 		t.Fatalf("SurfaceAdd error = %v, want unknown agent", err)
 	}
 
-	bay, err := eng.BayShow("labs", "b1")
+	bay, err := eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
@@ -789,22 +790,22 @@ func TestSurfaceAdd_PrefersCurrentPaneAsSplitParent(t *testing.T) {
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 		t.Fatalf("BayNew failed: %v", err)
 	}
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd shell-2 failed: %v", err)
 	}
 
-	bay, err := eng.BayShow("labs", "b1")
+	bay, err := eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
 	mockTmux := eng.Tmux.(*tmux.Mock)
 	mockTmux.SetCurrentPaneID(bay.Surfaces[0].Tmux.PaneID)
 
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-3", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-3", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd shell-3 failed: %v", err)
 	}
 
-	bay, err = eng.BayShow("labs", "b1")
+	bay, err = eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
@@ -823,23 +824,23 @@ func TestSurfaceAdd_FallsBackToLastFocusedSurface(t *testing.T) {
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 		t.Fatalf("BayNew failed: %v", err)
 	}
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd shell-2 failed: %v", err)
 	}
 
-	bay, err := eng.BayShow("labs", "b1")
+	bay, err := eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
-	if err := eng.SetLastFocused("labs", "b1", bay.Surfaces[1].ID); err != nil {
+	if err := eng.SetLastFocused("labs", "b1001", bay.Surfaces[1].ID); err != nil {
 		t.Fatalf("SetLastFocused failed: %v", err)
 	}
 
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-3", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-3", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd shell-3 failed: %v", err)
 	}
 
-	bay, err = eng.BayShow("labs", "b1")
+	bay, err = eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
@@ -913,7 +914,7 @@ func TestBayClose_Worktree(t *testing.T) {
 	}
 
 	// Close it
-	err = eng.BayClose("labs", "b1", false)
+	err = eng.BayClose("labs", "b1001", false)
 	if err != nil {
 		t.Fatalf("BayClose failed: %v", err)
 	}
@@ -921,7 +922,7 @@ func TestBayClose_Worktree(t *testing.T) {
 	// Verify removed from manifest
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
-	if dock != nil && dock.FindBayByID("b1") != nil {
+	if dock != nil && dock.FindBayByID("b1001") != nil {
 		t.Error("bay should be removed from manifest")
 	}
 
@@ -937,7 +938,7 @@ func TestBayClose_Worktree(t *testing.T) {
 		t.Fatalf("loading archive: %v", err)
 	}
 	archiveDock := archive.FindDock("labs")
-	if archiveDock == nil || archiveDock.FindBayByID("b1") == nil {
+	if archiveDock == nil || archiveDock.FindBayByID("b1001") == nil {
 		t.Error("bay should be in archive")
 	}
 }
@@ -952,7 +953,7 @@ func TestBayClose_LeavesAnUnreadableArchiveAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := eng.BayClose("labs", "b1", false); err != nil {
+	if err := eng.BayClose("labs", "b1001", false); err != nil {
 		t.Fatalf("BayClose failed: %v", err)
 	}
 
@@ -1102,7 +1103,7 @@ func TestBayClose_NoBranchNoDelete(t *testing.T) {
 		t.Fatalf("BayNew: %v", err)
 	}
 
-	if err := eng.BayClose("labs", "b1", false); err != nil {
+	if err := eng.BayClose("labs", "b1001", false); err != nil {
 		t.Fatalf("BayClose: %v", err)
 	}
 
@@ -1128,13 +1129,13 @@ func TestBayClose_Dirty(t *testing.T) {
 	mockGit.SetGlobalDirty(true)
 
 	// Should refuse
-	err = eng.BayClose("labs", "b1", false)
+	err = eng.BayClose("labs", "b1001", false)
 	if err == nil {
 		t.Error("expected error for dirty bay")
 	}
 
 	// Force should work
-	err = eng.BayClose("labs", "b1", true)
+	err = eng.BayClose("labs", "b1001", true)
 	if err != nil {
 		t.Errorf("force close failed: %v", err)
 	}
@@ -1153,7 +1154,7 @@ func TestBayClose_AllowsDirtyTreeMatchingRecoverableRef(t *testing.T) {
 	mockGit.SetDirty(bay.Path, true)
 	mockGit.SetWorktreeMatchesRecoverableRef(bay.Path, "refs/bay/review-heads/github/123")
 
-	if err := eng.BayClose("labs", "b1", false); err != nil {
+	if err := eng.BayClose("labs", "b1001", false); err != nil {
 		t.Fatalf("BayClose should allow dirty tree matching recoverable ref: %v", err)
 	}
 	if removed := mockGit.RemovedWorktrees(); len(removed) != 1 {
@@ -1175,7 +1176,7 @@ func TestBayClose_RefusesDirtyTreeWithoutRecoverableRef(t *testing.T) {
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetDirty(bay.Path, true)
 
-	err = eng.BayClose("labs", "b1", false)
+	err = eng.BayClose("labs", "b1001", false)
 	if err == nil {
 		t.Fatal("expected dirty tree without recoverable ref to be refused")
 	}
@@ -1197,7 +1198,7 @@ func TestBayCleanReview_DiscardsDirtyTreeMatchingRecoverableRef(t *testing.T) {
 	mockGit.SetDirty(bay.Path, true)
 	mockGit.SetWorktreeMatchesRecoverableRef(bay.Path, "refs/bay/review-heads/github/123")
 
-	ref, err := eng.BayCleanReview("labs", "b1")
+	ref, err := eng.BayCleanReview("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayCleanReview: %v", err)
 	}
@@ -1221,7 +1222,7 @@ func TestBayCleanReview_RefusesDirtyTreeWithoutRecoverableRef(t *testing.T) {
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetDirty(bay.Path, true)
 
-	_, err = eng.BayCleanReview("labs", "b1")
+	_, err = eng.BayCleanReview("labs", "b1001")
 	if err == nil {
 		t.Fatal("expected BayCleanReview to refuse unverified dirty changes")
 	}
@@ -1495,13 +1496,13 @@ func TestBayRename(t *testing.T) {
 		t.Fatalf("BayNew failed: %v", err)
 	}
 
-	err = eng.BayRename("labs", "b1", "my-bay")
+	err = eng.BayRename("labs", "b1001", "my-bay")
 	if err != nil {
 		t.Fatalf("BayRename failed: %v", err)
 	}
 
 	// BayShow looks up by ID; the bay's ID is unchanged by rename.
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	if bay.Name != "my-bay" {
 		t.Errorf("name = %q, want my-bay", bay.Name)
 	}
@@ -1514,60 +1515,60 @@ func TestBayDescribe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayNew failed: %v", err)
 	}
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	if bay.Description != "initial description" {
 		t.Errorf("initial description = %q, want %q", bay.Description, "initial description")
 	}
 
-	if err := eng.BayDescribe("labs", "b1", "  login flow fixes  "); err != nil {
+	if err := eng.BayDescribe("labs", "b1001", "  login flow fixes  "); err != nil {
 		t.Fatalf("BayDescribe failed: %v", err)
 	}
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	if bay.Description != "login flow fixes" {
 		t.Errorf("description = %q, want trimmed %q", bay.Description, "login flow fixes")
 	}
 
-	if err := eng.BayDescribe("labs", "b1", ""); err != nil {
+	if err := eng.BayDescribe("labs", "b1001", ""); err != nil {
 		t.Fatalf("BayDescribe clear failed: %v", err)
 	}
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	if bay.Description != "" {
 		t.Errorf("cleared description = %q, want empty", bay.Description)
 	}
 
 	// Accept a multi-line description (label + body).
 	multi := "label line\n\nbody line one\nbody line two"
-	if err := eng.BayDescribe("labs", "b1", multi); err != nil {
+	if err := eng.BayDescribe("labs", "b1001", multi); err != nil {
 		t.Fatalf("BayDescribe multi-line failed: %v", err)
 	}
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	if bay.Description != multi {
 		t.Errorf("multi-line description = %q, want %q", bay.Description, multi)
 	}
 
 	// Reject tabs and carriage returns.
-	if err := eng.BayDescribe("labs", "b1", "has\ttab"); err == nil {
+	if err := eng.BayDescribe("labs", "b1001", "has\ttab"); err == nil {
 		t.Errorf("expected error for tab in description")
 	}
-	if err := eng.BayDescribe("labs", "b1", "has\rcr"); err == nil {
+	if err := eng.BayDescribe("labs", "b1001", "has\rcr"); err == nil {
 		t.Errorf("expected error for carriage return in description")
 	}
 
 	// Reject first line over the first-line cap.
 	longFirst := strings.Repeat("x", MaxDescriptionFirstLineLen+1)
-	if err := eng.BayDescribe("labs", "b1", longFirst); err == nil {
+	if err := eng.BayDescribe("labs", "b1001", longFirst); err == nil {
 		t.Errorf("expected error for over-length first line")
 	}
 
 	// First line at cap is fine even if body pushes total size higher.
 	okFirst := strings.Repeat("x", MaxDescriptionFirstLineLen)
-	if err := eng.BayDescribe("labs", "b1", okFirst+"\nbody"); err != nil {
+	if err := eng.BayDescribe("labs", "b1001", okFirst+"\nbody"); err != nil {
 		t.Errorf("first line at cap should be accepted: %v", err)
 	}
 
 	// Reject over-length total.
 	tooLong := strings.Repeat("x", MaxDescriptionLen+1)
-	if err := eng.BayDescribe("labs", "b1", tooLong); err == nil {
+	if err := eng.BayDescribe("labs", "b1001", tooLong); err == nil {
 		t.Errorf("expected error for over-length description")
 	}
 }
@@ -1596,12 +1597,12 @@ func TestSurfaceAdd_NewLayoutGroup(t *testing.T) {
 	}
 
 	// Add a new surface with empty splitDir = new tmux window / layout group
-	err = eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell"})
+	err = eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell"})
 	if err != nil {
 		t.Fatalf("SurfaceAdd failed: %v", err)
 	}
 
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 2 {
 		t.Fatalf("expected 2 surfaces, got %d", len(bay.Surfaces))
 	}
@@ -1623,15 +1624,15 @@ func TestSurfaceClose(t *testing.T) {
 	}
 
 	// Open second surface in new layout group
-	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell"})
+	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell"})
 
 	// Close the second surface
-	err = eng.SurfaceClose("labs", "b1", "shell", false)
+	err = eng.SurfaceClose("labs", "b1001", "shell", false)
 	if err != nil {
 		t.Fatalf("SurfaceClose failed: %v", err)
 	}
 
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 1 {
 		t.Errorf("expected 1 surface after close, got %d", len(bay.Surfaces))
 	}
@@ -1649,22 +1650,22 @@ func TestSurfaceClose_LastSurfaceClosesBay(t *testing.T) {
 		t.Fatalf("BayNew: %v", err)
 	}
 
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 1 {
 		t.Fatalf("expected 1 surface, got %d", len(bay.Surfaces))
 	}
 	surfaceName := bay.Surfaces[0].Name
 
-	if err := eng.SurfaceClose("labs", "b1", surfaceName, false); err != nil {
+	if err := eng.SurfaceClose("labs", "b1001", surfaceName, false); err != nil {
 		t.Fatalf("SurfaceClose: %v", err)
 	}
 
 	// Grace is 0 → next sync finalizes the pending close.
 	eng.SyncAll()
 
-	_, err = eng.BayShow("labs", "b1")
+	_, err = eng.BayShow("labs", "b1001")
 	if err == nil {
-		t.Error("bay b1 still exists after closing its last surface + sync")
+		t.Error("bay b1001 still exists after closing its last surface + sync")
 	}
 }
 
@@ -1688,7 +1689,7 @@ func TestSurfaceClose_PersistsManifestBeforeKill(t *testing.T) {
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
 	}
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd: %v", err)
 	}
 
@@ -1699,7 +1700,7 @@ func TestSurfaceClose_PersistsManifestBeforeKill(t *testing.T) {
 			t.Errorf("loading manifest in kill hook: %v", err)
 			return
 		}
-		bay := m.FindDock("labs").FindBayByID("b1")
+		bay := m.FindDock("labs").FindBayByID("b1001")
 		if bay == nil {
 			t.Errorf("bay gone from manifest at kill time (unexpected)")
 			return
@@ -1709,7 +1710,7 @@ func TestSurfaceClose_PersistsManifestBeforeKill(t *testing.T) {
 		}
 	}
 
-	if err := eng.SurfaceClose("labs", "b1", "shell-2", false); err != nil {
+	if err := eng.SurfaceClose("labs", "b1001", "shell-2", false); err != nil {
 		t.Fatalf("SurfaceClose: %v", err)
 	}
 }
@@ -1728,12 +1729,12 @@ func TestBayClose_PersistsManifestBeforeKill(t *testing.T) {
 			return
 		}
 		dock := m.FindDock("labs")
-		if dock != nil && dock.FindBayByID("b1") != nil {
-			t.Errorf("manifest still references bay 'b1' at the moment of %s(%s) — kill happened before manifest update", method, target)
+		if dock != nil && dock.FindBayByID("b1001") != nil {
+			t.Errorf("manifest still references bay 'b1001' at the moment of %s(%s) — kill happened before manifest update", method, target)
 		}
 	}
 
-	if err := eng.BayClose("labs", "b1", true); err != nil {
+	if err := eng.BayClose("labs", "b1001", true); err != nil {
 		t.Fatalf("BayClose: %v", err)
 	}
 }
@@ -1773,52 +1774,52 @@ func TestDockClose_PersistsManifestBeforeKill(t *testing.T) {
 func TestDockClose_NonForceFailure_KillsAlreadyRemovedBayWindows(t *testing.T) {
 	eng, _ := testEngine(t)
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew b1: %v", err)
+		t.Fatalf("BayNew b1001: %v", err)
 	}
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew b2: %v", err)
+		t.Fatalf("BayNew b1002: %v", err)
 	}
 
-	// Capture b1's tmux window ID before close (so we can verify it
-	// gets killed even though the loop bails out on b2).
+	// Capture b1001's tmux window ID before close (so we can verify it
+	// gets killed even though the loop bails out on b1002).
 	pre, _ := eng.LoadManifest()
-	b1 := pre.FindDock("labs").FindBayByID("b1")
+	b1 := pre.FindDock("labs").FindBayByID("b1001")
 	if b1 == nil || len(b1.Surfaces) == 0 || b1.Surfaces[0].Tmux == nil {
-		t.Fatalf("b1 missing tmux surface")
+		t.Fatalf("b1001 missing tmux surface")
 	}
 	b1WindowID := b1.Surfaces[0].Tmux.WindowID
 
-	// Make b2 fail the safety check: the worktree dir must exist on
+	// Make b1002 fail the safety check: the worktree dir must exist on
 	// disk (closeBayState skips dirty checks if !exists), and
 	// the git mock must report it dirty.
-	b2 := pre.FindDock("labs").FindBayByID("b2")
+	b2 := pre.FindDock("labs").FindBayByID("b1002")
 	if b2 == nil {
-		t.Fatalf("b2 missing")
+		t.Fatalf("b1002 missing")
 	}
 	if err := os.MkdirAll(b2.Path, 0o755); err != nil {
-		t.Fatalf("mkdir b2.Path: %v", err)
+		t.Fatalf("mkdir b1002.Path: %v", err)
 	}
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetDirty(b2.Path, true)
 
 	if err := eng.DockClose("labs", false); err == nil {
-		t.Fatalf("DockClose succeeded; expected dirty-b2 failure")
+		t.Fatalf("DockClose succeeded; expected dirty-b1002 failure")
 	}
 
-	// b1 must be gone from the manifest (already-removed in the loop).
+	// b1001 must be gone from the manifest (already-removed in the loop).
 	post, _ := eng.LoadManifest()
 	dock := post.FindDock("labs")
 	if dock == nil {
 		t.Fatalf("dock 'labs' unexpectedly removed on non-force failure")
 	}
-	if dock.FindBayByID("b1") != nil {
-		t.Errorf("b1 still in manifest; expected it to be removed before b2 failed")
+	if dock.FindBayByID("b1001") != nil {
+		t.Errorf("b1001 still in manifest; expected it to be removed before b1002 failed")
 	}
-	if dock.FindBayByID("b2") == nil {
-		t.Errorf("b2 missing from manifest; expected it to remain after its failed close")
+	if dock.FindBayByID("b1002") == nil {
+		t.Errorf("b1002 missing from manifest; expected it to remain after its failed close")
 	}
 
-	// b1's window must have been killed — otherwise it's an orphan
+	// b1001's window must have been killed — otherwise it's an orphan
 	// tmux window with no manifest entry.
 	mockTmux := eng.Tmux.(*tmux.Mock)
 	killed := false
@@ -1829,11 +1830,11 @@ func TestDockClose_NonForceFailure_KillsAlreadyRemovedBayWindows(t *testing.T) {
 		}
 	}
 	if !killed {
-		t.Errorf("b1's window %s was not killed; expected sync after partial DockClose failure", b1WindowID)
+		t.Errorf("b1001's window %s was not killed; expected sync after partial DockClose failure", b1WindowID)
 	}
 
 	// And we must NOT have killed the dock session — that would
-	// destroy b2's pane (which still has dirty work).
+	// destroy b1002's pane (which still has dirty work).
 	for _, c := range mockTmux.Calls {
 		if c.Method == "KillSession" {
 			t.Errorf("KillSession called on non-force partial failure: %v", c)
@@ -1866,11 +1867,11 @@ func TestBayCloseClean_PersistsAllManifestsBeforeAnyKill(t *testing.T) {
 		if dock == nil {
 			return
 		}
-		if dock.FindBayByID("b1") != nil {
-			t.Errorf("manifest still references b1 at the moment of %s(%s)", method, target)
+		if dock.FindBayByID("b1001") != nil {
+			t.Errorf("manifest still references b1001 at the moment of %s(%s)", method, target)
 		}
-		if dock.FindBayByID("b2") != nil {
-			t.Errorf("manifest still references b2 at the moment of %s(%s)", method, target)
+		if dock.FindBayByID("b1002") != nil {
+			t.Errorf("manifest still references b1002 at the moment of %s(%s)", method, target)
 		}
 	}
 
@@ -1891,12 +1892,12 @@ func TestSurfaceAdd_Split(t *testing.T) {
 		t.Fatalf("BayNew failed: %v", err)
 	}
 
-	err = eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell", SplitDir: "h"})
+	err = eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell", SplitDir: "h"})
 	if err != nil {
 		t.Fatalf("SurfaceAdd failed: %v", err)
 	}
 
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 2 {
 		t.Fatalf("expected 2 surfaces, got %d", len(bay.Surfaces))
 	}
@@ -2024,7 +2025,7 @@ func TestSyncBayGitState_RenamesTmuxWindow(t *testing.T) {
 	// Simulate a branch change on disk (the worktree's actual current branch).
 	mockGit := eng.Git.(*git.Mock)
 	m, _ := eng.LoadManifest()
-	bayPath := m.FindDock("labs").FindBayByID("b1").Path
+	bayPath := m.FindDock("labs").FindBayByID("b1001").Path
 	os.MkdirAll(bayPath, 0o755)
 	mockGit.SetBranch(bayPath, "feature/new-thing")
 
@@ -2050,12 +2051,12 @@ func TestBayRename_TmuxWindowRenamed(t *testing.T) {
 
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 
-	eng.BayRename("labs", "b1", "renamed")
+	eng.BayRename("labs", "b1001", "renamed")
 
 	mockTmux := eng.Tmux.(*tmux.Mock)
 	found := false
 	for _, call := range mockTmux.Calls {
-		if call.Method == "RenameWindow" && len(call.Args) >= 2 && call.Args[1] == "b1.renamed" {
+		if call.Method == "RenameWindow" && len(call.Args) >= 2 && call.Args[1] == "b1001.renamed" {
 			found = true
 			break
 		}
@@ -2091,7 +2092,7 @@ func TestBayClose_DeletedWorktree(t *testing.T) {
 	// Don't create the directory — simulates externally deleted worktree
 
 	// Should succeed without force since path doesn't exist
-	err := eng.BayClose("labs", "b1", false)
+	err := eng.BayClose("labs", "b1001", false)
 	if err != nil {
 		t.Errorf("close of deleted worktree should succeed: %v", err)
 	}
@@ -2130,10 +2131,22 @@ func TestBayClose_UnpushedCheckError_Refuses(t *testing.T) {
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetUnpushed(bay.Path, true)
 
-	err = eng.BayClose("labs", "b1", false)
+	err = eng.BayClose("labs", "b1001", false)
 	if err == nil {
 		t.Error("expected error for unpushed commits")
 	}
+}
+
+// windowHook calls made after it makes a window.
+type windowHook struct {
+	*tmux.Mock
+	made func()
+}
+
+func (h windowHook) NewWindow(session, name, dir string) (string, error) {
+	id, err := h.Mock.NewWindow(session, name, dir)
+	h.made()
+	return id, err
 }
 
 func TestBayNew_RollbackOnManifestFailure(t *testing.T) {
@@ -2146,22 +2159,20 @@ func TestBayNew_RollbackOnManifestFailure(t *testing.T) {
 		t.Fatalf("first BayNew failed: %v", err)
 	}
 
-	// Now point manifest to a non-existent path inside a read-only directory.
-	// Load will create a fresh manifest (path doesn't exist -> empty),
-	// but Save will fail because it can't create the lock file.
 	badDir := filepath.Join(dir, "readonly")
 	os.MkdirAll(badDir, 0o755)
 	// Write the current manifest content there (so load succeeds)
 	curData, _ := os.ReadFile(eng.manifestPath)
 	badManifest := filepath.Join(badDir, "manifest.json")
 	os.WriteFile(badManifest, curData, 0o444)
-	// Make dir read-only so lock file cannot be created
-	os.Chmod(badDir, 0o555)
 	defer os.Chmod(badDir, 0o755)
 
 	eng.manifestPath = badManifest
 
 	mockTmux := eng.Tmux.(*tmux.Mock)
+	// The bay's number is written first. Make the dir read-only once the
+	// window is made, so that the write that adds the bay fails.
+	eng.Tmux = windowHook{mockTmux, func() { os.Chmod(badDir, 0o555) }}
 	callsBefore := len(mockTmux.Calls)
 
 	_, err = eng.BayNew(BayNewOptions{Dock: "labs"})
@@ -2197,7 +2208,7 @@ func TestRecoverUsesPerSurfaceAgent(t *testing.T) {
 	// Verify the surface recorded "codex"
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
-	storedBay := dock.FindBayByID("b1")
+	storedBay := dock.FindBayByID("b1001")
 	if storedBay.Surfaces[0].Agent == nil || *storedBay.Surfaces[0].Agent != "codex" {
 		t.Fatalf("surface agent = %v, want codex", storedBay.Surfaces[0].Agent)
 	}
@@ -2233,9 +2244,9 @@ func TestCmdSurfacePersistsCommand(t *testing.T) {
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 
 	// Add a cmd surface in a new layout group
-	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeCmd, Name: "tail", Command: "tail -f /var/log/syslog"})
+	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeCmd, Name: "tail", Command: "tail -f /var/log/syslog"})
 
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) < 2 {
 		t.Fatal("expected 2 surfaces")
 	}
@@ -2252,9 +2263,9 @@ func TestSurfaceAddPersistsCommand(t *testing.T) {
 	eng, _ := testEngine(t)
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 
-	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeCmd, Name: "watch", Command: "watch df -h", SplitDir: "h"})
+	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeCmd, Name: "watch", Command: "watch df -h", SplitDir: "h"})
 
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	s := bay.Surfaces[1]
 	if s.Command == nil || *s.Command != "watch df -h" {
 		t.Errorf("surface command = %v, want 'watch df -h'", s.Command)
@@ -2266,9 +2277,9 @@ func TestRecoverCmdSurface(t *testing.T) {
 	eng, _ := testEngine(t)
 
 	eng.BayNew(BayNewOptions{Dock: "labs"})
-	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeCmd, Name: "htop", Command: "htop"})
+	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeCmd, Name: "htop", Command: "htop"})
 
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	os.MkdirAll(bay.Path, 0o755)
 
 	mockTmux := eng.Tmux.(*tmux.Mock)
@@ -2314,9 +2325,9 @@ func TestRecoverReconcilesSurfacesInExistingWindow(t *testing.T) {
 	eng, _ := testEngine(t)
 
 	eng.BayNew(BayNewOptions{Dock: "labs"})
-	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell", SplitDir: "h"})
+	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell", SplitDir: "h"})
 
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	os.MkdirAll(bay.Path, 0o755)
 
 	// Manifest says 2 surfaces. Kill one pane in tmux so only 1 remains.
@@ -2350,24 +2361,24 @@ func TestRecover_UsesRecordedSplitParentAsSplitTarget(t *testing.T) {
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 		t.Fatalf("BayNew failed: %v", err)
 	}
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd shell-2 failed: %v", err)
 	}
 
-	bay, err := eng.BayShow("labs", "b1")
+	bay, err := eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
 	mockTmux := eng.Tmux.(*tmux.Mock)
 	mockTmux.SetCurrentPaneID(bay.Surfaces[1].Tmux.PaneID)
-	if err := eng.SetLastFocused("labs", "b1", bay.Surfaces[1].ID); err != nil {
+	if err := eng.SetLastFocused("labs", "b1001", bay.Surfaces[1].ID); err != nil {
 		t.Fatalf("SetLastFocused failed: %v", err)
 	}
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell-3", SplitDir: "h"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-3", SplitDir: "h"}); err != nil {
 		t.Fatalf("SurfaceAdd shell-3 failed: %v", err)
 	}
 
-	bay, err = eng.BayShow("labs", "b1")
+	bay, err = eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
@@ -2381,7 +2392,7 @@ func TestRecover_UsesRecordedSplitParentAsSplitTarget(t *testing.T) {
 		t.Fatalf("Recover failed: %v", err)
 	}
 
-	bay, err = eng.BayShow("labs", "b1")
+	bay, err = eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow after recover failed: %v", err)
 	}
@@ -2671,8 +2682,8 @@ func TestDockSync_CopiesToAllWorktrees(t *testing.T) {
 
 	// Two worktree-shaped dirs under the worktree parent — DockSync scans
 	// the parent and syncs every subdir reporting as a git repo.
-	os.MkdirAll(filepath.Join(wtDir, "b1"), 0o755)
-	os.MkdirAll(filepath.Join(wtDir, "b2"), 0o755)
+	os.MkdirAll(filepath.Join(wtDir, "b1001"), 0o755)
+	os.MkdirAll(filepath.Join(wtDir, "b1002"), 0o755)
 
 	// Source file + matching pattern.
 	os.WriteFile(filepath.Join(repoPath, ".worktreeinclude"), []byte("*.env\n"), 0o644)
@@ -2689,7 +2700,7 @@ func TestDockSync_CopiesToAllWorktrees(t *testing.T) {
 		t.Errorf("count = %d, want 2", count)
 	}
 
-	for _, bay := range []string{"b1", "b2"} {
+	for _, bay := range []string{"b1001", "b1002"} {
 		data, err := os.ReadFile(filepath.Join(wtDir, bay, "local.env"))
 		if err != nil {
 			t.Errorf("%s/local.env not copied: %v", bay, err)
@@ -2715,11 +2726,11 @@ func TestBayClose_CleansEmptyWorktreeDir(t *testing.T) {
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
 	wtDir := dock.EffectiveWorktreeDir()
-	bayDir := filepath.Join(wtDir, "b1")
+	bayDir := filepath.Join(wtDir, "b1001")
 	os.MkdirAll(bayDir, 0o755)
 
 	eng.BayNew(BayNewOptions{Dock: "labs"})
-	eng.BayClose("labs", "b1", true)
+	eng.BayClose("labs", "b1001", true)
 
 	// The worktree parent dir should be removed if empty
 	if _, err := os.Stat(wtDir); err == nil {
@@ -2818,17 +2829,17 @@ func TestBayClose_KeepsNonEmptyWorktreeDir(t *testing.T) {
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 
-	// Create the worktree parent dir with a subdirectory to simulate b2 still there.
+	// Create the worktree parent dir with a subdirectory to simulate b1002 still there.
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
 	wtDir := dock.EffectiveWorktreeDir()
-	os.MkdirAll(filepath.Join(wtDir, "b2"), 0o755)
+	os.MkdirAll(filepath.Join(wtDir, "b1002"), 0o755)
 
-	// Close b1; parent dir should remain because b2 dir exists.
-	eng.BayClose("labs", "b1", true)
+	// Close b1001; parent dir should remain because b1002 dir exists.
+	eng.BayClose("labs", "b1001", true)
 
 	if _, err := os.Stat(wtDir); err != nil {
-		t.Error("worktree parent dir should still exist (b2 is there)")
+		t.Error("worktree parent dir should still exist (b1002 is there)")
 	}
 }
 
@@ -2862,7 +2873,7 @@ func TestHome_CreatedOnLastBayClose(t *testing.T) {
 
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 
-	err := eng.BayClose("labs", "b1", true)
+	err := eng.BayClose("labs", "b1001", true)
 	if err != nil {
 		t.Fatalf("BayClose failed: %v", err)
 	}
@@ -3137,7 +3148,7 @@ func TestSyncBayGitState_NameOverriddenNotChanged(t *testing.T) {
 	os.MkdirAll(bay.Path, 0o755)
 
 	// Manually rename to set NameOverridden
-	eng.BayRename("labs", "b1", "custom-name")
+	eng.BayRename("labs", "b1001", "custom-name")
 
 	// Now set a git branch
 	mockGit := eng.Git.(*git.Mock)
@@ -3163,10 +3174,10 @@ func TestCurrentContext(t *testing.T) {
 		t.Fatalf("BayNew failed: %v", err)
 	}
 	os.MkdirAll(bay.Path, 0o755)
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "codex", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "codex", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd failed: %v", err)
 	}
-	bay, err = eng.BayShow("labs", "b1")
+	bay, err = eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
@@ -3240,8 +3251,8 @@ func TestSyncAll_RemovesStaleSurfaces(t *testing.T) {
 	}
 
 	// Add a second surface in a new layout group
-	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell"})
-	bay, _ := eng.BayShow("labs", "b1")
+	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell"})
+	bay, _ := eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 2 {
 		t.Fatalf("expected 2 surfaces, got %d", len(bay.Surfaces))
 	}
@@ -3253,7 +3264,7 @@ func TestSyncAll_RemovesStaleSurfaces(t *testing.T) {
 	// SyncAll should remove the stale surface
 	eng.SyncAll()
 
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 1 {
 		t.Errorf("expected 1 surface after sync (stale removed), got %d", len(bay.Surfaces))
 	}
@@ -3300,8 +3311,8 @@ func TestSyncAll_RemovesDeadPaneSurface(t *testing.T) {
 	}
 
 	// Add a split pane in the same layout group
-	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell", SplitDir: "h"})
-	bay, _ := eng.BayShow("labs", "b1")
+	eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell", SplitDir: "h"})
+	bay, _ := eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 2 {
 		t.Fatalf("expected 2 surfaces, got %d", len(bay.Surfaces))
 	}
@@ -3317,7 +3328,7 @@ func TestSyncAll_RemovesDeadPaneSurface(t *testing.T) {
 
 	eng.SyncAll()
 
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 1 {
 		t.Errorf("expected 1 surface after killing pane, got %d", len(bay.Surfaces))
 	}
@@ -3338,7 +3349,7 @@ func TestSyncAll_PreservesSurfacesWhenSessionDead(t *testing.T) {
 	}
 
 	// Verify the bay has a surface.
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 1 {
 		t.Fatalf("expected 1 surface, got %d", len(bay.Surfaces))
 	}
@@ -3351,7 +3362,7 @@ func TestSyncAll_PreservesSurfacesWhenSessionDead(t *testing.T) {
 	// and recovery needs the surface records to recreate them.
 	eng.SyncAll()
 
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 1 {
 		t.Errorf("SyncAll stripped surfaces when session was dead; got %d surfaces, want 1 (preserved for recovery)", len(bay.Surfaces))
 	}
@@ -3481,10 +3492,10 @@ func TestSyncAll_DoesNotAutoCloseBayWithSurvivingSurfaces(t *testing.T) {
 	}
 	os.MkdirAll(bay.Path, 0o755)
 	// Add a second surface so killing one doesn't empty the bay.
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeShell, Name: "shell", SplitDir: "h"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell", SplitDir: "h"}); err != nil {
 		t.Fatalf("SurfaceAdd: %v", err)
 	}
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	if len(bay.Surfaces) != 2 {
 		t.Fatalf("expected 2 surfaces, got %d", len(bay.Surfaces))
 	}
@@ -3495,7 +3506,7 @@ func TestSyncAll_DoesNotAutoCloseBayWithSurvivingSurfaces(t *testing.T) {
 
 	eng.SyncAll()
 
-	bay, _ = eng.BayShow("labs", "b1")
+	bay, _ = eng.BayShow("labs", "b1001")
 	if bay == nil {
 		t.Fatal("bay disappeared; expected it to persist with 1 surface")
 	}
@@ -3588,14 +3599,14 @@ func TestSurfaceClose_ForceOnLastSurfaceClosesImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayNew: %v", err)
 	}
-	bay, _ := eng.BayShow("labs", "b1")
+	bay, _ := eng.BayShow("labs", "b1001")
 	surfaceName := bay.Surfaces[0].Name
 
-	if err := eng.SurfaceClose("labs", "b1", surfaceName, true); err != nil {
+	if err := eng.SurfaceClose("labs", "b1001", surfaceName, true); err != nil {
 		t.Fatalf("SurfaceClose --force: %v", err)
 	}
 
-	if _, err := eng.BayShow("labs", "b1"); err == nil {
+	if _, err := eng.BayShow("labs", "b1001"); err == nil {
 		t.Error("bay still exists after force-close; expected immediate teardown")
 	}
 }
@@ -3738,11 +3749,11 @@ func TestBayCloseClean_ClosesCleanBays(t *testing.T) {
 
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
-	if dock.FindBayByID("b1") != nil {
-		t.Error("b1 should be closed")
+	if dock.FindBayByID("b1001") != nil {
+		t.Error("b1001 should be closed")
 	}
-	if dock.FindBayByID("b2") != nil {
-		t.Error("b2 should be closed")
+	if dock.FindBayByID("b1002") != nil {
+		t.Error("b1002 should be closed")
 	}
 }
 
@@ -3752,10 +3763,10 @@ func TestBayCloseClean_SkipsDirtyBays(t *testing.T) {
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 
-	// Make b1 dirty via mock. The directory must exist on disk for
+	// Make b1001 dirty via mock. The directory must exist on disk for
 	// closeBayState to run the dirty check at all.
 	m, _ := eng.LoadManifest()
-	b1Path := m.FindDock("labs").FindBayByID("b1").Path
+	b1Path := m.FindDock("labs").FindBayByID("b1001").Path
 	os.MkdirAll(b1Path, 0o755)
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetDirty(b1Path, true)
@@ -3765,7 +3776,7 @@ func TestBayCloseClean_SkipsDirtyBays(t *testing.T) {
 		t.Fatalf("BayCloseClean failed: %v", err)
 	}
 
-	// b2 is clean -> closed; b1 is dirty -> skipped.
+	// b1002 is clean -> closed; b1001 is dirty -> skipped.
 	if len(closed) != 1 {
 		t.Errorf("expected 1 closed, got %d: %v", len(closed), closed)
 	}
@@ -3775,11 +3786,11 @@ func TestBayCloseClean_SkipsDirtyBays(t *testing.T) {
 
 	m, _ = eng.LoadManifest()
 	dock := m.FindDock("labs")
-	if dock.FindBayByID("b1") == nil {
-		t.Error("b1 (dirty) should still exist")
+	if dock.FindBayByID("b1001") == nil {
+		t.Error("b1001 (dirty) should still exist")
 	}
-	if dock.FindBayByID("b2") != nil {
-		t.Error("b2 (clean) should be closed")
+	if dock.FindBayByID("b1002") != nil {
+		t.Error("b1002 (clean) should be closed")
 	}
 }
 
@@ -3828,8 +3839,8 @@ func TestBayCloseClean_SkipsExcludedBay(t *testing.T) {
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 	eng.BayNew(BayNewOptions{Dock: "labs"})
 
-	// All clean, but exclude b2 (simulating "self").
-	closed, _, err := eng.BayCloseClean("labs", true, false, "b2")
+	// All clean, but exclude b1002 (simulating "self").
+	closed, _, err := eng.BayCloseClean("labs", true, false, "b1002")
 	if err != nil {
 		t.Fatalf("BayCloseClean failed: %v", err)
 	}
@@ -3840,14 +3851,14 @@ func TestBayCloseClean_SkipsExcludedBay(t *testing.T) {
 
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
-	if dock.FindBayByID("b1") != nil {
-		t.Error("b1 should be closed")
+	if dock.FindBayByID("b1001") != nil {
+		t.Error("b1001 should be closed")
 	}
-	if dock.FindBayByID("b2") == nil {
-		t.Error("b2 (excluded) should still exist")
+	if dock.FindBayByID("b1002") == nil {
+		t.Error("b1002 (excluded) should still exist")
 	}
-	if dock.FindBayByID("b3") != nil {
-		t.Error("b3 should be closed")
+	if dock.FindBayByID("b1003") != nil {
+		t.Error("b1003 should be closed")
 	}
 }
 
@@ -3961,7 +3972,7 @@ func TestBayClose_RemoveWorktreeFailurePreservesBayState(t *testing.T) {
 		t.Fatalf("preparing RemoveWorktree failure: %v", err)
 	}
 
-	err = eng.BayClose("labs", "b1", false)
+	err = eng.BayClose("labs", "b1001", false)
 	if err == nil {
 		t.Fatal("expected BayClose to fail when RemoveWorktree fails")
 	}
@@ -3975,7 +3986,7 @@ func TestBayClose_RemoveWorktreeFailurePreservesBayState(t *testing.T) {
 		t.Fatalf("LoadManifest failed: %v", loadErr)
 	}
 	dock := m.FindDock("labs")
-	if dock == nil || dock.FindBayByID("b1") == nil {
+	if dock == nil || dock.FindBayByID("b1001") == nil {
 		t.Fatal("bay should remain in manifest after failed close")
 	}
 }
@@ -4023,14 +4034,14 @@ func TestRecover_FindWindowByNameRefreshesSurfaceIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayNew failed: %v", err)
 	}
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "codex", SplitDir: "v"}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeAgent, Name: "agent", Agent: "codex", SplitDir: "v"}); err != nil {
 		t.Fatalf("SurfaceAdd failed: %v", err)
 	}
 	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
 
-	bay, err = eng.BayShow("labs", "b1")
+	bay, err = eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
@@ -4056,7 +4067,7 @@ func TestRecover_FindWindowByNameRefreshesSurfaceIDs(t *testing.T) {
 		t.Fatalf("Recover failed: %v", err)
 	}
 
-	bay, err = eng.BayShow("labs", "b1")
+	bay, err = eng.BayShow("labs", "b1001")
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
@@ -4276,16 +4287,16 @@ func TestBayNew_AssignsID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayNew #1: %v", err)
 	}
-	if bay1.ID != "b1" {
-		t.Errorf("bay1.ID = %q, want b1", bay1.ID)
+	if bay1.ID != "b1001" {
+		t.Errorf("bay1.ID = %q, want b1001", bay1.ID)
 	}
 
 	bay2, err := eng.BayNew(BayNewOptions{Dock: "labs"})
 	if err != nil {
 		t.Fatalf("BayNew #2: %v", err)
 	}
-	if bay2.ID != "b2" {
-		t.Errorf("bay2.ID = %q, want b2", bay2.ID)
+	if bay2.ID != "b1002" {
+		t.Errorf("bay2.ID = %q, want b1002", bay2.ID)
 	}
 	if bay1.ID == bay2.ID {
 		t.Errorf("IDs collide: bay1=%s bay2=%s", bay1.ID, bay2.ID)

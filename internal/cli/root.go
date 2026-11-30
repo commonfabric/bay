@@ -75,6 +75,9 @@ func newEngine() (*engine.Engine, error) {
 		}
 		eng.ItemOpen = itemOpenInDocket
 	}
+	if usesOwnState() || (!testing.Testing() && os.Getenv("DOCKET_STATE") != "") {
+		eng.DocketState, _ = docket.StateDir()
+	}
 	return eng, nil
 }
 
@@ -127,14 +130,8 @@ func itemOpenInDocket(item, current string) error {
 const docketTimeout = 10 * time.Second
 
 func tellDocketBaysClosed(refs []string) {
-	if testing.Testing() {
+	if !usesOwnState() {
 		return
-	}
-	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
-		home, err := os.UserHomeDir()
-		if err != nil || filepath.Clean(dir) != filepath.Join(home, ".local", "share") {
-			return
-		}
 	}
 	program, err := exec.LookPath("docket")
 	if err != nil {
@@ -143,6 +140,21 @@ func tellDocketBaysClosed(refs []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), docketTimeout)
 	defer cancel()
 	_ = exec.CommandContext(ctx, program, append([]string{"gone", "bay"}, refs...)...).Run()
+}
+
+// usesOwnState reports whether bay runs on the user's own state, which is
+// the state docket's items refer to: not in a test, and not with
+// XDG_DATA_HOME set to another place.
+func usesOwnState() bool {
+	if testing.Testing() {
+		return false
+	}
+	dir := os.Getenv("XDG_DATA_HOME")
+	if dir == "" {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	return err == nil && filepath.Clean(dir) == filepath.Join(home, ".local", "share")
 }
 
 const bayHelpTemplate = `Bay — bay management for tmux and git worktrees.
