@@ -225,7 +225,7 @@ and you write a number above every bay's, closed ones included, to the file.
 Replace every older `bay` program, and restart `bay monitor`, when you
 install this. `bay new` refuses a number that another bay has.
 
-A number can be given twice in three cases:
+A number can be given twice in four cases:
 
 - The number file is lost or set too low, and so is every other record of a
   closed bay: its archive entry, its folder, and any mention in an item.
@@ -237,6 +237,8 @@ A number can be given twice in three cases:
   bays, `bay new` refuses and asks for the number.
 - An older `bay` program is still running. It picks its own number for a
   `--dir` bay, and can pick one that another bay has or had.
+- The number file is set too low, and the closed bays' file or an item cannot
+  be read. `bay new` warns on the terminal and goes on.
 
 Bays can also carry a **description** — commit-message-style
 text with two parts:

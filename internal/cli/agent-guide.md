@@ -16,7 +16,7 @@ PR, dirty/merged flags). Each bay has three identity concepts:
   lifetime. A new bay's ID is a number from `b1001` up, unique over all
   docks and never given out again. An older ID, below `b1001`, is unique
   only within its dock and may have had an earlier bay. The
-  human guide lists the three cases in which a number can still repeat.
+  human guide lists the four cases in which a number can still repeat.
   The ID is what every command takes: `bay close b1`, `bay sf show b1:agent`, `bay show b1`.
 - A **Name** — a mutable, optional display tag. Sticks once set. May
   be empty. Filled automatically when a branch is detected for the
