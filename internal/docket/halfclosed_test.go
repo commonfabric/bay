@@ -555,20 +555,49 @@ func TestAClosedOrHalfClosedAreaIsDrawnByName(t *testing.T) {
 	}
 }
 
-func TestClosingABayAloneSaysWhatIsDeleted(t *testing.T) {
+func TestClosingABayAloneSaysWhatIsLost(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		s := closedList()
 		s.rows = append(s.rows, Row{Name: "half bay/b5", Bay: "bay/b5"})
 		s.cursor = len(s.rows) - 1
-		s.startClose(force)
-		if text := strings.Join(s.details, " "); !strings.Contains(text, "ignored") && !strings.Contains(text, "Ignored") ||
-			strings.Contains(text, "lost") != force {
-			t.Errorf("force %v: %q", force, text)
+		for want, b := range map[string]*manifest.CloseBlock{
+			"old commit (abc1234)":      {Kind: manifest.BlockLeft, Left: 1, LeftNames: "abc1234"},
+			"ignored file (.env)":       {Kind: manifest.BlockIgnored, Ignored: 1, IgnoredNames: ".env"},
+			"could not be checked (no)": {Kind: manifest.BlockError, Detail: "no"},
+		} {
+			s.pending, s.bayClose = "", BayClose{}
+			if a := s.startClose(force); a != InspectBay || s.pending != "" {
+				t.Fatal(a, s.pending)
+			}
+			s.AskBayClose(s.BayAsked(), FinishBay{Found: b, Snapshot: "x"})
+			if text := strings.Join(s.details, " "); !strings.Contains(text, want) {
+				t.Errorf("force %v: %q", force, text)
+			}
+			if got := s.BayCloseRequest(); got.Snapshot != "x" || got.Force != force {
+				t.Errorf("%+v", got)
+			}
 		}
+		s.pending = ""
 		s.rows[s.cursor].Gone = true
-		s.startClose(force)
-		if len(s.details) != 0 {
-			t.Errorf("a bay that is gone: %q", s.details)
+		if a := s.startClose(force); a != None || s.pending != "x" || len(s.details) != 0 {
+			t.Errorf("a bay that is gone: %v %q", a, s.details)
+		}
+	}
+}
+
+func TestIdle(t *testing.T) {
+	for name, do := range map[string]func(s *Sidebar){
+		"a prompt": func(s *Sidebar) { s.pending = "x" }, "a reason": func(s *Sidebar) { s.dropping = true },
+		"a follow-up": func(s *Sidebar) { s.following = "a" }, "a filter": func(s *Sidebar) { s.typing = true },
+		"a search": func(s *Sidebar) { s.searching = true }, "a command": func(s *Sidebar) { s.command = true },
+	} {
+		s := closedList()
+		if !s.Idle() {
+			t.Fatal("not idle at first")
+		}
+		do(s)
+		if s.Idle() {
+			t.Error(name)
 		}
 	}
 }
@@ -615,13 +644,18 @@ func TestThePageListsWhatStopsTheClose(t *testing.T) {
 		item            string
 		recorded, found *manifest.CloseBlock
 		checked, listed bool
+		windows, label  bool
 	}{
-		"recorded":                   {"half", all, nil, false, true},
-		"found now":                  {"half", block(manifest.BlockFiles), all, true, true},
-		"found now, none recorded":   {"half", nil, all, true, true},
-		"nothing now":                {"half", all, nil, true, false},
-		"what is now cannot be told": {"half", all, failed, true, true},
-		"on an open item":            {"restart", all, nil, false, true},
+		"recorded":                     {"half", all, nil, false, true, false, true},
+		"found now":                    {"half", block(manifest.BlockFiles), all, true, true, false, false},
+		"found now, none recorded":     {"half", nil, all, true, true, false, false},
+		"nothing now":                  {"half", all, nil, true, false, false, false},
+		"what is now cannot be told":   {"half", all, failed, true, true, false, true},
+		"on an open item":              {"restart", all, nil, false, true, false, true},
+		"on an open item, found now":   {"restart", block(manifest.BlockFiles), all, true, true, false, false},
+		"on an open item, nothing now": {"restart", all, nil, true, false, false, false},
+		"on an open item, untold":      {"restart", all, failed, true, true, false, true},
+		"the bay has a window again":   {"restart", all, nil, false, false, true, false},
 	} {
 		items := closedTree()
 		ref := items[c.item].BayRefs()[0]
@@ -632,6 +666,7 @@ func TestThePageListsWhatStopsTheClose(t *testing.T) {
 		if c.checked {
 			src.Found = map[string]*manifest.CloseBlock{ref: c.found}
 		}
+		src.Facts.Windows = map[string]bool{ref: c.windows}
 		page, err := StatusPage(src, c.item, 100)
 		if err != nil {
 			t.Fatal(err)
@@ -639,6 +674,9 @@ func TestThePageListsWhatStopsTheClose(t *testing.T) {
 		lines := map[string]int{}
 		for _, l := range page.Lines {
 			lines[strings.TrimSpace(l.String())]++
+		}
+		if n := lines["As cleanup last recorded, up to 15 minutes ago:"] + lines["As last recorded, up to 15 minutes ago:"]; (n == 1) != c.label {
+			t.Errorf("%s: labelled %d", name, n)
 		}
 		for _, want := range []string{"a/b.go", "with  two spaces", ".env", "abc1234"} {
 			n := 0

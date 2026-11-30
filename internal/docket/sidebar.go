@@ -80,6 +80,7 @@ type Sidebar struct {
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
 	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; else ""
 	closing     string            // the item x asks to close; else ""
+	inspect     BayClose          // the bay InspectBay is about
 	bayClose    BayClose          // the bay x or X asks to close; its Ref is "" when none
 	dropping    bool              // the reason for dropping closing is being typed
 	reason      string            // the reason typed so far
@@ -794,6 +795,9 @@ const (
 	// CloseBay asks the caller to close a bay, or to take a bay that no
 	// longer exists off its item. BayCloseRequest says which.
 	CloseBay
+	// InspectBay asks the caller what closing the bay of BayAsked loses,
+	// and to pass that to AskBayClose.
+	InspectBay
 	// ShowOpenEntries asks the caller to show the ClosingPage of the item
 	// Asked names, while the list asks whether to close it.
 	ShowOpenEntries
@@ -820,6 +824,8 @@ type BayClose struct {
 	Ref   string // the bay, as dock/bay
 	Gone  bool   // the bay no longer exists: take it off the item
 	Force bool   // close it even with uncommitted changes
+	// Snapshot names the content the bay had when the person was asked.
+	Snapshot string
 }
 
 // move steps the cursor by delta rows and reports whether it moved.
@@ -1252,15 +1258,13 @@ func (s *Sidebar) startClose(force bool) Action {
 	}
 	name, _, _ := strings.Cut(row.Name, " ")
 	if row.Bay != "" {
-		s.bayClose = BayClose{Item: name, Ref: row.Bay, Gone: row.Gone, Force: force && !row.Gone}
-		s.pending, s.details = "x", nil
-		switch {
-		case s.bayClose.Force:
-			s.details = []string{"Uncommitted files, commits that are only here, and ignored files such as .env are lost."}
-		case !row.Gone:
-			s.details = []string{"Ignored files such as .env are deleted. Commits may be pushed and not merged."}
+		b := BayClose{Item: name, Ref: row.Bay, Gone: row.Gone, Force: force && !row.Gone}
+		if b.Gone {
+			s.bayClose, s.pending, s.details = b, "x", nil
+			return None
 		}
-		return None
+		s.inspect = b
+		return InspectBay
 	}
 	if force {
 		s.notice = "X closes a bay; on a bay's row"

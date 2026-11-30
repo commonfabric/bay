@@ -22,6 +22,9 @@ type repoState struct {
 	dirtyFiles       int
 	head             string
 	ignoredFiles     Ignored
+	logState         string
+	notHeld          bool
+	heldErr          error
 	ignoredErr       error
 	otherBase        bool
 	remoteGone       bool
@@ -345,6 +348,24 @@ func (m *Mock) SetIgnoredFiles(path string, found Ignored, err error) {
 func (m *Mock) LeftBehind(path string) ([]string, error) {
 	m.record("LeftBehind", path)
 	return m.repo(path).leftBehind, m.repo(path).leftErr
+}
+
+func (m *Mock) LogState(path string) (string, error) {
+	m.record("LogState", path)
+	return m.repo(path).logState, nil
+}
+
+// SetLogState configures what LogState names.
+func (m *Mock) SetLogState(path, state string) { m.repo(path).logState = state }
+
+func (m *Mock) Held(path, rev string) (bool, error) {
+	m.record("Held", path, rev)
+	return !m.repo(path).notHeld, m.repo(path).heldErr
+}
+
+// SetHeld configures what Held reports, which is true at first.
+func (m *Mock) SetHeld(path string, held bool, err error) {
+	m.repo(path).notHeld, m.repo(path).heldErr = !held, err
 }
 
 // SetLeftBehind configures what LeftBehind finds.

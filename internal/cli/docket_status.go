@@ -69,8 +69,15 @@ func lookInBay(eng *engine.Engine, ref string) *manifest.CloseBlock {
 	return eng.InspectClose(dock, dock.FindBayByID(id))
 }
 
-func findInBays(item docket.Item, missing map[string]bool) map[string]*manifest.CloseBlock {
-	if item.Status != "closed" || len(item.BayRefs()) == 0 {
+func findInBays(item docket.Item, missing, open map[string]bool, blocks map[string]*manifest.CloseBlock) map[string]*manifest.CloseBlock {
+	var refs []string
+	for _, ref := range item.BayRefs() {
+		// Of an open item, only a bay that could not be closed is looked in.
+		if !missing[ref] && (item.Status == "closed" || (blocks[ref] != nil && !open[ref])) {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
 		return nil
 	}
 	if foundBays.item == item.Name && time.Since(foundBays.at) < foundFor {
@@ -81,10 +88,8 @@ func findInBays(item docket.Item, missing map[string]bool) map[string]*manifest.
 		return nil
 	}
 	found := map[string]*manifest.CloseBlock{}
-	for _, ref := range item.BayRefs() {
-		if !missing[ref] {
-			found[ref] = lookInBay(eng, ref)
-		}
+	for _, ref := range refs {
+		found[ref] = lookInBay(eng, ref)
 	}
 	foundBays.at, foundBays.item, foundBays.found = time.Now(), item.Name, found
 	return found
@@ -107,14 +112,18 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 		problems = doctorCache.findings(stateDir)
 	}
 	missing := missingBays(items)
+	open := map[string]bool{}
+	for ref, ids := range windows.windows {
+		open[ref] = len(ids) > 0
+	}
 	src := docket.PageSource{
 		Problems:  problems,
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,
-		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missing, Blocks: windows.blocks},
+		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missing, Blocks: windows.blocks, Windows: open},
 		Now:       time.Now(),
-		Found:     findInBays(items[name], missing),
+		Found:     findInBays(items[name], missing, open, windows.blocks),
 	}
 	if closing {
 		return docket.ClosingPage(src, name, width)

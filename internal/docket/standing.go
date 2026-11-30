@@ -84,6 +84,7 @@ type Facts struct {
 	Waiting map[string]bool                 // the bay's session has stopped and waits for input
 	Missing map[string]bool                 // the bay no longer exists
 	Blocks  map[string]*manifest.CloseBlock // why bay could not close the bay
+	Windows map[string]bool                 // bays that have a window
 }
 
 // Standing is where one item stands: its mark, and what the mark was

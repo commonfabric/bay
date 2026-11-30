@@ -253,17 +253,14 @@ func (c *Cleaner) recheck(dock *manifest.Dock, bay *manifest.Bay, item docket.It
 			c.checks = map[string]backoff{}
 		}
 		c.checks[key] = backoff{bay.Item, maxBackoff, c.Now().Add(maxBackoff)}
-		b := c.Engine.InspectClose(dock, bay)
-		switch {
-		case b == nil || b.Kind == manifest.BlockLeft:
-		case b.Kind == manifest.BlockIgnored:
+		b := c.Engine.EmptiedReason(dock, bay)
+		if b != nil && b.Kind == manifest.BlockError {
+			return
+		}
+		if b != nil {
 			if !b.Same(bay.CloseBlocked) {
 				_ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, b)
 			}
-			return
-		case bay.CloseBlocked.Kind == manifest.BlockIgnored && b.Kind == manifest.BlockCommits && b.Ignored == 0:
-			// Pushed commits were not the reason.
-		default:
 			return
 		}
 	}

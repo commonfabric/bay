@@ -4472,3 +4472,70 @@ func TestIgnored_ComparesWithTheDocksCheckout(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func TestEmptiedReason(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(m *git.Mock, path string)
+		want string
+	}{
+		"nothing":                     {func(*git.Mock, string) {}, ""},
+		"old commits":                 {func(m *git.Mock, p string) { m.SetLeftBehind(p, []string{"abc"}, nil) }, manifest.BlockLeft},
+		"no log":                      {func(m *git.Mock, p string) { m.SetLeftBehind(p, []string{git.NoLog}, nil) }, manifest.BlockLeft},
+		"pushed":                      {func(m *git.Mock, p string) { m.SetUnmerged(p, 1) }, ""},
+		"pushed, and no longer":       {func(m *git.Mock, p string) { m.SetUnmerged(p, 1); m.SetHeld(p, false, nil) }, manifest.BlockCommits},
+		"pushed, and cannot be told":  {func(m *git.Mock, p string) { m.SetUnmerged(p, 1); m.SetHeld(p, true, errors.New("offline")) }, manifest.BlockError},
+		"not pushed":                  {func(m *git.Mock, p string) { m.SetUnmerged(p, 1); m.SetUnpushed(p, true) }, manifest.BlockCommits},
+		"files":                       {func(m *git.Mock, p string) { m.SetDirtyFiles(p, 1); m.SetDirty(p, true) }, manifest.BlockFiles},
+		"files a pushed branch holds": {func(m *git.Mock, p string) { m.SetDirtyFiles(p, 1); m.SetWorktreeMatchesRecoverableRef(p, "origin/x") }, ""},
+		"cannot be read":              {func(m *git.Mock, p string) { m.SetLeftBehind(p, nil, errors.New("no")) }, manifest.BlockError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer withZeroGrace()()
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(bay.Path, 0o755)
+			c.do(eng.Git.(*git.Mock), bay.Path)
+			m, _ := eng.LoadManifest()
+			dock := m.FindDock("labs")
+			got := ""
+			if b := eng.EmptiedReason(dock, dock.FindBayByID(bay.ID)); b != nil {
+				got = b.Kind
+			}
+			if got != c.want {
+				t.Errorf("%q, want %q", got, c.want)
+			}
+			// The automatic close goes by it.
+			if err := eng.SurfaceClose("labs", bay.ID, bay.Surfaces[0].Name, false); err != nil {
+				t.Fatal(err)
+			}
+			eng.SyncAll()
+			m, _ = eng.LoadManifest()
+			now := m.FindDock("labs").FindBayByID(bay.ID)
+			if (now != nil) != (c.want != "") {
+				t.Fatalf("stays: %v", now != nil)
+			}
+			if now != nil && (now.CloseBlocked == nil || now.CloseBlocked.Kind != c.want) {
+				t.Errorf("recorded %+v", now.CloseBlocked)
+			}
+		})
+	}
+}
+
+// The reason recorded is what stopped the close, though it is gone by the
+// time it is recorded.
+func TestARefusedCloseRecordsWhatStoppedIt(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := &manifest.CloseBlock{Kind: manifest.BlockIgnored, Ignored: 2, IgnoredNames: ".env\nx"}
+	eng.recordRefusedClose("labs", bay.ID, &emptiedRefusal{block})
+	m, _ := eng.LoadManifest()
+	if got := m.FindDock("labs").FindBayByID(bay.ID).CloseBlocked; !got.Same(block) {
+		t.Errorf("%+v", got)
+	}
+}

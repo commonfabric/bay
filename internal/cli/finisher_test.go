@@ -186,3 +186,34 @@ func TestFinisher(t *testing.T) {
 		})
 	}
 }
+
+// x then y on a bay's own row: a change since the question stops the close.
+func TestSameContent(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "labs")
+	_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	mp := filepath.Join(dir, "manifest.json")
+	manifesttest.Save(mp, &manifest.Manifest{Version: manifest.CurrentVersion,
+		Docks: []manifest.Dock{{Name: "labs", Path: repo, Bays: []manifest.Bay{}}}})
+	g := git.NewMock()
+	g.SetGlobalIgnored(true)
+	cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
+	eng := engine.New(cfg, filepath.Join(dir, "c.toml"), mp, filepath.Join(dir, "a.json"), tmux.NewMock(), g)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(bay.Path, 0o755)
+	b := docket.BayClose{Ref: "labs/" + bay.ID, Snapshot: inspectBay(eng, "labs/"+bay.ID).Snapshot}
+	if err := sameContent(eng, b); err != nil {
+		t.Error(err)
+	}
+	g.SetLogState(bay.Path, "another")
+	if err := sameContent(eng, b); err == nil {
+		t.Error("a changed log is taken for the same")
+	}
+	b.Ref = "labs/none"
+	if err := sameContent(eng, b); err == nil {
+		t.Error("a bay that is gone is taken for the same")
+	}
+}

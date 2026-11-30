@@ -232,6 +232,25 @@ func (s *Sidebar) AskFinish(f Finish) {
 	}
 }
 
+// Idle reports whether the list waits for no key of a prompt or a line
+// being typed.
+func (s *Sidebar) Idle() bool {
+	return s.pending == "" && !s.dropping && s.following == "" && !s.typing && !s.searching && !s.command
+}
+
+// BayAsked returns the bay InspectBay is about.
+func (s *Sidebar) BayAsked() BayClose { return s.inspect }
+
+// AskBayClose asks whether to close one bay, and names what that loses.
+func (s *Sidebar) AskBayClose(b BayClose, found FinishBay) {
+	b.Snapshot = found.Snapshot
+	text, _ := Loss(b.Ref, found.Found)
+	if found.Found != nil && found.Found.Kind == manifest.BlockError {
+		text = b.Ref + ": what it would lose could not be checked (" + found.Found.Detail + ")"
+	}
+	s.bayClose, s.pending, s.details = b, "x", []string{text}
+}
+
 // FinishRequest returns the bays FinishClose asks to close.
 func (s *Sidebar) FinishRequest() Finish {
 	f := s.finish
@@ -456,14 +475,23 @@ func (b *pageBuilder) notClosed(item Item) {
 	headed := false
 	for _, ref := range liveBays(item, b.src.Facts.Missing) {
 		block := b.src.Facts.Blocks[ref]
-		if block == nil {
+		if block == nil || b.src.Facts.Windows[ref] {
 			continue
+		}
+		recorded := true
+		if found, checked := b.src.Found[ref]; checked && (found == nil || found.Kind != manifest.BlockError) {
+			if block, recorded = found, false; block == nil {
+				continue
+			}
 		}
 		if !headed {
 			b.heading("Not closed")
 			headed = true
 		}
 		b.text("bay", bayLeft(ref, block))
+		if recorded {
+			b.text("", "As last recorded, up to 15 minutes ago:")
+		}
 		b.names(ref, block)
 	}
 }
@@ -490,6 +518,8 @@ func (b *pageBuilder) halfClosed(item Item) {
 		// The names are those found now, unless that could not be told.
 		if checked && (found == nil || found.Kind != manifest.BlockError) {
 			block = found
+		} else if block != nil {
+			b.text("", "As cleanup last recorded, up to 15 minutes ago:")
 		}
 		if block == nil {
 			continue

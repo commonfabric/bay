@@ -1381,7 +1381,8 @@ func TestTheReasonOfAnEmptiedBayLastsThroughAPass(t *testing.T) {
 			"ignored no longer":                 {manifest.BlockIgnored, git.Ignored{}, 0, ""},
 			"ignored no longer, and pushed":     {manifest.BlockIgnored, git.Ignored{}, 1, ""},
 			"files no longer, ignored":          {manifest.BlockFiles, ignored, 0, manifest.BlockIgnored},
-			"commits, and no ignored files yet": {manifest.BlockCommits, git.Ignored{}, 1, manifest.BlockCommits},
+			"commits that are pushed now":       {manifest.BlockCommits, git.Ignored{}, 1, ""},
+			"files no longer, ignored, commits": {manifest.BlockFiles, ignored, 1, manifest.BlockIgnored},
 		} {
 			f := setup(t)
 			f.item.Status, f.item.Cleanup = "open", ""
@@ -1439,4 +1440,21 @@ func TestAWorktreeWithoutAFullLogIsKept(t *testing.T) {
 		}
 	}
 	f.wantKept(manifest.BlockError)
+}
+
+func TestAnOldCommitReasonOfAnEmptiedBayLasts(t *testing.T) {
+	for _, left := range [][]string{{"abc1234"}, {git.NoLog}, nil} {
+		f := setup(t)
+		f.item.Status, f.item.Cleanup = "open", ""
+		f.git.SetLeftBehind(f.path, left, nil)
+		f.change(func(b *manifest.Bay) {
+			b.Surfaces = nil
+			b.CloseBlocked = &manifest.CloseBlock{Kind: manifest.BlockLeft, Left: 1}
+		})
+		f.c.Run()
+		b := f.now()
+		if b == nil || (b.CloseBlocked != nil) != (left != nil) {
+			t.Errorf("%v: %+v", left, b)
+		}
+	}
 }

@@ -2,6 +2,7 @@ package git
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -297,7 +298,7 @@ func TestReal_LandedIsRememberedOnlyWhileTheRemoteStandsStill(t *testing.T) {
 	want := func(when string, landed bool) {
 		t.Helper()
 		for range 2 {
-			if got, err := r.landed(clone, "refs/heads/work"); err != nil || got != landed {
+			if got, err := r.Held(clone, "refs/heads/work"); err != nil || got != landed {
 				t.Errorf("%s: %v, %v", when, got, err)
 			}
 		}
@@ -309,7 +310,7 @@ func TestReal_LandedIsRememberedOnlyWhileTheRemoteStandsStill(t *testing.T) {
 	want("another commit", false)
 	gitRun(t, "-C", clone, "push", "origin", "work")
 	want("pushed again", true)
-	gitRun(t, "-C", clone, "update-ref", "-d", "refs/remotes/origin/work")
+	gitRun(t, "-C", clone, "push", "origin", "--delete", "work")
 	want("no longer on the remote", false)
 }
 
@@ -356,5 +357,169 @@ func TestReal_LeftBehindOfOneEntry(t *testing.T) {
 		if left, err := (&Real{}).LeftBehind(w); err != nil || !slices.Contains(left, sha[:9]) || len(left) != 2 {
 			t.Errorf("%v %v", left, err)
 		}
+	}
+}
+
+// A branch that the remote no longer has holds nothing, whatever the local
+// copy of it says.
+func TestReal_LeftBehindAsksTheRemote(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(t *testing.T, clone, w, remote string)
+		left int
+		err  bool
+	}{
+		"there":   {func(*testing.T, string, string, string) {}, 0, false},
+		"deleted": {func(t *testing.T, _, _, remote string) { gitRun(t, "-C", remote, "branch", "-D", "topic") }, 1, false},
+		"moved away": {func(t *testing.T, _, _, remote string) {
+			gitRun(t, "-C", remote, "update-ref", "refs/heads/topic", "topic~1")
+		}, 1, false},
+		"the local copy is gone": {func(t *testing.T, clone, _, _ string) {
+			gitRun(t, "-C", clone, "update-ref", "-d", "refs/remotes/origin/topic")
+		}, 0, false},
+		"offline": {func(t *testing.T, clone, _, _ string) {
+			gitRun(t, "-C", clone, "remote", "set-url", "origin", filepath.Join(clone, "none"))
+		}, 0, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clone, w, main := leftWorld(t)
+			remote, _ := gitOutput(clone, "remote", "get-url", "origin")
+			writeCommit(t, w, "a")
+			gitRun(t, "-C", w, "push", "-q", "origin", "HEAD:refs/heads/topic")
+			gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+			c.do(t, clone, w, remote)
+			left, err := (&Real{}).LeftBehind(w)
+			if len(left) != c.left || (err != nil) != c.err {
+				t.Errorf("%v %v", left, err)
+			}
+		})
+	}
+	// Nothing dropped: the remote is not needed.
+	clone, w, _ := leftWorld(t)
+	gitRun(t, "-C", clone, "remote", "set-url", "origin", filepath.Join(clone, "none"))
+	if left, err := (&Real{}).LeftBehind(w); err != nil || len(left) != 0 {
+		t.Errorf("%v %v", left, err)
+	}
+}
+
+func TestReal_ALogThatIsNotWholeIsSaid(t *testing.T) {
+	for name, damage := range map[string]func(line string) string{
+		"plain text":        func(string) string { return "plain text here" },
+		"one word":          func(string) string { return "x" },
+		"first hash cut":    func(l string) string { return l[:20] },
+		"second hash cut":   func(l string) string { return l[:60] },
+		"its start missing": func(l string) string { return l[50:] },
+		"lengths differ":    func(l string) string { return l[:41] + strings.Repeat("a", 64) + l[81:] },
+	} {
+		for _, at := range []int{0, 1} {
+			for _, ref := range []string{"HEAD", "refs/heads/feature"} {
+				_, w, main := leftWorld(t)
+				writeCommit(t, w, "a")
+				gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+				log, _ := gitOutput(w, "rev-parse", "--path-format=absolute", "--git-path", "logs/"+ref)
+				data, _ := os.ReadFile(log)
+				lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+				lines[at] = damage(lines[at])
+				if err := os.WriteFile(log, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if left, err := (&Real{}).LeftBehind(w); err != nil || !slices.Contains(left, NoLog) {
+					t.Errorf("%s, line %d of %s: %v %v", name, at, ref, left, err)
+				}
+			}
+		}
+	}
+}
+
+// Entries that are gone from HEAD's log, so that the others do not join up.
+func TestReal_ALogWithEntriesGoneIsNotWhole(t *testing.T) {
+	for name, do := range map[string]func(t *testing.T, w, log string, lines []string) []string{
+		"cut before the last": func(_ *testing.T, _, _ string, l []string) []string { return l[:len(l)-1] },
+		"without the first":   func(_ *testing.T, _, _ string, l []string) []string { return l[1:] },
+		"without a middle one": func(_ *testing.T, _, _ string, l []string) []string {
+			return append(l[:len(l)-2:len(l)-2], l[len(l)-1])
+		},
+		"expired": func(t *testing.T, w, _ string, _ []string) []string {
+			gitRun(t, "-C", w, "reflog", "expire", "--expire=now", "--all")
+			return nil
+		},
+	} {
+		_, w, main := leftWorld(t)
+		writeCommit(t, w, "a")
+		writeCommit(t, w, "b")
+		gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		log, _ := gitOutput(w, "rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD")
+		data, _ := os.ReadFile(log)
+		if l := do(t, w, log, strings.Split(strings.TrimSpace(string(data)), "\n")); l != nil {
+			if err := os.WriteFile(log, []byte(strings.Join(l, "\n")+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if left, err := (&Real{}).LeftBehind(w); err != nil || !slices.Contains(left, NoLog) {
+			t.Errorf("%s: %v %v", name, left, err)
+		}
+	}
+}
+
+func TestReal_ALogThatIsNotAFileIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	remote, clone := filepath.Join(dir, "remote.git"), filepath.Join(dir, "clone")
+	gitRun(t, "init", "-q", "--bare", remote)
+	if out, err := exec.Command("git", "clone", "-q", "--ref-format=reftable", remote, clone).CombinedOutput(); err != nil {
+		t.Skipf("git has no reftable: %s", out)
+	}
+	gitRun(t, "-C", clone, "-c", "user.name=a", "-c", "user.email=a", "commit", "-q", "--allow-empty", "-m", "init")
+	gitRun(t, "-C", clone, "push", "-q")
+	if left, err := (&Real{}).LeftBehind(clone); err == nil {
+		t.Errorf("%v", left)
+	}
+}
+
+// What differs only in whitespace, and a commit of nothing, is not on the
+// default branch.
+func TestReal_LeftBehindComparesToTheByte(t *testing.T) {
+	for _, what := range []string{"whitespace", "empty"} {
+		clone, w, main := leftWorld(t)
+		put := func(dir, text string) {
+			t.Helper()
+			if text == "" {
+				gitRun(t, "-C", dir, "commit", "-q", "--allow-empty", "-m", "c")
+				return
+			}
+			if err := os.WriteFile(filepath.Join(dir, "a"), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, "-C", dir, "add", "a")
+			gitRun(t, "-C", dir, "commit", "-qm", "c")
+		}
+		mine, theirs := "if x:\n  y\n", "if x:\n    y\n"
+		if what == "empty" {
+			mine, theirs = "", ""
+		}
+		put(w, mine)
+		put(clone, "other\n")
+		if what == "whitespace" {
+			gitRun(t, "-C", clone, "reset", "-q", "--hard", "HEAD~1")
+		}
+		put(clone, theirs)
+		gitRun(t, "-C", clone, "push", "-q", "origin", "HEAD:"+main)
+		gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		if left, err := (&Real{}).LeftBehind(w); err != nil || len(left) != 1 {
+			t.Errorf("%s: %v %v", what, left, err)
+		}
+	}
+}
+
+// The sixth commit changes what was approved, though five are named.
+func TestReal_LogStateChangesWithEveryEntry(t *testing.T) {
+	_, w, main := leftWorld(t)
+	seen := map[string]bool{}
+	for _, f := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		writeCommit(t, w, f)
+		gitRun(t, "-C", w, "reset", "-q", "--hard", "origin/"+main)
+		state, err := (&Real{}).LogState(w)
+		if err != nil || seen[state] {
+			t.Error(f, err)
+		}
+		seen[state] = true
 	}
 }

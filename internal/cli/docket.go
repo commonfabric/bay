@@ -838,6 +838,83 @@ func inspectFinish(row docket.Row, baysOf func(string) []string) docket.Finish {
 	return f
 }
 
+// itemsWatch says when the list has to read the items. Once it has said so
+// it goes on until they have been read.
+type itemsWatch struct {
+	links bayLinkWatch
+	stamp string
+	seen  time.Time
+	due   bool
+}
+
+func newItemsWatch(manifestFile, stamp string) *itemsWatch {
+	return &itemsWatch{links: bayLinkWatch{path: manifestFile}, stamp: stamp, due: true}
+}
+
+func (w *itemsWatch) stale() bool {
+	if w.links.changed() {
+		w.due = true
+	}
+	if info, err := os.Stat(w.stamp); err == nil && info.ModTime().After(w.seen) {
+		w.seen, w.due = info.ModTime(), true
+	}
+	return w.due
+}
+
+// read says that the items have been read.
+func (w *itemsWatch) read() { w.due = false }
+
+// listJobs runs, one at a time, work that takes too long for the list's key
+// loop. What a job returns is run by the loop.
+type listJobs struct {
+	done  chan func() string
+	doing string
+}
+
+func newListJobs() *listJobs { return &listJobs{done: make(chan func() string, 1)} }
+
+// start runs work, unless other work runs, and returns a note that says so.
+func (j *listJobs) start(what string, work func() func() string) (note string) {
+	if j.doing != "" {
+		return "still " + j.doing + "; press the key again when that is done"
+	}
+	j.doing = what
+	go func() { j.done <- work() }()
+	return what + " …"
+}
+
+// finish runs what a job returned, and returns its note.
+func (j *listJobs) finish(done func() string) (note string) {
+	j.doing = ""
+	return done()
+}
+
+// askIfThere asks when the cursor is still on the row the key was pressed
+// on, and no other prompt waits.
+func askIfThere(s *docket.Sidebar, row string, ask func()) (note string) {
+	if s.Current().Name != row || !s.Idle() {
+		return "checked; press x on the row again to be asked"
+	}
+	ask()
+	return s.Notice()
+}
+
+// lookForClose finds what closing one bay now would lose.
+func lookForClose(ref string) docket.FinishBay {
+	eng, err := newEngine()
+	if err != nil {
+		return docket.FinishBay{Ref: ref, Found: &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}}
+	}
+	return inspectBay(eng, ref)
+}
+
+func noteOf(note string, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return note
+}
+
 // finishClose closes the bays the person agreed to close. Each is closed
 // as cleanup closes one, under a claim, with what the person was shown
 // compared immediately before the removal.
@@ -907,6 +984,39 @@ func followUp(of, parent, text string) (name string, err error) {
 	return name, nil
 }
 
+// unchangedSince returns an error when a bay does not hold what the person
+// was shown.
+func unchangedSince(b docket.BayClose) error {
+	if b.Snapshot == "" {
+		return nil
+	}
+	eng, err := newEngine()
+	if err != nil {
+		return err
+	}
+	return sameContent(eng, b)
+}
+
+func sameContent(eng *engine.Engine, b docket.BayClose) error {
+	dockName, id, _ := strings.Cut(b.Ref, "/")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return err
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil || dock.FindBayByID(id) == nil {
+		return fmt.Errorf("bay %s is not found", b.Ref)
+	}
+	now, err := eng.ContentOf(dock, dock.FindBayByID(id))
+	if err != nil {
+		return err
+	}
+	if now != b.Snapshot {
+		return fmt.Errorf("%s has changed since you were asked; press x again", b.Ref)
+	}
+	return nil
+}
+
 // closeBay closes a bay with 'bay close', which refuses a bay with
 // uncommitted changes unless it is forced. A bay that no longer exists is
 // taken off its item instead.
@@ -921,6 +1031,9 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	dock, bayID, ok := strings.Cut(b.Ref, "/")
 	if !ok {
 		return "", fmt.Errorf("%s does not name a dock and a bay", b.Ref)
+	}
+	if err := unchangedSince(b); err != nil {
+		return "", err
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -1106,16 +1219,15 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}
 		fmt.Print(b.String())
 	}
-	// stale says that the items have to be read. It stays set until they
-	// have been.
-	stale := true
+	// docket rewrites the stamp whenever it changes an item.
+	watch := newItemsWatch(bayPaths().ManifestFile, filepath.Join(stateDir, "changed"))
 	reload := func() {
 		items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 		if err != nil {
 			flash(err.Error())
 			return
 		}
-		stale = false
+		watch.read()
 		sidebar.SetItems(items)
 		if order, err := docket.LoadRootOrder(stateDir); err == nil {
 			sidebar.SetRootOrder(order)
@@ -1130,19 +1242,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
-	// docket rewrites this file whenever it changes an item.
-	stamp := filepath.Join(stateDir, "changed")
-	var seen time.Time
-	if info, err := os.Stat(stamp); err == nil {
-		seen = info.ModTime()
-	}
-	// Bay's manifest holds which bay works on which item. linksSeen is the
-	// set of those links the list was last loaded with.
-	links := bayLinkWatch{path: bayPaths().ManifestFile}
-	links.changed()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 
+	jobs := newListJobs()
 	owed := false // the cursor moved and its row has not been shown
 	draw()
 	for {
@@ -1226,11 +1329,32 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case docket.ShowOpenEntries:
 				err = view.ShowPage(sidebar.Shown(), view.StatusCommand(sidebar.Asked())+" --closing")
 			case docket.InspectFinish:
-				sidebar.AskFinish(inspectFinish(sidebar.Current(), sidebar.BaysOf))
-				note = sidebar.Notice()
+				row := sidebar.Current()
+				name, _, _ := strings.Cut(row.Name, " ")
+				bays := sidebar.BaysOf(name)
+				note = jobs.start("checking "+name, func() func() string {
+					f := inspectFinish(row, func(string) []string { return bays })
+					return func() string {
+						return askIfThere(sidebar, row.Name, func() { sidebar.AskFinish(f) })
+					}
+				})
+			case docket.InspectBay:
+				row, b := sidebar.Current(), sidebar.BayAsked()
+				note = jobs.start("checking "+b.Ref, func() func() string {
+					found := lookForClose(b.Ref)
+					return func() string {
+						return askIfThere(sidebar, row.Name, func() { sidebar.AskBayClose(b, found) })
+					}
+				})
 			case docket.FinishClose:
-				note, err = finishClose(sidebar.FinishRequest())
-				reload()
+				f := sidebar.FinishRequest()
+				note = jobs.start("closing "+f.Item, func() func() string {
+					done, err := finishClose(f)
+					return func() string {
+						reload()
+						return noteOf(done, err)
+					}
+				})
 			case docket.Reopen:
 				item, level := sidebar.ReopenRequest()
 				out, runErr := runDocket("reopen", item, "--level", level)
@@ -1250,8 +1374,14 @@ func runSidebar(view *docket.View, stateDir string) error {
 					action = sidebar.GoTo(name)
 				}
 			case docket.CloseBay:
-				note, err = closeBay(sidebar.BayCloseRequest())
-				reload()
+				b := sidebar.BayCloseRequest()
+				note = jobs.start("closing "+b.Ref, func() func() string {
+					done, err := closeBay(b)
+					return func() string {
+						reload()
+						return noteOf(done, err)
+					}
+				})
 			case docket.Deeper, docket.Nearer:
 				item, level, ok := sidebar.LevelChange(action)
 				switch {
@@ -1316,6 +1446,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
 				showMessage(0, prompt)
 			}
+		case done := <-jobs.done:
+			flash(jobs.finish(done))
+			if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
+				showMessage(0, prompt)
+			}
 		case <-resized:
 		case n := <-checked:
 			checking = false
@@ -1330,12 +1465,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
-			stale = links.changed() || stale
-			if info, err := os.Stat(stamp); err == nil && info.ModTime().After(seen) {
-				seen = info.ModTime()
-				stale = true
-			}
-			if stale {
+			if watch.stale() {
 				reload()
 				changed = true
 			}

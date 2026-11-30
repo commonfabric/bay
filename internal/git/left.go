@@ -32,8 +32,10 @@ const maxSquashPaths = 500
 const maxSquashCandidates = 300
 
 // NoLog is what LeftBehind names when git's log of the worktree's HEAD is
-// missing or empty, or does not begin with the worktree's creation. What
-// was dropped there before cannot be told.
+// not whole: it is missing or empty, entries of it are missing, or a line
+// of it or of the branch's log cannot be read. What was dropped there cannot
+// be told. A log that was shortened so that its entries still join up is
+// taken for a whole one.
 const NoLog = "no log"
 
 // LeftBehind names the work that was in a worktree, that HEAD is no longer
@@ -43,9 +45,9 @@ const NoLog = "no log"
 // one that an amend, a rebase or a reset replaced included. It also names
 // each commit that a checkout moved away from, and each local branch that
 // was checked out, though a local branch holds it; a branch that is checked
-// out in any worktree is left out. What is on a remote branch, or on the
-// remote default branch as equal patches or as one squashed patch, is not
-// named. It stops at maxLeft, so a full answer may leave some out. It also
+// out in any worktree is left out. What is on a branch that the remote has
+// now, or on the remote default branch as equal patches or as one squashed
+// patch, is not named. The remote is asked only when that decides. It stops at maxLeft, so a full answer may leave some out. It also
 // names NoLog.
 func (r *Real) LeftBehind(path string) ([]string, error) {
 	head, err := r.Head(path)
@@ -56,15 +58,20 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := logEntries(path, "HEAD")
+	entries, whole, err := logEntries(path, "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	var left []string
-	if len(entries) == 0 || strings.Trim(entries[0].old, "0") != "" {
-		left = append(left, NoLog)
+	// Each entry begins where the one before it ended, from the worktree's
+	// creation to HEAD.
+	at := ""
+	for k, e := range entries {
+		whole = whole && (k == 0 && strings.Trim(e.old, "0") == "" || k > 0 && e.old == at)
+		at = e.new
 	}
-	most := maxLeft + len(left)
+	whole = whole && at == head
+	heads := r.remoteHeads(path)
+	var left []string
 	moved, names := map[string]bool{}, map[string]bool{}
 	for _, e := range entries {
 		if m := movedRe.FindStringSubmatch(e.message); m != nil {
@@ -74,12 +81,17 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 	}
 	// The branch's log goes with the branch.
 	if branch != "" {
-		more, err := logEntries(path, "refs/heads/"+branch)
+		more, readable, err := logEntries(path, "refs/heads/"+branch)
 		if err != nil {
 			return nil, err
 		}
+		whole = whole && readable
 		entries = append(entries, more...)
 	}
+	if !whole {
+		left = append(left, NoLog)
+	}
+	most := maxLeft + len(left)
 	all := map[string]bool{}
 	for _, e := range entries {
 		all[e.old], all[e.new] = true, true
@@ -104,7 +116,7 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 		if name == "" || checkedOut != "" || !names[name] {
 			continue
 		}
-		landed, err := r.landed(path, "refs/heads/"+name)
+		landed, err := r.landed(path, "refs/heads/"+name, heads)
 		if err != nil {
 			return nil, err
 		}
@@ -117,16 +129,25 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	lost, err := outside(path, all, "^"+head, "--not", "--branches", "--tags", "--remotes", "--not")
+	lost, err := outside(path, all, "^"+head, "--not", "--branches", "--tags", "--not")
 	if err != nil {
 		return nil, err
 	}
 	maps.Copy(lost, away)
+	if len(lost) > 0 {
+		on, err := heads()
+		if err != nil {
+			return nil, err
+		}
+		if lost, err = outside(path, lost, on...); err != nil {
+			return nil, err
+		}
+	}
 	for _, commit := range slices.Sorted(maps.Keys(lost)) {
 		if len(left) >= most {
 			break
 		}
-		landed, err := r.landed(path, commit)
+		landed, err := r.landed(path, commit, heads)
 		if err != nil {
 			return nil, err
 		}
@@ -140,8 +161,32 @@ func (r *Real) LeftBehind(path string) ([]string, error) {
 
 type logEntry struct{ old, new, message string }
 
-// logEntries reads git's log of a ref. A ref without a log has no entries.
-func logEntries(path, ref string) ([]logEntry, error) {
+// logEntries reads git's log of a ref. readable says whether each line is an
+// entry; those that are not are left out. A ref without a log has no
+// entries. A log that is kept in another way than as a file is an error.
+func logEntries(path, ref string) (entries []logEntry, readable bool, err error) {
+	data, err := readLog(path, ref)
+	if err != nil {
+		return nil, false, err
+	}
+	readable = true
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		// old new name <mail> time zone<tab>message
+		info, message, _ := strings.Cut(line, "\t")
+		f := strings.Fields(info)
+		if len(f) < 2 || !hashRe.MatchString(f[0]) || !hashRe.MatchString(f[1]) || len(f[0]) != len(f[1]) {
+			readable = false
+			continue
+		}
+		entries = append(entries, logEntry{f[0], f[1], message})
+	}
+	return entries, readable, nil
+}
+
+func readLog(path, ref string) ([]byte, error) {
 	logPath, err := gitOutput(path, "rev-parse", "--git-path", "logs/"+ref)
 	if err != nil {
 		return nil, err
@@ -150,39 +195,114 @@ func logEntries(path, ref string) ([]logEntry, error) {
 		logPath = filepath.Join(path, logPath)
 	}
 	data, err := os.ReadFile(logPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	if !errors.Is(err, fs.ErrNotExist) {
+		return data, err
 	}
-	if err != nil {
-		return nil, err
+	err = localCmd("git", "-C", path, "reflog", "exists", ref).Run()
+	if err == nil {
+		return nil, fmt.Errorf("git's log of %s is not a file", ref)
 	}
-	var entries []logEntry
-	for line := range strings.SplitSeq(string(data), "\n") {
-		// old new name <mail> time zone<tab>message
-		info, message, _ := strings.Cut(line, "\t")
-		if f := strings.Fields(info); len(f) > 1 {
-			entries = append(entries, logEntry{f[0], f[1], message})
-		}
+	if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return nil, fmt.Errorf("git reflog exists %s: %w", ref, err)
 	}
-	return entries, nil
+	return nil, nil
 }
+
+// LogState names the content of git's logs of a worktree: of its HEAD and
+// of the branch that is checked out.
+func (r *Real) LogState(path string) (string, error) {
+	branch, err := r.CurrentBranch(path)
+	if err != nil {
+		return "", err
+	}
+	refs := []string{"HEAD"}
+	if branch != "" {
+		refs = append(refs, "refs/heads/"+branch)
+	}
+	sum := sha256.New()
+	for _, ref := range refs {
+		data, err := readLog(path, ref)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(sum, "%q\n", data)
+	}
+	return fmt.Sprintf("%x", sum.Sum(nil)), nil
+}
+
+// Held reports whether every commit of rev is on a branch that the remote
+// has now, or on the remote default branch as equal patches or as one
+// squashed patch.
+func (r *Real) Held(path, rev string) (bool, error) {
+	return r.landed(path, rev, r.remoteHeads(path))
+}
+
+// remoteHeads returns a function that gives, as revisions to leave out, the
+// commits that the remotes' branches are at now, and the default branch as
+// it was fetched. It asks the remotes once. A commit that has not been
+// fetched holds nothing that can be told.
+func (r *Real) remoteHeads(path string) func() ([]string, error) {
+	return sync.OnceValues(func() ([]string, error) {
+		defaultBranch, err := r.DefaultBranch(path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot determine default branch: %w", err)
+		}
+		base, err := revParse(path, "refs/remotes/origin/"+defaultBranch)
+		if err != nil {
+			return nil, err
+		}
+		on := map[string]bool{"^" + base: true}
+		remotes, err := gitOutput(path, "remote")
+		if err != nil {
+			return nil, err
+		}
+		for remote := range strings.FieldsSeq(remotes) {
+			out, err := network("git", "-C", path, "ls-remote", "--heads", remote).Output()
+			if err != nil {
+				return nil, fmt.Errorf("git ls-remote %s: %w", remote, err)
+			}
+			for line := range strings.SplitSeq(string(out), "\n") {
+				if sha, _, ok := strings.Cut(line, "\t"); ok && hashRe.MatchString(sha) {
+					on["^"+sha] = true
+				}
+			}
+		}
+		return slices.Sorted(maps.Keys(on)), nil
+	})
+}
+
+// hashRe matches the whole name of an object.
+var hashRe = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // outside returns which of the commits the given revisions do not hold.
 // Commits that git no longer has are left out.
 func outside(path string, commits map[string]bool, revs ...string) (map[string]bool, error) {
 	var in strings.Builder
+	for _, rev := range revs {
+		if !strings.HasPrefix(rev, "-") {
+			in.WriteString(rev + "\n")
+		}
+	}
+	any := false
 	for c := range commits {
 		if strings.Trim(c, "0") != "" {
+			any = true
 			in.WriteString(c + "\n")
 		}
 	}
 	found := map[string]bool{}
-	if in.Len() == 0 {
+	if !any {
 		return found, nil
+	}
+	args := []string{"-C", path, "rev-list", "--ignore-missing", "--stdin"}
+	for _, rev := range revs {
+		if strings.HasPrefix(rev, "-") {
+			args = append(args, rev)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), networkTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", path, "rev-list", "--ignore-missing", "--stdin"}, revs...)...)
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Stdin = strings.NewReader(in.String())
 	out, err := cmd.Output()
 	if err != nil {
@@ -196,10 +316,18 @@ func outside(path string, commits map[string]bool, revs ...string) (map[string]b
 	return found, nil
 }
 
-// landed reports whether the commits of rev are all on remote branches, or
-// on the remote default branch as equal patches or as one squashed patch.
-func (r *Real) landed(path, rev string) (bool, error) {
-	key, err := landedKey(path, rev)
+// landed reports whether the commits of rev are all held by heads, or are on
+// the remote default branch as equal patches or as one squashed patch.
+func (r *Real) landed(path, rev string, heads func() ([]string, error)) (bool, error) {
+	on, err := heads()
+	if err != nil {
+		return false, err
+	}
+	commit, err := revParse(path, rev+"^{commit}")
+	if err != nil {
+		return false, err
+	}
+	key, err := landedKey(path, commit, on)
 	if err != nil {
 		return false, err
 	}
@@ -209,16 +337,23 @@ func (r *Real) landed(path, rev string) (bool, error) {
 	if ok {
 		return known, nil
 	}
-	ok, err = r.revLanded(path, rev)
+	lost, err := outside(path, map[string]bool{commit: true}, on...)
+	if err != nil {
+		return false, err
+	}
+	ok = len(lost) == 0
+	if !ok {
+		ok, err = r.equalPatches(path, commit)
+	}
 	if !ok && err == nil {
-		ok, err = r.squashed(path, rev)
+		ok, err = r.squashed(path, commit)
 	}
 	if err != nil {
 		return false, err
 	}
-	// The answer holds for the refs the key names. If they moved meanwhile
-	// it is of other refs, and is not kept.
-	if after, err := landedKey(path, rev); err == nil && after == key {
+	// The answer holds for the default branch the key names. If it moved
+	// meanwhile the answer is of another, and is not kept.
+	if after, err := landedKey(path, commit, r.atDefault(path, on)); err == nil && after == key {
 		landedMu.Lock()
 		if len(landedCache) >= maxLandedCache {
 			clear(landedCache)
@@ -227,6 +362,42 @@ func (r *Real) landed(path, rev string) (bool, error) {
 		landedMu.Unlock()
 	}
 	return ok, nil
+}
+
+// equalPatches reports whether each commit of rev has a commit on the
+// remote default branch with the same patch, to the byte.
+func (r *Real) equalPatches(path, rev string) (bool, error) {
+	defaultBranch, err := r.DefaultBranch(path)
+	if err != nil {
+		return false, fmt.Errorf("cannot determine default branch: %w", err)
+	}
+	remote := "origin/" + defaultBranch
+	// git cherry leaves merge commits out.
+	merges, err := gitOutput(path, "rev-list", "--merges", "--max-count=1", remote+".."+rev)
+	if err != nil || merges != "" {
+		return false, err
+	}
+	out, err := gitOutput(path, "cherry", remote, rev)
+	if err != nil {
+		return false, err
+	}
+	var equal []string
+	for line := range strings.SplitSeq(out, "\n") {
+		mark, commit, _ := strings.Cut(line, " ")
+		if mark == "+" {
+			return false, nil
+		}
+		if commit != "" {
+			equal = append(equal, commit)
+		}
+	}
+	// git cherry ignores whitespace, and takes empty commits for equal.
+	for _, commit := range equal {
+		if ok, err := r.onDefault(path, remote, commit+"^", commit); !ok || err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // landedCache holds the answers of landed. An answer depends on the commit,
@@ -238,21 +409,23 @@ var (
 
 const maxLandedCache = 5000
 
-// landedKey names what an answer of landed depends on.
-func landedKey(path, rev string) (string, error) {
-	commit, err := gitOutput(path, "rev-parse", "--verify", rev+"^{commit}")
-	if err != nil {
-		return "", err
+// atDefault is heads with the default branch as it is now.
+func (r *Real) atDefault(path string, heads []string) []string {
+	if defaultBranch, err := r.DefaultBranch(path); err == nil {
+		if base, err := revParse(path, "refs/remotes/origin/"+defaultBranch); err == nil && slices.Contains(heads, "^"+base) {
+			return heads
+		}
 	}
+	return nil
+}
+
+// landedKey names what an answer of landed depends on.
+func landedKey(path, commit string, heads []string) (string, error) {
 	repo, err := gitOutput(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", err
 	}
-	refs, err := gitOutput(path, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", "refs/remotes")
-	if err != nil {
-		return "", err
-	}
-	return commit + " " + repo + " " + fmt.Sprintf("%x", sha256.Sum256([]byte(refs))), nil
+	return commit + " " + repo + " " + fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(heads, " ")))), nil
 }
 
 // squashed reports whether the whole change of rev is in one commit of the
@@ -267,6 +440,12 @@ func (r *Real) squashed(path, rev string) (bool, error) {
 	if err != nil {
 		return false, nil // no common history
 	}
+	return r.onDefault(path, remote, base, rev)
+}
+
+// onDefault reports whether the change from base to rev is in one commit of
+// the remote default branch, to the byte. A change of nothing is not.
+func (r *Real) onDefault(path, remote, base, rev string) (bool, error) {
 	out, err := gitOutput(path, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, rev)
 	if err != nil {
 		return false, err
@@ -320,7 +499,7 @@ func patchIDs(path string, args ...string) (map[string]bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), networkTimeout)
 	defer cancel()
 	show := exec.CommandContext(ctx, "git", append([]string{"-C", path}, args...)...)
-	ids := exec.CommandContext(ctx, "git", "-C", path, "patch-id", "--stable")
+	ids := exec.CommandContext(ctx, "git", "-C", path, "patch-id", "--verbatim")
 	pipe, err := show.StdoutPipe()
 	if err != nil {
 		return nil, err

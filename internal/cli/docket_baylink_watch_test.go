@@ -103,3 +103,35 @@ func TestBayLinkWatch_ABayThatIsRemoved(t *testing.T) {
 		}
 	}
 }
+
+func TestItemsWatchGoesOnUntilTheItemsAreRead(t *testing.T) {
+	dir := t.TempDir()
+	path, stamp := filepath.Join(dir, "manifest.json"), filepath.Join(dir, "changed")
+	w := newItemsWatch(path, stamp)
+	want := func(when string, stale bool) {
+		t.Helper()
+		for range 3 {
+			if w.stale() != stale {
+				t.Errorf("%s: %v", when, !stale)
+			}
+		}
+	}
+	want("at first", true)
+	w.read()
+	want("once read", false)
+	if err := manifest.LockedUpdate(path, func(m *manifest.Manifest) error {
+		m.Docks = []manifest.Dock{{Name: "lab", Bays: []manifest.Bay{{ID: "b1", Item: "job"}}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want("a bay has an item", true)
+	w.read()
+	want("once read again", false)
+	if err := os.WriteFile(stamp, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want("docket changed an item", true)
+	w.read()
+	want("once read at last", false)
+}

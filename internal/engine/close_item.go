@@ -75,7 +75,11 @@ func (e *Engine) ContentOf(dock *manifest.Dock, bay *manifest.Bay) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return snapshot + " " + ignored.Hash + " " + strings.Join(left, ","), nil
+	logs, err := e.Git.LogState(bay.Path)
+	if err != nil {
+		return "", err
+	}
+	return snapshot + " " + logs + " " + ignored.Hash + " " + strings.Join(left, ","), nil
 }
 
 // InspectClose says what closing the bay would lose, from git alone: its
@@ -528,30 +532,78 @@ func (e *Engine) recordRefusedClose(dockName, bayID string, cause error) {
 	if bay == nil {
 		return
 	}
-	block := e.InspectClose(dock, bay)
-	// What was left behind, and commits that are pushed, do not stop the
-	// close of an emptied bay.
-	var ignored *ignoredFiles
-	if errors.As(cause, &ignored) {
-		if block == nil || block.Kind == manifest.BlockError {
-			block = &manifest.CloseBlock{}
-		}
-		block.Kind, block.Ignored, block.IgnoredNames = manifest.BlockIgnored, ignored.found.Count, lineOf(ignored.found.Names)
-	} else if block == nil || block.Kind == manifest.BlockError || block.Kind == manifest.BlockIgnored || block.Kind == manifest.BlockLeft {
+	var refused *emptiedRefusal
+	block := (*manifest.CloseBlock)(nil)
+	if errors.As(cause, &refused) {
+		block = refused.block
+	} else {
+		block = e.EmptiedReason(dock, bay)
+	}
+	if block == nil || (refused == nil && block.Kind == manifest.BlockError) {
 		block = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: cause.Error()}
 	}
 	_ = e.SetCloseBlock(dockName, bayID, "", block)
 }
 
-// ignoredFiles stops the close of an emptied bay.
-type ignoredFiles struct{ found git.Ignored }
+// EmptiedReason says what stops the close of a bay whose last window went
+// away, or nil. It is what InspectClose finds, except that commits which are
+// pushed, and a tree that a pushed branch holds, do not stop it. Commits
+// count as pushed while the remote has them.
+func (e *Engine) EmptiedReason(dock *manifest.Dock, bay *manifest.Bay) *manifest.CloseBlock {
+	block := e.InspectClose(dock, bay)
+	if block == nil || block.Kind == manifest.BlockError {
+		return block
+	}
+	failed := func(err error) *manifest.CloseBlock {
+		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
+	}
+	if block.Files > 0 {
+		_, blocking, err := e.CheckDirtyChanges(bay)
+		if err != nil {
+			return failed(err)
+		}
+		if blocking {
+			block.Kind = manifest.BlockFiles
+			return block
+		}
+	}
+	if block.Commits > 0 {
+		unlanded, err := e.HasUnlandedCommits(bay)
+		if err != nil {
+			return failed(err)
+		}
+		if !unlanded && !e.localHeadInMergedPR(bay) {
+			held, err := e.Git.Held(bay.Path, "HEAD")
+			if err != nil {
+				return failed(err)
+			}
+			unlanded = !held
+		}
+		if unlanded {
+			block.Kind = manifest.BlockCommits
+			return block
+		}
+	}
+	switch {
+	case block.Ignored > 0:
+		block.Kind = manifest.BlockIgnored
+	case block.Left > 0 || block.NoLog:
+		block.Kind = manifest.BlockLeft
+	default:
+		return nil
+	}
+	return block
+}
 
-func (*ignoredFiles) Error() string { return "it holds files that git ignores" }
+// emptiedRefusal stops the close of an emptied bay.
+type emptiedRefusal struct{ block *manifest.CloseBlock }
 
-// closeEmptied closes a bay whose last window went away, unless its
-// worktree holds files that git ignores and that cannot be made again.
+func (r *emptiedRefusal) Error() string { return "closing it would lose something: " + r.block.Short() }
+
+// closeEmptied closes a bay whose last window went away, unless
+// EmptiedReason finds a reason not to.
 func (e *Engine) closeEmptied(dockName, bayID string) error {
-	return e.bayClose(dockName, bayID, false, removal{keepIgnored: true}, nil)
+	return e.bayClose(dockName, bayID, false, removal{emptied: true}, nil)
 }
 
 // itemMarked reports whether cleanup alone decides about a bay.
