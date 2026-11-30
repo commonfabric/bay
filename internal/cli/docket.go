@@ -874,6 +874,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 	if info, err := os.Stat(stamp); err == nil {
 		seen = info.ModTime()
 	}
+	// Bay's manifest holds which bay works on which item. linksSeen is the
+	// set of those links the list was last loaded with.
+	links := bayLinkWatch{path: bayPaths().ManifestFile}
+	links.changed()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 
@@ -1035,8 +1039,12 @@ func runSidebar(view *docket.View, stateDir string) error {
 		case <-tick.C:
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
 			changed = sidebar.SetStates(windows.states) || changed
+			stale := links.changed()
 			if info, err := os.Stat(stamp); err == nil && info.ModTime().After(seen) {
 				seen = info.ModTime()
+				stale = true
+			}
+			if stale {
 				reload()
 				changed = true
 			}
@@ -1049,6 +1057,38 @@ func runSidebar(view *docket.View, stateDir string) error {
 }
 
 // lookupBay returns the bay named "dock/bay" in the manifest, or nil.
+// bayLinkWatch reports when the links between bays and items in bay's
+// manifest change. The manifest is rewritten often for other reasons, so
+// the links are compared, not the file's time alone.
+type bayLinkWatch struct {
+	path  string
+	read  time.Time
+	links string
+}
+
+// changed reads the manifest when its file has changed and reports whether
+// its links differ from those of the last call.
+func (w *bayLinkWatch) changed() bool {
+	info, err := os.Stat(w.path)
+	if err != nil || info.ModTime().Equal(w.read) {
+		return false
+	}
+	m, err := manifest.Load(w.path)
+	if err != nil {
+		return false
+	}
+	w.read = info.ModTime()
+	var b strings.Builder
+	for _, l := range docket.BayLinksFromManifest(m) {
+		b.WriteString(l.Ref + "\t" + l.Item + "\t" + l.Role + "\n")
+	}
+	if b.String() == w.links {
+		return false
+	}
+	w.links = b.String()
+	return true
+}
+
 func lookupBay(manifestFile, ref string) *manifest.Bay {
 	dockName, bayID, ok := strings.Cut(ref, "/")
 	if !ok {
