@@ -506,3 +506,13 @@ func TestIgnoredFilesAreNamedAndNeedThePerson(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+func TestLossNamesUncommittedFiles(t *testing.T) {
+	b := &manifest.CloseBlock{Kind: manifest.BlockFiles, Files: 2, FileNames: "a\nb"}
+	if text, force := Loss("bay/b5", b); !force || !strings.Contains(text, "2 uncommitted files (a, b)") {
+		t.Error(text, force)
+	}
+	if text := bayLeft("bay/b5", b); !strings.Contains(text, "(a, b)") {
+		t.Error(text)
+	}
+}

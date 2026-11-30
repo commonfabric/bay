@@ -28,8 +28,16 @@ func surfacesOf(bay *manifest.Bay) string {
 	return b.String()
 }
 
-// maxIgnoredNames is how many ignored names a reason holds.
-const maxIgnoredNames = 30
+// maxNames is how many names a reason holds.
+const maxNames = 30
+
+// lineOf lists names one to a line, and counts those left out.
+func lineOf(names []string) string {
+	if len(names) > maxNames {
+		names = append(append([]string{}, names[:maxNames]...), fmt.Sprintf("and %d more", len(names)-maxNames))
+	}
+	return strings.Join(names, "\n")
+}
 
 // Ignored finds what git ignores in the bay's worktree, apart from what
 // can be made again.
@@ -77,7 +85,7 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 	if err != nil {
 		return failed(err)
 	}
-	files, err := e.Git.DirtyFiles(bay.Path)
+	dirty, err := e.Git.DirtyNames(bay.Path)
 	if err != nil {
 		return failed(err)
 	}
@@ -89,12 +97,9 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 	if err != nil {
 		return failed(err)
 	}
-	names := ignored.Names
-	if len(names) > maxIgnoredNames {
-		names = append(append([]string{}, names[:maxIgnoredNames]...), fmt.Sprintf("and %d more", len(names)-maxIgnoredNames))
-	}
-	block := &manifest.CloseBlock{Files: files, Commits: commits, Branch: branch,
-		Ignored: ignored.Count, IgnoredNames: strings.Join(names, "\n")}
+	files := len(dirty)
+	block := &manifest.CloseBlock{Files: files, FileNames: lineOf(dirty), Commits: commits, Branch: branch,
+		Ignored: ignored.Count, IgnoredNames: lineOf(ignored.Names)}
 	if bay.Worktree != nil {
 		block.PR = bay.Worktree.PR
 	}

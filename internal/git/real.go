@@ -334,14 +334,30 @@ func (r *Real) UnmergedCommits(path string) (int, error) {
 
 // DirtyFiles counts the files with uncommitted changes.
 func (r *Real) DirtyFiles(path string) (int, error) {
-	out, err := gitOutput(path, "status", "--porcelain", "--untracked-files=all")
+	names, err := r.DirtyNames(path)
+	return len(names), err
+}
+
+// DirtyNames names the files with uncommitted changes.
+func (r *Real) DirtyNames(path string) ([]string, error) {
+	// Each entry is two letters, a space and a name; a rename is followed
+	// by the old name. The first letter may be a space.
+	out, err := exec.Command("git", "-C", path, "status", "--porcelain", "-z", "--untracked-files=all").Output()
 	if err != nil {
-		return 0, err
+		return nil, fmt.Errorf("git status: %w", err)
 	}
-	if out == "" {
-		return 0, nil
+	var names []string
+	entries := strings.Split(string(out), "\x00")
+	for i := 0; i < len(entries); i++ {
+		if len(entries[i]) < 4 {
+			continue
+		}
+		names = append(names, entries[i][3:])
+		if entries[i][0] == 'R' || entries[i][0] == 'C' {
+			i++
+		}
 	}
-	return len(strings.Split(out, "\n")), nil
+	return names, nil
 }
 
 // Head returns the commit HEAD names.

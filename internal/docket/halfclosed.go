@@ -134,6 +134,15 @@ func openBeneath(items map[string]Item, rootOrder []string, name string) []strin
 	return open
 }
 
+// filesText counts and names the uncommitted files of a reason.
+func filesText(b *manifest.CloseBlock) string {
+	text := count(b.Files, "uncommitted file")
+	if b.FileNames != "" {
+		text += " (" + strings.ReplaceAll(b.FileNames, "\n", ", ") + ")"
+	}
+	return text
+}
+
 // ignoredText counts and names the ignored files of a reason.
 func ignoredText(b *manifest.CloseBlock) string {
 	return count(b.Ignored, "ignored file") + " (" + strings.ReplaceAll(b.IgnoredNames, "\n", ", ") + ")"
@@ -151,7 +160,7 @@ func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 	}
 	var parts []string
 	if b.Files > 0 {
-		parts = append(parts, "loses "+count(b.Files, "uncommitted file"))
+		parts = append(parts, "loses "+filesText(b))
 	}
 	if b.Ignored > 0 {
 		parts = append(parts, "loses "+ignoredText(b))
@@ -181,6 +190,9 @@ type FinishBay struct {
 	Found *manifest.CloseBlock
 	// Snapshot names the content the bay had then.
 	Snapshot string
+	// Foreign names a window or pane that the bay records and that is not
+	// shown to be its own. Such a bay is not closed.
+	Foreign string
 	// Session is what runs in the bay, which the close ends; empty when
 	// nothing does.
 	Session string
@@ -197,7 +209,9 @@ func (s *Sidebar) AskFinish(f Finish) {
 	s.details = []string{"ends their worktrees, windows and sessions now:"}
 	for _, b := range f.Bays {
 		text, _ := Loss(b.Ref, b.Found)
-		if b.Session != "" {
+		if b.Foreign != "" {
+			text = b.Ref + ": not closed, because " + b.Foreign + " is not shown to be its own"
+		} else if b.Session != "" {
 			text += "; ends what runs there (" + b.Session + ")"
 		}
 		s.details = append(s.details, text)
@@ -377,7 +391,7 @@ func bayLeft(ref string, b *manifest.CloseBlock) string {
 	}
 	var parts []string
 	if b.Files > 0 {
-		parts = append(parts, count(b.Files, "uncommitted file"))
+		parts = append(parts, filesText(b))
 	}
 	if b.Ignored > 0 {
 		parts = append(parts, ignoredText(b))

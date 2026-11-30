@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -232,6 +233,7 @@ type bayWindows struct {
 	windows map[string][]string
 	states  map[string]string               // for each bay with a lifecycle state, the state word
 	blocks  map[string]*manifest.CloseBlock // for each bay that could not be closed, why
+	links   []docket.BayLink                // the bays and the items they name
 }
 
 func (b *bayWindows) load() map[string][]string {
@@ -249,6 +251,7 @@ func (b *bayWindows) load() map[string][]string {
 	}
 	b.read, b.windows, b.states = info.ModTime(), map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
+	b.links = docket.BayLinksFromManifest(m)
 	for _, dock := range m.Docks {
 		for _, bay := range dock.Bays {
 			if bay.CloseBlocked != nil {
@@ -659,6 +662,18 @@ func fitPopup(want, room int) int {
 	return want
 }
 
+// showMessage shows text on the terminal's bottom row for so many
+// milliseconds, or until a key when 0. -C keeps the panes drawn meanwhile;
+// a tmux that does not have it gets the message without.
+func showMessage(millis int, text string) { showMessageWith(realTmux, millis, text) }
+
+func showMessageWith(tmux func(...string) (string, error), millis int, text string) {
+	args := []string{"-d", fmt.Sprint(millis), tmuxText(text)}
+	if _, err := tmux(append([]string{"display-message", "-C"}, args...)...); err != nil {
+		_, _ = tmux(append([]string{"display-message"}, args...)...)
+	}
+}
+
 // readKeys sends the name of each key and mouse press read from the
 // terminal, as docket.ParseKeys names them.
 // closeArgs are docket's arguments for closing an item.
@@ -724,6 +739,36 @@ func inspectBay(eng *engine.Engine, ref string) docket.FinishBay {
 	return found
 }
 
+// foreignWindow names a window or pane that the bay records and that is
+// not shown to be its own, or "" when there is none. tmux gives its ids out
+// again after its server restarts.
+func foreignWindow(eng *engine.Engine, ref string) string {
+	dockName, id, _ := strings.Cut(ref, "/")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return err.Error()
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil || dock.FindBayByID(id) == nil {
+		return "its record"
+	}
+	panes, err := eng.BayPanes(dock, dock.FindBayByID(id))
+	if err != nil {
+		return err.Error()
+	}
+	return panes.Foreign
+}
+
+// stillClosed reports whether docket has the item as closed.
+func stillClosed(name string) bool {
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return false
+	}
+	items, err := docket.LoadItems(stateDir)
+	return err == nil && items[name].Status == "closed"
+}
+
 // baySession says what runs in a bay's windows, or "" when nothing does.
 func baySession(eng *engine.Engine, ref string) string {
 	dockName, id, _ := strings.Cut(ref, "/")
@@ -763,6 +808,7 @@ func inspectFinish(row docket.Row, baysOf func(string) []string) docket.Finish {
 		} else {
 			found = inspectBay(eng, ref)
 			found.Session = baySession(eng, ref)
+			found.Foreign = foreignWindow(eng, ref)
 		}
 		f.Bays = append(f.Bays, found)
 	}
@@ -782,15 +828,24 @@ func finishClose(f docket.Finish) (note string, err error) {
 		item, _, _ := eng.BayItem(dock, id)
 		now := inspectBay(eng, ref)
 		now.Session = baySession(eng, ref)
+		now.Foreign = foreignWindow(eng, ref)
 		return now, item
-	}, closeBay)
+	}, func() bool { return stillClosed(f.Item) }, closeBay)
 }
 
-func finishWith(f docket.Finish, inspect func(ref string) (docket.FinishBay, string), closeOne func(docket.BayClose) (string, error)) (note string, err error) {
+func finishWith(f docket.Finish, inspect func(ref string) (docket.FinishBay, string), closed func() bool, closeOne func(docket.BayClose) (string, error)) (note string, err error) {
 	var left []string
 	for _, b := range f.Bays {
 		now, item := inspect(b.Ref)
 		found := now.Found
+		// Read last, so that little time is left for a reopen.
+		if !closed() {
+			return "", errors.New(f.Item + " is open again, so its bays are left")
+		}
+		if now.Foreign != "" {
+			left = append(left, b.Ref+" is left: "+now.Foreign+" is not shown to be its own")
+			continue
+		}
 		if item != f.Item {
 			left = append(left, b.Ref+" no longer works on "+f.Item)
 			continue
@@ -993,7 +1048,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// and whether or not the list can be seen. The list has no line for it.
 	flash := func(text string) {
 		if text != "" {
-			_, _ = realTmux("display-message", "-d", fmt.Sprint(noticeMillis), tmuxText(strings.Join(strings.Fields(text), " ")))
+			showMessage(noticeMillis, strings.Join(strings.Fields(text), " "))
 		}
 	}
 	note := ""
@@ -1058,6 +1113,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
+	shownLinks := windows.links
 	// docket rewrites this file whenever it changes an item.
 	stamp := filepath.Join(stateDir, "changed")
 	var seen time.Time
@@ -1238,7 +1294,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			// A prompt whose keys the list cannot show is shown in full on
 			// the terminal's bottom row, until the key is pressed.
 			if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
-				_, _ = realTmux("display-message", "-d", "0", tmuxText(prompt))
+				showMessage(0, prompt)
 			}
 		case <-resized:
 		case n := <-checked:
@@ -1254,6 +1310,12 @@ func runSidebar(view *docket.View, stateDir string) error {
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
+			// A bay that came, went or changed its item changes the rows.
+			if !slices.Equal(windows.links, shownLinks) {
+				shownLinks = windows.links
+				reload()
+				changed = true
+			}
 			if info, err := os.Stat(stamp); err == nil && info.ModTime().After(seen) {
 				seen = info.ModTime()
 				reload()

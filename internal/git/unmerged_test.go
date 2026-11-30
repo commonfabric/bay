@@ -3,6 +3,7 @@ package git
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -186,5 +187,23 @@ func TestReal_PRBaseIsDefault(t *testing.T) {
 		if got, err := r.PRBaseIsDefault(clone, "#7"); err != nil || got != want {
 			t.Errorf("%s: %v, %v", base, got, err)
 		}
+	}
+}
+
+func TestReal_DirtyNames(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := &Real{}
+	writeCommit(t, clone, "a")
+	writeCommit(t, clone, "b")
+	if err := os.WriteFile(filepath.Join(clone, "a"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "mv", "b", "c")
+	if err := os.WriteFile(filepath.Join(clone, "new one"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	names, err := r.DirtyNames(clone)
+	if err != nil || strings.Join(names, "|") != "a|c|new one" {
+		t.Errorf("%q, %v", names, err)
 	}
 }

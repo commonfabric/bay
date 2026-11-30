@@ -55,6 +55,7 @@ func TestFinishForcesOnlyWhatThePersonWasShown(t *testing.T) {
 				func(string) (docket.FinishBay, string) {
 					return docket.FinishBay{Found: c.now, Snapshot: c.snapshot}, c.item
 				},
+				func() bool { return true },
 				func(b docket.BayClose) (string, error) {
 					forced = append(forced, b.Force)
 					if c.refuse && !b.Force {
@@ -81,9 +82,46 @@ func TestFinishEndsOnlyASessionThePersonWasShown(t *testing.T) {
 		closed := false
 		_, err := finishWith(docket.Finish{Item: "job", Bays: []docket.FinishBay{{Ref: "bay/b5", Session: c.shown}}},
 			func(string) (docket.FinishBay, string) { return docket.FinishBay{Session: c.now}, "job" },
-			func(docket.BayClose) (string, error) { closed = true; return "", nil })
+			func() bool { return true }, func(docket.BayClose) (string, error) { closed = true; return "", nil })
 		if closed != c.closes || (err == nil) != c.closes {
 			t.Errorf("%+v: closed %v, %v", c, closed, err)
+		}
+	}
+}
+
+func TestFinishLeavesAReopenedItemAndAWindowThatIsNotTheBays(t *testing.T) {
+	for name, c := range map[string]struct {
+		closed  bool
+		foreign string
+	}{"reopened": {false, ""}, "foreign": {true, "window @3"}} {
+		t.Run(name, func(t *testing.T) {
+			_, err := finishWith(docket.Finish{Item: "job", Bays: []docket.FinishBay{{Ref: "bay/b5"}}},
+				func(string) (docket.FinishBay, string) { return docket.FinishBay{Foreign: c.foreign}, "job" },
+				func() bool { return c.closed },
+				func(docket.BayClose) (string, error) { t.Error("closed"); return "", nil })
+			if err == nil {
+				t.Error("no error")
+			}
+		})
+	}
+}
+
+func TestShowMessageKeepsThePanesDrawn(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		var calls []string
+		showMessageWith(func(args ...string) (string, error) {
+			calls = append(calls, args[1])
+			if old && args[1] == "-C" {
+				return "", errors.New("unknown flag")
+			}
+			return "", nil
+		}, 3000, "text")
+		want := []string{"-C"}
+		if old {
+			want = []string{"-C", "-d"}
+		}
+		if !slices.Equal(calls, want) {
+			t.Errorf("old %v: %v", old, calls)
 		}
 	}
 }

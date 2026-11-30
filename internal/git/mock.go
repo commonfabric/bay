@@ -308,6 +308,15 @@ func (m *Mock) DirtyFiles(path string) (int, error) {
 	return m.repo(path).dirtyFiles, nil
 }
 
+func (m *Mock) DirtyNames(path string) ([]string, error) {
+	m.record("DirtyNames", path)
+	var names []string
+	for i := range m.repo(path).dirtyFiles {
+		names = append(names, fmt.Sprintf("file%d", i+1))
+	}
+	return names, nil
+}
+
 func (m *Mock) Head(path string) (string, error) {
 	m.record("Head", path)
 	return m.repo(path).head, nil

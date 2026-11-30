@@ -18,6 +18,8 @@ type CloseBlock struct {
 	Kind   string `json:"kind"`
 	Detail string `json:"detail,omitempty"` // on BlockSession and BlockError, what was found
 	Files  int    `json:"files,omitempty"`
+	// FileNames names the uncommitted files, one to a line.
+	FileNames string `json:"file_names,omitempty"`
 	// Ignored counts the files that git ignores, and IgnoredNames names
 	// them, one to a line, a folder with the number of files in it.
 	Ignored      int    `json:"ignored,omitempty"`

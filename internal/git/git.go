@@ -71,6 +71,8 @@ type Interface interface {
 	// DirtyFiles counts the files with uncommitted changes, untracked
 	// files included.
 	DirtyFiles(path string) (int, error)
+	// DirtyNames names those files.
+	DirtyNames(path string) ([]string, error)
 	// Head returns the commit HEAD names.
 	Head(path string) (string, error)
 	// Snapshot names the whole content of a worktree: HEAD, the branch, the
