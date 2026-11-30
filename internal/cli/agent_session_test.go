@@ -317,6 +317,9 @@ func TestInstallSessionHooks(t *testing.T) {
 	if _, err := os.Stat(shared); !os.IsNotExist(err) {
 		t.Errorf("stat = %v", err)
 	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link was replaced")
+	}
 }
 
 // The command holds whatever other settings and hooks the user has.
