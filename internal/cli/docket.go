@@ -216,6 +216,7 @@ var styles = map[string]string{
 	"key":      barKey,
 	"waiting":  "\x1b[1;38;5;208m",
 	"shown":    shownStyle,
+	"twin":     twinStyle,
 	"match":    "\x1b[1;7m",
 	"heading":  "\x1b[1m",
 }
@@ -327,8 +328,12 @@ const (
 	// shownStyle draws the row the right side shows while the cursor is
 	// on another row: white text on a grey background.
 	shownStyle = "\x1b[48;5;240;38;5;255m"
-	barKey     = "\x1b[22;1m"
-	barText    = "\x1b[22;2m"
+	// twinStyle draws the other copy of the cursor's row, in the hotlist or
+	// in the tree: a darker grey background than shownStyle's. The row's
+	// spans keep their own colors on it.
+	twinStyle = "\x1b[48;5;236;38;5;252m"
+	barKey    = "\x1b[22;1m"
+	barText   = "\x1b[22;2m"
 )
 
 // barSpan returns one span of a bar with its terminal codes. The name of
@@ -345,11 +350,16 @@ func barSpan(span docket.Span) string {
 }
 
 // styled returns a line with the terminal codes for its styles.
-func styled(line docket.Line) string {
+func styled(line docket.Line) string { return styledOn(line, "") }
+
+// styledOn returns a line with the terminal codes for its styles, over the
+// given codes, which stay in effect between and after the styled spans.
+func styledOn(line docket.Line, base string) string {
 	var b strings.Builder
+	b.WriteString(base)
 	for _, span := range line.Spans {
 		if code := styles[span.Style]; code != "" {
-			b.WriteString(code + span.Text + "\x1b[0m")
+			b.WriteString(code + span.Text + "\x1b[0m" + base)
 		} else {
 			b.WriteString(span.Text)
 		}
@@ -832,6 +842,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 				b.WriteString("\x1b[7m" + text + pad + "\x1b[0m")
 			case line.Shown:
 				b.WriteString(shownStyle + text + pad + "\x1b[0m")
+			case line.Twin:
+				b.WriteString(styledOn(line, twinStyle) + pad + "\x1b[0m")
 			case line.Bar:
 				b.WriteString(barStyle)
 				for _, span := range line.Spans {
@@ -874,6 +886,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 	if info, err := os.Stat(stamp); err == nil {
 		seen = info.ModTime()
 	}
+	// Bay's manifest holds which bay works on which item. linksSeen is the
+	// set of those links the list was last loaded with.
+	links := bayLinkWatch{path: bayPaths().ManifestFile}
+	links.changed()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 
@@ -1011,7 +1027,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 					row := sidebar.Current()
 					note = row.Name
 					if row.Area {
-						note = "area: " + row.Title
+						note = "area: " + row.Name
 					}
 				}
 			}
@@ -1035,8 +1051,12 @@ func runSidebar(view *docket.View, stateDir string) error {
 		case <-tick.C:
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
 			changed = sidebar.SetStates(windows.states) || changed
+			stale := links.changed()
 			if info, err := os.Stat(stamp); err == nil && info.ModTime().After(seen) {
 				seen = info.ModTime()
+				stale = true
+			}
+			if stale {
 				reload()
 				changed = true
 			}
@@ -1049,6 +1069,38 @@ func runSidebar(view *docket.View, stateDir string) error {
 }
 
 // lookupBay returns the bay named "dock/bay" in the manifest, or nil.
+// bayLinkWatch reports when the links between bays and items in bay's
+// manifest change. The manifest is rewritten often for other reasons, so
+// the links are compared, not the file's time alone.
+type bayLinkWatch struct {
+	path  string
+	read  time.Time
+	links string
+}
+
+// changed reads the manifest when its file has changed and reports whether
+// its links differ from those of the last call.
+func (w *bayLinkWatch) changed() bool {
+	info, err := os.Stat(w.path)
+	if err != nil || info.ModTime().Equal(w.read) {
+		return false
+	}
+	m, err := manifest.Load(w.path)
+	if err != nil {
+		return false
+	}
+	w.read = info.ModTime()
+	var b strings.Builder
+	for _, l := range docket.BayLinksFromManifest(m) {
+		b.WriteString(l.Ref + "\t" + l.Item + "\t" + l.Role + "\n")
+	}
+	if b.String() == w.links {
+		return false
+	}
+	w.links = b.String()
+	return true
+}
+
 func lookupBay(manifestFile, ref string) *manifest.Bay {
 	dockName, bayID, ok := strings.Cut(ref, "/")
 	if !ok {
