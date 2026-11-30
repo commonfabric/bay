@@ -525,7 +525,8 @@ func TestIntegration_DroppedCommitsKeepTheBay(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			w := realWorld(t)
 			git := func(args ...string) string { return w.run(w.bay.Path, "git", args...) }
-			branch := git("symbolic-ref", "--short", "HEAD")
+			const branch = "work"
+			git("checkout", "-q", "-b", branch)
 			commit := func() string {
 				w.write(filepath.Join(w.bay.Path, "work.txt"), "work")
 				git("add", "work.txt")
