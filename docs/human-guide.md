@@ -183,7 +183,7 @@ A **bay** is a working directory with metadata. Three types:
 Each bay has three identity concepts:
 
 - An **ID** like `b1001`, `b1002`, `b1003` — the stable handle. Set at creation,
-  never changes, unique within a dock. Every command that targets a
+  never changes. Every command that targets a
   bay takes the ID: `bay close b1001`, `bay show b1001`,
   `bay edit b1001`. The ID matches the on-disk directory basename for
   worktree bays (so `~/projects/myproject-worktrees/b1001` is
@@ -211,16 +211,20 @@ This single label is what every human surface shows — the bay picker
 output keeps `id` and `name` as separate fields so scripts can use
 them independently.
 
-A bay's ID is a number over all docks, from `b1001` up. It stays with the
-bay for life and is not given to another bay after the bay closes, so an ID
-in a record or a message always means the same bay. Bay keeps the next number
-in its manifest. Each time it gives one out it also looks at the manifest's
-bays, closed bays, worktree folders and docket's items, and goes above the
-highest it finds (an item's text counts only up to 1,000 above the rest),
-so a manifest restored from a backup gives out no number
-that one of them holds. A bay made before this has an ID below `b1001`, which
-it keeps until it closes. Before the first number is written, bay copies the
-manifest to `manifest.json.before-bay-numbers`.
+A new bay's ID is a number over all docks, from `b1001` up. It stays with
+the bay for life and is not given to another bay after the bay closes. A bay
+made before this has an ID below `b1001`, which it keeps until it closes;
+such an ID may have had an earlier bay.
+
+The next number is kept in `next-bay-number`, beside the manifest. Restoring
+a manifest backup does not change it. If the file is lost, bay works the
+number out from the manifest, closed bays, worktree folders and docket's
+items. When one of those cannot be read, or names a number far above any
+bay's, `bay new` stops and says which, and you write a number above every
+bay's to the file. Replace every older `bay` program, and restart `bay
+monitor`, when you install this: an older one can give a number of its own
+choice to a `--dir` bay. If that is the number of a bay being made, `bay
+new` stops and says so.
 
 Bays can also carry a **description** — commit-message-style
 text with two parts:

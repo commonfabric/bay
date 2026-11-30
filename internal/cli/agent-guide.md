@@ -59,7 +59,7 @@ through to a cross-dock search (which errors on ambiguity).
 A bay also has a **path** — the on-disk working directory. For
 worktree bays it is a subdir named by the bay's ID (`b1001`, `b1002`,
 ...) under the dock's worktree dir. A closed bay's folder name is not
-used again.
+used again when its ID is from `b1001` up.
 
 A **dock** is a named tmux session grouping related bays. Each
 dock owns one local git checkout and can have a default agent type

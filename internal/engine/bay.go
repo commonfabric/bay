@@ -186,7 +186,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 
 	// Create tmux window and position it at the end of existing bay
 	// windows so new bays appear rightmost in the tab bar.
-	initialWindowLabel := BayCompactLabel(&manifest.Bay{Name: displayName, Path: bayPath})
+	initialWindowLabel := BayCompactLabel(&manifest.Bay{ID: bayID, Name: displayName, Path: bayPath})
 	newWindow := e.Tmux.NewWindow
 	if opts.Background {
 		newWindow = e.Tmux.NewWindowInBackground
@@ -279,6 +279,11 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if err := checkPrimaryFree(m, bay.Item, bay.Role, "", ""); err != nil {
 			return err
 		}
+		for i := range m.Docks {
+			if m.Docks[i].FindBayByID(bay.ID) != nil {
+				return fmt.Errorf("bay ID %s is already in use in dock %q; an older bay program may be running", bay.ID, m.Docks[i].Name)
+			}
+		}
 		bay.Name = finalName
 		if err := dock.AddBay(bay); err != nil {
 			return err
@@ -300,7 +305,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		return nil, err
 	}
 	if finalName != displayName {
-		finalWindowLabel := BayCompactLabel(&manifest.Bay{Name: finalName, Path: bayPath})
+		finalWindowLabel := BayCompactLabel(&manifest.Bay{ID: bayID, Name: finalName, Path: bayPath})
 		_ = e.Tmux.RenameWindow(windowID, finalWindowLabel)
 	}
 
@@ -1428,7 +1433,7 @@ func (e *Engine) ResolveByWindowID(tmuxWindowID string) (dockName, bayID string,
 
 // BayDirTag returns the path-derived display tag for a bay.
 // For worktree bays this is usually the stable worktree directory
-// basename (b1, b2, ...; legacy bays may still be w<N>).
+// basename (b1001, b1002, ...; legacy bays may still be w<N>).
 func BayDirTag(bay *manifest.Bay) string {
 	if bay == nil || bay.Path == "" {
 		return ""
@@ -1437,6 +1442,10 @@ func BayDirTag(bay *manifest.Bay) string {
 	base := filepath.Base(clean)
 	if base == "." || base == string(filepath.Separator) {
 		return ""
+	}
+	// A folder named like another bay's ID does not label this bay.
+	if _, ok := manifest.BayNumber(base); ok && bay.ID != "" && base != bay.ID {
+		return bay.ID
 	}
 	return base
 }

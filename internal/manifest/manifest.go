@@ -123,10 +123,6 @@ type Manifest struct {
 	// Describe records recent auto-description summarizer outcomes across
 	// all bays; nil until the worker has run the summarizer once.
 	Describe *DescribeStatus `json:"describe_status,omitempty"`
-	// NextBayNumber is the number the next bay gets, over all docks. A
-	// number is never given out twice. Zero in a manifest that has not
-	// given one out.
-	NextBayNumber int `json:"next_bay_number,omitempty"`
 }
 
 // DescribeStatus is the auto-description summarizer's recent health, kept so
@@ -289,14 +285,13 @@ const (
 // have belonged to an earlier bay.
 const (
 	FirstBayNumber = 1001
-	MaxBayNumber   = 999999
 )
 
 // BayNumber returns the number in a bay ID of the never-reused kind, and
 // whether s is one.
 func BayNumber(s string) (int, bool) {
 	n, ok := currentBayIDNum(s)
-	return n, ok && n >= FirstBayNumber && n <= MaxBayNumber
+	return n, ok && n >= FirstBayNumber
 }
 
 // IsBayID reports whether s matches a generated bay ID pattern: lowercase
@@ -387,7 +382,7 @@ func currentBayIDNum(s string) (int, bool) {
 // stored order, so the result is deterministic across runs.
 //
 // IDs from FirstBayNumber up do not advance the sequence: they are given
-// out by the manifest's counter, over all docks.
+// out by the engine, over all docks.
 //
 // Idempotent: a bay with a non-empty ID is left alone, and the
 // function returns immediately when no fill is needed.
@@ -435,7 +430,11 @@ func AssignBayIDs(dock *Dock) {
 		if bay.ID != "" {
 			continue
 		}
-		currentMaxN++
+		for currentMaxN++; currentMaxN >= FirstBayNumber || used[fmt.Sprintf("%s%d", CurrentBayIDPrefix, currentMaxN)]; currentMaxN++ {
+			if currentMaxN >= FirstBayNumber {
+				currentMaxN = 0
+			}
+		}
 		bay.ID = fmt.Sprintf("%s%d", CurrentBayIDPrefix, currentMaxN)
 		used[bay.ID] = true
 	}
@@ -769,12 +768,6 @@ func LockedUpdateMaybe(path string, fn func(m *Manifest) (bool, error)) error {
 			return nil
 		}
 
-		if readErr == nil && m.NextBayNumber != 0 {
-			if err := backupBeforeBayNumbers(path, data); err != nil {
-				return fmt.Errorf("backing up the manifest before its first bay number: %w", err)
-			}
-		}
-
 		// Rolling backup before overwriting.
 		if readErr == nil {
 			BackupIfNeeded(path)
@@ -884,7 +877,7 @@ func (d *Dock) FindBay(name string) *Bay {
 }
 
 // FindBayByID returns the bay with the matching ID, or nil.
-// IDs are unique within a dock and never reused, so this is the canonical
+// IDs are unique within a dock, so this is the canonical
 // lookup once the resolver moves off Name.
 func (d *Dock) FindBayByID(id string) *Bay {
 	if id == "" {

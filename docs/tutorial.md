@@ -109,7 +109,7 @@ bay ls
 
 ```
 dk bay-tutorial *
-  bay b1001             n=1
+  bay b1001          n=1
   bay login-bug      br=fix/login-bug  n=1
   bay auth-refactor  br=fix/auth-refactor  n=1
   bay review *       n=1

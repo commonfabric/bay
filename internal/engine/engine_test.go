@@ -2159,8 +2159,6 @@ func TestBayNew_RollbackOnManifestFailure(t *testing.T) {
 	}
 
 	// Now point manifest to a non-existent path inside a read-only directory.
-	// Load will create a fresh manifest (path doesn't exist -> empty),
-	// but Save will fail because it can't create the lock file.
 	badDir := filepath.Join(dir, "readonly")
 	os.MkdirAll(badDir, 0o755)
 	// Write the current manifest content there (so load succeeds)
