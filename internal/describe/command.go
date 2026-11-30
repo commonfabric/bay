@@ -228,3 +228,9 @@ func withPathPrefix(env []string, dir string) []string {
 	}
 	return append(env, "PATH="+path)
 }
+
+// CommandSummarizer returns the Summarizer that runs the configured
+// describe command, for other packages that ask the same model.
+func CommandSummarizer(cfg *config.Config) Summarizer {
+	return commandSummarizer{config: cfg}
+}
