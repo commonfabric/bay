@@ -424,7 +424,7 @@ func TestMovingTheCursorAsksForTheRowToBeShownAndSpaceFoldsAnArea(t *testing.T) 
 	if got := names(s); strings.Contains(got, "restart") {
 		t.Errorf("a folded area still lists its items: %s", got)
 	}
-	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "▸ People ▶1!" {
+	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "▸ people ▶1!" {
 		t.Errorf("a folded area draws %q", got)
 	}
 }
@@ -1124,7 +1124,7 @@ func TestClickGoesToTheRowFoldsAnAreaAndIgnoresLinesBelowTheRows(t *testing.T) {
 	// A click counts from the first row drawn, not the first row.
 	s = NewSidebar(tree())
 	s.Key("G")
-	s.Render(30, 3) // room for the last two rows
+	s.Render(30, 4) // room for the last two rows
 	rows := s.Rows()
 	last := len(rows) - 1
 	if rows[last].Area || rows[last-1].Area {
@@ -1147,7 +1147,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	s := NewSidebar(items)
 	rows := s.Rows()
 	first := func() string {
-		lines, _ := s.Render(30, 6) // five rows and the bar
+		lines, _ := s.Render(30, 7) // five rows and the bars
 		return lines[0]
 	}
 	top := first()
@@ -1165,7 +1165,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	if s.Current().Name != rows[0].Name {
 		t.Errorf("the wheel moved the cursor to %s", s.Current().Name)
 	}
-	if _, cursor := s.Render(30, 6); cursor >= 0 && cursor < 5 {
+	if _, cursor := s.Render(30, 7); cursor >= 0 && cursor < 5 {
 		t.Errorf("the cursor's row is drawn at line %d after scrolling past it", cursor)
 	}
 	// A click lands on the row drawn under it.
@@ -1180,7 +1180,7 @@ func TestWheelScrollsTheRowsWithoutMovingTheCursorAndStopsAtTheEnds(t *testing.T
 	}
 	// The next key brings the cursor's row back into sight.
 	s.Key("k")
-	if _, cursor := s.Render(30, 6); cursor < 0 || cursor >= 5 {
+	if _, cursor := s.Render(30, 7); cursor < 0 || cursor >= 5 {
 		t.Errorf("after a key the cursor's row is not drawn: line %d", cursor)
 	}
 }
@@ -1644,7 +1644,7 @@ func TestAWaitingBayMarksItsRowItsItemAndItsArea(t *testing.T) {
 	for _, r := range s.Rows() {
 		text := Line{Spans: rowSpans(r)}.String()
 		want := map[string]string{"sidebar": "▶ sidebar", "sidebar loom/b19": "▶ loom/b19", "sidebar bay/b8": "↳ bay/b8",
-			"tooling": "▾ Tooling ▶1"}[r.Name]
+			"tooling": "▾ tooling ▶1"}[r.Name]
 		if want != "" && !strings.Contains(text, want) {
 			t.Errorf("row %s drawn as %q, want %q", r.Name, text, want)
 		}
@@ -1674,7 +1674,7 @@ func TestAnAreaWithABayOfItsOwnCountsItselfAmongTheItemsThatNeedThePerson(t *tes
 	if area.Tally.Need != 2 || !area.Tally.Blocking || len(area.Bays) != 1 {
 		t.Errorf("area row = %+v", area)
 	}
-	if text := (Line{Spans: rowSpans(area)}).String(); text != "▾ Tooling ▶2! ?2" {
+	if text := (Line{Spans: rowSpans(area)}).String(); text != "▾ tooling ▶2! ?2" {
 		t.Errorf("area drawn as %q", text)
 	}
 	if token, _ := quiet.Tally.Token(); token != "" || len(quiet.Bays) != 1 {
@@ -2286,12 +2286,12 @@ func TestAnAreaDrawsItsTokenFoldedOrNot(t *testing.T) {
 		t.Fatal("no people row")
 		return ""
 	}
-	if text := draw(); text != "▾ People ▶1!" {
+	if text := draw(); text != "▾ people ▶1!" {
 		t.Errorf("unfolded: %q", text)
 	}
 	s.Key("j")
 	s.Key(" ")
-	if text := draw(); text != "▸ People ▶1!" {
+	if text := draw(); text != "▸ people ▶1!" {
 		t.Errorf("folded: %q", text)
 	}
 }
@@ -2319,14 +2319,14 @@ func TestNAndPStepBetweenSiblingsAndStayPutAtTheEnds(t *testing.T) {
 		{"f10", "people", Show, ""}, // tmux sends f10 for Option-P
 		{"p", "people", None, "first at the top level"},
 		{"j", "restart", Show, ""},
-		{"n", "restart", None, "last under People"},
-		{"p", "restart", None, "first under People"},
+		{"n", "restart", None, "last under people"},
+		{"p", "restart", None, "first under people"},
 		{"G", "sidebar loom/b19", Show, ""},
 		{"n", "sidebar loom/b19", None, "last under sidebar"},
 		{"f10", "sidebar bay/b8", Show, ""},
 		{"p", "sidebar bay/b8", None, "first under sidebar"},
 		{"k", "sidebar", Show, ""},
-		{"n", "sidebar", None, "last under Tooling"},
+		{"n", "sidebar", None, "last under tooling"},
 	} {
 		if row, a, notice := press(s, c.key); row != c.row || a != c.action || notice != c.notice {
 			t.Errorf("%s: on %s (%v), notice %q; want %s (%v), %q", c.key, row, a, notice, c.row, c.action, c.notice)
@@ -2467,11 +2467,10 @@ func TestSearchCountsMatchesInLevelsNotShown(t *testing.T) {
 	}
 }
 
-func TestSearchMatchesOnlyTheTextARowShows(t *testing.T) {
+func TestSearchMatchesNamesTitlesAndBaysWithARow(t *testing.T) {
 	s := NewSidebar(tree())
-	// "List survives a restart" is restart's title, which its row does not
-	// show; restart's one bay, loom/b7, is not shown either.
-	for _, query := range []string{"list", "b7"} {
+	// restart's one bay, loom/b7, has no row of its own.
+	for _, query := range []string{"b7", "nothing"} {
 		for _, key := range append(append([]string{"/"}, strings.Split(query, "")...), "enter") {
 			s.Key(key)
 		}
@@ -2539,6 +2538,71 @@ func TestSearchHighlightsTheTextItFinds(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no span highlights ide in %v", lines)
+	}
+}
+
+func TestSearchFindsTitlesAndNamesOfItemsAndAreas(t *testing.T) {
+	items := tree()
+	area := items["people"]
+	area.Title = "Humans in Loom"
+	items["people"] = area
+	for query, want := range map[string]string{"survives": "restart", "HUMANS": "people", "people": "people"} {
+		s := NewSidebar(items)
+		for _, key := range append(append([]string{"/"}, strings.Split(query, "")...), "enter") {
+			s.Key(key)
+		}
+		if s.Current().Name != want {
+			t.Errorf("%s: on %s, want %s", query, s.Current().Name, want)
+		}
+		lines, _ := s.RenderLines(60, 12)
+		found := false
+		for _, line := range lines {
+			for _, span := range line.Spans {
+				found = found || (span.Style == "match" && strings.EqualFold(span.Text, query))
+			}
+		}
+		if !found {
+			t.Errorf("%s: no span is highlighted", query)
+		}
+	}
+}
+
+func TestTheTitleLineShowsTheTitleOfTheRowUnderTheCursor(t *testing.T) {
+	s := NewSidebar(tree())
+	title := func(width, height int) string {
+		lines, _ := s.RenderLines(width, height)
+		if len(lines) != height || !lines[height-1].Bar || !lines[height-2].Bar {
+			t.Fatalf("%d lines, want %d with two bars last", len(lines), height)
+		}
+		return lines[height-2].String()
+	}
+	if got := title(60, 12); got != "" {
+		t.Errorf("on the desk: %q", got)
+	}
+	for _, want := range []string{"People", "List survives a restart", "Tooling", "The sidebar", "The sidebar"} {
+		s.Key("j")
+		if got := title(60, 12); got != want {
+			t.Errorf("on %s: %q, want %q", s.Current().Name, got, want)
+		}
+	}
+	s.Key("k")
+	if got := title(10, 12); TextWidth(got) > 10 || got == "" {
+		t.Errorf("in ten columns: %q", got)
+	}
+	// Only the last line has the mark that collapses the list.
+	if a := s.Click(10, 0); a != None {
+		t.Errorf("click on the title line: %v", a)
+	}
+	if a := s.Click(11, 0); a != Collapse {
+		t.Errorf("click on the foot: %v", a)
+	}
+	// Two lines have room for a row and the foot only.
+	lines, _ := s.RenderLines(30, 2)
+	if len(lines) != 2 || lines[0].Bar || !lines[1].Bar {
+		t.Errorf("two lines: %v", lines)
+	}
+	if a := s.Click(1, 0); a != Collapse {
+		t.Errorf("click on the foot of two lines: %v", a)
 	}
 }
 
