@@ -194,11 +194,11 @@ func TestReal_DirtyNames(t *testing.T) {
 	clone := setupRemoteAndClone(t)
 	r := &Real{}
 	writeCommit(t, clone, "a")
-	writeCommit(t, clone, "b")
+	writeCommit(t, clone, "b-long-name")
 	if err := os.WriteFile(filepath.Join(clone, "a"), []byte("changed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gitRun(t, "-C", clone, "mv", "b", "c")
+	gitRun(t, "-C", clone, "mv", "b-long-name", "c")
 	if err := os.WriteFile(filepath.Join(clone, "new one"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
