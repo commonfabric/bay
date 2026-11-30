@@ -84,3 +84,42 @@ func TestReal_DirtyFiles(t *testing.T) {
 		t.Errorf("three files: %d, %v", n, err)
 	}
 }
+
+func TestReal_SnapshotChangesWithTheContentAndNotTheCounts(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := &Real{}
+	seen := map[string]string{}
+	take := func(when string) {
+		t.Helper()
+		s, err := r.Snapshot(clone)
+		if err != nil {
+			t.Fatal(when, err)
+		}
+		if again, _ := r.Snapshot(clone); again != s {
+			t.Errorf("%s: not stable", when)
+		}
+		for old, name := range seen {
+			if old == s {
+				t.Errorf("%s is the same as %s", when, name)
+			}
+		}
+		seen[s] = when
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(clone, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take("clean")
+	write("a", "one")
+	take("a file")
+	write("a", "two")
+	take("the same file, other content")
+	gitRun(t, "-C", clone, "add", "a")
+	take("staged")
+	gitRun(t, "-C", clone, "commit", "-m", "a")
+	take("committed")
+	gitRun(t, "-C", clone, "commit", "--amend", "-m", "b")
+	take("amended")
+}

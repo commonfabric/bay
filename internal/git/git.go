@@ -73,6 +73,10 @@ type Interface interface {
 	DirtyFiles(path string) (int, error)
 	// Head returns the commit HEAD names.
 	Head(path string) (string, error)
+	// Snapshot names the whole content of a worktree: HEAD, the branch, the
+	// index, and the files, untracked ones included and ignored ones not.
+	// It is the same only while none of them changes.
+	Snapshot(path string) (string, error)
 	// PRState returns a PR's state as gh reports it: OPEN, MERGED or CLOSED.
 	PRState(path, pr string) (string, error)
 

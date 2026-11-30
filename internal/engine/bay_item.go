@@ -113,7 +113,7 @@ func (e *Engine) BaySetItem(dockName, bayID, item string, role *string, replace 
 			return err
 		}
 		if beingClosed(bay) {
-			return errBayClosing
+			return ErrBayClosing
 		}
 		if bay.Item != item {
 			bay.CloseBlocked = nil
@@ -140,7 +140,7 @@ func (e *Engine) BayClearItem(dockName, bayID string) error {
 			return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 		}
 		if beingClosed(bay) {
-			return errBayClosing
+			return ErrBayClosing
 		}
 		bay.CloseBlocked = nil
 		bay.Item = ""

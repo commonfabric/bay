@@ -3,6 +3,7 @@
 package cleanup
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -110,7 +111,8 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 		return nil
 	}
 	err := c.Engine.CloseForItem(dock.Name, bay.ID, bay.Item, bay.Path, still)
-	if err != nil && !stopped {
+	// Another monitor may have the bay; it reports what it finds.
+	if err != nil && !stopped && !errors.Is(err, engine.ErrBayClosing) {
 		block(&manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()})
 	}
 }

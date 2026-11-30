@@ -14,8 +14,8 @@ import (
 // than this was left by a cleanup that did not finish.
 const closingClaimSeconds = 300
 
-// errBayClosing is returned for a bay that cleanup is removing.
-var errBayClosing = errors.New("this bay is being closed with its item; try again in a moment")
+// ErrBayClosing is returned for a bay that cleanup is removing.
+var ErrBayClosing = errors.New("this bay is being closed with its item; try again in a moment")
 
 // beingClosed reports whether cleanup has a claim on the bay.
 func beingClosed(bay *manifest.Bay) bool {
@@ -180,7 +180,7 @@ func (e *Engine) CloseForItem(dockName, bayID, item, path string, still func() e
 			return err
 		}
 		if beingClosed(bay) {
-			return errBayClosing
+			return ErrBayClosing
 		}
 		bay.ClosingSince = time.Now().Unix()
 		return nil

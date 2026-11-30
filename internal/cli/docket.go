@@ -686,14 +686,35 @@ func closedNotice(item, outcome string, keep bool, bays int) string {
 	return note
 }
 
-// inspectBay says what closing a bay now would lose.
-func inspectBay(eng *engine.Engine, ref string) *manifest.CloseBlock {
+// inspectBay says what closing a bay now would lose,
+// and names the content it was found in. The content is read before and
+// after the check, and a bay that changed in between is not checked.
+func inspectBay(eng *engine.Engine, ref string) docket.FinishBay {
+	found := docket.FinishBay{Ref: ref}
+	failed := func(err error) docket.FinishBay {
+		found.Found = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
+		return found
+	}
 	dock, id, _ := strings.Cut(ref, "/")
 	bay, err := eng.BayShow(dock, id)
 	if err != nil {
-		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
+		return failed(err)
 	}
-	return eng.InspectClose(bay)
+	if bay.Type != manifest.BayTypeWorktree {
+		return found
+	}
+	if found.Snapshot, err = eng.Git.Snapshot(bay.Path); err != nil {
+		return failed(err)
+	}
+	found.Found = eng.InspectClose(bay)
+	after, err := eng.Git.Snapshot(bay.Path)
+	if err != nil {
+		return failed(err)
+	}
+	if after != found.Snapshot {
+		return failed(errors.New("it is changing"))
+	}
+	return found
 }
 
 // inspectFinish finds what is left in the bays of the half-closed item the
@@ -703,13 +724,13 @@ func inspectFinish(row docket.Row, baysOf func(string) []string) docket.Finish {
 	f := docket.Finish{Item: name}
 	eng, err := newEngine()
 	for _, ref := range baysOf(name) {
-		found := &manifest.CloseBlock{Kind: manifest.BlockError}
+		found := docket.FinishBay{Ref: ref}
 		if err != nil {
-			found.Detail = err.Error()
+			found.Found = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
 		} else {
 			found = inspectBay(eng, ref)
 		}
-		f.Bays = append(f.Bays, docket.FinishBay{Ref: ref, Found: found})
+		f.Bays = append(f.Bays, found)
 	}
 	return f
 }
@@ -722,22 +743,27 @@ func finishClose(f docket.Finish) (note string, err error) {
 	if err != nil {
 		return "", err
 	}
-	return finishWith(f, func(ref string) (*manifest.CloseBlock, string) {
+	return finishWith(f, func(ref string) (docket.FinishBay, string) {
 		dock, id, _ := strings.Cut(ref, "/")
 		item, _, _ := eng.BayItem(dock, id)
 		return inspectBay(eng, ref), item
 	}, closeBay)
 }
 
-func finishWith(f docket.Finish, inspect func(ref string) (*manifest.CloseBlock, string), closeOne func(docket.BayClose) (string, error)) (note string, err error) {
+func finishWith(f docket.Finish, inspect func(ref string) (docket.FinishBay, string), closeOne func(docket.BayClose) (string, error)) (note string, err error) {
 	var left []string
 	for _, b := range f.Bays {
-		found, item := inspect(b.Ref)
+		now, item := inspect(b.Ref)
+		found := now.Found
 		if item != f.Item {
 			left = append(left, b.Ref+" no longer works on "+f.Item)
 			continue
 		}
-		if !found.Same(b.Found) {
+		if (found != nil && found.Kind == manifest.BlockError) || (b.Found != nil && b.Found.Kind == manifest.BlockError) {
+			left = append(left, b.Ref+" could not be checked, so it is left")
+			continue
+		}
+		if !found.Same(b.Found) || now.Snapshot != b.Snapshot {
 			left = append(left, b.Ref+" has changed since you were asked; press x again")
 			continue
 		}

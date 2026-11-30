@@ -345,6 +345,27 @@ func (r *Real) DirtyFiles(path string) (int, error) {
 // Head returns the commit HEAD names.
 func (r *Real) Head(path string) (string, error) { return revParse(path, "HEAD") }
 
+// Snapshot names the whole content of a worktree.
+func (r *Real) Snapshot(path string) (string, error) {
+	head, err := r.Head(path)
+	if err != nil {
+		return "", err
+	}
+	branch, err := r.CurrentBranch(path)
+	if err != nil {
+		return "", err
+	}
+	index, err := currentIndexTree(path)
+	if err != nil {
+		return "", err
+	}
+	files, err := currentWorktreeTree(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join([]string{head, branch, index, files}, " "), nil
+}
+
 // PRState returns a PR's state as gh reports it.
 func (r *Real) PRState(path, pr string) (string, error) {
 	cmd := exec.Command("gh", "pr", "view", strings.TrimPrefix(pr, "#"), "--json", "state", "--jq", ".state")

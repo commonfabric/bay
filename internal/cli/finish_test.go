@@ -22,26 +22,33 @@ func TestCloseArgs(t *testing.T) {
 
 func TestFinishForcesOnlyWhatThePersonWasShown(t *testing.T) {
 	files := &manifest.CloseBlock{Kind: manifest.BlockFiles, Files: 3}
+	failed := &manifest.CloseBlock{Kind: manifest.BlockError, Detail: "no"}
 	commits := &manifest.CloseBlock{Kind: manifest.BlockCommits, Commits: 2}
 	for name, c := range map[string]struct {
 		shown, now *manifest.CloseBlock
 		item       string
 		refuse     bool // an unforced close is refused
 		forced     []bool
+		snapshot   string
 	}{
-		"clean":              {nil, nil, "job", false, []bool{false}},
-		"files":              {files, files, "job", true, []bool{true}},
-		"pushed commits":     {commits, commits, "job", false, []bool{false}},
-		"local commits":      {commits, commits, "job", true, []bool{false, true}},
-		"files since":        {nil, files, "job", true, nil},
-		"commits since":      {files, commits, "job", true, nil},
-		"another item's bay": {files, files, "other", true, nil},
-		"clean and refused":  {nil, nil, "job", true, []bool{false}},
+		"clean":                      {nil, nil, "job", false, []bool{false}, ""},
+		"files":                      {files, files, "job", true, []bool{true}, ""},
+		"pushed commits":             {commits, commits, "job", false, []bool{false}, ""},
+		"local commits":              {commits, commits, "job", true, []bool{false, true}, ""},
+		"files since":                {nil, files, "job", true, nil, ""},
+		"commits since":              {files, commits, "job", true, nil, ""},
+		"another item's bay":         {files, files, "other", true, nil, ""},
+		"same counts, other content": {files, files, "job", true, nil, "other"},
+		"commits, other content":     {commits, commits, "job", true, nil, "other"},
+		"unchecked":                  {failed, failed, "job", true, nil, ""},
+		"clean and refused":          {nil, nil, "job", true, []bool{false}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var forced []bool
 			_, err := finishWith(docket.Finish{Item: "job", Bays: []docket.FinishBay{{Ref: "bay/b5", Found: c.shown}}},
-				func(string) (*manifest.CloseBlock, string) { return c.now, c.item },
+				func(string) (docket.FinishBay, string) {
+					return docket.FinishBay{Found: c.now, Snapshot: c.snapshot}, c.item
+				},
 				func(b docket.BayClose) (string, error) {
 					forced = append(forced, b.Force)
 					if c.refuse && !b.Force {

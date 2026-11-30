@@ -423,3 +423,18 @@ func TestDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestABayAnotherMonitorIsClosingIsNotMarkedAsFailed(t *testing.T) {
+	f := setup(t)
+	err := manifest.LockedUpdateMaybe(f.manifest, func(m *manifest.Manifest) (bool, error) {
+		m.FindDock("labs").FindBayByID(f.bay.ID).ClosingSince = time.Now().Unix()
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.c.Run()
+	if bay := f.now(); bay == nil || bay.CloseBlocked != nil || bay.ClosingSince == 0 {
+		t.Errorf("%+v", bay)
+	}
+}

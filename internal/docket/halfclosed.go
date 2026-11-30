@@ -142,7 +142,7 @@ func Loss(ref string, b *manifest.CloseBlock) (text string, force bool) {
 		return ref + ": nothing is lost", false
 	}
 	if b.Kind == manifest.BlockError {
-		return ref + ": not checked (" + b.Detail + "), anything in it is lost", true
+		return ref + ": not checked (" + b.Detail + "), so it is left", false
 	}
 	var parts []string
 	if b.Files > 0 {
@@ -170,6 +170,8 @@ type Finish struct {
 type FinishBay struct {
 	Ref   string
 	Found *manifest.CloseBlock
+	// Snapshot names the content the bay had then.
+	Snapshot string
 }
 
 // AskFinish asks whether to close the bays of a half-closed item now. It

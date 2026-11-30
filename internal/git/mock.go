@@ -309,6 +309,11 @@ func (m *Mock) Head(path string) (string, error) {
 	return m.repo(path).head, nil
 }
 
+func (m *Mock) Snapshot(path string) (string, error) {
+	m.record("Snapshot", path)
+	return m.repo(path).head, m.repo(path).checkErr
+}
+
 func (m *Mock) PRState(path, pr string) (string, error) {
 	m.record("PRState", path, pr)
 	if state := m.repo(path).prStates[pr]; state != "" {

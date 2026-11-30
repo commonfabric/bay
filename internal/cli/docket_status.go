@@ -67,7 +67,7 @@ func findInBays(item docket.Item, missing map[string]bool) map[string]*manifest.
 	found := map[string]*manifest.CloseBlock{}
 	for _, ref := range item.BayRefs() {
 		if !missing[ref] {
-			found[ref] = inspectBay(eng, ref)
+			found[ref] = inspectBay(eng, ref).Found
 		}
 	}
 	foundBays.at, foundBays.item, foundBays.found = time.Now(), item.Name, found
