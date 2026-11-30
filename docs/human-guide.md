@@ -1011,6 +1011,10 @@ session:
   shows its status page.
   When the cursor is on an item that lists its bays, the row that the
   right side shows is shaded grey.
+  When the cursor is on a row of the hotlist, the row in the tree that `o`
+  goes to has a dim grey background. When the cursor is on a row in the tree
+  that is in the hotlist, its hotlist row has it. A row that is not in the
+  list, as under a folded area or at a level not shown, is not brought in.
   The first line of the list is the desk, docket's agent session for asking
   about the whole tree. The desk's row stands for the root of the tree,
   which docket stores as an item named `_root`. After its name it shows

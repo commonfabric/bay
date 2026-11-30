@@ -145,15 +145,24 @@ func (s *Sidebar) otherPlace() Action {
 		delete(s.folded, itemName)
 		return s.jump("o", row.Name)
 	}
-	for k, r := range s.rows {
-		if r.HotRow && r.Name == row.Name {
-			s.cursor = k
-			s.leave(rowKey(row))
-			return Show
-		}
+	if k := s.twinRow(); k >= 0 {
+		s.cursor = k
+		s.leave(rowKey(row))
+		return Show
 	}
 	s.notice = "this row is not in the hotlist; * adds it"
 	return None
+}
+
+// twinRow is the index of the row that o goes to from the cursor's row, or
+// -1 when o goes nowhere or that row is not in the list, as under a folded
+// area or at a level not shown.
+func (s *Sidebar) twinRow() int {
+	row := s.Current()
+	if row.HotRow {
+		return s.landing(row.Name)
+	}
+	return s.rowKeyed(hotPrefix + row.Name)
 }
 
 // jumpHot moves the cursor to row n of the hotlist.
