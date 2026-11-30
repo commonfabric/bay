@@ -1292,6 +1292,44 @@ func TestAMissingFolderIsNotTakenForARemovedWorktree(t *testing.T) {
 
 func (f *fixture) repo() string { return filepath.Join(filepath.Dir(f.manifest), "labs") }
 
+// sequence answers each call of a check in turn, the last answer for good.
+type sequence struct {
+	*git.Mock
+	listed []bool
+	left   []error
+}
+
+func (s *sequence) WorktreeListed(string, string) (bool, error) {
+	got := s.listed[0]
+	if len(s.listed) > 1 {
+		s.listed = s.listed[1:]
+	}
+	return got, nil
+}
+
+func (s *sequence) LeftBehind(path string) ([]string, error) {
+	if len(s.left) == 0 {
+		return s.Mock.LeftBehind(path)
+	}
+	got := s.left[0]
+	s.left = s.left[1:]
+	return nil, got
+}
+
+func TestEachLookAsksAgain(t *testing.T) {
+	// Before the claim, and immediately before the record is removed.
+	for _, listed := range [][]bool{{true, false}, {false, true}} {
+		f := setup(t)
+		_ = os.RemoveAll(f.path)
+		f.change(func(b *manifest.Bay) { b.RemovingSince = 1 })
+		f.eng.Git = &sequence{Mock: f.git, listed: listed}
+		f.wantKept(manifest.BlockError)
+	}
+	f := setup(t)
+	f.eng.Git = &sequence{Mock: f.git, left: []error{errors.New("no")}}
+	f.wantKept(manifest.BlockError)
+}
+
 func TestWhatWasLeftBehindKeepsTheBay(t *testing.T) {
 	f := setup(t)
 	f.git.SetLeftBehind(f.path, []string{"abc1234", "branch feature"}, nil)

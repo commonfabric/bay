@@ -95,6 +95,22 @@ func TestReal_LeftBehind(t *testing.T) {
 			gitRun(t, "-C", w, "push", "-q", "origin", "feature")
 			away(t, w, main)
 		}, ""},
+		"another's branch": {func(t *testing.T, clone, w, main string) {
+			gitRun(t, "-C", clone, "checkout", "-q", "-b", "other")
+			writeCommit(t, clone, "o")
+			gitRun(t, "-C", clone, "checkout", "-q", "--detach", "origin/"+main)
+			away(t, w, main)
+		}, ""},
+		"the default branch has other content in the same file": {func(t *testing.T, clone, w, main string) {
+			writeCommit(t, w, "a")
+			if err := os.WriteFile(filepath.Join(clone, "a"), []byte("not the same"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, "-C", clone, "add", "a")
+			gitRun(t, "-C", clone, "commit", "-qm", "a")
+			gitRun(t, "-C", clone, "push", "-q", "origin", "HEAD:"+main)
+			away(t, w, main)
+		}, "branch commit"},
 		"back on the branch": {func(t *testing.T, _, w, main string) {
 			writeCommit(t, w, "a")
 			away(t, w, main)

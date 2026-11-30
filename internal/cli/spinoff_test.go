@@ -253,7 +253,7 @@ func (failingWindows) NewWindowInBackground(string, string, string) (string, err
 
 func TestSpinoffStart(t *testing.T) {
 	f := newSpinoffFixture(t)
-	if err := f.start("over", "labs", ""); err == nil {
+	if err := f.start("over", "labs", ""); err == nil || !strings.Contains(err.Error(), "docket reopen over") {
 		t.Error("started a closed item")
 	}
 	if err := f.start("nothing", "labs", ""); err == nil {

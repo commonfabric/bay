@@ -110,13 +110,16 @@ func TestFinisher(t *testing.T) {
 		"other content":        {files, func(w *world) { w.git.SetHead(w.bay.Path, "other") }, false, ""},
 		"commits, then a file": {commits, func(w *world) { w.git.SetHead(w.bay.Path, "other"); files(w) }, false, ""},
 		"unlanded since":       {none, func(w *world) { w.git.SetUnpushed(w.bay.Path, true) }, false, ""},
-		"reopened":             {files, func(w *world) { w.closed = false }, false, ""},
-		"another item":         {files, func(w *world) { edit(w, func(b *manifest.Bay) { b.Item = "other" }) }, false, ""},
-		"another bay":          {files, func(w *world) { edit(w, func(b *manifest.Bay) { b.Path += "-2" }) }, false, ""},
-		"a program since":      {files, func(w *world) { w.sys.proc.Comm = "vim" }, false, ""},
-		"its program":          {func(w *world) { files(w); w.sys.proc.Comm = "vim" }, none, true, "true"},
-		"its program ended":    {func(w *world) { files(w); w.sys.proc.Comm = "vim" }, func(w *world) { w.sys.proc.Comm = "-zsh" }, true, "true"},
-		"being closed":         {files, func(w *world) { edit(w, func(b *manifest.Bay) { b.ClosingSince = 1 << 40 }) }, false, ""},
+		"what HEAD left":       {func(w *world) { w.git.SetLeftBehind(w.bay.Path, []string{"abc"}, nil) }, none, true, "false"},
+		"more that HEAD left": {func(w *world) { w.git.SetLeftBehind(w.bay.Path, []string{"abc"}, nil) },
+			func(w *world) { w.git.SetLeftBehind(w.bay.Path, []string{"abc", "def"}, nil) }, false, ""},
+		"reopened":          {files, func(w *world) { w.closed = false }, false, ""},
+		"another item":      {files, func(w *world) { edit(w, func(b *manifest.Bay) { b.Item = "other" }) }, false, ""},
+		"another bay":       {files, func(w *world) { edit(w, func(b *manifest.Bay) { b.Path += "-2" }) }, false, ""},
+		"a program since":   {files, func(w *world) { w.sys.proc.Comm = "vim" }, false, ""},
+		"its program":       {func(w *world) { files(w); w.sys.proc.Comm = "vim" }, none, true, "true"},
+		"its program ended": {func(w *world) { files(w); w.sys.proc.Comm = "vim" }, func(w *world) { w.sys.proc.Comm = "-zsh" }, true, "true"},
+		"being closed":      {files, func(w *world) { edit(w, func(b *manifest.Bay) { b.ClosingSince = 1 << 40 }) }, false, ""},
 		"a window that is not its own": {func(w *world) {
 			_ = w.tmux.NewSession("_docket")
 			win, _ := w.tmux.NewWindow("_docket", "view", "/elsewhere")
