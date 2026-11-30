@@ -717,8 +717,6 @@ bay spinoff view-search --title "Search the list" \
     --state "where the discussion stopped, in a few lines" \
     --brief brief.md --since "words from the message where the topic began"
 bay spinoff ... --wait            # save it, without a bay or an agent
-bay spinoff --show view-search    # what an agent would be given; changes nothing
-bay spinoff --start view-search   # create the bay and start the agent
 ```
 
 `--brief` (a file, or `-` for standard input) becomes the item's Handoff.
@@ -736,13 +734,26 @@ window, at once, without a check of the machine's load. The agent is
 started with an instruction to begin from the item's record; an agent
 started in the bay any other way is given no instruction.
 
-`--start` works on any open item that has no primary bay.
-
 Afterwards, in the original session: say what moved, which item has it, and
 what is still open here. Do not take the topic up again. If it is raised
 here, pass the message on to the new item's session (`bay who <bay>` gives
 its address). The new session sends one line when a decision affects the
 original and when its item closes; longer conversations are fine.
+
+#### `bay start <item>`
+
+Start a session for a docket item: create its bay, without leaving the
+current window, and start an agent that begins from the item's record.
+
+```
+bay start view-search               # create the bay and start the agent
+bay start view-search --dock labs   # in another dock
+bay start --show view-search        # what an agent would be given; changes nothing
+```
+
+It works on any open item or area that has no primary bay, including one
+whose last bay was closed. The bay begins at the default branch as last
+fetched, not at a branch that a closed bay left. `--agent` names the agent.
 
 #### `bay state [id] [<state>]`
 

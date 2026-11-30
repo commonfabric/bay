@@ -290,10 +290,16 @@ no agent is started.
 The new item goes under the original when that is an area and beside it
 when that is a goal, unless `--under <item>` or `--top` is given.
 
-`bay spinoff --show <item>` prints what an agent would be given: its first
-instruction and the item's record, including the Handoff.
-`bay spinoff --start <item>` creates the bay and starts the agent. An agent
-opened in the bay in any other way is given no instruction.
+#### Starting a session for an item
+
+`bay start <item>` creates a bay for an open item or area that has no
+primary bay, and starts an agent that begins from the item's record. The
+window you are in stays. It also works for an item whose last bay was
+closed; the new bay begins at the default branch as last fetched, and not
+at a branch the closed bay left. `bay start --show <item>` prints what the
+agent would be given: its first instruction and the item's record,
+including the Handoff. An agent opened in the bay in any other way is given
+no instruction.
 
 #### Lifecycle state
 
@@ -858,8 +864,8 @@ bay item --all [--json]                  # every bay that names an item (fast; n
 bay new --item <name> [--role <role>]    # create a bay with its item and role
 bay new --background                     # create a bay without switching to it
 bay spinoff <name> ...                   # move a topic to its own item and session
-bay spinoff --show <item>                # what an agent on the item would be given
-bay spinoff --start <item>               # create the item's bay and start an agent
+bay start <item> [--dock <dock>]         # create the item's bay and start an agent
+bay start --show <item>                  # what an agent on the item would be given
 bay ls                                   # list bays in current dock
 bay ls --json                            # machine-readable bay list
 bay tree                                 # full tree (bays + surfaces)

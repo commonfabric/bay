@@ -25,7 +25,7 @@ func newSpinoffFixture(t *testing.T) *spinoffFixture {
 	t.Helper()
 	eng, mock, _, dir := testNavEngine(t)
 	f := &spinoffFixture{out: &bytes.Buffer{}, inputs: map[string]string{}, tmux: mock}
-	f.spinoff = spinoff{eng: eng, out: f.out, stateDir: filepath.Join(dir, "docket"),
+	f.spinoff = spinoff{starter: starter{eng: eng, out: f.out, stateDir: filepath.Join(dir, "docket")},
 		dataDir: filepath.Join(dir, "bay"), home: dir, sessionID: "sess"}
 	f.docket = func(stdin string, args ...string) error {
 		call := strings.Join(args, " ")
@@ -156,7 +156,7 @@ func TestSpinoffWaitSavesTheRecordAndStartsNothing(t *testing.T) {
 			t.Errorf("handoff lacks %q", want)
 		}
 	}
-	for _, want := range []string{"stopped here", "bay spinoff --show keys", "bay spinoff --start keys"} {
+	for _, want := range []string{"stopped here", "bay start --show keys", "bay start keys"} {
 		if !strings.Contains(f.inputs["write keys state"], want) {
 			t.Errorf("state lacks %q", want)
 		}
@@ -187,7 +187,7 @@ func TestSpinoffStartsAnAgentInTheBackground(t *testing.T) {
 			respawn = c.Args
 		}
 	}
-	if len(respawn) != 3 || respawn[2] != "claude '"+strings.ReplaceAll(spinoffPrompt("keys"), "'", `'\''`)+"'" {
+	if len(respawn) != 3 || respawn[2] != "claude '"+strings.ReplaceAll(startPrompt("keys"), "'", `'\''`)+"'" {
 		t.Errorf("agent command = %q", respawn)
 	}
 }
@@ -237,7 +237,7 @@ func TestSpinoffKeepsTheItemWhenNoAgentStarts(t *testing.T) {
 	f.tmux.KillSession("labs")
 	f.eng.Tmux = failingWindows{f.tmux}
 	err := f.create(spinoffOpts())
-	if err == nil || !strings.Contains(err.Error(), "bay spinoff --start keys") {
+	if err == nil || !strings.Contains(err.Error(), "bay start keys") {
 		t.Fatalf("err = %v", err)
 	}
 	if f.called("close keys") || !f.called("log search") {
@@ -249,37 +249,6 @@ type failingWindows struct{ *tmux.Mock }
 
 func (failingWindows) NewWindowInBackground(string, string, string) (string, error) {
 	return "", errors.New("no window")
-}
-
-func TestSpinoffStart(t *testing.T) {
-	f := newSpinoffFixture(t)
-	if err := f.start("over", "labs", ""); err == nil || !strings.Contains(err.Error(), "docket reopen over") {
-		t.Error("started a closed item")
-	}
-	if err := f.start("nothing", "labs", ""); err == nil {
-		t.Error("started an item docket does not have")
-	}
-	if err := f.start("search", "labs", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.start("search", "labs", ""); err == nil || !strings.Contains(err.Error(), "already has a bay, labs/b1") {
-		t.Errorf("starting an item that has a bay: %v", err)
-	}
-}
-
-func TestSpinoffShowChangesNothing(t *testing.T) {
-	f := newSpinoffFixture(t)
-	if err := f.show("search"); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{spinoffPrompt("search"), "the record of search"} {
-		if !strings.Contains(f.out.String(), want) {
-			t.Errorf("output lacks %q", want)
-		}
-	}
-	if len(f.calls) != 0 {
-		t.Errorf("calls = %v", f.calls)
-	}
 }
 
 func TestBayNewPromptNeedsAnAgentThatTakesIt(t *testing.T) {
