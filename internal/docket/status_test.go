@@ -133,8 +133,8 @@ func TestARowDrawsOneMarkAndWhatNeedsThePersonAfterItsName(t *testing.T) {
 		"sidebar":          "  ▶ sidebar +3",
 		"sidebar bay/b8":   "    ↳ bay/b8",
 		"sidebar loom/b19": "    ▶ loom/b19",
-		"people":           "▾ People ▶1!",
-		"tooling":          "▾ Tooling ▶1",
+		"people":           "▾ people ▶1!",
+		"tooling":          "▾ tooling ▶1",
 		DeskRow:            "◆ the desk ▶2!",
 	} {
 		if got[name] != want {
@@ -146,7 +146,7 @@ func TestARowDrawsOneMarkAndWhatNeedsThePersonAfterItsName(t *testing.T) {
 	if !s.SetStates(map[string]string{"loom/b3": "pr", "bay/b8": "building"}) {
 		t.Error("SetStates reported no change")
 	}
-	if got := drawn(s); got["sidebar"] != "  ● sidebar +3" || got["tooling"] != "▾ Tooling ●" {
+	if got := drawn(s); got["sidebar"] != "  ● sidebar +3" || got["tooling"] != "▾ tooling ●" {
 		t.Errorf("sidebar %q, tooling %q", got["sidebar"], got["tooling"])
 	}
 }
@@ -169,7 +169,7 @@ func TestTheFootIsOneLineThatSaysTheModeOnlyWhenItIsNotTheDefault(t *testing.T) 
 	foot := func() string {
 		lines, _ := s.RenderLines(60, 12)
 		for k, line := range lines {
-			if line.Bar != (k == 11) {
+			if line.Bar != (k >= 10) {
 				t.Fatalf("line %d: bar %v", k, line.Bar)
 			}
 		}
@@ -471,7 +471,7 @@ func TestAnItemsStatusPageShowsItsMarkInWordsAndItsSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := ` restart: List survives a restart
- goal, front, under People
+ goal, front, under people
  ▶ needs you: a question and a trial; all work is stopped until you answer; a decision made without you
 
  Picture
@@ -790,7 +790,7 @@ func TestRStopsOnAnAreaAndTheDeskThatNeedThePersonThemselves(t *testing.T) {
 	s := NewSidebar(items)
 	got := drawn(s)
 	// An area and the desk show their own entries after the token.
-	if got["people"] != "▾ People ▶1 ?1 +1" || got[DeskRow] != "◆ the desk ▶2 ✋" || got["tooling"] != "▾ Tooling ●" {
+	if got["people"] != "▾ people ▶1 ?1 +1" || got[DeskRow] != "◆ the desk ▶2 ✋" || got["tooling"] != "▾ tooling ●" {
 		t.Errorf("people %q, desk %q, tooling %q", got["people"], got[DeskRow], got["tooling"])
 	}
 	if a := s.Key("r"); a != Show || s.Current().Name != "people" {

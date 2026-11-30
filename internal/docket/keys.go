@@ -21,8 +21,8 @@ const KeysHelp = `In the list:
   Enter           move to the right side, also from an area
   Space           fold or unfold the area under the cursor
   u               unfold every area; u again puts the folds back
-  /               search the text the rows show (an item's name, an
-                  area's title, a bay on its own row) in the levels
+  /               search names and titles of items and areas, and the
+                  bay on a bay's own row, in the levels
                   shown, folded areas included. The cursor moves to
                   the first match as you type, and the right side
                   stays as it is. Enter

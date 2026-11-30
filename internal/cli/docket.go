@@ -1015,7 +1015,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 					row := sidebar.Current()
 					note = row.Name
 					if row.Area {
-						note = "area: " + row.Title
+						note = "area: " + row.Name
 					}
 				}
 			}
