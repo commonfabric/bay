@@ -589,6 +589,10 @@ func TestAWindowAddedDuringThePass(t *testing.T) {
 				if f.now() == nil || len(f.git.RemovedWorktrees()) > 0 {
 					t.Error("the bay was removed")
 				}
+				// What came before the claim stops the close before it.
+				if at == 2 && f.reads != 2 {
+					t.Errorf("%d reads of docket's items", f.reads)
+				}
 			})
 		}
 	}
@@ -658,11 +662,16 @@ func TestAHomeBayIsNotClosed(t *testing.T) {
 	f := setup(t)
 	f.change(func(b *manifest.Bay) { b.Type = manifest.BayTypeHome })
 	f.c.Run()
-	if f.now() == nil {
-		t.Error("closed")
+	if f.now() == nil || f.now().CloseBlocked != nil {
+		t.Errorf("%+v", f.now())
 	}
-	if err := f.eng.CloseForItem("labs", f.bay.ID, "job", f.path, "", func(*manifest.Dock, *manifest.Bay) error { return nil }); err == nil {
-		t.Error("CloseForItem closed a home bay")
+	asked := false
+	err := f.eng.CloseForItem("labs", f.bay.ID, "job", f.path, "", func(*manifest.Dock, *manifest.Bay) error {
+		asked = true
+		return nil
+	})
+	if err == nil || asked {
+		t.Errorf("CloseForItem went on with a home bay: %v", err)
 	}
 }
 
@@ -907,5 +916,23 @@ func TestWindowIDsReusedDuringThePass(t *testing.T) {
 	}
 	if sw.renames > 0 {
 		t.Error("cleanup renamed windows")
+	}
+}
+
+// Only the recorded window's id, or only the pane's, is another's now.
+func TestAReusedWindowOrPaneIDAlone(t *testing.T) {
+	for name, change := range map[string]func(*manifest.TmuxAttrs){
+		"window": func(a *manifest.TmuxAttrs) { a.PaneID = "%999" },
+		"pane":   func(a *manifest.TmuxAttrs) { a.WindowID = "@999" },
+	} {
+		f := setup(t)
+		win := f.reuse("_docket", "/elsewhere")
+		f.change(func(b *manifest.Bay) { change(b.Surfaces[0].Tmux) })
+		if b := f.wantKept(manifest.BlockSession); b.Detail != "session unknown" {
+			t.Errorf("%s: %+v", name, b)
+		}
+		if ok, _ := f.tmux.WindowExists(win); !ok {
+			t.Errorf("%s: another window was killed", name)
+		}
 	}
 }
