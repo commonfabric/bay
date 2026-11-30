@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,28 +27,10 @@ type spinoffOptions struct {
 
 // spinoff holds what the command reads and runs outside bay's own state.
 type spinoff struct {
-	eng       *engine.Engine
-	out       io.Writer
-	stateDir  string // docket's
+	starter
 	dataDir   string // bay's
 	home      string
 	sessionID string
-	// docket runs docket with args, and stdin as its input.
-	docket func(stdin string, args ...string) error
-}
-
-func runDocketInput(stdin string, args ...string) error {
-	cmd := exec.Command("docket", args...)
-	cmd.Stdin = strings.NewReader(stdin)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return fmt.Errorf("docket %s: %s", args[0], msg)
-	}
-	return nil
 }
 
 func newSpinoffCmd() *cobra.Command {
@@ -71,8 +52,8 @@ bay and the agent.
   bay spinoff view-search --title "Search the list" \
       --purpose "..." --state "Where the discussion stopped" \
       --brief brief.md --since "words from the first message"
-  bay spinoff --show view-search     what an agent would be given
-  bay spinoff --start view-search    create the bay and start the agent`,
+
+To start a session for an item that is already there, use bay start.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
@@ -85,24 +66,20 @@ bay and the agent.
 				}
 			}
 			if modes != 1 {
-				return fmt.Errorf("give one of a name, --start or --show")
+				return fmt.Errorf("give the new item's name")
 			}
-			eng, err := newEngine()
+			st, err := newStarter(cmd.OutOrStdout())
 			if err != nil {
 				return err
 			}
-			stateDir, err := docket.StateDir()
-			if err != nil {
-				return err
-			}
+			eng := st.eng
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return err
 			}
 			s := spinoff{
-				eng: eng, out: cmd.OutOrStdout(), stateDir: stateDir,
-				dataDir: config.DefaultDataDir(), home: home,
-				sessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"), docket: runDocketInput,
+				starter: st, dataDir: config.DefaultDataDir(), home: home,
+				sessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 			}
 			if show != "" {
 				return s.show(show)
@@ -160,88 +137,14 @@ bay and the agent.
 	f.BoolVar(&o.Wait, "wait", false, "save the item without a bay or an agent")
 	f.StringVar(&o.Dock, "dock", "", "dock for the bay (defaults to the current one)")
 	f.StringVar(&o.Agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
-	f.StringVar(&start, "start", "", "start an item that has no bay")
-	f.StringVar(&show, "show", "", "print what an agent started on the item would be given")
+	f.StringVar(&start, "start", "", "same as bay start")
+	f.StringVar(&show, "show", "", "same as bay start --show")
+	// Records of items made earlier name these two flags.
+	_ = f.MarkHidden("start")
+	_ = f.MarkHidden("show")
 	cmd.MarkFlagsMutuallyExclusive("under", "top")
 	cmd.MarkFlagsMutuallyExclusive("since", "no-messages")
 	return cmd
-}
-
-// spinoffPrompt is the first instruction of the agent started on an item.
-func spinoffPrompt(item string) string {
-	return fmt.Sprintf("Take over the docket item %s. Run `docket show %s` and start from its record: "+
-		"State says where the work stands, and Handoff holds what led here. "+
-		"Begin by saying in a few lines where it stands and what you would ask first. "+
-		"Unless the record says the work is approved, this is a design discussion: do not build anything yet.", item, item)
-}
-
-func (s spinoff) item(name string) (docket.Item, error) {
-	items, err := docket.LoadItems(s.stateDir)
-	if err != nil {
-		return docket.Item{}, err
-	}
-	item, ok := items[docket.Renamed(name, docket.Renames(items))]
-	if !ok || name == docket.RootItem {
-		return docket.Item{}, fmt.Errorf("docket has no item %q", name)
-	}
-	return item, nil
-}
-
-// show prints the item's Handoff and the first instruction, and changes
-// nothing.
-func (s spinoff) show(name string) error {
-	item, err := s.item(name)
-	if err != nil {
-		return err
-	}
-	record, err := os.ReadFile(filepath.Join(s.stateDir, "items", item.Name, "record.md"))
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(s.out, "An agent started with `bay spinoff --start %s` is given this instruction:\n\n%s\n\nThe record it reads:\n\n%s\n",
-		item.Name, spinoffPrompt(item.Name), strings.TrimSpace(string(record)))
-	return nil
-}
-
-// start creates the item's bay and starts an agent in it.
-func (s spinoff) start(name, dock, agent string) error {
-	item, err := s.item(name)
-	if err != nil {
-		return err
-	}
-	if item.Status != "open" {
-		return fmt.Errorf("item %s is closed", item.Name)
-	}
-	m, err := s.eng.LoadManifest()
-	if err != nil {
-		return err
-	}
-	for _, d := range m.Docks {
-		for _, b := range d.Bays {
-			if b.Item == item.Name && b.Role == "" {
-				return fmt.Errorf("item %s already has a bay, %s/%s; open an agent there", item.Name, d.Name, b.ID)
-			}
-		}
-	}
-	bay, err := s.eng.BayNew(engine.BayNewOptions{
-		Dock: dock, Item: item.Name, Agent: agent, RequireAgent: true,
-		Prompt: spinoffPrompt(item.Name), Background: true,
-	})
-	if bay == nil {
-		return err
-	}
-	if err != nil {
-		fmt.Fprintf(s.out, "Warning: %s\n", err)
-	}
-	ref := dock + "/" + bay.ID
-	if err := s.docket("", "site", item.Name, "bay", ref); err != nil {
-		fmt.Fprintf(s.out, "Warning: the bay was started, but docket did not record it: %s\n", err)
-	}
-	if err := s.docket("", "log", item.Name, "An agent was started on this item in "+ref+"."); err != nil {
-		fmt.Fprintf(s.out, "Warning: %s\n", err)
-	}
-	fmt.Fprintf(s.out, "Started an agent on %s in %s.\n", item.Name, ref)
-	return nil
 }
 
 // create makes the item and its record, logs the move on the item it comes
@@ -309,9 +212,9 @@ func (s spinoff) create(o spinoffOptions) error {
 		fmt.Fprintf(s.out, "%s is a goal with a topic spun off under it. It may really be an area; ask.\n", from.Name)
 	}
 	if o.Wait {
-		fmt.Fprintf(s.out, "It waits. To see what an agent would be given: bay spinoff --show %s. To start one: bay spinoff --start %s.\n", o.Name, o.Name)
+		fmt.Fprintf(s.out, "It waits. To see what an agent would be given: bay start --show %s. To start one: bay start %s.\n", o.Name, o.Name)
 	} else if err := s.start(o.Name, o.Dock, o.Agent); err != nil {
-		return fmt.Errorf("item %s is complete, but no agent was started: %w; try `bay spinoff --start %s`", o.Name, err, o.Name)
+		return fmt.Errorf("item %s is complete, but no agent was started: %w; try `bay start %s`", o.Name, err, o.Name)
 	}
 	fmt.Fprintf(s.out, "In this session: say what moved, that item %s has it, and what is still open here. "+
 		"Do not take the topic up again; pass on what is said about it here to that item's session (find it with `bay who <bay>`).\n", o.Name)
@@ -380,7 +283,7 @@ func (s spinoff) fill(o spinoffOptions, from docket.Item, messages string) error
 	handoff += fmt.Sprintf("\n\nReporting: when a decision here affects %s, and when this item closes, send one line to %s's session "+
 		"(find it with `bay who`) and log it there with `docket log %s`. Longer conversations with that session are fine.",
 		from.Name, from.Name, from.Name)
-	state := fmt.Sprintf("%s: Spun off from %s. %s\n\nIf no agent is working on this item: `bay spinoff --show %s` prints what one would be given, and `bay spinoff --start %s` starts one.",
+	state := fmt.Sprintf("%s: Spun off from %s. %s\n\nIf no agent is working on this item: `bay start --show %s` prints what one would be given, and `bay start %s` starts one.",
 		time.Now().Format("2006-01-02"), from.Name, strings.TrimSpace(o.State), o.Name, o.Name)
 	for _, w := range []struct{ section, text string }{
 		{"purpose", o.Purpose}, {"state", state}, {"handoff", handoff},
