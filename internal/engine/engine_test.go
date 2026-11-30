@@ -4435,8 +4435,10 @@ func TestSyncAll_IgnoredFilesKeepAnEmptiedBay(t *testing.T) {
 				if c.kind == manifest.BlockIgnored && b.Short() != "2 ignored files" {
 					t.Error(b.Short())
 				}
-				// A close that the person asks for is not stopped by them.
-				if err := eng.BayClose("labs", bay.ID, false); err != nil {
+				if err := eng.BayClose("labs", bay.ID, false); err == nil {
+					t.Error("closed by hand, unforced")
+				}
+				if err := eng.BayClose("labs", bay.ID, true); err != nil {
 					t.Error(err)
 				}
 			})
@@ -4473,7 +4475,7 @@ func TestIgnored_ComparesWithTheDocksCheckout(t *testing.T) {
 	}
 }
 
-func TestEmptiedReason(t *testing.T) {
+func TestCloseReason(t *testing.T) {
 	for name, c := range map[string]struct {
 		do   func(m *git.Mock, path string)
 		want string
@@ -4501,7 +4503,7 @@ func TestEmptiedReason(t *testing.T) {
 			m, _ := eng.LoadManifest()
 			dock := m.FindDock("labs")
 			got := ""
-			if b := eng.EmptiedReason(dock, dock.FindBayByID(bay.ID)); b != nil {
+			if b := eng.CloseReason(dock, dock.FindBayByID(bay.ID)); b != nil {
 				got = b.Kind
 			}
 			if got != c.want {
@@ -4533,9 +4535,86 @@ func TestARefusedCloseRecordsWhatStoppedIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	block := &manifest.CloseBlock{Kind: manifest.BlockIgnored, Ignored: 2, IgnoredNames: ".env\nx"}
-	eng.recordRefusedClose("labs", bay.ID, &emptiedRefusal{block})
+	eng.recordRefusedClose("labs", bay.ID, &LossRefusal{block})
 	m, _ := eng.LoadManifest()
 	if got := m.FindDock("labs").FindBayByID(bay.ID).CloseBlocked; !got.Same(block) {
 		t.Errorf("%+v", got)
+	}
+}
+
+// Each way to close by hand asks the same, and --force does not.
+func TestClosingByHandAsksWhatIsLost(t *testing.T) {
+	ways := map[string]func(e *Engine, id string, force bool) error{
+		"bay close": func(e *Engine, id string, force bool) error { return e.BayClose("labs", id, force) },
+		"bay close --clean": func(e *Engine, _ string, force bool) error {
+			_, _, err := e.BayCloseClean("labs", force, false)
+			return err
+		},
+		"bay close --done": func(e *Engine, _ string, force bool) error {
+			_, _, err := e.BayCloseDone("labs", force, false)
+			return err
+		},
+		"bay close --all": func(e *Engine, _ string, force bool) error {
+			_, _, err := e.BayCloseAll("labs", force, force, false)
+			return err
+		},
+		"dock close": func(e *Engine, _ string, force bool) error { return e.DockCloseState("labs", force) },
+	}
+	for way, do := range ways {
+		for loss, set := range map[string]func(m *git.Mock, p string){
+			"":                    func(*git.Mock, string) {},
+			"old commit (abc)":    func(m *git.Mock, p string) { m.SetLeftBehind(p, []string{"abc"}, nil) },
+			"ignored file (.env)": func(m *git.Mock, p string) { m.SetIgnoredFiles(p, git.Ignored{Count: 1, Names: []string{".env"}}, nil) },
+			"no full log":         func(m *git.Mock, p string) { m.SetLeftBehind(p, []string{git.NoLog}, nil) },
+		} {
+			for _, force := range []bool{false, true} {
+				eng, _ := testEngine(t)
+				bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = os.MkdirAll(bay.Path, 0o755)
+				mock := eng.Git.(*git.Mock)
+				set(mock, bay.Path)
+				_, skipped, _ := eng.BayCloseClean("labs", force, true)
+				if dry := strings.Join(skipped, " "); (dry != "") != (loss != "" && !force) || !strings.Contains(dry, loss) && !force {
+					t.Errorf("%s, %s, force %v: dry run skipped %q", way, loss, force, dry)
+				}
+				err = do(eng, bay.ID, force)
+				removed := len(mock.Calls("RemoveWorktree")) > 0
+				if want := force || loss == ""; removed != want {
+					t.Errorf("%s, %q, force %v: removed %v, %v", way, loss, force, removed, err)
+				}
+				if !removed && err != nil && !strings.Contains(err.Error(), loss) {
+					t.Errorf("%s: %v does not name %q", way, err, loss)
+				}
+			}
+		}
+	}
+}
+
+func TestBayCloseApproved(t *testing.T) {
+	for _, changes := range []bool{false, true} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.MkdirAll(bay.Path, 0o755)
+		mock := eng.Git.(*git.Mock)
+		mock.SetLeftBehind(bay.Path, []string{"abc"}, nil)
+		m, _ := eng.LoadManifest()
+		dock := m.FindDock("labs")
+		content, err := eng.ContentOf(dock, dock.FindBayByID(bay.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changes {
+			mock.SetLogState(bay.Path, "another")
+		}
+		err = eng.BayCloseApproved("labs", bay.ID, content)
+		if removed := len(mock.Calls("RemoveWorktree")) > 0; removed == changes || (err != nil) != changes {
+			t.Errorf("changed %v: removed %v, %v", changes, removed, err)
+		}
 	}
 }

@@ -1,6 +1,9 @@
 package manifest
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // The kinds of reason bay has for not closing a bay.
 const (
@@ -80,4 +83,35 @@ func (b *CloseBlock) Same(o *CloseBlock) bool {
 		return b == o
 	}
 	return *b == *o
+}
+
+// Losses says, a phrase for each, what closing the bay would lose.
+func (b *CloseBlock) Losses() []string {
+	var out []string
+	add := func(n int, thing, names string) {
+		if n == 0 {
+			return
+		}
+		text := fmt.Sprintf("%d %s", n, thing)
+		if n > 1 {
+			noun, rest, _ := strings.Cut(thing, " that ")
+			if text = fmt.Sprintf("%d %ss", n, noun); rest != "" {
+				text += " that are nowhere else"
+			}
+		}
+		if names != "" {
+			text += " (" + strings.ReplaceAll(names, "\n", ", ") + ")"
+		}
+		out = append(out, text)
+	}
+	add(b.Files, "uncommitted file", b.FileNames)
+	add(b.Ignored, "ignored file", b.IgnoredNames)
+	if b.Kind == BlockCommits {
+		add(b.Commits, "commit that is nowhere else", "")
+	}
+	add(b.Left, "old commit", b.LeftNames)
+	if b.NoLog {
+		out = append(out, "what git has no full log of")
+	}
+	return out
 }

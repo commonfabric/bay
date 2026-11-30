@@ -278,7 +278,7 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 			e.clearPendingClose(o.dock, o.bay)
 			continue
 		}
-		if err := e.closeEmptied(o.dock, o.bay); err != nil {
+		if err := e.BayClose(o.dock, o.bay, false); err != nil {
 			e.clearPendingClose(o.dock, o.bay)
 			e.recordRefusedClose(o.dock, o.bay, err)
 		}

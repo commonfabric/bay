@@ -118,7 +118,7 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 		return failed(err)
 	}
 	logged := len(left)
-	left = slices.DeleteFunc(left, func(name string) bool { return name == git.NoLog })
+	left = slices.DeleteFunc(slices.Clone(left), func(name string) bool { return name == git.NoLog })
 	block := &manifest.CloseBlock{NoLog: len(left) < logged, Left: len(left), LeftNames: lineOf(left), Files: files, FileNames: lineOf(dirty), Commits: commits, Branch: branch,
 		Ignored: ignored.Count, IgnoredNames: lineOf(ignored.Names)}
 	if bay.Worktree != nil {
@@ -532,12 +532,12 @@ func (e *Engine) recordRefusedClose(dockName, bayID string, cause error) {
 	if bay == nil {
 		return
 	}
-	var refused *emptiedRefusal
+	var refused *LossRefusal
 	block := (*manifest.CloseBlock)(nil)
 	if errors.As(cause, &refused) {
-		block = refused.block
+		block = refused.Block
 	} else {
-		block = e.EmptiedReason(dock, bay)
+		block = e.CloseReason(dock, bay)
 	}
 	if block == nil || (refused == nil && block.Kind == manifest.BlockError) {
 		block = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: cause.Error()}
@@ -545,11 +545,12 @@ func (e *Engine) recordRefusedClose(dockName, bayID string, cause error) {
 	_ = e.SetCloseBlock(dockName, bayID, "", block)
 }
 
-// EmptiedReason says what stops the close of a bay whose last window went
-// away, or nil. It is what InspectClose finds, except that commits which are
+// CloseReason says what stops an unforced close of a bay, or nil. Every such
+// close asks it, except that of a closed item's bay, which has a stricter
+// rule. It is what InspectClose finds, except that commits which are
 // pushed, and a tree that a pushed branch holds, do not stop it. Commits
 // count as pushed while the remote has them.
-func (e *Engine) EmptiedReason(dock *manifest.Dock, bay *manifest.Bay) *manifest.CloseBlock {
+func (e *Engine) CloseReason(dock *manifest.Dock, bay *manifest.Bay) *manifest.CloseBlock {
 	block := e.InspectClose(dock, bay)
 	if block == nil || block.Kind == manifest.BlockError {
 		return block
@@ -595,15 +596,14 @@ func (e *Engine) EmptiedReason(dock *manifest.Dock, bay *manifest.Bay) *manifest
 	return block
 }
 
-// emptiedRefusal stops the close of an emptied bay.
-type emptiedRefusal struct{ block *manifest.CloseBlock }
+// LossRefusal stops a close that would lose something.
+type LossRefusal struct{ Block *manifest.CloseBlock }
 
-func (r *emptiedRefusal) Error() string { return "closing it would lose something: " + r.block.Short() }
-
-// closeEmptied closes a bay whose last window went away, unless
-// EmptiedReason finds a reason not to.
-func (e *Engine) closeEmptied(dockName, bayID string) error {
-	return e.bayClose(dockName, bayID, false, removal{emptied: true}, nil)
+func (r *LossRefusal) Error() string {
+	if r.Block.Kind == manifest.BlockError {
+		return "what closing it would lose could not be checked: " + r.Block.Detail
+	}
+	return "closing it would lose " + strings.Join(r.Block.Losses(), "; ") + " (--force closes it anyway)"
 }
 
 // itemMarked reports whether cleanup alone decides about a bay.

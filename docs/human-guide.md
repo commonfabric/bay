@@ -382,7 +382,7 @@ was given the item, for each bay that:
 - has every commit on the default branch, by history or as equal
   patches, or in a PR merged into the default branch. For an item
   closed as dropped it is enough that the remote has the commits on
-  the bay's branch now. `bay close` is looser: it accepts
+  the bay's branch now. `bay close` is looser in this one thing: it accepts
   pushed commits always;
 - has no commit or local branch that was in it before and whose commits
   are on no remote branch and not on the default branch, as equal patches
@@ -1812,6 +1812,13 @@ from the keyboard (uncommitted changes are discarded; unlanded commits
 stay on the local branch), or use `bay close <id> --force` from a
 terminal. Or use `bay close --done` to batch-close all finished bays, or
 `--clean` for anything non-dirty. Add `--dry-run` to preview first.
+
+A close also refuses when it would lose files that git ignores, commits that
+were in the worktree and are nowhere else, or when git's log of the worktree
+is not whole, with the exceptions listed under
+[Closing a docket item](#closing-a-docket-item). At a terminal, `bay close`
+names all that would be lost and asks. The first press of `Option+Shift+W`
+names it too.
 
 **"The waiting indicator isn't working."**
 For bell-based detection: ensure `monitor-bell` is on in tmux (it is by

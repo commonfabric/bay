@@ -1035,6 +1035,16 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	if err := unchangedSince(b); err != nil {
 		return "", err
 	}
+	if b.Snapshot != "" && !b.Force {
+		eng, err := newEngine()
+		if err != nil {
+			return "", err
+		}
+		if err := eng.BayCloseApproved(dock, bayID, b.Snapshot); err != nil {
+			return "", fmt.Errorf("%s is left: %w", b.Ref, err)
+		}
+		return b.Ref + " is closed", nil
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return "", err

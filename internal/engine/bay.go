@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -416,8 +417,6 @@ type removal struct {
 	loses, losesFiles bool
 	// gone says that the worktree was removed before.
 	gone bool
-	// emptied stops the close when EmptiedReason finds a reason to.
-	emptied bool
 }
 
 // closeBayStateConfirmed closes a bay's state in the way how says.
@@ -497,11 +496,12 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
-	if how.emptied && bay.Type == manifest.BayTypeWorktree {
+	// With confirm, the caller has its own rule for what may be lost.
+	if !force && how.confirm == nil && bay.Type == manifest.BayTypeWorktree {
 		// A worktree that is missing holds nothing.
 		if _, err := os.Stat(bay.Path); err == nil {
-			if block := e.EmptiedReason(dock, bay); block != nil {
-				return closeBayResult{}, &emptiedRefusal{block}
+			if block := e.CloseReason(dock, bay); block != nil {
+				return closeBayResult{}, &LossRefusal{block}
 			}
 		} else if !os.IsNotExist(err) {
 			return closeBayResult{}, err
@@ -878,6 +878,36 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	return TidyResult{DefaultBranch: defaultBranch, DeletedBranch: deletedBranch}, nil
 }
 
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// BayCloseApproved closes a bay whose loss the person was shown and agreed
+// to. content is what ContentOf named when they were asked; a bay that
+// holds something else now is not closed.
+func (e *Engine) BayCloseApproved(dockName, bayID, content string) error {
+	confirm := func() error {
+		m, err := e.LoadManifest()
+		if err != nil {
+			return err
+		}
+		dock := m.FindDock(dockName)
+		if dock == nil || dock.FindBayByID(bayID) == nil {
+			return fmt.Errorf("bay %s/%s no longer exists", dockName, bayID)
+		}
+		now, err := e.ContentOf(dock, dock.FindBayByID(bayID))
+		if err != nil {
+			return err
+		}
+		if now != content {
+			return errors.New("it has changed since you were asked; ask again")
+		}
+		return nil
+	}
+	return e.bayClose(dockName, bayID, false, removal{confirm: confirm, loses: true, losesFiles: true}, nil)
+}
+
 func (e *Engine) BayClose(dockName, bayID string, force bool) error {
 	return e.bayClose(dockName, bayID, force, removal{}, nil)
 }
@@ -1042,6 +1072,10 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 					skipped = append(skipped, label+" (unlanded)")
 					continue
 				}
+				if block := e.CloseReason(m.FindDock(t.dock), bay); block != nil && pathExists(bay.Path) {
+					skipped = append(skipped, label+" ("+(&LossRefusal{block}).Error()+")")
+					continue
+				}
 			}
 			closed = append(closed, label)
 		}
@@ -1134,6 +1168,11 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 				}
 				if unpushed, err := e.HasUnlandedCommits(bay); err == nil && unpushed {
 					skipped = append(skipped, label+" (unlanded)")
+					nonHomeSkipped[t.dock] = true
+					continue
+				}
+				if block := e.CloseReason(m.FindDock(t.dock), bay); block != nil && pathExists(bay.Path) {
+					skipped = append(skipped, label+" ("+(&LossRefusal{block}).Error()+")")
 					nonHomeSkipped[t.dock] = true
 					continue
 				}

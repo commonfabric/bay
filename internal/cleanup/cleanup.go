@@ -253,7 +253,7 @@ func (c *Cleaner) recheck(dock *manifest.Dock, bay *manifest.Bay, item docket.It
 			c.checks = map[string]backoff{}
 		}
 		c.checks[key] = backoff{bay.Item, maxBackoff, c.Now().Add(maxBackoff)}
-		b := c.Engine.EmptiedReason(dock, bay)
+		b := c.Engine.CloseReason(dock, bay)
 		if b != nil && b.Kind == manifest.BlockError {
 			return
 		}

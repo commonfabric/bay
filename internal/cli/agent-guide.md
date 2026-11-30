@@ -469,6 +469,14 @@ empty dock uses close confirmation; confirming dismisses the dock tmux
 UI/session while keeping the dock registered and leaving `dock.path`
 untouched.
 
+The close also refuses when it would lose git-ignored files that cannot be
+rebuilt, a commit that was in the worktree and is nowhere else (`old
+commit`), or when git's log of the worktree is not whole, and names them. At
+a terminal it asks instead. Do not answer a refusal with `--force`: save what
+is worth keeping (commit and push, tag and push an old commit, copy a file),
+or tell the owner what would be lost and ask. `--done`, `--clean` and `--all`
+skip such a bay and say why; `bay dock close` refuses.
+
 `--tap` holds the close until a second identical invocation within
 1.5 s — it backs the Option+Shift+W force-close keybinding for human
 users. Agents should pass `--force` alone, never `--tap`.

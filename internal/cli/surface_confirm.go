@@ -42,6 +42,8 @@ func tapConfirmed(path string, flash flashFunc, dockName, bayName string, msg fu
 		_ = os.Remove(path)
 		return true
 	}
+	// The time counts from when the message is shown.
+	text := msg()
 	if err := writeCloseConfirm(path, dockName, bayName, time.Now()); err != nil {
 		// Fail open: without state we can't enforce a second tap. Better
 		// to let the close go through than wedge the user with no recovery.
@@ -49,7 +51,7 @@ func tapConfirmed(path string, flash flashFunc, dockName, bayName string, msg fu
 	}
 	// Message duration matches the confirm window so the message vanishing
 	// is itself the deadline — no need to say "2s" and risk a stale number.
-	_ = flash(msg(), int(closeConfirmWindow/time.Millisecond))
+	_ = flash(text, int(closeConfirmWindow/time.Millisecond))
 	return false
 }
 

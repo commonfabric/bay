@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/commonfabric/bay/internal/config"
@@ -262,7 +266,101 @@ func runBayClose(eng *engine.Engine, dockName, bayID string, force, tap bool) er
 			closeForce = true
 		}
 	}
+	if !closeForce && stdinIsTTY() {
+		return closeAsking(eng, dockName, bayID, os.Stdin, os.Stderr)
+	}
 	return eng.BayClose(dockName, bayID, closeForce)
+}
+
+// closeAsking closes a bay. When that would lose something it names it and
+// asks first.
+func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out io.Writer) error {
+	err := eng.BayClose(dockName, bayID, false)
+	var refused *engine.LossRefusal
+	if err == nil || !lossOf(eng, dockName, bayID, err, &refused) {
+		return err
+	}
+	found := inspectBay(eng, dockName+"/"+bayID)
+	if found.Found == nil || found.Found.Kind == manifest.BlockError || found.Snapshot == "" {
+		return err
+	}
+	// Commits that the remote has are found too, and are not lost.
+	if refused.Block.Kind != manifest.BlockCommits && found.Found.Kind == manifest.BlockCommits {
+		found.Found.Kind = refused.Block.Kind
+	}
+	fmt.Fprintf(out, "Closing %s:%s loses:\n", dockName, bayID)
+	for _, loss := range found.Found.Losses() {
+		fmt.Fprintf(out, "  - %s\n", loss)
+	}
+	fmt.Fprint(out, "Close it and lose them? [y/N] ")
+	line, readErr := bufio.NewReader(in).ReadString('\n')
+	if answer := strings.ToLower(strings.TrimSpace(line)); readErr != nil || (answer != "y" && answer != "yes") {
+		return fmt.Errorf("%s:%s is kept", dockName, bayID)
+	}
+	return eng.BayCloseApproved(dockName, bayID, found.Snapshot)
+}
+
+// lossOf reports whether a close was refused for what it would lose. The
+// checks for uncommitted files and unlanded commits refuse first, in their
+// own words.
+func lossOf(eng *engine.Engine, dockName, bayID string, err error, refused **engine.LossRefusal) bool {
+	if errors.As(err, refused) {
+		return true
+	}
+	m, loadErr := eng.LoadManifest()
+	if loadErr != nil {
+		return false
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil || dock.FindBayByID(bayID) == nil {
+		return false
+	}
+	bay := dock.FindBayByID(bayID)
+	if bay.Type != manifest.BayTypeWorktree {
+		return false
+	}
+	block := eng.CloseReason(dock, bay)
+	if block == nil || block.Kind == manifest.BlockError {
+		return false
+	}
+	*refused = &engine.LossRefusal{Block: block}
+	return true
+}
+
+// tapProbe is how long the first press waits to learn what would be lost.
+var tapProbe = time.Second
+
+// lossesInTime says what closing a bay would lose, or "" when that is
+// nothing. It does not wait longer than tapProbe.
+func lossesInTime(eng *engine.Engine, dockName, bayID string) string {
+	done := make(chan string, 1)
+	go func() {
+		m, err := eng.LoadManifest()
+		if err != nil {
+			done <- ""
+			return
+		}
+		dock := m.FindDock(dockName)
+		if dock == nil || dock.FindBayByID(bayID) == nil {
+			done <- ""
+			return
+		}
+		block := eng.CloseReason(dock, dock.FindBayByID(bayID))
+		switch {
+		case block == nil:
+			done <- ""
+		case block.Kind == manifest.BlockError:
+			done <- "what could not be checked (" + block.Detail + ")"
+		default:
+			done <- strings.Join(block.Losses(), "; ")
+		}
+	}()
+	select {
+	case losses := <-done:
+		return losses
+	case <-time.After(tapProbe):
+		return "what could not be checked in time"
+	}
 }
 
 // bayCloseTapMessage names what a confirmed close will do, so the
@@ -280,6 +378,9 @@ func bayCloseTapMessage(eng *engine.Engine, dockName, bayID string, force bool) 
 	label := engine.BayCompactLabel(bay)
 	if force && bay.Path != "" {
 		if _, statErr := os.Stat(bay.Path); statErr == nil {
+			if losses := lossesInTime(eng, dockName, bayID); losses != "" {
+				return fmt.Sprintf("press again to close %q and lose %s", label, losses)
+			}
 			if dirty, err := eng.HasBlockingDirtyChanges(bay); err == nil && dirty {
 				return fmt.Sprintf("press again to close %q and discard its uncommitted changes", label)
 			}
