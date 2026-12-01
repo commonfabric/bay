@@ -405,28 +405,49 @@ func (r *Real) GetPanePID(paneID string) (int, error) {
 }
 
 func (r *Real) PaneExists(paneID string) (bool, error) {
-	out, err := run("display-message", "-t", paneID, "-p", "#{pane_dead}")
+	out, err := run("display-message", "-t", paneID, "-p", "pane #{pane_id}:#{pane_dead}")
 	if err != nil {
-		if strings.Contains(err.Error(), "can't find pane") {
-			return false, nil
-		}
 		return false, err
 	}
-	// pane_dead is "1" for dead panes (remain-on-exit), "0" for live, and
-	// empty when there is no such pane.
-	return strings.TrimSpace(out) == "0", nil
+	switch strings.TrimSpace(out) {
+	case "pane " + paneID + ":0":
+		return true, nil
+	case "pane " + paneID + ":1", "pane :": // remain-on-exit; no such pane
+		return false, nil
+	}
+	// A server that is exiting can answer with nothing and no error.
+	return false, fmt.Errorf("unexpected answer for pane %s: %q", paneID, out)
 }
 
+// snapshotEnd follows the panes in PaneSnapshot's output. Without it the
+// output is not whole.
+const snapshotEnd = "bay-panes-end"
+
+// PaneSnapshot asks in one command sequence. A format takes a server, global,
+// window or pane option before the session's own, so the sequence also prints
+// the first three, which makes the output malformed when one is set.
 func (r *Real) PaneSnapshot() (*PaneSnapshot, error) {
-	out, err := run("list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{"+SessionIDOption+"}\t#{session_name}")
+	out, err := run("show-options", "-sqv", SessionIDOption,
+		";", "show-options", "-gqv", SessionIDOption,
+		";", "show-options", "-gwqv", SessionIDOption,
+		";", "list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{"+SessionIDOption+"}\t#{session_name}",
+		";", "display-message", "-p", snapshotEnd)
 	if err != nil {
 		return nil, err
+	}
+	out, whole := strings.CutSuffix(out, "\n"+snapshotEnd)
+	if !whole {
+		return nil, fmt.Errorf("incomplete list-panes output: %q", out)
 	}
 	snap := &PaneSnapshot{Markers: map[string]string{}, Live: map[string]bool{}}
 	for _, line := range strings.Split(out, "\n") {
 		parts := strings.SplitN(line, "\t", 4)
 		if len(parts) != 4 || !strings.HasPrefix(parts[0], "%") || parts[3] == "" {
 			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
+		}
+		// Panes of one session disagree when a window or pane has the option.
+		if marker, seen := snap.Markers[parts[3]]; seen && marker != parts[2] {
+			return nil, fmt.Errorf("panes of session %q have different %s", parts[3], SessionIDOption)
 		}
 		snap.Markers[parts[3]] = parts[2]
 		if parts[1] == "0" {

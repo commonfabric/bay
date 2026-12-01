@@ -252,3 +252,43 @@ func TestSyncAll_KeepsDockSurfaceWhenSessionChangesAfterTheSnapshot(t *testing.T
 		}
 	}
 }
+
+// A marked bay is closed by the same loss checks whether or not tmux answers.
+func TestSyncAll_MarkedBayIsCheckedForLoss(t *testing.T) {
+	for name, silence := range map[string]func(*tmux.Mock){
+		"tmux answers":     func(*tmux.Mock) {},
+		"tmux silent":      func(m *tmux.Mock) { m.PaneSnapshotErr = errors.New("no server running") },
+		"session gone":     func(m *tmux.Mock) { m.KillSession("labs") },
+		"session replaced": func(m *tmux.Mock) { m.SetSessionOption("labs", sessionIDOption, "another") },
+	} {
+		for state, tc := range map[string]struct {
+			set  func(*git.Mock, string)
+			kept bool
+		}{
+			"clean":    {func(*git.Mock, string) {}, false},
+			"dirty":    {func(g *git.Mock, path string) { g.SetDirty(path, true) }, true},
+			"unpushed": {func(g *git.Mock, path string) { g.SetUnpushed(path, true) }, true},
+		} {
+			t.Run(name+", "+state, func(t *testing.T) {
+				eng, mock, bay := syncTestBay(t)
+				if err := eng.withManifest(func(m *manifest.Manifest) error {
+					b := m.FindDock("labs").FindBayByID(bay.ID)
+					b.Surfaces, b.PendingCloseAt = nil, 1
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				tc.set(eng.Git.(*git.Mock), bay.Path)
+				silence(mock)
+				eng.SyncAll()
+				m, err := eng.LoadManifest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := m.FindDock("labs").FindBayByID(bay.ID); (got != nil) != tc.kept {
+					t.Errorf("kept = %v, want %v", got != nil, tc.kept)
+				}
+			})
+		}
+	}
+}

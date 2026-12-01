@@ -631,6 +631,18 @@ func TestIntegration_PaneStateWhenServerIsGone(t *testing.T) {
 		}
 	}
 
+	// The option anywhere but on a session: nothing can be said.
+	for _, scope := range [][]string{{"-s"}, {"-g"}, {"-gw"}, {"-w", "-t", "test:"}, {"-p", "-t", dead}} {
+		s.mustCmd(append(append([]string{"set-option"}, scope...), SessionIDOption, "id-1x")...)
+		if snap, err := r.PaneSnapshot(); err == nil {
+			t.Errorf("option set with %v: snapshot = %+v, want an error", scope, snap)
+		}
+		s.mustCmd(append(append([]string{"set-option", "-u"}, scope...), SessionIDOption)...)
+	}
+	if _, err := r.PaneSnapshot(); err != nil {
+		t.Errorf("with the options removed: %v", err)
+	}
+
 	s.killServer()
 	if snap, err := r.PaneSnapshot(); err == nil || snap != nil {
 		t.Errorf("PaneSnapshot with no server = %v, %v; want an error", snap, err)
