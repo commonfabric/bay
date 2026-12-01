@@ -56,6 +56,7 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 	}
 	return docket.StatusPage(docket.PageSource{
 		Problems:  problems,
+		Start:     startFacts.load(),
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,

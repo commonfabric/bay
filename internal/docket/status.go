@@ -45,6 +45,8 @@ type PageSource struct {
 	// Problems are what docket doctor finds in docket's files. The page
 	// for the whole tree lists them.
 	Problems []DoctorFinding
+	// Start is what decides whether a session can be started for an item.
+	Start StartFacts
 }
 
 // pageBuilder collects the lines of a page.
@@ -363,7 +365,11 @@ func (b *pageBuilder) item(item Item, state, history string) {
 
 	b.heading("In progress")
 	if !b.bays(item) {
-		b.text("dim", "No bay works on this item.")
+		text := "No bay works on this item."
+		if StartRefusal(b.src.Items, item.Name, b.src.Start) == "" {
+			text += " S in the list starts a session for it."
+		}
+		b.text("dim", text)
 	}
 	for _, hold := range item.Holds {
 		b.text("held", "Waits on: "+hold.On)
@@ -509,6 +515,9 @@ func (b *pageBuilder) area(area Item, state string) {
 		}
 	}
 	section("In progress", MarkWorking, "No agent is working.")
+	if StartRefusal(b.src.Items, area.Name, b.src.Start) == "" {
+		b.text("dim", "This area has no session of its own. S in the list starts one.")
+	}
 	section("Waiting outside", MarkOutside, "Nothing waits on something outside.")
 	section("Landing", MarkLanding, "Nothing is landing.")
 
