@@ -490,6 +490,18 @@ The bays of an item that `docket close` marked are left to this. When
 their last window goes away they are not closed a minute later, as other
 bays are. While docket cannot be read, no bay that names an item is.
 
+Closing can lose work unseen in three cases:
+
+- A file written, or an item reopened, between the last check and the
+  removal. As it removes the worktree, git refuses when it shows a new or
+  changed file, but not for a file that it ignores or hides, and not when
+  you agreed to lose files.
+- An item was closed, its docket store was backed up, and it was reopened.
+  Restoring that backup makes the item closed again, and its bay goes if it
+  passes the checks above.
+- You agreed to lose an ignored file over 64 MB, and before the removal it
+  changed without changing its size or modification time.
+
 Nothing is closed this way when bay or docket uses other data than the
 default (`HOME`, `XDG_DATA_HOME`, `DOCKET_STATE`), or when the monitor does not
 run.
