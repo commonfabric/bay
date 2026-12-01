@@ -93,7 +93,7 @@ func (e *Engine) CurrentContext() (*Context, error) {
 				ctx.Bay = bay.Name
 				// Find current surface from tmux pane.
 				for _, s := range bay.Surfaces {
-					if s.Tmux != nil && s.Tmux.PaneID == currentPaneID {
+					if currentPaneID != "" && s.Tmux != nil && s.Tmux.PaneID == currentPaneID {
 						ctx.Surface = s.Name
 						ctx.SurfaceID = s.ID
 						break

@@ -16,6 +16,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -660,6 +661,14 @@ func fitPopup(want, room int) int {
 	return want
 }
 
+// showMessage shows text on the terminal's bottom row for so many
+// milliseconds, or until a key when 0.
+func showMessage(millis int, text string) { showMessageWith(realTmux, millis, text) }
+
+func showMessageWith(run func(...string) (string, error), millis int, text string) {
+	_ = tmux.ShowMessage(run, tmuxText(text), "-d", fmt.Sprint(millis))
+}
+
 // readKeys sends the name of each key and mouse press read from the
 // terminal, as docket.ParseKeys names them.
 // closeBay closes a bay with 'bay close', which refuses a bay with
@@ -811,19 +820,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// What a key has to tell the person is shown for a few seconds across
 	// the bottom row of the terminal, from whichever side the key came,
 	// and whether or not the list can be seen. The list has no line for it.
-	// -C keeps tmux drawing the panes while the message shows. The list
-	// then draws over the part of the message beneath it, so the message
-	// starts beneath the right pane.
 	flash := func(text string) {
 		if text == "" {
 			return
 		}
-		pad := 0
-		if width, _, err := term.GetSize(fd); err == nil && !view.ListHidden() {
-			pad = width + 1
-		}
-		_, _ = realTmux("display-message", "-C", "-d", fmt.Sprint(noticeMillis),
-			strings.Repeat(" ", pad)+tmuxText(strings.Join(strings.Fields(text), " ")))
+		showMessage(noticeMillis, strings.Join(strings.Fields(text), " "))
 	}
 	note := ""
 	draw := func() {
@@ -1045,7 +1046,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			// A prompt whose keys the list cannot show is shown in full on
 			// the terminal's bottom row, until the key is pressed.
 			if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
-				_, _ = realTmux("display-message", "-C", "-d", "0", tmuxText(prompt))
+				showMessage(0, prompt)
 			}
 		case <-resized:
 		case n := <-checked:

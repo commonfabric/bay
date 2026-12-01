@@ -221,3 +221,34 @@ func TestSyncAll_RemovesOnlySurfacesWithGonePanes(t *testing.T) {
 		t.Errorf("%d closed surfaces reported and %d queued, want 3 and 2", len(closed), len(d.ClosedEntries))
 	}
 }
+
+// A dock-level surface is kept, too, when the dock gets another session after
+// the panes were read.
+func TestSyncAll_KeepsDockSurfaceWhenSessionChangesAfterTheSnapshot(t *testing.T) {
+	for _, session := range []string{"another", ""} {
+		eng, mock, _ := syncTestBay(t)
+		if err := eng.withManifest(func(m *manifest.Manifest) error {
+			d := m.FindDock("labs")
+			d.Surfaces = []manifest.Surface{{ID: 1, Name: "edit", Tmux: &manifest.TmuxAttrs{WindowID: "@88", PaneID: "%88"}}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mock.OnPaneSnapshot = func() {
+			if err := eng.withManifest(func(m *manifest.Manifest) error {
+				m.FindDock("labs").SessionID = session
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		eng.SyncAll()
+		m, err := eng.LoadManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(m.FindDock("labs").Surfaces); got != 1 {
+			t.Errorf("session %q: %d dock surfaces, want 1", session, got)
+		}
+	}
+}
