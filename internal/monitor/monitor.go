@@ -13,6 +13,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -94,6 +95,9 @@ type Monitor struct {
 	// Optional — when nil, the monitor still does prompt detection
 	// and PR/merge probing on its own cadence.
 	engine *engine.Engine
+	// cleanupProblem is the engine's CleanupProblem that was logged last.
+	cleanupProblem string
+	log            io.Writer // the monitor's error output
 
 	// cleanup, if set, closes the bays of closed items. It runs git and
 	// gh, so it runs apart from the prompt checks, one run at a time.
@@ -164,6 +168,23 @@ func (m *Monitor) dispatchCleanup(now time.Time) {
 		defer m.cleaning.Store(false)
 		m.cleanup()
 	}()
+}
+
+// logCleanupProblem writes the engine's cleanup problem when it changes.
+func (m *Monitor) logCleanupProblem() {
+	problem := m.engine.CleanupProblem
+	if problem == m.cleanupProblem {
+		return
+	}
+	m.cleanupProblem = problem
+	if problem == "" {
+		problem = "works again"
+	}
+	w := m.log
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, "%s cleanup: %s\n", time.Now().Format(time.RFC3339), problem)
 }
 
 // SetRuntimeStatus enables monitor-owned runtime metadata.
@@ -294,6 +315,7 @@ func (m *Monitor) CheckOnce() error {
 	// local git call.
 	if m.engine != nil {
 		m.engine.SyncAll()
+		m.logCleanupProblem()
 	}
 	_ = m.prunePrepareLogsIfDue(time.Now())
 

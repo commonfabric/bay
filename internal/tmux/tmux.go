@@ -116,6 +116,9 @@ type PaneSnapshot struct {
 	// Markers has an entry for each session: its SessionIDOption value,
 	// or "" when the session has none.
 	Markers map[string]string
+	// Unclear has the sessions whose own value cannot be told, with why.
+	// Markers has "" for them.
+	Unclear map[string]string
 	// Live has the IDs of the panes, in any session, whose process runs.
 	Live map[string]bool
 }
