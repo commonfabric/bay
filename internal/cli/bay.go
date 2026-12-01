@@ -860,21 +860,27 @@ func runDescribe(args []string, dockFlag string, clear, edit bool) error {
 	return eng.BayDescribe(dockName, bayID, desc)
 }
 
+// terminalEditor returns $VISUAL, $EDITOR, or vi.
+func terminalEditor() (string, error) {
+	for _, name := range []string{"VISUAL", "EDITOR"} {
+		if v := os.Getenv(name); v != "" {
+			return v, nil
+		}
+	}
+	if _, err := exec.LookPath("vi"); err == nil {
+		return "vi", nil
+	}
+	return "", fmt.Errorf("no editor found; set $EDITOR or $VISUAL")
+}
+
 // editDescription opens $EDITOR (or $VISUAL, or vi as a fallback) on a temp
 // file seeded with the current description, waits for the editor to exit, and
 // returns the edited contents with trailing whitespace trimmed. Only terminal
 // editors work — the call is synchronous.
 func editDescription(current string) (string, error) {
-	editor := os.Getenv("VISUAL")
-	if editor == "" {
-		editor = os.Getenv("EDITOR")
-	}
-	if editor == "" {
-		if _, err := exec.LookPath("vi"); err == nil {
-			editor = "vi"
-		} else {
-			return "", fmt.Errorf("no editor found; set $EDITOR or $VISUAL")
-		}
+	editor, err := terminalEditor()
+	if err != nil {
+		return "", err
 	}
 
 	f, err := os.CreateTemp("", "bay-describe-*.txt")

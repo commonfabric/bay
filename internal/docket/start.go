@@ -51,7 +51,9 @@ type StartAsk struct {
 }
 
 // StartRequest is a session to start. Branch is "" for the default branch.
-type StartRequest struct{ Item, Dock, Branch string }
+// Role is "" for the item's first session; a second session has one, and
+// Opening is the file with its first instruction, or "" for the default.
+type StartRequest struct{ Item, Dock, Branch, Role, Opening string }
 
 // NewStartAsk returns what is asked to start a session for the named item.
 func NewStartAsk(items map[string]Item, name string, f StartFacts) StartAsk {
@@ -162,7 +164,7 @@ func StartRefusal(items map[string]Item, name string, f StartFacts) string {
 	}
 	for _, s := range item.Sites {
 		if s.Kind == "bay" && !item.Helpers[s.Ref] {
-			return name + " already has a bay, " + s.Ref
+			return name + " already has a bay, " + s.Ref + "; S in the list starts a second session"
 		}
 	}
 	if len(f.Docks) == 0 {

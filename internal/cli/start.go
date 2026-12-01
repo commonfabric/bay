@@ -195,31 +195,42 @@ func (c *startFactsCache) load() docket.StartFacts {
 
 // startResult is how a start in the background ended.
 type startResult struct {
-	item, note string
-	ok         bool
+	key, item, note string
+	ok              bool
 }
 
-// startsInProgress holds the items whose session the list is starting.
+// startKey names a start, so that no start is asked for twice at once.
+func startKey(r docket.StartRequest) string { return r.Item + " " + r.Role }
+
+// startsInProgress holds the startKeys of the sessions the list is starting.
 type startsInProgress map[string]bool
 
 // begin reports whether the session in r may be started now, and what to
-// tell the person. It refuses an item whose start has not ended.
+// tell the person. It refuses a start that has not ended, and removes the
+// opening file of a start it refuses.
 func (s startsInProgress) begin(r docket.StartRequest) (note string, ok bool) {
-	if s[r.Item] {
+	if s[startKey(r)] {
+		removeOpenings(r.Opening)
 		return "a session for " + r.Item + " is already being started", false
 	}
-	s[r.Item] = true
+	s[startKey(r)] = true
 	return "starting a session for " + r.Item + " in " + r.Dock, true
 }
 
-// end ends the item's start, however it went.
-func (s startsInProgress) end(item string) { delete(s, item) }
+// end ends the start with the key, however it went.
+func (s startsInProgress) end(key string) { delete(s, key) }
 
 // startArgs are bay's arguments that start the session.
 func startArgs(r docket.StartRequest) []string {
 	args := []string{"start", r.Item, "--dock", r.Dock}
 	if r.Branch != "" {
 		args = append(args, "--branch="+r.Branch)
+	}
+	if r.Role != "" {
+		args = append(args, "--role="+r.Role)
+	}
+	if r.Opening != "" {
+		args = append(args, "--prompt-file="+r.Opening)
 	}
 	return args
 }
@@ -277,7 +288,8 @@ func unmergedBranch(repo, branch string) bool {
 // goes on when the list ends. Its output goes to a file for the same
 // reason.
 func startSession(req docket.StartRequest) startResult {
-	r := startResult{item: req.Item}
+	r := startResult{key: startKey(req), item: req.Item}
+	defer removeOpenings(req.Opening)
 	fail := func(text string) startResult {
 		r.note = "no session was started for " + req.Item + ": " + text
 		return r

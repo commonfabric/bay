@@ -729,7 +729,14 @@ current window, and start an agent that begins from the item's record.
 bay start view-search               # create the bay and start the agent
 bay start view-search --dock labs   # in another dock
 bay start --show view-search        # what an agent would be given; changes nothing
+bay start view-search --role review # a second session, beside the primary bay
 ```
+
+`--role` needs an item that has a primary bay. The new bay gets that role
+and goes in the primary bay's dock unless `--dock` is given. `--prompt
+<text>` or `--prompt-file <file>` replaces the default first instruction,
+which says to read the record, leave State and Handoff to the primary
+session, and wait. `--role` cannot be combined with `--branch`.
 
 It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last

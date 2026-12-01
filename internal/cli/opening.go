@@ -1,0 +1,121 @@
+package cli
+
+import (
+	"os"
+	"strings"
+
+	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/docket"
+)
+
+// openingResult is how editing the opening of a second session ended. file
+// is "" when the default opening was kept.
+type openingResult struct {
+	req        docket.StartRequest
+	file, note string
+	ok         bool
+}
+
+// removeOpenings removes the opening files that are no longer needed.
+func removeOpenings(files ...string) {
+	for _, file := range files {
+		if file != "" {
+			os.Remove(file)
+		}
+	}
+}
+
+// editOpening has the person edit the opening of a second session in an
+// editor that edit runs on a file and waits for. An opening already edited
+// is edited again. An unchanged default is kept as the default, and an empty
+// file gives the session up.
+func editOpening(req docket.StartRequest, defaultText string, edit func(file string) error) openingResult {
+	r := openingResult{req: req}
+	fail := func(text string) openingResult {
+		r.note = "no session was started for " + req.Item + ": " + text
+		return r
+	}
+	before := defaultText
+	if req.Opening != "" {
+		data, err := os.ReadFile(req.Opening)
+		if err != nil {
+			return fail(err.Error())
+		}
+		before = string(data)
+	}
+	f, err := os.CreateTemp("", "bay-opening-*.txt")
+	if err != nil {
+		return fail(err.Error())
+	}
+	file := f.Name()
+	_, err = f.WriteString(strings.TrimSpace(before) + "\n")
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = edit(file)
+	}
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(file)
+	}
+	text := strings.TrimSpace(string(data))
+	switch {
+	case err != nil:
+		os.Remove(file)
+		return fail(err.Error())
+	case text == "":
+		os.Remove(file)
+		return fail("the opening is empty")
+	case strings.HasPrefix(text, "-"):
+		os.Remove(file)
+		return fail("the opening begins with a dash, which the agent would take as an option")
+	}
+	if req.Opening != "" {
+		os.Remove(req.Opening)
+	}
+	r.ok = true
+	if text == strings.TrimSpace(defaultText) {
+		os.Remove(file)
+	} else {
+		r.file = file
+	}
+	return r
+}
+
+// openingInPopup edits the opening in a popup over the docket view.
+func openingInPopup(req docket.StartRequest) openingResult {
+	fail := func(err error) openingResult {
+		return openingResult{req: req, note: "no session was started for " + req.Item + ": " + err.Error()}
+	}
+	s, err := newStarter(os.Stdout)
+	if err != nil {
+		return fail(err)
+	}
+	item, primary, _, err := s.second(req.Item, req.Role)
+	if err != nil {
+		return fail(err)
+	}
+	editor, err := popupEditor(s.eng.Config)
+	if err != nil {
+		return fail(err)
+	}
+	return editOpening(req, secondPrompt(item.Name, req.Role, primary), func(file string) error {
+		title := " opening of the " + req.Role + " session on " + item.Name + " "
+		_, err := realTmux("display-popup", "-E", "-T", title, "-w", "80%", "-h", "60%", editor+" "+shellQuote(file))
+		return err
+	})
+}
+
+// popupEditor returns the editor to run in a popup. An editor with a window
+// of its own returns before the text is edited, so vi takes its place.
+func popupEditor(cfg *config.Config) (string, error) {
+	editor, err := terminalEditor()
+	if err != nil {
+		return "", err
+	}
+	if isGUIEditor(cfg, editor) {
+		return "vi", nil
+	}
+	return editor, nil
+}
