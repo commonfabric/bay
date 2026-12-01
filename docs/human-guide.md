@@ -423,6 +423,9 @@ was given the item, for each bay that:
   log of HEAD must also be there and begin with the worktree's creation.
   Otherwise dropped commits cannot be told, and the bay is kept as
   `no log`;
+- has no rebase, merge, cherry-pick, revert or bisect that was begun and
+  not ended. Every other way of closing a bay without force refuses or
+  asks about one too;
 - has nothing running in any pane of its windows but idle shells and
   idle agents. A Claude session is idle when it says so and runs no
   program but a language server: an MCP server that Claude runs as a
@@ -1885,7 +1888,9 @@ were in the worktree and are nowhere else, or when git's log of the worktree
 is not whole, with the exceptions listed under
 [Closing a docket item](#closing-a-docket-item). At a terminal, `bay close`
 names all that would be lost and asks. The first press of `Option+Shift+W`
-names it too.
+names it too. It waits up to 3 seconds for the check, and begins with
+`NOT CHECKED` when the check failed or took longer. A second press closes
+the bay all the same.
 
 **"The waiting indicator isn't working."**
 For bell-based detection: ensure `monitor-bell` is on in tmux (it is by
