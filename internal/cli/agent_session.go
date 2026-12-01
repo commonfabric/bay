@@ -101,7 +101,22 @@ func runAgentSession(eng *engine.Engine, sys occupant.System, h agentSessionHook
 	if occupant.Enclosing(procs, proc.PPID) != nil || occupant.UnderProgram(procs, proc.PID, otherAgents()) {
 		return nil
 	}
-	dockName, bayID, surface, err := hookPane(eng, procs, h)
+	session := manifest.AgentSession{
+		Program:    agentClaude,
+		Login:      h.Login,
+		ID:         hook.SessionID,
+		Transcript: hook.TranscriptPath,
+		PID:        proc.PID,
+		Start:      proc.Start.Unix(),
+		ReportedAt: h.Now.Unix(),
+	}
+	dockName, bayID, surface, err := surfaceOfCurrentPane(eng)
+	if errors.Is(err, errNotBayPane) {
+		if err := recordByAddress(eng, procs, h.Event, session); !errors.Is(err, engine.ErrNoPaneAddress) {
+			return err
+		}
+		dockName, bayID, surface, err = hookPane(eng, procs, h)
+	}
 	if errors.Is(err, errNotBayPane) {
 		return nil
 	}
@@ -133,15 +148,28 @@ func runAgentSession(eng *engine.Engine, sys occupant.System, h agentSessionHook
 	if h.Event == "end" {
 		return eng.EndSession(dockName, bayID, surface, hook.SessionID)
 	}
-	return eng.RecordSession(dockName, bayID, surface, manifest.AgentSession{
-		Program:    agentClaude,
-		Login:      h.Login,
-		ID:         hook.SessionID,
-		Transcript: hook.TranscriptPath,
-		PID:        proc.PID,
-		Start:      proc.Start.Unix(),
-		ReportedAt: h.Now.Unix(),
-	})
+	return eng.RecordSession(dockName, bayID, surface, session)
+}
+
+// recordByAddress records the event of a conversation in a pane that recovery
+// has made and not saved yet. It returns engine.ErrNoPaneAddress when the pane
+// is not one, or the conversation's program is not the pane's.
+func recordByAddress(eng *engine.Engine, procs []occupant.Process, event string, session manifest.AgentSession) error {
+	pane, err := eng.Tmux.CurrentPaneID()
+	if err != nil {
+		return engine.ErrNoPaneAddress
+	}
+	pid, err := eng.Tmux.GetPanePID(pane)
+	if err != nil {
+		return engine.ErrNoPaneAddress
+	}
+	if outer := occupant.FindClaude(procs, pid); outer == nil || outer.PID != session.PID {
+		return engine.ErrNoPaneAddress
+	}
+	if event == "end" {
+		return eng.EndSessionByAddress(pane, session.ID)
+	}
+	return eng.RecordSessionByAddress(pane, session)
 }
 
 // otherAgents is the programs of the agents bay knows, except Claude.

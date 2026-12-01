@@ -648,3 +648,27 @@ func TestIntegration_PastListIsEmptyOutsideTheView(t *testing.T) {
 		t.Errorf("PastList outside the view = %q", strings.TrimSuffix(got, "x"))
 	}
 }
+
+// TestIntegration_PaneOptionKeepsItsText pins that a value with characters
+// that tmux gives a meaning is read back as it was written.
+func TestIntegration_PaneOptionKeepsItsText(t *testing.T) {
+	s, _, pane := setupSession(t)
+	r := s.realImplementation(t)
+	for _, want := range []string{
+		`{"dock":"a b","bay":"b1001","surface":1,"session":"0f","pane":"%5"}`,
+		`{"dock":"a;b#{pane_id}$HOME'\"é\\","bay":"home","surface":12,"session":"","pane":""}`,
+	} {
+		if err := r.SetPaneOption(pane, "@bay-address", want); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.GetPaneOption(pane, "@bay-address"); err != nil || got != want {
+			t.Errorf("read %q, %v; wrote %q", got, err, want)
+		}
+	}
+	if err := r.SetPaneOption(pane, "@bay-address", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.GetPaneOption(pane, "@bay-address"); err != nil || got != "" {
+		t.Errorf("after clearing: %q, %v", got, err)
+	}
+}

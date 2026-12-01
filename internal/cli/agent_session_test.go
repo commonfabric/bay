@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -250,6 +251,80 @@ func TestSettingsHaveHook_Matcher(t *testing.T) {
 				t.Errorf("%s %s: got %v, want %v", name, matcher, got, want[i])
 			}
 		}
+	}
+}
+
+// A start in a pane that recovery has not saved is recorded by the pane's
+// address, at once and for the pane's own Claude only.
+func TestRunAgentSession_ByAddress(t *testing.T) {
+	const wait = 400 * time.Millisecond
+	for name, tc := range map[string]struct {
+		address string
+		caller  int
+		want    string
+		waits   bool
+	}{
+		"held":             {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none"}`, 500, "x", false},
+		"of another pane":  {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%other"}`, 500, "", true},
+		"none":             {"", 500, "", true},
+		"another's Claude": {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none"}`, 901, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, mockTmux, pids := whoFixtureTmux(t)
+			bay := sessionBay(t, eng)
+			s := bay.FindSurface("shell")
+			pane := s.Tmux.PaneID
+			mockTmux.SetCurrentPaneID(pane)
+			m, err := eng.LoadManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := m.FindDock("labs")
+			address := tc.address
+			if address != "" {
+				address = fmt.Sprintf(address, s.ID, d.SessionID)
+			}
+			d.FindBayByID("b1001").FindSurface("shell").Tmux.PaneID = "%none"
+			if err := manifesttest.Save(filepath.Join(bay.Path, "..", "..", "..", "manifest.json"), m); err != nil {
+				t.Fatal(err)
+			}
+			for option, value := range map[string]string{engine.LaunchedPaneOption: "1", engine.PaneAddressOption: address} {
+				if err := mockTmux.SetPaneOption(pane, option, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := time.Now()
+			sys := &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}
+			sys.procs[0].Start = now
+			sys.procs = append(sys.procs, occupant.Process{PID: 900, PPID: 1, Comm: "claude"}, occupant.Process{PID: 901, PPID: 900, Comm: "sh"})
+			run := func(event string) {
+				t.Helper()
+				err := runAgentSession(eng, sys, agentSessionHook{CallerPID: tc.caller, Event: event, Login: "/l", In: strings.NewReader(`{"session_id":"x","transcript_path":"/t"}`), Now: now, Wait: wait})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			begin := time.Now()
+			run("start")
+			if took := time.Since(begin); (took >= wait) != tc.waits {
+				t.Errorf("took %s, waits = %v", took, tc.waits)
+			}
+			got := sessionBay(t, eng).FindSurface("shell").Session
+			if (tc.want == "") != (got == nil) {
+				t.Fatalf("session = %+v, want %q", got, tc.want)
+			}
+			if got == nil {
+				return
+			}
+			want := manifest.AgentSession{Program: "claude", Login: "/l", ID: "x", Transcript: "/t", PID: 500, Start: got.Start, ReportedAt: now.Unix()}
+			if *got != want {
+				t.Errorf("session = %+v, want %+v", *got, want)
+			}
+			run("end")
+			if s := sessionBay(t, eng).FindSurface("shell").Session; s != nil {
+				t.Errorf("after the end: %+v", s)
+			}
+		})
 	}
 }
 

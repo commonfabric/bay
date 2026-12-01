@@ -1593,12 +1593,12 @@ marked the same way.
 The record is missing in three cases: an agent is stopped (Ctrl-Z), another
 is run in the same pane and ends, and the first is continued; another bay
 command holds the manifest for half a second while the hook runs; or bay
-takes more than 3 seconds to save a pane it has just opened. The last
-case includes `bay recover`, which saves a dock's panes after all its bays:
-when it is slow after a tmux restart, the agents it restarts can have no
-record until their next session start (`/clear`, `/resume`, a compaction or a
-restart of Claude). The hook waits only in a pane that bay started a command in. It
-does not wait in a pane that you or Claude's agent teams open with tmux. It
+takes more than 3 seconds to save a pane it has just opened. `bay recover`
+saves a dock's panes after all its bays; until then the hook finds the surface
+by an address that recovery wrote on the pane. A record is still missing when
+the agent was recovered by an older `bay`, when that bay could not be
+recovered, or when another `bay recover` saved the dock first. The hook waits
+only in a pane that bay started a command in. It does not wait in a pane that you or Claude's agent teams open with tmux. It
 waits when tmux cannot say which of these a pane is. A pane opened by a `bay`
 from before this mark counts as one you opened, so the first record of an
 agent that starts before its pane is saved is missing there.
