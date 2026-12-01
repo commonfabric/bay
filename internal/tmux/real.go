@@ -423,9 +423,14 @@ func (r *Real) PaneExists(paneID string) (bool, error) {
 // output is not whole.
 const snapshotEnd = "bay-panes-end"
 
-// PaneSnapshot asks in one command sequence. A format takes a server, global,
-// window or pane option before the session's own, so the sequence also prints
-// the first three, which makes the output malformed when one is set.
+// PaneSnapshot asks in one command sequence, so that all of it comes from one
+// moment. A format takes a server, global window, window or pane option before
+// the session's own, and a global session option for a session with none. So
+// the sequence also prints the first two and the last, and a session is
+// unclear when it shows one of those values or its panes show different ones.
+// An empty server or global window option is not printed; every session then
+// shows no marker. Reading each session with show-options would give its own
+// value alone, but needs the sessions' names first, from an earlier moment.
 func (r *Real) PaneSnapshot() (*PaneSnapshot, error) {
 	out, err := run("show-options", "-sqv", SessionIDOption,
 		";", "show-options", "-gqv", SessionIDOption,
@@ -439,20 +444,36 @@ func (r *Real) PaneSnapshot() (*PaneSnapshot, error) {
 	if !whole {
 		return nil, fmt.Errorf("incomplete list-panes output: %q", out)
 	}
-	snap := &PaneSnapshot{Markers: map[string]string{}, Live: map[string]bool{}}
-	for _, line := range strings.Split(out, "\n") {
+	lines := strings.Split(out, "\n")
+	above := map[string]bool{}
+	for len(lines) > 0 && !strings.HasPrefix(lines[0], "%") && !strings.Contains(lines[0], "\t") && len(above) < 3 {
+		above[lines[0]] = true
+		lines = lines[1:]
+	}
+	if len(lines) == 0 {
+		return nil, fmt.Errorf("list-panes named no pane: %q", out)
+	}
+	snap := &PaneSnapshot{Markers: map[string]string{}, Unclear: map[string]string{}, Live: map[string]bool{}}
+	for _, line := range lines {
 		parts := strings.SplitN(line, "\t", 4)
 		if len(parts) != 4 || !strings.HasPrefix(parts[0], "%") || parts[3] == "" {
 			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
 		}
-		// Panes of one session disagree when a window or pane has the option.
-		if marker, seen := snap.Markers[parts[3]]; seen && marker != parts[2] {
-			return nil, fmt.Errorf("panes of session %q have different %s", parts[3], SessionIDOption)
+		session, marker := parts[3], parts[2]
+		if before, seen := snap.Markers[session]; seen && before != marker {
+			snap.Unclear[session] = "a window or pane of it has the option"
+		} else if above[marker] {
+			snap.Unclear[session] = "the option is set on the server, or for all sessions or windows"
 		}
-		snap.Markers[parts[3]] = parts[2]
+		if _, seen := snap.Markers[session]; !seen {
+			snap.Markers[session] = marker
+		}
 		if parts[1] == "0" {
 			snap.Live[parts[0]] = true
 		}
+	}
+	for session := range snap.Unclear {
+		snap.Markers[session] = ""
 	}
 	return snap, nil
 }

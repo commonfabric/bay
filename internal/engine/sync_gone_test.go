@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/git"
@@ -290,5 +291,52 @@ func TestSyncAll_MarkedBayIsCheckedForLoss(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// One session that cannot be told keeps its own records only, and is named.
+func TestSyncAll_UnclearSession(t *testing.T) {
+	eng, mock, bay := syncTestBay(t)
+	mock.KillWindow(bay.Surfaces[0].Tmux.WindowID)
+	for _, session := range []string{"elsewhere", "labs"} {
+		mock.PaneSnapshotUnclear = map[string]string{session: "why"}
+		if session == "elsewhere" {
+			if problem := eng.FindCleanupProblem(mustLoad(t, eng)); problem != "" {
+				t.Errorf("a session that is no dock's: %q", problem)
+			}
+			continue
+		}
+		eng.SyncAll()
+		requireUntouched(t, eng)
+		if !strings.Contains(eng.CleanupProblem, "labs") || !strings.Contains(eng.CleanupProblem, "why") {
+			t.Errorf("problem = %q", eng.CleanupProblem)
+		}
+	}
+	mock.PaneSnapshotUnclear = map[string]string{"elsewhere": "why"}
+	eng.SyncAll()
+	if got, err := eng.BayShow("labs", bay.ID); err != nil || len(got.Surfaces) != 0 || eng.CleanupProblem != "" {
+		t.Errorf("bay = %+v, %v, problem %q; want no surfaces and no problem", got, err, eng.CleanupProblem)
+	}
+}
+
+func mustLoad(t *testing.T, eng *Engine) *manifest.Manifest {
+	t.Helper()
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// An unreadable pane list is a problem, unless there is nothing to read.
+func TestFindCleanupProblem_Error(t *testing.T) {
+	eng, mock, _ := syncTestBay(t)
+	mock.PaneSnapshotErr = errors.New("cut short")
+	if got := eng.FindCleanupProblem(mustLoad(t, eng)); !strings.Contains(got, "cut short") {
+		t.Errorf("problem = %q", got)
+	}
+	mock.KillSession("labs")
+	if got := eng.FindCleanupProblem(mustLoad(t, eng)); got != "" {
+		t.Errorf("with no session: %q", got)
 	}
 }

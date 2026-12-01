@@ -1326,6 +1326,11 @@ unbound. So a tmux session of your own — including one that *links in*
 bay windows as views — keeps its keys to itself, and `Option+W` can't
 force-close a bay from a terminal that has nothing to do with bay.
 
+Do not set that option yourself. Bay also reads it to know its own sessions,
+and while it is set on a window, a pane, the server or for all sessions or
+windows, bay can be unable to tell. It then leaves the records of closed panes
+in place. `bay doctor` and the monitor's log say so.
+
 The navigation keys are the deliberate exception. `Option+h/l`,
 `Option+j/k` and `Option+Shift+H/J/K/L` are plain tmux window and pane
 movement, useful anywhere and harmless in a session bay doesn't own,

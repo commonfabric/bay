@@ -1,8 +1,10 @@
 package tmux
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -15,12 +17,12 @@ func TestPaneSnapshot_MalformedOutput(t *testing.T) {
 	}{
 		"whole":           {good, true},
 		"no marker":       {"%1\t0\t\tlabs", true},
-		"two markers":     {good + "\n%2\t0\tother\tlabs", false},
-		"an option above": {"id\n" + good, false},
 		"empty":           {"", false},
 		"cut short":       {good + "\n%2\t0\tid", false},
 		"no session name": {good + "\n%2\t0\tid\t", false},
-		"not a pane":      {"warning\n" + good, false},
+		"half a line":     {"1\t0\tid\tlabs\n" + good, false},
+		"too many values": {"a\nb\nc\nd\n" + good, false},
+		"only values":     {"a", false},
 		"no pane ID":      {"\t0\tid\tlabs\n" + good, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -66,5 +68,45 @@ func TestPaneExists_Answers(t *testing.T) {
 		if got != want.exists || (err == nil) != want.ok {
 			t.Errorf("%q: exists = %v, err = %v", out, got, err)
 		}
+	}
+}
+
+// A session whose own marker cannot be told is unclear, and no other one is.
+func TestPaneSnapshot_Unclear(t *testing.T) {
+	const panes = "%1\t0\tid\tlabs\n%2\t0\tid\tlabs\n%3\t0\tx\tother\n%4\t0\t\tnone"
+	for name, tc := range map[string]struct {
+		out     string
+		unclear []string
+	}{
+		"nothing above":             {panes, nil},
+		"a value nobody shows":      {"y\n" + panes, nil},
+		"for a session with none":   {"g\n" + strings.Replace(panes, "\t\tnone", "\tg\tnone", 1), []string{"none"}},
+		"the same as a session's":   {"id\n" + panes, []string{"labs"}},
+		"three values":              {"id\nx\ny\n" + panes, []string{"labs", "other"}},
+		"a pane of another session": {panes + "\n%5\t0\ty\tother", []string{"other"}},
+		"the first pane of one":     {"%9\t0\ty\tlabs\n" + panes, []string{"labs"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			snap, err := fakeTmux(t, tc.out+"\n"+snapshotEnd+"\n").PaneSnapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(snap.Unclear) != len(tc.unclear) {
+				t.Errorf("unclear = %v, want %v", snap.Unclear, tc.unclear)
+			}
+			want := map[string]string{"labs": "id", "other": "x", "none": ""}
+			for _, session := range tc.unclear {
+				want[session] = ""
+				if snap.Unclear[session] == "" {
+					t.Errorf("%s is not unclear", session)
+				}
+			}
+			if !maps.Equal(snap.Markers, want) {
+				t.Errorf("markers = %v, want %v", snap.Markers, want)
+			}
+			if !snap.Live["%1"] || !snap.Live["%4"] {
+				t.Errorf("live = %v", snap.Live)
+			}
+		})
 	}
 }

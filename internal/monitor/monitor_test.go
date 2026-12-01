@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -1124,5 +1125,23 @@ func TestMonitor_BinaryChangeDetection_MissingFileIsSafe(t *testing.T) {
 	}
 	if m.hasBinaryChanged("/no/such/path") {
 		t.Error("missing file should not report a change")
+	}
+}
+
+// A cleanup problem is logged when it changes, not on every check.
+func TestLogCleanupProblem(t *testing.T) {
+	var out strings.Builder
+	m := &Monitor{engine: &engine.Engine{}, log: &out}
+	for _, problem := range []string{"", "a", "a", "b", "", ""} {
+		m.engine.CleanupProblem = problem
+		m.logCleanupProblem()
+	}
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		_, rest, _ := strings.Cut(line, " cleanup: ")
+		got = append(got, rest)
+	}
+	if want := "a,b,works again"; strings.Join(got, ",") != want {
+		t.Errorf("logged %q, want %q", got, want)
 	}
 }
