@@ -1,0 +1,138 @@
+package tmux
+
+import (
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDrawsUnderMessages(t *testing.T) {
+	for version, want := range map[string]bool{
+		"3.6": true, "3.6a": true, "3.7b": true, "3.10": true, "4.0": true, "10.1": true,
+		"tmux 3.7b\n": true, "tmux next-3.8": true, "3.6-rc": true, "tmux master": true,
+		"3.5a": false, "3.4": false, "3.0": false, "2.9": false, "1.8": false,
+		"tmux next-3.5": false, "": false, "tmux": false, "/dev/ttys9": false,
+	} {
+		if got := DrawsUnderMessages(version); got != want {
+			t.Errorf("DrawsUnderMessages(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestShowMessageRetriesWithoutTheFlag(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		var calls []string
+		err := ShowMessage(func(args ...string) (string, error) {
+			calls = append(calls, strings.Join(args, " "))
+			if old && slices.Contains(args, "-C") {
+				return "", errors.New("unknown flag -C")
+			}
+			return "", nil
+		}, "text", "-d", "5")
+		want := []string{"display-message -C -d 5 " + PastList + "text"}
+		if old {
+			want = append(want, "display-message -d 5 text")
+		}
+		if err != nil || !slices.Equal(calls, want) {
+			t.Errorf("old %v: %v %v", old, calls, err)
+		}
+	}
+}
+
+// The two messages of Real are given to a stand-in for tmux that records
+// its arguments and refuses -C when told to.
+func TestRealMessagesKeepThePanesDrawn(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		dir := t.TempDir()
+		log := filepath.Join(dir, "log")
+		script := "#!/bin/sh\necho \"$*\" >> '" + log + "'\n"
+		if old {
+			script += "[ \"$2\" = -C ] && exit 1\n"
+		}
+		script += "exit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+":/usr/bin:/bin")
+		want := "display-message -C -d 7 " + PastList + "a 'b'\n"
+		if old {
+			want += "display-message -d 7 a 'b'\n"
+		}
+		for name, show := range map[string]func(string, int) error{
+			"DisplayMessage": NewReal().DisplayMessage, "DisplayMessageAsync": NewReal().DisplayMessageAsync,
+		} {
+			_ = os.Remove(log)
+			if err := show("a 'b'", 7); err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for deadline := time.Now().Add(10 * time.Second); got != want && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				out, _ := os.ReadFile(log)
+				got = string(out)
+			}
+			if got != want {
+				t.Errorf("%s, old %v: %q, want %q", name, old, got, want)
+			}
+		}
+	}
+}
+
+// Every message bay shows a person is made in message.go. Elsewhere bay
+// runs display-message only with -p, which prints and shows nothing.
+func TestNoMessageIsMadeElsewhere(t *testing.T) {
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && strings.HasPrefix(d.Name(), ".") && d.Name() != ".." {
+			return filepath.SkipDir
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || d.Name() == "message.go" {
+			return nil
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		var allowed []ast.Node
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				for _, a := range n.Args {
+					if lit, ok := a.(*ast.BasicLit); ok && lit.Value == `"-p"` {
+						for _, a := range n.Args {
+							allowed = append(allowed, a)
+						}
+					}
+				}
+			case *ast.BinaryExpr:
+				allowed = append(allowed, n.X, n.Y) // a comparison
+			case *ast.CaseClause:
+				for _, e := range n.List {
+					allowed = append(allowed, e)
+				}
+			case *ast.BasicLit:
+				text, _ := strconv.Unquote(n.Value)
+				if (text == "display-message" || strings.Contains(text, "display-message -") || strings.Contains(text, "display-message '")) &&
+					!slices.Contains(allowed, ast.Node(n)) {
+					t.Errorf("%s: a message made outside message.go", fset.Position(n.Pos()))
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

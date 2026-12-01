@@ -596,3 +596,12 @@ func TestIntegration_KillSessionFromInsideKillsEveryWindow(t *testing.T) {
 	}
 	t.Fatalf("the session survived: %s", s.mustCmd("list-windows", "-a", "-F", "#{session_name}:#{window_index} #{pane_current_command}"))
 }
+
+// TestIntegration_PastListIsEmptyOutsideTheView pins that a message shown
+// anywhere but in the docket view starts at the left.
+func TestIntegration_PastListIsEmptyOutsideTheView(t *testing.T) {
+	s, _, _ := setupSession(t)
+	if got := s.mustCmd("display-message", "-p", PastList+"x"); got != "x" {
+		t.Errorf("PastList outside the view = %q", strings.TrimSuffix(got, "x"))
+	}
+}
