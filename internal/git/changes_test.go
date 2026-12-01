@@ -3,6 +3,7 @@ package git
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -202,6 +203,78 @@ func TestReal_ChangesOfACheckedOutSubmodule(t *testing.T) {
 	gitRun(t, "-C", w, "commit", "-q", "-m", "sub")
 	if found, err := (&Real{}).Changes(w, "HEAD"); err != nil || len(found.Names) != 0 {
 		t.Errorf("%v %v", found.Names, err)
+	}
+}
+
+// A staged removal is a difference also from a commit other than HEAD.
+func TestReal_ChangesFromAnotherCommitNamesAStagedRemoval(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	writeCommit(t, w, "a")
+	writeCommit(t, w, "b")
+	gitRun(t, "-C", w, "rm", "-q", "--cached", "a")
+	if found, err := (&Real{}).Changes(w, "HEAD~1"); err != nil || !slices.Contains(found.Names, "a") {
+		t.Errorf("%v %v", found.Names, err)
+	}
+}
+
+// A deleted file is a difference also from a commit that does not have it,
+// when HEAD does.
+func TestReal_ChangesFromAnotherCommitNamesADeletedFile(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	writeCommit(t, w, "a")
+	writeCommit(t, w, "b")
+	if err := os.Remove(filepath.Join(w, "b")); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := (&Real{}).Changes(w, "HEAD~1"); err != nil || strings.Join(found.Names, "|") != "b" {
+		t.Errorf("%v %v", found.Names, err)
+	}
+}
+
+// A file that cannot be read may hold anything.
+func TestReal_ChangesNeedsToReadEveryFile(t *testing.T) {
+	for _, name := range []string{"a", "untracked"} {
+		_, w, _ := leftWorld(t)
+		writeCommit(t, w, "a")
+		p := filepath.Join(w, name)
+		if err := os.WriteFile(p, []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+		if _, err := os.ReadFile(p); err == nil {
+			t.Skip("this user reads every file")
+		}
+		if found, err := (&Real{}).Changes(w, "HEAD"); err == nil {
+			t.Errorf("%s: %+v", name, found)
+		}
+	}
+}
+
+// A symlink is read as its target.
+func TestReal_ChangesReadsASymlink(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	p := filepath.Join(w, "link")
+	point := func(to string) {
+		t.Helper()
+		_ = os.Remove(p)
+		if err := os.Symlink(to, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	point("one")
+	gitRun(t, "-C", w, "add", "link")
+	gitRun(t, "-C", w, "commit", "-q", "-m", "link")
+	seen := map[string]bool{}
+	for to, want := range map[string]string{"one": "", "two": "link", "six": "link"} {
+		point(to)
+		found, err := (&Real{}).Changes(w, "HEAD")
+		if err != nil || strings.Join(found.Names, "|") != want || seen[found.Content] {
+			t.Errorf("%s: %+v %v", to, found, err)
+		}
+		seen[found.Content] = true
 	}
 }
 

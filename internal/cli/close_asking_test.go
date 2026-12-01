@@ -314,3 +314,33 @@ func TestASecondPressSaysWhichFolderWasLeft(t *testing.T) {
 type keepsFolder struct{ *git.Mock }
 
 func (keepsFolder) RemoveWorktree(string, string, bool) error { return errors.New("permission denied") }
+
+// The engine of a command prints what a forced close loses and leaves.
+func TestACommandPrintsWhatForceLosesAndLeaves(t *testing.T) {
+	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(name, t.TempDir())
+	}
+	eng, err := newEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	if eng.Losing != nil {
+		eng.Losing("labs", "b1001", "1 uncommitted file (a)")
+	}
+	if eng.FolderLeft != nil {
+		eng.FolderLeft("labs", "b1001", "/w/b1001", errors.New("denied"))
+	}
+	os.Stderr = old
+	_ = w.Close()
+	said, _ := io.ReadAll(r)
+	want := "Closing labs:b1001 loses: 1 uncommitted file (a)\nNot removed: /w/b1001, the folder of labs/b1001 (denied)\n"
+	if string(said) != want {
+		t.Errorf("%q, want %q", said, want)
+	}
+}
