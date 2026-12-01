@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func TestStart(t *testing.T) {
@@ -35,6 +38,82 @@ func TestStartShowChangesNothing(t *testing.T) {
 		}
 	}
 	if len(f.calls) != 0 {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
+func TestTheListStartsAnItemOnceAtATime(t *testing.T) {
+	starts := startsInProgress{}
+	if note, ok := starts.begin(docket.StartRequest{Item: "search", Dock: "labs"}); !ok || !strings.Contains(note, "search in labs") {
+		t.Errorf("first: %q, %v", note, ok)
+	}
+	// Another dock or branch is still the same item.
+	if note, ok := starts.begin(docket.StartRequest{Item: "search", Dock: "dev", Branch: "left"}); ok || !strings.Contains(note, "already being started") {
+		t.Errorf("second: %q, %v", note, ok)
+	}
+	if _, ok := starts.begin(docket.StartRequest{Item: "alone", Dock: "labs"}); !ok {
+		t.Error("another item was refused")
+	}
+	starts.end("search")
+	if _, ok := starts.begin(docket.StartRequest{Item: "search", Dock: "labs"}); !ok {
+		t.Error("refused after the start ended")
+	}
+}
+
+// duringLaunch runs then once, in the middle of making a bay, when its
+// window has been made and the bay has not been recorded.
+type duringLaunch struct {
+	tmux.Interface
+	then func()
+}
+
+func (d *duringLaunch) NewWindowInBackground(session, name, cwd string) (string, error) {
+	id, err := d.Interface.NewWindowInBackground(session, name, cwd)
+	if then := d.then; then != nil {
+		d.then = nil
+		then()
+	}
+	return id, err
+}
+
+func TestOnlyOneOfTwoStartsOfAnItemAtOnceMakesABay(t *testing.T) {
+	f := newSpinoffFixture(t)
+	hook := &duringLaunch{Interface: f.eng.Tmux}
+	ran := false
+	hook.then = func() {
+		ran = true
+		if err := f.start("search", "labs", "", ""); err != nil {
+			t.Errorf("the start in between: %v", err)
+		}
+	}
+	f.eng.Tmux = hook
+	err := f.start("search", "labs", "", "")
+	if !ran {
+		t.Fatal("the second start did not run")
+	}
+	if err == nil || !strings.Contains(err.Error(), "already has a primary bay") {
+		t.Errorf("the start overtaken: %v", err)
+	}
+	m, err := f.eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, b := range docket.BayLinksFromManifest(m) {
+		if b.Item == "search" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d bays for the item", n)
+	}
+	sites := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "site search bay ") {
+			sites++
+		}
+	}
+	if sites != 1 {
 		t.Errorf("calls = %v", f.calls)
 	}
 }

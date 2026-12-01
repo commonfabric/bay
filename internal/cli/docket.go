@@ -790,11 +790,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}
 	}
 	forgetHotlist()
-	// A session starts in the background. inStart holds the items whose
-	// session is being started.
+	// A session starts in the background.
 	started := make(chan startResult, 8)
 	branches := make(chan branchResult, 8)
-	inStart := map[string]bool{}
+	starts := startsInProgress{}
 	// docket doctor checks docket's files after each load, in the
 	// background, and the desk's row shows how many problems it finds. A
 	// load during a check starts one more check when it ends.
@@ -1013,13 +1012,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 				}
 			case docket.StartSession:
 				r := sidebar.StartRequest()
-				if inStart[r.Item] {
-					note = "a session for " + r.Item + " is already being started"
-					break
+				var begin bool
+				if note, begin = starts.begin(r); begin {
+					go func() { started <- startSession(r) }()
 				}
-				inStart[r.Item] = true
-				note = "starting a session for " + r.Item + " in " + r.Dock
-				go func() { started <- startSession(r) }()
 			case docket.CheckBranch:
 				ask := sidebar.StartAsk()
 				go func() { branches <- checkBranch(ask) }()
@@ -1079,7 +1075,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			sidebar.BranchChecked(b.ask, b.unmerged)
 			showPrompt()
 		case r := <-started:
-			delete(inStart, r.item)
+			starts.end(r.item)
 			reload()
 			if r.ok && sidebar.CanShowStarted(r.item) {
 				view.Page = false

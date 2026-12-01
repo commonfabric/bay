@@ -171,6 +171,22 @@ type startResult struct {
 	ok         bool
 }
 
+// startsInProgress holds the items whose session the list is starting.
+type startsInProgress map[string]bool
+
+// begin reports whether the session in r may be started now, and what to
+// tell the person. It refuses an item whose start has not ended.
+func (s startsInProgress) begin(r docket.StartRequest) (note string, ok bool) {
+	if s[r.Item] {
+		return "a session for " + r.Item + " is already being started", false
+	}
+	s[r.Item] = true
+	return "starting a session for " + r.Item + " in " + r.Dock, true
+}
+
+// end ends the item's start, however it went.
+func (s startsInProgress) end(item string) { delete(s, item) }
+
 // startArgs are bay's arguments that start the session.
 func startArgs(r docket.StartRequest) []string {
 	args := []string{"start", r.Item, "--dock", r.Dock}

@@ -1,6 +1,7 @@
 package docket
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -236,8 +237,10 @@ func TestAStatusPageSaysWhenSInTheListStartsASession(t *testing.T) {
 		}
 		v := NewPageView(name)
 		v.SetPage(page)
-		if a := v.Key("S"); a != PageNone {
-			t.Errorf("S on the page of %s: %v", name, a)
+		v.Render(80, 10)
+		was := *v
+		if a := v.Key("S"); a != PageNone || !reflect.DeepEqual(*v, was) {
+			t.Errorf("S on the page of %s: %v, %+v", name, a, *v)
 		}
 	}
 }
