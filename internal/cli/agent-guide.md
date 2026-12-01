@@ -238,7 +238,16 @@ Use `bay tree --json` for the global hierarchy:
               "type": "agent",
               "backend": "tmux-pane",
               "agent": "claude",
-              "status": "ok"
+              "status": "ok",
+              "session": {
+                "program": "claude",
+                "login": "/Users/dev/.claude2",
+                "id": "f3a365cf-a1d2-4873-bef0-03325066d6a9",
+                "transcript": "/Users/dev/.claude2/projects/-Users-dev-projects-labs-worktrees-b1/f3a365cf-a1d2-4873-bef0-03325066d6a9.jsonl",
+                "pid": 4242,
+                "start": 1764489600,
+                "reported_at": 1764489602
+              }
             },
             {
               "id": 2,
@@ -270,6 +279,10 @@ Field semantics:
   (worktree directory gone).
 - `waiting` — true if any surface in the bay has an agent
   waiting for input.
+- `session` — on a surface, the Claude conversation that reported itself
+  in the pane (also in `bay show --json`). Absent when none has. `ended`
+  is true when its process is no longer running. `start` and `reported_at`
+  are Unix seconds.
 
 Use `bay tree --json --rows` for denormalized rows across the hierarchy
 (easier to filter):
@@ -1170,6 +1183,10 @@ resume args (e.g., `--continue`), starts the monitor. Idempotent.
 Scope depends on where it runs: inside a dock's tmux session it
 recovers just that dock; outside tmux it recovers every dock. Use
 `bay dock recover <name>` to target one dock from anywhere.
+
+Only single-dock recovery reopens the dock's editor. After recovery of every
+dock in a new tmux session, an editor not reopened meanwhile has no window and stays in `bay tree`
+until that dock is recovered or `bay edit --dock` runs in it.
 
 #### `bay doctor`
 

@@ -2,12 +2,19 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/BurntSushi/toml"
 	"github.com/commonfabric/bay/internal/config"
@@ -100,6 +107,9 @@ Do you want to proceed
 			// prompt, all-or-nothing — these pieces only work as a unit.
 			installReadySignaling(reader)
 
+			// Claude hooks that record which conversation runs in a pane.
+			installSessionHooks(reader)
+
 			// Configure defaults
 			configureAgent(reader, configPath)
 			configureEditor(reader, configPath)
@@ -182,10 +192,44 @@ type bayKeybinding struct {
 	table         string // "" = root (-n); else binds inside `-T <table>` (chord sub-tables)
 	cmd           string
 	previousCmds  []string
+	otherForm     string // cmd as bay writes it for a tmux of the other kind: one with display-message -C, or one without
 	desc          string
 	tmuxVerb      string // "run-shell" or "display-popup -E" (ignored when isTmuxCommand)
 	isTmuxCommand bool   // cmd is a raw tmux command (e.g., "next-window")
 	global        bool   // bind in every session, not just bay-managed ones
+}
+
+// installedTmuxDraws reports whether the installed tmux has
+// display-message -C. A package var so tests don't depend on the tmux of
+// the machine they run on.
+var installedTmuxDraws = tmux.InstalledDrawsUnderMessages
+
+// installedKeybindings returns bayKeybindings as the installed tmux
+// accepts them.
+func installedKeybindings() []bayKeybinding {
+	return keybindingsFor(installedTmuxDraws())
+}
+
+// keybindingsFor returns bayKeybindings for a tmux that has
+// display-message -C, or for one that rejects a line holding it.
+func keybindingsFor(draws bool) []bayKeybinding {
+	kbs := slices.Clone(bayKeybindings)
+	for i := range kbs {
+		kb := &kbs[i]
+		if !kb.isTmuxCommand {
+			continue
+		}
+		drawing := tmux.DrawingBinding(kb.cmd, "")
+		if drawing == kb.cmd {
+			continue
+		}
+		if draws {
+			kb.cmd, kb.otherForm = drawing, kb.cmd
+		} else {
+			kb.otherForm = drawing
+		}
+	}
+	return kbs
 }
 
 // id is the composite identity used for uniqueness: a key in the root
@@ -294,7 +338,7 @@ var bayKeybindings = []bayKeybinding{
 	// Shift=window matches the rest of bay's creation keys.
 	{
 		key: "M-o",
-		cmd: `display-message -d 2000 "agent: c Claude, x Codex, g Antigravity, f Fable, o Opus | Shift=window | b=bay | h=home" \; switch-client -T ` + tableAgent,
+		cmd: tmux.HintBinding("agent: c Claude, x Codex, g Antigravity, f Fable, o Opus | Shift=window | b=bay | h=home", 2000, tableAgent),
 		// previousCmds for display-message bindings hold the old
 		// quoted hint text, not the full bind line: parseBindLine
 		// extracts only the quoted region for tmux-command bindings,
@@ -319,8 +363,8 @@ var bayKeybindings = []bayKeybinding{
 	agentInBay("o", "opus", "pane"),
 	agentInBay("O", "opus", "window"),
 
-	{table: tableAgent, key: "b", cmd: `display-message -d 2000 "bay: c Claude, x Codex, g Antigravity, f Fable, o Opus" \; switch-client -T ` + tableAgentBay, previousCmds: []string{"bay: c Claude, x Codex, g Gemini", "bay: c Claude, x Codex, g Antigravity"}, desc: "M-o b: new-bay-with-agent submenu", isTmuxCommand: true},
-	{table: tableAgent, key: "h", cmd: `display-message -d 2000 "home: Enter home, s shell, e editor, c Claude, x Codex, g Antigravity, f Fable, o Opus" \; switch-client -T ` + tableHome, previousCmds: []string{"home: Enter home, s shell, e editor, c Claude, x Codex, g Gemini", "home: Enter home, s shell, e editor, c Claude, x Codex, g Antigravity"}, desc: "M-o h: home submenu", isTmuxCommand: true},
+	{table: tableAgent, key: "b", cmd: tmux.HintBinding("bay: c Claude, x Codex, g Antigravity, f Fable, o Opus", 2000, tableAgentBay), previousCmds: []string{"bay: c Claude, x Codex, g Gemini", "bay: c Claude, x Codex, g Antigravity"}, desc: "M-o b: new-bay-with-agent submenu", isTmuxCommand: true},
+	{table: tableAgent, key: "h", cmd: tmux.HintBinding("home: Enter home, s shell, e editor, c Claude, x Codex, g Antigravity, f Fable, o Opus", 2000, tableHome), previousCmds: []string{"home: Enter home, s shell, e editor, c Claude, x Codex, g Gemini", "home: Enter home, s shell, e editor, c Claude, x Codex, g Antigravity"}, desc: "M-o h: home submenu", isTmuxCommand: true},
 
 	newBayWithAgent("c", "claude"),
 	newBayWithAgent("x", "codex"),
@@ -794,7 +838,10 @@ func canonicalCommandMatches(cmd, canonical string) bool {
 // ScopeBinding rewrites `\;` to `;` (inside `{ }` tmux lexes a bare `;`
 // as the command separator).
 func bayWroteCommandTail(tail string, kb bayKeybinding) bool {
-	want := kb.tmuxCommand()
+	return tailMatches(tail, kb.tmuxCommand())
+}
+
+func tailMatches(tail, want string) bool {
 	return tail == want || tail == strings.ReplaceAll(want, `\;`, ";")
 }
 
@@ -807,7 +854,8 @@ func bayWroteCommandTail(tail string, kb bayKeybinding) bool {
 type bayKeybindingMismatch struct {
 	canonical bayKeybinding
 	userCmd   string
-	scoping   bool // drift is the session scoping, not the command
+	scoping   bool // drift is the session scoping
+	hint      bool // drift is display-message's -C, in a line bay wrote for a tmux of the other kind
 }
 
 // mismatchedBindings returns canonical kbs whose key is actively bound
@@ -847,6 +895,12 @@ func mismatchedBindings(block string, kbs []bayKeybinding) []bayKeybindingMismat
 			if bound.scoped != kb.scoped() {
 				out = append(out, bayKeybindingMismatch{canonical: kb, userCmd: bound.cmd, scoping: true})
 			}
+			continue
+		}
+		// Likewise only a line bay wrote itself is offered the form that
+		// the installed tmux takes.
+		if kb.otherForm != "" && tailMatches(bound.tail, kb.otherForm) {
+			out = append(out, bayKeybindingMismatch{canonical: kb, userCmd: bound.cmd, hint: true, scoping: bound.scoped != kb.scoped()})
 			continue
 		}
 		userCmd := bound.cmd
@@ -961,12 +1015,17 @@ func promptMissingBindings(reader *bufio.Reader, tmuxConf, content string, missi
 func promptMismatchedBindings(reader *bufio.Reader, tmuxConf, content string, mismatches []bayKeybindingMismatch) bool {
 	fmt.Printf("%d binding(s) in your block don't match the current canonical:\n", len(mismatches))
 	for _, m := range mismatches {
+		if m.hint && strings.Contains(m.canonical.cmd, " -C ") {
+			fmt.Printf("  %s stops the panes drawing while its hint shows; canonical keeps them drawn\n", m.canonical.id())
+		} else if m.hint {
+			fmt.Printf("  %s uses a flag (-C) that the installed tmux does not accept; canonical leaves it out\n", m.canonical.id())
+		}
 		switch {
 		case m.scoping && m.canonical.scoped():
 			fmt.Printf("  %s fires in every tmux session; canonical limits it to bay-managed ones\n", m.canonical.id())
 		case m.scoping:
 			fmt.Printf("  %s is limited to bay-managed sessions; canonical keeps it global\n", m.canonical.id())
-		default:
+		case !m.hint:
 			fmt.Printf("  %s is bound to `%s`; canonical: `%s`\n",
 				m.canonical.id(), m.userCmd, m.canonical.cmd)
 		}
@@ -1031,6 +1090,7 @@ func installKeybindings(reader *bufio.Reader) {
 	fmt.Println()
 
 	tmuxConf, content := loadTmuxConf()
+	keybindings := installedKeybindings()
 
 	// If a "# Bay keybindings" block already exists, keep the user's
 	// customizations but offer to reconcile drift. Two passes: missing
@@ -1042,7 +1102,7 @@ func installKeybindings(reader *bufio.Reader) {
 		fmt.Printf("Bay keybindings block found in %s.\n", tmuxConf)
 
 		changed := false
-		if missing := missingBindings(block, bayKeybindings); len(missing) > 0 {
+		if missing := missingBindings(block, keybindings); len(missing) > 0 {
 			if promptMissingBindings(reader, tmuxConf, content, missing) {
 				changed = true
 			}
@@ -1050,7 +1110,7 @@ func installKeybindings(reader *bufio.Reader) {
 			block, _ = extractBayBlock(content)
 		}
 
-		if mismatches := mismatchedBindings(block, bayKeybindings); len(mismatches) > 0 {
+		if mismatches := mismatchedBindings(block, keybindings); len(mismatches) > 0 {
 			if promptMismatchedBindings(reader, tmuxConf, content, mismatches) {
 				changed = true
 			}
@@ -1062,7 +1122,7 @@ func installKeybindings(reader *bufio.Reader) {
 	}
 
 	// No existing block. Check for conflicts on canonical keys.
-	conflicts := conflictingKeys(content, bayKeybindings)
+	conflicts := conflictingKeys(content, keybindings)
 
 	if len(conflicts) > 0 {
 		fmt.Printf("Warning: these keys are already bound in %s: %s\n", tmuxConf, strings.Join(conflicts, ", "))
@@ -1073,7 +1133,7 @@ func installKeybindings(reader *bufio.Reader) {
 
 	// Show what we'll add.
 	fmt.Printf("These tmux keybindings will be added to %s:\n\n", tmuxConf)
-	for _, kb := range bayKeybindings {
+	for _, kb := range keybindings {
 		conflict := ""
 		for _, c := range conflicts {
 			if c == kb.key {
@@ -1093,7 +1153,7 @@ func installKeybindings(reader *bufio.Reader) {
 	// Append the canonical block. We returned early above if a block
 	// already existed, so there's nothing to strip.
 	newBlock := "\n" + bayKeybindingsMarker + "\n"
-	for _, kb := range bayKeybindings {
+	for _, kb := range keybindings {
 		newBlock += kb.canonicalLine() + "\n"
 	}
 	if err := os.WriteFile(tmuxConf, []byte(content+newBlock), 0o644); err != nil {
@@ -1416,6 +1476,15 @@ func installClaudeHooks(reader *bufio.Reader) {
 // the flag on focus.
 const agentReadyCommand = `[ -n "$TMUX" ] && tmux set-window-option -t "$TMUX_PANE" @bay-waiting 1 2>/dev/null`
 
+// agentSessionCommand is the hook for Claude's SessionStart or SessionEnd. A
+// failure never reaches the conversation.
+func agentSessionCommand(event string) string {
+	return "bay agent-session " + strings.ToLower(strings.TrimPrefix(event, "Session")) + " 2>/dev/null || true"
+}
+
+// agentSessionTimeout is how many seconds Claude lets the hook run.
+const agentSessionTimeout = 5
+
 // antigravityBayHookName is the key for bay's named hook in
 // Antigravity's hooks.json. A Stop hook's stdout JSON is optional —
 // emitting nothing lets the agent stop normally — so the plain
@@ -1524,6 +1593,415 @@ func installReadySignaling(reader *bufio.Reader) {
 	fmt.Println("Installed.")
 }
 
+// installSessionHooks adds the hooks that record which Claude conversation
+// runs in a pane. They go beside any hooks the user has for those events.
+func installSessionHooks(reader *bufio.Reader) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	if _, err := exec.LookPath("claude"); err != nil {
+		return
+	}
+	path := filepath.Join(home, ".claude", "settings.json")
+	var pending []string
+	for _, event := range []string{"SessionStart", "SessionEnd"} {
+		if !claudeHookHasCommand(path, event, agentSessionCommand(event)) {
+			pending = append(pending, event)
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	fmt.Println()
+	fmt.Println("Record which Claude conversation runs in each pane? Bay keeps its id, login and transcript path.")
+	for _, event := range pending {
+		fmt.Printf("  - Claude %s hook → %s\n", event, path)
+	}
+	fmt.Print("Install? [Y/n] ")
+	answer, _ := reader.ReadString('\n')
+	if strings.TrimSpace(strings.ToLower(answer)) == "n" {
+		return
+	}
+	for _, event := range pending {
+		if err := addClaudeHook(path, event, agentSessionCommand(event), agentSessionTimeout); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
+			return
+		}
+	}
+	fmt.Println("Installed.")
+}
+
+// claudeHook is one command of a hook event in settings.json.
+type claudeHook struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	Timeout int    `json:"timeout,omitempty"` // seconds
+}
+
+// jsonSpan is an object or a list in a text: where its brackets are, and its
+// parts in order.
+type jsonSpan struct {
+	open, close int
+	parts       []jsonPart
+}
+
+// jsonPart is one value of an object or a list. start is where its key
+// begins, or its value in a list.
+type jsonPart struct {
+	key               string
+	start, value, end int
+}
+
+// isNull reports whether the part's value is null.
+func (p jsonPart) isNull(data []byte) bool { return string(data[p.value:p.end]) == "null" }
+
+// scanJSON reads the object or list, as bracket says, at data[from:to]. A
+// repeated key, or anything else there, is an error.
+func scanJSON(data []byte, from, to int, bracket json.Delim) (jsonSpan, error) {
+	span := jsonSpan{}
+	dec := json.NewDecoder(bytes.NewReader(data[from:to]))
+	tok, err := dec.Token()
+	if err != nil {
+		return span, err
+	}
+	if tok != bracket {
+		return span, fmt.Errorf("it does not begin with %s", bracket)
+	}
+	at := func() int { return from + int(dec.InputOffset()) }
+	skip := func(i int, chars string) int {
+		for i < to && strings.IndexByte(chars, data[i]) >= 0 {
+			i++
+		}
+		return i
+	}
+	span.open = at() - 1
+	seen := map[string]bool{}
+	for dec.More() {
+		part := jsonPart{start: skip(at(), " \t\r\n,")}
+		part.value = part.start
+		if bracket == '{' {
+			tok, err := dec.Token()
+			if err != nil {
+				return span, err
+			}
+			part.key, _ = tok.(string)
+			if seen[part.key] {
+				return span, fmt.Errorf("the key %q is repeated", part.key)
+			}
+			seen[part.key] = true
+			part.value = skip(at(), " \t\r\n:")
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return span, err
+		}
+		part.end = part.value + len(value)
+		span.parts = append(span.parts, part)
+	}
+	if _, err := dec.Token(); err != nil {
+		return span, err
+	}
+	span.close = at() - 1
+	if _, err := dec.Token(); err != io.EOF {
+		return span, fmt.Errorf("there is text after the end")
+	}
+	return span, nil
+}
+
+// find returns the part with the key.
+func (s jsonSpan) find(key string) (jsonPart, bool) {
+	for _, p := range s.parts {
+		if p.key == key {
+			return p, true
+		}
+	}
+	return jsonPart{}, false
+}
+
+// splice replaces data[from:to].
+func splice(data []byte, from, to int, text string) []byte {
+	return slices.Concat(data[:from], []byte(text), data[to:])
+}
+
+// jsonSpace is the white space before data[i].
+func jsonSpace(data []byte, i int) string {
+	from := i
+	for from > 0 && strings.IndexByte(" \t\r\n", data[from-1]) >= 0 {
+		from--
+	}
+	return string(data[from:i])
+}
+
+// insertJSON adds a value, under key in an object, at the end of span. It
+// changes no byte outside what it adds, except that it replaces the white
+// space of an empty span, and lays that out like the part
+// before it, or like the text if span is empty.
+func insertJSON(data []byte, span jsonSpan, key string, value json.RawMessage) ([]byte, error) {
+	// How the text is laid out: the line ending, and the indent of a level.
+	newline, unit, lines := "\n", "  ", true
+	if bytes.Contains(data, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	root := bytes.IndexByte(data, '{')
+	if first := root + 1 + len(data[root+1:]) - len(bytes.TrimLeft(data[root+1:], " \t\r\n")); data[first] != '}' {
+		_, indent, ok := cutLast(jsonSpace(data, first), "\n")
+		unit, lines = indent, ok
+	}
+
+	var lead, trail, indent string
+	from, to := span.open+1, span.close
+	if n := len(span.parts); n > 0 {
+		space := jsonSpace(data, span.parts[n-1].start)
+		_, indent, lines = cutLast(space, "\n")
+		lead = "," + space
+		from = span.parts[n-1].end
+		to = from
+	} else if lines {
+		line := data[bytes.LastIndexByte(data[:span.open], '\n')+1 : span.open]
+		outer := string(line[:len(line)-len(bytes.TrimLeft(line, " \t"))])
+		indent = outer + unit
+		lead, trail = newline+indent, newline+outer
+	}
+
+	text := ""
+	if key != "" {
+		name, err := encodeJSON(key)
+		if err != nil {
+			return nil, err
+		}
+		text = string(name) + ":"
+		if lines {
+			text += " "
+		}
+	}
+	var out bytes.Buffer
+	if lines {
+		if err := json.Indent(&out, value, indent, unit); err != nil {
+			return nil, err
+		}
+		text += strings.ReplaceAll(out.String(), "\n", newline)
+	} else {
+		text += string(value)
+	}
+	return splice(data, from, to, lead+text+trail), nil
+}
+
+// cutLast cuts s around the last sep.
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
+}
+
+// encodeJSON is json.Marshal that leaves &, < and > as they are.
+func encodeJSON(v any) (json.RawMessage, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(v)
+	return bytes.TrimSpace(out.Bytes()), err
+}
+
+// withClaudeHook is settings.json with a group added at the end of an event's
+// list. All other bytes stay as they are, with two exceptions: a null in place
+// of the settings, the hooks or the list, and white space inside an empty
+// object or list that receives the entry, are replaced.
+func withClaudeHook(data []byte, event string, group json.RawMessage) ([]byte, error) {
+	if string(bytes.TrimSpace(data)) == "null" {
+		data = bytes.Replace(data, []byte("null"), []byte("{}"), 1)
+	}
+	settings, err := scanJSON(data, 0, len(data), '{')
+	if err != nil {
+		return nil, err
+	}
+	list, err := encodeJSON([]json.RawMessage{group})
+	if err != nil {
+		return nil, err
+	}
+	part, ok := settings.find("hooks")
+	if !ok {
+		hooks, err := encodeJSON(map[string]json.RawMessage{event: list})
+		if err != nil {
+			return nil, err
+		}
+		return insertJSON(data, settings, "hooks", hooks)
+	}
+	if part.isNull(data) {
+		data = splice(data, part.value, part.end, "{}")
+		part.end = part.value + len("{}")
+	}
+	hooks, err := scanJSON(data, part.value, part.end, '{')
+	if err != nil {
+		return nil, fmt.Errorf("hooks: %w", err)
+	}
+	part, ok = hooks.find(event)
+	if !ok {
+		return insertJSON(data, hooks, event, list)
+	}
+	if part.isNull(data) {
+		data = splice(data, part.value, part.end, "[]")
+		part.end = part.value + len("[]")
+	}
+	groups, err := scanJSON(data, part.value, part.end, '[')
+	if err != nil {
+		return nil, fmt.Errorf("hooks.%s: %w", event, err)
+	}
+	return insertJSON(data, groups, "", group)
+}
+
+// replaceFile writes a file in one step. Through a symbolic link it replaces
+// the file that the link leads to, which must exist. It refuses a file that
+// is read-only, or that has a second name by a hard link.
+func replaceFile(path string, data []byte) error {
+	mode := os.FileMode(0o644)
+	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("%s is a link to a file that does not exist", path)
+		}
+		target = path
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if fi, err := os.Stat(target); err != nil {
+		return err
+	} else {
+		mode = fi.Mode().Perm()
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+			return fmt.Errorf("%s has another name by a hard link", target)
+		}
+		f, err := os.OpenFile(target, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		f.Close()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), target)
+}
+
+// agentSessionRun matches a command that runs "bay agent-session", with bay
+// given by name or by path.
+var agentSessionRun = regexp.MustCompile(`(?:^|[\s;&|({/"'])bay["']?\s+agent-session\s+["']?(start|end)(?:$|[\s;&|)}<>"'])`)
+
+// sameHook reports whether two hook commands are the same one: equal, or both
+// recording the same event of a conversation.
+func sameHook(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, y := agentSessionRun.FindStringSubmatch(a), agentSessionRun.FindStringSubmatch(b)
+	return x != nil && y != nil && x[1] == y[1]
+}
+
+// claudeHookHasCommand reports whether the event's hooks in the file run
+// command, as sameHook compares them.
+func claudeHookHasCommand(path, event, command string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && settingsHaveHook(data, event, command)
+}
+
+// settingsHaveHook is claudeHookHasCommand for the text of settings.json.
+func settingsHaveHook(data []byte, event, command string) bool {
+	var settings map[string]any
+	if json.Unmarshal(data, &settings) != nil {
+		return false
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	groups, _ := hooks[event].([]any)
+	for _, g := range groups {
+		group, _ := g.(map[string]any)
+		list, _ := group["hooks"].([]any)
+		for _, h := range list {
+			hook, _ := h.(map[string]any)
+			have, ok := hook["command"].(string)
+			if !ok || hook["type"] != "command" || !sameHook(have, command) {
+				continue
+			}
+			if !agentSessionRun.MatchString(command) || runsEveryTime(event, group["matcher"]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// startSources is the ways a Claude session starts, which the matchers of
+// SessionStart hooks are compared with.
+var startSources = []string{"startup", "resume", "clear", "compact"}
+
+// runsEveryTime reports whether hooks with a matcher run each time the event
+// happens.
+func runsEveryTime(event string, matcher any) bool {
+	if matcher == nil {
+		return true
+	}
+	pattern, ok := matcher.(string)
+	if !ok {
+		return false
+	}
+	if pattern == "" || pattern == "*" || pattern == ".*" {
+		return true
+	}
+	re, err := regexp.Compile("^(?:" + pattern + ")$")
+	if event != "SessionStart" || err != nil {
+		return false
+	}
+	for _, source := range startSources {
+		if !re.MatchString(source) {
+			return false
+		}
+	}
+	return true
+}
+
+// claudeHookGroup is a group of one command.
+func claudeHookGroup(command string, timeout int) (json.RawMessage, error) {
+	return encodeJSON(map[string]any{"hooks": []claudeHook{{Type: "command", Command: command, Timeout: timeout}}})
+}
+
+// addClaudeHook adds a command to an event's hooks, after those there, unless
+// they run it already. A file
+// that does not exist is empty settings. A file it does not understand is an
+// error, and stays unchanged.
+func addClaudeHook(path, event, command string, timeout int) error {
+	group, err := claudeHookGroup(command, timeout)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data = []byte("{}\n")
+	} else if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return fmt.Errorf("%s is empty; put {} in it, or remove it, and run setup again", path)
+	}
+	if settingsHaveHook(data, event, command) {
+		return nil
+	}
+	if data, err = withClaudeHook(data, event, group); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if !json.Valid(data) {
+		return fmt.Errorf("%s: adding the hook would break it", path)
+	}
+	return replaceFile(path, data)
+}
+
 // claudeStyleHookConfigured reports whether settings.json has any entry
 // under hooks[eventName].
 func claudeStyleHookConfigured(settingsPath, eventName string) bool {
@@ -1543,40 +2021,9 @@ func claudeStyleHookConfigured(settingsPath, eventName string) bool {
 	return ok
 }
 
-// writeClaudeStyleHook merges a single hook event into settings.json,
-// preserving any existing top-level fields and other hook events.
+// writeClaudeStyleHook adds a hook with no timeout.
 func writeClaudeStyleHook(settingsPath, eventName, command string) error {
-	var settings map[string]any
-	if data, err := os.ReadFile(settingsPath); err == nil {
-		if err := json.Unmarshal(data, &settings); err != nil {
-			return fmt.Errorf("parse %s: %w", settingsPath, err)
-		}
-	} else {
-		settings = make(map[string]any)
-	}
-
-	hookEntry := []any{
-		map[string]any{
-			"hooks": []any{
-				map[string]any{"type": "command", "command": command},
-			},
-		},
-	}
-	hooks, ok := settings["hooks"].(map[string]any)
-	if !ok {
-		hooks = make(map[string]any)
-	}
-	hooks[eventName] = hookEntry
-	settings["hooks"] = hooks
-
-	data, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(settingsPath, append(data, '\n'), 0o644)
+	return addClaudeHook(settingsPath, eventName, command, 0)
 }
 
 // antigravityHookConfigured reports whether Antigravity's hooks.json

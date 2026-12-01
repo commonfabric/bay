@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -547,6 +548,12 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			archiveDock = archive.FindDock(dockName)
 		}
 		archived := *bay
+		archived.Surfaces = slices.Clone(bay.Surfaces)
+		for i := range archived.Surfaces {
+			if s := &archived.Surfaces[i]; s.Session != nil {
+				s.Session = endedSession(s.Session)
+			}
+		}
 		for i := 2; archiveDock.FindBay(archived.Name) != nil; i++ {
 			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)
 		}
@@ -1427,6 +1434,9 @@ func (e *Engine) ResolveSelf() (string, string, error) {
 
 // ResolveByWindowID finds the bay that owns the given tmux window ID.
 func (e *Engine) ResolveByWindowID(tmuxWindowID string) (dockName, bayID string, bay *manifest.Bay, err error) {
+	if tmuxWindowID == "" { // a surface with no window has this ID
+		return "", "", nil, fmt.Errorf("no tmux window given")
+	}
 	m, err := e.LoadManifest()
 	if err != nil {
 		return "", "", nil, err
