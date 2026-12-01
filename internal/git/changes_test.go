@@ -104,10 +104,28 @@ func TestReal_ChangesNamesWhatGitStatusHides(t *testing.T) {
 			_ = os.MkdirAll(filepath.Join(w, "notes", ".git", "deep"), 0o755)
 			write(t, w, "notes/.git/deep/draft.txt", "1")
 		}, "notes/.git"},
-		"one in another case": {func(t *testing.T, w string) {
+		"one in another case, where git ignores case": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "config", "core.ignoreCase", "true")
 			_ = os.MkdirAll(filepath.Join(w, "notes", ".GIT"), 0o755)
 			write(t, w, "notes/.GIT/draft.txt", "1")
 		}, "notes/.GIT"},
+		"one in such a folder, where git ignores case": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "config", "core.ignoreCase", "true")
+			_ = os.MkdirAll(filepath.Join(w, "notes", ".GIT", "deep", ".git"), 0o755)
+			write(t, w, "notes/.GIT/draft.txt", "1")
+			write(t, w, "notes/.GIT/deep/.git/draft.txt", "1")
+		}, "notes/.GIT"},
+		"one in another case, where git does not ignore case": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "config", "core.ignoreCase", "false")
+			_ = os.MkdirAll(filepath.Join(w, "notes", ".GIT"), 0o755)
+			write(t, w, "notes/.GIT/draft.txt", "1")
+		}, "notes/.GIT/draft.txt"},
+		"one in such a folder, where git does not ignore case": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "config", "core.ignoreCase", "false")
+			_ = os.MkdirAll(filepath.Join(w, "notes", ".GIT", "deep", ".git"), 0o755)
+			write(t, w, "notes/.GIT/draft.txt", "1")
+			write(t, w, "notes/.GIT/deep/.git/draft.txt", "1")
+		}, "notes/.GIT/deep/.git|notes/.GIT/draft.txt"},
 		"a file named .git": {func(t *testing.T, w string) {
 			_ = os.Mkdir(filepath.Join(w, "notes"), 0o755)
 			write(t, w, "notes/.git", "1")

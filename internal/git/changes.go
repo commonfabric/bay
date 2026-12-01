@@ -123,6 +123,7 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 			reported[dir] = true
 		}
 	}
+	untracked := slices.Clone(names)
 	for name := range base {
 		names = append(names, name)
 	}
@@ -135,7 +136,7 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 	for _, name := range submodules {
 		reported[name] = true
 	}
-	hidden, err := hiddenFolders(path, reported)
+	hidden, err := hiddenFolders(path, reported, untracked)
 	if err != nil {
 		return Changes{}, err
 	}
@@ -206,8 +207,9 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 
 // hiddenFolders finds what is named .git below the worktree's own and holds
 // a file. Git lists nothing of it, unless its folder is a repository, which
-// is in reported, or is ignored, which leaves it to IgnoredFiles.
-func hiddenFolders(path string, reported map[string]bool) ([]string, error) {
+// is in reported, or is ignored, which leaves it to IgnoredFiles. Where the
+// file system does not ignore case, git lists what a folder named .GIT holds.
+func hiddenFolders(path string, reported map[string]bool, listed []string) ([]string, error) {
 	path, err := filepath.EvalSymlinks(path) // a walk does not follow one
 	if err != nil {
 		return nil, err
@@ -230,13 +232,17 @@ func hiddenFolders(path string, reported map[string]bool) ([]string, error) {
 		if !strings.EqualFold(d.Name(), ".git") || p == path {
 			return nil
 		}
+		name := filepath.ToSlash(rel)
+		if slices.ContainsFunc(listed, func(l string) bool { return l == name || strings.HasPrefix(l, name+"/") }) {
+			return nil
+		}
 		if filepath.Dir(p) != path {
 			holds, err := holdsFile(p)
 			if err != nil {
 				return err
 			}
 			if holds {
-				found = append(found, filepath.ToSlash(rel))
+				found = append(found, name)
 			}
 		}
 		if d.IsDir() {
@@ -252,7 +258,7 @@ func hiddenFolders(path string, reported map[string]bool) ([]string, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(found, func(name string) bool {
-		return slices.ContainsFunc(ignored, func(dir string) bool { return strings.HasPrefix(name, dir+"/") })
+		return slices.ContainsFunc(ignored, func(dir string) bool { return name == dir || strings.HasPrefix(name, dir+"/") })
 	}), nil
 }
 
