@@ -32,11 +32,18 @@ func BayLinksFromManifest(m *manifest.Manifest) []BayLink {
 // item.
 func ApplyBayLinks(items map[string]Item, links []BayLink) {
 	renames := Renames(items)
+	helpers := map[string]map[string]bool{}
 	byItem := map[string][]Site{}
 	for _, primary := range []bool{true, false} {
 		for _, l := range links {
 			if (l.Role == "") == primary {
 				name := Renamed(l.Item, renames)
+				if !primary {
+					if helpers[name] == nil {
+						helpers[name] = map[string]bool{}
+					}
+					helpers[name][l.Ref] = true
+				}
 				byItem[name] = append(byItem[name], Site{Kind: "bay", Ref: l.Ref})
 			}
 		}
@@ -48,7 +55,7 @@ func ApplyBayLinks(items map[string]Item, links []BayLink) {
 				sites = append(sites, s)
 			}
 		}
-		item.Sites = sites
+		item.Sites, item.Helpers = sites, helpers[name]
 		items[name] = item
 	}
 }

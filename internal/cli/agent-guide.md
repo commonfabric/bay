@@ -749,7 +749,9 @@ others use `--no-messages`.
 
 The new item goes under the current item when that is an area, and beside
 it when that is a goal. `--under <item>` or `--top` overrides this.
-`--from <item>` names the original when the bay has no item. The move is
+`--dock <dock>` names the dock where the work belongs. Give it when that is
+not the current one, also with `--wait`: it is recorded on the item as
+recommended. `--from <item>` names the original when the bay has no item. The move is
 logged on the original. The bay is created without leaving the current
 window, at once, without a check of the machine's load. The agent is
 started with an instruction to begin from the item's record; an agent
@@ -774,7 +776,11 @@ bay start --show view-search        # what an agent would be given; changes noth
 
 It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last
-fetched, not at a branch that a closed bay left. `--agent` names the agent.
+fetched, or with `--branch <branch>` at a branch that a closed bay left. `--agent` names the agent.
+Without `--dock`, the dock is that of the item's last closed bay, or the
+first recommended for the item (`docket site <item> dock <dock>`; an item
+can have several), or the one all bays of its area are in, or the current
+one.
 
 #### `bay state [id] [<state>]`
 
@@ -1022,7 +1028,8 @@ the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
 `docket clear`.
 
 After the person answers or reverses an entry on the page, the page types
-one line into the Claude session of the bay the entry came from:
+one line into the Claude session of the bay the entry came from, or of
+the item's bay when the entry records none and the item has exactly one:
 
     docket: <item> <id> was answered on the status page. Run docket show <item> and act on it.
 

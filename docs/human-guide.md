@@ -319,10 +319,14 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 `bay start <item>` creates a bay for an open item or area that has no
 primary bay, and starts an agent that begins from the item's record. The
 window you are in stays. It also works for an item whose last bay was
-closed; the new bay begins at the default branch as last fetched, and not
-at a branch the closed bay left. `bay start --show <item>` prints what the
+closed; the new bay begins at the default branch as last fetched, or with
+`--branch <branch>` at a branch the closed bay left. `bay start --show <item>` prints what the
 agent would be given: its first instruction and the item's record,
-including the Handoff. An agent opened in the bay in any other way is given
+including the Handoff. Without `--dock`, the bay goes in the dock of the
+item's last closed bay, or the first dock recommended for the item
+(`docket site <item> dock <dock>`, which `bay spinoff --dock` runs for a
+new item), or the dock all bays of its area are in, or else the current
+dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
 #### Lifecycle state
@@ -1210,12 +1214,13 @@ ignore: its open questions and trials in full.
 
 After an answer, a trial's acceptance or change, or a reversal, the page
 tells the session that has to act on it. It finds the Claude session in
-the bay the entry came from, as `bay who` does, and types one line into
+the bay the entry came from, or in the item's bay when the entry records
+none and the item has exactly one, as `bay who` does, and types one line into
 it, such as `docket: restart q1 was answered on the status page. Run
 docket show restart and act on it.` The line never carries the answer;
 the session reads that from docket. A busy session queues the line. The
 page types nothing, and says so at its foot, when the entry records no
-bay, when the bay has no Claude session, when the session waits on a
+bay and its item has no single bay, when the bay has no Claude session, when the session waits on a
 prompt such as a permission question, or when its input box holds text
 you typed. A dim suggestion in the input box is not typed text; typing
 replaces it. In those cases the answer waits in docket for the session
@@ -1269,6 +1274,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
 | `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. The prompt names what is lost, and `y` confirms. `y` does nothing while the list is too small, or too narrow, to show all of it; the same holds for `x` on a bay's row |
+| `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on an item that has a bay of its own, on a closed item and on the desk. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
 | `o` | On a row of the hotlist, go to the same row in its area. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On a row in an area that is in the hotlist, go to its row in the hotlist. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
@@ -1332,7 +1338,8 @@ running `docket set`, `[` and `]` move it among its siblings the same way,
 `docket link` and `docket log`, and the keys of a status page
 dismiss or reverse a decision, answer a trial and clear an alert by running
 `docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. On a bay's row, `x` and `X`
-close the bay with `bay close`. It keeps the marks and the hotlist in
+close the bay with `bay close`. `S` starts a session by running
+`bay start`, which records the new bay on the item. It keeps the marks and the hotlist in
 the root item's folder, as `items/_root/marks.json` and
 `items/_root/hotlist.json` in docket's folder. It reads the older
 `view-marks.json` and `view-hotlist.json` when those are missing, and

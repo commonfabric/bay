@@ -1121,6 +1121,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}
 	}
 	forgetHotlist()
+	// A session starts in the background.
+	started := make(chan startResult, 8)
+	branches := make(chan branchResult, 8)
+	starts := startsInProgress{}
 	// docket doctor checks docket's files after each load, in the
 	// background, and the desk's row shows how many problems it finds. A
 	// load during a check starts one more check when it ends.
@@ -1158,6 +1162,28 @@ func runSidebar(view *docket.View, stateDir string) error {
 		showMessage(noticeMillis, strings.Join(strings.Fields(text), " "))
 	}
 	note := ""
+	// showRow shows the cursor's row on the right side. After !, the desk's
+	// row shows the status page for the whole tree, whatever the right side
+	// shows for other rows.
+	showRow := func(focus bool) {
+		page := view.Page
+		view.Page = page || sidebar.AtWholeTree()
+		shown, err := view.Show(sidebar.Shown(), focus)
+		view.Page = page
+		note = shown
+		if err != nil {
+			note = err.Error()
+		} else {
+			_ = saveShownRow(bayPaths().DocketViewRow, sidebar.ShownKey())
+		}
+	}
+	// A prompt whose keys the list cannot show is shown in full on the
+	// terminal's bottom row, until the key is pressed.
+	showPrompt := func() {
+		if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
+			showMessage(0, prompt)
+		}
+	}
 	draw := func() {
 		width, height, err := term.GetSize(fd)
 		if err != nil {
@@ -1243,6 +1269,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 			note = ""
+			if key == "S" {
+				sidebar.SetStartFacts(startFacts.load())
+			}
 			var action docket.Action
 			if at, ok := strings.CutPrefix(key, "click:"); ok {
 				line, column, _ := strings.Cut(at, ":")
@@ -1337,6 +1366,15 @@ func runSidebar(view *docket.View, stateDir string) error {
 						return noteOf(done, err)
 					}
 				})
+			case docket.StartSession:
+				r := sidebar.StartRequest()
+				var begin bool
+				if note, begin = starts.begin(r); begin {
+					go func() { started <- startSession(r) }()
+				}
+			case docket.CheckBranch:
+				ask := sidebar.StartAsk()
+				go func() { branches <- checkBranch(ask) }()
 			case docket.Reopen:
 				item, level := sidebar.ReopenRequest()
 				out, runErr := runDocket("reopen", item, "--level", level)
@@ -1398,18 +1436,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			}
 			if action == docket.Show || action == docket.ShowAndFocus {
 				owed = false
-				// After !, the desk's row shows the status page for the
-				// whole tree, whatever the right side shows for other rows.
-				page := view.Page
-				view.Page = page || sidebar.AtWholeTree()
-				shown, err := view.Show(sidebar.Shown(), action == docket.ShowAndFocus)
-				view.Page = page
-				note = shown
-				if err != nil {
-					note = err.Error()
-				} else {
-					_ = saveShownRow(bayPaths().DocketViewRow, sidebar.ShownKey())
-				}
+				showRow(action == docket.ShowAndFocus)
 				// A collapsed list, or one hidden by a zoomed right
 				// pane, cannot show where the cursor is, so the row's
 				// name is shown for a moment.
@@ -1423,16 +1450,27 @@ func runSidebar(view *docket.View, stateDir string) error {
 			}
 			flash(note)
 			note = ""
-			// A prompt whose keys the list cannot show is shown in full on
-			// the terminal's bottom row, until the key is pressed.
-			if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
-				showMessage(0, prompt)
+			showPrompt()
+		case b := <-branches:
+			sidebar.BranchChecked(b.ask, b.unmerged)
+			showPrompt()
+		case r := <-started:
+			starts.end(r.item)
+			reload()
+			if r.ok && sidebar.CanShowStarted(r.item) {
+				view.Page = false
+				sidebar.ShowCurrent()
+				showRow(false)
 			}
+			if note == "" || !r.ok {
+				note = r.note
+			}
+			flash(note)
+			note = ""
+			showPrompt()
 		case done := <-jobs.done:
 			flash(jobs.finish(done))
-			if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
-				showMessage(0, prompt)
-			}
+			showPrompt()
 		case <-resized:
 		case n := <-checked:
 			checking = false
