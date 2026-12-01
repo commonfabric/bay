@@ -177,8 +177,12 @@ the gun and shoot.
 
 The persistence sites are listed in the caller table above. The
 race-critical case is `Recover` / `DockRecover`: `SessionID` lands in
-`mergeRecoveredDockState` *together with* the new pane IDs, in the
-same `withManifest` transaction. The other callers either have no
+`mergeRecoveredDockState` *together with* the pane IDs, in the
+same `withManifest` transaction. Recovery runs it after making each bay's
+panes, before it starts an agent in them, so that the agent's hook can
+find its pane. The first run in a new session writes the new
+`SessionID`, that bay's new pane IDs, and an empty pane ID for every bay
+not yet recovered. Cleanup leaves a surface without a pane ID alone. The other callers either have no
 surfaces in flight (`DockNew`) or normally hit the no-op branch
 (`WsNew`).
 
@@ -203,7 +207,7 @@ means "don't touch surfaces."
 | Event | Behavior |
 |---|---|
 | `bay dock new` | `ensureSession` creates+tags; manifest write records `SessionID` + dock fields atomically |
-| `bay recover` | `ensureSession` ensures tmux is tagged (returns UUID); recover rebuilds windows/panes in-memory; final `mergeRecoveredDockState` persists `SessionID` + new pane IDs together |
+| `bay recover` | `ensureSession` ensures tmux is tagged (returns UUID); recover rebuilds windows/panes; `mergeRecoveredDockState`, after each bay's panes and at the end, persists `SessionID` + pane IDs together, with no pane ID for a bay not yet recovered |
 | Sync probe | `verifySessionOwnership` decides; gate cleanup |
 | Tmux server restart | next probe before recover sees mismatch (or empty marker against stored UUID) and preserves surfaces; recover later does the rebuild and atomic update |
 

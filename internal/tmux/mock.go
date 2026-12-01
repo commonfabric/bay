@@ -50,6 +50,7 @@ type mockPane struct {
 	dead     bool   // set by SetPaneDead
 	capture  string // content returned by CapturePane
 	cursorY  int
+	options  map[string]string
 }
 
 // --- LayoutNode helpers ---
@@ -628,6 +629,28 @@ func (m *Mock) CapturePane(paneID string, lines int) (string, error) {
 		return "", fmt.Errorf("pane %q not found", paneID)
 	}
 	return p.capture, nil
+}
+
+func (m *Mock) SetPaneOption(paneID string, option string, value string) error {
+	m.record("SetPaneOption", paneID, option, value)
+	p, ok := m.panes[paneID]
+	if !ok {
+		return fmt.Errorf("pane %q not found", paneID)
+	}
+	if p.options == nil {
+		p.options = map[string]string{}
+	}
+	p.options[option] = value
+	return nil
+}
+
+func (m *Mock) GetPaneOption(paneID string, option string) (string, error) {
+	m.record("GetPaneOption", paneID, option)
+	p, ok := m.panes[paneID]
+	if !ok {
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	return p.options[option], nil
 }
 
 func (m *Mock) RespawnPane(paneID string, cwd string, command string) error {

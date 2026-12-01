@@ -1570,7 +1570,10 @@ agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
 shell is recorded while it runs. `bay show --json` and `bay tree --json` give
 the record as `session`. Codex is not recorded yet. A login with a directory
 of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
-that file and leaves the rest of it as it is. It does not change a file that
+that file and leaves the rest of it as it is, except that a `null`, or the
+white space in an empty `{ }` or `[ ]`, is replaced where an entry goes. An
+entry that runs `bay agent-session` for the event, by name or by path, is
+taken as the hook, and no second one is added. Setup does not change a file that
 is read-only, that has a second name by a hard link, or that is in a folder it
 cannot write to; add the hooks by hand there.
 
@@ -1581,7 +1584,10 @@ marked the same way.
 The record is missing in three cases: an agent is stopped (Ctrl-Z), another
 is run in the same pane and ends, and the first is continued; another bay
 command holds the manifest for half a second while the hook runs; or bay
-takes more than 3 seconds to save a pane it has just opened.
+takes more than 3 seconds to save a pane it has just opened. `bay recover`
+saves each bay's panes before it starts their agents, so that limit does not
+apply to it. The hook waits only in a pane that bay started a command in. It
+does not wait in a pane that you or Claude's agent teams open with tmux.
 
 ## Listing views
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // A conversation ends with its pane, and stays with a pane that is kept.
@@ -127,6 +128,116 @@ func TestRecover_DropsSessionsOfRecreatedPanes(t *testing.T) {
 	}
 	if panes, err := eng.Tmux.ListPanes(after[0].Tmux.WindowID); err != nil || len(panes) != 2 {
 		t.Errorf("panes = %+v, %v, want 2", panes, err)
+	}
+}
+
+// startWatcher runs a check before each command that is started in a pane.
+type startWatcher struct {
+	tmux.Interface
+	check func(pane string)
+}
+
+func (w startWatcher) SendKeys(pane, keys string) error {
+	w.check(pane)
+	return w.Interface.SendKeys(pane, keys)
+}
+
+// When recovery starts an agent, the manifest has the agent's pane and the
+// session, and no pane ID of the session before. Cleanup at that moment
+// removes nothing.
+func TestRecover_SavesPanesBeforeStarting(t *testing.T) {
+	recovers := map[string]func(*Engine) error{
+		"all docks": func(e *Engine) error { _, err := e.Recover(); return err },
+		"one dock":  func(e *Engine) error { _, err := e.DockRecover("labs"); return err },
+	}
+	for name, run := range recovers {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			mock := eng.Tmux.(*tmux.Mock)
+			var ids []string
+			for range 3 {
+				bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeAgent, Agent: "claude", Name: "two", SplitDir: "v"}); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, bay.ID)
+			}
+			old := map[string]bool{}
+			if err := eng.withManifest(func(m *manifest.Manifest) error {
+				for _, id := range ids {
+					b := m.FindDock("labs").FindBayByID(id)
+					for i := range b.Surfaces {
+						b.Surfaces[i].Tmux.PaneID = "%old" + id + b.Surfaces[i].Name
+						old[b.Surfaces[i].Tmux.PaneID] = true
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := mock.KillSession("labs"); err != nil {
+				t.Fatal(err)
+			}
+			started := 0
+			eng.Tmux = startWatcher{mock, func(pane string) {
+				started++
+				eng.SyncAll()
+				m, err := eng.LoadManifest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := m.FindDock("labs")
+				if marker, _ := mock.GetSessionOption("labs", sessionIDOption); marker == "" || d.SessionID != marker {
+					t.Errorf("session ID %q, the session has %q", d.SessionID, marker)
+				}
+				found := false
+				for _, id := range ids {
+					b := d.FindBayByID(id)
+					if b == nil || len(b.Surfaces) != 2 {
+						t.Fatalf("%s: cleanup changed the bay: %+v", id, b)
+					}
+					for _, s := range b.Surfaces {
+						found = found || s.Tmux.PaneID == pane
+						if old[s.Tmux.PaneID] {
+							t.Errorf("%s still has pane %s of the session before", id, s.Tmux.PaneID)
+						}
+					}
+				}
+				if !found {
+					t.Errorf("%s is not saved when its agent starts", pane)
+				}
+				// As the agent's hook does.
+				for _, id := range ids {
+					for _, s := range d.FindBayByID(id).Surfaces {
+						if s.Tmux.PaneID == pane {
+							if err := eng.RecordSession("labs", id, s.Name, manifest.AgentSession{ID: pane}); err != nil {
+								t.Error(err)
+							}
+						}
+					}
+				}
+			}}
+			if err := run(eng); err != nil {
+				t.Fatal(err)
+			}
+			if started != 6 {
+				t.Errorf("%d agents started, want 6", started)
+			}
+			m, _ := eng.LoadManifest()
+			for _, id := range ids {
+				for _, s := range m.FindDock("labs").FindBayByID(id).Surfaces {
+					if s.Session == nil || s.Session.ID != s.Tmux.PaneID {
+						t.Errorf("%s %s: session = %+v, pane %s", id, s.Name, s.Session, s.Tmux.PaneID)
+					}
+				}
+			}
+		})
 	}
 }
 
