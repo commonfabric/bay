@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -35,7 +36,6 @@ type baySyncUpdate struct {
 	prBranch           string
 	prChanged          bool
 	merged             bool
-	deadSurfaceIDs     map[int]bool
 }
 
 // SyncAll checks git branches, PR numbers, merge status, and tmux surface state
@@ -63,14 +63,8 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		return nil
 	}
 
-	// Resolve session ownership once per dock so the per-bay
-	// probe and the dock-surface cleanup below don't each spawn
-	// `tmux show-options` per bay. Captured before the parallel
-	// fanout so the read is unsynchronized (the map is only read from
-	// goroutines after this loop, never mutated).
-	//
-	// This pass also opportunistically tags legacy docks (manifest
-	// SessionID empty AND tmux marker empty) BUT only when the dock
+	// Tag legacy docks (manifest SessionID empty AND tmux marker empty)
+	// opportunistically, BUT only when the dock
 	// holds no recorded tmux surfaces. Tmux pane/window IDs are
 	// server-local and reset on restart, so a fresh same-name session
 	// can have low-numbered IDs that collide with the manifest's
@@ -78,46 +72,35 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 	// the session is the one bay set up. Refusing to backfill when
 	// surfaces are recorded leaves the dock in unowned state (cleanup
 	// skipped, surfaces preserved) until `bay recover` reconciles.
-	dockOwned := make(map[string]bool, len(m.Docks))
 	legacyBackfill := map[string]string{}
 	for i := range m.Docks {
 		dock := &m.Docks[i]
+		if dock.SessionID != "" || dockHasRecordedTmuxSurfaces(dock) {
+			continue
+		}
 		exists, _ := e.Tmux.HasSession(dock.Name)
 		if !exists {
 			continue
 		}
 		marker, _ := e.Tmux.GetSessionOption(dock.Name, sessionIDOption)
-		if marker == "" && dock.SessionID == "" && !dockHasRecordedTmuxSurfaces(dock) {
+		if marker == "" {
 			id := newSessionID()
 			if err := e.Tmux.SetSessionOption(dock.Name, sessionIDOption, id); err == nil {
-				marker = id
-				dock.SessionID = id
 				legacyBackfill[dock.Name] = id
 			}
 		}
-		dockOwned[dock.Name] = marker != "" && marker == dock.SessionID
 	}
 	if len(legacyBackfill) > 0 {
-		applied := map[string]bool{}
-		err := e.withManifest(func(m *manifest.Manifest) error {
+		_ = e.withManifest(func(m *manifest.Manifest) error {
 			for name, id := range legacyBackfill {
 				if d := m.FindDock(name); d != nil {
-					switch d.SessionID {
-					case "":
+					if d.SessionID == "" {
 						d.SessionID = id
-						applied[name] = true
-					case id:
-						applied[name] = true
 					}
 				}
 			}
 			return nil
 		})
-		for name := range legacyBackfill {
-			if err != nil || !applied[name] {
-				dockOwned[name] = false
-			}
-		}
 	}
 
 	type probeJob struct {
@@ -146,7 +129,7 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		go func(i int, job probeJob) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if update, ok := e.probeBaySync(job.dock, job.bay, dockOwned[job.dock.Name]); ok {
+			if update, ok := e.probeBaySync(job.dock, job.bay); ok {
 				results[i] = update
 				valid[i] = true
 			}
@@ -160,6 +143,8 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 			updates = append(updates, results[i])
 		}
 	}
+	gone := e.findGonePanes(m)
+
 	// Note: no early return on `len(updates) == 0` — the pending-close
 	// scan in the closure below must still run to finalize any
 	// previously-scheduled auto-closes whose grace windows have
@@ -175,32 +160,44 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 	syncErr := e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
 		changed := false
 		for _, update := range updates {
-			updateChanged, closedEntries := e.applyBaySyncUpdate(m, update, enforceClosedQueueCap)
-			if updateChanged {
+			if e.applyBaySyncUpdate(m, update) {
 				changed = true
 			}
-			discoveredClosed = append(discoveredClosed, closedEntries...)
 		}
 
-		// Clean up dead dock-level surfaces only when the session
-		// identity precompute above proved this is bay's current
-		// session.
+		for i := range m.Docks {
+			dock := &m.Docks[i]
+			panes := gone.in(dock)
+			for j := 0; j < len(dock.Bays); {
+				bay := &dock.Bays[j]
+				n := len(dock.Bays)
+				removed, closedEntries := removeGoneSurfaces(dock, bay, panes, enforceClosedQueueCap)
+				if removed {
+					changed = true
+				}
+				discoveredClosed = append(discoveredClosed, closedEntries...)
+				// An emptied home bay leaves the list.
+				if len(dock.Bays) == n {
+					j++
+				}
+			}
+		}
+
+		// Clean up dead dock-level surfaces.
 		for i := range m.Docks {
 			dock := &m.Docks[i]
 			if len(dock.Surfaces) == 0 {
 				continue
 			}
-			if !dockOwned[dock.Name] {
+			panes := gone.in(dock)
+			if len(panes) == 0 {
 				continue
 			}
 			live := dock.Surfaces[:0]
 			for _, s := range dock.Surfaces {
-				if s.Tmux != nil && s.Tmux.PaneID != "" {
-					exists, _ := e.Tmux.PaneExists(s.Tmux.PaneID)
-					if !exists {
-						changed = true
-						continue
-					}
+				if s.Tmux != nil && panes[s.Tmux.PaneID] {
+					changed = true
+					continue
 				}
 				live = append(live, s)
 			}
@@ -291,7 +288,7 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 	return discoveredClosed
 }
 
-func (e *Engine) probeBaySync(dock *manifest.Dock, bay *manifest.Bay, sessionOwned bool) (baySyncUpdate, bool) {
+func (e *Engine) probeBaySync(dock *manifest.Dock, bay *manifest.Bay) (baySyncUpdate, bool) {
 	update := baySyncUpdate{
 		dockName:   dock.Name,
 		originalID: bay.ID,
@@ -349,25 +346,16 @@ func (e *Engine) probeBaySync(dock *manifest.Dock, bay *manifest.Bay, sessionOwn
 		}
 	}
 
-	// Only clean up dead surfaces if the dock's tmux session is alive
-	// AND it's the session bay set up. If the session is gone, foreign,
-	// or in-flight (e.g., a recover that hasn't persisted new pane IDs
-	// yet), the surfaces are needed for `bay recover` to know what to
-	// recreate. Stripping them here would leave bays with surfaces=0 and
-	// recover would report "nothing to recover."
-	if sessionOwned {
-		update.deadSurfaceIDs = e.deadSurfaceIDs(bay)
-	}
-	if !update.branchChanged && !update.branchDetached && !update.prChanged && !update.merged && len(update.deadSurfaceIDs) == 0 {
+	if !update.branchChanged && !update.branchDetached && !update.prChanged && !update.merged {
 		return baySyncUpdate{}, false
 	}
 	return update, true
 }
 
-func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate, enforceClosedQueueCap bool) (bool, []manifest.ClosedEntry) {
+func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate) bool {
 	dock := m.FindDock(update.dockName)
 	if dock == nil {
-		return false, nil
+		return false
 	}
 
 	var bay *manifest.Bay
@@ -380,10 +368,9 @@ func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate, 
 		}
 	}
 	if bay == nil {
-		return false, nil
+		return false
 	}
 	changed := false
-	var discoveredClosed []manifest.ClosedEntry
 	if update.branchChanged && bay.Worktree != nil && bay.Worktree.Branch != update.branch {
 		bay.Worktree.Branch = update.branch
 		// Cached PR belongs to the old branch — invalidate it. The probe
@@ -449,47 +436,7 @@ func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate, 
 		changed = true
 	}
 
-	if len(update.deadSurfaceIDs) > 0 {
-		live := bay.Surfaces[:0]
-		var dead []manifest.Surface
-		removed := false
-		closedAt := time.Now().Unix()
-		for i := range bay.Surfaces {
-			s := &bay.Surfaces[i]
-			if update.deadSurfaceIDs[s.ID] {
-				removed = true
-				dead = append(dead, *s)
-				continue
-			}
-			live = append(live, *s)
-		}
-		if removed {
-			// Push in reverse manifest order so LIFO restore recreates a
-			// whole-window death in its original visual order.
-			for i := len(dead) - 1; i >= 0; i-- {
-				if entry, ok := closedEntryForSurface(bay.ID, &dead[i], closedAt); ok {
-					if enforceClosedQueueCap {
-						dock.PushClosedEntry(entry)
-					} else {
-						dock.ClosedEntries = append(dock.ClosedEntries, entry)
-					}
-					discoveredClosed = append(discoveredClosed, entry)
-				}
-			}
-			bay.Surfaces = live
-			changed = true
-			// If the strip emptied the bay, schedule auto-close
-			// after a grace window. The user has that long to re-open
-			// a surface (bay sf new --bay <id>) to cancel.
-			if len(bay.Surfaces) == 0 && manifest.IsHomeBay(bay) {
-				removeHomeBayIfEmpty(dock)
-			} else if len(bay.Surfaces) == 0 && bay.PendingCloseAt == 0 {
-				bay.PendingCloseAt = time.Now().Unix() + orphanGraceSeconds
-			}
-		}
-	}
-
-	return changed, discoveredClosed
+	return changed
 }
 
 // clearPendingClose resets PendingCloseAt on a bay to 0. Used
@@ -530,17 +477,104 @@ func (e *Engine) bayIsEmpty(dockName, bayID string) (bool, error) {
 	return len(bay.Surfaces) == 0, nil
 }
 
-func (e *Engine) deadSurfaceIDs(bay *manifest.Bay) map[int]bool {
-	dead := map[int]bool{}
-	for _, s := range bay.Surfaces {
-		if s.Tmux != nil && s.Tmux.PaneID != "" {
-			exists, _ := e.Tmux.PaneExists(s.Tmux.PaneID)
-			if !exists {
-				dead[s.ID] = true
+// gonePanes is the recorded panes that tmux no longer runs, by dock name.
+type gonePanes map[string]gonePanesInDock
+
+type gonePanesInDock struct {
+	sessionID string
+	panes     map[string]bool
+}
+
+// in returns the panes gone from the dock, or none when the dock has
+// another session than the one whose panes were looked for.
+func (g gonePanes) in(dock *manifest.Dock) map[string]bool {
+	d := g[dock.Name]
+	if d.sessionID != dock.SessionID {
+		return nil
+	}
+	return d.panes
+}
+
+// findGonePanes finds the panes recorded in m that tmux no longer runs. m
+// must have been loaded before the call: a pane is recorded after it is
+// made, so a pane in m that is absent from the snapshot has ended.
+//
+// A dock is included only when the snapshot also shows that its session
+// is the one bay set up. When the session is missing, is another one, or
+// tmux does not answer, nothing is known about the dock's panes, and
+// `bay recover` needs the surfaces to know what to recreate.
+func (e *Engine) findGonePanes(m *manifest.Manifest) gonePanes {
+	if !slices.ContainsFunc(m.Docks, func(d manifest.Dock) bool { return dockHasRecordedTmuxSurfaces(&d) }) {
+		return nil
+	}
+	snap, err := e.Tmux.PaneSnapshot()
+	if err != nil {
+		return nil
+	}
+	gone := gonePanes{}
+	for i := range m.Docks {
+		dock := &m.Docks[i]
+		if dock.SessionID == "" || snap.Markers[dock.Name] != dock.SessionID {
+			continue
+		}
+		panes := map[string]bool{}
+		add := func(surfaces []manifest.Surface) {
+			for _, s := range surfaces {
+				if s.Tmux != nil && s.Tmux.PaneID != "" && !snap.Live[s.Tmux.PaneID] {
+					panes[s.Tmux.PaneID] = true
+				}
 			}
 		}
+		add(dock.Surfaces)
+		for j := range dock.Bays {
+			add(dock.Bays[j].Surfaces)
+		}
+		if len(panes) > 0 {
+			gone[dock.Name] = gonePanesInDock{dock.SessionID, panes}
+		}
 	}
-	return dead
+	return gone
+}
+
+// removeGoneSurfaces removes the bay's surfaces whose pane is in panes. A
+// bay this empties is scheduled for auto-close, and a home bay is removed.
+func removeGoneSurfaces(dock *manifest.Dock, bay *manifest.Bay, panes map[string]bool, enforceClosedQueueCap bool) (bool, []manifest.ClosedEntry) {
+	live := make([]manifest.Surface, 0, len(bay.Surfaces))
+	var dead []manifest.Surface
+	for _, s := range bay.Surfaces {
+		if s.Tmux != nil && panes[s.Tmux.PaneID] {
+			dead = append(dead, s)
+		} else {
+			live = append(live, s)
+		}
+	}
+	if len(dead) == 0 {
+		return false, nil
+	}
+	// Push in reverse manifest order so LIFO restore recreates a
+	// whole-window death in its original visual order.
+	var discoveredClosed []manifest.ClosedEntry
+	closedAt := time.Now().Unix()
+	for i := len(dead) - 1; i >= 0; i-- {
+		if entry, ok := closedEntryForSurface(bay.ID, &dead[i], closedAt); ok {
+			if enforceClosedQueueCap {
+				dock.PushClosedEntry(entry)
+			} else {
+				dock.ClosedEntries = append(dock.ClosedEntries, entry)
+			}
+			discoveredClosed = append(discoveredClosed, entry)
+		}
+	}
+	bay.Surfaces = live
+	// If the removal emptied the bay, schedule auto-close after a grace
+	// window. The user has that long to re-open a surface
+	// (bay sf new --bay <id>) to cancel.
+	if len(live) == 0 && manifest.IsHomeBay(bay) {
+		removeHomeBayIfEmpty(dock)
+	} else if len(live) == 0 && bay.PendingCloseAt == 0 {
+		bay.PendingCloseAt = closedAt + orphanGraceSeconds
+	}
+	return true, discoveredClosed
 }
 
 // processAlive checks if a process with the given PID is still running.
