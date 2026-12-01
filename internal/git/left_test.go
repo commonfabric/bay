@@ -601,6 +601,30 @@ func TestReal_ALocalBranchNamedLikeTheRemotes(t *testing.T) {
 	}
 }
 
+// A local branch named like the remote's holds the whole change as one
+// commit. The remote does not.
+func TestReal_SquashedOnALocalBranchNamedLikeTheRemotes(t *testing.T) {
+	clone, w, main := leftWorld(t)
+	base, err := gitOutput(w, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCommit(t, w, "a")
+	writeCommit(t, w, "b")
+	tree, err := gitOutput(w, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := gitOutput(w, "commit-tree", tree, "-p", base, "-m", "both")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "branch", "origin/"+main, one)
+	if ok, err := (&Real{}).squashed(w, "HEAD"); err != nil || ok {
+		t.Errorf("%v %v", ok, err)
+	}
+}
+
 // One answer of the remote serves the questions that follow at once.
 func TestReal_TheRemoteIsAskedOnce(t *testing.T) {
 	clone, w, _ := leftWorld(t)

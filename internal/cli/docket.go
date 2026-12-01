@@ -91,7 +91,7 @@ func shownOnTheRight() bool {
 }
 
 func newDocketView() (*docket.View, error) {
-	self, err := os.Executable()
+	self, err := selfProgram()
 	if err != nil {
 		return nil, err
 	}
@@ -635,7 +635,7 @@ func page(lines []docket.Line) error {
 // popup opens a tmux popup that runs one of this program's docket
 // commands.
 func popup(title, width, height, command string) error {
-	self, err := os.Executable()
+	self, err := selfProgram()
 	if err != nil {
 		return err
 	}
@@ -1020,7 +1020,7 @@ func closeBay(b docket.BayClose) (note string, err error) {
 		}
 		return closeShown(eng, b)
 	}
-	self, err := os.Executable()
+	self, err := selfProgram()
 	if err != nil {
 		return "", err
 	}

@@ -134,25 +134,6 @@ func openBeneath(items map[string]Item, rootOrder []string, name string) []strin
 	return open
 }
 
-// filesText counts and names the uncommitted files of a reason.
-func filesText(b *manifest.CloseBlock) string {
-	text := count(b.Files, "uncommitted file")
-	if b.FileNames != "" {
-		text += " (" + strings.ReplaceAll(b.FileNames, "\n", ", ") + ")"
-	}
-	return text
-}
-
-// leftText counts and names what was checked out in a worktree before.
-func leftText(b *manifest.CloseBlock) string {
-	return count(b.Left, "old commit") + " (" + strings.ReplaceAll(b.LeftNames, "\n", ", ") + ")"
-}
-
-// ignoredText counts and names the ignored files of a reason.
-func ignoredText(b *manifest.CloseBlock) string {
-	return count(b.Ignored, "ignored file") + " (" + strings.ReplaceAll(b.IgnoredNames, "\n", ", ") + ")"
-}
-
 // Loss says what closing a bay now would lose, from what was found in its
 // worktree, and whether the close must be forced. A nil block holds
 // nothing uncommitted, ignored or unmerged.

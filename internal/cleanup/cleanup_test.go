@@ -1458,3 +1458,28 @@ func TestAnOldCommitReasonOfAnEmptiedBayLasts(t *testing.T) {
 		}
 	}
 }
+
+func TestAnOperationBegunKeepsTheBay(t *testing.T) {
+	f := setup(t)
+	f.git.SetDoing(f.path, "rebase")
+	if b := f.wantKept(manifest.BlockDoing); b.Short() != "rebase begun" || !b.NeedsPerson() {
+		t.Errorf("%+v", b)
+	}
+	// With commits in a merged PR.
+	f = setup(t)
+	withPR(f)
+	f.git.SetLocalHeadInMergedPR(f.path, "7", true)
+	f.git.SetHeld(f.path, false, nil)
+	f.git.SetDoing(f.path, "rebase")
+	if b := f.wantKept(manifest.BlockDoing); b.Commits != 0 || b.Unheld {
+		t.Errorf("%+v", b)
+	}
+	// Begun between the check and the removal.
+	f = setup(t)
+	f.onRead = func(n int) {
+		if n == 3 {
+			f.git.SetDoing(f.path, "merge")
+		}
+	}
+	f.wantKept(manifest.BlockError)
+}

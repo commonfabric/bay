@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -4627,5 +4628,125 @@ func TestBayCloseApproved(t *testing.T) {
 		if removed := len(mock.Calls("RemoveWorktree")) > 0; removed == changes || (err != nil) != changes {
 			t.Errorf("changed %v: removed %v, %v", changes, removed, err)
 		}
+	}
+}
+
+func TestEachLossOfAWorktreeIsAReason(t *testing.T) {
+	for name, c := range map[string]struct {
+		do     func(m *git.Mock, p string, b *manifest.Bay)
+		kind   string
+		losses string
+	}{
+		"a rebase": {func(m *git.Mock, p string, _ *manifest.Bay) { m.SetDoing(p, "rebase") }, manifest.BlockDoing, "a rebase that was begun and not ended"},
+		"a recorded branch that is not checked out": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.Branch = "work"
+			m.SetOtherBranch(p, "work")
+			m.SetBranchUnlanded(p, "work")
+		}, manifest.BlockLeft, "1 old commit (branch work)"},
+		"a recorded branch that has landed": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.Branch = "work"
+			m.SetOtherBranch(p, "work")
+		}, "", ""},
+		"a recorded branch that is gone": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.Branch = "work"
+			m.SetBranchUnlanded(p, "work")
+		}, "", ""},
+		"in a PR merged into the default branch": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetUnmerged(p, 1)
+			m.SetHeld(p, false, nil)
+			b.Worktree.PR = "7"
+			m.SetLocalHeadInMergedPR(p, "7", true)
+		}, "", ""},
+		"in a PR merged into another branch": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetUnmerged(p, 1)
+			m.SetHeld(p, false, nil)
+			b.Worktree.PR = "7"
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetPRBaseOther(p)
+		}, manifest.BlockCommits, "1 commit that nothing else has"},
+		"files that only a copy of a deleted remote branch has": {func(m *git.Mock, p string, _ *manifest.Bay) {
+			m.SetDirtyFiles(p, 1)
+			m.SetWorktreeMatchesRecoverableRef(p, "refs/remotes/origin/x")
+			m.SetHeld(p, false, nil)
+		}, manifest.BlockFiles, "1 uncommitted file (file1)"},
+		"files that a remote branch has": {func(m *git.Mock, p string, _ *manifest.Bay) {
+			m.SetDirtyFiles(p, 1)
+			m.SetWorktreeMatchesRecoverableRef(p, "refs/remotes/origin/x")
+		}, "", ""},
+		"five old commits": {func(m *git.Mock, p string, _ *manifest.Bay) {
+			m.SetLeftBehind(p, []string{"a", "b", "c", "d", "e"}, nil)
+		}, manifest.BlockLeft, "5 or more old commits (a, b, c, d, e)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(bay.Path, 0o755)
+			m, _ := eng.LoadManifest()
+			dock := m.FindDock("labs")
+			b := dock.FindBayByID(bay.ID)
+			if b.Worktree == nil {
+				b.Worktree = &manifest.WorktreeAttrs{}
+			}
+			c.do(eng.Git.(*git.Mock), b.Path, b)
+			kind, losses := "", ""
+			if block := eng.CloseReason(dock, b); block != nil {
+				kind, losses = block.Kind, strings.Join(block.Losses(), "; ")
+			}
+			if kind != c.kind || losses != c.losses {
+				t.Errorf("%q %q, want %q %q", kind, losses, c.kind, c.losses)
+			}
+			if c.kind != "" {
+				return
+			}
+			if inMerged := strings.HasPrefix(name, "in a PR merged into the default"); eng.inMergedPR(b) != inMerged {
+				t.Errorf("inMergedPR is not %v", inMerged)
+			}
+		})
+	}
+}
+
+// A branch in a PR that was merged into another branch is not deleted.
+func TestBranchSafeToDelete_AsksWhatThePRWasMergedInto(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mock := eng.Git.(*git.Mock)
+		mock.SetUnpushed(bay.Path, true)
+		bay.Worktree = &manifest.WorktreeAttrs{Branch: "work", PR: "7"}
+		mock.SetLocalHeadInMergedPR(bay.Path, "7", true)
+		if other {
+			mock.SetPRBaseOther(bay.Path)
+		}
+		if eng.branchSafeToDelete(bay, "work") == other {
+			t.Errorf("merged into another branch %v", other)
+		}
+	}
+}
+
+// changing is a worktree whose content differs each time it is read.
+type changing struct {
+	*git.Mock
+	reads *int
+}
+
+func (c changing) Snapshot(string) (string, error) {
+	*c.reads++
+	return strconv.Itoa(*c.reads), nil
+}
+
+func TestLookAt_AChangingWorktreeIsAnError(t *testing.T) {
+	eng, _ := testEngine(t)
+	g := eng.Git.(*git.Mock)
+	dock := &manifest.Dock{Name: "labs", Path: t.TempDir()}
+	bay := &manifest.Bay{ID: "b1001", Type: manifest.BayTypeWorktree, Path: t.TempDir()}
+	eng.Git = changing{g, new(int)}
+	if look, err := eng.LookAt(dock, bay); err == nil || !strings.Contains(err.Error(), "changing") || look.Content != "" {
+		t.Errorf("%+v %v", look, err)
 	}
 }

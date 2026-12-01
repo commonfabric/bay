@@ -110,7 +110,7 @@ func TestTheFirstPressNamesWhatIsLost(t *testing.T) {
 	tapProbe = 0
 	eng.Git = slowLeft{g}
 	began := time.Now()
-	if text := bayCloseTapMessage(eng, "labs", bay.ID, true); !strings.Contains(text, "in time") || time.Since(began) > time.Second {
+	if text := bayCloseTapMessage(eng, "labs", bay.ID, true); !strings.HasPrefix(text, "NOT CHECKED in time") || time.Since(began) > time.Second {
 		t.Error(text, time.Since(began))
 	}
 }
