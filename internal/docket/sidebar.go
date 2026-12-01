@@ -45,6 +45,7 @@ type Row struct {
 	Gone      bool   // none of the row's bays exists
 	Waiting   bool   // on a bay's row, the bay waits for the person
 	Empty     bool   // an area with no open items at any level
+	Inside    int    // a folded area: the items its fold hides, areas not counted
 	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
 	HotRow    bool   // the row is the one in the hotlist, not the one in its area
 }
@@ -543,6 +544,13 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 					continue
 				}
 				row.Folded = s.folded[item.Name] && s.filter == ""
+				if row.Folded {
+					for _, r := range below {
+						if !r.Area && r.Bay == "" {
+							row.Inside++
+						}
+					}
+				}
 				out = append(out, row)
 				if s.allBays {
 					out = append(out, s.bayRows(item, depth)...)
@@ -2098,7 +2106,11 @@ func baseSpans(r Row) []Span {
 		if r.Empty {
 			return append([]Span{{indent + fold + " " + r.Name + " (empty)", "dim"}}, marks...)
 		}
-		return append([]Span{{indent + fold + " " + r.Name, "area"}}, marks...)
+		spans := []Span{{indent + fold + " " + r.Name, "area"}}
+		if r.Folded {
+			spans = append(spans, Span{fmt.Sprintf(" (%d)", r.Inside), "dim"})
+		}
+		return append(spans, marks...)
 	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)

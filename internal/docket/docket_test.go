@@ -426,7 +426,7 @@ func TestMovingTheCursorAsksForTheRowToBeShownAndSpaceFoldsAnArea(t *testing.T) 
 	if got := names(s); strings.Contains(got, "restart") {
 		t.Errorf("a folded area still lists its items: %s", got)
 	}
-	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "▸ people ▶1!" {
+	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "▸ people (1) ▶1!" {
 		t.Errorf("a folded area draws %q", got)
 	}
 }
@@ -2368,7 +2368,7 @@ func TestAnAreaDrawsItsTokenFoldedOrNot(t *testing.T) {
 	}
 	s.Key("j")
 	s.Key(" ")
-	if text := draw(); text != "▸ people ▶1!" {
+	if text := draw(); text != "▸ people (1) ▶1!" {
 		t.Errorf("folded: %q", text)
 	}
 }
