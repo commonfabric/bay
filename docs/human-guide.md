@@ -1380,6 +1380,13 @@ unscoped line in place and pin it. Chord sub-table bindings use a
 `table:key` form, e.g.
 `# bay-keep: bay-agent:c bay-agent-bay:x bay-home:Enter`.
 
+The agent menu's hints (`M-o`, `M-o b` and `M-o h`) are written with
+`display-message -C`, which keeps the panes drawn while a hint shows.
+That flag needs tmux 3.6, and an older tmux rejects a line that holds it.
+`bay setup` therefore leaves it out when the installed tmux is older. Run
+setup again after upgrading tmux, or where a `~/.tmux.conf` is shared with
+a machine whose tmux is older; it offers to change the three lines.
+
 After writing changes, `bay setup` offers to reload `~/.tmux.conf` in
 the running tmux server (`tmux source-file ~/.tmux.conf`) so updated
 bindings take effect immediately. The prompt only appears when a tmux

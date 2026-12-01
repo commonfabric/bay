@@ -192,10 +192,44 @@ type bayKeybinding struct {
 	table         string // "" = root (-n); else binds inside `-T <table>` (chord sub-tables)
 	cmd           string
 	previousCmds  []string
+	otherForm     string // cmd as bay writes it for a tmux of the other kind: one with display-message -C, or one without
 	desc          string
 	tmuxVerb      string // "run-shell" or "display-popup -E" (ignored when isTmuxCommand)
 	isTmuxCommand bool   // cmd is a raw tmux command (e.g., "next-window")
 	global        bool   // bind in every session, not just bay-managed ones
+}
+
+// installedTmuxDraws reports whether the installed tmux has
+// display-message -C. A package var so tests don't depend on the tmux of
+// the machine they run on.
+var installedTmuxDraws = tmux.InstalledDrawsUnderMessages
+
+// installedKeybindings returns bayKeybindings as the installed tmux
+// accepts them.
+func installedKeybindings() []bayKeybinding {
+	return keybindingsFor(installedTmuxDraws())
+}
+
+// keybindingsFor returns bayKeybindings for a tmux that has
+// display-message -C, or for one that rejects a line holding it.
+func keybindingsFor(draws bool) []bayKeybinding {
+	kbs := slices.Clone(bayKeybindings)
+	for i := range kbs {
+		kb := &kbs[i]
+		if !kb.isTmuxCommand {
+			continue
+		}
+		drawing := tmux.DrawingBinding(kb.cmd, "")
+		if drawing == kb.cmd {
+			continue
+		}
+		if draws {
+			kb.cmd, kb.otherForm = drawing, kb.cmd
+		} else {
+			kb.otherForm = drawing
+		}
+	}
+	return kbs
 }
 
 // id is the composite identity used for uniqueness: a key in the root
@@ -304,7 +338,7 @@ var bayKeybindings = []bayKeybinding{
 	// Shift=window matches the rest of bay's creation keys.
 	{
 		key: "M-o",
-		cmd: `display-message -d 2000 "agent: c Claude, x Codex, g Antigravity, f Fable, o Opus | Shift=window | b=bay | h=home" \; switch-client -T ` + tableAgent,
+		cmd: tmux.HintBinding("agent: c Claude, x Codex, g Antigravity, f Fable, o Opus | Shift=window | b=bay | h=home", 2000, tableAgent),
 		// previousCmds for display-message bindings hold the old
 		// quoted hint text, not the full bind line: parseBindLine
 		// extracts only the quoted region for tmux-command bindings,
@@ -329,8 +363,8 @@ var bayKeybindings = []bayKeybinding{
 	agentInBay("o", "opus", "pane"),
 	agentInBay("O", "opus", "window"),
 
-	{table: tableAgent, key: "b", cmd: `display-message -d 2000 "bay: c Claude, x Codex, g Antigravity, f Fable, o Opus" \; switch-client -T ` + tableAgentBay, previousCmds: []string{"bay: c Claude, x Codex, g Gemini", "bay: c Claude, x Codex, g Antigravity"}, desc: "M-o b: new-bay-with-agent submenu", isTmuxCommand: true},
-	{table: tableAgent, key: "h", cmd: `display-message -d 2000 "home: Enter home, s shell, e editor, c Claude, x Codex, g Antigravity, f Fable, o Opus" \; switch-client -T ` + tableHome, previousCmds: []string{"home: Enter home, s shell, e editor, c Claude, x Codex, g Gemini", "home: Enter home, s shell, e editor, c Claude, x Codex, g Antigravity"}, desc: "M-o h: home submenu", isTmuxCommand: true},
+	{table: tableAgent, key: "b", cmd: tmux.HintBinding("bay: c Claude, x Codex, g Antigravity, f Fable, o Opus", 2000, tableAgentBay), previousCmds: []string{"bay: c Claude, x Codex, g Gemini", "bay: c Claude, x Codex, g Antigravity"}, desc: "M-o b: new-bay-with-agent submenu", isTmuxCommand: true},
+	{table: tableAgent, key: "h", cmd: tmux.HintBinding("home: Enter home, s shell, e editor, c Claude, x Codex, g Antigravity, f Fable, o Opus", 2000, tableHome), previousCmds: []string{"home: Enter home, s shell, e editor, c Claude, x Codex, g Gemini", "home: Enter home, s shell, e editor, c Claude, x Codex, g Antigravity"}, desc: "M-o h: home submenu", isTmuxCommand: true},
 
 	newBayWithAgent("c", "claude"),
 	newBayWithAgent("x", "codex"),
@@ -804,7 +838,10 @@ func canonicalCommandMatches(cmd, canonical string) bool {
 // ScopeBinding rewrites `\;` to `;` (inside `{ }` tmux lexes a bare `;`
 // as the command separator).
 func bayWroteCommandTail(tail string, kb bayKeybinding) bool {
-	want := kb.tmuxCommand()
+	return tailMatches(tail, kb.tmuxCommand())
+}
+
+func tailMatches(tail, want string) bool {
 	return tail == want || tail == strings.ReplaceAll(want, `\;`, ";")
 }
 
@@ -817,7 +854,8 @@ func bayWroteCommandTail(tail string, kb bayKeybinding) bool {
 type bayKeybindingMismatch struct {
 	canonical bayKeybinding
 	userCmd   string
-	scoping   bool // drift is the session scoping, not the command
+	scoping   bool // drift is the session scoping
+	hint      bool // drift is display-message's -C, in a line bay wrote for a tmux of the other kind
 }
 
 // mismatchedBindings returns canonical kbs whose key is actively bound
@@ -857,6 +895,12 @@ func mismatchedBindings(block string, kbs []bayKeybinding) []bayKeybindingMismat
 			if bound.scoped != kb.scoped() {
 				out = append(out, bayKeybindingMismatch{canonical: kb, userCmd: bound.cmd, scoping: true})
 			}
+			continue
+		}
+		// Likewise only a line bay wrote itself is offered the form that
+		// the installed tmux takes.
+		if kb.otherForm != "" && tailMatches(bound.tail, kb.otherForm) {
+			out = append(out, bayKeybindingMismatch{canonical: kb, userCmd: bound.cmd, hint: true, scoping: bound.scoped != kb.scoped()})
 			continue
 		}
 		userCmd := bound.cmd
@@ -971,12 +1015,17 @@ func promptMissingBindings(reader *bufio.Reader, tmuxConf, content string, missi
 func promptMismatchedBindings(reader *bufio.Reader, tmuxConf, content string, mismatches []bayKeybindingMismatch) bool {
 	fmt.Printf("%d binding(s) in your block don't match the current canonical:\n", len(mismatches))
 	for _, m := range mismatches {
+		if m.hint && strings.Contains(m.canonical.cmd, " -C ") {
+			fmt.Printf("  %s stops the panes drawing while its hint shows; canonical keeps them drawn\n", m.canonical.id())
+		} else if m.hint {
+			fmt.Printf("  %s uses a flag (-C) that the installed tmux does not accept; canonical leaves it out\n", m.canonical.id())
+		}
 		switch {
 		case m.scoping && m.canonical.scoped():
 			fmt.Printf("  %s fires in every tmux session; canonical limits it to bay-managed ones\n", m.canonical.id())
 		case m.scoping:
 			fmt.Printf("  %s is limited to bay-managed sessions; canonical keeps it global\n", m.canonical.id())
-		default:
+		case !m.hint:
 			fmt.Printf("  %s is bound to `%s`; canonical: `%s`\n",
 				m.canonical.id(), m.userCmd, m.canonical.cmd)
 		}
@@ -1041,6 +1090,7 @@ func installKeybindings(reader *bufio.Reader) {
 	fmt.Println()
 
 	tmuxConf, content := loadTmuxConf()
+	keybindings := installedKeybindings()
 
 	// If a "# Bay keybindings" block already exists, keep the user's
 	// customizations but offer to reconcile drift. Two passes: missing
@@ -1052,7 +1102,7 @@ func installKeybindings(reader *bufio.Reader) {
 		fmt.Printf("Bay keybindings block found in %s.\n", tmuxConf)
 
 		changed := false
-		if missing := missingBindings(block, bayKeybindings); len(missing) > 0 {
+		if missing := missingBindings(block, keybindings); len(missing) > 0 {
 			if promptMissingBindings(reader, tmuxConf, content, missing) {
 				changed = true
 			}
@@ -1060,7 +1110,7 @@ func installKeybindings(reader *bufio.Reader) {
 			block, _ = extractBayBlock(content)
 		}
 
-		if mismatches := mismatchedBindings(block, bayKeybindings); len(mismatches) > 0 {
+		if mismatches := mismatchedBindings(block, keybindings); len(mismatches) > 0 {
 			if promptMismatchedBindings(reader, tmuxConf, content, mismatches) {
 				changed = true
 			}
@@ -1072,7 +1122,7 @@ func installKeybindings(reader *bufio.Reader) {
 	}
 
 	// No existing block. Check for conflicts on canonical keys.
-	conflicts := conflictingKeys(content, bayKeybindings)
+	conflicts := conflictingKeys(content, keybindings)
 
 	if len(conflicts) > 0 {
 		fmt.Printf("Warning: these keys are already bound in %s: %s\n", tmuxConf, strings.Join(conflicts, ", "))
@@ -1083,7 +1133,7 @@ func installKeybindings(reader *bufio.Reader) {
 
 	// Show what we'll add.
 	fmt.Printf("These tmux keybindings will be added to %s:\n\n", tmuxConf)
-	for _, kb := range bayKeybindings {
+	for _, kb := range keybindings {
 		conflict := ""
 		for _, c := range conflicts {
 			if c == kb.key {
@@ -1103,7 +1153,7 @@ func installKeybindings(reader *bufio.Reader) {
 	// Append the canonical block. We returned early above if a block
 	// already existed, so there's nothing to strip.
 	newBlock := "\n" + bayKeybindingsMarker + "\n"
-	for _, kb := range bayKeybindings {
+	for _, kb := range keybindings {
 		newBlock += kb.canonicalLine() + "\n"
 	}
 	if err := os.WriteFile(tmuxConf, []byte(content+newBlock), 0o644); err != nil {

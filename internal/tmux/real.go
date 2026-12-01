@@ -534,31 +534,11 @@ func (r *Real) CurrentPaneID() (string, error) {
 // before considering bay "done," so the parent pane update stays blocked
 // for the full display duration — defeating the point of the async call.
 func (r *Real) DisplayMessageAsync(msg string, durationMs int) error {
-	args := []string{"display-message"}
-	if durationMs > 0 {
-		args = append(args, "-d", strconv.Itoa(durationMs))
-	}
-	args = append(args, msg)
-	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
-	if err != nil {
-		return fmt.Errorf("open /dev/null: %w", err)
-	}
-	defer devNull.Close()
-	cmd := exec.Command("tmux", args...)
-	cmd.Stdin = devNull
-	cmd.Stdout = devNull
-	cmd.Stderr = devNull
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("tmux display-message: %w", err)
-	}
-	return cmd.Process.Release()
+	return showMessageAsync(msg, messageOpts(durationMs)...)
 }
 
 func (r *Real) DisplayMessage(msg string, durationMs int) error {
-	if durationMs > 0 {
-		return runSilent("display-message", "-d", strconv.Itoa(durationMs), msg)
-	}
-	return runSilent("display-message", msg)
+	return ShowMessage(run, msg, messageOpts(durationMs)...)
 }
 
 // FindDockEditorWindow returns the window ID of the dock-level editor
