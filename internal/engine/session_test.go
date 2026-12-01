@@ -8,6 +8,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // A conversation ends with its pane, and stays with a pane that is kept.
@@ -133,6 +134,112 @@ func TestRecover_DropsSessionsOfRecreatedPanes(t *testing.T) {
 	}
 	if panes, err := eng.Tmux.ListPanes(after[0].Tmux.WindowID); err != nil || len(panes) != 2 {
 		t.Errorf("panes = %+v, %v, want 2", panes, err)
+	}
+}
+
+// Bay marks the pane before it starts an agent in it, and not a shell's.
+func TestLaunchMarksThePane(t *testing.T) {
+	eng, _ := testEngine(t)
+	mock := eng.Tmux.(*tmux.Mock)
+	mark := func(pane string) string {
+		v, err := mock.GetPaneOption(pane, LaunchedPaneOption)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	started := 0
+	eng.Tmux = startWatcher{mock, func(pane string) {
+		started++
+		if mark(pane) != "1" {
+			t.Errorf("%s is not marked when its command starts", pane)
+		}
+	}}
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []manifest.SurfaceType{manifest.SurfaceTypeAgent, manifest.SurfaceTypeCmd, manifest.SurfaceTypeShell} {
+		if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: kind, Agent: "claude", Command: "x", Name: "s-" + string(kind), SplitDir: "v"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, _ := eng.LoadManifest()
+	shell := m.FindDock("labs").FindBayByID(bay.ID).FindSurface("s-" + string(manifest.SurfaceTypeShell))
+	if started != 3 || mark(shell.Tmux.PaneID) != "" {
+		t.Errorf("%d commands started, want 3; the shell's mark is %q", started, mark(shell.Tmux.PaneID))
+	}
+}
+
+// startWatcher runs a check before each command that is started in a pane.
+type startWatcher struct {
+	tmux.Interface
+	check func(pane string)
+}
+
+func (w startWatcher) RespawnPane(pane, cwd, command string) error {
+	w.check(pane)
+	return w.Interface.RespawnPane(pane, cwd, command)
+}
+
+func (w startWatcher) SendKeys(pane, keys string) error {
+	w.check(pane)
+	return w.Interface.SendKeys(pane, keys)
+}
+
+// Recovery marks the panes it starts commands in, and not a shell's.
+func TestRecoverMarksThePane(t *testing.T) {
+	eng, _ := testEngine(t)
+	mock := eng.Tmux.(*tmux.Mock)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []manifest.SurfaceType{manifest.SurfaceTypeCmd, manifest.SurfaceTypeEditor, manifest.SurfaceTypeShell} {
+		if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: kind, Command: "x", Name: string(kind), SplitDir: "v"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mock.KillSession("labs"); err != nil {
+		t.Fatal(err)
+	}
+	mark := func(pane string) string {
+		v, err := mock.GetPaneOption(pane, LaunchedPaneOption)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	started := 0
+	eng.Tmux = startWatcher{mock, func(pane string) {
+		started++
+		if mark(pane) != "1" {
+			t.Errorf("%s is not marked when its command starts", pane)
+		}
+	}}
+	if _, err := eng.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := eng.LoadManifest()
+	shell := m.FindDock("labs").FindBayByID(bay.ID).FindSurface(string(manifest.SurfaceTypeShell))
+	if started != 3 || mark(shell.Tmux.PaneID) != "" {
+		t.Errorf("%d commands started, want 3; the shell's mark is %q", started, mark(shell.Tmux.PaneID))
+	}
+
+	// A pane made again in a window that is still there.
+	started = 0
+	cmd := m.FindDock("labs").FindBayByID(bay.ID).FindSurface(string(manifest.SurfaceTypeCmd))
+	if err := mock.KillPane(cmd.Tmux.PaneID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	if started != 1 {
+		t.Errorf("%d commands started in the window that was there, want 1", started)
 	}
 }
 

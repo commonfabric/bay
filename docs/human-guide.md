@@ -1380,6 +1380,13 @@ unscoped line in place and pin it. Chord sub-table bindings use a
 `table:key` form, e.g.
 `# bay-keep: bay-agent:c bay-agent-bay:x bay-home:Enter`.
 
+The agent menu's hints (`M-o`, `M-o b` and `M-o h`) are written with
+`display-message -C`, which keeps the panes drawn while a hint shows.
+That flag needs tmux 3.6, and an older tmux rejects a line that holds it.
+`bay setup` therefore leaves it out when the installed tmux is older. Run
+setup again after upgrading tmux, or where a `~/.tmux.conf` is shared with
+a machine whose tmux is older; it offers to change the three lines.
+
 After writing changes, `bay setup` offers to reload `~/.tmux.conf` in
 the running tmux server (`tmux source-file ~/.tmux.conf`) so updated
 bindings take effect immediately. The prompt only appears when a tmux
@@ -1570,8 +1577,13 @@ agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
 shell is recorded while it runs. `bay show --json` and `bay tree --json` give
 the record as `session`. Codex is not recorded yet. A login with a directory
 of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
-that file and leaves the rest of it as it is. It does not change a file that
-is read-only, that has a second name by a hard link, or that is in a folder it
+that file and leaves the rest of it as it is, except that a `null`, or the
+white space in an empty `{ }` or `[ ]`, is replaced where an entry goes. An
+entry that runs `bay agent-session` for the event, by name or by path, is
+taken as the hook, and no second one is added, unless its `matcher` leaves out
+some starts or ends. An entry with options before `agent-session`, in
+backticks or with no `type` is not recognised, so a second one is added.
+Setup does not change a file that is read-only, that has a second name by a hard link, or that is in a folder it
 cannot write to; add the hooks by hand there.
 
 A record whose process has exited has `"ended": true` there, such as
@@ -1581,7 +1593,15 @@ marked the same way.
 The record is missing in three cases: an agent is stopped (Ctrl-Z), another
 is run in the same pane and ends, and the first is continued; another bay
 command holds the manifest for half a second while the hook runs; or bay
-takes more than 3 seconds to save a pane it has just opened.
+takes more than 3 seconds to save a pane it has just opened. The last
+case includes `bay recover`, which saves a dock's panes after all its bays:
+when it is slow after a tmux restart, the agents it restarts can have no
+record until their next session start (`/clear`, `/resume`, a compaction or a
+restart of Claude). The hook waits only in a pane that bay started a command in. It
+does not wait in a pane that you or Claude's agent teams open with tmux. It
+waits when tmux cannot say which of these a pane is. A pane opened by a `bay`
+from before this mark counts as one you opened, so the first record of an
+agent that starts before its pane is saved is missing there.
 
 ## Listing views
 

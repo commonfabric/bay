@@ -336,7 +336,7 @@ func missingKeybindings(content string) []bayKeybinding {
 		activeLines[trimmed] = true
 	}
 	var missing []bayKeybinding
-	for _, kb := range bayKeybindings {
+	for _, kb := range installedKeybindings() {
 		if kept[kb.id()] {
 			continue
 		}
@@ -349,7 +349,7 @@ func missingKeybindings(content string) []bayKeybinding {
 
 func tmuxKeybindingLines() []string {
 	var lines []string
-	for _, kb := range bayKeybindings {
+	for _, kb := range installedKeybindings() {
 		lines = append(lines, kb.canonicalLine())
 	}
 	return lines

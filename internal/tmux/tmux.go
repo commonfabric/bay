@@ -45,6 +45,8 @@ type Interface interface {
 	RespawnPane(paneID string, cwd string, command string) error
 	ListPanes(windowID string) ([]Pane, error)
 	GetPanePID(paneID string) (int, error)
+	SetPaneOption(paneID string, option string, value string) error
+	GetPaneOption(paneID string, option string) (string, error) // "" when it is not set
 
 	// Pane state
 	PaneExists(paneID string) (bool, error)
