@@ -68,10 +68,15 @@ func TestReal_UnmergedCommits(t *testing.T) {
 	}
 }
 
-func TestReal_DirtyFiles(t *testing.T) {
+func changed(r *Real, path string) (int, error) {
+	found, err := r.Changes(path, "HEAD")
+	return len(found.Names), err
+}
+
+func TestReal_ChangesCounts(t *testing.T) {
 	clone := setupRemoteAndClone(t)
 	r := &Real{}
-	if n, err := r.DirtyFiles(clone); err != nil || n != 0 {
+	if n, err := changed(r, clone); err != nil || n != 0 {
 		t.Errorf("clean: %d, %v", n, err)
 	}
 	if err := os.MkdirAll(filepath.Join(clone, "dir"), 0o755); err != nil {
@@ -82,7 +87,7 @@ func TestReal_DirtyFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, err := r.DirtyFiles(clone); err != nil || n != 3 {
+	if n, err := changed(r, clone); err != nil || n != 3 {
 		t.Errorf("three files: %d, %v", n, err)
 	}
 }
@@ -93,11 +98,12 @@ func TestReal_SnapshotChangesWithTheContentAndNotTheCounts(t *testing.T) {
 	seen := map[string]string{}
 	take := func(when string) {
 		t.Helper()
-		s, err := r.Snapshot(clone)
+		found, err := r.Changes(clone, "HEAD")
+		s := found.Content
 		if err != nil {
 			t.Fatal(when, err)
 		}
-		if again, _ := r.Snapshot(clone); again != s {
+		if again, _ := r.Changes(clone, "HEAD"); again.Content != s {
 			t.Errorf("%s: not stable", when)
 		}
 		for old, name := range seen {
@@ -190,7 +196,7 @@ func TestReal_PRBaseIsDefault(t *testing.T) {
 	}
 }
 
-func TestReal_DirtyNames(t *testing.T) {
+func TestReal_ChangesNames(t *testing.T) {
 	clone := setupRemoteAndClone(t)
 	r := &Real{}
 	writeCommit(t, clone, "a")
@@ -202,8 +208,9 @@ func TestReal_DirtyNames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(clone, "new one"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	names, err := r.DirtyNames(clone)
-	if err != nil || strings.Join(names, "|") != "a|c|new one" {
+	found, err := r.Changes(clone, "HEAD")
+	names := found.Names
+	if err != nil || strings.Join(names, "|") != "a|b-long-name|c|new one" {
 		t.Errorf("%q, %v", names, err)
 	}
 }
@@ -220,10 +227,10 @@ func TestReal_ALocalGitThatHangsIsAnError(t *testing.T) {
 	start := time.Now()
 	for name, ask := range map[string]func() error{
 		"Head":            func() error { _, err := r.Head(dir); return err },
-		"DirtyNames":      func() error { _, err := r.DirtyNames(dir); return err },
+		"Changes":         func() error { _, err := r.Changes(dir, "HEAD"); return err },
 		"UnmergedCommits": func() error { _, err := r.UnmergedCommits(dir); return err },
 		"IgnoredFiles":    func() error { _, err := r.IgnoredFiles(dir, Rebuildable{}); return err },
-		"Snapshot":        func() error { _, err := r.Snapshot(dir); return err },
+		"StatusCount":     func() error { _, err := r.StatusCount(dir); return err },
 	} {
 		if ask() == nil {
 			t.Error(name)

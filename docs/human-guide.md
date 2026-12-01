@@ -408,7 +408,14 @@ Closing a docket item, with `x` in the docket view or with
 does it, at least a minute after the item was closed and after the bay
 was given the item, for each bay that:
 
-- has no uncommitted files;
+- has no uncommitted files. Bay compares the files themselves with the
+  commit, so a file that `git status` does not list, because of
+  `skip-worktree`, `assume-unchanged` or `status.showUntrackedFiles`, counts.
+  A file with a conflict counts too;
+- has its folder. A bay whose folder is missing is closed only when git has
+  no record of the worktree either, since the folder may have been moved or
+  be on a disk that is not mounted. This holds for every close without
+  force;
 - has every commit on the default branch, by history or as equal
   patches, or in a PR merged into the default branch. For an item
   closed as dropped it is enough that the remote has the commits on
@@ -865,7 +872,7 @@ bay new [name] --description "<text>"    # set description at creation time
 bay new [name] -q                        # suppress output (scripting)
 bay close <id>                           # close + delete pushed branch ('self' for current)
 bay close home                           # close home surfaces if other surfaces remain; keeps checkout
-bay close <id> --force                   # skip safety checks (keeps unlanded branches)
+bay close <id> --force                   # close anyway; says what is lost (keeps unlanded branches)
 bay close self --force --tap             # Option+Shift+W form: force-close after a quick second press
 bay close --done                         # close bays not dirty or pending
 bay close --clean                        # close all non-dirty bays
@@ -1249,7 +1256,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
-| `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. `y` confirms |
+| `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. The prompt names what is lost, and `y` confirms. `y` does nothing while the list is too small, or too narrow, to show all of it; the same holds for `x` on a bay's row |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
 | `o` | On a row of the hotlist, go to the same row in its area. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On a row in an area that is in the hotlist, go to its row in the hotlist. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
@@ -1366,7 +1373,7 @@ prefix required — just press the key combo directly.
 | Key | Action |
 |-----|--------|
 | `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
-| `Option+W` | Force-close current bay even if dirty (press twice; the first press warns what will be discarded) |
+| `Option+W` | Force-close current bay even if dirty (press twice; the first press says what will be lost, and a press within 0.7 seconds of that message does nothing) |
 | `Option+z` | Restore most recently closed surface (undo-close) |
 | `Option+/` | Flash current bay (name — first-line description — branch — #PR) |
 | `Option+?` | Popup with full bay description (including body) |
@@ -1890,7 +1897,9 @@ is not whole, with the exceptions listed under
 names all that would be lost and asks. The first press of `Option+Shift+W`
 names it too. It waits up to 3 seconds for the check, and begins with
 `NOT CHECKED` when the check failed or took longer. A second press closes
-the bay all the same.
+the bay all the same, but not within 0.7 seconds of the message.
+`bay close --force` prints what it loses, or `NOT CHECKED`, and then closes
+the bay without asking.
 
 **"The waiting indicator isn't working."**
 For bell-based detection: ensure `monitor-bell` is on in tmux (it is by

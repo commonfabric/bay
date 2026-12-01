@@ -66,6 +66,9 @@ func newEngine() (*engine.Engine, error) {
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
+	eng.Losing = func(dockName, bayID, losses string) {
+		fmt.Fprintf(os.Stderr, "Closing %s:%s loses: %s\n", dockName, bayID, losses)
+	}
 	if !testing.Testing() {
 		eng.ItemCleanup = func(item string) (bool, error) {
 			if !ownData(p.ManifestFile) {

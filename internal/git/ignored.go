@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -118,7 +119,11 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 		}
 		found.Count += n
 		if dir {
-			name = fmt.Sprintf("%s/ (%d)", name, n)
+			what := ""
+			if slices.Contains(submodules, name) {
+				what = ", a submodule"
+			}
+			name = fmt.Sprintf("%s/ (%d%s)", name, n, what)
 		}
 		found.Names = append(found.Names, name)
 	}

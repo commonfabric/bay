@@ -1,0 +1,155 @@
+package git
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Each way a worktree can hold something that HEAD does not is named, also
+// where git status is silent.
+func TestReal_ChangesNamesWhatGitStatusHides(t *testing.T) {
+	write := func(t *testing.T, w, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(w, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		do   func(t *testing.T, w string)
+		want string
+	}{
+		"nothing": {func(*testing.T, string) {}, ""},
+		"skip-worktree": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "update-index", "--skip-worktree", "a")
+			write(t, w, "a", "edited")
+		}, "a"},
+		"assume-unchanged": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "update-index", "--assume-unchanged", "a")
+			write(t, w, "a", "edited")
+		}, "a"},
+		"untracked files not shown": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "config", "status.showUntrackedFiles", "no")
+			write(t, w, "new", "1")
+		}, "new"},
+		"only staged": {func(t *testing.T, w string) {
+			old, _ := os.ReadFile(filepath.Join(w, "a"))
+			write(t, w, "a", "staged")
+			gitRun(t, "-C", w, "add", "a")
+			write(t, w, "a", string(old))
+		}, "a"},
+		"staged and deleted": {func(t *testing.T, w string) {
+			write(t, w, "new", "1")
+			gitRun(t, "-C", w, "add", "new")
+			_ = os.Remove(filepath.Join(w, "new"))
+		}, "new"},
+		"deleted": {func(t *testing.T, w string) { _ = os.Remove(filepath.Join(w, "a")) }, "a"},
+		"the mode alone": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "config", "core.fileMode", "false")
+			_ = os.Chmod(filepath.Join(w, "a"), 0o755)
+		}, "a"},
+		"a filter that drops what was added": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "config", "filter.drop.clean", "sed /secret/d")
+			write(t, w, ".git-attributes", "")
+			_ = os.Remove(filepath.Join(w, ".git-attributes"))
+			info, err := gitOutput(w, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(filepath.Dir(info), 0o755)
+			if err := os.WriteFile(info, []byte("a filter=drop\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			old, _ := os.ReadFile(filepath.Join(w, "a"))
+			write(t, w, "a", string(old)+"secret\n")
+		}, "a"},
+		"line endings as git checks them out": {func(t *testing.T, w string) {
+			write(t, w, "a", "1\n2\n")
+			gitRun(t, "-C", w, "commit", "-q", "-a", "-m", "lines")
+			gitRun(t, "-C", w, "config", "core.autocrlf", "true")
+			_ = os.Remove(filepath.Join(w, "a"))
+			gitRun(t, "-C", w, "checkout", "-q", "--", "a")
+			if got, _ := os.ReadFile(filepath.Join(w, "a")); string(got) != "1\r\n2\r\n" {
+				t.Fatalf("%q", got)
+			}
+		}, ""},
+		"an unmerged entry that is the same as HEAD's": {func(t *testing.T, w string) {
+			hash, err := gitOutput(w, "rev-parse", "HEAD:a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, "-C", w, "rm", "-q", "--cached", "a")
+			cmd := localCmd("git", "-C", w, "update-index", "--index-info")
+			cmd.Stdin = strings.NewReader("100644 " + strings.TrimSpace(hash) + " 2\ta\n")
+			if err := cmd.Run(); err != nil {
+				t.Fatal(err)
+			}
+		}, "a"},
+		"a sparse checkout": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "sparse-checkout", "set", "--no-cone", "/b")
+		}, ""},
+		"a conflict": {func(t *testing.T, w string) {
+			gitRun(t, "-C", w, "checkout", "-q", "-b", "side", "HEAD~1")
+			write(t, w, "b", "another")
+			gitRun(t, "-C", w, "add", "b")
+			gitRun(t, "-C", w, "commit", "-q", "-m", "another b")
+			_ = localCmd("git", "-C", w, "merge", "-q", "feature").Run()
+		}, "b"},
+		"a repository in it": {func(t *testing.T, w string) {
+			gitRun(t, "init", "-q", filepath.Join(w, "nested"))
+			write(t, filepath.Join(w, "nested"), "f", "1")
+		}, "nested/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, w, _ := leftWorld(t)
+			writeCommit(t, w, "a")
+			writeCommit(t, w, "b")
+			c.do(t, w)
+			found, err := (&Real{}).Changes(w, "HEAD")
+			if got := strings.Join(found.Names, "|"); err != nil || got != c.want {
+				t.Errorf("%q, %v, want %q", got, err, c.want)
+			}
+		})
+	}
+}
+
+// A nested repository's content is part of the worktree's.
+func TestReal_ChangesContentReadsANestedRepository(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	gitRun(t, "init", "-q", filepath.Join(w, "nested"))
+	seen := map[string]bool{}
+	for _, text := range []string{"1", "2"} {
+		if err := os.WriteFile(filepath.Join(w, "nested", "f"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		found, err := (&Real{}).Changes(w, "HEAD")
+		if err != nil || seen[found.Content] {
+			t.Errorf("%v", err)
+		}
+		seen[found.Content] = true
+	}
+}
+
+// A recoverable branch holds a file only when it holds its bytes.
+func TestReal_WorktreeMatchesToTheByte(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		_, w, _ := leftWorld(t)
+		writeCommit(t, w, "a")
+		if err := os.WriteFile(filepath.Join(w, "a"), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitRun(t, "-C", w, "stash", "-q")
+		gitRun(t, "-C", w, "branch", "same", "stash@{0}")
+		gitRun(t, "-C", w, "stash", "pop", "-q")
+		if hide {
+			gitRun(t, "-C", w, "config", "core.autocrlf", "input")
+			if err := os.WriteFile(filepath.Join(w, "a"), []byte("x\r\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ok, _, err := (&Real{}).WorktreeMatchesRecoverableRef(w); err != nil || ok == hide {
+			t.Errorf("hidden difference %v: %v %v", hide, ok, err)
+		}
+	}
+}

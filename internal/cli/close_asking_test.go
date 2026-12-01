@@ -256,3 +256,16 @@ func TestThePaletteDoesNotAsk(t *testing.T) {
 		t.Error("closed", err)
 	}
 }
+
+func TestNoTerminalIsNotAsked(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	defer func(f *os.File) { os.Stdin = f }(os.Stdin)
+	os.Stdin = null
+	if stdinIsTTY() {
+		t.Error("/dev/null counts as a terminal")
+	}
+}

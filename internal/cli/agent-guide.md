@@ -488,7 +488,15 @@ commit`), or when git's log of the worktree is not whole, and names them. At
 a terminal it asks instead. Do not answer a refusal with `--force`: save what
 is worth keeping (commit and push, tag and push an old commit, copy a file),
 or tell the owner what would be lost and ask. `--done`, `--clean` and `--all`
-skip such a bay and say why; `bay dock close` refuses.
+skip such a bay and say why; `bay dock close` refuses. `--force` prints what it
+loses on stderr, or `NOT CHECKED`, and closes without asking.
+
+Uncommitted files are found by comparing the files with the commit. A file that
+`git status` does not list (`skip-worktree`, `assume-unchanged`,
+`status.showUntrackedFiles=no`) counts, and so does one with a conflict. A bay
+whose folder is missing is refused while git still has a record of the worktree:
+`git worktree list` in the dock's checkout shows it. If the folder was moved, run
+`git worktree repair <new path>` there.
 
 `--tap` holds the close until a second identical invocation within
 1.5 s — it backs the Option+Shift+W force-close keybinding for human

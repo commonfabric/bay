@@ -150,7 +150,7 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 	// the next check.
 	key := dock.Name + "/" + bay.ID
 	outcome := outcomeOf(item)
-	files, _ := c.Engine.Git.DirtyFiles(bay.Path)
+	files, _ := c.Engine.Git.StatusCount(bay.Path)
 	state := fmt.Sprint(bay.Path, head, files, item.ClosedAt, outcome)
 	last, waited := c.checks[key]
 	if waited && last.state == state && bay.CloseBlocked != nil &&

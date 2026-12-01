@@ -310,31 +310,38 @@ func (m *Mock) HasUnpushedCommits(path string) (bool, error) {
 
 func (m *Mock) UnmergedCommits(path string) (int, error) {
 	m.record("UnmergedCommits", path)
+	if m.repo(path).unpushed && m.repo(path).unmerged == 0 {
+		return 1, m.repo(path).checkErr
+	}
 	return m.repo(path).unmerged, m.repo(path).checkErr
 }
 
-func (m *Mock) DirtyFiles(path string) (int, error) {
-	m.record("DirtyFiles", path)
+func (m *Mock) StatusCount(path string) (int, error) {
+	m.record("StatusCount", path)
 	return m.repo(path).dirtyFiles, nil
 }
 
-func (m *Mock) DirtyNames(path string) ([]string, error) {
-	m.record("DirtyNames", path)
-	var names []string
-	for i := range m.repo(path).dirtyFiles {
-		names = append(names, fmt.Sprintf("file%d", i+1))
+func (m *Mock) Changes(path, rev string) (Changes, error) {
+	m.record("Changes", path, rev)
+	repo := m.repo(path)
+	n := repo.dirtyFiles
+	dirty := repo.dirty
+	if m.globalDirty != nil {
+		dirty = *m.globalDirty
 	}
-	return names, nil
+	if dirty {
+		n = max(n, 1)
+	}
+	found := Changes{Content: repo.head}
+	for i := range n {
+		found.Names = append(found.Names, fmt.Sprintf("file%d", i+1))
+	}
+	return found, repo.checkErr
 }
 
 func (m *Mock) Head(path string) (string, error) {
 	m.record("Head", path)
 	return m.repo(path).head, nil
-}
-
-func (m *Mock) Snapshot(path string) (string, error) {
-	m.record("Snapshot", path)
-	return m.repo(path).head, m.repo(path).checkErr
 }
 
 func (m *Mock) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error) {

@@ -109,6 +109,8 @@ type Sidebar struct {
 	details    []string                        // the lines above the foot while a prompt waits
 	finish     Finish                          // the bays the finish prompt asks to close
 	following  string                          // the item a follow-up is being typed for; else ""
+	loses      bool                            // the bay x or X asks to close would lose something, or was not checked
+	hidden     bool                            // the caller said last that the list is hidden
 	cut        bool                            // the last Render had no room for all of details
 	followText string                          // the follow-up's line so far
 	footAt     int                             // the foot's line in the last Render
@@ -1086,8 +1088,8 @@ func (s *Sidebar) key(key string) Action {
 			return Show
 		}
 		if sent == "" && pending == "finish" {
-			if key == "y" && s.cut {
-				s.notice = "the list is too short to show all that would be lost"
+			if key == "y" && s.lossHidden() {
+				s.notice = lossHiddenNotice
 			} else if key == "y" {
 				return FinishClose
 			}
@@ -1291,6 +1293,10 @@ func (s *Sidebar) startClose(force bool) Action {
 // asks for the reason it is dropped, and any other key gives up.
 func (s *Sidebar) chooseOutcome(key string) Action {
 	if s.bayClose.Ref != "" {
+		if key == "y" && s.loses && s.lossHidden() {
+			s.notice, s.bayClose = lossHiddenNotice, BayClose{}
+			return None
+		}
 		if key == "y" {
 			return CloseBay
 		}
@@ -1309,6 +1315,12 @@ func (s *Sidebar) chooseOutcome(key string) Action {
 	s.closing = ""
 	return None
 }
+
+const lossHiddenNotice = "the list is too small to show all that would be lost"
+
+// lossHidden reports whether the list does not show all of what the prompt
+// that waits says would be lost.
+func (s *Sidebar) lossHidden() bool { return s.cut || (s.hidden && len(s.details) > 0) }
 
 // typeReason applies one key while the reason for dropping an item is
 // typed.
@@ -1833,6 +1845,7 @@ func (s *Sidebar) Render(width, height int) ([]string, int) {
 func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	s.width = width
 	if width < CollapsedBelow {
+		s.cut = len(s.details) > 0
 		// The mark that expands the sidebar is where the mark that
 		// collapses it was: at the start of the last bar.
 		lines := make([]Line, max(height, 1))
@@ -1935,6 +1948,7 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 // it on the terminal's bottom row until the key is pressed. It returns ""
 // when no prompt waits or the foot line shows the keys.
 func (s *Sidebar) PromptMessage(hidden bool) string {
+	s.hidden = hidden
 	question, ok := s.keyPrompt()
 	if !ok {
 		return ""

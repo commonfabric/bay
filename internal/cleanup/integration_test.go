@@ -415,7 +415,7 @@ func (w *world) approve() engine.ItemClose {
 	}
 	found := w.eng.InspectClose(d, b)
 	return engine.ItemClose{Dock: "lab", Bay: b.ID, Item: "job", Path: b.Path,
-		Approved: &engine.Approved{Content: look.Content, Loses: found != nil && found.Kind != manifest.BlockIgnored, LosesFiles: found != nil && found.Files > 0},
+		Approved: &engine.Approved{Content: look.Content, LosesFiles: found != nil && found.Files > 0},
 		Still:    func(*manifest.Dock, *manifest.Bay) error { return nil }}
 }
 
@@ -757,7 +757,7 @@ func TestIntegration_APausedRebaseKeepsTheBay(t *testing.T) {
 // The remote loses the branch between the question and the removal, within
 // the time its answer serves other questions.
 func TestIntegration_ARemovalAsksTheRemoteAnew(t *testing.T) {
-	for _, how := range []string{"agreed", "bay close", "cleanup"} {
+	for _, how := range []string{"agreed", "agreed, item", "bay close", "cleanup"} {
 		t.Run(how, func(t *testing.T) {
 			w := realWorld(t)
 			w.newBay("other")
@@ -772,10 +772,13 @@ func TestIntegration_ARemovalAsksTheRemoteAnew(t *testing.T) {
 			if err != nil || look.Block.Unheld {
 				t.Fatalf("%+v %v", look.Block, err)
 			}
+			agreed := w.approve()
 			w.run(w.run(w.bay.Path, "git", "remote", "get-url", "origin"), "git", "update-ref", "-d", "refs/heads/work")
 			switch how {
 			case "agreed":
 				err = w.eng.BayCloseApproved("lab", w.bay.ID, look.Content)
+			case "agreed, item":
+				err = w.eng.CloseForItem(agreed)
 			case "bay close":
 				err = w.eng.BayClose("lab", w.bay.ID, false)
 			default:
@@ -786,5 +789,111 @@ func TestIntegration_ARemovalAsksTheRemoteAnew(t *testing.T) {
 				t.Errorf("removed by an old answer: %v", err)
 			}
 		})
+	}
+}
+
+// No way of closing a bay removes what git status does not list.
+func TestIntegration_WhatGitStatusHidesKeepsTheBay(t *testing.T) {
+	for _, hide := range []string{"skip-worktree", "assume-unchanged", "untracked"} {
+		for _, how := range []string{"cleanup", "bay close", "done"} {
+			t.Run(hide+" "+how, func(t *testing.T) {
+				w := realWorld(t)
+				w.newBay("other")
+				if hide == "untracked" {
+					w.run(w.bay.Path, "git", "config", "status.showUntrackedFiles", "no")
+					w.write(filepath.Join(w.bay.Path, "new.txt"), "work")
+				} else {
+					w.run(w.bay.Path, "git", "update-index", "--"+hide, ".gitignore")
+					w.write(filepath.Join(w.bay.Path, ".gitignore"), ".env\nnode_modules\nCLAUDE.local.md\nwork\n")
+				}
+				switch how {
+				case "cleanup":
+					w.c.Run()
+				case "bay close":
+					if err := w.eng.BayClose("lab", w.bay.ID, false); err == nil || !strings.Contains(err.Error(), "1 uncommitted file") {
+						t.Errorf("%v", err)
+					}
+				default:
+					_, _, _ = w.eng.BayCloseDone("lab", false, false)
+				}
+				if w.now() == nil {
+					t.Error("removed")
+				}
+			})
+		}
+	}
+}
+
+// A commit on a detached HEAD outlives the folder it was made in.
+func TestIntegration_AMissingFolderKeepsTheBay(t *testing.T) {
+	w := realWorld(t)
+	w.newBay("other")
+	w.item.Status, w.item.Cleanup = "open", ""
+	w.run(w.bay.Path, "git", "checkout", "-q", "--detach")
+	w.commit("work.txt", "work")
+	sha := w.run(w.bay.Path, "git", "rev-parse", "HEAD")
+	if err := os.Rename(w.bay.Path, w.bay.Path+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.eng.BayClose("lab", w.bay.ID, false); err == nil || w.now() == nil {
+		t.Fatalf("closed: %v", err)
+	}
+	repo := filepath.Join(w.dir, "repo")
+	if out := w.run(repo, "git", "fsck", "--unreachable"); strings.Contains(out, sha) {
+		t.Errorf("the commit is unreachable: %s", out)
+	}
+}
+
+// An operation stopped on a conflict is named and can be agreed to.
+func TestIntegration_AConflictIsNamed(t *testing.T) {
+	for _, op := range []string{"rebase", "merge", "cherry-pick", "revert"} {
+		t.Run(op, func(t *testing.T) {
+			w := realWorld(t)
+			w.newBay("other")
+			w.branch("side")
+			w.commit("f", "one")
+			w.run(w.bay.Path, "git", "checkout", "-q", "-B", "work", "origin/main")
+			w.commit("f", "two")
+			args := []string{op, "side"}
+			if op == "revert" {
+				first := w.run(w.bay.Path, "git", "rev-parse", "HEAD")
+				w.commit("f", "three")
+				args = []string{op, "--no-edit", first}
+			}
+			cmd := exec.Command("git", args...)
+			cmd.Dir = w.bay.Path
+			if out, err := cmd.CombinedOutput(); err == nil {
+				t.Fatalf("no conflict: %s", out)
+			}
+			m, _ := w.eng.LoadManifest()
+			d := m.FindDock("lab")
+			look, err := w.eng.LookAt(d, d.FindBayByID(w.bay.ID))
+			if err != nil || look.Block == nil || look.Block.Files == 0 || look.Block.Doing == "" {
+				t.Fatalf("%+v %v", look.Block, err)
+			}
+			if err := w.eng.BayClose("lab", w.bay.ID, false); err == nil || !strings.Contains(err.Error(), op) {
+				t.Errorf("not named: %v", err)
+			}
+			if err := w.eng.BayCloseApproved("lab", w.bay.ID, look.Content); err != nil || w.now() != nil {
+				t.Errorf("agreed to and not closed: %v", err)
+			}
+		})
+	}
+}
+
+// Work squashed into the default branch does not keep a bay from a close by
+// hand.
+func TestIntegration_BayCloseAcceptsASquash(t *testing.T) {
+	w := realWorld(t)
+	w.newBay("other")
+	w.branch("work")
+	w.commit("f1", "1")
+	w.commit("f2", "2")
+	repo := filepath.Join(w.dir, "repo")
+	w.run(repo, "git", "merge", "-q", "--squash", "work")
+	w.run(repo, "git", "commit", "-q", "-m", "both")
+	w.run(repo, "git", "push", "-q", "origin", "main")
+	if err := w.eng.BayClose("lab", w.bay.ID, false); err != nil || w.now() != nil {
+		t.Errorf("%v", err)
 	}
 }

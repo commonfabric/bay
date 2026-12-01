@@ -22,6 +22,7 @@ type Interface interface {
 	CheckoutDetach(path, ref string) error
 
 	// State checks
+	// IsDirty is for display: git status can be told to hide files.
 	IsDirty(path string) (bool, error)
 	// WorktreeMatchesRecoverableRef reports whether the current working tree
 	// content exactly matches a commit reachable from a durable ref that bay
@@ -68,17 +69,14 @@ type Interface interface {
 	// remote default branch, by history or as equal patches. Being pushed
 	// to another branch does not count as merged.
 	UnmergedCommits(path string) (int, error)
-	// DirtyFiles counts the files with uncommitted changes, untracked
-	// files included.
-	DirtyFiles(path string) (int, error)
-	// DirtyNames names those files.
-	DirtyNames(path string) ([]string, error)
+	// Changes compares a worktree with a commit. Whatever decides that a
+	// removal loses no file asks it.
+	Changes(path, rev string) (Changes, error)
+	// StatusCount counts what git status lists. It is only a hint that
+	// something changed: git status can be told to hide files.
+	StatusCount(path string) (int, error)
 	// Head returns the commit HEAD names.
 	Head(path string) (string, error)
-	// Snapshot names the whole content of a worktree: HEAD, the branch, the
-	// index, and the files, untracked ones included and ignored ones not.
-	// It is the same only while none of them changes.
-	Snapshot(path string) (string, error)
 	// IgnoredFiles finds what git ignores in a worktree, apart from what
 	// can be made again.
 	IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error)

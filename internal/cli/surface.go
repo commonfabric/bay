@@ -247,7 +247,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 				}
 			}
 		case len(bay.Surfaces) == 1 && shouldConfirmLastSurfaceClose():
-			if msg, err := lastSurfaceCloseRefusal(eng, bay); err != nil {
+			if msg, err := lastSurfaceCloseRefusal(eng, dockName, bay); err != nil {
 				return err
 			} else if msg != "" {
 				notifyFor(eng, msg, 5000)
@@ -267,29 +267,12 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 	return eng.SurfaceClose(dockName, bayName, sName, closeForce)
 }
 
-func lastSurfaceCloseRefusal(eng *engine.Engine, bay *manifest.Bay) (string, error) {
+func lastSurfaceCloseRefusal(eng *engine.Engine, dockName string, bay *manifest.Bay) (string, error) {
 	if bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
 		return "", nil
 	}
-	if _, statErr := os.Stat(bay.Path); statErr != nil {
-		return "", nil
-	}
-
-	dirty, err := eng.HasBlockingDirtyChanges(bay)
-	if err != nil {
-		return "", err
-	}
-	label := engine.BayCompactLabel(bay)
-	if dirty {
-		return fmt.Sprintf("%s: bay kept (local changes may be work in progress). Option+Shift+W discards changes and closes.", label), nil
-	}
-
-	unpushed, err := eng.HasUnlandedCommits(bay)
-	if err != nil {
-		return "", fmt.Errorf("bay %q: could not verify push status: %w (use --force to override)", label, err)
-	}
-	if unpushed {
-		return fmt.Sprintf("%s: bay kept (unlanded commits). Option+Shift+W closes anyway (commits stay on the branch).", label), nil
+	if losses := eng.Losses(dockName, bay.ID, tapProbe); losses != "" {
+		return fmt.Sprintf("%s: bay kept: closing it loses %s. Option+Shift+W closes it anyway.", engine.BayCompactLabel(bay), losses), nil
 	}
 	return "", nil
 }

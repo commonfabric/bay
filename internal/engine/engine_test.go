@@ -1067,7 +1067,7 @@ func TestBayClose_RefusesCommitsAfterMergedPR(t *testing.T) {
 	mockGit.SetLocalHeadInMergedPR(bay.Path, "123", false)
 
 	err = eng.BayClose("labs", bay.ID, false)
-	if err == nil || !strings.Contains(err.Error(), "unlanded commits") {
+	if err == nil || !strings.Contains(err.Error(), "1 commit that only the local branch fix/continued has") {
 		t.Fatalf("expected unlanded refusal, got %v", err)
 	}
 	if deleted := mockGit.DeletedBranches(); len(deleted) != 0 {
@@ -4735,9 +4735,9 @@ type changing struct {
 	reads *int
 }
 
-func (c changing) Snapshot(string) (string, error) {
+func (c changing) Changes(string, string) (git.Changes, error) {
 	*c.reads++
-	return strconv.Itoa(*c.reads), nil
+	return git.Changes{Content: strconv.Itoa(*c.reads)}, nil
 }
 
 func TestLookAt_AChangingWorktreeIsAnError(t *testing.T) {
@@ -4748,5 +4748,80 @@ func TestLookAt_AChangingWorktreeIsAnError(t *testing.T) {
 	eng.Git = changing{g, new(int)}
 	if look, err := eng.LookAt(dock, bay); err == nil || !strings.Contains(err.Error(), "changing") || look.Content != "" {
 		t.Errorf("%+v %v", look, err)
+	}
+}
+
+// Force says what it loses before it removes anything, and only then.
+func TestForceSaysWhatItLoses(t *testing.T) {
+	for _, way := range []string{"close", "last surface", "clean", "all"} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.MkdirAll(bay.Path, 0o755)
+		mock := eng.Git.(*git.Mock)
+		mock.SetDirtyFiles(bay.Path, 2)
+		var said []string
+		eng.Losing = func(dock, id, losses string) {
+			if len(mock.Calls("RemoveWorktree")) > 0 {
+				t.Errorf("%s: said after the removal", way)
+			}
+			said = append(said, dock+"/"+id+": "+losses)
+		}
+		switch way {
+		case "close":
+			err = eng.BayClose("labs", bay.ID, true)
+		case "last surface":
+			err = eng.SurfaceClose("labs", bay.ID, bay.Surfaces[0].Name, true)
+		case "clean":
+			_, _, err = eng.BayCloseClean("labs", true, false)
+		default:
+			_, _, err = eng.BayCloseAll("labs", true, true, false)
+		}
+		if err != nil || len(said) != 1 || !strings.Contains(said[0], "2 uncommitted files (file1, file2)") {
+			t.Errorf("%s: %q %v", way, said, err)
+		}
+	}
+}
+
+// A folder that is missing is not a worktree with nothing in it while git
+// still has a record of it.
+func TestAMissingFolderIsClosedOnlyWhenGitForgotIt(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(bay.Path)
+		m, _ := eng.LoadManifest()
+		eng.Git.(*git.Mock).SetWorktreeListed(m.FindDock("labs").Path, listed, nil)
+		if err := eng.BayClose("labs", bay.ID, false); (err != nil) != listed {
+			t.Errorf("listed %v: %v", listed, err)
+		}
+	}
+}
+
+// Whatever deletes a branch first forgets what the remote answered.
+func TestABranchIsDeletedOnAFreshAnswer(t *testing.T) {
+	for _, way := range []string{"tidy", "sync"} {
+		eng, _ := testEngine(t)
+		path := seedWorktreeBay(t, eng, "labs", "w1", "feature/old")
+		_ = os.MkdirAll(path, 0o755)
+		mock := eng.Git.(*git.Mock)
+		mock.SetDefaultBranch(path, "main")
+		mock.SetBranch(path, "feature/old")
+		if way == "tidy" {
+			if _, err := eng.BayTidy("labs", "w1"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			mock.SetBranch(path, "")
+			eng.SyncAll()
+		}
+		if len(mock.Calls("ForgetRemote")) == 0 {
+			t.Errorf("%s: an old answer was used", way)
+		}
 	}
 }

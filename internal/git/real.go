@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -98,33 +99,28 @@ func (r *Real) IsDirty(path string) (bool, error) {
 }
 
 func (r *Real) WorktreeMatchesRecoverableRef(path string) (bool, string, error) {
-	worktreeTree, err := currentWorktreeTree(path)
+	// The tree that git add makes of the worktree picks the branches to
+	// compare with.
+	tree, err := currentWorktreeTree(path)
 	if err != nil {
 		return false, "", err
 	}
-
-	staged, err := hasStagedChanges(path)
-	if err != nil {
-		return false, "", err
-	}
-	indexTree := ""
-	if staged {
-		indexTree, err = currentIndexTree(path)
-		if err != nil {
-			return false, "", err
-		}
-	}
-
 	refs, err := recoverableRefs(path)
 	if err != nil {
 		return false, "", err
 	}
 	for _, ref := range refs {
-		if ref.Tree == worktreeTree && (!staged || ref.Tree == indexTree) {
+		if ref.Tree != tree {
+			continue
+		}
+		found, err := r.Changes(path, ref.Name)
+		if err != nil {
+			return false, "", err
+		}
+		if len(found.Names) == 0 {
 			return true, ref.Name, nil
 		}
 	}
-
 	return false, "", nil
 }
 
@@ -175,22 +171,6 @@ func currentWorktreeTree(path string) (string, error) {
 		return "", err
 	}
 	return gitOutputWithIndex(path, indexPath, "write-tree")
-}
-
-func hasStagedChanges(path string) (bool, error) {
-	cmd := localCmd("git", "-C", path, "diff", "--cached", "--quiet")
-	err := cmd.Run()
-	if err == nil {
-		return false, nil
-	}
-	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
-		return true, nil
-	}
-	return false, fmt.Errorf("git diff --cached --quiet: %w", err)
-}
-
-func currentIndexTree(path string) (string, error) {
-	return gitOutput(path, "write-tree")
 }
 
 func runGitWithIndex(path, indexPath string, args ...string) error {
@@ -321,57 +301,17 @@ func (r *Real) UnmergedCommits(path string) (int, error) {
 	return r.unequal(path, remoteDefault, "HEAD")
 }
 
-// DirtyFiles counts the files with uncommitted changes.
-func (r *Real) DirtyFiles(path string) (int, error) {
-	names, err := r.DirtyNames(path)
-	return len(names), err
-}
-
-// DirtyNames names the files with uncommitted changes.
-func (r *Real) DirtyNames(path string) ([]string, error) {
-	// Each entry is two letters, a space and a name; a rename is followed
-	// by the old name. The first letter may be a space.
+// StatusCount counts what git status lists.
+func (r *Real) StatusCount(path string) (int, error) {
 	out, err := localCmd("git", "-C", path, "status", "--porcelain", "-z", "--untracked-files=all").Output()
 	if err != nil {
-		return nil, fmt.Errorf("git status: %w", err)
+		return 0, fmt.Errorf("git status: %w", err)
 	}
-	var names []string
-	entries := strings.Split(string(out), "\x00")
-	for i := 0; i < len(entries); i++ {
-		if len(entries[i]) < 4 {
-			continue
-		}
-		names = append(names, entries[i][3:])
-		if entries[i][0] == 'R' || entries[i][0] == 'C' {
-			i++
-		}
-	}
-	return names, nil
+	return bytes.Count(out, []byte{0}), nil
 }
 
 // Head returns the commit HEAD names.
 func (r *Real) Head(path string) (string, error) { return revParse(path, "HEAD") }
-
-// Snapshot names the whole content of a worktree.
-func (r *Real) Snapshot(path string) (string, error) {
-	head, err := r.Head(path)
-	if err != nil {
-		return "", err
-	}
-	branch, err := r.CurrentBranch(path)
-	if err != nil {
-		return "", err
-	}
-	index, err := currentIndexTree(path)
-	if err != nil {
-		return "", err
-	}
-	files, err := currentWorktreeTree(path)
-	if err != nil {
-		return "", err
-	}
-	return strings.Join([]string{head, branch, index, files}, " "), nil
-}
 
 // networkTimeout bounds each command that asks the remote or GitHub. A
 // var so that tests can set it.

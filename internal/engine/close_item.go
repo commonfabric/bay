@@ -64,7 +64,7 @@ func (e *Engine) Ignored(dock *manifest.Dock, bay *manifest.Bay, hash bool) (git
 // contentOf names the whole content of the bay's worktree, what git ignores
 // included, apart from what can be made again.
 func (e *Engine) contentOf(dock *manifest.Dock, bay *manifest.Bay) (string, error) {
-	snapshot, err := e.Git.Snapshot(bay.Path)
+	changes, err := e.Git.Changes(bay.Path, "HEAD")
 	if err != nil {
 		return "", err
 	}
@@ -80,7 +80,7 @@ func (e *Engine) contentOf(dock *manifest.Dock, bay *manifest.Bay) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return snapshot + " " + logs + " " + ignored.Hash + " " + strings.Join(left, ","), nil
+	return changes.Content + " " + logs + " " + ignored.Hash + " " + strings.Join(left, ","), nil
 }
 
 // InspectClose says what closing the bay would lose, from git alone: its
@@ -95,16 +95,23 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
 	}
 	if _, err := os.Stat(bay.Path); err != nil {
+		if worktreeGone(bay.Path) {
+			if err := e.Removed(dock, bay); err != nil {
+				return failed(err)
+			}
+			return nil
+		}
 		return failed(err)
 	}
 	branch, err := e.Git.CurrentBranch(bay.Path)
 	if err != nil {
 		return failed(err)
 	}
-	dirty, err := e.Git.DirtyNames(bay.Path)
+	changes, err := e.Git.Changes(bay.Path, "HEAD")
 	if err != nil {
 		return failed(err)
 	}
+	dirty := changes.Names
 	commits, err := e.Git.UnmergedCommits(bay.Path)
 	if err != nil {
 		return failed(err)
@@ -220,6 +227,10 @@ type Look struct {
 func (e *Engine) LookAt(dock *manifest.Dock, bay *manifest.Bay) (Look, error) {
 	if bay.Type != manifest.BayTypeWorktree {
 		return Look{}, nil
+	}
+	if worktreeGone(bay.Path) {
+		// A folder that is missing has no content to compare.
+		return Look{}, errors.New("its folder is missing")
 	}
 	before, err := e.contentOf(dock, bay)
 	if err != nil {
@@ -388,7 +399,6 @@ type ItemClose struct {
 // Approved is what the person was shown of a bay's worktree.
 type Approved struct {
 	Content    string // as LookAt named it
-	Loses      bool   // it holds files or commits that the close loses
 	LosesFiles bool   // it holds uncommitted files
 }
 
@@ -522,7 +532,7 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 	}
 	how := removal{confirm: confirm, gone: c.Gone}
 	if c.Approved != nil {
-		how.loses, how.losesFiles = c.Approved.Loses, c.Approved.LosesFiles
+		how.agreed, how.losesFiles = true, c.Approved.LosesFiles
 	}
 	err = e.bayClose(c.Dock, c.Bay, false, how, own)
 	if err != nil {
@@ -569,11 +579,11 @@ func (e *Engine) unchanged(c ItemClose, dock *manifest.Dock, bay *manifest.Bay) 
 	if now != c.Head {
 		return fmt.Errorf("new commits were made while it was being closed")
 	}
-	files, err := e.Git.DirtyFiles(c.Path)
+	changes, err := e.Git.Changes(c.Path, "HEAD")
 	if err != nil {
 		return err
 	}
-	if files > 0 {
+	if len(changes.Names) > 0 {
 		return fmt.Errorf("files were changed while it was being closed")
 	}
 	doing, err := e.Git.Doing(c.Path)
@@ -679,6 +689,40 @@ func (e *Engine) CloseReason(dock *manifest.Dock, bay *manifest.Bay) *manifest.C
 		return nil
 	}
 	return block
+}
+
+// Losses says what closing a bay would lose, or "" when that is nothing.
+// What could not be checked, or not within the limit, begins with
+// "NOT CHECKED".
+func (e *Engine) Losses(dockName, bayID string, limit time.Duration) string {
+	done := make(chan string, 1)
+	go func() {
+		m, err := e.LoadManifest()
+		if err != nil {
+			done <- "NOT CHECKED (" + err.Error() + ")"
+			return
+		}
+		dock := m.FindDock(dockName)
+		if dock == nil || dock.FindBayByID(bayID) == nil {
+			done <- "NOT CHECKED (the bay is not recorded)"
+			return
+		}
+		block := e.CloseReason(dock, dock.FindBayByID(bayID))
+		switch {
+		case block == nil:
+			done <- ""
+		case block.Kind == manifest.BlockError:
+			done <- "NOT CHECKED (" + block.Detail + ")"
+		default:
+			done <- strings.Join(block.Losses(), "; ")
+		}
+	}()
+	select {
+	case losses := <-done:
+		return losses
+	case <-time.After(limit):
+		return "NOT CHECKED in time: it may hold work that is nowhere else"
+	}
 }
 
 // LossRefusal stops a close that would lose something.

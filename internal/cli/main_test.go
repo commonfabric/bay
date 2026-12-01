@@ -19,6 +19,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "the test binary was started as a command: %q\n", flag.Args())
 		os.Exit(2)
 	}
+	forceCloseReading = 0
 	var asked atomic.Int32
 	selfProgram = func() (string, error) {
 		asked.Add(1)

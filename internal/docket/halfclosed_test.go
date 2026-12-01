@@ -694,3 +694,36 @@ func TestThePageListsWhatStopsTheClose(t *testing.T) {
 		}
 	}
 }
+
+// y closes a bay only when all that it loses is on the screen.
+func TestClosingABayAloneNeedsRoomForWhatIsLost(t *testing.T) {
+	lost := &manifest.CloseBlock{Kind: manifest.BlockFiles, Files: 3, FileNames: "one.txt\ntwo.txt\nthree.txt", Commits: 2, Unheld: true, Branch: "work", Ignored: 1, IgnoredNames: ".env"}
+	for _, force := range []bool{false, true} {
+		for what, c := range map[string]struct {
+			width, height int
+			hidden        bool
+			found         *manifest.CloseBlock
+			closes        bool
+		}{
+			"room":               {36, 24, false, lost, true},
+			"short":              {36, 4, false, lost, false},
+			"collapsed":          {2, 24, false, lost, false},
+			"hidden":             {36, 24, true, lost, false},
+			"collapsed, nothing": {2, 24, false, nil, true},
+		} {
+			s := closedList()
+			s.rows = append(s.rows, Row{Name: "half bay/b5", Bay: "bay/b5"})
+			s.cursor = len(s.rows) - 1
+			s.Render(36, 24)
+			if a := s.startClose(force); a != InspectBay {
+				t.Fatal(a)
+			}
+			s.AskBayClose(s.BayAsked(), FinishBay{Found: c.found, Snapshot: "x"})
+			s.Render(c.width, c.height)
+			s.PromptMessage(c.hidden)
+			if a := pressKeys(s, "y"); (a == CloseBay) != c.closes {
+				t.Errorf("%s, force %v: %v", what, force, a)
+			}
+		}
+	}
+}

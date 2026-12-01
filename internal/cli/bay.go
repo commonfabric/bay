@@ -256,6 +256,11 @@ func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask
 	}) {
 		return nil
 	}
+	if tap {
+		// The message named what is lost. The close may take a while.
+		eng.Losing = nil
+		_ = eng.Tmux.DisplayMessage(fmt.Sprintf("closing %s:%s", dockName, bayID), 5000)
+	}
 	closeForce := force
 	if !force {
 		dismisses, err := eng.BayCloseWouldDismissDock(dockName, bayID)
@@ -308,39 +313,6 @@ func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out i
 // tapProbe is how long the first press waits to learn what would be lost.
 var tapProbe = 3 * time.Second
 
-// lossesInTime says what closing a bay would lose, or "" when that is
-// nothing. It does not wait longer than tapProbe.
-func lossesInTime(eng *engine.Engine, dockName, bayID string) string {
-	done := make(chan string, 1)
-	go func() {
-		m, err := eng.LoadManifest()
-		if err != nil {
-			done <- ""
-			return
-		}
-		dock := m.FindDock(dockName)
-		if dock == nil || dock.FindBayByID(bayID) == nil {
-			done <- ""
-			return
-		}
-		block := eng.CloseReason(dock, dock.FindBayByID(bayID))
-		switch {
-		case block == nil:
-			done <- ""
-		case block.Kind == manifest.BlockError:
-			done <- "NOT CHECKED (" + block.Detail + ")"
-		default:
-			done <- strings.Join(block.Losses(), "; ")
-		}
-	}()
-	select {
-	case losses := <-done:
-		return losses
-	case <-time.After(tapProbe):
-		return "NOT CHECKED in time: it may hold work that is nowhere else"
-	}
-}
-
 // bayCloseTapMessage names what a confirmed close will do, so the
 // first tap of Option+Shift+W states the blast radius before anything
 // is destroyed. Probes are best-effort: on error it falls back to
@@ -354,20 +326,11 @@ func bayCloseTapMessage(eng *engine.Engine, dockName, bayID string, force bool) 
 		return homeCloseConfirmMessage(dockName)
 	}
 	label := engine.BayCompactLabel(bay)
-	if force && bay.Path != "" {
-		if _, statErr := os.Stat(bay.Path); statErr == nil {
-			if losses := lossesInTime(eng, dockName, bayID); losses != "" {
-				if strings.HasPrefix(losses, "NOT CHECKED") {
-					return fmt.Sprintf("%s; press again to close %q anyway", losses, label)
-				}
-				return fmt.Sprintf("press again to close %q and lose %s", label, losses)
-			}
-			if dirty, err := eng.HasBlockingDirtyChanges(bay); err == nil && dirty {
-				return fmt.Sprintf("press again to close %q and discard its uncommitted changes", label)
-			}
-			if unpushed, err := eng.HasUnlandedCommits(bay); err == nil && unpushed {
-				return fmt.Sprintf("press again to close %q — unlanded commits stay on the local branch", label)
-			}
+	if force && bay.Type == manifest.BayTypeWorktree {
+		if losses := eng.Losses(dockName, bayID, tapProbe); strings.HasPrefix(losses, "NOT CHECKED") {
+			return fmt.Sprintf("%s; press again to close %q anyway", losses, label)
+		} else if losses != "" {
+			return fmt.Sprintf("press again to close %q and lose %s", label, losses)
 		}
 	}
 	return fmt.Sprintf("press again to close %q", label)

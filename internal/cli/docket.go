@@ -922,11 +922,10 @@ func finishClose(f docket.Finish) (note string, err error) {
 func finisher(eng *engine.Engine, sys occupant.System, closed func(row, named string) error) func(item string, b docket.FinishBay) error {
 	return func(item string, b docket.FinishBay) error {
 		dock, id, _ := strings.Cut(b.Ref, "/")
-		_, loses := docket.Loss(b.Ref, b.Found)
 		c := &cleanup.Cleaner{Engine: eng, System: sys}
 		return eng.CloseForItem(engine.ItemClose{
 			Dock: dock, Bay: id, Item: b.Named, Path: b.Path,
-			Approved: &engine.Approved{Content: b.Snapshot, Loses: loses, LosesFiles: b.Found != nil && b.Found.Files > 0},
+			Approved: &engine.Approved{Content: b.Snapshot, LosesFiles: b.Found != nil && b.Found.Files > 0},
 			Still: func(d *manifest.Dock, bay *manifest.Bay) error {
 				if err := closed(item, bay.Item); err != nil {
 					return err

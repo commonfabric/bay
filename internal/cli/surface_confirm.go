@@ -38,6 +38,17 @@ type flashFunc func(msg string, durationMs int) error
 // flashes msg asking for a second tap, and returns false. msg is a func so
 // callers whose message needs git probes only pay for them on the first tap.
 func tapConfirmed(path string, flash flashFunc, dockName, bayName string, msg func() string) bool {
+	return tapConfirmedAfter(0, path, flash, dockName, bayName, msg)
+}
+
+// forceCloseReading is the least time between the message of a forced close
+// and the press that agrees to it. A press before that does nothing.
+var forceCloseReading = 700 * time.Millisecond
+
+func tapConfirmedAfter(reading time.Duration, path string, flash flashFunc, dockName, bayName string, msg func() string) bool {
+	if d, b, shown, ok := readCloseConfirm(path); ok && d == dockName && b == bayName && time.Since(shown) < reading {
+		return false
+	}
 	if recordedRecently(path, dockName, bayName, time.Now()) {
 		_ = os.Remove(path)
 		return true
@@ -83,7 +94,7 @@ var confirmLastHomeClose = func(flash flashFunc, dockName string) bool {
 //
 // Package-level var so tests can substitute a deterministic implementation.
 var confirmBayCloseTap = func(flash flashFunc, dockName, bayID string, msg func() string) bool {
-	return tapConfirmed(bayPaths().ForceCloseConfirm, flash, dockName, bayID, msg)
+	return tapConfirmedAfter(forceCloseReading, bayPaths().ForceCloseConfirm, flash, dockName, bayID, msg)
 }
 
 func homeCloseConfirmMessage(dockName string) string {

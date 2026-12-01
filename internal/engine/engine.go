@@ -36,6 +36,10 @@ type Engine struct {
 	// processes returns the processes of the machine.
 	processes func() ([]occupant.Process, error)
 
+	// Losing, when set, is told what a forced close of a bay loses, before
+	// anything is removed.
+	Losing func(dockName, bayID, losses string)
+
 	// BaysClosed, when set, is called with the bays other than home that
 	// have been closed, as dock/bay, before their windows are killed. A
 	// command that closes several bays calls it once for all of them.

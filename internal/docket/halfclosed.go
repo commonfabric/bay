@@ -220,7 +220,7 @@ func (s *Sidebar) AskBayClose(b BayClose, found FinishBay) {
 			return
 		}
 	}
-	s.bayClose, s.pending, s.details = b, "x", []string{text}
+	s.bayClose, s.pending, s.details, s.loses = b, "x", []string{text}, found.Found != nil
 }
 
 // FinishRequest returns the bays FinishClose asks to close.

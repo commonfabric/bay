@@ -162,7 +162,7 @@ func TestRunSurfaceClose_LastSurface_DirtyShowsRefusalInsteadOfDoubleTap(t *test
 	if len(*agent) != 0 {
 		t.Errorf("agent prompt should not fire for shell surface, got %v", *agent)
 	}
-	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "local changes may be work in progress") {
+	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept: closing it loses 1 uncommitted file (file1)") {
 		t.Fatalf("expected dirty refusal toast, got %v", msgs)
 	}
 
@@ -201,7 +201,7 @@ func TestRunSurfaceClose_LastSurface_UnpushedShowsRefusalInsteadOfDoubleTap(t *t
 	if len(*agent) != 0 {
 		t.Errorf("agent prompt should not fire for shell surface, got %v", *agent)
 	}
-	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept (unlanded commits)") {
+	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept: closing it loses 1 commit") {
 		t.Fatalf("expected unlanded refusal toast, got %v", msgs)
 	}
 
@@ -682,7 +682,7 @@ func TestRunBayClose_TapDirty_DoubleTapForceCloses(t *testing.T) {
 		t.Fatalf("first tap should keep the bay: %v", err)
 	}
 	msgs := mockTmux.DisplayMessages()
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "discard its uncommitted changes") {
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "lose 1 uncommitted file (file1)") {
 		t.Fatalf("first tap messages = %v, want uncommitted-changes warning", msgs)
 	}
 
@@ -715,7 +715,7 @@ func TestRunBayClose_TapUnlanded_MessageMentionsBranch(t *testing.T) {
 		t.Fatalf("first tap should keep the bay: %v", err)
 	}
 	msgs := mockTmux.DisplayMessages()
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "unlanded commits stay") {
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "lose 1 commit") {
 		t.Fatalf("first tap messages = %v, want unlanded-commits wording", msgs)
 	}
 }
@@ -852,4 +852,20 @@ func mustBay(t *testing.T, eng *engine.Engine, dockName, bayID string) *manifest
 		t.Fatalf("BayShow(%s:%s): %v", dockName, bayID, err)
 	}
 	return bay
+}
+
+func TestAPressBeforeTheMessageCanBeReadDoesNothing(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	defer func(d time.Duration) { forceCloseReading = d }(forceCloseReading)
+	forceCloseReading = time.Hour
+	msg := func() string { return "msg" }
+	for range 3 {
+		if confirmBayCloseTap(noFlash, "labs", "b1001", msg) {
+			t.Fatal("closed")
+		}
+	}
+	forceCloseReading = 0
+	if !confirmBayCloseTap(noFlash, "labs", "b1001", msg) {
+		t.Error("the press after it does not close")
+	}
 }

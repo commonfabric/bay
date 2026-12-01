@@ -424,10 +424,10 @@ type removal struct {
 	// is removed. An error from it stops the close. With it, a worktree
 	// with uncommitted files is removed only when losesFiles is set.
 	confirm func() error
-	// loses says that the person agreed to lose what the bay holds, which
-	// confirm compares with what they were shown. The checks for
-	// uncommitted files and unlanded commits are not made.
-	loses, losesFiles bool
+	// agreed says that the person agreed to lose what the bay holds, which
+	// confirm compares with what they were shown, so that nothing else is
+	// checked.
+	agreed, losesFiles bool
 	// gone says that the worktree was removed before.
 	gone bool
 }
@@ -440,6 +440,9 @@ func (e *Engine) closeBayStateConfirmed(dockName, bayID string, force bool, addi
 	}
 	return result, err
 }
+
+// forceProbe is how long a forced close waits to learn what it loses.
+var forceProbe = 3 * time.Second
 
 func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string, how removal) (closeBayResult, error) {
 	m, err := e.LoadManifest()
@@ -467,62 +470,29 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// What decides about a removal is not an answer of some seconds ago.
 	e.Git.ForgetRemote()
 
-	// Safety checks for worktree bays + determine if the branch
-	// is safe to delete after the worktree is removed. The gate is
-	// HasUnpushedCommits, not git's merge-into-default check: a
-	// pushed-but-unmerged PR branch is safe because the work exists on
-	// the remote, and squash-merged/cherry-picked patches are safe
-	// because HasUnpushedCommits treats patch-equivalent commits on the
-	// default branch as landed.
-	branchSafeToDelete := false
+	// Without force, nothing is removed that closing would lose, except
+	// what the person was shown and agreed to. A worktree whose folder is
+	// missing is closed only when git has no record of it either.
+	worktree := bay.Type == manifest.BayTypeWorktree
 	forceRemoveWorktree := force
-	if bay.Type == manifest.BayTypeWorktree && !force && !how.loses && !how.gone {
-		if _, statErr := os.Stat(bay.Path); statErr == nil {
-			dirty, blockingDirty, err := e.CheckDirtyChanges(bay)
-			if err != nil {
-				return closeBayResult{}, fmt.Errorf("bay %q has uncommitted changes; %w (use --force to override)", bayID, err)
-			}
-			if blockingDirty {
-				return closeBayResult{}, fmt.Errorf("bay %q has uncommitted changes (use --force to override)", bayID)
-			}
-			if dirty {
-				forceRemoveWorktree = true
-			}
-
-			unpushed, err := e.HasUnlandedCommits(bay)
-			if err != nil {
-				return closeBayResult{}, fmt.Errorf("bay %q: could not verify push status: %w (use --force to override)", bayID, err)
-			}
-			if unpushed {
-				return closeBayResult{}, fmt.Errorf("bay %q has unlanded commits (use --force to override)", bayID)
-			}
-			// Safety checks passed → branch work exists remotely or has landed.
-			if bay.Worktree != nil && bay.Worktree.Branch != "" {
-				branchSafeToDelete = e.branchSafeToDelete(bay, bay.Worktree.Branch)
-			}
+	if worktree && !force && !how.gone && !how.agreed {
+		if block := e.CloseReason(dock, bay); block != nil {
+			return closeBayResult{}, &LossRefusal{block}
 		}
-	} else if (force || how.loses) && bay.Type == manifest.BayTypeWorktree {
-		// Force close: still check if the branch is pushed (best-effort)
-		// so we can clean it up. Don't block the close if the check
-		// fails — just skip the branch delete.
-		if bay.Worktree != nil && bay.Worktree.Branch != "" {
-			if _, statErr := os.Stat(bay.Path); statErr == nil {
-				branchSafeToDelete = e.branchSafeToDelete(bay, bay.Worktree.Branch)
-			}
+		dirty, _, err := e.CheckDirtyChanges(bay)
+		if err != nil && pathExists(bay.Path) {
+			return closeBayResult{}, fmt.Errorf("bay %q: %w", bayID, err)
+		}
+		forceRemoveWorktree = dirty
+	}
+	// Force says what it loses, and loses it.
+	if worktree && force && e.Losing != nil {
+		if losses := e.Losses(dockName, bayID, forceProbe); losses != "" {
+			e.Losing(dockName, bayID, losses)
 		}
 	}
-
-	// With confirm, the caller has its own rule for what may be lost.
-	if !force && how.confirm == nil && bay.Type == manifest.BayTypeWorktree {
-		// A worktree that is missing holds nothing.
-		if _, err := os.Stat(bay.Path); err == nil {
-			if block := e.CloseReason(dock, bay); block != nil {
-				return closeBayResult{}, &LossRefusal{block}
-			}
-		} else if !os.IsNotExist(err) {
-			return closeBayResult{}, err
-		}
-	}
+	branchSafeToDelete := worktree && !how.gone && bay.Worktree != nil && bay.Worktree.Branch != "" &&
+		pathExists(bay.Path) && e.branchSafeToDelete(bay, bay.Worktree.Branch)
 
 	// Collect window IDs (deduped) the caller should kill once all
 	// manifest state is persisted.
@@ -667,24 +637,17 @@ func (e *Engine) localHeadInMergedPR(bay *manifest.Bay) bool {
 	return err == nil && landed
 }
 
-// HasBlockingDirtyChanges reports whether a worktree has uncommitted changes
-// that normal close must preserve. Dirty changes are allowed only when the
-// full working tree exactly matches a durable ref that bay can recover later.
-func (e *Engine) HasBlockingDirtyChanges(bay *manifest.Bay) (bool, error) {
-	_, blocking, err := e.CheckDirtyChanges(bay)
-	return blocking, err
-}
-
 // CheckDirtyChanges reports whether a worktree is dirty, and whether those
 // dirty changes should block normal close.
 func (e *Engine) CheckDirtyChanges(bay *manifest.Bay) (dirty bool, blocking bool, err error) {
 	if bay == nil || manifest.IsHomeBay(bay) || bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
 		return false, false, nil
 	}
-	dirty, err = e.Git.IsDirty(bay.Path)
+	changes, err := e.Git.Changes(bay.Path, "HEAD")
 	if err != nil {
 		return false, false, fmt.Errorf("checking bay state: %w", err)
 	}
+	dirty = len(changes.Names) > 0
 	if !dirty {
 		return false, false, nil
 	}
@@ -838,11 +801,11 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	// (review changes) because it removes the whole worktree. Tidy keeps the
 	// worktree and detaches it, so any dirt would be carried onto the new
 	// base — block on any dirty state instead.
-	dirty, err := e.Git.IsDirty(bay.Path)
+	changes, err := e.Git.Changes(bay.Path, "HEAD")
 	if err != nil {
 		return TidyResult{}, fmt.Errorf("checking bay state: %w", err)
 	}
-	if dirty {
+	if len(changes.Names) > 0 {
 		return TidyResult{}, fmt.Errorf("bay %q has uncommitted changes; commit or stash before tidying", bayID)
 	}
 	// Never strand commits that exist only locally. HasUnlandedCommits
@@ -862,6 +825,7 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	_ = e.Git.Fetch(repoPath)
 
 	// Asked while the branch is still checked out.
+	e.Git.ForgetRemote()
 	branchSafe := e.branchSafeToDelete(bay, branch)
 	if err := e.Git.CheckoutDetach(bay.Path, "origin/"+defaultBranch); err != nil {
 		return TidyResult{}, fmt.Errorf("detaching worktree: %w", err)
@@ -939,7 +903,7 @@ func (e *Engine) BayCloseApproved(dockName, bayID, content string) error {
 	if content == "" {
 		return errors.New("nothing was agreed to")
 	}
-	return e.bayClose(dockName, bayID, false, removal{confirm: confirm, loses: true, losesFiles: true}, nil)
+	return e.bayClose(dockName, bayID, false, removal{confirm: confirm, agreed: true, losesFiles: true}, nil)
 }
 
 func (e *Engine) BayClose(dockName, bayID string, force bool) error {
@@ -1098,15 +1062,7 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 			label := t.dock + ":" + t.id
 			bay := m.FindDock(t.dock).FindBayByID(t.id)
 			if bay != nil && bay.Path != "" && !force {
-				if dirty, err := e.HasBlockingDirtyChanges(bay); err == nil && dirty {
-					skipped = append(skipped, label+" (dirty)")
-					continue
-				}
-				if unpushed, err := e.HasUnlandedCommits(bay); err == nil && unpushed {
-					skipped = append(skipped, label+" (unlanded)")
-					continue
-				}
-				if block := e.CloseReason(m.FindDock(t.dock), bay); block != nil && pathExists(bay.Path) {
+				if block := e.CloseReason(m.FindDock(t.dock), bay); block != nil {
 					skipped = append(skipped, label+" ("+(&LossRefusal{block}).Error()+")")
 					continue
 				}
@@ -1195,17 +1151,7 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 			}
 			bay := m.FindDock(t.dock).FindBayByID(t.id)
 			if bay != nil && !manifest.IsHomeBay(bay) && bay.Path != "" && !force {
-				if dirty, err := e.HasBlockingDirtyChanges(bay); err == nil && dirty {
-					skipped = append(skipped, label+" (dirty)")
-					nonHomeSkipped[t.dock] = true
-					continue
-				}
-				if unpushed, err := e.HasUnlandedCommits(bay); err == nil && unpushed {
-					skipped = append(skipped, label+" (unlanded)")
-					nonHomeSkipped[t.dock] = true
-					continue
-				}
-				if block := e.CloseReason(m.FindDock(t.dock), bay); block != nil && pathExists(bay.Path) {
+				if block := e.CloseReason(m.FindDock(t.dock), bay); block != nil {
 					skipped = append(skipped, label+" ("+(&LossRefusal{block}).Error()+")")
 					nonHomeSkipped[t.dock] = true
 					continue
