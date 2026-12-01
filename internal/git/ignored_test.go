@@ -116,7 +116,7 @@ func TestReal_IgnoredFilesOfASubmodule(t *testing.T) {
 	gitRun(t, "-C", root, "-c", "protocol.file.allow=always", "submodule", "add", sub, "node_modules")
 	gitRun(t, "-C", root, "commit", "-m", "sub")
 	got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Dirs: []string{"node_modules"}})
-	if err != nil || got.Count == 0 {
+	if err != nil || got.Count == 0 || !strings.HasSuffix(strings.Join(got.Names, "|"), ", a submodule)") {
 		t.Errorf("a submodule that is checked out: %+v, %v", got, err)
 	}
 	gitRun(t, "-C", root, "submodule", "deinit", "-f", "node_modules")
