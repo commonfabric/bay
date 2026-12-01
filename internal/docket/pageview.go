@@ -21,8 +21,6 @@ type PageView struct {
 	// chosen when the typing began, whatever is chosen when it ends.
 	typingOn PageEntry
 	notice   string
-	starting *startPrompt // what S asks; nil when it asks nothing
-	checking bool         // S waits for the branch to be checked; another key gives it up
 	request  PageRequest
 }
 
@@ -48,12 +46,6 @@ const (
 	// PageTree asks the caller to send the list the key !, which goes to
 	// the status page for the whole tree, or back from it.
 	PageTree
-	// PageStart asks the caller to have the list start a session for
-	// Request().Start.
-	PageStart
-	// PageCheck asks the caller to find out whether the branch of StartAsk
-	// holds work that is not merged, and to call BranchChecked.
-	PageCheck
 )
 
 // PageRequest says what a PageAction is about.
@@ -64,7 +56,6 @@ type PageRequest struct {
 	// session that opened it has to act on.
 	Tell  bool
 	Entry PageEntry
-	Start StartRequest // for PageStart, the session to start
 }
 
 // NewPageView returns the view of the status page of the named item.
@@ -76,22 +67,6 @@ func (v *PageView) Request() PageRequest { return v.request }
 // SetNotice sets the line shown at the foot of the page until the next key.
 func (v *PageView) SetNotice(text string) { v.notice = text }
 
-// StartAsk returns what S is to ask.
-func (v *PageView) StartAsk() StartAsk { return v.page.Start }
-
-// BranchChecked opens the prompt of S for ask, with its branch when that
-// holds work that is not merged, unless another key was pressed since.
-func (v *PageView) BranchChecked(ask StartAsk, unmerged bool) {
-	if !v.checking || v.page.NoStart != "" {
-		return
-	}
-	v.checking = false
-	if !unmerged {
-		ask.Branch = ""
-	}
-	v.starting = newStartPrompt(ask)
-}
-
 // SetPage replaces the page. The chosen entry stays chosen when the new
 // page still has it; otherwise the entry at the same place is chosen.
 func (v *PageView) SetPage(page Page) {
@@ -100,11 +75,6 @@ func (v *PageView) SetPage(page Page) {
 		was = v.page.Entries[v.chosen]
 	}
 	v.page = page
-	// A question whether to start a session is given up when one can no
-	// longer be started.
-	if v.starting != nil && page.NoStart != "" {
-		v.starting, v.notice = nil, page.NoStart
-	}
 	// A line being typed is given up when its entry has left the page, as
 	// when another session closed it.
 	if v.typing != "" && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
@@ -175,22 +145,10 @@ func (v *PageView) choose(delta int) {
 
 // Key handles one key, named as ParseKeys names it.
 func (v *PageView) Key(key string) PageAction {
-	v.notice, v.checking = "", false
+	v.notice = ""
 	v.request = PageRequest{}
 	if v.typing != "" {
 		return v.typeLine(key)
-	}
-	if p := v.starting; p != nil && key != "wheelup" && key != "wheeldown" {
-		open, start, req := p.key(key)
-		if open {
-			return PageNone
-		}
-		v.starting = nil
-		if start {
-			v.request.Start = req
-			return PageStart
-		}
-		return PageNone
 	}
 	switch key {
 	case "j", "down":
@@ -225,15 +183,6 @@ func (v *PageView) Key(key string) PageAction {
 	switch key {
 	case "o":
 		return PageRecord
-	case "S":
-		if v.page.NoStart != "" {
-			v.notice = v.page.NoStart
-		} else if v.page.Start.Branch != "" {
-			v.checking = true
-			return PageCheck
-		} else if len(v.page.Start.Docks) > 0 {
-			v.starting = newStartPrompt(v.page.Start)
-		}
 	case "s":
 		return PageWindow
 	case "!":
@@ -368,15 +317,6 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 	case v.typing != "":
 		label := " " + typingLabels[v.typing]
 		bar = []Span{{label + tailText(v.typed, width-TextWidth(label)-1) + "_", ""}}
-	case v.starting != nil:
-		question := v.starting.question()
-		keys := keyHints(question.keys...)
-		// The keys are always shown; the question gives way to them.
-		bar = []Span{{" ", ""}}
-		if room := width - 3 - TextWidth(Line{Spans: keys}.String()); TextWidth(question.full) <= room {
-			bar = []Span{{" " + question.full + "  ", ""}}
-		}
-		bar = append(bar, keys...)
 	case v.notice != "":
 		bar = []Span{{" " + v.notice, ""}}
 	case v.record != nil:
@@ -396,9 +336,6 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 			hints = append(hints, "a", "answer", "enter", "its item")
 		default:
 			hints = []string{"j k", "scroll", "enter", "the window"}
-		}
-		if len(v.page.Start.Docks) > 0 {
-			hints = append(hints, "S", "start a session")
 		}
 		hints = append(hints, "o", "record", "s", "window")
 		bar = append([]Span{{" ", ""}}, keyHints(hints...)...)

@@ -198,8 +198,6 @@ On a status page:
                   on an alert, the item
                   that owns the fix; with no entry, the page's own item
   o               show the item's whole record; o again returns
-  S               start a session for the page's item or area, as S does
-                  in the list
   s               show the row's window again
   !               go to the status page for the whole tree, or back from
                   it to the row and the page or window you left`

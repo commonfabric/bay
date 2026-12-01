@@ -71,7 +71,7 @@ type Sidebar struct {
 	wrapped     string          // "top" or "bottom" when the last search move went past the end of the list
 	rows        []Row
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
-	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@" or "+" while a status page sends a name; else ""
+	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@" while a status page sends a name; else ""
 	closing     string            // the item x asks to close; else ""
 	bayClose    BayClose          // the bay x or X asks to close; its Ref is "" when none
 	dropping    bool              // the reason for dropping closing is being typed
@@ -1017,35 +1017,6 @@ func (s *Sidebar) key(key string) Action {
 		case len([]rune(key)) == 1:
 			s.target += key
 		}
-		return None
-	}
-	// A status page on which S was answered sends F12, +, the item's name,
-	// a space, the dock and Enter.
-	if s.pending == "+" {
-		switch {
-		case key == "enter":
-			item, rest, _ := strings.Cut(s.target, " ")
-			dock, branch, _ := strings.Cut(rest, " ")
-			s.pending, s.target, s.notice = "", "", ""
-			item = Renamed(item, s.renames)
-			if s.notice = StartRefusal(s.items, item, s.startFacts); s.notice != "" {
-				return None
-			}
-			if !plainWord(dock) {
-				s.notice = "no dock was named for " + item
-				return None
-			}
-			s.start = StartRequest{item, dock, branch}
-			return StartSession
-		case key == "esc":
-			s.pending, s.target = "", ""
-		case len([]rune(key)) == 1:
-			s.target += key
-		}
-		return None
-	}
-	if s.command && key == "+" {
-		s.command, s.pending, s.target, s.starting = false, "+", "", nil
 		return None
 	}
 	if s.command && key == "@" {

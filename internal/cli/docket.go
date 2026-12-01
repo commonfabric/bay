@@ -790,14 +790,14 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}
 	}
 	forgetHotlist()
-	// docket doctor checks docket's files after each load, in the
-	// background, and the desk's row shows how many problems it finds. A
-	// load during a check starts one more check when it ends.
 	// A session starts in the background. inStart holds the items whose
 	// session is being started.
 	started := make(chan startResult, 8)
 	branches := make(chan branchResult, 8)
 	inStart := map[string]bool{}
+	// docket doctor checks docket's files after each load, in the
+	// background, and the desk's row shows how many problems it finds. A
+	// load during a check starts one more check when it ends.
 	checked := make(chan int, 1)
 	checking, again := false, false
 	check := func() {
@@ -945,7 +945,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 			note = ""
-			if key == "S" || key == "+" || key == "enter" {
+			if key == "S" {
 				sidebar.SetStartFacts(startFacts.load())
 			}
 			var action docket.Action

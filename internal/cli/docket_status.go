@@ -218,7 +218,6 @@ func runStatus(name string) error {
 		return true
 	}
 
-	branches := make(chan branchResult, 8)
 	keys := make(chan string, 64)
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
@@ -247,17 +246,6 @@ func runStatus(name string) error {
 				if !toList([]string{"F12", "@"}, []string{"-l", item}, []string{"Enter"}) {
 					view.SetNotice("this page is not in the docket view; " + item + " is the item to go to")
 				}
-			case docket.PageStart:
-				r := view.Request().Start
-				words := strings.TrimSpace(r.Item + " " + r.Dock + " " + r.Branch)
-				if toList([]string{"F12", "+"}, []string{"-l", words}, []string{"Enter"}) {
-					view.SetNotice("starting a session for " + r.Item + " in " + r.Dock)
-				} else {
-					view.SetNotice("this page is not in the docket view; run: bay " + strings.Join(startArgs(r), " "))
-				}
-			case docket.PageCheck:
-				ask := view.StartAsk()
-				go func() { branches <- checkBranch(ask) }()
 			case docket.PageTree:
 				if !toList([]string{"F12", "!"}) {
 					view.SetNotice("this page is not in the docket view; 'bay docket status _root' shows the whole tree")
@@ -271,8 +259,6 @@ func runStatus(name string) error {
 				out, _ := runDocket("show", name)
 				view.ShowRecord(plainLines(out, width-2))
 			}
-		case b := <-branches:
-			view.BranchChecked(b.ask, b.unmerged)
 		case <-resized:
 			build()
 		case <-tick.C:

@@ -217,84 +217,28 @@ func TestAClosedBaysBranchIsOfferedInItsDock(t *testing.T) {
 	}
 }
 
-func TestAStatusPageStartsASessionThroughTheList(t *testing.T) {
+func TestAStatusPageSaysWhenSInTheListStartsASession(t *testing.T) {
 	items, f := startTree()
-	v := NewPageView("cache")
-	v.SetPage(Page{Start: NewStartAsk(items, "cache", f)})
-	v.Key("S")
-	lines, _ := v.Render(100, 5)
-	if bar := lines[4].String(); !strings.Contains(bar, "start a session for cache?") || !strings.Contains(bar, "starts in loom") {
-		t.Errorf("bar = %q", bar)
-	}
-	v.SetPage(Page{Start: NewStartAsk(items, "cache", f)}) // the page is built again every two seconds
-	if a := v.Key("y"); a != PageStart || v.Request().Start != (StartRequest{"cache", "loom", ""}) {
-		t.Errorf("y: %v, %+v", a, v.Request())
-	}
-	v.SetPage(Page{NoStart: "rules already has a bay"})
-	if a := v.Key("S"); a != PageNone || v.notice == "" {
-		t.Errorf("refused: %v, %q", a, v.notice)
-	}
-	// With a branch, the page checks it first.
-	v.SetPage(Page{Start: NewStartAsk(items, "again", f)})
-	if a := v.Key("S"); a != PageCheck {
-		t.Fatalf("S: %v", a)
-	}
-	v.BranchChecked(v.StartAsk(), true)
-	if a := v.Key("b"); a != PageStart || v.Request().Start.Branch != "left" {
-		t.Errorf("b: %v, %+v", a, v.Request())
-	}
-	// What the page sends is the list's to act on, even while it filters.
-	s := startList(t, "cache")
-	s.Key("F")
-	send := func(words string) Action {
-		s.Key("f12")
-		s.Key("+")
-		for _, r := range words {
-			s.Key(string(r))
+	src := PageSource{StateDir: t.TempDir(), Items: items, Start: f}
+	for name, want := range map[string]string{
+		"cache": "S in the list starts a session for it.",
+		"speed": "S in the list starts one.",
+		"rules": "",
+		"shut":  "",
+	} {
+		page, err := StatusPage(src, name, 80)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return s.Key("enter")
-	}
-	if a := send("again bay left"); a != StartSession || s.StartRequest() != (StartRequest{"again", "bay", "left"}) {
-		t.Errorf("sent: %v, %+v", a, s.StartRequest())
-	}
-	if a := send("rules loom"); a != None || !strings.Contains(s.Notice(), "already has a bay") {
-		t.Errorf("sent for an item with a bay: %v, %q", a, s.Notice())
-	}
-	if a := send("cache"); a != None || s.Notice() == "" {
-		t.Errorf("sent without a dock: %v, %q", a, s.Notice())
-	}
-}
-
-func TestTheKeysOfAStartPromptAndOfAnAnswerAreKeptApart(t *testing.T) {
-	items, f := startTree()
-	page := Page{
-		Start:   NewStartAsk(items, "cache", f),
-		Entries: []PageEntry{{Item: "cache", ID: "q1", Kind: KindQuestion, Recommended: "Use A"}},
-	}
-	v := NewPageView("cache")
-	v.SetPage(page)
-	v.Key("S")
-	if a := v.Key("y"); a != PageStart || v.Request().Args != nil || v.Request().Tell {
-		t.Errorf("y while S asks: %v, %+v", a, v.Request())
-	}
-	if a := v.Key("y"); a != PageRun || !v.Request().Tell || v.Request().Start != (StartRequest{}) {
-		t.Errorf("y with no prompt: %v, %+v", a, v.Request())
-	}
-	v.Key("a")
-	if a := v.Key("S"); a != PageNone || v.typed != "S" || v.starting != nil {
-		t.Errorf("S in an answer: %v, %q", a, v.typed)
-	}
-	// An answer begun while a branch is checked gives the check up.
-	v.Key("esc")
-	page.Start.Branch = "left"
-	v.SetPage(page)
-	if a := v.Key("S"); a != PageCheck {
-		t.Fatalf("S: %v", a)
-	}
-	v.Key("a")
-	v.BranchChecked(v.StartAsk(), true)
-	if v.typing != "answer" || v.starting != nil {
-		t.Errorf("after the check: typing %q, prompt %v", v.typing, v.starting)
+		text := strings.Join(strings.Fields(pageText(page)), " ")
+		if want == "" && strings.Contains(text, "S in the list") || !strings.Contains(text, want) {
+			t.Errorf("%s: %s", name, text)
+		}
+		v := NewPageView(name)
+		v.SetPage(page)
+		if a := v.Key("S"); a != PageNone {
+			t.Errorf("S on the page of %s: %v", name, a)
+		}
 	}
 }
 
