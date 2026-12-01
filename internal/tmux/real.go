@@ -399,10 +399,33 @@ func (r *Real) GetPanePID(paneID string) (int, error) {
 func (r *Real) PaneExists(paneID string) (bool, error) {
 	out, err := run("display-message", "-t", paneID, "-p", "#{pane_dead}")
 	if err != nil {
-		return false, nil // pane doesn't exist at all
+		if strings.Contains(err.Error(), "can't find pane") {
+			return false, nil
+		}
+		return false, err
 	}
-	// pane_dead is "1" for dead panes (remain-on-exit), "0" for live
+	// pane_dead is "1" for dead panes (remain-on-exit), "0" for live, and
+	// empty when there is no such pane.
 	return strings.TrimSpace(out) == "0", nil
+}
+
+func (r *Real) PaneSnapshot() (*PaneSnapshot, error) {
+	out, err := run("list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{"+SessionIDOption+"}\t#{session_name}")
+	if err != nil {
+		return nil, err
+	}
+	snap := &PaneSnapshot{Markers: map[string]string{}, Live: map[string]bool{}}
+	for _, line := range strings.Split(out, "\n") {
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) != 4 || !strings.HasPrefix(parts[0], "%") || parts[3] == "" {
+			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
+		}
+		snap.Markers[parts[3]] = parts[2]
+		if parts[1] == "0" {
+			snap.Live[parts[0]] = true
+		}
+	}
+	return snap, nil
 }
 
 func (r *Real) GetPaneCursorY(paneID string) (int, error) {

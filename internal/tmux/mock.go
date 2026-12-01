@@ -230,6 +230,12 @@ type Mock struct {
 	// time bay issues a tmux kill" without instrumenting production
 	// code. method is "KillPane" / "KillWindow" / "KillSession".
 	OnKill func(method, target string)
+
+	// PaneSnapshotErr, when set, is what PaneSnapshot returns.
+	PaneSnapshotErr error
+	// OnPaneSnapshot is an optional test hook run after PaneSnapshot has
+	// read its values and before it returns them.
+	OnPaneSnapshot func()
 }
 
 // NewMock creates a new Mock with initialized state.
@@ -690,6 +696,26 @@ func (m *Mock) PaneExists(paneID string) (bool, error) {
 	m.record("PaneExists", paneID)
 	_, ok := m.panes[paneID]
 	return ok, nil
+}
+
+func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
+	m.record("PaneSnapshot")
+	if m.PaneSnapshotErr != nil {
+		return nil, m.PaneSnapshotErr
+	}
+	snap := &PaneSnapshot{Markers: map[string]string{}, Live: map[string]bool{}}
+	for name := range m.sessions {
+		snap.Markers[name] = m.sessionOptions[name][SessionIDOption]
+	}
+	for id, p := range m.panes {
+		if !p.dead {
+			snap.Live[id] = true
+		}
+	}
+	if m.OnPaneSnapshot != nil {
+		m.OnPaneSnapshot()
+	}
+	return snap, nil
 }
 
 func (m *Mock) GetPaneCursorY(paneID string) (int, error) {
