@@ -202,17 +202,17 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	// for the bay ends with it.
 	rollbackWindow := func() {
 		if !sessionCreated {
-			e.ensurePlaceholderIfLastWindow(dockName, windowID)
+			e.keepSessionWithout(dockName, windowID)
 		}
 		_ = e.Tmux.KillWindow(windowID)
 		rollbackWorktree()
 	}
 
 	// Get the first pane in the new window.
-	panes, _ := e.Tmux.ListPanes(windowID)
-	var tmuxPaneID string
-	if len(panes) > 0 {
-		tmuxPaneID = panes[0].ID
+	tmuxPaneID, err := e.firstPane(windowID)
+	if err != nil {
+		rollbackWindow()
+		return nil, err
 	}
 
 	// Launch the initial surface.

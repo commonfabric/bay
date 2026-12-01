@@ -437,8 +437,9 @@ func (s starter) launch(item string, opts engine.BayNewOptions) error {
 	return nil
 }
 
-// openingLimit is the most bytes a first instruction can have. tmux refuses
-// a command of 16 KB, which also holds the agent's own arguments.
+// openingLimit is the most bytes a first instruction can have once quoted for
+// the shell, where an apostrophe takes four. tmux refuses a command of 16 KB,
+// which also holds the agent's own arguments and the worktree's path.
 const openingLimit = 12000
 
 // checkOpening says why a first instruction cannot be given to an agent, or
@@ -451,8 +452,8 @@ func checkOpening(text string) error {
 		return fmt.Errorf("the first instruction begins with a dash, which the agent would take as an option")
 	case strings.ContainsRune(text, 0):
 		return fmt.Errorf("the first instruction holds a zero byte")
-	case len(text) > openingLimit:
-		return fmt.Errorf("the first instruction has %d bytes, and the most is %d; put it in a file and write: Read <file> and follow it", len(text), openingLimit)
+	case len(shellQuote(text)) > openingLimit:
+		return fmt.Errorf("the first instruction has %d bytes when quoted for the shell, and the most is %d; put it in a file and write: Read <file> and follow it", len(shellQuote(text)), openingLimit)
 	case len(strings.Fields(text)) == 1:
 		return fmt.Errorf("the first instruction is one word, which the agent could take as one of its commands; write a sentence")
 	}

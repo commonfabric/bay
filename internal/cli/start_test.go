@@ -298,7 +298,10 @@ func TestReadOpening(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "opening")
 	for text, ok := range map[string]bool{
 		"Two\n\nparagraphs\n": true, " \n": false, "-x": false, "update": false, "~/notes.md": false,
-		"before\x00after it": false, strings.Repeat("a ", openingLimit/2-1) + "bb": true, strings.Repeat("a ", openingLimit/2-1) + "bbb": false,
+		"before\x00after it":                          false, // The quotes around the instruction count too.
+		strings.Repeat("a ", openingLimit/2-2) + "bb": true, strings.Repeat("a ", openingLimit/2-2) + "bbb": false,
+		strings.Repeat("it's ", openingLimit/8-1) + "x": true, strings.Repeat("it's ", openingLimit/8+1): false,
+		strings.Repeat("' ", openingLimit/5): false,
 	} {
 		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
@@ -310,7 +313,7 @@ func TestReadOpening(t *testing.T) {
 			}
 			got, err := readOpening(cmd, text, file)
 			if (err == nil) != ok || ok && got != strings.TrimSpace(text) {
-				t.Errorf("--%s %q: %q, %v", flag[0], text, got, err)
+				t.Errorf("--%s %.40q (%d bytes): %.40q, %v", flag[0], text, len(text), got, err)
 			}
 		}
 	}

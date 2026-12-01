@@ -258,13 +258,14 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		tmuxWindowID = winID
 		layoutGroup = nextLayoutGroup(bay)
 
-		panes, _ := e.Tmux.ListPanes(winID)
-		if len(panes) > 0 {
-			tmuxPaneID = panes[0].ID
-		}
 		rollbackSurface = func() {
-			e.ensurePlaceholderIfLastWindow(dockName, winID)
+			e.keepSessionWithout(dockName, winID)
 			_ = e.Tmux.KillWindow(winID)
+		}
+		tmuxPaneID, err = e.firstPane(winID)
+		if err != nil {
+			rollbackSurface()
+			return err
 		}
 	}
 

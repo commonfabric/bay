@@ -827,6 +827,102 @@ func TestSurfaceAdd_RefusedStartIsRolledBack(t *testing.T) {
 	}
 }
 
+func TestSurfaceAdd_EveryRefusedProgramIsAnError(t *testing.T) {
+	for _, opts := range []SurfaceAddOptions{
+		{Type: manifest.SurfaceTypeAgent, Agent: "codex"},
+		{Type: manifest.SurfaceTypeCmd, Command: "make"},
+		{Type: manifest.SurfaceTypeEditor, Command: "vi"},
+	} {
+		eng, _ := testEngine(t)
+		if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+			t.Fatal(err)
+		}
+		eng.Tmux.(*tmux.Mock).RespawnPaneErr = errors.New("command too long")
+		opts.DockName, opts.BayName, opts.Name = "labs", "b1001", "added"
+		if err := eng.SurfaceAdd(opts); err == nil || !strings.Contains(err.Error(), "command too long") {
+			t.Errorf("%s: err = %v", opts.Type, err)
+		}
+		if bay, err := eng.BayShow("labs", "b1001"); err != nil || len(bay.Surfaces) != 1 {
+			t.Errorf("%s: bay = %+v, %v", opts.Type, bay, err)
+		}
+	}
+}
+
+// A new window whose pane cannot be told starts nothing in any pane, and is
+// removed.
+func TestANewWindowWithoutAPaneIsRolledBack(t *testing.T) {
+	for _, noAnswer := range []bool{true, false} {
+		for _, surface := range []bool{false, true} {
+			eng, _ := testEngine(t)
+			if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+				t.Fatal(err)
+			}
+			mock := eng.Tmux.(*tmux.Mock)
+			before, _ := mock.ListWindows("labs")
+			calls := len(mock.Calls)
+			removed := len(eng.Git.(*git.Mock).RemovedWorktrees())
+			if noAnswer {
+				mock.ListPanesErr = errors.New("no answer")
+			}
+			mock.NoPanes = !noAnswer
+			var err error
+			if surface {
+				err = eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001",
+					Type: manifest.SurfaceTypeCmd, Name: "run", Command: "make"})
+			} else {
+				_, err = eng.BayNew(BayNewOptions{Dock: "labs", Agent: "codex"})
+				removed++
+			}
+			if err == nil {
+				t.Errorf("surface %v: no error", surface)
+			}
+			for _, c := range mock.Calls[calls:] {
+				if c.Method == "RespawnPane" {
+					t.Errorf("surface %v: %v", surface, c)
+				}
+			}
+			after, _ := mock.ListWindows("labs")
+			if len(after) != len(before) || after[0].ID != before[0].ID {
+				t.Errorf("surface %v: windows %v, then %v", surface, before, after)
+			}
+			if got := len(eng.Git.(*git.Mock).RemovedWorktrees()); got != removed {
+				t.Errorf("surface %v: %d worktrees removed, want %d", surface, got, removed)
+			}
+			m, err := eng.LoadManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bays := m.FindDock("labs").Bays; len(bays) != 1 || len(bays[0].Surfaces) != 1 {
+				t.Errorf("surface %v: bays = %+v", surface, bays)
+			}
+		}
+	}
+}
+
+// A placeholder that someone has used stays the session's only window after a
+// refused start.
+func TestARefusedStartAddsNoPlaceholderBesideAUsedOne(t *testing.T) {
+	eng, _ := testEngine(t)
+	mock := eng.Tmux.(*tmux.Mock)
+	if err := mock.NewSession("labs"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := mock.ListWindows("labs")
+	if err := mock.SetWindowOption(before[0].ID, "@bay-placeholder", "1"); err != nil {
+		t.Fatal(err)
+	}
+	panes, _ := mock.ListPanes(before[0].ID)
+	mock.SetPaneCursorY(panes[0].ID, 5)
+	mock.RespawnPaneErr = errors.New("command too long")
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "codex"}); err == nil {
+		t.Fatal("no error")
+	}
+	after, _ := mock.ListWindows("labs")
+	if len(after) != 1 || after[0].ID != before[0].ID {
+		t.Errorf("windows %v, then %v", before, after)
+	}
+}
+
 func TestSurfaceAdd_PrefersCurrentPaneAsSplitParent(t *testing.T) {
 	eng, _ := testEngine(t)
 

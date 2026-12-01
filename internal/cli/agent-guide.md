@@ -738,8 +738,9 @@ and goes in the primary bay's dock unless `--dock` is given. `--prompt
 which says to read the record, leave State and Handoff to the primary
 session, and wait. `--role` cannot be combined with `--branch`.
 An instruction is refused when it is empty, begins with a dash, is one
-word, holds a zero byte, or has more than 12,000 bytes; put a long one in a
-file and write "Read <file> and follow it".
+word, holds a zero byte, or has more than 12,000 bytes once quoted for the
+shell, where an apostrophe takes four; put a long one in a file and write
+"Read <file> and follow it".
 
 It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last

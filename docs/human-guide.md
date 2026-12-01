@@ -339,8 +339,9 @@ read the record needs an instruction that says so. An item can have several
 bays with the same role; the command names those there are.
 `bay start --show <item> --role <role>` prints the instruction.
 An instruction is refused when it is empty, begins with a dash, is one
-word, holds a zero byte, or has more than 12,000 bytes. Put a long one in a
-file and write "Read <file> and follow it".
+word, holds a zero byte, or has more than 12,000 bytes once quoted for the
+shell, where an apostrophe takes four. Put a long one in a file and write
+"Read <file> and follow it".
 
 #### Lifecycle state
 
