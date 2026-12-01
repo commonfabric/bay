@@ -4,6 +4,7 @@ package manifest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -788,7 +789,23 @@ func LockedUpdateMaybe(path string, fn func(m *Manifest) (bool, error)) error {
 // LockedUpdateMaybeWithin is LockedUpdateMaybe that gives up with ErrLocked
 // when the lock is not free within wait. A wait of 0 has no limit.
 func LockedUpdateMaybeWithin(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
-	return withLock(path, wait, func() error {
+	return lockedUpdate(path, wait, func(m *Manifest) (bool, func() error, error) {
+		changed, err := fn(m)
+		return changed, nil, err
+	})
+}
+
+// LockedUpdateWithRollback runs rollback under the lock if the update or
+// manifest write fails.
+func LockedUpdateWithRollback(path string, fn func(*Manifest) (rollback func() error, err error)) error {
+	return lockedUpdate(path, 0, func(m *Manifest) (bool, func() error, error) {
+		rollback, err := fn(m)
+		return true, rollback, err
+	})
+}
+
+func lockedUpdate(path string, wait time.Duration, fn func(*Manifest) (bool, func() error, error)) error {
+	return withLock(path, wait, func() (err error) {
 		var m *Manifest
 		data, readErr := os.ReadFile(path)
 		if readErr != nil {
@@ -805,7 +822,14 @@ func LockedUpdateMaybeWithin(path string, wait time.Duration, fn func(m *Manifes
 			m = parsed
 		}
 
-		changed, err := fn(m)
+		changed, rollback, err := fn(m)
+		if rollback != nil {
+			defer func() {
+				if err != nil {
+					err = errors.Join(err, rollback())
+				}
+			}()
+		}
 		if err != nil {
 			return err
 		}
@@ -1057,6 +1081,15 @@ func (b *Bay) FindSurface(name string) *Surface {
 		}
 	}
 	return nil
+}
+
+// UniqueSurfaceName finds the first free name among surfaces and reserved names.
+func (b *Bay) UniqueSurfaceName(base string, reserved map[string]bool) string {
+	name := base
+	for i := 2; reserved[name] || b.FindSurface(name) != nil; i++ {
+		name = fmt.Sprintf("%s-%d", base, i)
+	}
+	return name
 }
 
 // FindSurfaceByID returns a pointer to the surface with the given ID, or nil.

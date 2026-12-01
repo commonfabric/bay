@@ -10,6 +10,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
 	gitpkg "github.com/commonfabric/bay/internal/git"
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
@@ -113,10 +114,17 @@ func registerCompletions(root *cobra.Command) {
 		}
 	}
 
-	// bay surface new agent / bay agent — first positional is the agent type.
-	for _, path := range []string{"surface new agent", "agent"} {
-		if cmd := findCmd(root, path); cmd != nil {
-			cmd.ValidArgsFunction = agentArgCompletions
+	if cmd := findCmd(root, "surface new agent"); cmd != nil {
+		cmd.ValidArgsFunction = agentArgCompletions
+	}
+	if cmd := findCmd(root, "agent"); cmd != nil {
+		cmd.ValidArgsFunction = completeAgentProgram
+		for _, verb := range cmd.Commands() {
+			if headless.Reserved(verb.Name()) {
+				verb.ValidArgsFunction = completeHeadlessName
+				verb.RegisterFlagCompletionFunc("bay", bayFlagCompl)
+				verb.RegisterFlagCompletionFunc("dock", dockFlagCompl)
+			}
 		}
 	}
 
@@ -365,6 +373,9 @@ func agentCandidates(cfg *config.Config) []string {
 	names := availableAgents(cfg)
 	completions := make([]string, 0, len(names))
 	for _, name := range names {
+		if headless.Reserved(name) {
+			continue
+		}
 		completions = append(completions, name+"\t"+agentCandidateDesc(cfg, name))
 	}
 	return completions

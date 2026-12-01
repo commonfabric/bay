@@ -373,6 +373,18 @@ Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
 
+### Headless reviews
+
+A headless review runs Codex in a bay's worktree with read-only access.
+It runs outside tmux and continues after the command or conversation
+that started it exits. A review round is one brief and one reply. If
+`load-gate` is on PATH, the round shows as `waiting` until the gate
+allows it to start.
+
+Bay keeps the brief, Codex's output, its error log and the review result
+in the bay data directory. An open headless agent's name must be unique
+among the bay's surfaces and open headless agents.
+
 ### Dirty and merged flags
 
 Bays have two flags instead of a status enum:
@@ -845,6 +857,10 @@ bay surface next                           # next surface in bay
 bay surface prev                           # prev surface in bay
 ```
 
+A new surface takes the next free numbered name if a surface or open
+headless agent already uses its requested name. For example, bay will
+try `shell-2` if `shell` is taken. Renaming a surface requires a free name.
+
 `sf` is an alias for `surface`:
 ```
 bay sf new shell
@@ -871,6 +887,43 @@ bay home                        # focus/create dock checkout shell
 bay restore                     # alias for bay surface restore (undo-close)
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
+
+### Headless agent commands
+
+```sh
+bay agent codex review --headless --brief review.txt
+bay agent wait review
+bay agent show review
+bay agent ls --json
+bay agent stop review
+bay agent end review
+bay agent reopen review
+```
+
+Starting a headless review prints the agent name and returns. The
+program defaults to `codex`. Bay uses `review` as the default name and
+tries `review-2`, `review-3` and so on if a surface or open agent has
+already taken the name. An explicit name must be free. Use `--model MODEL`
+to choose a Codex model. The supported role is `review`, which is the
+default.
+
+`wait` blocks until the round ends and prints the result. It exits
+with an error if the round failed, was stopped, or was broken off
+because its runner disappeared. `show` prints the agent record and
+the paths to the round's files as JSON. `ls` lists the bay's headless
+agents, including ended ones. You can give it a name to see one record.
+
+`stop` can interrupt a review or cancel a round waiting at the load
+gate. `end` releases the name and keeps the round's files. If a round
+is in progress, stop it or wait for it to finish first. `reopen` marks
+the agent as open again if the name is free. If the name has been reused,
+commands select the open record or the most recent ended record. A
+reopened agent has the same review files.
+
+The default target is the current bay. Use `--bay ID` and, when needed,
+`--dock DOCK` to pick another bay. If you have a configured agent or
+model profile named `wait`, `show`, `ls`, `stop`, `end` or `reopen`,
+rename it in your bay config.
 
 ### Config
 

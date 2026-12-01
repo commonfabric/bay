@@ -5,22 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
-
-// uniqueSurfaceName returns a name that doesn't collide with existing surfaces.
-// If "shell" is taken, tries "shell-2", "shell-3", etc.
-func uniqueSurfaceName(bay *manifest.Bay, name string) string {
-	if bay.FindSurface(name) == nil {
-		return name
-	}
-	for i := 2; ; i++ {
-		candidate := fmt.Sprintf("%s-%d", name, i)
-		if bay.FindSurface(candidate) == nil {
-			return candidate
-		}
-	}
-}
 
 func (e *Engine) preferredSplitTarget(bay *manifest.Bay) *manifest.Surface {
 	if paneID, err := e.Tmux.CurrentPaneID(); err == nil {
@@ -284,7 +271,6 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		rollbackSurface()
 		return err
 	}
-	surface.Name = uniqueSurfaceName(bay, name)
 	surface.Tmux.PaneID = tmuxPaneID
 	surface.Tmux.WindowID = tmuxWindowID
 	surface.Tmux.LayoutGroup = layoutGroup
@@ -317,7 +303,12 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			}
 		}
 
-		surface.Name = uniqueSurfaceName(bay, name)
+		reserved, err := headless.NewStore(e.manifestPath).OpenNames(dockName, bayID)
+		if err != nil {
+			rollbackSurface()
+			return err
+		}
+		surface.Name = bay.UniqueSurfaceName(name, reserved)
 		if _, err := bay.AddSurface(surface); err != nil {
 			rollbackSurface()
 			return err
@@ -745,6 +736,9 @@ func (e *Engine) SurfaceRename(dockName, bayID, oldName, newName string) error {
 		}
 		if existing := bay.FindSurface(newName); existing != nil {
 			return fmt.Errorf("surface name %q already in use in bay %q", newName, bayID)
+		}
+		if err := headless.NewStore(e.manifestPath).CheckName(dockName, bayID, newName); err != nil {
+			return err
 		}
 		s.Name = newName
 		bay.LastActive = time.Now().Unix()

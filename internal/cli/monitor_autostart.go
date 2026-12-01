@@ -58,6 +58,9 @@ func ensureMonitor() {
 // are also excluded — they run on every shell tab-completion request
 // or help invocation and should never fork a daemon.
 func shouldAutostartMonitor(cmd *cobra.Command) bool {
+	if headless, _ := cmd.Flags().GetBool("headless"); headless {
+		return false
+	}
 	for c := cmd; c != nil; c = c.Parent() {
 		if c.Annotations[noMonitorAutostartAnnotation] == "true" {
 			return false

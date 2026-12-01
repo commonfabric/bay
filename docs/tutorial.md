@@ -214,6 +214,17 @@ with `Option+s` (or `bay shell`).
 When the agent waits for your input, bay highlights it. Use `Option+h`
 / `Option+l` to cycle between windows.
 
+To ask Codex for a read-only review of the current worktree, put your
+instructions in `review.txt` and run the two commands below.
+
+```sh
+bay agent --headless --brief review.txt
+bay agent wait review
+```
+
+The first command prints the review name and returns. If bay picked
+a name other than `review`, use that name in the wait command.
+
 ## 6. Inspect
 
 To see every bay and surface at once, use `bay tree`:

@@ -6,12 +6,16 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
 func (e *Engine) validateAgentName(agentName string) error {
 	if agentName == "" {
 		return fmt.Errorf("agent name is required")
+	}
+	if _, configured := e.Config.Agents[agentName]; configured && headless.Reserved(agentName) {
+		return headless.ReservedError(agentName)
 	}
 	info, ok := e.Config.ResolveAgent(agentName)
 	if !ok {

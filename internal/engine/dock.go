@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
@@ -241,36 +243,57 @@ func (e *Engine) DockRename(oldName, newName string) error {
 		return err
 	}
 
-	// Rename tmux session.
-	exists, _ := e.Tmux.HasSession(oldName)
-	if exists {
-		if err := e.Tmux.RenameSession(oldName, newName); err != nil {
-			return fmt.Errorf("renaming tmux session: %w", err)
-		}
-	}
-
-	// Rename config overrides if any.
-	if dockCfg, ok := e.Config.Docks[oldName]; ok {
-		e.Config.Docks[newName] = dockCfg
-		delete(e.Config.Docks, oldName)
-		if e.configPath != "" {
-			if err := config.Save(e.configPath, e.Config); err != nil {
-				return fmt.Errorf("saving config: %w", err)
-			}
-		}
-	}
-
-	// Rename in manifest.
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return manifest.LockedUpdateWithRollback(e.manifestPath, func(m *manifest.Manifest) (func() error, error) {
 		dock := m.FindDock(oldName)
 		if dock == nil {
-			return fmt.Errorf("dock %q not found", oldName)
+			return nil, fmt.Errorf("dock %q not found", oldName)
 		}
 		if m.FindDock(newName) != nil {
-			return fmt.Errorf("dock %q already exists", newName)
+			return nil, fmt.Errorf("dock %q already exists", newName)
+		}
+		undoAgents, err := headless.NewStore(e.manifestPath).RenameDock(oldName, newName)
+		if err != nil {
+			return nil, err
+		}
+
+		oldCfg, hasOldCfg := e.Config.Docks[oldName]
+		newCfg, hasNewCfg := e.Config.Docks[newName]
+		var sessionMoved, configMoved bool
+		rollback := func() error {
+			var err error
+			if configMoved {
+				e.Config.Docks[oldName] = oldCfg
+				if hasNewCfg {
+					e.Config.Docks[newName] = newCfg
+				} else {
+					delete(e.Config.Docks, newName)
+				}
+				err = e.SaveConfig()
+			}
+			if sessionMoved {
+				err = errors.Join(err, e.Tmux.RenameSession(newName, oldName))
+			}
+			if undoAgents != nil {
+				err = errors.Join(err, undoAgents())
+			}
+			return err
+		}
+		if exists, _ := e.Tmux.HasSession(oldName); exists {
+			if err := e.Tmux.RenameSession(oldName, newName); err != nil {
+				return rollback, fmt.Errorf("renaming tmux session: %w", err)
+			}
+			sessionMoved = true
+		}
+		if hasOldCfg {
+			e.Config.Docks[newName] = oldCfg
+			delete(e.Config.Docks, oldName)
+			configMoved = true
+			if err := e.SaveConfig(); err != nil {
+				return rollback, fmt.Errorf("saving config: %w", err)
+			}
 		}
 		dock.Name = newName
-		return nil
+		return rollback, nil
 	})
 }
 

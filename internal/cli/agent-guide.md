@@ -109,6 +109,13 @@ deletes the canonical checkout.
 | `cmd` | `tmux-pane` | One-off command |
 | `editor` | `tmux-pane` | Terminal editor (nvim, vim) |
 
+### Headless reviews
+
+A headless agent runs one Codex review round in the bay's worktree with
+read-only access. The round runs outside tmux and can finish after the
+conversation that started it has exited. Bay records the owner's
+conversation ID when `CLAUDE_CODE_SESSION_ID` is set.
+
 ## Self resolution
 
 Most commands accept `self` or default to it when no target is given.
@@ -1016,6 +1023,10 @@ bay surface new cmd "git pull --ff-only" --bay home
 bay sf new edit                             # editor surface
 ```
 
+When a surface or open headless agent already uses the requested name,
+bay tries numbered names such as `shell-2`. Renaming a surface requires
+a free name.
+
 #### `bay surface close <name> [--bay BAY] [--dock DOCK] [--force]`
 
 Close a named surface. Pass `self` to close the current pane's
@@ -1081,6 +1092,77 @@ bay ls                 → list bays in current dock
 bay tree               → list everything
 bay pwd                → show current bay context
 bay recover            → reconstruct state after reboot
+```
+
+#### `bay agent [codex] [name] --headless --brief FILE [--role review] [--model MODEL]`
+
+Start Codex with the file's contents as its review prompt. The program
+defaults to `codex`. If you omit the name, bay picks the first free name
+from `review`, `review-2`, `review-3` and so on. If you supply a name,
+it must be free among the bay's surfaces and open headless agents.
+The command prints the chosen name as soon as the runner starts.
+
+```sh
+bay agent codex review --headless --brief review.txt
+bay agent wait review
+```
+
+#### `bay agent wait|show|stop|end|reopen NAME` and `bay agent ls [NAME] [--json]`
+
+These commands use the current bay by default. Use `--bay ID` and
+`--dock DOCK` to select a bay explicitly. The six verbs are reserved
+names for configured agents and model profiles.
+
+- `wait` blocks, prints the result if available and exits nonzero for
+  `failed`, `stopped` and `broken-off`.
+- `show` prints the record as JSON, with the paths to the copied brief,
+  Codex event stream, error log and result.
+- `ls` includes open and ended headless agents. `--json` returns an array
+  of records. `show` returns one record.
+- `stop` waits for the runner to interrupt and clean up the current round.
+  It also works while the round waits at the load gate.
+- `end` releases the name and keeps the record and its files. It refuses
+  while a round is in progress.
+- `reopen` marks the existing record open if its name is free.
+
+A round is `waiting` at the load gate and `running` while Codex works.
+A successful round with a result is `done`. Bay reports `broken-off`
+if the runner for an unfinished round is gone. Commands select the
+open record for a name, or the most recent ended record.
+
+A completed record from `bay agent ls --json` has this shape.
+
+```json
+[
+  {
+    "number": 1,
+    "name": "review",
+    "program": "codex",
+    "account": "",
+    "dock": "labs",
+    "bay_id": "b1001",
+    "owner_conversation_id": "owner-id",
+    "worktree": "/work/labs-worktrees/b1001",
+    "role": "review",
+    "model": "",
+    "conversation_id": "codex-thread-id",
+    "state": "open",
+    "rounds": [
+      {
+        "state": "done",
+        "start": "2026-12-01T20:00:00Z",
+        "end": "2026-12-01T20:01:00Z",
+        "runner_pid": 1234,
+        "runner_start": "2026-12-01T20:00:00Z",
+        "brief_path": "/bay-data/headless-round-1/brief.txt",
+        "output_path": "/bay-data/headless-round-1/output.jsonl",
+        "error_path": "/bay-data/headless-round-1/error.log",
+        "result_path": "/bay-data/headless-round-1/result.txt",
+        "stop_requested": false
+      }
+    ]
+  }
+]
 ```
 
 #### `bay edit [bay] [--dock] [--editor CMD] [--window|--split h|v]`
