@@ -263,6 +263,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			tmuxPaneID = panes[0].ID
 		}
 		rollbackSurface = func() {
+			e.ensurePlaceholderIfLastWindow(dockName, winID)
 			_ = e.Tmux.KillWindow(winID)
 		}
 	}
@@ -279,7 +280,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m2)
 
 	// Launch the surface process.
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, cmd, cwd, agentArgs, launchArgs, opts.Resume)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, cmd, cwd, agentArgs, launchArgs, "", opts.Resume)
 	if err != nil {
 		rollbackSurface()
 		return err

@@ -232,6 +232,9 @@ type Mock struct {
 	// code. method is "KillPane" / "KillWindow" / "KillSession".
 	OnKill func(method, target string)
 
+	// RespawnPaneErr, when set, is what RespawnPane returns.
+	RespawnPaneErr error
+
 	// PaneSnapshotUnclear is the sessions PaneSnapshot cannot tell the marker of.
 	PaneSnapshotUnclear map[string]string
 	// PaneSnapshotErr, when set, is what PaneSnapshot returns.
@@ -666,7 +669,7 @@ func (m *Mock) RespawnPane(paneID string, cwd string, command string) error {
 	if _, ok := m.panes[paneID]; !ok {
 		return fmt.Errorf("pane %q not found", paneID)
 	}
-	return nil
+	return m.RespawnPaneErr
 }
 
 // LayoutString returns a parenthesized string representation of the

@@ -349,7 +349,18 @@ func (r *Real) RespawnPane(paneID string, cwd string, command string) error {
 	if command != "" {
 		args = append(args, command)
 	}
-	return runSilent(args...)
+	out, err := exec.Command("tmux", args...).CombinedOutput()
+	return respawnError(out, err)
+}
+
+// respawnError returns the error of a respawn that ended with err and printed
+// out. It leaves out the command, which can hold an agent's long first
+// instruction.
+func respawnError(out []byte, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("tmux respawn-pane: %w (%s)", err, strings.TrimSpace(string(out)))
 }
 
 func (r *Real) SetPaneOption(paneID string, option string, value string) error {
