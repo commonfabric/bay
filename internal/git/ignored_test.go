@@ -62,7 +62,8 @@ func TestReal_IgnoredFiles(t *testing.T) {
 			write(t, root, "node_modules/p/a", "x")
 			write(t, root, "node_modules/p/.git/HEAD", "x")
 		}, []string{"node_modules/ (2)"}, 2},
-		"a worktree in it": {func(t *testing.T, root string) { write(t, root, ".venv/p/.git", "gitdir: /x") }, []string{".venv/ (1)"}, 1},
+		"a .GIT folder in it": {func(t *testing.T, root string) { write(t, root, "node_modules/x/.GIT/draft.txt", "x") }, []string{"node_modules/ (1)"}, 1},
+		"a worktree in it":    {func(t *testing.T, root string) { write(t, root, ".venv/p/.git", "gitdir: /x") }, []string{".venv/ (1)"}, 1},
 		"a bare repository in it": {func(t *testing.T, root string) {
 			write(t, root, ".venv/p/HEAD", "x")
 			write(t, root, ".venv/p/objects/a", "x")

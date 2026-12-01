@@ -165,6 +165,46 @@ func TestReal_ChangesNamesWhatGitStatusHides(t *testing.T) {
 	}
 }
 
+// At the top of a worktree only its own .git is not content. A file system
+// that ignores case has no other one there.
+func TestReal_ChangesReadsAnotherDotGitAtTheTop(t *testing.T) {
+	for _, ignoreCase := range []string{"true", "false"} {
+		for _, name := range []string{".GIT/draft.txt", ".Git"} {
+			t.Run(name+" "+ignoreCase, func(t *testing.T) {
+				_, w, _ := leftWorld(t)
+				if _, err := os.Lstat(filepath.Join(w, ".GIT")); err == nil {
+					t.Skip("this file system ignores case")
+				}
+				gitRun(t, "-C", w, "config", "core.ignoreCase", ignoreCase)
+				p := filepath.Join(w, name)
+				_ = os.MkdirAll(filepath.Dir(p), 0o755)
+				if err := os.WriteFile(p, []byte("1"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				want := name
+				if ignoreCase == "true" {
+					want = strings.TrimSuffix(name, "/draft.txt")
+				}
+				found, err := (&Real{}).Changes(w, "HEAD")
+				if err != nil || strings.Join(found.Names, "|") != want {
+					t.Errorf("%v %v, want %q", found.Names, err, want)
+				}
+			})
+		}
+	}
+}
+
+// The git file of a submodule that is checked out is not content.
+func TestReal_ChangesOfACheckedOutSubmodule(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	sub := setupRemoteAndClone(t)
+	gitRun(t, "-C", w, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub")
+	gitRun(t, "-C", w, "commit", "-q", "-m", "sub")
+	if found, err := (&Real{}).Changes(w, "HEAD"); err != nil || len(found.Names) != 0 {
+		t.Errorf("%v %v", found.Names, err)
+	}
+}
+
 // A nested repository's content is part of the worktree's.
 func TestReal_ChangesContentReadsANestedRepository(t *testing.T) {
 	_, w, _ := leftWorld(t)

@@ -269,3 +269,48 @@ func TestNoTerminalIsNotAsked(t *testing.T) {
 		t.Error("/dev/null counts as a terminal")
 	}
 }
+
+// The view says which folder a forced close left.
+func TestXSaysWhichFolderWasLeft(t *testing.T) {
+	old := selfProgram
+	t.Cleanup(func() { selfProgram = old })
+	line := folderLeftText("labs/b1001", "/w/b1001", errors.New("git worktree remove:\npermission denied"))
+	program := filepath.Join(t.TempDir(), "bay")
+	for text, want := range map[string]string{
+		"":   "labs/b1001 is closed",
+		line: "labs/b1001 is closed. Not removed: /w/b1001, the folder of labs/b1001 (git worktree remove: permission denied)",
+	} {
+		script := "#!/bin/sh\necho 'Closing labs:b1001 loses: NOT CHECKED' >&2\necho '" + text + "' >&2\n"
+		if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		selfProgram = func() (string, error) { return program, nil }
+		if note, err := closeBay(docket.BayClose{Ref: "labs/b1001", Force: true}); err != nil || note != want {
+			t.Errorf("%q %v, want %q", note, err, want)
+		}
+	}
+}
+
+// A second press says which folder it left, where the person sees it.
+func TestASecondPressSaysWhichFolderWasLeft(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	eng, mockTmux, mockGit, _ := testNavEngine(t)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(bay.Path, 0o755)
+	eng.Git = keepsFolder{mockGit}
+	for range 2 {
+		if err := runBayClose(eng, "labs", bay.ID, true, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if said := strings.Join(mockTmux.DisplayMessages(), "\n"); !strings.Contains(said, "Not removed: "+bay.Path+", the folder of labs/"+bay.ID) {
+		t.Errorf("%q", said)
+	}
+}
+
+type keepsFolder struct{ *git.Mock }
+
+func (keepsFolder) RemoveWorktree(string, string, bool) error { return errors.New("permission denied") }

@@ -10,9 +10,12 @@ import (
 
 // repositoryVars are what git rev-parse --local-env-vars prints: the
 // variables that say which repository, index and worktree a command is
-// about. Git sets them for its hooks.
+// about. Git sets them for its hooks. GIT_ATTR_SOURCE is not among those. It
+// names the commit that attributes are read from, which say how git writes
+// a file.
 var repositoryVars = []string{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_ATTR_SOURCE",
 	"GIT_COMMON_DIR",
 	"GIT_CONFIG",
 	"GIT_CONFIG_COUNT",

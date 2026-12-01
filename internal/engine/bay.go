@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -547,6 +548,9 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
 			if !force {
 				return closeBayResult{}, fmt.Errorf("removing worktree: %w", err)
+			}
+			if _, statErr := os.Lstat(bay.Path); !errors.Is(statErr, fs.ErrNotExist) && e.FolderLeft != nil {
+				e.FolderLeft(dockName, bayID, bay.Path, err)
 			}
 		}
 		// Delete the local branch now that the worktree is gone.

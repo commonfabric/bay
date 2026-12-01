@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,9 @@ func newEngine() (*engine.Engine, error) {
 	eng.Losing = func(dockName, bayID, losses string) {
 		fmt.Fprintf(os.Stderr, "Closing %s:%s loses: %s\n", dockName, bayID, losses)
 	}
+	eng.FolderLeft = func(dockName, bayID, path string, err error) {
+		fmt.Fprintln(os.Stderr, folderLeftText(dockName+"/"+bayID, path, err))
+	}
 	if !testing.Testing() {
 		eng.ItemCleanup = func(item string) (bool, error) {
 			if !ownData(p.ManifestFile) {
@@ -82,6 +86,14 @@ func newEngine() (*engine.Engine, error) {
 		eng.DocketState, _ = docket.StateDir()
 	}
 	return eng, nil
+}
+
+// folderLeft begins the line about a folder that a forced close left.
+const folderLeft = "Not removed: "
+
+// folderLeftText says where the folder of a closed bay still is, in one line.
+func folderLeftText(ref, path string, err error) string {
+	return fmt.Sprintf("%s%s, the folder of %s (%s)", folderLeft, path, ref, strings.Join(strings.Fields(err.Error()), " "))
 }
 
 // itemMarkedInDocket reports whether docket marked an item for cleanup when

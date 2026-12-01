@@ -40,6 +40,10 @@ type Engine struct {
 	// anything is removed.
 	Losing func(dockName, bayID, losses string)
 
+	// FolderLeft, when set, is told of the folder of a worktree that a forced
+	// close of a bay could not remove. The bay is closed all the same.
+	FolderLeft func(dockName, bayID, path string, err error)
+
 	// BaysClosed, when set, is called with the bays other than home that
 	// have been closed, as dock/bay, before their windows are killed. A
 	// command that closes several bays calls it once for all of them.

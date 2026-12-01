@@ -205,12 +205,16 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 	return found, nil
 }
 
-// hiddenFolders finds what is named .git below the worktree's own and holds
-// a file. Git lists nothing of it, unless its folder is a repository, which
+// hiddenFolders finds what is named .git, in any case, other than the
+// worktree's own, and holds a file. Git lists nothing of it, unless its folder is a repository, which
 // is in reported, or is ignored, which leaves it to IgnoredFiles. Where the
 // file system does not ignore case, git lists what a folder named .GIT holds.
 func hiddenFolders(path string, reported map[string]bool, listed []string) ([]string, error) {
 	path, err := filepath.EvalSymlinks(path) // a walk does not follow one
+	if err != nil {
+		return nil, err
+	}
+	own, err := os.Lstat(filepath.Join(path, ".git"))
 	if err != nil {
 		return nil, err
 	}
@@ -236,14 +240,21 @@ func hiddenFolders(path string, reported map[string]bool, listed []string) ([]st
 		if slices.ContainsFunc(listed, func(l string) bool { return l == name || strings.HasPrefix(l, name+"/") }) {
 			return nil
 		}
-		if filepath.Dir(p) != path {
-			holds, err := holdsFile(p)
-			if err != nil {
+		info, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // removed while the folder was read
+		}
+		if err != nil {
+			return err
+		}
+		holds := false
+		if !os.SameFile(info, own) {
+			if holds, err = holdsFile(p); err != nil {
 				return err
 			}
-			if holds {
-				found = append(found, name)
-			}
+		}
+		if holds {
+			found = append(found, name)
 		}
 		if d.IsDir() {
 			return fs.SkipDir

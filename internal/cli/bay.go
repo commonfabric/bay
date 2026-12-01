@@ -259,6 +259,9 @@ func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask
 	if tap {
 		// The message named what is lost. The close may take a while.
 		eng.Losing = nil
+		eng.FolderLeft = func(dock, id, path string, err error) {
+			_ = eng.Tmux.DisplayMessage(folderLeftText(dock+"/"+id, path, err), 10000)
+		}
 		_ = eng.Tmux.DisplayMessage(fmt.Sprintf("closing %s:%s", dockName, bayID), 5000)
 	}
 	closeForce := force

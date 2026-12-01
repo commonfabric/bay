@@ -25,7 +25,7 @@ func TestReal_NoVariableNamesAnotherRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{
-		"GIT_DIR": dir, "GIT_WORK_TREE": clean, "GIT_INDEX_FILE": filepath.Join(dir, "index"),
+		"GIT_DIR": dir, "GIT_WORK_TREE": clean,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, value)
@@ -48,6 +48,61 @@ func TestReal_NoVariableNamesAnotherRepository(t *testing.T) {
 				t.Errorf("tree: %q", names)
 			}
 		})
+	}
+}
+
+// Another worktree's index does not hide what is only staged.
+func TestReal_NoVariableNamesAnotherRepositorysIndex(t *testing.T) {
+	_, clean, _ := leftWorld(t)
+	_, w, _ := leftWorld(t)
+	writeCommit(t, w, "a")
+	p := filepath.Join(w, "a")
+	old, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range [][]byte{[]byte("staged"), old} {
+		if err := os.WriteFile(p, text, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if string(text) == "staged" {
+			gitRun(t, "-C", w, "add", "a")
+		}
+	}
+	index, err := gitOutput(clean, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_INDEX_FILE", strings.TrimSpace(index))
+	if found, err := (&Real{}).Changes(w, "HEAD"); err != nil || strings.Join(found.Names, "|") != "a" {
+		t.Errorf("%v %v", found.Names, err)
+	}
+}
+
+// Another commit's attributes do not explain a change of line ends.
+func TestReal_NoVariableNamesOtherAttributes(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	writeCommit(t, w, "a")
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(w, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a", "1\n2\n")
+	gitRun(t, "-C", w, "commit", "-q", "-a", "-m", "lines")
+	write(".gitattributes", "a text eol=crlf\n")
+	gitRun(t, "-C", w, "add", ".gitattributes")
+	gitRun(t, "-C", w, "commit", "-q", "-m", "attributes")
+	source, err := gitOutput(w, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", w, "reset", "-q", "--hard", "HEAD~1")
+	write("a", "1\r\n2\r\n")
+	t.Setenv("GIT_ATTR_SOURCE", strings.TrimSpace(source))
+	if found, err := (&Real{}).Changes(w, "HEAD"); err != nil || strings.Join(found.Names, "|") != "a" {
+		t.Errorf("%v %v", found.Names, err)
 	}
 }
 

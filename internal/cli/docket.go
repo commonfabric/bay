@@ -1032,7 +1032,13 @@ func closeBay(b docket.BayClose) (note string, err error) {
 		}
 		return "", fmt.Errorf("bay close %s: %s", b.Ref, msg)
 	}
-	return b.Ref + " is closed", nil
+	note = b.Ref + " is closed"
+	for line := range strings.Lines(string(out)) {
+		if strings.HasPrefix(line, folderLeft) {
+			note += ". " + strings.TrimSpace(line)
+		}
+	}
+	return note, nil
 }
 
 // listWidth follows the width of the list's pane, to keep the width the

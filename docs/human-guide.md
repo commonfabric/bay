@@ -1947,15 +1947,18 @@ names it too. It waits up to 3 seconds for the check, and begins with
 `NOT CHECKED` when the check failed or took longer. A second press closes
 the bay all the same, but not within 0.7 seconds of the message.
 `bay close --force` prints what it loses, or `NOT CHECKED`, and then closes
-the bay without asking.
+the bay without asking. When the folder cannot be removed, because a folder in
+it cannot be read for example, the bay is closed and a line beginning
+`Not removed:` says where the folder is.
 
-**"A bay is kept because the remote could not be checked, but `git fetch` works."**
+**"A git command works, but bay says that it fails, or keeps a bay because something could not be checked."**
 Bay removes git's own variables (the list `git rev-parse --local-env-vars`
-prints) from the environment of the git commands it starts, so that a git
+prints, and `GIT_ATTR_SOURCE`) from the environment of the git commands it starts, so that a git
 hook cannot point them at another repository. That list includes
-configuration given by `git -c` or `GIT_CONFIG_COUNT`. If your login to the
-remote depends on such configuration, put it in a git configuration file:
-until then the check fails, and the bay is kept.
+any configuration given by `git -c` or `GIT_CONFIG_COUNT`: `safe.directory`
+in a container, for example, or a login to the remote. If git needs such
+configuration, put it in a git configuration file. Until then the checks
+fail, and the bays are kept.
 
 **"The waiting indicator isn't working."**
 For bell-based detection: ensure `monitor-bell` is on in tmux (it is by

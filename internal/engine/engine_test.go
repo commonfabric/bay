@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -4806,6 +4807,40 @@ func TestForceSaysWhatItLoses(t *testing.T) {
 		}
 	}
 }
+
+// Force says which folder it could not remove, when there is one.
+func TestForceSaysWhichFolderItLeft(t *testing.T) {
+	for _, there := range []bool{true, false} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(bay.Path)
+		if there {
+			_ = os.MkdirAll(bay.Path, 0o755)
+		}
+		eng.Git = noRemoval{eng.Git.(*git.Mock)}
+		var said []string
+		eng.FolderLeft = func(dock, id, path string, err error) {
+			said = append(said, dock+"/"+id+" "+path+" "+err.Error())
+		}
+		var want []string
+		if there {
+			want = []string{"labs/" + bay.ID + " " + bay.Path + " permission denied"}
+		}
+		if err := eng.BayClose("labs", bay.ID, true); err != nil || !slices.Equal(said, want) {
+			t.Errorf("there %v: %q %v", there, said, err)
+		}
+		if _, err := eng.BayShow("labs", bay.ID); err == nil {
+			t.Errorf("there %v: not closed", there)
+		}
+	}
+}
+
+type noRemoval struct{ *git.Mock }
+
+func (noRemoval) RemoveWorktree(string, string, bool) error { return errors.New("permission denied") }
 
 // A folder that is missing is not a worktree with nothing in it while git
 // still has a record of it.

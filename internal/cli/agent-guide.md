@@ -489,7 +489,9 @@ a terminal it asks instead. Do not answer a refusal with `--force`: save what
 is worth keeping (commit and push, tag and push an old commit, copy a file),
 or tell the owner what would be lost and ask. `--done`, `--clean` and `--all`
 skip such a bay and say why; `bay dock close` refuses. `--force` prints what it
-loses on stderr, or `NOT CHECKED`, and closes without asking.
+loses on stderr, or `NOT CHECKED`, and closes without asking. A line beginning
+`Not removed:` names the folder when it could not be removed: the bay is closed,
+and the folder is still there.
 
 Uncommitted files are found by comparing the files with the commit. A file that
 `git status` does not list (`skip-worktree`, `assume-unchanged`,
