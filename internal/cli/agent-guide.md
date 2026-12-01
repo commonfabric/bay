@@ -1179,7 +1179,7 @@ recovers just that dock; outside tmux it recovers every dock. Use
 `bay dock recover <name>` to target one dock from anywhere.
 
 Only single-dock recovery reopens the dock's editor. After recovery of every
-dock in a new tmux session, the editor has no window and stays in `bay tree`
+dock in a new tmux session, an editor not reopened meanwhile has no window and stays in `bay tree`
 until that dock is recovered or `bay edit --dock` runs in it.
 
 #### `bay doctor`

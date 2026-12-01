@@ -65,6 +65,12 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 		if sessionIDChanged {
 			outcome.changed = true
 		}
+		// An editor window is not made here, but one that is open is
+		// recorded. One opened during recovery can have the IDs that were
+		// recorded for another server's.
+		for j := range dock.Surfaces {
+			e.takeOpenEditor(dock.Name, &dock.Surfaces[j], &outcome)
+		}
 		e.cleanPlaceholders(dock.Name)
 		e.recoverDockHostTerminal(dock, &outcome)
 		e.refreshDockWindowNames(dock)
@@ -157,15 +163,8 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 			}
 		}
 
-		// Take the editor that was opened since the record was read.
-		if s.Type == manifest.SurfaceTypeEditor {
-			if winID, found := e.Tmux.FindDockEditorWindow(dock.Name); found {
-				if panes, err := e.Tmux.ListPanes(winID); err == nil && len(panes) > 0 {
-					s.Tmux.WindowID, s.Tmux.PaneID = winID, panes[0].ID
-					outcome.changed = true
-					continue
-				}
-			}
+		if e.takeOpenEditor(dock.Name, s, outcome) {
+			continue
 		}
 
 		// Determine CWD — use the dock's worktree dir if available.
@@ -194,6 +193,27 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 		outcome.recovered = append(outcome.recovered, fmt.Sprintf("dock surface: %s", s.Name))
 		outcome.changed = true
 	}
+}
+
+// takeOpenEditor gives a dock editor's surface the editor window that is open
+// in the dock's session, if there is one.
+func (e *Engine) takeOpenEditor(dockName string, s *manifest.Surface, outcome *recoverOutcome) bool {
+	if s.Type != manifest.SurfaceTypeEditor || s.Tmux == nil {
+		return false
+	}
+	winID, found := e.Tmux.FindDockEditorWindow(dockName)
+	if !found {
+		return false
+	}
+	panes, err := e.Tmux.ListPanes(winID)
+	if err != nil || len(panes) == 0 {
+		return false
+	}
+	if ids := (paneIDs{winID, panes[0].ID}); paneIDsOf(s) != ids {
+		s.Tmux.WindowID, s.Tmux.PaneID = ids.window, ids.pane
+		outcome.changed = true
+	}
+	return true
 }
 
 // restoreFocusedWindow selects the tmux window for the most recently

@@ -241,3 +241,132 @@ func TestDockRecover_RecordsTheOpenEditor(t *testing.T) {
 		t.Errorf("the record has %+v, want window %s", got, editor)
 	}
 }
+
+// After a restart, an editor opened during recovery can get the IDs that the
+// record had for the one before.
+func TestRecover_EditorOpenedWithTheOldIDs(t *testing.T) {
+	open := func(recorded paneIDs) (opened, saved paneIDs) {
+		eng, _ := testEngine(t)
+		mock := eng.Tmux.(*tmux.Mock)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := eng.DockEditorAdd("labs", "vi", dir); err != nil {
+			t.Fatal(err)
+		}
+		editor := func() paneIDs {
+			m, err := eng.LoadManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return paneIDsOf(&m.FindDock("labs").Surfaces[0])
+		}
+		if err := eng.withManifest(func(m *manifest.Manifest) error {
+			a := m.FindDock("labs").Surfaces[0].Tmux
+			a.WindowID, a.PaneID = recorded.window, recorded.pane
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := mock.KillSession("labs"); err != nil {
+			t.Fatal(err)
+		}
+		hook := &editorHook{Interface: mock}
+		hook.run = func() {
+			if err := eng.DockEditorAdd("labs", "vi", dir); err != nil {
+				t.Error(err)
+			}
+			opened = editor()
+		}
+		eng.Tmux = hook
+		if _, err := eng.Recover(); err != nil {
+			t.Fatal(err)
+		}
+		return opened, editor()
+	}
+	want, _ := open(paneIDs{"@901", "%901"})
+	if opened, saved := open(want); opened != want || saved != want {
+		t.Errorf("opened with %v, saved %v, want %v", opened, saved, want)
+	}
+}
+
+// A surface is kept as newer when either ID changed, and loses the
+// conversation of the pane it had before.
+func TestRecoverMerge_NewerSurface(t *testing.T) {
+	for name, now := range map[string]paneIDs{
+		"another pane":   {"@1", "%5"},
+		"another window": {"@5", "%1"},
+	} {
+		dock := func(ids paneIDs) *manifest.Dock {
+			surface := func() manifest.Surface {
+				return manifest.Surface{ID: 1, Name: "one", Session: &manifest.AgentSession{ID: "old"}, Tmux: &manifest.TmuxAttrs{WindowID: ids.window, PaneID: ids.pane}}
+			}
+			return &manifest.Dock{SessionID: "s", Surfaces: []manifest.Surface{surface()},
+				Bays: []manifest.Bay{{ID: "b1001", Path: "/x", Surfaces: []manifest.Surface{surface()}}}}
+		}
+		src := dock(paneIDs{"@1", "%1"})
+		read := recordedPanesOf(src)
+		for _, s := range []*manifest.Surface{&src.Surfaces[0], &src.Bays[0].Surfaces[0]} {
+			s.Tmux.WindowID, s.Tmux.PaneID = "@9", "%9"
+		}
+		dst := dock(now)
+		mergeRecoveredDockRuntimeState(dst, src, read, nil)
+		d, b := &dst.Surfaces[0], &dst.Bays[0].Surfaces[0]
+		if paneIDsOf(d) != now || paneIDsOf(b) != now {
+			t.Errorf("%s: dock surface has %v, bay surface %v, want %v", name, paneIDsOf(d), paneIDsOf(b), now)
+		}
+		if b.Session != nil {
+			t.Errorf("%s: the conversation of the pane before is kept", name)
+		}
+	}
+}
+
+// Both forms compare with the session that the record had when it was read.
+func TestRecover_KeepsBaySurfaceChangedMeanwhile(t *testing.T) {
+	for name, run := range map[string]func(*Engine) error{
+		"all docks": func(e *Engine) error { _, err := e.Recover(); return err },
+		"one dock":  func(e *Engine) error { _, err := e.DockRecover("labs"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			mock := eng.Tmux.(*tmux.Mock)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := mock.KillSession("labs"); err != nil {
+				t.Fatal(err)
+			}
+			want := paneIDs{"@777", "%777"}
+			hook := &editorHook{Interface: mock}
+			hook.run = func() {
+				if err := eng.withManifest(func(m *manifest.Manifest) error {
+					a := m.FindDock("labs").FindBayByID(bay.ID).Surfaces[0].Tmux
+					a.WindowID, a.PaneID = want.window, want.pane
+					return nil
+				}); err != nil {
+					t.Error(err)
+				}
+			}
+			eng.Tmux = hook
+			if err := run(eng); err != nil {
+				t.Fatal(err)
+			}
+			m, err := eng.LoadManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := paneIDsOf(&m.FindDock("labs").FindBayByID(bay.ID).Surfaces[0]); got != want || hook.run != nil {
+				t.Errorf("IDs = %v, want %v", got, want)
+			}
+		})
+	}
+}
