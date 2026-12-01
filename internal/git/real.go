@@ -24,7 +24,7 @@ func NewReal() *Real {
 }
 
 func (r *Real) Clone(url, destPath string) error {
-	cmd := exec.Command("git", "clone", url, destPath)
+	cmd := unbounded("clone", url, destPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git clone: %s: %w", strings.TrimSpace(string(out)), err)
 	}
@@ -50,7 +50,7 @@ func (r *Real) CreateWorktree(repoPath, worktreePath, branch string) error {
 		// Checkout an existing branch. --guess-remote lets git create a
 		// local tracking branch from origin/<branch> when no local branch
 		// exists (common after bay close deletes the local copy).
-		cmd := exec.Command("git", "-C", repoPath, "worktree", "add", "--guess-remote", worktreePath, branch)
+		cmd := unbounded("-C", repoPath, "worktree", "add", "--guess-remote", worktreePath, branch)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("git worktree add: %s: %w", strings.TrimSpace(string(out)), err)
 		}
@@ -62,7 +62,7 @@ func (r *Real) CreateWorktree(repoPath, worktreePath, branch string) error {
 	}
 	// Use origin/<default> so the worktree starts at the latest fetched
 	// commit, not wherever the local branch happens to be.
-	cmd := exec.Command("git", "-C", repoPath, "worktree", "add", "--detach", worktreePath, "origin/"+defaultBranch)
+	cmd := unbounded("-C", repoPath, "worktree", "add", "--detach", worktreePath, "origin/"+defaultBranch)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree add: %s: %w", strings.TrimSpace(string(out)), err)
 	}
@@ -70,7 +70,7 @@ func (r *Real) CreateWorktree(repoPath, worktreePath, branch string) error {
 }
 
 func (r *Real) CheckoutDetach(path, ref string) error {
-	cmd := exec.Command("git", "-C", path, "checkout", "--detach", ref)
+	cmd := unbounded("-C", path, "checkout", "--detach", ref)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git checkout --detach %s: %s: %w", ref, strings.TrimSpace(string(out)), err)
 	}
@@ -82,7 +82,7 @@ func (r *Real) RemoveWorktree(repoPath, worktreePath string, force bool) error {
 	if force {
 		args = append(args, "--force")
 	}
-	cmd := exec.Command("git", args...)
+	cmd := unbounded(args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree remove: %s: %w", strings.TrimSpace(string(out)), err)
 	}
@@ -145,11 +145,11 @@ func recoverableRefs(path string) ([]recoverableRef, error) {
 }
 
 func (r *Real) DiscardWorktreeChanges(path string) error {
-	reset := exec.Command("git", "-C", path, "reset", "--hard", "HEAD")
+	reset := unbounded("-C", path, "reset", "--hard", "HEAD")
 	if out, err := reset.CombinedOutput(); err != nil {
 		return fmt.Errorf("git reset --hard HEAD: %s: %w", strings.TrimSpace(string(out)), err)
 	}
-	clean := exec.Command("git", "-C", path, "clean", "-fd")
+	clean := unbounded("-C", path, "clean", "-fd")
 	if out, err := clean.CombinedOutput(); err != nil {
 		return fmt.Errorf("git clean -fd: %s: %w", strings.TrimSpace(string(out)), err)
 	}
@@ -175,7 +175,7 @@ func currentWorktreeTree(path string) (string, error) {
 
 func runGitWithIndex(path, indexPath string, args ...string) error {
 	cmd := localCmd("git", append([]string{"-C", path}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+indexPath)
+	cmd.Env = append(environ(), "GIT_INDEX_FILE="+indexPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(string(out)), err)
 	}
@@ -184,7 +184,7 @@ func runGitWithIndex(path, indexPath string, args ...string) error {
 
 func gitOutputWithIndex(path, indexPath string, args ...string) (string, error) {
 	cmd := localCmd("git", append([]string{"-C", path}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+indexPath)
+	cmd.Env = append(environ(), "GIT_INDEX_FILE="+indexPath)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
@@ -332,7 +332,7 @@ func localCmd(name string, args ...string) *exec.Cmd { return bounded(localTimeo
 func bounded(d time.Duration, name string, args ...string) *exec.Cmd {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	context.AfterFunc(ctx, cancel)
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := program(ctx, name, args...)
 	cmd.WaitDelay = time.Second
 	return cmd
 }
@@ -497,7 +497,7 @@ func (r *Real) BranchExists(repoPath, branchName string) (bool, error) {
 }
 
 func (r *Real) CreateBranch(path, branchName string) error {
-	cmd := exec.Command("git", "-C", path, "checkout", "-b", branchName)
+	cmd := unbounded("-C", path, "checkout", "-b", branchName)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git checkout -b: %s: %w", strings.TrimSpace(string(out)), err)
 	}
@@ -505,7 +505,7 @@ func (r *Real) CreateBranch(path, branchName string) error {
 }
 
 func (r *Real) DeleteBranch(repoPath, branchName string) error {
-	cmd := exec.Command("git", "-C", repoPath, "branch", "-D", branchName)
+	cmd := unbounded("-C", repoPath, "branch", "-D", branchName)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git branch -D: %s: %w", strings.TrimSpace(string(out)), err)
 	}

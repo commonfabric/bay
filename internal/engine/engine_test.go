@@ -1075,6 +1075,28 @@ func TestBayClose_RefusesCommitsAfterMergedPR(t *testing.T) {
 	}
 }
 
+// squashedGit is a repository whose commits are on the default branch as one
+// squash: no branch of the remote has them, and they are held.
+type squashedGit struct{ *git.Mock }
+
+func (squashedGit) HasUnpushedCommits(string) (bool, error) { return true, nil }
+
+// What decides is whether the commits are held, not whether they are pushed.
+func TestBayClose_AcceptsASquash(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Branch: "fix/squashed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	eng.Git = squashedGit{eng.Git.(*git.Mock)}
+	if err := eng.BayClose("labs", bay.ID, false); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestBayClose_DeletesPushedBranchOnForce(t *testing.T) {
 	eng, _ := testEngine(t)
 

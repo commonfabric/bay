@@ -415,11 +415,14 @@ was given the item, for each bay that:
 - has no uncommitted files. Bay compares the files themselves with the
   commit, so a file that `git status` does not list, because of
   `skip-worktree`, `assume-unchanged` or `status.showUntrackedFiles`, counts.
-  A file with a conflict counts too;
-- has its folder. A bay whose folder is missing is closed only when git has
-  no record of the worktree either, since the folder may have been moved or
-  be on a disk that is not mounted. This holds for every close without
-  force;
+  A file with a conflict counts too, and so does anything in a folder named
+  `.git` that is not a repository, which git never lists. Bay ignores git's
+  own variables (`GIT_DIR` and the like), so a close that a git hook runs
+  looks at the bay it names;
+- has its folder. A bay whose folder is missing is kept, since the folder
+  may have been moved or be on a disk that is not mounted. The exception is
+  a removal that bay began and that was cut off: the bay is closed once git
+  has no record of the worktree either. Otherwise only `--force` closes it;
 - has every commit on the default branch, by history or as equal
   patches, or in a PR merged into the default branch. For an item
   closed as dropped it is enough that the remote has the commits on
@@ -1945,6 +1948,14 @@ names it too. It waits up to 3 seconds for the check, and begins with
 the bay all the same, but not within 0.7 seconds of the message.
 `bay close --force` prints what it loses, or `NOT CHECKED`, and then closes
 the bay without asking.
+
+**"A bay is kept because the remote could not be checked, but `git fetch` works."**
+Bay removes git's own variables (the list `git rev-parse --local-env-vars`
+prints) from the environment of the git commands it starts, so that a git
+hook cannot point them at another repository. That list includes
+configuration given by `git -c` or `GIT_CONFIG_COUNT`. If your login to the
+remote depends on such configuration, put it in a git configuration file:
+until then the check fails, and the bay is kept.
 
 **"The waiting indicator isn't working."**
 For bell-based detection: ensure `monitor-bell` is on in tmux (it is by

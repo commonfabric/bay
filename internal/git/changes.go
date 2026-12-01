@@ -75,6 +75,7 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 	}
 	differ := map[string]bool{}
 	index := map[string]entry{}
+	var submodules []string
 	absent := map[string]bool{} // what a sparse checkout leaves out
 	for line := range strings.SplitSeq(listed, "\x00") {
 		if line == "" {
@@ -90,6 +91,9 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 			differ[name] = true
 		}
 		index[name] = e
+		if e.mode == "160000" {
+			submodules = append(submodules, name)
+		}
 		if f[0] == "S" || f[0] == "s" {
 			absent[name] = true
 		}
@@ -110,9 +114,13 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 		return Changes{}, err
 	}
 	var names []string
+	reported := map[string]bool{} // folders that are repositories of their own
 	for name := range strings.SplitSeq(others, "\x00") {
 		if name != "" {
 			names = append(names, name)
+		}
+		if dir, ok := strings.CutSuffix(name, "/"); ok {
+			reported[dir] = true
 		}
 	}
 	for name := range base {
@@ -123,6 +131,14 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 	}
 	slices.Sort(names)
 	names = slices.Compact(names)
+
+	for _, name := range submodules {
+		reported[name] = true
+	}
+	hidden, err := hiddenFolders(path, reported)
+	if err != nil {
+		return Changes{}, err
+	}
 
 	disk := make([]onDisk, len(names))
 	var wg sync.WaitGroup
@@ -172,12 +188,88 @@ func (r *Real) Changes(path, rev string) (Changes, error) {
 			differ[name] = true
 		}
 	}
+	for _, name := range hidden {
+		content, err := folderHash(filepath.Join(path, name))
+		if err != nil {
+			return Changes{}, err
+		}
+		fmt.Fprintf(sum, " hidden %q %s", name, content)
+		differ[name] = true
+	}
 	found := Changes{Content: hex.EncodeToString(sum.Sum(nil))}
 	for name := range differ {
 		found.Names = append(found.Names, name)
 	}
 	slices.Sort(found.Names)
 	return found, nil
+}
+
+// hiddenFolders finds what is named .git below the worktree's own and holds
+// a file. Git lists nothing of it, unless its folder is a repository, which
+// is in reported, or is ignored, which leaves it to IgnoredFiles.
+func hiddenFolders(path string, reported map[string]bool) ([]string, error) {
+	path, err := filepath.EvalSymlinks(path) // a walk does not follow one
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	err = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && p != path {
+			return nil // removed while the folder was read
+		}
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(path, p)
+		if err != nil {
+			return err
+		}
+		if reported[filepath.ToSlash(rel)] && d.IsDir() {
+			return fs.SkipDir
+		}
+		if !strings.EqualFold(d.Name(), ".git") || p == path {
+			return nil
+		}
+		if filepath.Dir(p) != path {
+			holds, err := holdsFile(p)
+			if err != nil {
+				return err
+			}
+			if holds {
+				found = append(found, filepath.ToSlash(rel))
+			}
+		}
+		if d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	ignored, err := ignoredNames(path)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(found, func(name string) bool {
+		return slices.ContainsFunc(ignored, func(dir string) bool { return strings.HasPrefix(name, dir+"/") })
+	}), nil
+}
+
+// holdsFile reports whether p is, or holds, anything but folders.
+func holdsFile(p string) (bool, error) {
+	found := false
+	err := filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found, err
 }
 
 // treeOf lists the files of a commit.

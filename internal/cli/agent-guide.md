@@ -493,9 +493,11 @@ loses on stderr, or `NOT CHECKED`, and closes without asking.
 
 Uncommitted files are found by comparing the files with the commit. A file that
 `git status` does not list (`skip-worktree`, `assume-unchanged`,
-`status.showUntrackedFiles=no`) counts, and so does one with a conflict. A bay
-whose folder is missing is refused while git still has a record of the worktree:
-`git worktree list` in the dock's checkout shows it. If the folder was moved, run
+`status.showUntrackedFiles=no`) counts, and so does one with a conflict, or
+anything in a folder named `.git` that is not a repository. Git's own variables
+(`GIT_DIR` and the like) do not change which bay is looked at. A bay whose folder
+is missing is refused: `git worktree list` in the dock's checkout shows whether
+git still has a record of it, and `--force` closes it. If the folder was moved, run
 `git worktree repair <new path>` there.
 
 `--tap` holds the close until a second identical invocation within

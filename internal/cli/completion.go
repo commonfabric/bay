@@ -1,10 +1,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/commonfabric/bay/internal/config"
@@ -546,7 +546,7 @@ func branchCompletions(cmd *cobra.Command, args []string, toComplete string) ([]
 
 	// Determine default branch for filtering.
 	defaultBranch := "main"
-	if defOut, defErr := exec.Command("git", "-C", repoPath, "symbolic-ref", "refs/remotes/origin/HEAD").Output(); defErr == nil {
+	if defOut, defErr := gitpkg.Command(context.Background(), "-C", repoPath, "symbolic-ref", "refs/remotes/origin/HEAD").Output(); defErr == nil {
 		parts := strings.Split(strings.TrimSpace(string(defOut)), "/")
 		if len(parts) > 0 {
 			defaultBranch = parts[len(parts)-1]
@@ -574,14 +574,14 @@ func branchCompletions(cmd *cobra.Command, args []string, toComplete string) ([]
 	}
 
 	// Local branches (includes branches bay failed to clean up).
-	if out, err := exec.Command("git", "-C", repoPath, "branch", "--format=%(refname:short)").Output(); err == nil {
+	if out, err := gitpkg.Command(context.Background(), "-C", repoPath, "branch", "--format=%(refname:short)").Output(); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			add(line)
 		}
 	}
 
 	// Remote branches (stripped of origin/ prefix).
-	if out, err := exec.Command("git", "-C", repoPath, "branch", "-r", "--format=%(refname:short)").Output(); err == nil {
+	if out, err := gitpkg.Command(context.Background(), "-C", repoPath, "branch", "-r", "--format=%(refname:short)").Output(); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			add(strings.TrimPrefix(line, "origin/"))
 		}

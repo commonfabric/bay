@@ -100,6 +100,39 @@ func TestReal_ChangesNamesWhatGitStatusHides(t *testing.T) {
 			gitRun(t, "init", "-q", filepath.Join(w, "nested"))
 			write(t, filepath.Join(w, "nested"), "f", "1")
 		}, "nested/"},
+		"a folder named .git that is no repository": {func(t *testing.T, w string) {
+			_ = os.MkdirAll(filepath.Join(w, "notes", ".git", "deep"), 0o755)
+			write(t, w, "notes/.git/deep/draft.txt", "1")
+		}, "notes/.git"},
+		"one in another case": {func(t *testing.T, w string) {
+			_ = os.MkdirAll(filepath.Join(w, "notes", ".GIT"), 0o755)
+			write(t, w, "notes/.GIT/draft.txt", "1")
+		}, "notes/.GIT"},
+		"a file named .git": {func(t *testing.T, w string) {
+			_ = os.Mkdir(filepath.Join(w, "notes"), 0o755)
+			write(t, w, "notes/.git", "1")
+		}, "notes/.git"},
+		"a repository in a folder with tracked files": {func(t *testing.T, w string) {
+			_ = os.Mkdir(filepath.Join(w, "src"), 0o755)
+			write(t, w, "src/f", "1")
+			gitRun(t, "-C", w, "add", "src/f")
+			gitRun(t, "-C", w, "commit", "-q", "-m", "src")
+			gitRun(t, "init", "-q", filepath.Join(w, "src"))
+		}, "src/.git"},
+		"a folder named .git with no file in it": {func(t *testing.T, w string) {
+			_ = os.MkdirAll(filepath.Join(w, "notes", ".git", "deep"), 0o755)
+		}, ""},
+		"one in an ignored folder, which IgnoredFiles counts": {func(t *testing.T, w string) {
+			write(t, w, ".gitignore", "skipped/\n")
+			gitRun(t, "-C", w, "add", ".gitignore")
+			gitRun(t, "-C", w, "commit", "-q", "-m", "ignore")
+			_ = os.MkdirAll(filepath.Join(w, "skipped", ".git"), 0o755)
+			write(t, w, "skipped/.git/draft.txt", "1")
+			found, err := (&Real{}).IgnoredFiles(w, Rebuildable{Dirs: []string{"skipped"}})
+			if err != nil || found.Count != 1 {
+				t.Errorf("ignored: %+v %v", found, err)
+			}
+		}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, w, _ := leftWorld(t)
@@ -128,6 +161,63 @@ func TestReal_ChangesContentReadsANestedRepository(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 		seen[found.Content] = true
+	}
+}
+
+// What a folder named .git holds is part of the worktree's content, also
+// when git lists nothing of it.
+func TestReal_ChangesContentReadsAHiddenFolder(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	dir := filepath.Join(w, "notes", ".git")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, text := range []string{"", "1", "2"} {
+		if text != "" {
+			if err := os.WriteFile(filepath.Join(dir, "f"), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		found, err := (&Real{}).Changes(w, "HEAD")
+		if err != nil || seen[found.Content] {
+			t.Errorf("%q: %v", text, err)
+		}
+		seen[found.Content] = true
+	}
+}
+
+// A worktree reached through a symlink is read too.
+func TestReal_ChangesReadsAHiddenFolderThroughASymlink(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	if err := os.MkdirAll(filepath.Join(w, "notes", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w, "notes", ".git", "f"), []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(w, link); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := (&Real{}).Changes(link, "HEAD"); err != nil || strings.Join(found.Names, "|") != "notes/.git" {
+		t.Errorf("%v %v", found.Names, err)
+	}
+}
+
+// A folder that cannot be read may hold anything.
+func TestReal_ChangesNeedsToReadEveryFolder(t *testing.T) {
+	_, w, _ := leftWorld(t)
+	dir := filepath.Join(w, "closed")
+	if err := os.Mkdir(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("this user reads every folder")
+	}
+	if found, err := (&Real{}).Changes(w, "HEAD"); err == nil {
+		t.Errorf("%+v", found)
 	}
 }
 

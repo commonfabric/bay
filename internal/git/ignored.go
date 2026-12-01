@@ -75,15 +75,9 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 			submodules = append(submodules, name)
 		}
 	}
-	out, err := gitOutput(path, "--no-optional-locks", "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all")
+	names, err := ignoredNames(path)
 	if err != nil {
 		return Ignored{}, err
-	}
-	var names []string
-	for entry := range strings.SplitSeq(out, "\x00") {
-		if name, ok := strings.CutPrefix(entry, "!! "); ok {
-			names = append(names, strings.TrimSuffix(name, "/"))
-		}
 	}
 	for _, name := range submodules {
 		// A submodule that is not checked out is an empty folder.
@@ -131,6 +125,21 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 		found.Hash = hex.EncodeToString(s.hash.Sum(nil))
 	}
 	return found, nil
+}
+
+// ignoredNames lists the files and folders that git ignores in a worktree.
+func ignoredNames(path string) ([]string, error) {
+	out, err := gitOutput(path, "--no-optional-locks", "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for entry := range strings.SplitSeq(out, "\x00") {
+		if name, ok := strings.CutPrefix(entry, "!! "); ok {
+			names = append(names, strings.TrimSuffix(name, "/"))
+		}
+	}
+	return names, nil
 }
 
 type scan struct {
@@ -272,7 +281,7 @@ func (s *scan) rebuildable(name string) (bool, error) {
 // isRepository reports whether an entry marks its folder as a repository,
 // a worktree, or a bare repository.
 func isRepository(p string, d fs.DirEntry) bool {
-	if d.Name() == ".git" {
+	if strings.EqualFold(d.Name(), ".git") {
 		return true
 	}
 	if d.Name() != "HEAD" || d.IsDir() {

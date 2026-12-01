@@ -382,7 +382,7 @@ func outside(path string, commits map[string]bool, revs ...string) (map[string]b
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), networkTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := Command(ctx, args...)
 	cmd.Stdin = strings.NewReader(in.String())
 	out, err := cmd.Output()
 	if err != nil {
@@ -591,8 +591,8 @@ func (r *Real) onDefault(path, remote, base, rev string) (bool, error) {
 func patchIDs(path string, args ...string) (map[string]bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), networkTimeout)
 	defer cancel()
-	show := exec.CommandContext(ctx, "git", append([]string{"-C", path}, args...)...)
-	ids := exec.CommandContext(ctx, "git", "-C", path, "patch-id", "--verbatim")
+	show := Command(ctx, append([]string{"-C", path}, args...)...)
+	ids := Command(ctx, "-C", path, "patch-id", "--verbatim")
 	pipe, err := show.StdoutPipe()
 	if err != nil {
 		return nil, err
