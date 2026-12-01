@@ -530,7 +530,7 @@ func (e *Engine) findGonePanes(m *manifest.Manifest) gonePanes {
 	gone := gonePanes{}
 	for i := range m.Docks {
 		dock := &m.Docks[i]
-		if dock.SessionID == "" || snap.Markers[dock.Name] != dock.SessionID {
+		if snap.Unclear[dock.Name] != "" || dock.SessionID == "" || snap.Markers[dock.Name] != dock.SessionID {
 			continue
 		}
 		panes := map[string]bool{}

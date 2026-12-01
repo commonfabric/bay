@@ -340,3 +340,27 @@ func TestFindCleanupProblem_Error(t *testing.T) {
 		t.Errorf("with no session: %q", got)
 	}
 }
+
+// keepsMarkers is a tmux whose snapshot gives an unclear session its marker.
+type keepsMarkers struct{ *tmux.Mock }
+
+func (k keepsMarkers) PaneSnapshot() (*tmux.PaneSnapshot, error) {
+	snap, err := k.Mock.PaneSnapshot()
+	if err == nil {
+		for session := range snap.Unclear {
+			marker, _ := k.GetSessionOption(session, sessionIDOption)
+			snap.Markers[session] = marker
+		}
+	}
+	return snap, err
+}
+
+// An unclear session's records stay whatever its marker reads.
+func TestSyncAll_UnclearSessionWithMarker(t *testing.T) {
+	eng, mock, bay := syncTestBay(t)
+	mock.KillWindow(bay.Surfaces[0].Tmux.WindowID)
+	mock.PaneSnapshotUnclear = map[string]string{"labs": "why"}
+	eng.Tmux = keepsMarkers{mock}
+	eng.SyncAll()
+	requireUntouched(t, eng)
+}

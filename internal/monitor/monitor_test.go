@@ -1145,3 +1145,28 @@ func TestLogCleanupProblem(t *testing.T) {
 		t.Errorf("logged %q, want %q", got, want)
 	}
 }
+
+// A check logs a cleanup problem.
+func TestCheckOnce_LogsCleanupProblem(t *testing.T) {
+	dir := t.TempDir()
+	mock := tmux.NewMock()
+	mock.NewSession("dev")
+	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
+	manifestPath := createTestManifest(t, dir, winID)
+	patternsPath := filepath.Join(dir, "waiting-patterns.txt")
+	if err := os.WriteFile(patternsPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mon := New(mock, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
+	mon.SetEngine(engine.New(cfg, "", manifestPath, filepath.Join(dir, "archive.json"), mock, git.NewMock()))
+	var out strings.Builder
+	mon.log = &out
+	mock.PaneSnapshotUnclear = map[string]string{"dev": "why"}
+	if err := mon.CheckOnce(); err != nil {
+		t.Fatalf("CheckOnce: %v", err)
+	}
+	if !strings.Contains(out.String(), " cleanup: dock dev: ") {
+		t.Errorf("logged %q", out.String())
+	}
+}

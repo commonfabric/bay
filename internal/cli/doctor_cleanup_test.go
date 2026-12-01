@@ -27,3 +27,18 @@ func TestCheckCleanup(t *testing.T) {
 		t.Errorf("labs unclear: %v, %q", ok, out)
 	}
 }
+
+// Doctor runs the check.
+func TestRunDoctor_Cleanup(t *testing.T) {
+	eng, mockTmux, _ := whoFixtureTmux(t)
+	dir := t.TempDir()
+	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(name, dir)
+	}
+	mockTmux.PaneSnapshotUnclear = map[string]string{"labs": "why"}
+	var out strings.Builder
+	runDoctor(eng, &out)
+	if !strings.Contains(out.String(), "[WARN] bay does not clean up after closed panes: dock labs") {
+		t.Errorf("doctor said:\n%s", out.String())
+	}
+}

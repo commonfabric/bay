@@ -1188,7 +1188,9 @@ Health checks: config validity, dock checkout accessibility, agent availability,
 manifest consistency, monitor status, tmux keybindings, bay awareness
 in dock checkouts, and (when `[describe]` is enabled) auto-description
 summarizer health: it warns after three consecutive summarizer failures,
-with the last error. If bay descriptions stop appearing, run this first.
+with the last error. It also warns when bay cannot tell whether a dock's
+session is its own, or cannot read tmux's panes, and so leaves the records of
+closed panes in place. If bay descriptions stop appearing, run this first.
 
 #### `bay monitor start|stop|status`
 
