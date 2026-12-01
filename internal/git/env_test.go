@@ -51,11 +51,13 @@ func TestReal_NoVariableNamesAnotherRepository(t *testing.T) {
 	}
 }
 
-// Another worktree's index does not hide what is only staged.
-func TestReal_NoVariableNamesAnotherRepositorysIndex(t *testing.T) {
-	_, clean, _ := leftWorld(t)
+// The index of another worktree at the same commit does not hide what is
+// only staged.
+func TestReal_NoVariableNamesAnotherIndex(t *testing.T) {
 	_, w, _ := leftWorld(t)
 	writeCommit(t, w, "a")
+	same := filepath.Join(t.TempDir(), "same")
+	gitRun(t, "-C", w, "worktree", "add", "-q", "--detach", same, "HEAD")
 	p := filepath.Join(w, "a")
 	old, err := os.ReadFile(p)
 	if err != nil {
@@ -69,7 +71,7 @@ func TestReal_NoVariableNamesAnotherRepositorysIndex(t *testing.T) {
 			gitRun(t, "-C", w, "add", "a")
 		}
 	}
-	index, err := gitOutput(clean, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	index, err := gitOutput(same, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
 		t.Fatal(err)
 	}
