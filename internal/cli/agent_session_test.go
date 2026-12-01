@@ -501,6 +501,16 @@ func TestAddClaudeHook_Once(t *testing.T) {
 	}
 }
 
+// An entry of another type does not run its command.
+func TestClaudeHookHasCommand_Type(t *testing.T) {
+	for kind, want := range map[string]bool{"command": true, "prompt": false} {
+		data := `{"hooks":{"E":[{"matcher":"m","hooks":[{"type":"` + kind + `","command":"C"}]}]}}`
+		if got := settingsHaveHook([]byte(data), "E", "C"); got != want {
+			t.Errorf("%s: %v, want %v", kind, got, want)
+		}
+	}
+}
+
 func TestAddClaudeHook_EmptyFile(t *testing.T) {
 	for _, content := range []string{"", " \n\t\r\n"} {
 		p := filepath.Join(t.TempDir(), "settings.json")

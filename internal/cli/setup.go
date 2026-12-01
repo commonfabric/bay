@@ -1876,7 +1876,7 @@ func settingsHaveHook(data []byte, event, command string) bool {
 		list, _ := group["hooks"].([]any)
 		for _, h := range list {
 			hook, _ := h.(map[string]any)
-			if have, ok := hook["command"].(string); ok && sameHook(have, command) {
+			if have, ok := hook["command"].(string); ok && hook["type"] == "command" && sameHook(have, command) {
 				return true
 			}
 		}
