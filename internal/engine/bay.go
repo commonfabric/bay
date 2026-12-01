@@ -1491,6 +1491,9 @@ func (e *Engine) ResolveSelf() (string, string, error) {
 
 // ResolveByWindowID finds the bay that owns the given tmux window ID.
 func (e *Engine) ResolveByWindowID(tmuxWindowID string) (dockName, bayID string, bay *manifest.Bay, err error) {
+	if tmuxWindowID == "" { // a surface with no window has this ID
+		return "", "", nil, fmt.Errorf("no tmux window given")
+	}
 	m, err := e.LoadManifest()
 	if err != nil {
 		return "", "", nil, err

@@ -535,6 +535,34 @@ func TestIntegration_KillSessionKillsWindowsLinkedElsewhere(t *testing.T) {
 	}
 }
 
+// A pane option stays when the pane is respawned, and a pane split from it
+// does not have it.
+func TestIntegration_PaneOption(t *testing.T) {
+	s, win, pane := setupSession(t)
+	r := s.realImplementation(t)
+	get := func(id string) string {
+		t.Helper()
+		v, err := r.GetPaneOption(id, "@bay-launched")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if got := get(pane); got != "" {
+		t.Errorf("before it is set: %q", got)
+	}
+	if err := r.SetPaneOption(pane, "@bay-launched", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RespawnPane(pane, t.TempDir(), "sleep 60"); err != nil {
+		t.Fatal(err)
+	}
+	split := s.split(pane, "v", false)
+	if a, b := get(pane), get(split); a != "1" || b != "" {
+		t.Errorf("respawned pane %q, split pane %q in %s; want 1 and none", a, b, win)
+	}
+}
+
 // TestMain lets the test binary play a process inside a tmux window:
 // with BAY_TEST_KILL_SESSION set, it kills that session from inside it.
 func TestMain(m *testing.M) {
@@ -591,5 +619,14 @@ func TestIntegration_ListPanesReportsStartPath(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("pane %s is not in %+v", pane, panes)
+	}
+}
+
+// TestIntegration_PastListIsEmptyOutsideTheView pins that a message shown
+// anywhere but in the docket view starts at the left.
+func TestIntegration_PastListIsEmptyOutsideTheView(t *testing.T) {
+	s, _, _ := setupSession(t)
+	if got := s.mustCmd("display-message", "-p", PastList+"x"); got != "x" {
+		t.Errorf("PastList outside the view = %q", strings.TrimSuffix(got, "x"))
 	}
 }

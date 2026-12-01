@@ -7,18 +7,20 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // Names of the tmux objects the view uses.
 const (
 	// The sessions' names begin with "_", which bay refuses for a dock.
-	ViewSession  = "_docket"      // holds the window with the sidebar
-	ViewWindow   = "view"         //
-	AuxSession   = "_docket-aux"  // holds the window that shows an item's record
-	RecordWindow = "record"       //
-	DeskSession  = "_docket-desk" // holds the desk agent's window
-	DeskWindow   = "desk"         //
-	KeyTable     = "docket"       // key table of clients attached to ViewSession
+	ViewSession  = tmux.ViewSession // holds the window with the sidebar
+	ViewWindow   = "view"           //
+	AuxSession   = "_docket-aux"    // holds the window that shows an item's record
+	RecordWindow = "record"         //
+	DeskSession  = "_docket-desk"   // holds the desk agent's window
+	DeskWindow   = "desk"           //
+	KeyTable     = "docket"         // key table of clients attached to ViewSession
 	SidebarWidth = 36
 	// A leading "=" makes tmux match the session name exactly. Without it
 	// "_docket" also matches "_docket-desk".
@@ -239,6 +241,8 @@ func (v *View) Setup() error {
 	list := func(key string) []string {
 		return []string{"send-keys", "-t", pane, key}
 	}
+	draws := tmux.ServerDrawsUnderMessages(v.Tmux)
+	message := func(text string) []string { return tmux.MessageArgs(draws, text) }
 	binds := [][]string{
 		// Option-j and Option-k move the keyboard to the right side and go
 		// on to the right side's client, which moves between the panes of
@@ -261,7 +265,7 @@ func (v *View) Setup() error {
 		{"M-!", "send-keys", "-t", pane, "F12", "!"},
 		{"M-g", "select-pane", "-t", pane, "\\;", "send-keys", "-t", pane, "F12", "/"},
 		// Bay's command palette is not offered in the view.
-		{"M-p", "display-message", "not in the docket view"},
+		append([]string{"M-p"}, message("not in the docket view")...),
 		append([]string{"M-N"}, list("F9")...),
 		append([]string{"M-P"}, list("F10")...),
 		append([]string{"M-Space"}, list("F7")...),
@@ -273,8 +277,8 @@ func (v *View) Setup() error {
 		// sent F12, then the digit.
 		// Bookmarks: the next key is read in a table of its own, which
 		// sends the list F12, the list's key and the mark.
-		{"M-'", "switch-client", "-T", markGoTable, "\\;", "display-message", "go to a mark: press its letter, or ' to go back"},
-		{"M-M", "switch-client", "-T", markSetTable, "\\;", "display-message", "mark the shown row: press a letter"},
+		append([]string{"M-'", "switch-client", "-T", markGoTable, "\\;"}, message("go to a mark: press its letter, or ' to go back")...),
+		append([]string{"M-M", "switch-client", "-T", markSetTable, "\\;"}, message("mark the shown row: press a letter")...),
 		// Dragging the line between the panes changes the list's width,
 		// and a double click on that line gives it the first width again.
 		{"MouseDrag1Border", "resize-pane", "-M"},
@@ -308,7 +312,7 @@ func (v *View) Setup() error {
 	if err := v.bindMarks(pane); err != nil {
 		return err
 	}
-	if err := v.bindBayKeys(); err != nil {
+	if err := v.bindBayKeys(draws); err != nil {
 		return err
 	}
 	return v.setAux()
@@ -334,7 +338,7 @@ var auxBlocked = map[string]bool{
 // auxPrefixBindings returns tmux commands that copy the prefix table
 // listed by list-keys into auxPrefixTable. A binding that runs a command
 // of auxBlocked shows a message instead.
-func auxPrefixBindings(listing string) string {
+func auxPrefixBindings(listing string, draws bool) string {
 	var b strings.Builder
 	for _, line := range strings.Split(listing, "\n") {
 		fields := strings.Fields(line)
@@ -348,7 +352,9 @@ func auxPrefixBindings(listing string) string {
 			blocked = blocked || auxBlocked[f]
 		}
 		if blocked {
-			fmt.Fprintf(&b, "bind-key -T %s %s display-message 'not in the docket view: this key acts on the view'\n", auxPrefixTable, key)
+			message := tmux.MessageArgs(draws, "not in the docket view: this key acts on the view")
+			text := len(message) - 1
+			fmt.Fprintf(&b, "bind-key -T %s %s %s '%s'\n", auxPrefixTable, key, strings.Join(message[:text], " "), message[text])
 			continue
 		}
 		fmt.Fprintln(&b, strings.Replace(line, "-T prefix ", "-T "+auxPrefixTable+" ", 1))
@@ -371,7 +377,7 @@ func (v *View) bindAuxPrefix() error {
 	if err != nil {
 		return fmt.Errorf("read the prefix keys: %w", err)
 	}
-	commands := auxPrefixBindings(listing) + v.auxBayKeys()
+	commands := auxPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + v.auxBayKeys()
 	for _, opt := range []string{"prefix", "prefix2"} {
 		out, err := v.Tmux("show-options", "-gv", opt)
 		if key := strings.TrimSpace(out); err == nil && key != "" && key != "None" {
@@ -428,14 +434,18 @@ func chordTable(table string) string { return "docket-" + table }
 // bay command runs from the folder of the bay shown, in the pane the
 // right side's client has current: bay finds its bay from its working
 // directory.
-func bayKeyCommand(k BayKey) string {
+func bayKeyCommand(k BayKey, draws bool) string {
 	if k.Tmux {
 		// A chord's key switches to the view's copy of the table. Bay's
 		// command separates commands as a configuration file does, with
 		// \; . The view passes the command as one argument, in which a
 		// bare ; separates them.
 		command := strings.ReplaceAll(k.Command, "switch-client -T bay-", "switch-client -T "+chordTable("bay-"))
-		return strings.ReplaceAll(command, `\;`, ";")
+		command = strings.ReplaceAll(command, `\;`, ";")
+		if draws {
+			command = tmux.DrawingBinding(command, tmux.PastList)
+		}
+		return command
 	}
 	// display-popup expands formats in its start directory and not in
 	// its shell command; run-shell expands them in its shell command and
@@ -448,7 +458,7 @@ func bayKeyCommand(k BayKey) string {
 
 // bindBayKeys binds bay's keys that run bay, and the chords that lead to
 // them, in the view's key tables.
-func (v *View) bindBayKeys() error {
+func (v *View) bindBayKeys(draws bool) error {
 	chords := map[string]bool{}
 	for _, k := range v.BayKeys {
 		if k.Table != "" {
@@ -469,7 +479,7 @@ func (v *View) bindBayKeys() error {
 		} else if ownKeys[k.Key] {
 			continue
 		}
-		if _, err := v.Tmux("bind-key", "-T", table, k.Key, bayKeyCommand(k)); err != nil {
+		if _, err := v.Tmux("bind-key", "-T", table, k.Key, bayKeyCommand(k, draws)); err != nil {
 			return fmt.Errorf("bind %s: %w", k.Key, err)
 		}
 	}

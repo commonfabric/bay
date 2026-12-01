@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
@@ -157,8 +156,8 @@ func otherAgents() map[string]bool {
 }
 
 // hookPane is surfaceOfCurrentPane. Bay starts an agent before it saves the
-// agent's pane, so a start in a dock's folder waits for a pane that is new
-// and not in the manifest.
+// agent's pane, so a start waits for a pane that is new, that bay
+// may have started a command in, and that is not in the manifest.
 func hookPane(eng *engine.Engine, procs []occupant.Process, h agentSessionHook) (dock, bay, surface string, err error) {
 	deadline := time.Now().Add(h.Wait)
 	dock, bay, surface, err = surfaceOfCurrentPane(eng)
@@ -166,7 +165,7 @@ func hookPane(eng *engine.Engine, procs []occupant.Process, h agentSessionHook) 
 		return dock, bay, surface, err
 	}
 	pane, paneErr := eng.Tmux.CurrentPaneID()
-	if paneErr != nil || !isNewPane(eng, pane, procs, h.Now) || !inDockFolder(eng, pane) {
+	if paneErr != nil || !isNewPane(eng, pane, procs, h.Now) || !isLaunched(eng, pane) {
 		return dock, bay, surface, err
 	}
 	for errors.Is(err, errNotBayPane) && time.Now().Before(deadline) {
@@ -193,43 +192,9 @@ func isNewPane(eng *engine.Engine, pane string, procs []occupant.Process, now ti
 	return false
 }
 
-// inDockFolder reports whether the working directory is a dock's, and the
-// pane is not one that the dock holds outside its bays.
-func inDockFolder(eng *engine.Engine, pane string) bool {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return false
-	}
-	m, err := eng.LoadManifest()
-	if err != nil {
-		return false
-	}
-	in := false
-	for i := range m.Docks {
-		d := &m.Docks[i]
-		for _, s := range d.Surfaces {
-			if s.Tmux != nil && s.Tmux.PaneID == pane {
-				return false
-			}
-		}
-		if d.Path == "" && d.WorktreeDir == "" {
-			continue
-		}
-		for _, dir := range []string{d.Path, d.EffectiveWorktreeDir()} {
-			in = in || dir != "" && within(dir, cwd)
-		}
-	}
-	return in
-}
-
-// within reports whether path is dir or under it, with links resolved.
-func within(dir, path string) bool {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
-	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
-	}
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+// isLaunched reports whether bay may have started a command in the pane: the
+// pane is marked, or tmux cannot say.
+func isLaunched(eng *engine.Engine, pane string) bool {
+	value, err := eng.Tmux.GetPaneOption(pane, engine.LaunchedPaneOption)
+	return err != nil || value == "1"
 }
