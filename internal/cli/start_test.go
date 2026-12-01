@@ -235,3 +235,77 @@ func TestSpinoffRecordsTheDockItRecommends(t *testing.T) {
 		t.Errorf("%v, calls %v", err, f.calls)
 	}
 }
+
+func TestStartSecond(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.startSecond("search", "", "", "review", ""); err == nil || !strings.Contains(err.Error(), "no primary bay") {
+		t.Errorf("with no primary bay: %v", err)
+	}
+	if err := f.start("search", "labs", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.start("search", "labs", "", ""); err == nil || !strings.Contains(err.Error(), "--role") {
+		t.Errorf("the refusal does not name --role: %v", err)
+	}
+	for _, role := range []string{"", "Bad Role", "-x"} {
+		if err := f.startSecond("search", "", "", role, ""); err == nil {
+			t.Errorf("accepted the role %q", role)
+		}
+	}
+	if err := f.startSecond("over", "", "", "review", ""); err == nil {
+		t.Error("started a closed item")
+	}
+	if err := f.startSecond("search", "", "", "review", ""); err != nil {
+		t.Fatal(err)
+	}
+	bay, err := f.eng.BayShow("labs", "b1002")
+	if err != nil || bay.Item != "search" || bay.Role != "review" {
+		t.Fatalf("bay = %+v, %v", bay, err)
+	}
+	f.out.Reset()
+	if err := f.startSecond("search", "", "", "review", "Build it."); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "already has a bay with the role review: labs/b1002") {
+		t.Errorf("output = %q", f.out.String())
+	}
+}
+
+func TestStartShowSecond(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.start("search", "labs", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(f.calls)
+	for prompt, want := range map[string]string{"": secondPrompt("search", "review", "labs/b1001"), "Build it.": "Build it."} {
+		f.out.Reset()
+		if err := f.showSecond("search", "review", prompt); err != nil {
+			t.Fatal(err)
+		}
+		if f.out.String() != want+"\n" {
+			t.Errorf("output = %q", f.out.String())
+		}
+	}
+	if len(f.calls) != calls {
+		t.Error("showing changed docket")
+	}
+}
+
+func TestReadOpening(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "opening")
+	for text, ok := range map[string]bool{"Two\n\nparagraphs\n": true, " \n": false, "-x": false} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, flag := range [][2]string{{"prompt", text}, {"prompt-file", file}} {
+			cmd := newStartCmd()
+			if err := cmd.Flags().Set(flag[0], flag[1]); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readOpening(cmd, text, file)
+			if (err == nil) != ok || ok && got != strings.TrimSpace(text) {
+				t.Errorf("--%s %q: %q, %v", flag[0], text, got, err)
+			}
+		}
+	}
+}

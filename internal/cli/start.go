@@ -55,7 +55,7 @@ func runDocketInput(stdin string, args ...string) error {
 }
 
 func newStartCmd() *cobra.Command {
-	var dock, agent, branch string
+	var dock, agent, branch, role, prompt, promptFile string
 	var show bool
 	cmd := &cobra.Command{
 		Use:   "start <item>",
@@ -74,12 +74,35 @@ or the dock all bays of its area are in, or else the current dock.
 
   bay start view-search               create the bay and start the agent
   bay start view-search --dock labs   in another dock
-  bay start --show view-search        what the agent would be given`,
+  bay start --show view-search        what the agent would be given
+
+With --role, starts a second session on an item that has a primary bay, in
+a bay of its own with that role. It does not take the item over: --prompt
+or --prompt-file is its first instruction, in place of the default one.
+Without --dock, the bay goes in the primary bay's dock.
+
+  bay start view-search --role review
+  bay start view-search --role implementer --prompt-file opening.txt`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := newStarter(cmd.OutOrStdout())
 			if err != nil {
 				return err
+			}
+			if role == "" && (cmd.Flags().Changed("role") || cmd.Flags().Changed("prompt") || cmd.Flags().Changed("prompt-file")) {
+				return fmt.Errorf("--prompt and --prompt-file need --role, and a role is not empty")
+			}
+			if role != "" {
+				if prompt, err = readOpening(cmd, prompt, promptFile); err != nil {
+					return err
+				}
+				if show {
+					return s.showSecond(args[0], role, prompt)
+				}
+				if agent == "default" {
+					agent = ""
+				}
+				return s.startSecond(args[0], dock, agent, role, prompt)
 			}
 			if show {
 				return s.show(args[0])
@@ -102,6 +125,11 @@ or the dock all bays of its area are in, or else the current dock.
 	f.StringVar(&dock, "dock", "", "dock for the bay (default: the item's last or recommended one, its area's, or the current one)")
 	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
 	f.StringVar(&branch, "branch", "", "existing branch to start on (default: the default branch)")
+	f.StringVar(&role, "role", "", "start a second session, in a bay with this role, on an item that has a bay")
+	f.StringVar(&prompt, "prompt", "", "with --role: the first instruction, in place of the default one")
+	f.StringVar(&promptFile, "prompt-file", "", "with --role: a file that holds the first instruction; - for standard input")
+	cmd.MarkFlagsMutuallyExclusive("prompt", "prompt-file")
+	cmd.MarkFlagsMutuallyExclusive("role", "branch")
 	f.BoolVar(&show, "show", false, "print what the agent would be given, and change nothing")
 	return cmd
 }
@@ -334,7 +362,7 @@ func (s starter) start(name, dock, agent, branch string) error {
 	renames := docket.Renames(map[string]docket.Item{item.Name: item})
 	for _, b := range docket.BayLinksFromManifest(m) {
 		if b.Role == "" && docket.Renamed(b.Item, renames) == item.Name {
-			return fmt.Errorf("item %s already has a bay, %s; open an agent there", item.Name, b.Ref)
+			return fmt.Errorf("item %s already has a bay, %s; open an agent there, or start a second session with --role", item.Name, b.Ref)
 		}
 	}
 	prompt := startPrompt(item.Name)
@@ -348,23 +376,139 @@ func (s starter) start(name, dock, agent, branch string) error {
 		}
 		prompt += " The bay is on the branch " + branch + ", which holds earlier work on the item."
 	}
-	bay, err := s.eng.BayNew(engine.BayNewOptions{
-		Dock: dock, Item: item.Name, Agent: agent, RequireAgent: true,
-		Prompt: prompt, Background: true, Branch: branch,
-	})
+	return s.launch(item.Name, engine.BayNewOptions{Dock: dock, Agent: agent, Prompt: prompt, Branch: branch})
+}
+
+// launch creates a bay for the item as opts says, with an agent in it, and
+// records the bay on the item.
+func (s starter) launch(item string, opts engine.BayNewOptions) error {
+	opts.Item, opts.RequireAgent, opts.Background = item, true, true
+	bay, err := s.eng.BayNew(opts)
 	if bay == nil {
 		return err
 	}
 	if err != nil {
 		fmt.Fprintf(s.out, "Warning: %s\n", err)
 	}
-	ref := dock + "/" + bay.ID
-	if err := s.docket("", "site", item.Name, "bay", ref); err != nil {
+	ref := opts.Dock + "/" + bay.ID
+	site := []string{"site", item, "bay", ref}
+	as := ""
+	if opts.Role != "" {
+		site = append(site, "--role", opts.Role)
+		as = " with the role " + opts.Role
+	}
+	if err := s.docket("", site...); err != nil {
 		fmt.Fprintf(s.out, "Warning: the bay was started, but docket did not record it: %s\n", err)
 	}
-	if err := s.docket("", "log", item.Name, "An agent was started on this item in "+ref+"."); err != nil {
+	if err := s.docket("", "log", item, "An agent was started on this item in "+ref+as+"."); err != nil {
 		fmt.Fprintf(s.out, "Warning: %s\n", err)
 	}
-	fmt.Fprintf(s.out, "Started an agent on %s in %s.\n", item.Name, ref)
+	fmt.Fprintf(s.out, "Started an agent on %s in %s%s.\n", item, ref, as)
 	return nil
+}
+
+// readOpening returns the first instruction that --prompt or --prompt-file
+// gives, or "" when neither is given. An instruction that begins with a dash
+// is refused, because the agent's command would take it as an option.
+func readOpening(cmd *cobra.Command, prompt, file string) (string, error) {
+	if !cmd.Flags().Changed("prompt") && !cmd.Flags().Changed("prompt-file") {
+		return "", nil
+	}
+	if cmd.Flags().Changed("prompt-file") {
+		var data []byte
+		var err error
+		if file == "-" {
+			data, err = io.ReadAll(cmd.InOrStdin())
+		} else {
+			data, err = os.ReadFile(file)
+		}
+		if err != nil {
+			return "", err
+		}
+		prompt = string(data)
+	}
+	prompt = strings.TrimSpace(prompt)
+	switch {
+	case prompt == "":
+		return "", fmt.Errorf("the first instruction is empty")
+	case strings.HasPrefix(prompt, "-"):
+		return "", fmt.Errorf("the first instruction begins with a dash, which the agent would take as an option")
+	}
+	return prompt, nil
+}
+
+// secondPrompt is the first instruction of a second session on an item.
+func secondPrompt(item, role, primary string) string {
+	return fmt.Sprintf("You are the %s session for the docket item %s. Its primary session is in the bay %s. "+
+		"Run `docket show %s` and read its record for context. The primary session owns the record: do not change its State or Handoff. "+
+		"Do not begin work until you are given an instruction.", role, item, primary, item)
+}
+
+// second returns the item, its primary bay, and its bays that have the role.
+// It returns an error when a second session cannot start on the item.
+func (s starter) second(name, role string) (item docket.Item, primary string, same []string, err error) {
+	if err = engine.ValidateItemName(role); err != nil {
+		return
+	}
+	if item, err = s.item(name); err != nil {
+		return
+	}
+	if item.Status != "open" {
+		err = fmt.Errorf("item %s is closed", item.Name)
+		return
+	}
+	m, err := s.eng.LoadManifest()
+	if err != nil {
+		return
+	}
+	renames := docket.Renames(map[string]docket.Item{item.Name: item})
+	for _, b := range docket.BayLinksFromManifest(m) {
+		if docket.Renamed(b.Item, renames) != item.Name {
+			continue
+		}
+		switch b.Role {
+		case "":
+			primary = b.Ref
+		case role:
+			same = append(same, b.Ref)
+		}
+	}
+	if primary == "" {
+		err = fmt.Errorf("item %s has no primary bay; start its first session without --role", item.Name)
+	}
+	return
+}
+
+// showSecond prints a second session's first instruction, and changes
+// nothing.
+func (s starter) showSecond(name, role, prompt string) error {
+	item, primary, _, err := s.second(name, role)
+	if err != nil {
+		return err
+	}
+	if prompt == "" {
+		prompt = secondPrompt(item.Name, role, primary)
+	}
+	fmt.Fprintln(s.out, prompt)
+	return nil
+}
+
+// startSecond creates a bay with the role for an item that has a primary
+// bay, and starts an agent in it. With no dock, the primary bay's is used;
+// with no prompt, the default one.
+func (s starter) startSecond(name, dock, agent, role, prompt string) error {
+	item, primary, same, err := s.second(name, role)
+	if err != nil {
+		return err
+	}
+	if dock == "" {
+		dock, _, _ = strings.Cut(primary, "/")
+	}
+	if prompt == "" {
+		prompt = secondPrompt(item.Name, role, primary)
+	}
+	if len(same) > 0 {
+		fmt.Fprintf(s.out, "Item %s already has a bay with the role %s: %s.\n", item.Name, role, strings.Join(same, ", "))
+	}
+	return s.launch(item.Name, engine.BayNewOptions{Dock: dock, Agent: agent, Role: role, Prompt: prompt})
 }
