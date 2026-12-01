@@ -14,6 +14,7 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func TestRunAgentSession(t *testing.T) {
@@ -152,6 +153,7 @@ func TestRunAgentSession_Waits(t *testing.T) {
 		move func(pane string, dockPane bool)
 		mark func(value string)
 		t    *testing.T
+		eng  *engine.Engine
 	}
 	for name, tc := range map[string]struct {
 		change func(f *fixture)
@@ -164,6 +166,7 @@ func TestRunAgentSession_Waits(t *testing.T) {
 		"end":              {func(f *fixture) { f.hook.Event = "end" }, false},
 		"outside the dock": {func(f *fixture) { f.t.Chdir(f.t.TempDir()) }, true},
 		"not bay's pane":   {func(f *fixture) { f.mark("") }, false},
+		"mark unreadable":  {func(f *fixture) { f.eng.Tmux = noPaneOptions{f.eng.Tmux} }, true},
 		"a dock's, marked": {func(f *fixture) { f.move("%none", true) }, true},
 		"under claude": {func(f *fixture) {
 			f.sys.procs = append(f.sys.procs, occupant.Process{PID: 600, PPID: 500, Comm: "claude"})
@@ -181,7 +184,7 @@ func TestRunAgentSession_Waits(t *testing.T) {
 			pane := bay.FindSurface("shell").Tmux.PaneID
 			mockTmux.SetCurrentPaneID(pane)
 			now := time.Now()
-			f := &fixture{t: t, now: now, sys: &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}}
+			f := &fixture{t: t, eng: eng, now: now, sys: &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}}
 			f.sys.procs[0].Start = now
 			f.hook = agentSessionHook{CallerPID: 500, Event: "start", Login: "/l", In: strings.NewReader(`{"session_id":"x"}`), Now: now, Wait: wait}
 			f.move = func(id string, dockPane bool) {
@@ -214,6 +217,39 @@ func TestRunAgentSession_Waits(t *testing.T) {
 				t.Errorf("took %s, waits = %v", took, tc.waits)
 			}
 		})
+	}
+}
+
+// noPaneOptions is a tmux that has no options on panes.
+type noPaneOptions struct{ tmux.Interface }
+
+func (noPaneOptions) GetPaneOption(pane, option string) (string, error) {
+	return "", errors.New("unknown flag -p")
+}
+
+// An entry is the hook only when it runs at every start, or every end.
+func TestSettingsHaveHook_Matcher(t *testing.T) {
+	for matcher, want := range map[string][2]bool{ // start, end
+		``:                                  {true, true},
+		`"matcher":null,`:                   {true, true},
+		`"matcher":"",`:                     {true, true},
+		`"matcher":"*",`:                    {true, true},
+		`"matcher":".*",`:                   {true, true},
+		`"matcher":"startup",`:              {false, false},
+		`"matcher":"startup|resume",`:       {false, false},
+		`"matcher":"startup|resume|clear",`: {false, false},
+		`"matcher":"clear|resume|compact|startup",`: {true, false},
+		`"matcher":"start|resume|clear|compact",`:   {false, false},
+		`"matcher":"(",`: {false, false},
+		`"matcher":7,`:   {false, false},
+	} {
+		for i, event := range []string{"start", "end"} {
+			name := []string{"SessionStart", "SessionEnd"}[i]
+			data := `{"hooks":{"` + name + `":[{` + matcher + `"hooks":[{"type":"command","command":"/x/bay agent-session ` + event + `"}]}]}}`
+			if got := settingsHaveHook([]byte(data), name, "bay agent-session "+event); got != want[i] {
+				t.Errorf("%s %s: got %v, want %v", name, matcher, got, want[i])
+			}
+		}
 	}
 }
 

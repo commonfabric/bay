@@ -222,6 +222,19 @@ func TestRecoverMarksThePane(t *testing.T) {
 	if started != 3 || mark(shell.Tmux.PaneID) != "" {
 		t.Errorf("%d commands started, want 3; the shell's mark is %q", started, mark(shell.Tmux.PaneID))
 	}
+
+	// A pane made again in a window that is still there.
+	started = 0
+	cmd := m.FindDock("labs").FindBayByID(bay.ID).FindSurface(string(manifest.SurfaceTypeCmd))
+	if err := mock.KillPane(cmd.Tmux.PaneID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	if started != 1 {
+		t.Errorf("%d commands started in the window that was there, want 1", started)
+	}
 }
 
 // Surfaces whose panes are not in the window take the panes that are there,

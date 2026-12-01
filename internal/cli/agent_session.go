@@ -156,8 +156,8 @@ func otherAgents() map[string]bool {
 }
 
 // hookPane is surfaceOfCurrentPane. Bay starts an agent before it saves the
-// agent's pane, so a start waits for a pane that is new, that bay started
-// a command in, and that is not in the manifest.
+// agent's pane, so a start waits for a pane that is new, that bay
+// may have started a command in, and that is not in the manifest.
 func hookPane(eng *engine.Engine, procs []occupant.Process, h agentSessionHook) (dock, bay, surface string, err error) {
 	deadline := time.Now().Add(h.Wait)
 	dock, bay, surface, err = surfaceOfCurrentPane(eng)
@@ -192,8 +192,9 @@ func isNewPane(eng *engine.Engine, pane string, procs []occupant.Process, now ti
 	return false
 }
 
-// isLaunched reports whether bay started a command in the pane.
+// isLaunched reports whether bay may have started a command in the pane: the
+// pane is marked, or tmux cannot say.
 func isLaunched(eng *engine.Engine, pane string) bool {
 	value, err := eng.Tmux.GetPaneOption(pane, engine.LaunchedPaneOption)
-	return err == nil && value == "1"
+	return err != nil || value == "1"
 }

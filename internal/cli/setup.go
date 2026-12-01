@@ -1876,12 +1876,45 @@ func settingsHaveHook(data []byte, event, command string) bool {
 		list, _ := group["hooks"].([]any)
 		for _, h := range list {
 			hook, _ := h.(map[string]any)
-			if have, ok := hook["command"].(string); ok && hook["type"] == "command" && sameHook(have, command) {
+			have, ok := hook["command"].(string)
+			if !ok || hook["type"] != "command" || !sameHook(have, command) {
+				continue
+			}
+			if !agentSessionRun.MatchString(command) || runsEveryTime(event, group["matcher"]) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// startSources is the ways a Claude session starts, which the matchers of
+// SessionStart hooks are compared with.
+var startSources = []string{"startup", "resume", "clear", "compact"}
+
+// runsEveryTime reports whether hooks with a matcher run each time the event
+// happens.
+func runsEveryTime(event string, matcher any) bool {
+	if matcher == nil {
+		return true
+	}
+	pattern, ok := matcher.(string)
+	if !ok {
+		return false
+	}
+	if pattern == "" || pattern == "*" || pattern == ".*" {
+		return true
+	}
+	re, err := regexp.Compile("^(?:" + pattern + ")$")
+	if event != "SessionStart" || err != nil {
+		return false
+	}
+	for _, source := range startSources {
+		if !re.MatchString(source) {
+			return false
+		}
+	}
+	return true
 }
 
 // claudeHookGroup is a group of one command.
