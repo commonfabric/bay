@@ -754,6 +754,11 @@ func (m *Mock) DisplayMessage(msg string, durationMs int) error {
 
 func (m *Mock) FindDockEditorWindow(session string) (string, bool) {
 	m.record("FindDockEditorWindow", session)
+	for id, w := range m.windows {
+		if w.session == session && w.options["@bay-dock-editor"] == "1" {
+			return id, true
+		}
+	}
 	return "", false
 }
 

@@ -46,6 +46,7 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 	for i := range m.Docks {
 		dock := &m.Docks[i]
 
+		read := recordedPanesOf(dock)
 		sessionIDChanged, err := e.applyRecoveredSessionID(dock)
 		if err != nil {
 			// One unhealthy dock must not abort the others.
@@ -69,7 +70,7 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 		e.refreshDockWindowNames(dock)
 
 		if outcome.changed {
-			if err := e.mergeRecoveredDockState(dock, outcome.created); err != nil {
+			if err := e.mergeRecoveredDockState(dock, read, outcome.created); err != nil {
 				outcome.errs = append(outcome.errs, fmt.Sprintf("dock %s: save state: %v", dock.Name, err))
 			}
 		}
@@ -100,6 +101,7 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 		return RecoverResult{}, fmt.Errorf("unknown dock %q in manifest", name)
 	}
 
+	read := recordedPanesOf(dock)
 	sessionIDChanged, err := e.applyRecoveredSessionID(dock)
 	if err != nil {
 		return RecoverResult{}, err
@@ -120,7 +122,7 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 	e.refreshDockWindowNames(dock)
 
 	if outcome.changed {
-		if err := e.mergeRecoveredDockState(dock, outcome.created); err != nil {
+		if err := e.mergeRecoveredDockState(dock, read, outcome.created); err != nil {
 			return RecoverResult{}, err
 		}
 	}
@@ -152,6 +154,17 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 			exists, _ := e.Tmux.WindowExists(s.Tmux.WindowID)
 			if exists {
 				continue // already alive
+			}
+		}
+
+		// Take the editor that was opened since the record was read.
+		if s.Type == manifest.SurfaceTypeEditor {
+			if winID, found := e.Tmux.FindDockEditorWindow(dock.Name); found {
+				if panes, err := e.Tmux.ListPanes(winID); err == nil && len(panes) > 0 {
+					s.Tmux.WindowID, s.Tmux.PaneID = winID, panes[0].ID
+					outcome.changed = true
+					continue
+				}
 			}
 		}
 
@@ -510,23 +523,63 @@ func (e *Engine) applyRecoveredSessionID(dock *manifest.Dock) (bool, error) {
 	return changed, nil
 }
 
-func (e *Engine) mergeRecoveredDockState(recovered *manifest.Dock, created map[*manifest.Surface]bool) error {
+func (e *Engine) mergeRecoveredDockState(recovered *manifest.Dock, read recordedPanes, created map[*manifest.Surface]bool) error {
 	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(recovered.Name)
 		if dock == nil {
 			return false, fmt.Errorf("dock %q disappeared during recovery", recovered.Name)
 		}
-		return mergeRecoveredDockRuntimeState(dock, recovered, created), nil
+		return mergeRecoveredDockRuntimeState(dock, recovered, read, created), nil
 	})
 }
 
+// recordedPanes is the session and the pane IDs that a dock's record had when
+// recovery read it.
+type recordedPanes struct {
+	sessionID string
+	ids       map[*manifest.Surface]paneIDs
+}
+
+type paneIDs struct{ window, pane string }
+
+func paneIDsOf(s *manifest.Surface) paneIDs {
+	if s.Tmux == nil {
+		return paneIDs{}
+	}
+	return paneIDs{s.Tmux.WindowID, s.Tmux.PaneID}
+}
+
+func recordedPanesOf(dock *manifest.Dock) recordedPanes {
+	read := recordedPanes{dock.SessionID, map[*manifest.Surface]paneIDs{}}
+	for i := range dock.Surfaces {
+		read.ids[&dock.Surfaces[i]] = paneIDsOf(&dock.Surfaces[i])
+	}
+	for i := range dock.Bays {
+		for j := range dock.Bays[i].Surfaces {
+			s := &dock.Bays[i].Surfaces[j]
+			read.ids[s] = paneIDsOf(s)
+		}
+	}
+	return read
+}
+
 // mergeRecoveredDockRuntimeState copies what recovery found or made in src to
-// dst, the dock as it is now. created is the surfaces of src whose panes
+// dst, the dock as it is now. read is what src's record had when it was read.
+// A surface whose IDs were changed since then keeps them, unless the dock's
+// session was changed to one that is not src's. created is the surfaces of src whose panes
 // recovery made. A dock-level surface that was not remade in a new session
 // gets no pane ID. A conversation that ran in a pane that is gone is dropped;
 // one reported since src was read is kept.
-func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, created map[*manifest.Surface]bool) bool {
+func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, read recordedPanes, created map[*manifest.Surface]bool) bool {
 	changed := false
+	// IDs changed while the record had another session than these two belong
+	// to neither, and beside src's session cleanup would remove their
+	// surfaces. IDs recorded after the read, in a server that ended before
+	// recovery reached the dock, cannot be told from live ones and are kept.
+	sameSession := dst.SessionID == read.sessionID || dst.SessionID == src.SessionID
+	newer := func(d, s *manifest.Surface) bool {
+		return sameSession && paneIDsOf(d) != read.ids[s]
+	}
 
 	if src.SessionID != "" && dst.SessionID != src.SessionID {
 		dst.SessionID = src.SessionID
@@ -547,7 +600,7 @@ func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, created map[*manife
 	for i := range src.Surfaces {
 		s := &src.Surfaces[i]
 		d := dst.FindDockSurface(s.Name)
-		if s.Tmux == nil || d == nil || d.Tmux == nil {
+		if s.Tmux == nil || d == nil || d.Tmux == nil || newer(d, s) {
 			continue
 		}
 		if d.Tmux.WindowID != s.Tmux.WindowID || d.Tmux.PaneID != s.Tmux.PaneID {
@@ -571,6 +624,7 @@ func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, created map[*manife
 			if dstSurface == nil {
 				continue
 			}
+			keep := dstSurface.Tmux != nil && newer(dstSurface, srcSurface)
 			if dstSurface.Tmux == nil {
 				dstSurface.Tmux = &manifest.TmuxAttrs{
 					LayoutGroup: srcSurface.Tmux.LayoutGroup,
@@ -583,6 +637,9 @@ func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, created map[*manife
 			if old := srcSurface.Session; paneGone && old != nil && dstSurface.Session != nil && *dstSurface.Session == *old {
 				dstSurface.Session = nil
 				changed = true
+			}
+			if keep {
+				continue
 			}
 			if dstSurface.Tmux.WindowID != srcSurface.Tmux.WindowID {
 				dstSurface.Tmux.WindowID = srcSurface.Tmux.WindowID

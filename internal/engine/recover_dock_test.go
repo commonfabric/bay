@@ -92,3 +92,152 @@ func TestEmptyIDsMatchNothing(t *testing.T) {
 		t.Errorf("no window ID found bay %s", id)
 	}
 }
+
+// What another command recorded while recovery ran is kept, unless it was
+// recorded for a session that is neither the one before nor recovery's.
+func TestRecoverMerge_KeepsNewerIDs(t *testing.T) {
+	dock := func(session, pane string) *manifest.Dock {
+		surface := func() manifest.Surface {
+			return manifest.Surface{ID: 1, Name: "one", Tmux: &manifest.TmuxAttrs{WindowID: "@" + pane, PaneID: "%" + pane}}
+		}
+		return &manifest.Dock{SessionID: session, Surfaces: []manifest.Surface{surface()},
+			Bays: []manifest.Bay{{ID: "b1001", Path: "/x", Surfaces: []manifest.Surface{surface()}}}}
+	}
+	for name, tc := range map[string]struct{ nowSession, nowPane, wantPane string }{
+		"unchanged":                           {"old", "1", "9"},
+		"changed in the record's session":     {"old", "5", "5"},
+		"changed in recovery's session":       {"new", "5", "5"},
+		"changed in another session":          {"third", "5", "9"},
+		"another session, same IDs":           {"third", "1", "9"},
+		"unchanged IDs, session saved before": {"new", "1", "9"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := dock("old", "1")
+			read := recordedPanesOf(src)
+			src.SessionID = "new"
+			invalidateRecordedTmuxAttrs(src)
+			for _, s := range []*manifest.Surface{&src.Surfaces[0], &src.Bays[0].Surfaces[0]} {
+				s.Tmux.WindowID, s.Tmux.PaneID = "@9", "%9"
+			}
+			dst := dock(tc.nowSession, tc.nowPane)
+			mergeRecoveredDockRuntimeState(dst, src, read, nil)
+			want := paneIDs{"@" + tc.wantPane, "%" + tc.wantPane}
+			if got := paneIDsOf(&dst.Surfaces[0]); got != want {
+				t.Errorf("dock surface has %v, want %v", got, want)
+			}
+			if got := paneIDsOf(&dst.Bays[0].Surfaces[0]); got != want {
+				t.Errorf("bay surface has %v, want %v", got, want)
+			}
+			if dst.SessionID != "new" {
+				t.Errorf("session = %q", dst.SessionID)
+			}
+		})
+	}
+}
+
+// editorHook runs a function once, when recovery makes its first window.
+type editorHook struct {
+	tmux.Interface
+	run func()
+}
+
+func (h *editorHook) NewWindow(session, name, cwd string) (string, error) {
+	if run := h.run; run != nil {
+		h.run = nil
+		run()
+	}
+	return h.Interface.NewWindow(session, name, cwd)
+}
+
+// An editor opened while recovery runs keeps its record, and gets no second
+// window from recovery.
+func TestRecover_EditorOpenedMeanwhile(t *testing.T) {
+	for name, run := range map[string]func(*Engine) error{
+		"all docks": func(e *Engine) error { _, err := e.Recover(); return err },
+		"one dock":  func(e *Engine) error { _, err := e.DockRecover("labs"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			mock := eng.Tmux.(*tmux.Mock)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := eng.DockEditorAdd("labs", "vi", dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := mock.KillSession("labs"); err != nil {
+				t.Fatal(err)
+			}
+			hook := &editorHook{Interface: mock}
+			hook.run = func() {
+				if err := eng.DockEditorAdd("labs", "vi", dir); err != nil {
+					t.Error(err)
+				}
+			}
+			eng.Tmux = hook
+			if err := run(eng); err != nil {
+				t.Fatal(err)
+			}
+			if hook.run != nil {
+				t.Fatal("recovery made no window")
+			}
+			m, err := eng.LoadManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			editor, found := mock.FindDockEditorWindow("labs")
+			if s := m.FindDock("labs").Surfaces; !found || len(s) != 1 || s[0].Tmux.WindowID != editor {
+				t.Errorf("surfaces = %+v, want the editor in %s", s, editor)
+			}
+			windows, err := mock.ListWindows("labs")
+			if err != nil {
+				t.Fatal(err)
+			}
+			editors := 0
+			for _, w := range windows {
+				if v, _ := mock.GetWindowOption(w.ID, "@bay-dock-editor"); v == "1" {
+					editors++
+				}
+			}
+			if editors != 1 {
+				t.Errorf("%d editor windows, want 1", editors)
+			}
+		})
+	}
+}
+
+// An open editor window that the record does not have is recorded, also when
+// recovery has nothing else to save.
+func TestDockRecover_RecordsTheOpenEditor(t *testing.T) {
+	eng, _ := testEngine(t)
+	mock := eng.Tmux.(*tmux.Mock)
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.DockEditorAdd("labs", "vi", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		a := m.FindDock("labs").Surfaces[0].Tmux
+		a.PaneID, a.WindowID = "", ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.DockRecover("labs"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor, found := mock.FindDockEditorWindow("labs")
+	if got := m.FindDock("labs").Surfaces[0].Tmux; !found || got.WindowID != editor || got.PaneID == "" {
+		t.Errorf("the record has %+v, want window %s", got, editor)
+	}
+}
