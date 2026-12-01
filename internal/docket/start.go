@@ -18,6 +18,8 @@ type StartFacts struct {
 	// Last is, for each item whose primary bay was closed, the one last
 	// used. Its keys can be old names of items.
 	Last map[string]ClosedBay
+	// Roles is the role of each bay that has one, by dock/bay.
+	Roles map[string]string
 }
 
 // ClosedBay is a bay that was closed, and the branch it had, if any.
@@ -68,11 +70,16 @@ func NewStartAsk(items map[string]Item, name string, f StartFacts) StartAsk {
 // StartFactsFrom reads the docks from bay's manifest, and the closed bays
 // from its archive.
 func StartFactsFrom(m, archive *manifest.Manifest) StartFacts {
-	f := StartFacts{Last: map[string]ClosedBay{}}
+	f := StartFacts{Last: map[string]ClosedBay{}, Roles: map[string]string{}}
 	if m != nil {
 		for _, d := range m.Docks {
 			if d.Path != "" {
 				f.Docks = append(f.Docks, d.Name)
+			}
+			for _, b := range d.Bays {
+				if b.Role != "" {
+					f.Roles[d.Name+"/"+b.ID] = b.Role
+				}
 			}
 		}
 	}

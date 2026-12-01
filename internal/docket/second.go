@@ -19,9 +19,10 @@ type secondPrompt struct {
 	docks   []string
 	at      int
 	role    string
-	chosen  bool   // the role is settled
-	opening string // the file that holds the edited opening; "" for the default one
-	editing bool   // the opening is being edited
+	roles   map[string]string // the roles of the item's bays, by dock/bay
+	chosen  bool              // the role is settled
+	opening string            // the file that holds the edited opening; "" for the default one
+	editing bool              // the opening is being edited
 }
 
 // primaryBay returns the item's primary bay, or "".
@@ -43,7 +44,10 @@ func newSecondPrompt(items map[string]Item, name string, f StartFacts) *secondPr
 	if !ok || name == RootItem || item.Status != "open" || primary == "" || len(f.Docks) == 0 {
 		return nil
 	}
-	p := &secondPrompt{item: name}
+	p := &secondPrompt{item: name, roles: map[string]string{}}
+	for _, ref := range item.BayRefs() {
+		p.roles[ref] = f.Roles[ref]
+	}
 	if dock, _, _ := strings.Cut(primary, "/"); slices.Contains(f.Docks, dock) {
 		p.docks = append(p.docks, dock)
 	}
@@ -87,6 +91,17 @@ func (p *secondPrompt) key(key string) (open bool, action Action) {
 	return false, None
 }
 
+// same returns the item's bays that already have the role.
+func (p *secondPrompt) same() (refs []string) {
+	for ref, role := range p.roles {
+		if role == p.role {
+			refs = append(refs, ref)
+		}
+	}
+	slices.Sort(refs)
+	return refs
+}
+
 func (p *secondPrompt) request() StartRequest {
 	return StartRequest{Item: p.item, Dock: p.docks[p.at], Role: p.role, Opening: p.opening}
 }
@@ -106,6 +121,9 @@ func (p *secondPrompt) question() keyQuestion {
 			opening = "edited opening"
 		}
 		q.keys = []string{"y", "starts " + p.role + " in " + p.docks[p.at] + ", " + opening, "e", "edits it"}
+		if same := p.same(); len(same) > 0 {
+			q.keys = append([]string{"", "already " + p.role + ": " + strings.Join(same, ", ") + ";"}, q.keys...)
+		}
 		if len(p.docks) > 1 {
 			q.keys = append(q.keys, "tab", "other dock")
 		}

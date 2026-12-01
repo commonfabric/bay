@@ -59,8 +59,9 @@ func newStartCmd() *cobra.Command {
 	var show bool
 	cmd := &cobra.Command{
 		Use:   "start <item>",
-		Short: "Start a session for a docket item that has no bay",
-		Long: `Start a session for a docket item that has no bay.
+		Short: "Start a session for a docket item",
+		Long: `Start a session for a docket item that has no bay, or with --role a
+second session for one that has.
 
 Creates a bay for the item, without leaving the current window, and starts
 an agent in it that begins from the item's record. The item is an open goal

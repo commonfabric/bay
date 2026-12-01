@@ -3,6 +3,8 @@ package docket
 import (
 	"strings"
 	"testing"
+
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 func typeKeys(s *Sidebar, text string) {
@@ -39,6 +41,36 @@ func TestSOnAnItemWithAPrimaryBayAsksForASecondSession(t *testing.T) {
 	}
 	if s.second != nil {
 		t.Error("the prompt still waits")
+	}
+}
+
+func TestSecondSessionNamesTheBaysThatHaveItsRole(t *testing.T) {
+	items, f := startTree()
+	rules := items["rules"]
+	rules.Sites = append(rules.Sites, Site{Kind: "bay", Ref: "loom/b9"}, Site{Kind: "bay", Ref: "labs/b8"})
+	rules.Helpers = map[string]bool{"loom/b9": true, "labs/b8": true}
+	items["rules"] = rules
+	// loom/b7 has the role on another item.
+	f.Roles = map[string]string{"loom/b9": "review", "labs/b8": "review", "loom/b7": "review"}
+	for role, want := range map[string]string{"review": "already review: labs/b8, loom/b9;", "helper": ""} {
+		p := newSecondPrompt(items, "rules", f)
+		for _, r := range role {
+			p.key(string(r))
+		}
+		p.key("enter")
+		text := strings.Join(p.question().keys, " ")
+		if !strings.Contains(text, "starts "+role+" in loom") || !strings.Contains(text, want) ||
+			strings.Contains(text, "already") != (want != "") {
+			t.Errorf("%s: prompt = %s", role, text)
+		}
+	}
+}
+
+func TestStartFactsHoldTheRolesOfBays(t *testing.T) {
+	m := &manifest.Manifest{Docks: []manifest.Dock{{Name: "loom", Path: "/r", Bays: []manifest.Bay{{ID: "b1"}, {ID: "b9", Role: "review"}}}}}
+	f := StartFactsFrom(m, nil)
+	if len(f.Roles) != 1 || f.Roles["loom/b9"] != "review" {
+		t.Errorf("roles = %v", f.Roles)
 	}
 }
 
