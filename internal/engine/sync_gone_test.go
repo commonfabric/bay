@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/git"
@@ -251,4 +252,115 @@ func TestSyncAll_KeepsDockSurfaceWhenSessionChangesAfterTheSnapshot(t *testing.T
 			t.Errorf("session %q: %d dock surfaces, want 1", session, got)
 		}
 	}
+}
+
+// A marked bay is closed by the same loss checks whether or not tmux answers.
+func TestSyncAll_MarkedBayIsCheckedForLoss(t *testing.T) {
+	for name, silence := range map[string]func(*tmux.Mock){
+		"tmux answers":     func(*tmux.Mock) {},
+		"tmux silent":      func(m *tmux.Mock) { m.PaneSnapshotErr = errors.New("no server running") },
+		"session gone":     func(m *tmux.Mock) { m.KillSession("labs") },
+		"session replaced": func(m *tmux.Mock) { m.SetSessionOption("labs", sessionIDOption, "another") },
+	} {
+		for state, tc := range map[string]struct {
+			set  func(*git.Mock, string)
+			kept bool
+		}{
+			"clean":    {func(*git.Mock, string) {}, false},
+			"dirty":    {func(g *git.Mock, path string) { g.SetDirty(path, true) }, true},
+			"unpushed": {func(g *git.Mock, path string) { g.SetUnpushed(path, true) }, true},
+		} {
+			t.Run(name+", "+state, func(t *testing.T) {
+				eng, mock, bay := syncTestBay(t)
+				if err := eng.withManifest(func(m *manifest.Manifest) error {
+					b := m.FindDock("labs").FindBayByID(bay.ID)
+					b.Surfaces, b.PendingCloseAt = nil, 1
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				tc.set(eng.Git.(*git.Mock), bay.Path)
+				silence(mock)
+				eng.SyncAll()
+				m, err := eng.LoadManifest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := m.FindDock("labs").FindBayByID(bay.ID); (got != nil) != tc.kept {
+					t.Errorf("kept = %v, want %v", got != nil, tc.kept)
+				}
+			})
+		}
+	}
+}
+
+// One session that cannot be told keeps its own records only, and is named.
+func TestSyncAll_UnclearSession(t *testing.T) {
+	eng, mock, bay := syncTestBay(t)
+	mock.KillWindow(bay.Surfaces[0].Tmux.WindowID)
+	for _, session := range []string{"elsewhere", "labs"} {
+		mock.PaneSnapshotUnclear = map[string]string{session: "why"}
+		if session == "elsewhere" {
+			if problem := eng.FindCleanupProblem(mustLoad(t, eng)); problem != "" {
+				t.Errorf("a session that is no dock's: %q", problem)
+			}
+			continue
+		}
+		eng.SyncAll()
+		requireUntouched(t, eng)
+		if !strings.Contains(eng.CleanupProblem, "labs") || !strings.Contains(eng.CleanupProblem, "why") {
+			t.Errorf("problem = %q", eng.CleanupProblem)
+		}
+	}
+	mock.PaneSnapshotUnclear = map[string]string{"elsewhere": "why"}
+	eng.SyncAll()
+	if got, err := eng.BayShow("labs", bay.ID); err != nil || len(got.Surfaces) != 0 || eng.CleanupProblem != "" {
+		t.Errorf("bay = %+v, %v, problem %q; want no surfaces and no problem", got, err, eng.CleanupProblem)
+	}
+}
+
+func mustLoad(t *testing.T, eng *Engine) *manifest.Manifest {
+	t.Helper()
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// An unreadable pane list is a problem, unless there is nothing to read.
+func TestFindCleanupProblem_Error(t *testing.T) {
+	eng, mock, _ := syncTestBay(t)
+	mock.PaneSnapshotErr = errors.New("cut short")
+	if got := eng.FindCleanupProblem(mustLoad(t, eng)); !strings.Contains(got, "cut short") {
+		t.Errorf("problem = %q", got)
+	}
+	mock.KillSession("labs")
+	if got := eng.FindCleanupProblem(mustLoad(t, eng)); got != "" {
+		t.Errorf("with no session: %q", got)
+	}
+}
+
+// keepsMarkers is a tmux whose snapshot gives an unclear session its marker.
+type keepsMarkers struct{ *tmux.Mock }
+
+func (k keepsMarkers) PaneSnapshot() (*tmux.PaneSnapshot, error) {
+	snap, err := k.Mock.PaneSnapshot()
+	if err == nil {
+		for session := range snap.Unclear {
+			marker, _ := k.GetSessionOption(session, sessionIDOption)
+			snap.Markers[session] = marker
+		}
+	}
+	return snap, err
+}
+
+// An unclear session's records stay whatever its marker reads.
+func TestSyncAll_UnclearSessionWithMarker(t *testing.T) {
+	eng, mock, bay := syncTestBay(t)
+	mock.KillWindow(bay.Surfaces[0].Tmux.WindowID)
+	mock.PaneSnapshotUnclear = map[string]string{"labs": "why"}
+	eng.Tmux = keepsMarkers{mock}
+	eng.SyncAll()
+	requireUntouched(t, eng)
 }

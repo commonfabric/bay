@@ -13,6 +13,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -93,6 +94,9 @@ type Monitor struct {
 	// Optional — when nil, the monitor still does prompt detection
 	// and PR/merge probing on its own cadence.
 	engine *engine.Engine
+	// cleanupProblem is the engine's CleanupProblem that was logged last.
+	cleanupProblem string
+	log            io.Writer // the monitor's error output
 
 	// tracked records which windows currently carry the monitor's red
 	// window-status-style, so we skip re-applying the style and know which
@@ -137,6 +141,23 @@ func NewWithGit(t tmux.Interface, g git.Interface, manifestPath, patternsPath, p
 // prompt-waiting detection.
 func (m *Monitor) SetEngine(e *engine.Engine) {
 	m.engine = e
+}
+
+// logCleanupProblem writes the engine's cleanup problem when it changes.
+func (m *Monitor) logCleanupProblem() {
+	problem := m.engine.CleanupProblem
+	if problem == m.cleanupProblem {
+		return
+	}
+	m.cleanupProblem = problem
+	if problem == "" {
+		problem = "works again"
+	}
+	w := m.log
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, "%s cleanup: %s\n", time.Now().Format(time.RFC3339), problem)
 }
 
 // SetRuntimeStatus enables monitor-owned runtime metadata.
@@ -267,6 +288,7 @@ func (m *Monitor) CheckOnce() error {
 	// local git call.
 	if m.engine != nil {
 		m.engine.SyncAll()
+		m.logCleanupProblem()
 	}
 	_ = m.prunePrepareLogsIfDue(time.Now())
 
