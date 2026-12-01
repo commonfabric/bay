@@ -87,7 +87,9 @@ const KeysHelp = `In the list:
                   progress, what is left and what finished recently.
                   The choice stays as you move through the list. A row
                   with no window, such as an area without a bay,
-                  always shows its status page. The desk's page is
+                  always shows its status page. So does the row of
+                  an item with more than one bay: each bay's row
+                  below it shows that bay's window. The desk's page is
                   the page for the whole tree and begins with the
                   alerts
   B               show a row for every bay of every item and area,
