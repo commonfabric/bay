@@ -1014,13 +1014,7 @@ func (d *Dock) AddDockSurface(s Surface) (int, error) {
 	if d.FindDockSurface(s.Name) != nil {
 		return 0, fmt.Errorf("dock surface %q already exists in dock %q", s.Name, d.Name)
 	}
-	max := 0
-	for _, s := range d.Surfaces {
-		if s.ID > max {
-			max = s.ID
-		}
-	}
-	s.ID = max + 1
+	s.ID = nextSurfaceID(d.Surfaces)
 	d.Surfaces = append(d.Surfaces, s)
 	return s.ID, nil
 }
@@ -1038,15 +1032,24 @@ func (d *Dock) RemoveDockSurface(name string) error {
 
 // --- Surface operations ---
 
-// NextSurfaceID returns the next surface ID (max+1) for the bay.
-func (b *Bay) NextSurfaceID() int {
-	max := 0
-	for _, s := range b.Surfaces {
-		if s.ID > max {
-			max = s.ID
-		}
+// SurfaceClock gives the time that new surface IDs are made from, in
+// milliseconds.
+var SurfaceClock = func() int { return int(time.Now().UnixMilli()) }
+
+// nextSurfaceID returns the time now, or one more than the highest ID there
+// is if that is more. The ID of a closed surface comes back only if a
+// surface is made when the clock reads no later than that ID.
+func nextSurfaceID(surfaces []Surface) int {
+	id := SurfaceClock()
+	for _, s := range surfaces {
+		id = max(id, s.ID+1)
 	}
-	return max + 1
+	return id
+}
+
+// NextSurfaceID returns the next surface ID for the bay.
+func (b *Bay) NextSurfaceID() int {
+	return nextSurfaceID(b.Surfaces)
 }
 
 // FindSurface returns a pointer to the surface with the given name, or nil.

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNew_ReturnsEmptyManifest(t *testing.T) {
@@ -574,14 +575,80 @@ func TestRemoveBay_PurgesClosedEntriesForBay(t *testing.T) {
 
 // --- Surface operations ---
 
+// setSurfaceClock stops the clock that new surface IDs are made from.
+func setSurfaceClock(t *testing.T, ms int) {
+	t.Helper()
+	old := SurfaceClock
+	SurfaceClock = func() int { return ms }
+	t.Cleanup(func() { SurfaceClock = old })
+}
+
+func TestSurfaceClock(t *testing.T) {
+	before := time.Now().UnixMilli()
+	if got := int64(SurfaceClock()); got < before || got > time.Now().UnixMilli() {
+		t.Errorf("SurfaceClock() = %d, want the time now in milliseconds (%d)", got, before)
+	}
+}
+
 func TestNextSurfaceID_Empty(t *testing.T) {
+	setSurfaceClock(t, 1000)
 	bay := &Bay{}
-	if id := bay.NextSurfaceID(); id != 1 {
-		t.Errorf("NextSurfaceID() = %d, want 1", id)
+	if id := bay.NextSurfaceID(); id != 1000 {
+		t.Errorf("NextSurfaceID() = %d, want 1000", id)
+	}
+}
+
+// An ID is above every ID there is, also when the clock has gone back.
+func TestNextSurfaceID_ClockBehind(t *testing.T) {
+	setSurfaceClock(t, 1000)
+	bay := &Bay{Surfaces: []Surface{{ID: 3}, {ID: 1000}, {ID: 2}}}
+	if id := bay.NextSurfaceID(); id != 1001 {
+		t.Errorf("same millisecond: NextSurfaceID() = %d, want 1001", id)
+	}
+	setSurfaceClock(t, 500)
+	if id := bay.NextSurfaceID(); id != 1001 {
+		t.Errorf("clock behind: NextSurfaceID() = %d, want 1001", id)
+	}
+}
+
+// Closing the newest surface does not free its ID, in a bay or a dock.
+func TestAddSurface_NewestClosed(t *testing.T) {
+	setSurfaceClock(t, 1000)
+	bay := &Bay{Surfaces: []Surface{{ID: 1, Name: "agent"}}}
+	dock := &Dock{}
+	first, err := bay.AddSurface(Surface{Name: "shell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDock, err := dock.AddDockSurface(Surface{Name: "edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bay.RemoveSurface("shell"); err != nil {
+		t.Fatal(err)
+	}
+	if err := dock.RemoveDockSurface("edit"); err != nil {
+		t.Fatal(err)
+	}
+	setSurfaceClock(t, 1001)
+	second, err := bay.AddSurface(Surface{Name: "shell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDock, err := dock.AddDockSurface(Surface{Name: "edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == first || secondDock == firstDock {
+		t.Errorf("ID reused: bay %d then %d, dock %d then %d", first, second, firstDock, secondDock)
+	}
+	if bay.Surfaces[0].ID != 1 {
+		t.Errorf("existing surface renumbered to %d", bay.Surfaces[0].ID)
 	}
 }
 
 func TestNextSurfaceID_WithExisting(t *testing.T) {
+	setSurfaceClock(t, 0)
 	bay := &Bay{
 		Surfaces: []Surface{{ID: 1}, {ID: 3}},
 	}
@@ -623,6 +690,7 @@ func TestFindSurfaceByID(t *testing.T) {
 }
 
 func TestAddSurface(t *testing.T) {
+	setSurfaceClock(t, 1)
 	bay := &Bay{}
 
 	id, err := bay.AddSurface(Surface{
@@ -662,6 +730,7 @@ func TestAddSurface_DuplicateName(t *testing.T) {
 }
 
 func TestAddSurface_IDsNeverReused(t *testing.T) {
+	setSurfaceClock(t, 0)
 	bay := &Bay{
 		Surfaces: []Surface{{ID: 1, Name: "agent"}, {ID: 3, Name: "shell"}},
 	}
