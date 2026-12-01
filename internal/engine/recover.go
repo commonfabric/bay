@@ -440,6 +440,9 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, s *manifest.Surface, tmux
 		}
 	}
 
+	if s.Type != manifest.SurfaceTypeShell {
+		_ = e.Tmux.SetPaneOption(tmuxPaneID, LaunchedPaneOption, "1")
+	}
 	switch s.Type {
 	case manifest.SurfaceTypeAgent:
 		if s.Agent == nil || *s.Agent == "" {
