@@ -64,6 +64,8 @@ type Interface interface {
 	CurrentSession() (string, error)
 	CurrentWindowID() (string, error)
 	CurrentPaneID() (string, error)
+	// CurrentPane reads the current pane with one tmux command.
+	CurrentPane() (CurrentPane, error)
 
 	// WaitingOrBellWindowIDs returns windows in the session that are waiting
 	// for user attention. Two signals are merged because different agents
@@ -116,6 +118,23 @@ type PaneSnapshot struct {
 	// Live has the IDs of the panes, in any session, whose process runs.
 	Live map[string]bool
 }
+
+// CurrentPane is the pane that the calling process runs in.
+type CurrentPane struct {
+	ID  string
+	PID int
+	// Recovery and Address are the RecoveryOption of the pane's session and
+	// the PaneAddressOption of the pane, or "".
+	Recovery, Address string
+}
+
+// PaneAddressOption is the tmux option on a pane that recovery made and has
+// not saved yet. It says which surface the pane is for.
+const PaneAddressOption = "@bay-address"
+
+// RecoveryOption is the tmux option on a session that names the last recovery
+// that ran in it.
+const RecoveryOption = "@bay-recovery"
 
 // Pane represents a tmux pane.
 type Pane struct {

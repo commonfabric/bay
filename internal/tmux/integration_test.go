@@ -672,3 +672,39 @@ func TestIntegration_PaneOptionKeepsItsText(t *testing.T) {
 		t.Errorf("after clearing: %q, %v", got, err)
 	}
 }
+
+// TestIntegration_CurrentPane pins that one command reads the pane and the two
+// options, with the text of the address unchanged.
+func TestIntegration_CurrentPane(t *testing.T) {
+	s, _, pane := setupSession(t)
+	r := s.realImplementation(t)
+	t.Setenv("TMUX", s.socketPath+",1,0")
+	t.Setenv("TMUX_PANE", pane)
+	pid, err := r.GetPanePID(pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := CurrentPane{ID: pane, PID: pid}
+	check := func() {
+		t.Helper()
+		if got, err := r.CurrentPane(); err != nil || got != want {
+			t.Errorf("read %+v, %v; want %+v", got, err, want)
+		}
+	}
+	check()
+	want.Address = `{"dock":"a;b#{pane_id}%H$HOME'\"é\\","surface":1,"pane":"%5","run":"0f"}`
+	if err := r.SetPaneOption(pane, PaneAddressOption, want.Address); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	want.Recovery = "0123abcd"
+	if err := r.SetSessionOption("test", RecoveryOption, want.Recovery); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	want.Address = ""
+	if err := r.SetPaneOption(pane, PaneAddressOption, ""); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

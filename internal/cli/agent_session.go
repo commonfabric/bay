@@ -13,6 +13,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 )
 
@@ -110,12 +111,18 @@ func runAgentSession(eng *engine.Engine, sys occupant.System, h agentSessionHook
 		Start:      proc.Start.Unix(),
 		ReportedAt: h.Now.Unix(),
 	}
-	dockName, bayID, surface, err := surfaceOfCurrentPane(eng)
+	pane, err := eng.Tmux.CurrentPane()
+	if err != nil {
+		return err
+	}
+	dockName, bayID, surface, err := surfaceOfPane(eng, pane.ID)
 	if errors.Is(err, errNotBayPane) {
-		if err := recordByAddress(eng, procs, h.Event, session); !errors.Is(err, engine.ErrNoPaneAddress) {
+		if err := recordByAddress(eng, procs, pane, h.Event, session); !errors.Is(err, engine.ErrNoPaneAddress) {
 			return err
 		}
-		dockName, bayID, surface, err = hookPane(eng, procs, h)
+		if h.Event == "start" {
+			dockName, bayID, surface, err = waitForPane(eng, procs, pane, h, err)
+		}
 	}
 	if errors.Is(err, errNotBayPane) {
 		return nil
@@ -154,16 +161,8 @@ func runAgentSession(eng *engine.Engine, sys occupant.System, h agentSessionHook
 // recordByAddress records the event of a conversation in a pane that recovery
 // has made and not saved yet. It returns engine.ErrNoPaneAddress when the pane
 // is not one, or the conversation's program is not the pane's.
-func recordByAddress(eng *engine.Engine, procs []occupant.Process, event string, session manifest.AgentSession) error {
-	pane, err := eng.Tmux.CurrentPaneID()
-	if err != nil {
-		return engine.ErrNoPaneAddress
-	}
-	pid, err := eng.Tmux.GetPanePID(pane)
-	if err != nil {
-		return engine.ErrNoPaneAddress
-	}
-	if outer := occupant.FindClaude(procs, pid); outer == nil || outer.PID != session.PID {
+func recordByAddress(eng *engine.Engine, procs []occupant.Process, pane tmux.CurrentPane, event string, session manifest.AgentSession) error {
+	if outer := occupant.FindClaude(procs, pane.PID); outer == nil || outer.PID != session.PID {
 		return engine.ErrNoPaneAddress
 	}
 	if event == "end" {
@@ -183,22 +182,18 @@ func otherAgents() map[string]bool {
 	return programs
 }
 
-// hookPane is surfaceOfCurrentPane. Bay starts an agent before it saves the
-// agent's pane, so a start waits for a pane that is new, that bay
-// may have started a command in, and that is not in the manifest.
-func hookPane(eng *engine.Engine, procs []occupant.Process, h agentSessionHook) (dock, bay, surface string, err error) {
+// waitForPane looks for the pane in the manifest again. Bay starts an agent
+// before it saves the agent's pane, so a start waits for a pane that is new,
+// that bay may have started a command in, and that is not in the manifest. It
+// returns notFound when it does not wait.
+func waitForPane(eng *engine.Engine, procs []occupant.Process, pane tmux.CurrentPane, h agentSessionHook, notFound error) (dock, bay, surface string, err error) {
 	deadline := time.Now().Add(h.Wait)
-	dock, bay, surface, err = surfaceOfCurrentPane(eng)
-	if !errors.Is(err, errNotBayPane) || h.Event != "start" {
-		return dock, bay, surface, err
+	if !isNewPane(pane.PID, procs, h.Now) || !isLaunched(eng, pane.ID) {
+		return "", "", "", notFound
 	}
-	pane, paneErr := eng.Tmux.CurrentPaneID()
-	if paneErr != nil || !isNewPane(eng, pane, procs, h.Now) || !isLaunched(eng, pane) {
-		return dock, bay, surface, err
-	}
-	for errors.Is(err, errNotBayPane) && time.Now().Before(deadline) {
+	for err = notFound; errors.Is(err, errNotBayPane) && time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
-		dock, bay, surface, err = surfaceOfPane(eng, pane)
+		dock, bay, surface, err = surfaceOfPane(eng, pane.ID)
 	}
 	return dock, bay, surface, err
 }
@@ -206,11 +201,7 @@ func hookPane(eng *engine.Engine, procs []occupant.Process, h agentSessionHook) 
 // isNewPane reports whether the pane's first process started within
 // newPaneAge of now. A start time up to a second ahead of now counts, as
 // some versions of ps give one.
-func isNewPane(eng *engine.Engine, pane string, procs []occupant.Process, now time.Time) bool {
-	pid, err := eng.Tmux.GetPanePID(pane)
-	if err != nil {
-		return false
-	}
+func isNewPane(pid int, procs []occupant.Process, now time.Time) bool {
 	for _, p := range procs {
 		if p.PID == pid {
 			age := now.Sub(p.Start)

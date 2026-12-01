@@ -264,10 +264,11 @@ func TestRunAgentSession_ByAddress(t *testing.T) {
 		want    string
 		waits   bool
 	}{
-		"held":             {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none"}`, 500, "x", false},
-		"of another pane":  {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%other"}`, 500, "", true},
+		"held":             {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none","run":"r"}`, 500, "x", false},
+		"of another run":   {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none","run":"q"}`, 500, "", true},
+		"of another pane":  {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%other","run":"r"}`, 500, "", true},
 		"none":             {"", 500, "", true},
-		"another's Claude": {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none"}`, 901, "", true},
+		"another's Claude": {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none","run":"r"}`, 901, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eng, mockTmux, pids := whoFixtureTmux(t)
@@ -288,10 +289,13 @@ func TestRunAgentSession_ByAddress(t *testing.T) {
 			if err := manifesttest.Save(filepath.Join(bay.Path, "..", "..", "..", "manifest.json"), m); err != nil {
 				t.Fatal(err)
 			}
-			for option, value := range map[string]string{engine.LaunchedPaneOption: "1", engine.PaneAddressOption: address} {
+			for option, value := range map[string]string{engine.LaunchedPaneOption: "1", tmux.PaneAddressOption: address} {
 				if err := mockTmux.SetPaneOption(pane, option, value); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if err := mockTmux.SetSessionOption("labs", tmux.RecoveryOption, "r"); err != nil {
+				t.Fatal(err)
 			}
 			now := time.Now()
 			sys := &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}
@@ -325,6 +329,68 @@ func TestRunAgentSession_ByAddress(t *testing.T) {
 				t.Errorf("after the end: %+v", s)
 			}
 		})
+	}
+}
+
+// A report by address that cannot be stored is an error, and is not tried
+// another way.
+func TestRunAgentSession_ByAddressLocked(t *testing.T) {
+	eng, mockTmux, pids := whoFixtureTmux(t)
+	bay := sessionBay(t, eng)
+	s := bay.FindSurface("shell")
+	mockTmux.SetCurrentPaneID(s.Tmux.PaneID)
+	path := filepath.Join(bay.Path, "..", "..", "..", "manifest.json")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.FindDock("labs")
+	address := fmt.Sprintf(`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none","run":"r"}`, s.ID, d.SessionID)
+	for _, err := range []error{
+		mockTmux.SetPaneOption(s.Tmux.PaneID, tmux.PaneAddressOption, address),
+		mockTmux.SetSessionOption("labs", tmux.RecoveryOption, "r"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.FindBayByID("b1001").FindSurface("shell").Tmux.PaneID = "%none"
+	if err := manifesttest.Save(path, m); err != nil {
+		t.Fatal(err)
+	}
+	sys := &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}
+	err = manifest.WithLock(path, func() error {
+		return runAgentSession(eng, sys, agentSessionHook{CallerPID: 500, Event: "start", Login: "/l", In: strings.NewReader(`{"session_id":"x"}`), Now: time.Now()})
+	})
+	if !errors.Is(err, manifest.ErrLocked) {
+		t.Errorf("err = %v, want ErrLocked", err)
+	}
+}
+
+// How many tmux commands a hook costs in a pane that bay does not know.
+func TestRunAgentSession_TmuxCallsInAnUnknownPane(t *testing.T) {
+	for event, want := range map[string]int{"start": 2, "end": 1} {
+		eng, mockTmux, pids := whoFixtureTmux(t)
+		windowID, err := mockTmux.NewWindow("labs", "by hand", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		panes, err := mockTmux.ListPanes(windowID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mockTmux.SetCurrentPaneID(panes[0].ID)
+		_ = pids
+		sys := &whoFakeSystem{procs: shellWithClaude(panes[0].PID, 500)}
+		now := time.Now()
+		sys.procs[0].Start = now
+		mockTmux.Calls = nil
+		if err := runAgentSession(eng, sys, agentSessionHook{CallerPID: 500, Event: event, Login: "/l", In: strings.NewReader(`{"session_id":"x"}`), Now: now, Wait: time.Second}); err != nil {
+			t.Fatal(err)
+		}
+		if len(mockTmux.Calls) != want {
+			t.Errorf("%s: %d tmux calls, want %d: %v", event, len(mockTmux.Calls), want, mockTmux.Calls)
+		}
 	}
 }
 

@@ -54,6 +54,7 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 			errs = append(errs, fmt.Sprintf("dock %s: %v", dock.Name, err))
 			continue
 		}
+		e.beginRecovery(dock, &read)
 		if sessionIDChanged {
 			// Server restart or session takeover — recorded pane/window
 			// IDs may collide with foreign panes/windows in the new
@@ -113,6 +114,7 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 	if err != nil {
 		return RecoverResult{}, err
 	}
+	e.beginRecovery(dock, &read)
 	if sessionIDChanged {
 		// See Recover() for why we drop recorded IDs on a session
 		// takeover.
@@ -568,6 +570,7 @@ func (e *Engine) mergeRecoveredDockState(recovered *manifest.Dock, read recorded
 // recovery read it.
 type recordedPanes struct {
 	sessionID string
+	run       string // the recovery's name, "" when it could not be set
 	ids       map[*manifest.Surface]paneIDs
 }
 
@@ -581,7 +584,7 @@ func paneIDsOf(s *manifest.Surface) paneIDs {
 }
 
 func recordedPanesOf(dock *manifest.Dock) recordedPanes {
-	read := recordedPanes{dock.SessionID, map[*manifest.Surface]paneIDs{}}
+	read := recordedPanes{sessionID: dock.SessionID, ids: map[*manifest.Surface]paneIDs{}}
 	for i := range dock.Surfaces {
 		read.ids[&dock.Surfaces[i]] = paneIDsOf(&dock.Surfaces[i])
 	}

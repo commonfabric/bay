@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -51,6 +52,17 @@ func addressSurfaces(t *testing.T, eng *Engine, bayID string) []manifest.Surface
 	return m.FindDock("labs").FindBayByID(bayID).Surfaces
 }
 
+// paneAt is what a hook in the pane reads.
+func paneAt(t *testing.T, mock *tmux.Mock, pane string) tmux.CurrentPane {
+	t.Helper()
+	mock.SetCurrentPaneID(pane)
+	p, err := mock.CurrentPane()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // recoverWith recovers the dock and runs started before each agent's command.
 func recoverWith(t *testing.T, eng *Engine, mock *tmux.Mock, started func(pane string)) {
 	t.Helper()
@@ -70,7 +82,7 @@ func TestRecover_RecordsByAddress(t *testing.T) {
 			var panes []string
 			eng.Tmux = startWatcher{mock, func(pane string) {
 				panes = append(panes, pane)
-				if err := eng.RecordSessionByAddress(pane, manifest.AgentSession{ID: "new " + pane, PID: 2}); err != nil {
+				if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "new " + pane, PID: 2}); err != nil {
 					t.Errorf("%s: %v", pane, err)
 				}
 			}}
@@ -96,11 +108,11 @@ func TestRecover_RecordsByAddress(t *testing.T) {
 				t.Errorf("the shell kept the conversation of its old pane: %+v", s[2].Session)
 			}
 			for _, pane := range panes {
-				if v, err := mock.GetPaneOption(pane, PaneAddressOption); err != nil || v != "" {
+				if v, err := mock.GetPaneOption(pane, tmux.PaneAddressOption); err != nil || v != "" {
 					t.Errorf("the address of %s after the save is %q, %v", pane, v, err)
 				}
 			}
-			if v, _ := mock.GetPaneOption(s[2].Tmux.PaneID, PaneAddressOption); v != "" {
+			if v, _ := mock.GetPaneOption(s[2].Tmux.PaneID, tmux.PaneAddressOption); v != "" {
 				t.Errorf("the shell's pane has the address %q", v)
 			}
 		})
@@ -118,7 +130,7 @@ func TestRecover_RecordsByAddressInAKeptWindow(t *testing.T) {
 	starts := 0
 	recoverWith(t, eng, mock, func(pane string) {
 		starts++
-		if err := eng.RecordSessionByAddress(pane, manifest.AgentSession{ID: "again"}); err != nil {
+		if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "again"}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -133,16 +145,16 @@ func TestPaneAddress_EndsWithTheSave(t *testing.T) {
 	eng, mock, bayID := addressFixture(t)
 	address := map[string]string{}
 	recoverWith(t, eng, mock, func(pane string) {
-		address[pane], _ = mock.GetPaneOption(pane, PaneAddressOption)
+		address[pane], _ = mock.GetPaneOption(pane, tmux.PaneAddressOption)
 	})
 	for pane, value := range address {
 		if value == "" {
 			t.Fatalf("%s had no address when its command started", pane)
 		}
-		if err := mock.SetPaneOption(pane, PaneAddressOption, value); err != nil {
+		if err := mock.SetPaneOption(pane, tmux.PaneAddressOption, value); err != nil {
 			t.Fatal(err)
 		}
-		if err := eng.RecordSessionByAddress(pane, manifest.AgentSession{ID: "late"}); !errors.Is(err, ErrNoPaneAddress) {
+		if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "late"}); !errors.Is(err, ErrNoPaneAddress) {
 			t.Errorf("%s: err = %v, want ErrNoPaneAddress", pane, err)
 		}
 	}
@@ -167,6 +179,9 @@ func TestPaneAddress_Holds(t *testing.T) {
 		"number used again": {func(d *manifest.Dock, b *manifest.Bay) {
 			b.Surfaces[0] = manifest.Surface{ID: b.Surfaces[0].ID, Name: "new", Tmux: &manifest.TmuxAttrs{PaneID: "%88"}}
 		}, false},
+		"made again with the old pane ID": {func(d *manifest.Dock, b *manifest.Bay) {
+			b.Surfaces[0].ID = b.NextSurfaceID()
+		}, false},
 		"bay closed":   {func(d *manifest.Dock, b *manifest.Bay) { b.ID = "b1999" }, false},
 		"dock renamed": {func(d *manifest.Dock, b *manifest.Bay) { d.Name = "other" }, false},
 	} {
@@ -190,8 +205,8 @@ func TestPaneAddress_Holds(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, err := range []error{
-					eng.RecordSessionByAddress(pane, manifest.AgentSession{ID: "x"}),
-					eng.EndSessionByAddress(pane, "x"),
+					eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "x"}),
+					eng.EndSessionByAddress(paneAt(t, mock, pane), "x"),
 				} {
 					if tc.holds != (err == nil) || (err != nil && !errors.Is(err, ErrNoPaneAddress)) {
 						t.Errorf("err = %v, holds = %v", err, tc.holds)
@@ -219,13 +234,13 @@ func TestEndSessionByAddress(t *testing.T) {
 		}
 		first = false
 		session := func() *manifest.AgentSession { return addressSurfaces(t, eng, bayID)[0].Session }
-		if err := eng.RecordSessionByAddress(pane, manifest.AgentSession{ID: "x"}); err != nil {
+		if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "x"}); err != nil {
 			t.Error(err)
 		}
-		if err := eng.EndSessionByAddress(pane, "y"); err != nil || session() == nil {
+		if err := eng.EndSessionByAddress(paneAt(t, mock, pane), "y"); err != nil || session() == nil {
 			t.Errorf("another's end: %v, conversation %+v", err, session())
 		}
-		if err := eng.EndSessionByAddress(pane, "x"); err != nil || session() != nil {
+		if err := eng.EndSessionByAddress(paneAt(t, mock, pane), "x"); err != nil || session() != nil {
 			t.Errorf("its own end: %v, conversation %+v", err, session())
 		}
 	})
@@ -237,14 +252,28 @@ func TestPaneAddress_None(t *testing.T) {
 	recoverWith(t, eng, mock, func(string) {})
 	pane := addressSurfaces(t, eng, bayID)[0].Tmux.PaneID
 	for _, value := range []string{"", "x", "{", `{"surface":"one"}`, "{}"} {
-		if err := mock.SetPaneOption(pane, PaneAddressOption, value); err != nil {
+		if err := mock.SetPaneOption(pane, tmux.PaneAddressOption, value); err != nil {
 			t.Fatal(err)
 		}
-		if err := eng.RecordSessionByAddress(pane, manifest.AgentSession{ID: "x"}); !errors.Is(err, ErrNoPaneAddress) {
+		if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "x"}); !errors.Is(err, ErrNoPaneAddress) {
 			t.Errorf("%q: %v", value, err)
 		}
 	}
-	if err := eng.RecordSessionByAddress("%none", manifest.AgentSession{ID: "x"}); !errors.Is(err, ErrNoPaneAddress) {
+	// An address that names no recovery does not hold where no recovery is
+	// named, whatever the IDs.
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := addressSurfaces(t, eng, bayID)[0]
+	data, err := json.Marshal(paneAddress{Dock: "labs", Bay: bayID, Surface: s.ID, Session: m.FindDock("labs").SessionID, Pane: pane})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.RecordSessionByAddress(tmux.CurrentPane{ID: pane, Address: string(data)}, manifest.AgentSession{ID: "x"}); !errors.Is(err, ErrNoPaneAddress) {
+		t.Errorf("no recovery named: %v", err)
+	}
+	if err := eng.RecordSessionByAddress(tmux.CurrentPane{ID: "%none"}, manifest.AgentSession{ID: "x"}); !errors.Is(err, ErrNoPaneAddress) {
 		t.Errorf("a pane that is not there: %v", err)
 	}
 }
@@ -262,24 +291,153 @@ func TestSetPaneAddress_NeedsNumbers(t *testing.T) {
 		bay   string
 		id    int
 		known bool
+		run   string
 		want  bool
 	}{
-		"both":                {"b1001", 1, true, true},
-		"no bay ID":           {"", 1, true, false},
-		"no surface number":   {"b1001", 0, true, false},
-		"not read beforehand": {"b1001", 1, false, false},
+		"both":                {"b1001", 1, true, "r", true},
+		"no bay ID":           {"", 1, true, "r", false},
+		"no surface number":   {"b1001", 0, true, "r", false},
+		"not read beforehand": {"b1001", 1, false, "r", false},
+		"no recovery name":    {"b1001", 1, true, "", false},
 	} {
-		if err := mock.SetPaneOption(pane, PaneAddressOption, ""); err != nil {
+		if err := mock.SetPaneOption(pane, tmux.PaneAddressOption, ""); err != nil {
 			t.Fatal(err)
 		}
 		s := &manifest.Surface{ID: tc.id, Type: manifest.SurfaceTypeAgent}
-		read := recordedPanes{"s", map[*manifest.Surface]paneIDs{}}
+		read := recordedPanes{sessionID: "s", run: tc.run, ids: map[*manifest.Surface]paneIDs{}}
 		if tc.known {
 			read.ids[s] = paneIDs{"@1", "%1"}
 		}
 		eng.setPaneAddress("labs", &manifest.Bay{ID: tc.bay}, s, pane, read)
-		if v, _ := mock.GetPaneOption(pane, PaneAddressOption); (v != "") != tc.want {
+		if v, _ := mock.GetPaneOption(pane, tmux.PaneAddressOption); (v != "") != tc.want {
 			t.Errorf("%s: address = %q, want one: %v", name, v, tc.want)
 		}
+	}
+}
+
+// An interrupted recovery's addresses end when the next recovery starts, and
+// what they recorded before that is dropped with the panes.
+func TestPaneAddress_EndsWithTheNextRecovery(t *testing.T) {
+	for name, reports := range map[string]bool{"the new agent reports": true, "it does not": false} {
+		t.Run(name, func(t *testing.T) {
+			eng, mock, bayID := addressFixture(t)
+			var old []string
+			m, err := eng.LoadManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A recovery that does not get to its save.
+			d := m.FindDock("labs")
+			read := recordedPanesOf(d)
+			if _, err := eng.applyRecoveredSessionID(d); err != nil {
+				t.Fatal(err)
+			}
+			eng.beginRecovery(d, &read)
+			invalidateRecordedTmuxAttrs(d)
+			eng.Tmux = startWatcher{mock, func(pane string) { old = append(old, pane) }}
+			eng.recoverDockBays(d, m, read)
+			eng.Tmux = mock
+			for _, pane := range old {
+				if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "first"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			late := func() {
+				for _, pane := range old {
+					if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "late"}); !errors.Is(err, ErrNoPaneAddress) {
+						t.Errorf("%s: %v, want ErrNoPaneAddress", pane, err)
+					}
+				}
+			}
+			starts := 0
+			recoverWith(t, eng, mock, func(pane string) {
+				starts++
+				if reports {
+					if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "second"}); err != nil {
+						t.Error(err)
+					}
+				}
+				late()
+			})
+			late()
+			if len(old) != 2 || starts != 2 {
+				t.Fatalf("%d and %d agents started, want 2 each", len(old), starts)
+			}
+			for _, s := range addressSurfaces(t, eng, bayID)[:2] {
+				if got := s.Session; reports != (got != nil) || (got != nil && got.ID != "second") {
+					t.Errorf("%s has the conversation %+v", s.Name, got)
+				}
+			}
+		})
+	}
+}
+
+// What is reported between recovery's read and its start in the dock belongs
+// to a pane before it. A surface that has other IDs by then is not touched.
+func TestBeginRecovery_ReadsConversationsAgain(t *testing.T) {
+	eng, mock, bayID := addressFixture(t)
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.FindDock("labs")
+	read := recordedPanesOf(d)
+	if err := mock.NewSession("labs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		s := m.FindDock("labs").FindBayByID(bayID).Surfaces
+		s[0].Session = &manifest.AgentSession{ID: "since"}
+		s[1].Session = &manifest.AgentSession{ID: "elsewhere"}
+		s[1].Tmux.PaneID = "%77"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eng.beginRecovery(d, &read)
+	s := d.FindBayByID(bayID).Surfaces
+	if read.run == "" || s[0].Session.ID != "since" || s[1].Session.ID != "old-two" {
+		t.Errorf("run %q, conversations %+v, %+v", read.run, s[0].Session, s[1].Session)
+	}
+	if v, _ := mock.GetSessionOption("labs", tmux.RecoveryOption); v != read.run {
+		t.Errorf("the session names %q, want %q", v, read.run)
+	}
+	// Without a session to name it on, there are no addresses.
+	none := recordedPanes{}
+	eng.beginRecovery(&manifest.Dock{Name: "none"}, &none)
+	if none.run != "" {
+		t.Errorf("run = %q, want none", none.run)
+	}
+}
+
+// A save that fails leaves the addresses, which then still hold.
+func TestMergeRecoveredDockState_FailedSaveKeepsAddresses(t *testing.T) {
+	eng, mock, _ := addressFixture(t)
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.FindDock("labs")
+	read := recordedPanesOf(d)
+	if _, err := eng.applyRecoveredSessionID(d); err != nil {
+		t.Fatal(err)
+	}
+	eng.beginRecovery(d, &read)
+	invalidateRecordedTmuxAttrs(d)
+	outcome := eng.recoverDockBays(d, m, read)
+	if err := eng.withManifest(func(m *manifest.Manifest) error { m.FindDock("labs").Name = "other"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.mergeRecoveredDockState(d, read, outcome.created); err == nil {
+		t.Fatal("the save did not fail")
+	}
+	n := 0
+	for s := range outcome.created {
+		if v, _ := mock.GetPaneOption(s.Tmux.PaneID, tmux.PaneAddressOption); v != "" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d addresses are left, want 2", n)
 	}
 }

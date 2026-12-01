@@ -538,6 +538,22 @@ func (r *Real) CurrentPaneID() (string, error) {
 	return currentFormat("#{pane_id}")
 }
 
+func (r *Real) CurrentPane() (CurrentPane, error) {
+	out, err := currentFormat("#{pane_id}\t#{pane_pid}\t#{" + RecoveryOption + "}\t#{" + PaneAddressOption + "}")
+	if err != nil {
+		return CurrentPane{}, err
+	}
+	parts := strings.SplitN(out, "\t", 4)
+	for len(parts) < 4 { // empty options at the end are trimmed
+		parts = append(parts, "")
+	}
+	pid, err := strconv.Atoi(parts[1])
+	if err != nil || !strings.HasPrefix(parts[0], "%") {
+		return CurrentPane{}, fmt.Errorf("unexpected answer for the current pane: %q", out)
+	}
+	return CurrentPane{ID: parts[0], PID: pid, Recovery: parts[2], Address: parts[3]}, nil
+}
+
 // --- Client display ---
 
 // DisplayMessage shows a transient message in the tmux status line. The

@@ -741,6 +741,22 @@ func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
 	return snap, nil
 }
 
+func (m *Mock) CurrentPane() (CurrentPane, error) {
+	m.record("CurrentPane")
+	if !m.currentPaneIDSet {
+		return CurrentPane{}, ErrNotInTmux
+	}
+	p, ok := m.panes[m.currentPaneID]
+	if !ok {
+		return CurrentPane{}, fmt.Errorf("pane %q not found", m.currentPaneID)
+	}
+	c := CurrentPane{ID: p.id, PID: p.pid, Address: p.options[PaneAddressOption]}
+	if w, ok := m.windows[p.windowID]; ok {
+		c.Recovery = m.sessionOptions[w.session][RecoveryOption]
+	}
+	return c, nil
+}
+
 func (m *Mock) GetPaneCursorY(paneID string) (int, error) {
 	m.record("GetPaneCursorY", paneID)
 	p, ok := m.panes[paneID]
