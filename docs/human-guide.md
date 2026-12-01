@@ -1223,7 +1223,9 @@ removes them when it saves. It keeps the list's width in
 `docket-view-width.json` in bay's data folder. The row the right side
 shows is kept in `docket-view-row.json` in bay's data folder, so that a
 list that starts again puts its cursor back on that row; a row whose
-level the list does not show as it starts is brought in. It writes
+level the list does not show as it starts is brought in. The same file
+keeps the areas that are folded, so that a list that starts again folds
+them again; an area above the row it returns to is unfolded. It writes
 nothing else.
 
 ### Infrastructure
