@@ -238,7 +238,16 @@ Use `bay tree --json` for the global hierarchy:
               "type": "agent",
               "backend": "tmux-pane",
               "agent": "claude",
-              "status": "ok"
+              "status": "ok",
+              "session": {
+                "program": "claude",
+                "login": "/Users/dev/.claude2",
+                "id": "f3a365cf-a1d2-4873-bef0-03325066d6a9",
+                "transcript": "/Users/dev/.claude2/projects/-Users-dev-projects-labs-worktrees-b1/f3a365cf-a1d2-4873-bef0-03325066d6a9.jsonl",
+                "pid": 4242,
+                "start": 1764489600,
+                "reported_at": 1764489602
+              }
             },
             {
               "id": 2,
@@ -270,6 +279,10 @@ Field semantics:
   (worktree directory gone).
 - `waiting` — true if any surface in the bay has an agent
   waiting for input.
+- `session` — on a surface, the Claude conversation that reported itself
+  in the pane (also in `bay show --json`). Absent when none has. `ended`
+  is true when its process is no longer running. `start` and `reported_at`
+  are Unix seconds.
 
 Use `bay tree --json --rows` for denormalized rows across the hierarchy
 (easier to filter):
@@ -997,7 +1010,20 @@ alerts (`docket alert`). In a terminal the page stays open and takes keys;
 with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on
 the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
-`docket answer`, `y` runs `docket answer`, and `c` runs `docket clear`.
+`docket answer`, `a` and `y` run `docket answer`, and `c` runs
+`docket clear`.
+
+After the person answers or reverses an entry on the page, the page types
+one line into the Claude session of the bay the entry came from:
+
+    docket: <item> <id> was answered on the status page. Run docket show <item> and act on it.
+
+(`reversed` for a reversal.) The line is from the person's view, not from
+the person. Run `docket show <item>`, read the entry's answer, and act on
+it as on an answer given in the session. An answer that accepts a
+recommendation reads `Accepted the recommendation: <its words>`. An entry
+records the bay it came from when it is asked with `docket ask`; for an
+older entry, `docket claim <item> <id>` run from the bay records it.
 
 ### Surface commands
 

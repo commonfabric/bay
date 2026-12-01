@@ -12,6 +12,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -31,6 +32,9 @@ type Engine struct {
 	// startWorker dispatches a detached prepare-worker process. Tests
 	// override this to record calls without forking.
 	startWorker func(exe string, args []string) error
+
+	// processes returns the processes of the machine.
+	processes func() ([]occupant.Process, error)
 
 	// BaysClosed, when set, is called with the bays other than home that
 	// have been closed, as dock/bay, before their windows are killed. A
@@ -91,6 +95,7 @@ func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmu
 		Tmux:         t,
 		Git:          g,
 		startWorker:  startWorkerProcess,
+		processes:    occupant.RealSystem{}.Processes,
 	}
 }
 

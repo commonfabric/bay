@@ -1175,15 +1175,29 @@ Keys on a status page:
 | `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
 | `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
 | `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
-| `y` | On a trial: accept it (`docket answer <item> <id> accepted`) |
+| `a` | On a question: type your answer under it (`docket answer`). `Esc` gives up the line |
+| `y` | On a trial: accept it (`docket answer <item> <id> accepted`). On a question that gives a recommendation, which the bar shows: accept it (`docket answer <item> <id> "Accepted the recommendation: ..."`) |
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
-| `Enter` | Go to the entry's item in the list and show its window, where a question is answered. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
+| `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
 
 `bay docket status <item> --closing` shows what closing an item would
 ignore: its open questions and trials in full.
+
+After an answer, a trial's acceptance or change, or a reversal, the page
+tells the session that has to act on it. It finds the Claude session in
+the bay the entry came from, as `bay who` does, and types one line into
+it, such as `docket: restart q1 was answered on the status page. Run
+docket show restart and act on it.` The line never carries the answer;
+the session reads that from docket. A busy session queues the line. The
+page types nothing, and says so at its foot, when the entry records no
+bay, when the bay has no Claude session, when the session waits on a
+prompt such as a permission question, or when its input box holds text
+you typed. A dim suggestion in the input box is not typed text; typing
+replaces it. In those cases the answer waits in docket for the session
+to read.
 
 `bay docket status <item>` shows the same page in any terminal, and prints
 it when its output is not a terminal.
@@ -1640,6 +1654,29 @@ data directory (`~/.local/share/bay/monitor.log`, or under
 `$XDG_DATA_HOME/bay`). If that file can't be written, the error
 output is discarded and the monitor still starts. Check that file when
 the monitor stops unexpectedly.
+
+### Which conversation runs in a pane
+
+`bay setup` offers `SessionStart` and `SessionEnd` hooks for
+`~/.claude/settings.json`. They record, on the pane's surface, the program,
+the login's directory, the conversation's id and its transcript file, for an
+agent started by `bay agent` or typed into a shell. A `claude -p` that an
+agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
+shell is recorded while it runs. `bay show --json` and `bay tree --json` give
+the record as `session`. Codex is not recorded yet. A login with a directory
+of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
+that file and leaves the rest of it as it is. It does not change a file that
+is read-only, that has a second name by a hard link, or that is in a folder it
+cannot write to; add the hooks by hand there.
+
+A record whose process has exited has `"ended": true` there, such as
+after an agent was killed. A closed bay's records are kept in the archive,
+marked the same way.
+
+The record is missing in three cases: an agent is stopped (Ctrl-Z), another
+is run in the same pane and ends, and the first is continued; another bay
+command holds the manifest for half a second while the hook runs; or bay
+takes more than 3 seconds to save a pane it has just opened.
 
 ## Listing views
 
