@@ -15,7 +15,7 @@ type PageView struct {
 	chosen int    // the index of the chosen entry in page.Entries; -1 when there is none
 	top    int    // first line drawn
 	body   int    // lines the last Render had room for
-	typing string // what the line being typed is for: "reverse", "change" or "clear"; else ""
+	typing string // what the line being typed is for: "answer", "reverse", "change" or "clear"; else ""
 	typed  string // the line typed so far
 	// typingOn is the entry the line being typed is for. It is the entry
 	// chosen when the typing began, whatever is chosen when it ends.
@@ -33,7 +33,8 @@ const (
 	// PageNone needs nothing beyond a redraw.
 	PageNone PageAction = iota
 	// PageRun asks the caller to run docket with Request().Args and to
-	// build the page again.
+	// build the page again. When Request().Tell is set and docket succeeds,
+	// the caller also tells the session of Request().Entry's bay.
 	PageRun
 	// PageGo asks the caller to have the list go to the item
 	// Request().Item and show its window.
@@ -57,8 +58,12 @@ const (
 
 // PageRequest says what a PageAction is about.
 type PageRequest struct {
-	Args  []string     // for PageRun, docket's arguments
-	Item  string       // for PageGo, the item to go to
+	Args []string // for PageRun, docket's arguments
+	Item string   // for PageGo, the item to go to
+	// Tell is set for a PageRun that answers or reverses Entry, which the
+	// session that opened it has to act on.
+	Tell  bool
+	Entry PageEntry
 	Start StartRequest // for PageStart, the session to start
 }
 
@@ -252,12 +257,27 @@ func (v *PageView) Key(key string) PageAction {
 		v.request.Args = []string{"dismiss", entry.Item, entry.ID}
 		return PageRun
 	case "y":
-		if !chosen || entry.Kind != KindTrial {
-			v.notice = "y accepts a trial; choose one with j and k"
+		switch {
+		case chosen && entry.Kind == KindTrial:
+			v.request.Args = []string{"answer", entry.Item, entry.ID, "accepted"}
+		case chosen && entry.Kind == KindQuestion && entry.Recommended != "":
+			v.request.Args = []string{"answer", "--", entry.Item, entry.ID,
+				"Accepted the recommendation: " + entry.Recommended}
+		case chosen && entry.Kind == KindQuestion:
+			v.notice = "this question gives no recommendation to accept; a types an answer"
+			return PageNone
+		default:
+			v.notice = "y accepts a trial or a question's recommendation; choose one with j and k"
+			return PageNone
+		}
+		v.request.Tell, v.request.Entry = true, entry
+		return PageRun
+	case "a":
+		if !chosen || entry.Kind != KindQuestion {
+			v.notice = "a answers a question; choose one with j and k"
 			break
 		}
-		v.request.Args = []string{"answer", entry.Item, entry.ID, "accepted"}
-		return PageRun
+		v.typing, v.typingOn = "answer", entry
 	case "r":
 		switch {
 		case chosen && entry.Kind == KindDecision:
@@ -294,7 +314,10 @@ func (v *PageView) typeLine(key string) PageAction {
 		// "--" ends docket's options, so that a line that begins with a
 		// dash is taken as text.
 		entry := v.typingOn
+		v.request.Tell, v.request.Entry = v.typing != "clear", entry
 		switch v.typing {
+		case "answer":
+			v.request.Args = []string{"answer", "--", entry.Item, entry.ID, text}
 		case "reverse":
 			v.request.Args = []string{"reverse", "--", entry.Item, entry.ID, text}
 		case "change":
@@ -314,6 +337,7 @@ func (v *PageView) typeLine(key string) PageAction {
 
 // typingLabels says what each line being typed is for.
 var typingLabels = map[string]string{
+	"answer":  "your answer: ",
 	"reverse": "what to do instead: ",
 	"change":  "what to change: ",
 	"clear":   "what fixed it: ",
@@ -366,8 +390,10 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 			hints = append(hints, "y", "accept", "r", "say what to change", "enter", "its item")
 		case chosen && entry.Kind == KindAlert:
 			hints = append(hints, "c", "clear", "enter", "the item that owns the fix")
+		case chosen && entry.Recommended != "":
+			hints = append(hints, "a", "answer", "y", "accept: "+short(entry.Recommended, 30), "enter", "its item")
 		case chosen:
-			hints = append(hints, "enter", "go to its item to answer")
+			hints = append(hints, "a", "answer", "enter", "its item")
 		default:
 			hints = []string{"j k", "scroll", "enter", "the window"}
 		}

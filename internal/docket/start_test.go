@@ -265,6 +265,39 @@ func TestAStatusPageStartsASessionThroughTheList(t *testing.T) {
 	}
 }
 
+func TestTheKeysOfAStartPromptAndOfAnAnswerAreKeptApart(t *testing.T) {
+	items, f := startTree()
+	page := Page{
+		Start:   NewStartAsk(items, "cache", f),
+		Entries: []PageEntry{{Item: "cache", ID: "q1", Kind: KindQuestion, Recommended: "Use A"}},
+	}
+	v := NewPageView("cache")
+	v.SetPage(page)
+	v.Key("S")
+	if a := v.Key("y"); a != PageStart || v.Request().Args != nil || v.Request().Tell {
+		t.Errorf("y while S asks: %v, %+v", a, v.Request())
+	}
+	if a := v.Key("y"); a != PageRun || !v.Request().Tell || v.Request().Start != (StartRequest{}) {
+		t.Errorf("y with no prompt: %v, %+v", a, v.Request())
+	}
+	v.Key("a")
+	if a := v.Key("S"); a != PageNone || v.typed != "S" || v.starting != nil {
+		t.Errorf("S in an answer: %v, %q", a, v.typed)
+	}
+	// An answer begun while a branch is checked gives the check up.
+	v.Key("esc")
+	page.Start.Branch = "left"
+	v.SetPage(page)
+	if a := v.Key("S"); a != PageCheck {
+		t.Fatalf("S: %v", a)
+	}
+	v.Key("a")
+	v.BranchChecked(v.StartAsk(), true)
+	if v.typing != "answer" || v.starting != nil {
+		t.Errorf("after the check: typing %q, prompt %v", v.typing, v.starting)
+	}
+}
+
 func TestASessionIsShownOnlyWhileTheCursorIsOnItsRow(t *testing.T) {
 	s := startList(t, "cache")
 	if !s.CanShowStarted("cache") || s.CanShowStarted("rules") {

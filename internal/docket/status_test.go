@@ -615,8 +615,24 @@ func TestAStatusPagesKeysActOnTheChosenEntry(t *testing.T) {
 	if _, cursor := v.Render(200, 40); cursor != page.Entries[0].Line {
 		t.Errorf("cursor at line %d, want %d", cursor, page.Entries[0].Line)
 	}
-	if !strings.Contains(bar(), "go to its item to answer") {
-		t.Errorf("bar on a question: %q", bar())
+	if !strings.Contains(bar(), "a answer") || strings.Contains(bar(), "accept") {
+		t.Errorf("bar on a question with no recommendation: %q", bar())
+	}
+	if a := v.Key("y"); a != PageNone || !strings.Contains(bar(), "gives no recommendation") {
+		t.Errorf("y on a question with no recommendation: %v %q", a, bar())
+	}
+	// a types an answer under the question, and the session that asked it
+	// is to be told.
+	v.Key("a")
+	for _, key := range []string{"y", "e", "s"} {
+		v.Key(key)
+	}
+	if !strings.Contains(bar(), "your answer: yes_") {
+		t.Errorf("bar while answering: %q", bar())
+	}
+	if a := v.Key("enter"); a != PageRun || args() != "answer|--|restart|q1|yes" || !v.Request().Tell ||
+		v.Request().Entry.Bay != "loom/b7" {
+		t.Errorf("a on a question: %v %+v", a, v.Request())
 	}
 	if a := v.Key("d"); a != PageNone || !strings.Contains(bar(), "d dismisses a decision") {
 		t.Errorf("d on a question: %v %q", a, bar())
@@ -626,7 +642,7 @@ func TestAStatusPagesKeysActOnTheChosenEntry(t *testing.T) {
 	}
 	// The trial: y accepts it, r says what to change.
 	v.Key("j")
-	if a := v.Key("y"); a != PageRun || args() != "answer|restart|t2|accepted" {
+	if a := v.Key("y"); a != PageRun || args() != "answer|restart|t2|accepted" || !v.Request().Tell {
 		t.Errorf("y on a trial: %v %s", a, args())
 	}
 	v.Key("r")
@@ -643,7 +659,7 @@ func TestAStatusPagesKeysActOnTheChosenEntry(t *testing.T) {
 	}
 	// The decision: d dismisses it, r reverses it, and Esc gives up a line.
 	v.Key("j")
-	if a := v.Key("d"); a != PageRun || args() != "dismiss|restart|d3" {
+	if a := v.Key("d"); a != PageRun || args() != "dismiss|restart|d3" || v.Request().Tell {
 		t.Errorf("d on a decision: %v %s", a, args())
 	}
 	v.Key("r")
@@ -685,6 +701,38 @@ func TestAStatusPagesKeysActOnTheChosenEntry(t *testing.T) {
 	v.Key("o")
 	if lines, _ := v.Render(200, 40); !strings.Contains(lines[0].String(), "restart") {
 		t.Errorf("the page did not come back: %q", lines[0].String())
+	}
+}
+
+func TestYAcceptsAQuestionsRecommendation(t *testing.T) {
+	v := NewPageView("restart")
+	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
+		Kind: KindQuestion, Bay: "loom/b7", Recommended: Recommendation("Merge now? Recommended: (a), medium confidence.")}}})
+	lines, _ := v.Render(200, 6)
+	if bar := lines[len(lines)-1].String(); !strings.Contains(bar, "y accept: (a)") {
+		t.Errorf("bar: %q", bar)
+	}
+	if a := v.Key("y"); a != PageRun || strings.Join(v.Request().Args, "|") != "answer|--|restart|q2|Accepted the recommendation: (a)" ||
+		!v.Request().Tell {
+		t.Errorf("y: %v %+v", a, v.Request())
+	}
+}
+
+func TestRecommendationFindsTheWordsOfAQuestionsRecommendation(t *testing.T) {
+	cases := map[string]string{
+		"Context: x. Options: (a) one. (b) two. Recommended: (a), medium confidence.": "(a)",
+		"Which? Recommendation: Option B. T1 changes no stored shape.":                "Option B",
+		"Merge it? Recommendation: merge.":                                            "merge",
+		"Close it? I recommend closing it; later work gets its own item.":             "closing it; later work gets its own item",
+		"Fix it (recommended), or leave it?":                                          "the option marked recommended",
+		"Which? Recommendation pending b21's answers.":                                "",
+		"Which port?": "",
+		"Go on?\n\nRecommendation: B.\nConfidence: high.": "B",
+	}
+	for text, want := range cases {
+		if got := Recommendation(text); got != want {
+			t.Errorf("Recommendation(%q) = %q, want %q", text, got, want)
+		}
 	}
 }
 
