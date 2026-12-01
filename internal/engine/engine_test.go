@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -780,6 +781,49 @@ func TestSurfaceAdd_UnknownAgentFailsWithoutPersistingSurface(t *testing.T) {
 	}
 	if got := len(bay.Surfaces); got != 1 {
 		t.Fatalf("surfaces = %d, want 1", got)
+	}
+}
+
+// A program that tmux refuses to start leaves no surface, window or pane. A
+// session with no other window than an unused placeholder keeps a placeholder.
+func TestSurfaceAdd_RefusedStartIsRolledBack(t *testing.T) {
+	for _, split := range []string{"", "v"} {
+		eng, _ := testEngine(t)
+		if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+			t.Fatal(err)
+		}
+		mock := eng.Tmux.(*tmux.Mock)
+		windows, err := mock.ListWindows("labs")
+		if err != nil || len(windows) != 1 {
+			t.Fatalf("windows = %v, %v", windows, err)
+		}
+		only := windows[0].ID
+		if split == "" {
+			if err := mock.SetWindowOption(only, "@bay-placeholder", "1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mock.RespawnPaneErr = errors.New("command too long")
+		err = eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001",
+			Type: manifest.SurfaceTypeCmd, Name: "run", Command: "make", SplitDir: split})
+		if err == nil || !strings.Contains(err.Error(), "command too long") {
+			t.Fatalf("split %q: err = %v", split, err)
+		}
+		windows, err = mock.ListWindows("labs")
+		if err != nil || len(windows) != 1 || (split == "") == (windows[0].ID == only) {
+			t.Fatalf("split %q: windows = %v, %v; the first was %s", split, windows, err, only)
+		}
+		if split == "" {
+			if v, _ := mock.GetWindowOption(windows[0].ID, "@bay-placeholder"); v != "1" {
+				t.Errorf("the window left is no placeholder")
+			}
+		}
+		if panes, _ := mock.ListPanes(windows[0].ID); len(panes) != 1 {
+			t.Errorf("split %q: panes = %v", split, panes)
+		}
+		if bay, err := eng.BayShow("labs", "b1001"); err != nil || len(bay.Surfaces) != 1 {
+			t.Errorf("split %q: bay = %+v, %v", split, bay, err)
+		}
 	}
 }
 
