@@ -237,7 +237,7 @@ func runStatus(name string) error {
 				if out, err := runDocket(req.Args...); err != nil {
 					view.SetNotice("docket " + req.Args[0] + ": " + out)
 				} else if req.Tell {
-					view.SetNotice(tellSession(req.Entry.Bay, tellLine(req.Entry, tellVerb(req.Args)), findSessionPane, realTmux))
+					view.SetNotice(tellSession(tellBay(req.Entry), tellLine(req.Entry, tellVerb(req.Args)), findSessionPane, realTmux))
 				}
 				build()
 			case docket.PageGo:
