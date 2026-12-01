@@ -23,6 +23,15 @@ func main() {
 	switch filepath.Base(os.Args[0]) {
 	case "ps":
 		err = fixturePS(dir, os.Args[1:])
+	case "git":
+		args := os.Args[1:]
+		if len(args) >= 4 && slices.Equal(args[2:4], []string{"worktree", "remove"}) {
+			if err = fixtureWrite(dir, "git-removing", strconv.Itoa(os.Getpid())); err == nil {
+				err = fixtureWait(dir, "release-git")
+			}
+		} else {
+			os.Exit(1)
+		}
 	case "codex":
 		err = fixtureCodex(dir, os.Args[1:])
 	case "load-gate":
@@ -47,7 +56,19 @@ func main() {
 }
 
 func fixtureWrite(dir, name, value string) error {
-	return os.WriteFile(filepath.Join(dir, name), []byte(value), 0o600)
+	file, err := os.CreateTemp(dir, ".fixture-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := io.WriteString(file, value)
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	return os.Rename(file.Name(), filepath.Join(dir, name))
 }
 
 func fixtureProcess(dir, name string, pid, ppid int) error {
@@ -62,10 +83,7 @@ func fixtureProcess(dir, name string, pid, ppid int) error {
 		start = strings.Join(fields[4:9], " ")
 	}
 	row := fmt.Sprintf("%d %d %d S %s %s\n", pid, ppid, pgid, start, name)
-	if err := fixtureWrite(dir, path+".tmp", row); err != nil {
-		return err
-	}
-	return os.Rename(filepath.Join(dir, path+".tmp"), filepath.Join(dir, path))
+	return fixtureWrite(dir, path, row)
 }
 
 func fixturePS(dir string, args []string) error {
@@ -81,6 +99,11 @@ func fixturePS(dir string, args []string) error {
 			return err
 		}
 	}
+	var listing strings.Builder
+	fmt.Fprintln(&listing, "1 0 1 S Fri Jan 2 00:00:00 2026 init")
+	if os.Getenv("BAY_TEST_FAKE_CLOSE") == "1" {
+		fmt.Fprintf(&listing, "%d 1 %d S Fri Jan 2 00:00:00 2026 closer\n", parent, parent)
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "process-*"))
 	if err != nil {
 		return err
@@ -93,11 +116,15 @@ func fixturePS(dir string, args []string) error {
 				return err
 			}
 			if syscall.Kill(pid, 0) == nil || (os.Getenv("BAY_HEADLESS_TEST_MODE") == "stubborn" && strings.HasSuffix(string(row), " codex\n")) {
-				fmt.Print(string(row))
+				listing.Write(row)
 			}
 		}
 	}
-	return fixtureWrite(dir, fmt.Sprintf("ps-%d-%d", parent, os.Getpid()), "")
+	if err := fixtureWrite(dir, fmt.Sprintf("ps-%d-%d", parent, os.Getpid()), ""); err != nil {
+		return err
+	}
+	_, err = io.WriteString(os.Stdout, listing.String())
+	return err
 }
 
 func fixtureWait(dir, file string) error {
@@ -115,7 +142,8 @@ func fixtureWait(dir, file string) error {
 }
 
 func fixtureCodex(dir string, args []string) error {
-	want := []string{"exec", "--json", "-s", "read-only", "-C", filepath.Join(dir, "worktree"), "-c", "approval_policy=never", "-o"}
+	path, _ := filepath.EvalSymlinks(filepath.Join(dir, "worktree"))
+	want := []string{"exec", "--json", "-s", "read-only", "-C", path, "-c", "approval_policy=never", "-o"}
 	if len(args) < len(want)+1 || !slices.Equal(args[:len(want)], want) {
 		return fmt.Errorf("unexpected Codex args %q", args)
 	}
@@ -153,6 +181,12 @@ func fixtureCodex(dir string, args []string) error {
 			return err
 		}
 		return fmt.Errorf("fake Codex failed")
+	case "linger":
+		child := exec.Command(os.Getenv("BAY_HEADLESS_TEST_HELPER"), "child")
+		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := child.Start(); err != nil {
+			return err
+		}
 	case "child", "ignore", "stubborn":
 		intr := make(chan os.Signal, 1)
 		signal.Notify(intr, syscall.SIGINT)

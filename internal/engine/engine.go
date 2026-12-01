@@ -332,41 +332,36 @@ const LaunchedPaneOption = "@bay-launched"
 // true and the surface is an agent, the agent is launched with its
 // configured resume_args so the prior session is picked up.
 func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType manifest.SurfaceType, agent, cmd, cwd string, agentArgs, launchArgs []string, resume bool) (manifest.Surface, error) {
-	surface, command, err := e.prepareSurface(surfaceType, agent, cmd, agentArgs, launchArgs, resume)
-	if err != nil {
-		return manifest.Surface{}, err
-	}
-	e.startPreparedSurface(tmuxPaneID, cwd, surfaceType, command)
-	return surface, nil
-}
-
-func (e *Engine) prepareSurface(surfaceType manifest.SurfaceType, agent, command string, agentArgs, launchArgs []string, resume bool) (manifest.Surface, string, error) {
 	s := manifest.Surface{
 		Type:    surfaceType,
 		Backend: manifest.SurfaceBackendTmux,
 		Tmux:    &manifest.TmuxAttrs{},
 	}
+
+	if surfaceType != manifest.SurfaceTypeShell {
+		_ = e.Tmux.SetPaneOption(tmuxPaneID, LaunchedPaneOption, "1")
+	}
 	switch surfaceType {
 	case manifest.SurfaceTypeAgent:
 		s.Agent = &agent
 		agentCmd, err := e.buildAgentCommand(agent, agentArgs, launchArgs, resume)
-		return s, agentCmd, err
+		if err != nil {
+			return manifest.Surface{}, err
+		}
+		_ = e.Tmux.RespawnPane(tmuxPaneID, cwd, agentCmd)
 	case manifest.SurfaceTypeCmd:
-		s.Command = &command
+		s.Command = &cmd
+		_ = e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd)
+	case manifest.SurfaceTypeShell:
+		// Shell — no command to send.
 	case manifest.SurfaceTypeEditor:
-		if command != "" {
-			s.Command = &command
+		if cmd != "" {
+			s.Command = &cmd
+			// Use RespawnPane so the pane dies when the editor exits,
+			// rather than falling back to a shell.
+			_ = e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd)
 		}
 	}
-	return s, command, nil
-}
 
-func (e *Engine) startPreparedSurface(pane, cwd string, kind manifest.SurfaceType, command string) {
-	if kind == manifest.SurfaceTypeShell {
-		return
-	}
-	_ = e.Tmux.SetPaneOption(pane, LaunchedPaneOption, "1")
-	if kind == manifest.SurfaceTypeAgent || kind == manifest.SurfaceTypeCmd || (kind == manifest.SurfaceTypeEditor && command != "") {
-		_ = e.Tmux.RespawnPane(pane, cwd, command)
-	}
+	return s, nil
 }

@@ -66,3 +66,27 @@ func lockFile(path string, wait time.Duration, flags int) (func(), error) {
 		f.Close()
 	}, nil
 }
+
+// TryLock returns a held exclusive lock. Close the file to release it,
+// including when its descriptor is inherited by a child.
+func TryLock(path string, create bool) (*os.File, error) {
+	flags := os.O_RDWR
+	if create {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, err
+		}
+		flags |= os.O_CREATE
+	}
+	f, err := os.OpenFile(path+".lock", flags, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrLocked
+		}
+		return nil, err
+	}
+	return f, nil
+}

@@ -39,6 +39,12 @@ func TestMain(m *testing.M) {
 		case "__headless_cli":
 			runFixtureCLI(args[1:])
 		case "_headless-run", "_headless-exec":
+			if folder := os.Getenv("BAY_TEST_READY_DIRECTORY"); folder != "" && args[0] == "_headless-run" {
+				ready := os.NewFile(3, "fixture-ready")
+				_, _ = io.WriteString(ready, folder)
+				_ = ready.Close()
+				os.Exit(0)
+			}
 			sid, err := unix.Getsid(0)
 			if err == nil && args[0] == "_headless-run" {
 				err = os.WriteFile(filepath.Join(dir, "runner-session"), fmt.Appendf(nil, "%d %d", os.Getpid(), sid), 0o600)
@@ -67,7 +73,11 @@ func TestMain(m *testing.M) {
 func runFixtureCLI(args []string) {
 	root := NewRootCmd("test")
 	root.SetArgs(args)
-	ensureMonitorFn = func() { panic("headless command attempted to start the monitor") }
+	ensureMonitorFn = func() {
+		if os.Getenv("BAY_TEST_FAKE_CLOSE") != "1" {
+			panic("headless command attempted to start the monitor")
+		}
+	}
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -267,7 +277,7 @@ func TestHeadlessReviewSurvivesStarter(t *testing.T) {
 	if err != nil || !strings.Contains(string(output), "thread.started") {
 		t.Fatalf("live transcript = %s, %v", output, err)
 	}
-	if r.OwnerID != "owner-fixture" || r.Model != "model-test" || r.Role != "review" || r.Program != "codex" || r.Dock != "labs" || r.BayID != "b1001" || r.Number <= 0 || r.Latest().Start.IsZero() || r.Latest().RunnerStart.IsZero() || r.Worktree != filepath.Join(f.dir, "worktree") {
+	if r.OwnerID != "owner-fixture" || r.Model != "model-test" || r.Role != "review" || r.Program != "codex" || r.Dock != "labs" || r.BayID != "b1001" || r.Number <= 0 || r.Latest().Start.IsZero() || r.Latest().RunnerStart.IsZero() || r.Worktree != headless.WorktreePath(filepath.Join(f.dir, "worktree")) {
 		t.Fatalf("record = %+v", r)
 	}
 	wait := f.command("agent", "wait", "review")
@@ -402,7 +412,7 @@ func TestHeadlessRefusalsAndCompletion(t *testing.T) {
 	cfg := filepath.Join(f.dir, "reserved.toml")
 	f.write("reserved.toml", "[agents.wait]\ncommand = 'fake'\n[agents.ls]\nextends = 'claude'\nmodel = 'fake'\n")
 	f.run(f.command("--config", cfg, "agent", "wait"), "rename it in your bay config", false)
-	f.run(f.command("--config", cfg, "agent", "ls", "--json"), "[]", true)
+	f.run(f.command("--config", cfg, "agent", "ls", "--json"), "rename it in your bay config", false)
 	f.run(f.start(), "review", true)
 	f.run(f.command("agent", "wait", "review"), "review round failed", false)
 	f.run(f.command("__complete", "agent", "wait", "re"), "review\topen", true)
@@ -725,25 +735,17 @@ func TestHeadlessLiveCloserBlocksStartAndReopen(t *testing.T) {
 	f.run(f.command("agent", "wait", "review"), "round failed", false)
 	f.run(f.command("agent", "end", "review"), "", true)
 
-	pid := os.Getpid()
-	start := "2026-01-02T00:00:00Z"
-	f.write(fmt.Sprintf("process-%d", pid), fmt.Sprintf("%d 1 %d S Fri Jan 2 00:00:00 2026 closer\n", pid, pid))
-	var store map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(f.read("data/bay/headless.json")), &store); err != nil {
+	store := headless.NewStore(filepath.Join(f.dir, "data/bay/manifest.json"))
+	lock, err := store.BeginClose(filepath.Join(f.dir, "worktree"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	mark := func(start string) {
-		store["closing_bays"] = json.RawMessage(fmt.Sprintf(`[{"worktree":%q,"bay_id":"b1001","pid":%d,"start":%q}]`, filepath.Join(f.dir, "worktree"), pid, start))
-		data, err := json.Marshal(store)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.write("data/bay/headless.json", string(data))
-	}
-	mark(start)
+	defer lock.Close()
 	f.run(f.start(), "is closing", false)
 	f.run(f.command("agent", "reopen", "review"), "is closing", false)
-	mark("2026-01-02T00:00:01Z")
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
 	f.run(f.command("agent", "reopen", "review"), "", true)
 	f.run(f.start(), "review-2", true)
 	f.run(f.command("agent", "wait", "review-2"), "round failed", false)
@@ -861,4 +863,222 @@ func TestHeadlessStarterDeathAfterGoKeepsRound(t *testing.T) {
 	_ = starter.Wait()
 	f.write("release", "")
 	f.run(f.command("agent", "wait", "review"), "review result", true)
+}
+
+func TestReviewReservedProfileRefusesVerbWithName(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "empty", false)
+	f.write("reserved.toml", "[agents.stop]\ncommand = 'fake'\n[agents.ls]\ncommand = 'fake'\n")
+	cfg := filepath.Join(f.dir, "reserved.toml")
+	f.run(f.command("--config", cfg, "agent", "stop", "review"), "rename it", false)
+	f.run(f.command("--config", cfg, "agent", "stop", "review", "--window"), "rename it", false)
+	f.run(f.command("--config", cfg, "agent", "ls"), "rename it", false)
+}
+
+func TestReviewClosedBayResultCanBeRead(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "no-newline", false)
+	f.run(f.start(), "review", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "review"), "review result", true)
+	if err := manifest.LockedUpdate(filepath.Join(f.dir, "data/bay/manifest.json"), func(m *manifest.Manifest) error {
+		return m.FindDock("labs").RemoveBay("b1001")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"wait", "show", "ls"} {
+		f.run(f.command("agent", verb, "review", "--dock", "labs", "--bay", "b1001"), "review", true)
+		f.run(f.command("agent", verb, "review", "--worktree", filepath.Join(f.dir, "worktree")), "review", true)
+	}
+}
+
+func TestReviewTransientStoreReadKeepsProgramRunning(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "no-newline", false)
+	f.run(f.start(), "review", true)
+	eventually(t, func() bool { return f.savedRecord("review").ConversationID != "" })
+	path := filepath.Join(f.dir, "data/bay/headless.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("temporary read error"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(250 * time.Millisecond)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "review"), "review result", true)
+}
+
+func TestReviewHomePathCannotChangeDuringStartup(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "empty", false)
+	path := filepath.Join(f.dir, "data/bay/manifest.json")
+	changePath := func(work string) {
+		if err := manifest.LockedUpdate(path, func(m *manifest.Manifest) error {
+			m.FindDock("labs").Path = work
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changePath(filepath.Join(f.dir, "worktree"))
+	f.write("hold-starter-ps", "")
+	starter := f.start("--dock", "labs", "--bay", "home")
+	var output bytes.Buffer
+	starter.Stdout, starter.Stderr = &output, &output
+	if err := starter.Start(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { _, err := os.Stat(filepath.Join(f.dir, "starter-ps")); return err == nil })
+	changePath(f.dir)
+	f.write("release-ps", "")
+	if err := starter.Wait(); err == nil || !strings.Contains(output.String(), "path changed") {
+		t.Fatalf("start after moving home = %q, %v", output.String(), err)
+	}
+}
+
+func TestReviewRunnerDeathBeforePublicationRemovesBrief(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "empty", false)
+	f.write("hold-starter-ps", "")
+	starter := f.start()
+	if err := starter.Start(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { _, err := os.Stat(filepath.Join(f.dir, "starter-ps")); return err == nil })
+	var pid int
+	fmt.Sscan(f.read("runner-session"), &pid)
+	if pid <= 0 {
+		t.Fatal("missing runner PID")
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH })
+	f.write("release-ps", "")
+	if err := starter.Wait(); err == nil {
+		t.Fatal("start accepted a dead runner")
+	}
+	dirs, err := filepath.Glob(filepath.Join(f.dir, "data/bay/headless-round-*"))
+	if err != nil || len(dirs) != 0 {
+		t.Fatalf("unlisted brief folders = %v, %v", dirs, err)
+	}
+}
+
+func TestReviewResultWithLiveHelperStaysStoppable(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "linger", false)
+	f.run(f.start(), "review", true)
+	eventually(t, func() bool { _, err := os.Stat(filepath.Join(f.dir, "child")); return err == nil })
+	var child int
+	fmt.Sscan(f.read("child"), &child)
+	eventually(t, func() bool {
+		record := f.savedRecord("review")
+		_, seen := record.Latest().Descendants[child]
+		return seen
+	})
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "review"), "live", false)
+	f.run(f.command("agent", "show", "review"), `"processes_alive": true`, true)
+	f.run(f.command("agent", "stop", "review"), "Ended processes", true)
+}
+
+func reviewCloseFixture(t *testing.T) (reviewFixture, string) {
+	f := newReviewFixture(t, "empty", false)
+	f.setenv("BAY_TEST_FAKE_CLOSE", "1")
+	if err := os.Symlink(buildHeadlessHelper(t), filepath.Join(f.dir, "bin/git")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.dir, "data/bay/manifest.json")
+	if err := manifest.LockedUpdate(path, func(m *manifest.Manifest) error {
+		d := m.FindDock("labs")
+		d.Path = f.dir
+		d.Bays[0].Type = manifest.BayTypeWorktree
+		d.Bays[0].Worktree = &manifest.WorktreeAttrs{}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(f.dir, "release-git"), nil, 0o600) })
+	return f, path
+}
+
+func TestReviewClosingGitKeepsReservationAfterParentDies(t *testing.T) {
+	t.Parallel()
+	f, _ := reviewCloseFixture(t)
+	closer := f.command("close", "b1001", "--dock", "labs", "--force")
+	if err := closer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { _, err := os.Stat(filepath.Join(f.dir, "git-removing")); return err == nil })
+	if err := closer.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = closer.Wait()
+	f.run(f.start(), "is closing", false)
+	f.write("release-git", "")
+}
+
+func TestReviewDockCloseBlocksStartInNewBay(t *testing.T) {
+	t.Parallel()
+	f, path := reviewCloseFixture(t)
+	closer := f.command("dock", "close", "labs", "--force")
+	if err := closer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { _, err := os.Stat(filepath.Join(f.dir, "git-removing")); return err == nil })
+	sibling := filepath.Join(f.dir, "sibling")
+	if err := os.Mkdir(sibling, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.LockedUpdate(path, func(m *manifest.Manifest) error {
+		return m.FindDock("labs").AddBay(manifest.Bay{ID: "b1002", Path: sibling, Type: manifest.BayTypeExternal})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.start("--bay", "b1002", "--dock", "labs"), "is closing", false)
+	f.write("release-git", "")
+	_ = closer.Wait()
+}
+
+func TestReviewStartRefusesSavedRelativeWorktree(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "empty", false)
+	path := filepath.Join(f.dir, "data/bay/manifest.json")
+	if err := manifest.LockedUpdate(path, func(m *manifest.Manifest) error {
+		m.FindDock("labs").FindBayByID("b1001").Path = "."
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.start("--dock", "labs", "--bay", "b1001"), "absolute worktree path", false)
+}
+
+func TestReviewReadyRejectsOtherDirectories(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "empty", false)
+	for _, location := range []string{"relative", filepath.Join(f.dir, "worktree"), filepath.Join(f.dir, "data", "bay", "headless-round-missing")} {
+		cmd := f.start()
+		cmd.Env = append(cmd.Env, "BAY_TEST_READY_DIRECTORY="+location)
+		f.run(cmd, "invalid headless runner directory", false)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "worktree", "brief.txt")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected brief in repository: %v", err)
+	}
+}
+
+func TestReviewStarterRefusesClosingAncestor(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "empty", false)
+	state := headless.NewStore(filepath.Join(f.dir, "data/bay/manifest.json"))
+	lock, err := state.BeginClose(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	f.run(f.start(), "is closing", false)
 }

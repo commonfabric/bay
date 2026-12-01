@@ -289,7 +289,13 @@ func (e *Engine) DockClose(name string, force bool) error {
 // the manifest, without killing any tmux window. DockCloseFinish does
 // the kills. A caller running inside one of the dock's windows runs
 // DockCloseFinish in a process that killing the window does not stop.
-func (e *Engine) DockCloseState(name string, force bool) (closeErr error) {
+func (e *Engine) DockCloseState(name string, force bool) error {
+	store := headless.NewStore(e.manifestPath)
+	dockLock, err := store.BeginDockClose(name)
+	if err != nil {
+		return err
+	}
+	defer headless.ReleaseClose(dockLock)
 	m, _ := e.LoadManifest()
 	var dock *manifest.Dock
 	if m != nil {
@@ -304,11 +310,9 @@ func (e *Engine) DockCloseState(name string, force bool) (closeErr error) {
 		synthesized := manifest.SynthesizeHomeBay(dock)
 		home = &synthesized
 	}
-	release, err := headless.NewStore(e.manifestPath).BeginClose(home.Path, home.ID)
-	if err != nil {
+	if err := store.CheckClose(home.Path); err != nil {
 		return err
 	}
-	defer func() { closeErr = errors.Join(closeErr, release()) }()
 
 	// Collect bay IDs first to avoid modifying the slice during
 	// iteration. Names may be empty; IDs are the stable handle.
@@ -329,7 +333,7 @@ func (e *Engine) DockCloseState(name string, force bool) (closeErr error) {
 	var killedWindowIDs []string
 	flush := e.batchClosed()
 	for _, bayID := range bayIDs {
-		result, err := e.closeBayState(name, bayID, force)
+		result, err := e.closeBayStateWithAdditionalClosingWindows(name, bayID, force, nil, dockLock)
 		if err != nil {
 			if !force || errors.Is(err, headless.ErrCloseBlocked) {
 				flush()

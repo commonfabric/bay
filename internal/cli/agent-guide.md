@@ -1110,9 +1110,11 @@ bay agent wait review
 #### `bay agent wait|show|stop|end|reopen NAME` and `bay agent ls [NAME] [--json]`
 
 These commands use the current bay by default. Use `--bay ID` and
-`--dock DOCK` to select a bay explicitly. The six verbs are reserved
-for new pane launches. Existing panes can still use those configured
-profiles when they resume or are restored.
+`--dock DOCK` to select a bay explicitly. For a closed bay, `wait`,
+`show` and `ls` accept both flags or `--worktree PATH`. Add `--bay ID`
+if several saved bays share the path. A configured profile with a
+verb's name blocks that verb with a rename diagnostic. Existing panes
+can still resume or restore with the saved profile.
 
 - `wait` blocks, prints the result if available and exits nonzero for
   `failed`, `stopped` and `broken-off`.
@@ -1122,8 +1124,11 @@ profiles when they resume or are restored.
   of records. `show` returns one record.
 - `stop` interrupts the round, including at the load gate or after the
   runner dies. It kills recorded survivors after up to ten seconds and
-  prints the process IDs it ended. A process that leaves both the recorded
-  tree and its process groups between samples can escape cleanup.
+  prints the process IDs it ended. The runner uses a group to discover
+  members only while a recorded member is still present. After runner
+  loss, stop uses saved process identities only. A process that leaves
+  both the recorded tree and its process groups between samples can
+  escape cleanup.
 - `end` releases the name and keeps the record and its files. It refuses
   while a round is in progress.
 - `reopen` marks the existing record open if its name is free.
@@ -1132,9 +1137,11 @@ A round is `waiting` at the load gate and `running` while Codex works.
 A successful round with a result is `done`. Bay reports `broken-off`
 if the runner for an unfinished round is gone. A round with surviving
 recorded processes still blocks `end` and bay close, including forced
-close. If a pane uses the name, `wait` and `stop` refuse. Reviews are
-identified by expanded worktree path and bay ID. The saved dock name
-is for display.
+close and previews. A successful reply with a helper still running
+leaves the round stoppable. If a pane uses the name, `wait` and `stop`
+refuse. Reviews use the resolved worktree path and bay ID. The saved
+dock name is for display. A replacement repository at the same home
+path can inherit the old checkout's review records.
 
 A completed record from `bay agent ls --json` has this shape.
 
@@ -1168,7 +1175,6 @@ A completed record from `bay agent ls --json` has this shape.
         "program_pid": 1235,
         "program_start": "2026-12-01T20:00:00Z",
         "descendants": {"1235": "2026-12-01T20:00:00Z"},
-        "process_groups": {"1235": "2026-12-01T20:00:00Z"},
         "ended_pids": null,
         "failure": "",
         "processes_alive": false

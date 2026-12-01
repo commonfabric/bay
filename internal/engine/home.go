@@ -429,10 +429,11 @@ func (e *Engine) ensureHomeIfLastWindow(dockName, closingWindowID string) {
 		return
 	}
 	_ = e.SurfaceAdd(SurfaceAddOptions{
-		DockName: dockName,
-		BayName:  manifest.HomeBayID,
-		Type:     manifest.SurfaceTypeShell,
-		Name:     "shell",
-		SplitDir: "",
+		replacementHome: true,
+		DockName:        dockName,
+		BayName:         manifest.HomeBayID,
+		Type:            manifest.SurfaceTypeShell,
+		Name:            "shell",
+		SplitDir:        "",
 	})
 }

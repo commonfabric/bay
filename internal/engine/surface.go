@@ -103,6 +103,9 @@ func inferRestoreAxis(bay *manifest.Bay, layoutGroup int) string {
 
 // SurfaceAddOptions holds the parameters for adding a surface.
 type SurfaceAddOptions struct {
+	// A replacement shell keeps the dock alive even if the store is unreadable.
+	replacementHome bool
+
 	DockName string
 	BayName  string
 	Type     manifest.SurfaceType
@@ -161,15 +164,12 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 		}
 	}
-	if err := manifest.WithLock(e.manifestPath, func() error {
-		_, err := headless.NewStore(e.manifestPath).OpenNames(bay.Path, bayID)
-		return err
-	}); err != nil {
-		return err
+	store := headless.NewStore(e.manifestPath)
+	names := store.OpenNames
+	if opts.replacementHome {
+		names = store.BestEffortOpenNames
 	}
-	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m)
-	surface, command, err := e.prepareSurface(surfaceType, agent, cmd, agentArgs, launchArgs, opts.Resume)
-	if err != nil {
+	if _, err := names(bay.Path, bayID); err != nil {
 		return err
 	}
 
@@ -266,6 +266,12 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		}
 	}
 
+	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, cmd, cwd, agentArgs, launchArgs, opts.Resume)
+	if err != nil {
+		rollbackSurface()
+		return err
+	}
 	surface.Tmux.PaneID = tmuxPaneID
 	surface.Tmux.WindowID = tmuxWindowID
 	surface.Tmux.LayoutGroup = layoutGroup
@@ -294,7 +300,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			}
 		}
 
-		reserved, err := headless.NewStore(e.manifestPath).OpenNames(bay.Path, bayID)
+		reserved, err := names(bay.Path, bayID)
 		if err != nil {
 			return err
 		}
@@ -312,8 +318,6 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		rollbackSurface()
 		return err
 	}
-
-	e.startPreparedSurface(tmuxPaneID, cwd, surfaceType, command)
 
 	// If this is a secondary window and the name was uniquified (e.g.,
 	// "shell" → "shell-2"), update the tmux window name to match.

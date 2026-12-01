@@ -247,7 +247,7 @@ type failingHeadlessRemoval struct {
 	beforeFailure func()
 }
 
-func (g failingHeadlessRemoval) RemoveWorktree(string, string, bool) error {
+func (g failingHeadlessRemoval) RemoveWorktree(string, string, bool, ...*os.File) error {
 	g.beforeFailure()
 	return errors.New("fixture worktree removal failed")
 }
@@ -276,7 +276,7 @@ func TestHeadlessCloseReservationClearsOnFailure(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("manifest locked during removal: %v", err)
 		}
-		_, err := headless.NewStore(eng.manifestPath).BeginClose(bay.Path, bay.ID)
+		_, err := headless.NewStore(eng.manifestPath).BeginClose(bay.Path)
 		if err == nil || !strings.Contains(err.Error(), "is closing") {
 			t.Fatalf("second close during worktree removal = %v", err)
 		}
@@ -284,11 +284,123 @@ func TestHeadlessCloseReservationClearsOnFailure(t *testing.T) {
 	if err := eng.BayClose("labs", bay.ID, false); err == nil || !strings.Contains(err.Error(), "fixture worktree removal failed") {
 		t.Fatalf("close = %v", err)
 	}
-	release, err := headless.NewStore(eng.manifestPath).BeginClose(bay.Path, bay.ID)
+	release, err := headless.NewStore(eng.manifestPath).BeginClose(bay.Path)
 	if err != nil {
 		t.Fatalf("close reservation remained after failed removal: %v", err)
 	}
-	if err := release(); err != nil {
+	if err := release.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReviewCloseProtectsNestedBayWithAnotherID(t *testing.T) {
+	eng, dir := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHeadlessCloseFixture(t, dir, &manifest.Bay{ID: "b9999", Path: filepath.Join(bay.Path, "nested")})
+	if err := eng.BayClose("labs", bay.ID, true); err == nil || !strings.Contains(err.Error(), "stop it") {
+		t.Fatalf("close during nested review = %v", err)
+	}
+}
+
+func TestReviewClosePreviewProtectsActiveRound(t *testing.T) {
+	eng, dir := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHeadlessCloseFixture(t, dir, bay)
+	closed, skipped, err := eng.BayCloseAll("labs", true, true, true)
+	if err != nil || len(closed) != 0 || !strings.Contains(strings.Join(skipped, " "), "stop it") {
+		t.Fatalf("preview close = %v, skipped = %v, error = %v", closed, skipped, err)
+	}
+}
+
+func TestReviewFallbackHomeShellSurvivesCorruptStore(t *testing.T) {
+	eng, dir := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "headless.json"), []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng.ensureHomeIfLastWindow("labs", bay.Surfaces[0].Tmux.WindowID)
+	if home, err := eng.BayShow("labs", "home"); err != nil || len(home.Surfaces) == 0 {
+		t.Fatalf("replacement home shell = %+v, %v", home, err)
+	}
+}
+
+type reviewLaunchHook struct {
+	tmux.Interface
+	onLaunch func()
+}
+
+func (m reviewLaunchHook) RespawnPane(pane, cwd, command string) error {
+	m.onLaunch()
+	return m.Interface.RespawnPane(pane, cwd, command)
+}
+
+func TestReviewSurfaceLaunchPrecedesItsRecord(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.Tmux = reviewLaunchHook{eng.Tmux, func() {
+		bay, err := eng.BayShow("labs", bay.ID)
+		if err != nil || bay.FindSurface("extra") != nil {
+			t.Fatalf("surface was recorded before its command: %+v, %v", bay, err)
+		}
+	}}
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Name: "extra", Type: manifest.SurfaceTypeCmd, Command: "test"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type reviewReleaseFailureGit struct{ git.Interface }
+
+func (g reviewReleaseFailureGit) RemoveWorktree(repo, path string, force bool, locks ...*os.File) error {
+	if len(locks) == 0 {
+		return errors.New("missing close lock")
+	}
+	if err := locks[len(locks)-1].Close(); err != nil {
+		return err
+	}
+	return g.Interface.RemoveWorktree(repo, path, force)
+}
+
+func TestReviewCloseReleaseErrorStillCleansWindow(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.Git = reviewReleaseFailureGit{eng.Git}
+	if err := eng.BayClose("labs", bay.ID, true); err != nil {
+		t.Fatalf("descriptor close error turned successful removal into failure: %v", err)
+	}
+	windows, err := eng.Tmux.ListWindows("labs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, win := range windows {
+		if win.ID == bay.Surfaces[0].Tmux.WindowID {
+			t.Fatal("completed close left the old window")
+		}
+	}
+}
+
+func TestReviewExternalBaySavesAbsolutePath(t *testing.T) {
+	eng, dir := testEngine(t)
+	t.Chdir(dir)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Dir: ".", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(bay.Path) {
+		t.Fatalf("relative saved bay path %q", bay.Path)
 	}
 }

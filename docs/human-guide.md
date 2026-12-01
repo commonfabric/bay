@@ -915,26 +915,36 @@ agents, including ended ones. You can give it a name to see one record.
 
 `stop` interrupts the review or the load gate, gives it up to ten
 seconds to exit, then kills remaining recorded processes. It works
-after the runner dies and reports the process IDs it ended. A process
-that leaves both the recorded tree and its process groups between
-samples can escape cleanup.
+after the runner dies and reports the process IDs it ended. While the runner
+lives, a recorded process must still belong to a group for bay to
+learn other members of that group. After runner loss, stop uses
+only the saved process identities. A process that leaves both the
+recorded tree and its process groups between samples can escape
+cleanup.
 
 `end` releases the name and keeps the round's files. Ending an agent
 or closing its bay requires the round to finish or be stopped, even
-if the runner died and the program is still alive. Forced close
-follows the same rule. An automatic close retries later. `reopen` marks
+if the runner died and the program is still alive. This also applies
+to reviews in nested worktrees. Forced close and close previews follow
+the same rule. An automatic close retries later. An unfinished helper
+can keep a review active after Codex writes its result. `reopen` marks
 the agent as open again if the name is free. If the name has been reused,
 commands select the open record or the most recent ended record. A
 reopened agent has the same review files.
 
 The default target is the current bay. Use `--bay ID` and, when needed,
 `--dock DOCK` to pick another bay. Reviews follow the worktree and bay
-ID through a dock rename. A pane with the requested name takes
-precedence over a saved review for `wait` and `stop`.
+ID through a dock rename. After a bay closes, give `wait`, `show` or
+`ls` both `--dock DOCK` and `--bay ID`, or give `--worktree PATH`.
+Use `--bay ID` with the path if several saved bays share it. A pane
+with the requested name takes precedence for `wait` and `stop`.
+A replacement repository at the same home path can inherit the old
+checkout's review records.
 
-New pane launches reserve the program names `wait`, `show`, `ls`,
-`stop`, `end` and `reopen`. Keep the original profile in your config
-if a saved pane needs it for recovery or restore.
+A configured profile named `wait`, `show`, `ls`, `stop`, `end` or
+`reopen` blocks the verb with that name. Bay asks you to rename the
+profile. A saved pane can still use its original configured profile
+when recovered or restored.
 
 ### Config
 

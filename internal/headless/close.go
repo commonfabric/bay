@@ -1,110 +1,140 @@
 package headless
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
-	"slices"
-	"time"
+	"path/filepath"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 var ErrCloseBlocked = errors.New("the bay cannot be closed")
 
-type closingBay struct {
-	Worktree string    `json:"worktree"`
-	BayID    string    `json:"bay_id"`
-	PID      int       `json:"pid"`
-	Start    time.Time `json:"start"`
-	extra    fields
-}
-
-type closingBayJSON closingBay
-
-func (c *closingBay) UnmarshalJSON(data []byte) error {
-	return decode(data, (*closingBayJSON)(c), &c.extra)
-}
-
-func (c closingBay) MarshalJSON() ([]byte, error) {
-	return encode(closingBayJSON(c), c.extra)
-}
-
-func (c closingBay) same(other closingBay) bool {
-	return c.Worktree == other.Worktree && c.BayID == other.BayID &&
-		c.PID == other.PID && c.Start.Equal(other.Start)
-}
-
-func (rs *records) closer(worktree, bay string) (closingBay, bool) {
-	for _, mark := range rs.Closing {
-		if mark.Worktree == worktree && mark.BayID == bay {
-			return mark, true
+func WorktreePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	path = filepath.Clean(config.ExpandPath(path))
+	if !filepath.IsAbs(path) {
+		return path
+	}
+	var suffix []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+			return resolved
 		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return path
+		}
+		suffix = append(suffix, filepath.Base(path))
+		path = parent
 	}
-	return closingBay{}, false
 }
 
-func (s Store) checkClosing(rs *records, worktree, bay string) error {
-	mark, ok := rs.closer(worktree, bay)
-	if !ok {
+func (s Store) closeLock(kind, name string, create bool) (*os.File, error) {
+	path := filepath.Join(filepath.Dir(s.path), "closing", fmt.Sprintf("%s-%x", kind, sha256.Sum256([]byte(name))))
+	return manifest.TryLock(path, create)
+}
+
+func (s Store) checkCloseLock(kind, name string) error {
+	lock, err := s.closeLock(kind, name, false)
+	switch {
+	case errors.Is(err, manifest.ErrLocked):
+		return fmt.Errorf("%s %q is closing", kind, name)
+	case errors.Is(err, os.ErrNotExist):
 		return nil
-	}
-	table, err := s.snapshot()
-	if err != nil {
+	case err != nil:
 		return err
 	}
-	if table.matches(mark.PID, mark.Start) {
-		return fmt.Errorf("bay %q is closing", bay)
+	return lock.Close()
+}
+
+// The caller holds the store lock when checking or creating reservations.
+func (s Store) checkClosing(dock, worktree string) error {
+	if dock != "" {
+		if err := s.checkCloseLock("dock", dock); err != nil {
+			return err
+		}
+	}
+	for path := worktree; path != ""; path = filepath.Dir(path) {
+		if err := s.checkCloseLock("worktree", path); err != nil {
+			return err
+		}
+		if filepath.Dir(path) == path {
+			break
+		}
 	}
 	return nil
 }
 
-// BeginClose reserves the bay until the caller finishes removing it.
-// Starting and reopening reviews check this reservation under the store lock.
-func (s Store) BeginClose(worktree, bay string) (func() error, error) {
-	worktree = config.ExpandPath(worktree)
-	mark := closingBay{Worktree: worktree, BayID: bay, PID: os.Getpid()}
-	err := s.update(func(rs *records) error {
-		if err := s.checkClosing(rs, worktree, bay); err != nil {
-			return err
+func (s Store) BeginDockClose(dock string) (lock *os.File, err error) {
+	err = manifest.WithLock(s.path, func() error {
+		lock, err = s.closeLock("dock", dock, true)
+		return err
+	})
+	return lock, err
+}
+
+func (s Store) checkClose(worktree string, rs *records, table processTable) error {
+	if err := s.checkClosing("", worktree); err != nil {
+		return err
+	}
+	for _, record := range rs.Agents {
+		if worktree == "" || !config.IsPathUnder(WorktreePath(record.Worktree), worktree) {
+			continue
 		}
-		var agents []Record
-		for _, r := range rs.Agents {
-			if sameBay(r, worktree, bay) {
-				agents = append(agents, r)
+		for _, round := range record.Rounds {
+			round.checkProcesses(table)
+			if round.Active() {
+				return fmt.Errorf("agent %q has a round in progress; stop it first", record.Name)
 			}
 		}
-		if err := s.refresh(agents); err != nil {
+	}
+	return nil
+}
+
+// CheckClose uses the same check as BeginClose for previews.
+func (s Store) CheckClose(path string) error {
+	return s.reserveClose(path, nil)
+}
+
+// BeginClose returns the reservation descriptor for the closer and Git child.
+func (s Store) BeginClose(path string) (*os.File, error) {
+	var lock *os.File
+	err := s.reserveClose(path, &lock)
+	return lock, err
+}
+
+func (s Store) reserveClose(path string, lock **os.File) error {
+	worktree := WorktreePath(path)
+	err := s.inspect(func(rs *records, table processTable) error {
+		if err := s.checkClose(worktree, rs, table); err != nil {
 			return err
 		}
-		for _, r := range agents {
-			for _, round := range r.Rounds {
-				if round.Active() {
-					return fmt.Errorf("agent %q has a round in progress; stop it first", r.Name)
-				}
-			}
-		}
-		table, err := s.snapshot()
-		if err != nil {
+		if lock != nil {
+			var err error
+			*lock, err = s.closeLock("worktree", worktree, true)
 			return err
 		}
-		mark.Start = table[mark.PID].Start
-		if mark.Start.IsZero() {
-			return fmt.Errorf("closer pid %d is missing from the process table", mark.PID)
-		}
-		rs.Closing = slices.DeleteFunc(rs.Closing, func(c closingBay) bool {
-			return c.Worktree == worktree && c.BayID == bay
-		})
-		rs.Closing = append(rs.Closing, mark)
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrCloseBlocked, err)
+		return fmt.Errorf("%w: %w", ErrCloseBlocked, err)
 	}
-	return func() error {
-		return s.update(func(rs *records) error {
-			rs.Closing = slices.DeleteFunc(rs.Closing, func(c closingBay) bool { return c.same(mark) })
-			return nil
-		})
-	}, nil
+	return nil
+}
+
+// ReleaseClose keeps a completed close successful if closing the descriptor
+// reports an error. Git holds its own copy until it exits.
+func ReleaseClose(lock *os.File) {
+	if err := lock.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "releasing close reservation %s: %v\n", lock.Name(), err)
+	}
 }

@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
-	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
 )
@@ -57,7 +58,6 @@ type Round struct {
 	ProgramPID    int               `json:"program_pid"`
 	ProgramStart  time.Time         `json:"program_start"`
 	Descendants   map[int]time.Time `json:"descendants"`
-	ProcessGroups map[int]time.Time `json:"process_groups"`
 	EndedPIDs     []int             `json:"ended_pids"`
 	Failure       string            `json:"failure"`
 	Live          bool              `json:"processes_alive"`
@@ -73,9 +73,8 @@ func (r *Record) Latest() *Round { return &r.Rounds[len(r.Rounds)-1] }
 var ErrAgentNotFound = errors.New("headless agent not found")
 
 type records struct {
-	Agents  []Record     `json:"agents"`
-	Closing []closingBay `json:"closing_bays"`
-	extra   fields
+	Agents []Record `json:"agents"`
+	extra  fields
 }
 
 type fields map[string]json.RawMessage
@@ -122,6 +121,7 @@ type Store struct {
 	path         string
 	processes    func() ([]occupant.Process, error)
 	syncFile     func(*os.File) error
+	readRetry    time.Duration
 }
 
 func NewStore(manifestPath string) Store {
@@ -130,30 +130,58 @@ func NewStore(manifestPath string) Store {
 		path:         filepath.Join(filepath.Dir(manifestPath), "headless.json"),
 		processes:    occupant.RealSystem{}.Processes,
 		syncFile:     (*os.File).Sync,
+		readRetry:    5 * time.Second,
 	}
 }
 
 func (s Store) load() (*records, error) {
-	data, err := os.ReadFile(s.path)
+	rs, _, err := s.readWithRetry()
+	return rs, err
+}
+
+func (s Store) readWithRetry() (*records, os.FileInfo, error) {
+	deadline := time.Now().Add(s.readRetry)
+	for {
+		rs, version, err := s.read()
+		if err == nil || !time.Now().Before(deadline) {
+			return rs, version, err
+		}
+		time.Sleep(checkInterval)
+	}
+}
+
+func (s Store) read() (*records, os.FileInfo, error) {
+	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
-		// A dangling symlink is a read error.
-		if _, statErr := os.Lstat(s.path); errors.Is(statErr, os.ErrNotExist) {
-			return &records{}, nil
+		if _, err := os.Lstat(s.path); errors.Is(err, os.ErrNotExist) {
+			return &records{}, nil, nil
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", s.path, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", s.path, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading %s: %w", s.path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("reading %s: expected a regular file", s.path)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading %s: %w", s.path, err)
 	}
 	var store records
 	if err := json.Unmarshal(data, &store); err != nil {
-		return nil, fmt.Errorf("reading %s: %w", s.path, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", s.path, err)
 	}
 	for _, r := range store.Agents {
 		if r.Number <= 0 || len(r.Rounds) == 0 {
-			return nil, fmt.Errorf("reading %s: invalid headless agent record for %q", s.path, r.Name)
+			return nil, nil, fmt.Errorf("reading %s: invalid headless agent record for %q", s.path, r.Name)
 		}
 	}
-	return &store, nil
+	return &store, info, nil
 }
 
 func (s Store) save(store *records) (err error) {
@@ -192,13 +220,48 @@ func (s Store) save(store *records) (err error) {
 }
 
 func (s Store) locked(fn func(*records) error) error {
-	return manifest.WithLock(s.path, func() error {
-		store, err := s.load()
+	return s.withStore(false, func(rs *records, _ processTable) error { return fn(rs) })
+}
+
+// inspect reads the process table outside both store locks. A replacement
+// between the read and the lock requires a new process snapshot.
+func (s Store) inspect(fn func(*records, processTable) error) error {
+	return s.withStore(true, fn)
+}
+
+func (s Store) withStore(probe bool, fn func(*records, processTable) error) error {
+	for {
+		rs, version, err := s.readWithRetry()
 		if err != nil {
 			return err
 		}
-		return fn(store)
-	})
+		var table processTable
+		if probe && rs.needsSnapshot() {
+			table, err = s.snapshot()
+			if err != nil {
+				return err
+			}
+		}
+		current := false
+		err = manifest.WithLock(s.path, func() error {
+			live, err := os.Stat(s.path)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				current = version == nil
+			case err != nil:
+				return err
+			case version != nil:
+				current = os.SameFile(version, live) && version.Size() == live.Size() && version.ModTime().Equal(live.ModTime())
+			}
+			if current {
+				return fn(rs, table)
+			}
+			return nil
+		})
+		if current || err != nil {
+			return err
+		}
+	}
 }
 
 func (s Store) update(fn func(*records) error) error {
@@ -211,7 +274,7 @@ func (s Store) update(fn func(*records) error) error {
 }
 
 func sameBay(r Record, worktree, bay string) bool {
-	return config.ExpandPath(r.Worktree) == worktree && r.BayID == bay
+	return WorktreePath(r.Worktree) == worktree && r.BayID == bay
 }
 
 func (rs *records) find(worktree, bay, name string) (*Record, error) {
@@ -260,7 +323,17 @@ func (s Store) OpenNames(worktree, bay string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rs.openNames(config.ExpandPath(worktree), bay), nil
+	return rs.openNames(WorktreePath(worktree), bay), nil
+}
+
+// BestEffortOpenNames lets a replacement shell keep its dock alive
+// during a store read failure.
+func (s Store) BestEffortOpenNames(worktree, bay string) (map[string]bool, error) {
+	rs, _, err := s.read()
+	if err != nil {
+		return nil, nil
+	}
+	return rs.openNames(WorktreePath(worktree), bay), nil
 }
 
 // Surface writers recheck CheckName under the manifest lock before saving.
@@ -270,7 +343,7 @@ func (s Store) CheckName(worktree, bay, name string) error {
 	if err != nil {
 		return err
 	}
-	return rs.checkName(config.ExpandPath(worktree), bay, name)
+	return rs.checkName(WorktreePath(worktree), bay, name)
 }
 
 func checkSurface(m *manifest.Manifest, dockName, bayID, name string) (*manifest.Bay, error) {
@@ -294,37 +367,35 @@ func (s Store) withManifest(fn func(*manifest.Manifest) error) error {
 	})
 }
 
-func (s Store) refresh(agents []Record) error {
-	var table processTable
-	for i := range agents {
-		for j := range agents[i].Rounds {
-			round := &agents[i].Rounds[j]
-			round.Live = false
-			if !round.inProgress() && (round.State != Failed && round.State != BrokenOff) {
-				continue
+func (r Round) needsSnapshot() bool {
+	return r.inProgress() || r.ProgramPID > 0 || len(r.Descendants) > 0
+}
+
+func (rs *records) needsSnapshot() bool {
+	for _, r := range rs.Agents {
+		for _, round := range r.Rounds {
+			if round.needsSnapshot() {
+				return true
 			}
-			if !round.inProgress() && round.ProgramPID == 0 && len(round.Descendants) == 0 && len(round.ProcessGroups) == 0 {
-				continue
-			}
-			if table == nil {
-				var err error
-				table, err = s.snapshot()
-				if err != nil {
-					return err
-				}
-			}
-			round.checkProcesses(table)
 		}
 	}
-	return nil
+	return false
 }
 
 func (r *Round) checkProcesses(table processTable) {
+	r.Live = false
+	if !r.needsSnapshot() {
+		return
+	}
+	oldBoot := table.earlierBoot(r.Start)
 	if r.inProgress() {
-		if table.matches(r.RunnerPID, r.RunnerStart) {
+		if !oldBoot && table.matches(r.RunnerPID, r.RunnerStart) {
 			return
 		}
 		r.State = BrokenOff
+	}
+	if oldBoot {
+		return
 	}
 	r.Live = table.matches(r.ProgramPID, r.ProgramStart)
 	for pid, start := range r.Descendants {
@@ -333,66 +404,87 @@ func (r *Round) checkProcesses(table processTable) {
 			break
 		}
 	}
-	if !r.Live && len(r.ProcessGroups) > 0 {
-		for _, p := range table {
-			start, ok := r.ProcessGroups[p.PGID]
-			leader, hasLeader := table[p.PGID]
-			if ok && !p.Zombie && !p.Start.Before(start) &&
-				(!hasLeader || (leader.PGID == p.PGID && leader.Start.Equal(start))) {
-				r.Live = true
-				break
-			}
-		}
+	if r.Live && (r.State == Done || r.State == Stopped) {
+		r.State, r.Failure = Failed, "the round still has recorded live processes"
 	}
 }
 
-// Hold the store lock while checking the runner. The runner writes the
-// terminal state under this lock before it exits.
+func (r *Record) refresh(table processTable) {
+	for i := range r.Rounds {
+		r.Rounds[i].checkProcesses(table)
+	}
+}
+
 func (s Store) List(worktree, bay string) ([]Record, error) {
-	worktree = config.ExpandPath(worktree)
+	worktree = WorktreePath(worktree)
 	agents := []Record{}
-	err := s.locked(func(rs *records) error {
+	err := s.inspect(func(rs *records, table processTable) error {
 		for _, r := range rs.Agents {
 			if sameBay(r, worktree, bay) {
+				r.refresh(table)
 				agents = append(agents, r)
 			}
 		}
-		return s.refresh(agents)
+		return nil
 	})
 	return agents, err
 }
 
+// SavedBay resolves an explicit selector for results from a closed bay.
+// A display dock name is only a hint when no live or archived bay exists.
+func (s Store) SavedBay(dock, bay, path string) (string, string, error) {
+	rs, err := s.load()
+	if err != nil {
+		return "", "", err
+	}
+	path = WorktreePath(path)
+	var worktree, id string
+	for _, r := range rs.Agents {
+		actual := WorktreePath(r.Worktree)
+		if (bay != "" && r.BayID != bay) || (path != "" && actual != path) ||
+			(path == "" && r.Dock != dock) {
+			continue
+		}
+		if id != "" && (worktree != actual || id != r.BayID) {
+			return "", "", fmt.Errorf("saved bay is ambiguous; specify --worktree and --bay")
+		}
+		worktree, id = actual, r.BayID
+	}
+	if id == "" {
+		return "", "", ErrAgentNotFound
+	}
+	return worktree, id, nil
+}
+
 func (s Store) readRecord(find func(*records) (*Record, error)) (*Record, error) {
 	var r *Record
-	err := s.locked(func(rs *records) error {
+	err := s.inspect(func(rs *records, table processTable) error {
 		var err error
 		r, err = find(rs)
-		if err != nil {
-			return err
+		if err == nil {
+			r.refresh(table)
 		}
-		return s.refresh([]Record{*r})
+		return err
 	})
 	return r, err
 }
 
 func (s Store) Show(worktree, bay, name string) (*Record, error) {
-	return s.readRecord(func(rs *records) (*Record, error) { return rs.find(config.ExpandPath(worktree), bay, name) })
+	return s.readRecord(func(rs *records) (*Record, error) { return rs.find(WorktreePath(worktree), bay, name) })
 }
 
 func (s Store) End(worktree, bay, name string) error {
-	return s.update(func(rs *records) error {
-		r, err := rs.find(config.ExpandPath(worktree), bay, name)
+	return s.inspect(func(rs *records, table processTable) error {
+		r, err := rs.find(WorktreePath(worktree), bay, name)
 		if err != nil {
 			return err
 		}
-		if err := s.refresh([]Record{*r}); err != nil {
-			return err
-		}
+		r.refresh(table)
 		if r.Latest().Active() {
 			return fmt.Errorf("agent %q has a round in progress; stop it first", name)
 		}
 		r.State = Ended
-		return nil
+		return s.save(rs)
 	})
 }
 
@@ -402,9 +494,9 @@ func (s Store) Reopen(dock, bay, name string) error {
 		if err != nil {
 			return err
 		}
-		worktree := config.ExpandPath(target.Path)
+		worktree := WorktreePath(target.Path)
 		return s.update(func(rs *records) error {
-			if err := s.checkClosing(rs, worktree, bay); err != nil {
+			if err := s.checkClosing(dock, worktree); err != nil {
 				return err
 			}
 			r, err := rs.find(worktree, bay, name)

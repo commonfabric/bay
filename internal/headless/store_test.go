@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,7 +20,9 @@ import (
 )
 
 func testStore(t *testing.T) Store {
-	return NewStore(filepath.Join(t.TempDir(), "manifest.json"))
+	s := NewStore(filepath.Join(t.TempDir(), "manifest.json"))
+	s.readRetry = 100 * time.Millisecond
+	return s
 }
 
 func TestCorruptStoreIsAnError(t *testing.T) {
@@ -175,7 +178,7 @@ func TestStopSkipsReusedPID(t *testing.T) {
 		return []occupant.Process{{PID: pid, Start: start.Add(3 * time.Second)}}, nil
 	}
 	w := runner{store: s, known: map[int]time.Time{pid: start}}
-	if err := w.killRemaining(); err != nil {
+	if err := w.cleanUp(); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -207,7 +210,7 @@ func TestHeadlessChecksPIDAgainBeforeSignal(t *testing.T) {
 		return []occupant.Process{{PID: pid, Start: start.Add(time.Second)}}, nil
 	}
 	w := runner{store: s, known: map[int]time.Time{pid: start}}
-	if err := w.killRemaining(); err != nil {
+	if err := w.cleanUp(); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -337,9 +340,9 @@ func TestHeadlessStoreSyncsAroundRename(t *testing.T) {
 
 func TestHeadlessRecordedGroupSurvivesItsLeader(t *testing.T) {
 	start := time.Now().UTC().Truncate(time.Second)
-	known := map[int]time.Time{40: start}
+	known := map[int]time.Time{40: start, 43: start}
 	groups := map[int]time.Time{40: start}
-	table := processTable{41: {PID: 41, PPID: 1, PGID: 40, Start: start}}
+	table := processTable{41: {PID: 41, PPID: 1, PGID: 40, Start: start}, 43: {PID: 43, PPID: 1, PGID: 40, Start: start}}
 	if !table.collect(known, groups, start, 0) || !known[41].Equal(start) {
 		t.Fatalf("surviving group member missing from %v", known)
 	}
@@ -398,5 +401,209 @@ func TestHeadlessStorePreservesUnknownCloserFields(t *testing.T) {
 	saved, err := os.ReadFile(s.path)
 	if err != nil || !strings.Contains(string(saved), `"future_closer"`) {
 		t.Fatalf("store lost unknown closer fields: %s, %v", saved, err)
+	}
+}
+
+func TestReviewReadyEOFCannotOverwriteBrief(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	s := NewStore(filepath.Join(dir, "manifest.json"))
+	t.Setenv("PATH", dir)
+	for name, text := range map[string]string{"runner": "#!/bin/sh\nexit 1\n", "codex": "#!/bin/sh\nexit 1\n", "brief.txt": "keep me"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := s.Start(Record{Program: "codex", Role: "review"}, []byte("new brief"), filepath.Join(dir, "runner"))
+	if err == nil {
+		t.Fatal("a runner with no directory was accepted")
+	}
+	if got, err := os.ReadFile("brief.txt"); err != nil || string(got) != "keep me" {
+		t.Fatalf("working directory brief = %q, %v", got, err)
+	}
+}
+
+func TestReviewLostRunnerDoesNotAdoptGroup(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	var r Round
+	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"state":"broken-off","start":%q,"process_groups":{"40":%q}}`, start.Format(time.RFC3339), start.Format(time.RFC3339))), &r); err != nil {
+		t.Fatal(err)
+	}
+	table := processTable{41: {PID: 41, PGID: 40, Start: start.Add(time.Second)}}
+	r.checkProcesses(table)
+	if r.Active() {
+		t.Fatal("an unrecorded member of a reused group made an orphan active")
+	}
+	known := map[int]time.Time{40: start}
+	table.collect(known, map[int]time.Time{40: start}, start, 0)
+	if !known[41].IsZero() {
+		t.Fatal("process group lost its last verified anchor")
+	}
+}
+
+func TestReviewProbeRunsOutsideStoreAndManifestLocks(t *testing.T) {
+	s := testStore(t)
+	if err := s.update(func(rs *records) error {
+		rs.Agents = []Record{{Number: 1, Worktree: "/work", BayID: "b1", Name: "review", Rounds: []Round{{State: Waiting}}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.processes = func() ([]occupant.Process, error) {
+		for _, path := range []string{s.manifestPath, s.path} {
+			f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			f.Close()
+			if err != nil {
+				t.Errorf("process probe held lock %s: %v", path, err)
+			}
+		}
+		return nil, nil
+	}
+	if _, err := s.List("/work", "b1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewCloseFailureCannotLeaveReservation(t *testing.T) {
+	s := testStore(t)
+	s.processes = func() ([]occupant.Process, error) {
+		return []occupant.Process{{PID: os.Getpid(), Start: time.Now().UTC().Truncate(time.Second)}}, nil
+	}
+	calls := 0
+	s.syncFile = func(*os.File) error {
+		calls++
+		if calls == 4 {
+			return errors.New("post-rename flush failed")
+		}
+		return nil
+	}
+	release, err := s.BeginClose("/work")
+	if err == nil {
+		if err := release.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release, err = s.BeginClose("/work")
+	if err != nil {
+		t.Fatalf("failed reservation is still held: %v", err)
+	}
+	if err := release.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewEarlierBootRecordIsGone(t *testing.T) {
+	boot := time.Now().UTC().Truncate(time.Second)
+	r := Round{State: Running, Start: boot.Add(-time.Hour), RunnerPID: 20, RunnerStart: boot, ProgramPID: 21, ProgramStart: boot}
+	r.checkProcesses(processTable{1: {PID: 1, Start: boot}, 20: {PID: 20, Start: boot}, 21: {PID: 21, Start: boot}})
+	if r.State != BrokenOff || r.Active() {
+		t.Fatalf("previous boot round = %+v", r)
+	}
+}
+
+func reviewSleeper(t *testing.T) (int, <-chan error) {
+	t.Helper()
+	cmd := exec.Command("/bin/sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	return cmd.Process.Pid, done
+}
+
+func TestReviewCleanupRepeatsSignalPasses(t *testing.T) {
+	s := testStore(t)
+	pid, done := reviewSleeper(t)
+	start := time.Now().UTC().Truncate(time.Second)
+	calls := 0
+	s.processes = func() ([]occupant.Process, error) {
+		calls++
+		// The fresh check for the first signal cannot verify the PID.
+		if calls == 2 || syscall.Kill(pid, 0) != nil {
+			return nil, nil
+		}
+		return []occupant.Process{{PID: pid, Start: start}}, nil
+	}
+	w := runner{store: s, known: map[int]time.Time{pid: start}, signalled: make(map[int]bool)}
+	if err := w.cleanUp(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("cleanup never ended the process")
+	}
+}
+
+func TestReviewCleanupSignalsWithUnreadableStore(t *testing.T) {
+	s := testStore(t)
+	parent, _ := reviewSleeper(t)
+	child, done := reviewSleeper(t)
+	start := time.Now().UTC().Truncate(time.Second)
+	if err := os.WriteFile(s.path, []byte("unreadable"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.processes = func() ([]occupant.Process, error) {
+		var rows []occupant.Process
+		for _, p := range []occupant.Process{{PID: parent, Start: start}, {PID: child, PPID: parent, Start: start}} {
+			if syscall.Kill(p.PID, 0) == nil {
+				rows = append(rows, p)
+			}
+		}
+		return rows, nil
+	}
+	r := &Record{Number: 1, Rounds: []Round{{Start: start}}}
+	w := runner{store: s, record: r, known: map[int]time.Time{parent: start}, groups: make(map[int]time.Time), signalled: make(map[int]bool)}
+	if err := w.cleanUp(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("cleanup did not signal the newly recorded child")
+	}
+}
+
+func TestReviewStarterSyncsBriefAndDirectory(t *testing.T) {
+	s := testStore(t)
+	dir := filepath.Join(filepath.Dir(s.path), "headless-round-fixture")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(s.path))
+	t.Setenv("REVIEW_READY_DIR", dir)
+	launcher := filepath.Join(filepath.Dir(s.path), "runner")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nprintf '%s' \"$REVIEW_READY_DIR\" >&3\nexec 3>&-\nread ignored <&4\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(s.path), "codex"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.processes = func() ([]occupant.Process, error) { return nil, errors.New("probe deliberately failed") }
+	var synced []string
+	s.syncFile = func(f *os.File) error {
+		synced = append(synced, filepath.Base(f.Name()))
+		return f.Sync()
+	}
+	if _, err := s.Start(Record{Program: "codex", Role: "review"}, []byte("review this"), launcher); err == nil {
+		t.Fatal("fixture unexpectedly passed the process probe")
+	}
+	if want := []string{"brief.txt", filepath.Base(dir)}; !slices.Equal(want, synced) {
+		t.Fatalf("synced before publication = %v, want %v", synced, want)
+	}
+}
+
+func TestReviewSavedDoneRoundWithLiveHelperStaysActive(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	r := Round{State: Done, Start: start, Descendants: map[int]time.Time{42: start}}
+	r.checkProcesses(processTable{42: {PID: 42, Start: start}})
+	if !r.Active() || r.State != Failed {
+		t.Fatalf("saved round with a live helper = %+v", r)
 	}
 }

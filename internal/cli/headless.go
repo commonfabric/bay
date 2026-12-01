@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
@@ -73,7 +74,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 			return err
 		}
 		record := headless.Record{
-			Dock: dock, BayID: bay.ID, Name: name, Program: program, Role: role, Model: model,
+			Dock: dock, BayID: bay.ID, Worktree: headless.WorktreePath(bay.Path), Name: name, Program: program, Role: role, Model: model,
 			OwnerID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		}
 		name, err = headless.NewStore(bayPaths().ManifestFile).Start(record, prompt, exe)
@@ -120,24 +121,26 @@ func newHeadlessVerb(verb, short string) *cobra.Command {
 		Short:       short,
 		Annotations: map[string]string{noMonitorAutostartAnnotation: "true"},
 		Args: func(cmd *cobra.Command, args []string) error {
+			if err := headlessVerbCollision(verb); err != nil {
+				return err
+			}
 			if verb == "ls" {
 				return cobra.MaximumNArgs(1)(cmd, args)
-			}
-			if len(args) == 0 {
-				if cfg, err := config.Load(bayPaths().ConfigFile); err == nil {
-					if _, exists := cfg.Agents[verb]; exists {
-						return headless.ReservedError(verb)
-					}
-				}
 			}
 			return cobra.ExactArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			store := headless.NewStore(bayPaths().ManifestFile)
 			_, dock, bay, err := headlessTarget(cmd)
+			if verb == "wait" || verb == "show" || verb == "ls" {
+				path, _ := cmd.Flags().GetString("worktree")
+				if path != "" || err != nil {
+					bay, err = savedHeadlessBay(cmd, store, path, err)
+				}
+			}
 			if err != nil {
 				return err
 			}
-			store := headless.NewStore(bayPaths().ManifestFile)
 			out := cmd.OutOrStdout()
 			var name string
 			if len(args) > 0 {
@@ -198,13 +201,64 @@ func newHeadlessVerb(verb, short string) *cobra.Command {
 			return err
 		},
 	}
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		if collision := headlessVerbCollision(verb); collision != nil {
+			return collision
+		}
+		return err
+	})
 	if verb == "ls" {
 		cmd.Use = "ls [name]"
 		cmd.Flags().BoolVar(&asJSON, "json", false, "print agent records as JSON")
 	}
 	cmd.Flags().String("dock", "", "dock name (with --bay to disambiguate)")
 	cmd.Flags().String("bay", "", "bay ID (defaults to current)")
+	if verb == "wait" || verb == "show" || verb == "ls" {
+		cmd.Flags().String("worktree", "", "find a review by its saved worktree path")
+	}
 	return cmd
+}
+
+func headlessVerbCollision(verb string) error {
+	if cfg, err := config.Load(bayPaths().ConfigFile); err == nil {
+		if _, exists := cfg.Agents[verb]; exists {
+			return headless.ReservedError(verb)
+		}
+	}
+	return nil
+}
+
+func savedHeadlessBay(cmd *cobra.Command, store headless.Store, path string, liveErr error) (*manifest.Bay, error) {
+	dock, _ := cmd.Flags().GetString("dock")
+	id, _ := cmd.Flags().GetString("bay")
+	if path == "" {
+		if dock == "" || id == "" {
+			return nil, liveErr
+		}
+		if archive, err := manifest.LoadArchive(bayPaths().ArchiveFile); err == nil {
+			if archived, _, err := archive.ResolveBay(dock + ":" + id); err == nil && archived.Path != "" {
+				path = archived.Path
+			}
+		}
+	} else {
+		var err error
+		path, err = filepath.Abs(config.ExpandPath(path))
+		if err != nil {
+			return nil, err
+		}
+	}
+	worktree, id, err := store.SavedBay(dock, id, path)
+	if err != nil {
+		return nil, err
+	}
+	if state, err := manifest.Load(bayPaths().ManifestFile); err == nil {
+		for _, d := range state.Docks {
+			if live := d.FindBayByID(id); live != nil && headless.WorktreePath(live.Path) == worktree {
+				return live, nil
+			}
+		}
+	}
+	return &manifest.Bay{ID: id, Path: worktree}, nil
 }
 
 func printRoundResult(out io.Writer, r *headless.Round) error {
@@ -222,6 +276,9 @@ func printRoundResult(out io.Writer, r *headless.Round) error {
 		resultErr = err
 	}
 	if r.State != headless.Done {
+		if r.Failure != "" {
+			return errors.Join(resultErr, fmt.Errorf("review round %s (%s). See %s", r.State, r.Failure, r.Error))
+		}
 		return errors.Join(resultErr, fmt.Errorf("review round %s (see %s)", r.State, r.Error))
 	}
 	return resultErr
