@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/tmux"
-	"golang.org/x/sys/unix"
 )
 
 func TestSurfaceNamesRespectOpenHeadlessAgents(t *testing.T) {
@@ -33,7 +33,7 @@ func TestSurfaceNamesRespectOpenHeadlessAgents(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	data := `{"agents":[{"number":1,"name":"review","dock":"labs","bay_id":"b1010","state":"open","rounds":[{"state":"done"}]},{"number":2,"name":"current-2","dock":"labs","bay_id":"b1010","state":"open","rounds":[{"state":"done"}]}]}`
+	data := fmt.Sprintf(`{"agents":[{"number":1,"name":"review","dock":"labs","bay_id":"b1010","worktree":%q,"state":"open","rounds":[{"state":"done"}]},{"number":2,"name":"current-2","dock":"labs","bay_id":"b1010","worktree":%q,"state":"open","rounds":[{"state":"done"}]}]}`, bayDir, bayDir)
 	if err := os.WriteFile(filepath.Join(dir, "headless.json"), []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestSurfaceNamesRespectOpenHeadlessAgents(t *testing.T) {
 		t.Fatalf("rename = %v", err)
 	}
 	store := headless.NewStore(eng.manifestPath)
-	if err := store.End("labs", "b1010", "review"); err != nil {
+	if err := store.End(bayDir, "b1010", "review"); err != nil {
 		t.Fatal(err)
 	}
 	if err := eng.SurfaceRename("labs", "b1010", "current", "review"); err != nil {
@@ -122,7 +122,7 @@ func TestSurfaceAddChecksHeadlessNamesWhenSaving(t *testing.T) {
 	}
 	eng.Tmux = headlessWindowHook{eng.Tmux, func() {
 		if err := manifest.WithLock(eng.manifestPath, func() error {
-			data := fmt.Appendf(nil, `{"agents":[{"number":1,"name":"review","dock":"labs","bay_id":%q,"state":"open","rounds":[{"state":"done"}]}]}`, bay.ID)
+			data := fmt.Appendf(nil, `{"agents":[{"number":1,"name":"review","dock":"labs","bay_id":%q,"worktree":%q,"state":"open","rounds":[{"state":"done"}]}]}`, bay.ID, bay.Path)
 			return os.WriteFile(filepath.Join(dir, "headless.json"), data, 0o600)
 		}); err != nil {
 			t.Fatal(err)
@@ -137,140 +137,158 @@ func TestSurfaceAddChecksHeadlessNamesWhenSaving(t *testing.T) {
 	}
 }
 
-const renameHeadlessRecords = `{"agents":[
-{"number":1,"name":"review","dock":"labs","bay_id":"b1010","state":"open","rounds":[{"state":"done"}]},
-{"number":2,"name":"past","dock":"labs","bay_id":"b1010","state":"ended","rounds":[{"state":"failed"}]},
-{"number":3,"name":"review","dock":"other","bay_id":"b1010","state":"open","rounds":[{"state":"done"}]}
-]}`
-
-func dockRenameFixture(t *testing.T) (*Engine, string) {
-	t.Helper()
+func TestHeadlessActiveRoundBlocksForcedBayAndDockClose(t *testing.T) {
 	eng, dir := testEngine(t)
-	if err := eng.Tmux.NewSession("labs"); err != nil {
-		t.Fatal(err)
-	}
-	eng.Config.Docks["labs"] = config.DockConfig{Agent: "claude"}
-	if err := eng.SaveConfig(); err != nil {
-		t.Fatal(err)
-	}
-	return eng, filepath.Join(dir, "headless.json")
-}
-
-func assertDockRenameState(t *testing.T, eng *Engine, want, absent string) {
-	t.Helper()
-	m, err := eng.LoadManifest()
-	if err != nil || m.FindDock(want) == nil || m.FindDock(absent) != nil {
-		t.Fatalf("manifest dock names = %+v, %v. Want %q present and %q absent", m, err, want, absent)
-	}
-	for name, present := range map[string]bool{want: true, absent: false} {
-		if got, err := eng.Tmux.HasSession(name); err != nil || got != present {
-			t.Fatalf("tmux session %q = %v, %v, want %v", name, got, err, present)
-		}
-	}
-	cfg, err := config.Load(eng.configPath)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, docks := range []map[string]config.DockConfig{cfg.Docks, eng.Config.Docks} {
-		if _, found := docks[absent]; docks[want].Agent != "claude" || found {
-			t.Fatalf("config docks = %+v. Want %q present and %q absent", docks, want, absent)
+	if err := os.MkdirAll(bay.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeHeadlessCloseFixture(t, dir, bay)
+	for _, close := range []func() error{
+		func() error { return eng.BayClose("labs", bay.ID, true) },
+		func() error { return eng.DockClose("labs", true) },
+	} {
+		if err := close(); err == nil || !strings.Contains(err.Error(), "review") || !strings.Contains(err.Error(), "stop") {
+			t.Fatalf("close during review = %v, want refusal naming review", err)
+		}
+	}
+	if _, err := os.Stat(bay.Path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeHeadlessCloseFixture(t *testing.T, dir string, bay *manifest.Bay) {
+	t.Helper()
+	path := filepath.Join(dir, "headless.json")
+	data := fmt.Appendf(nil, `{"agents":[{"number":1,"name":"review","dock":"labs","bay_id":%q,"worktree":%q,"state":"open","rounds":[{"state":"waiting","runner_pid":1234,"runner_start":"2026-01-02T00:00:00Z"}]}]}`, bay.ID, bay.Path)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s\\n' '1234 1 1234 S Fri Jan 2 00:00:00 2026 bay'\nprintf '%d 1 %d S Fri Jan 2 00:00:00 2026 closer\\n' \"$PPID\" \"$PPID\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "ps"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+}
+
+func TestHeadlessCorruptStoreRefusesBeforePaneLaunch(t *testing.T) {
+	eng, dir := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "headless.json")
+	if err := os.WriteFile(path, []byte(`{"agents":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mock := eng.Tmux.(*tmux.Mock)
+	before := len(mock.Calls)
+	err = eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Name: "cmd", Type: manifest.SurfaceTypeCmd, Command: "fake headless test command"})
+	if err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("surface add = %v", err)
+	}
+	for _, call := range mock.Calls[before:] {
+		if call.Method == "SendKeys" || call.Method == "NewWindow" {
+			t.Fatalf("pane launched before store validation: %+v", call)
 		}
 	}
 }
 
-func TestDockRenameMovesHeadlessRecords(t *testing.T) {
-	eng, path := dockRenameFixture(t)
-	if err := os.WriteFile(path, []byte(renameHeadlessRecords), 0o600); err != nil {
-		t.Fatal(err)
+func TestHeadlessReservedSavedProfileCanResume(t *testing.T) {
+	eng, _ := testEngine(t)
+	eng.Config.Agents["show"] = config.AgentConfig{Command: "fake-agent", ResumeArgs: "--resume"}
+	if _, err := eng.buildAgentCommand("show", nil, nil, false); err == nil {
+		t.Fatal("new pane accepted reserved profile")
 	}
-	if err := eng.DockRename("labs", "renamed"); err != nil {
-		t.Fatal(err)
-	}
-	assertDockRenameState(t, eng, "renamed", "labs")
-	store := headless.NewStore(eng.manifestPath)
-	for dock, count := range map[string]int{"renamed": 2, "labs": 0, "other": 1} {
-		agents, err := store.List(dock, "b1010")
-		if err != nil || len(agents) != count {
-			t.Fatalf("%s agents = %+v, %v; want %d", dock, agents, err, count)
-		}
+	if command, err := eng.buildAgentCommand("show", nil, nil, true); err != nil || command != "fake-agent --resume" {
+		t.Fatalf("saved profile resumed with %q, %v", command, err)
 	}
 }
 
-func TestDockRenameHeadlessWriteFailureLeavesDockUnrenamed(t *testing.T) {
-	eng, path := dockRenameFixture(t)
-	// Feed a valid store to the reader, then make the destination a directory
-	// before it tries to rename the temporary file into place.
-	if err := unix.Mkfifo(path, 0o600); err != nil {
+func TestHeadlessAutomaticCloseKeepsPending(t *testing.T) {
+	defer withZeroGrace()()
+	eng, dir := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- eng.DockRename("labs", "renamed") }()
-	deadline := time.Now().Add(30 * time.Second)
-	var fd int
-	for {
-		var err error
-		fd, err = unix.Open(path, unix.O_WRONLY|unix.O_NONBLOCK, 0)
-		if err == nil {
-			break
-		}
-		if err != unix.ENXIO || time.Now().After(deadline) {
-			t.Fatalf("open store writer: %v", err)
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("dock rename returned before reading the agent store: %v", err)
-		default:
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	err := manifest.LockedUpdateMaybeWithin(eng.manifestPath, 50*time.Millisecond, func(*manifest.Manifest) (bool, error) {
-		return false, nil
-	})
-	if !errors.Is(err, manifest.ErrLocked) {
-		t.Fatalf("manifest lock while reading headless records = %v, want %v", err, manifest.ErrLocked)
-	}
-	if err := os.Remove(path); err != nil {
+	writeHeadlessCloseFixture(t, dir, bay)
+	if err := eng.Tmux.KillPane(bay.Surfaces[0].Tmux.PaneID); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(path, 0o700); err != nil {
+	eng.SyncAll()
+	current, err := eng.BayShow("labs", bay.ID)
+	if err != nil || current.PendingCloseAt == 0 {
+		t.Fatalf("bay did not keep its pending close: %+v, %v", current, err)
+	}
+	path := filepath.Join(dir, "headless.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := file.WriteString(renameHeadlessRecords); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Replace(string(data), `"waiting"`, `"done"`, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
+	eng.SyncAll()
+	if _, err := eng.BayShow("labs", bay.ID); err == nil {
+		t.Fatal("bay did not close after the review ended")
 	}
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "writing "+path) {
-			t.Fatalf("dock rename returned %v, want a write error for %q", err, path)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("dock rename did not finish")
-	}
-	assertDockRenameState(t, eng, "labs", "renamed")
 }
 
-func TestDockRenameRollsBackHeadlessOnManifestWriteFailure(t *testing.T) {
-	eng, path := dockRenameFixture(t)
-	if err := os.WriteFile(path, []byte(renameHeadlessRecords), 0o600); err != nil {
+type failingHeadlessRemoval struct {
+	git.Interface
+	beforeFailure func()
+}
+
+func (g failingHeadlessRemoval) RemoveWorktree(string, string, bool) error {
+	g.beforeFailure()
+	return errors.New("fixture worktree removal failed")
+}
+
+func TestHeadlessCloseReservationClearsOnFailure(t *testing.T) {
+	eng, dir := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(eng.manifestPath+".tmp", 0o700); err != nil {
+	if err := os.MkdirAll(bay.Path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.DockRename("labs", "renamed"); err == nil || !strings.Contains(err.Error(), "writing manifest") {
-		t.Fatalf("dock rename returned %v, want manifest write error", err)
+	writeHeadlessCloseFixture(t, dir, bay)
+	path := filepath.Join(dir, "headless.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	assertDockRenameState(t, eng, "labs", "renamed")
-	store := headless.NewStore(eng.manifestPath)
-	if agents, err := store.List("labs", "b1010"); err != nil || len(agents) != 2 {
-		t.Fatalf("old dock agents = %+v, %v", agents, err)
+	if err := os.WriteFile(path, []byte(strings.Replace(string(data), `"waiting"`, `"done"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if agents, err := store.List("renamed", "b1010"); err != nil || len(agents) != 0 {
-		t.Fatalf("new dock agents = %+v, %v", agents, err)
+	eng.Git = failingHeadlessRemoval{eng.Git, func() {
+		if err := manifest.LockedUpdateMaybeWithin(eng.manifestPath, 100*time.Millisecond, func(*manifest.Manifest) (bool, error) {
+			return false, nil
+		}); err != nil {
+			t.Fatalf("manifest locked during removal: %v", err)
+		}
+		_, err := headless.NewStore(eng.manifestPath).BeginClose(bay.Path, bay.ID)
+		if err == nil || !strings.Contains(err.Error(), "is closing") {
+			t.Fatalf("second close during worktree removal = %v", err)
+		}
+	}}
+	if err := eng.BayClose("labs", bay.ID, false); err == nil || !strings.Contains(err.Error(), "fixture worktree removal failed") {
+		t.Fatalf("close = %v", err)
+	}
+	release, err := headless.NewStore(eng.manifestPath).BeginClose(bay.Path, bay.ID)
+	if err != nil {
+		t.Fatalf("close reservation remained after failed removal: %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
 	}
 }

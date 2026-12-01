@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
@@ -414,7 +416,7 @@ func (e *Engine) closeBayStateWithAdditionalClosingWindows(dockName, bayID strin
 	return result, err
 }
 
-func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (closeBayResult, error) {
+func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (result closeBayResult, closeErr error) {
 	m, err := e.LoadManifest()
 	if err != nil {
 		return closeBayResult{}, err
@@ -436,6 +438,12 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			return closeBayResult{}, err
 		}
 	}
+
+	release, err := headless.NewStore(e.manifestPath).BeginClose(bay.Path, bayID)
+	if err != nil {
+		return closeBayResult{}, err
+	}
+	defer func() { closeErr = errors.Join(closeErr, release()) }()
 
 	// Safety checks for worktree bays + determine if the branch
 	// is safe to delete after the worktree is removed. The gate is

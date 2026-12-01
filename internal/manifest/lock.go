@@ -14,6 +14,11 @@ func WithLock(path string, fn func() error) error {
 	return withLock(path, 0, fn)
 }
 
+// WithExistingLock takes a lock without creating its file or directory.
+func WithExistingLock(path string, fn func() error) error {
+	return withFileLock(path, 0, os.O_RDWR, fn)
+}
+
 // ErrLocked means that another process held the lock for the whole wait.
 var ErrLocked = errors.New("the manifest is locked by another process")
 
@@ -23,7 +28,11 @@ func withLock(path string, wait time.Duration, fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("creating manifest dir: %w", err)
 	}
-	unlock, err := lockFile(path+".lock", wait)
+	return withFileLock(path, wait, os.O_CREATE|os.O_RDWR, fn)
+}
+
+func withFileLock(path string, wait time.Duration, flags int, fn func() error) error {
+	unlock, err := lockFile(path+".lock", wait, flags)
 	if err != nil {
 		return fmt.Errorf("acquiring manifest lock: %w", err)
 	}
@@ -31,8 +40,8 @@ func withLock(path string, wait time.Duration, fn func() error) error {
 	return fn()
 }
 
-func lockFile(path string, wait time.Duration) (func(), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+func lockFile(path string, wait time.Duration, flags int) (func(), error) {
+	f, err := os.OpenFile(path, flags, 0o644)
 	if err != nil {
 		return nil, err
 	}

@@ -161,6 +161,18 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 		}
 	}
+	if err := manifest.WithLock(e.manifestPath, func() error {
+		_, err := headless.NewStore(e.manifestPath).OpenNames(bay.Path, bayID)
+		return err
+	}); err != nil {
+		return err
+	}
+	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m)
+	surface, command, err := e.prepareSurface(surfaceType, agent, cmd, agentArgs, launchArgs, opts.Resume)
+	if err != nil {
+		return err
+	}
+
 	if manifest.IsReservedBayID(bayID) {
 		if err := validateResolvableHome(dock); err != nil {
 			return err
@@ -208,7 +220,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	}
 
 	var tmuxPaneID string
-	rollbackSurface := func() {}
+	var rollbackSurface func()
 
 	if tmuxWindowID != "" && (splitDir != "" || splitBefore) {
 		// Split an existing window.
@@ -254,23 +266,6 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		}
 	}
 
-	if surfaceType == manifest.SurfaceTypeAgent {
-		if err := e.validateAgentName(agent); err != nil {
-			rollbackSurface()
-			return err
-		}
-	}
-
-	// Resolve agent args.
-	m2, _ := e.LoadManifest()
-	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m2)
-
-	// Launch the surface process.
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, cmd, cwd, agentArgs, launchArgs, opts.Resume)
-	if err != nil {
-		rollbackSurface()
-		return err
-	}
 	surface.Tmux.PaneID = tmuxPaneID
 	surface.Tmux.WindowID = tmuxWindowID
 	surface.Tmux.LayoutGroup = layoutGroup
@@ -280,7 +275,6 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	err = e.withManifest(func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
-			rollbackSurface()
 			return fmt.Errorf("unknown dock %q", dockName)
 		}
 		bay := dock.FindBayByID(bayID)
@@ -289,28 +283,23 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 				var err error
 				bay, err = ensureHomeBay(dock)
 				if err != nil {
-					rollbackSurface()
 					return err
 				}
 			} else {
-				rollbackSurface()
 				return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 			}
 		} else if manifest.IsReservedBayID(bayID) {
 			if err := validateResolvableHome(dock); err != nil {
-				rollbackSurface()
 				return err
 			}
 		}
 
-		reserved, err := headless.NewStore(e.manifestPath).OpenNames(dockName, bayID)
+		reserved, err := headless.NewStore(e.manifestPath).OpenNames(bay.Path, bayID)
 		if err != nil {
-			rollbackSurface()
 			return err
 		}
 		surface.Name = bay.UniqueSurfaceName(name, reserved)
 		if _, err := bay.AddSurface(surface); err != nil {
-			rollbackSurface()
 			return err
 		}
 		bay.LastActive = time.Now().Unix()
@@ -320,8 +309,11 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		return nil
 	})
 	if err != nil {
+		rollbackSurface()
 		return err
 	}
+
+	e.startPreparedSurface(tmuxPaneID, cwd, surfaceType, command)
 
 	// If this is a secondary window and the name was uniquified (e.g.,
 	// "shell" → "shell-2"), update the tmux window name to match.
@@ -737,7 +729,7 @@ func (e *Engine) SurfaceRename(dockName, bayID, oldName, newName string) error {
 		if existing := bay.FindSurface(newName); existing != nil {
 			return fmt.Errorf("surface name %q already in use in bay %q", newName, bayID)
 		}
-		if err := headless.NewStore(e.manifestPath).CheckName(dockName, bayID, newName); err != nil {
+		if err := headless.NewStore(e.manifestPath).CheckName(bay.Path, bayID, newName); err != nil {
 			return err
 		}
 		s.Name = newName

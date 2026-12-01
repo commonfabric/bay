@@ -25,7 +25,7 @@ func psEnv() []string {
 // Processes walks the whole table with ps rather than `pgrep -P`, which
 // returns nothing inside some sandboxes.
 func (RealSystem) Processes() ([]Process, error) {
-	cmd := exec.Command("ps", "-A", "-o", "pid=,ppid=,lstart=,comm=")
+	cmd := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart=,comm=")
 	cmd.Env = psEnv()
 	out, err := cmd.Output()
 	if err != nil {
@@ -34,23 +34,24 @@ func (RealSystem) Processes() ([]Process, error) {
 	return ParsePS(out), nil
 }
 
-// ParsePS parses `ps -A -o pid=,ppid=,lstart=,comm=` output. lstart is
+// ParsePS parses `ps -A -o pid=,ppid=,pgid=,stat=,lstart=,comm=` output. lstart is
 // five fields ("Fri Nov 20 18:20:59 2026"); comm is the rest of the line
 // and may contain spaces. Unparseable lines are skipped.
 func ParsePS(out []byte) []Process {
 	var procs []Process
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
-		if len(f) < 8 {
+		if len(f) < 10 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
-		start, err3 := ParseStart(strings.Join(f[2:7], " "))
-		if err1 != nil || err2 != nil || err3 != nil {
+		pgid, err3 := strconv.Atoi(f[2])
+		start, err4 := ParseStart(strings.Join(f[4:9], " "))
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
 			continue
 		}
-		procs = append(procs, Process{PID: pid, PPID: ppid, Start: start, Comm: strings.Join(f[7:], " ")})
+		procs = append(procs, Process{PID: pid, PPID: ppid, PGID: pgid, Zombie: strings.HasPrefix(f[3], "Z"), Start: start, Comm: strings.Join(f[9:], " ")})
 	}
 	return procs
 }

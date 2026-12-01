@@ -243,57 +243,36 @@ func (e *Engine) DockRename(oldName, newName string) error {
 		return err
 	}
 
-	return manifest.LockedUpdateWithRollback(e.manifestPath, func(m *manifest.Manifest) (func() error, error) {
+	// Rename tmux session.
+	exists, _ := e.Tmux.HasSession(oldName)
+	if exists {
+		if err := e.Tmux.RenameSession(oldName, newName); err != nil {
+			return fmt.Errorf("renaming tmux session: %w", err)
+		}
+	}
+
+	// Rename config overrides if any.
+	if dockCfg, ok := e.Config.Docks[oldName]; ok {
+		e.Config.Docks[newName] = dockCfg
+		delete(e.Config.Docks, oldName)
+		if e.configPath != "" {
+			if err := config.Save(e.configPath, e.Config); err != nil {
+				return fmt.Errorf("saving config: %w", err)
+			}
+		}
+	}
+
+	// Rename in manifest.
+	return e.withManifest(func(m *manifest.Manifest) error {
 		dock := m.FindDock(oldName)
 		if dock == nil {
-			return nil, fmt.Errorf("dock %q not found", oldName)
+			return fmt.Errorf("dock %q not found", oldName)
 		}
 		if m.FindDock(newName) != nil {
-			return nil, fmt.Errorf("dock %q already exists", newName)
-		}
-		undoAgents, err := headless.NewStore(e.manifestPath).RenameDock(oldName, newName)
-		if err != nil {
-			return nil, err
-		}
-
-		oldCfg, hasOldCfg := e.Config.Docks[oldName]
-		newCfg, hasNewCfg := e.Config.Docks[newName]
-		var sessionMoved, configMoved bool
-		rollback := func() error {
-			var err error
-			if configMoved {
-				e.Config.Docks[oldName] = oldCfg
-				if hasNewCfg {
-					e.Config.Docks[newName] = newCfg
-				} else {
-					delete(e.Config.Docks, newName)
-				}
-				err = e.SaveConfig()
-			}
-			if sessionMoved {
-				err = errors.Join(err, e.Tmux.RenameSession(newName, oldName))
-			}
-			if undoAgents != nil {
-				err = errors.Join(err, undoAgents())
-			}
-			return err
-		}
-		if exists, _ := e.Tmux.HasSession(oldName); exists {
-			if err := e.Tmux.RenameSession(oldName, newName); err != nil {
-				return rollback, fmt.Errorf("renaming tmux session: %w", err)
-			}
-			sessionMoved = true
-		}
-		if hasOldCfg {
-			e.Config.Docks[newName] = oldCfg
-			delete(e.Config.Docks, oldName)
-			configMoved = true
-			if err := e.SaveConfig(); err != nil {
-				return rollback, fmt.Errorf("saving config: %w", err)
-			}
+			return fmt.Errorf("dock %q already exists", newName)
 		}
 		dock.Name = newName
-		return rollback, nil
+		return nil
 	})
 }
 
@@ -310,7 +289,7 @@ func (e *Engine) DockClose(name string, force bool) error {
 // the manifest, without killing any tmux window. DockCloseFinish does
 // the kills. A caller running inside one of the dock's windows runs
 // DockCloseFinish in a process that killing the window does not stop.
-func (e *Engine) DockCloseState(name string, force bool) error {
+func (e *Engine) DockCloseState(name string, force bool) (closeErr error) {
 	m, _ := e.LoadManifest()
 	var dock *manifest.Dock
 	if m != nil {
@@ -319,6 +298,17 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	if dock == nil {
 		return fmt.Errorf("unknown dock %q", name)
 	}
+
+	home := dock.FindBayByID(manifest.HomeBayID)
+	if home == nil {
+		synthesized := manifest.SynthesizeHomeBay(dock)
+		home = &synthesized
+	}
+	release, err := headless.NewStore(e.manifestPath).BeginClose(home.Path, home.ID)
+	if err != nil {
+		return err
+	}
+	defer func() { closeErr = errors.Join(closeErr, release()) }()
 
 	// Collect bay IDs first to avoid modifying the slice during
 	// iteration. Names may be empty; IDs are the stable handle.
@@ -341,7 +331,7 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	for _, bayID := range bayIDs {
 		result, err := e.closeBayState(name, bayID, force)
 		if err != nil {
-			if !force {
+			if !force || errors.Is(err, headless.ErrCloseBlocked) {
 				flush()
 				// Sync tmux state with the manifest mutations we already
 				// did before bailing out — otherwise the bays we

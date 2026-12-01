@@ -4,7 +4,6 @@ package manifest
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -789,23 +788,7 @@ func LockedUpdateMaybe(path string, fn func(m *Manifest) (bool, error)) error {
 // LockedUpdateMaybeWithin is LockedUpdateMaybe that gives up with ErrLocked
 // when the lock is not free within wait. A wait of 0 has no limit.
 func LockedUpdateMaybeWithin(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
-	return lockedUpdate(path, wait, func(m *Manifest) (bool, func() error, error) {
-		changed, err := fn(m)
-		return changed, nil, err
-	})
-}
-
-// LockedUpdateWithRollback runs rollback under the lock if the update or
-// manifest write fails.
-func LockedUpdateWithRollback(path string, fn func(*Manifest) (rollback func() error, err error)) error {
-	return lockedUpdate(path, 0, func(m *Manifest) (bool, func() error, error) {
-		rollback, err := fn(m)
-		return true, rollback, err
-	})
-}
-
-func lockedUpdate(path string, wait time.Duration, fn func(*Manifest) (bool, func() error, error)) error {
-	return withLock(path, wait, func() (err error) {
+	return withLock(path, wait, func() error {
 		var m *Manifest
 		data, readErr := os.ReadFile(path)
 		if readErr != nil {
@@ -822,14 +805,7 @@ func lockedUpdate(path string, wait time.Duration, fn func(*Manifest) (bool, fun
 			m = parsed
 		}
 
-		changed, rollback, err := fn(m)
-		if rollback != nil {
-			defer func() {
-				if err != nil {
-					err = errors.Join(err, rollback())
-				}
-			}()
-		}
+		changed, err := fn(m)
 		if err != nil {
 			return err
 		}

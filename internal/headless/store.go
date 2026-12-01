@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
 )
@@ -43,28 +44,38 @@ type Record struct {
 }
 
 type Round struct {
-	State         string    `json:"state"`
-	Start         time.Time `json:"start"`
-	End           time.Time `json:"end"`
-	RunnerPID     int       `json:"runner_pid"`
-	RunnerStart   time.Time `json:"runner_start"`
-	Brief         string    `json:"brief_path"`
-	Output        string    `json:"output_path"`
-	Error         string    `json:"error_path"`
-	Result        string    `json:"result_path"`
-	StopRequested bool      `json:"stop_requested"`
+	State         string            `json:"state"`
+	Start         time.Time         `json:"start"`
+	End           time.Time         `json:"end"`
+	RunnerPID     int               `json:"runner_pid"`
+	RunnerStart   time.Time         `json:"runner_start"`
+	Brief         string            `json:"brief_path"`
+	Output        string            `json:"output_path"`
+	Error         string            `json:"error_path"`
+	Result        string            `json:"result_path"`
+	StopRequested bool              `json:"stop_requested"`
+	ProgramPID    int               `json:"program_pid"`
+	ProgramStart  time.Time         `json:"program_start"`
+	Descendants   map[int]time.Time `json:"descendants"`
+	ProcessGroups map[int]time.Time `json:"process_groups"`
+	EndedPIDs     []int             `json:"ended_pids"`
+	Failure       string            `json:"failure"`
+	Live          bool              `json:"processes_alive"`
 	extra         fields
 }
 
-func (r Round) Active() bool { return r.State == Waiting || r.State == Running }
+func (r Round) inProgress() bool { return r.State == Waiting || r.State == Running }
+
+func (r Round) Active() bool { return r.inProgress() || r.Live }
 
 func (r *Record) Latest() *Round { return &r.Rounds[len(r.Rounds)-1] }
 
 var ErrAgentNotFound = errors.New("headless agent not found")
 
 type records struct {
-	Agents []Record `json:"agents"`
-	extra  fields
+	Agents  []Record     `json:"agents"`
+	Closing []closingBay `json:"closing_bays"`
+	extra   fields
 }
 
 type fields map[string]json.RawMessage
@@ -110,6 +121,7 @@ type Store struct {
 	manifestPath string
 	path         string
 	processes    func() ([]occupant.Process, error)
+	syncFile     func(*os.File) error
 }
 
 func NewStore(manifestPath string) Store {
@@ -117,6 +129,7 @@ func NewStore(manifestPath string) Store {
 		manifestPath: manifestPath,
 		path:         filepath.Join(filepath.Dir(manifestPath), "headless.json"),
 		processes:    occupant.RealSystem{}.Processes,
+		syncFile:     (*os.File).Sync,
 	}
 }
 
@@ -159,11 +172,23 @@ func (s Store) save(store *records) (err error) {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, writeErr := f.Write(data)
-	if err := errors.Join(writeErr, f.Close()); err != nil {
+	defer f.Close()
+	dir, err := os.Open(filepath.Dir(s.path))
+	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), s.path)
+	defer dir.Close()
+	_, writeErr := f.Write(data)
+	if err := errors.Join(writeErr, s.syncFile(f)); err != nil {
+		return err
+	}
+	if err := s.syncFile(dir); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), s.path); err != nil {
+		return err
+	}
+	return errors.Join(s.syncFile(f), s.syncFile(dir))
 }
 
 func (s Store) locked(fn func(*records) error) error {
@@ -185,44 +210,15 @@ func (s Store) update(fn func(*records) error) error {
 	})
 }
 
-// RenameDock moves the dock's records while the caller holds the manifest lock.
-// Its rollback moves the same records back while preserving round updates.
-func (s Store) RenameDock(oldName, newName string) (func() error, error) {
-	moved := make(map[int]bool)
-	if err := s.locked(func(rs *records) error {
-		for i := range rs.Agents {
-			r := &rs.Agents[i]
-			if r.Dock == oldName {
-				r.Dock = newName
-				moved[r.Number] = true
-			}
-		}
-		if len(moved) == 0 {
-			return nil
-		}
-		return s.save(rs)
-	}); err != nil || len(moved) == 0 {
-		return nil, err
-	}
-	return func() error {
-		return s.update(func(rs *records) error {
-			for i := range rs.Agents {
-				if moved[rs.Agents[i].Number] {
-					rs.Agents[i].Dock = oldName
-				}
-			}
-			return nil
-		})
-	}, nil
+func sameBay(r Record, worktree, bay string) bool {
+	return config.ExpandPath(r.Worktree) == worktree && r.BayID == bay
 }
 
-func sameBay(r Record, dock, bay string) bool { return r.Dock == dock && r.BayID == bay }
-
-func (rs *records) find(dock, bay, name string) (*Record, error) {
+func (rs *records) find(worktree, bay, name string) (*Record, error) {
 	var newest *Record
 	for i := range rs.Agents {
 		r := &rs.Agents[i]
-		if !sameBay(*r, dock, bay) || r.Name != name {
+		if !sameBay(*r, worktree, bay) || r.Name != name {
 			continue
 		}
 		if r.State == Open {
@@ -238,19 +234,19 @@ func (rs *records) find(dock, bay, name string) (*Record, error) {
 	return newest, nil
 }
 
-func (rs *records) checkName(dock, bay, name string) error {
+func (rs *records) checkName(worktree, bay, name string) error {
 	for _, r := range rs.Agents {
-		if sameBay(r, dock, bay) && r.Name == name && r.State == Open {
+		if sameBay(r, worktree, bay) && r.Name == name && r.State == Open {
 			return fmt.Errorf("name %q is in use by an open headless agent in bay %q", name, bay)
 		}
 	}
 	return nil
 }
 
-func (rs *records) openNames(dock, bay string) map[string]bool {
+func (rs *records) openNames(worktree, bay string) map[string]bool {
 	names := make(map[string]bool)
 	for _, r := range rs.Agents {
-		if sameBay(r, dock, bay) && r.State == Open {
+		if sameBay(r, worktree, bay) && r.State == Open {
 			names[r.Name] = true
 		}
 	}
@@ -259,22 +255,22 @@ func (rs *records) openNames(dock, bay string) map[string]bool {
 
 // OpenNames returns the names reserved by open agents in a bay.
 // Surface writers hold the manifest lock while deciding on a name.
-func (s Store) OpenNames(dock, bay string) (map[string]bool, error) {
+func (s Store) OpenNames(worktree, bay string) (map[string]bool, error) {
 	rs, err := s.load()
 	if err != nil {
 		return nil, err
 	}
-	return rs.openNames(dock, bay), nil
+	return rs.openNames(config.ExpandPath(worktree), bay), nil
 }
 
 // Surface writers recheck CheckName under the manifest lock before saving.
 // Operations that acquire both locks take the manifest lock first.
-func (s Store) CheckName(dock, bay, name string) error {
+func (s Store) CheckName(worktree, bay, name string) error {
 	rs, err := s.load()
 	if err != nil {
 		return err
 	}
-	return rs.checkName(dock, bay, name)
+	return rs.checkName(config.ExpandPath(worktree), bay, name)
 }
 
 func checkSurface(m *manifest.Manifest, dockName, bayID, name string) (*manifest.Bay, error) {
@@ -303,7 +299,11 @@ func (s Store) refresh(agents []Record) error {
 	for i := range agents {
 		for j := range agents[i].Rounds {
 			round := &agents[i].Rounds[j]
-			if !round.Active() {
+			round.Live = false
+			if !round.inProgress() && (round.State != Failed && round.State != BrokenOff) {
+				continue
+			}
+			if !round.inProgress() && round.ProgramPID == 0 && len(round.Descendants) == 0 && len(round.ProcessGroups) == 0 {
 				continue
 			}
 			if table == nil {
@@ -313,21 +313,47 @@ func (s Store) refresh(agents []Record) error {
 					return err
 				}
 			}
-			if !table.matches(round.RunnerPID, round.RunnerStart) {
-				round.State = BrokenOff
-			}
+			round.checkProcesses(table)
 		}
 	}
 	return nil
 }
 
+func (r *Round) checkProcesses(table processTable) {
+	if r.inProgress() {
+		if table.matches(r.RunnerPID, r.RunnerStart) {
+			return
+		}
+		r.State = BrokenOff
+	}
+	r.Live = table.matches(r.ProgramPID, r.ProgramStart)
+	for pid, start := range r.Descendants {
+		if table.matches(pid, start) {
+			r.Live = true
+			break
+		}
+	}
+	if !r.Live && len(r.ProcessGroups) > 0 {
+		for _, p := range table {
+			start, ok := r.ProcessGroups[p.PGID]
+			leader, hasLeader := table[p.PGID]
+			if ok && !p.Zombie && !p.Start.Before(start) &&
+				(!hasLeader || (leader.PGID == p.PGID && leader.Start.Equal(start))) {
+				r.Live = true
+				break
+			}
+		}
+	}
+}
+
 // Hold the store lock while checking the runner. The runner writes the
 // terminal state under this lock before it exits.
-func (s Store) List(dock, bay string) ([]Record, error) {
+func (s Store) List(worktree, bay string) ([]Record, error) {
+	worktree = config.ExpandPath(worktree)
 	agents := []Record{}
 	err := s.locked(func(rs *records) error {
 		for _, r := range rs.Agents {
-			if sameBay(r, dock, bay) {
+			if sameBay(r, worktree, bay) {
 				agents = append(agents, r)
 			}
 		}
@@ -349,13 +375,13 @@ func (s Store) readRecord(find func(*records) (*Record, error)) (*Record, error)
 	return r, err
 }
 
-func (s Store) Show(dock, bay, name string) (*Record, error) {
-	return s.readRecord(func(rs *records) (*Record, error) { return rs.find(dock, bay, name) })
+func (s Store) Show(worktree, bay, name string) (*Record, error) {
+	return s.readRecord(func(rs *records) (*Record, error) { return rs.find(config.ExpandPath(worktree), bay, name) })
 }
 
-func (s Store) End(dock, bay, name string) error {
+func (s Store) End(worktree, bay, name string) error {
 	return s.update(func(rs *records) error {
-		r, err := rs.find(dock, bay, name)
+		r, err := rs.find(config.ExpandPath(worktree), bay, name)
 		if err != nil {
 			return err
 		}
@@ -372,12 +398,17 @@ func (s Store) End(dock, bay, name string) error {
 
 func (s Store) Reopen(dock, bay, name string) error {
 	return s.withManifest(func(m *manifest.Manifest) error {
+		target, err := checkSurface(m, dock, bay, name)
+		if err != nil {
+			return err
+		}
+		worktree := config.ExpandPath(target.Path)
 		return s.update(func(rs *records) error {
-			r, err := rs.find(dock, bay, name)
-			if err != nil || r.State == Open {
+			if err := s.checkClosing(rs, worktree, bay); err != nil {
 				return err
 			}
-			if _, err := checkSurface(m, dock, bay, name); err != nil {
+			r, err := rs.find(worktree, bay, name)
+			if err != nil {
 				return err
 			}
 			r.State = Open

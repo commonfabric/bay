@@ -1951,23 +1951,14 @@ func TestDockClose_RemovesPrepareLogs(t *testing.T) {
 	}
 }
 
-// TestDockClose_PropagatesManifestWriteError pins the fix from bucket B
-// item 8: DockClose used to swallow errors from withManifest and
-// config.Save. Now it propagates them. This test makes the manifest
-// directory read-only so the lock file creation fails, then verifies
-// the error surfaces.
+// TestDockClose_PropagatesManifestWriteError makes the manifest's temporary
+// path a directory, so that writing the manifest fails and DockClose must
+// return the error.
 func TestDockClose_PropagatesManifestWriteError(t *testing.T) {
 	eng, _ := testEngine(t)
-	// Dock "labs" starts with no bays, so closeBayState
-	// loop is empty. The error comes from the RemoveDock withManifest.
-
-	// Make the manifest directory non-writable so the lock file can't
-	// be created.
-	dir := filepath.Dir(eng.manifestPath)
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatalf("chmod: %v", err)
+	if err := os.Mkdir(eng.manifestPath+".tmp", 0o700); err != nil {
+		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o755)
 
 	err := eng.DockClose("labs", false)
 	if err == nil {

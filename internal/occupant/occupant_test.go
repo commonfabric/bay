@@ -328,16 +328,16 @@ func TestDescribe(t *testing.T) {
 }
 
 func TestParsePS(t *testing.T) {
-	out := []byte(`    1     0 Thu Jan  1 00:00:10 1970     /sbin/launchd
-88226 87022 Fri Nov 20 18:20:59 2026     claude
-  500   1 Fri Nov 20 18:20:59 2026     /Applications/Some App.app/Contents/MacOS/Some App
+	out := []byte(`    1     0     1 S Thu Jan  1 00:00:10 1970     /sbin/launchd
+88226 87022 88226 S Fri Nov 20 18:20:59 2026     claude
+  500   1   500 Z Fri Nov 20 18:20:59 2026     /Applications/Some App.app/Contents/MacOS/Some App
 garbage line
 `)
 	procs := ParsePS(out)
 	if len(procs) != 3 {
 		t.Fatalf("got %d procs: %+v", len(procs), procs)
 	}
-	if procs[1].PID != 88226 || procs[1].PPID != 87022 || procs[1].Comm != "claude" ||
+	if procs[1].PID != 88226 || procs[1].PPID != 87022 || procs[1].PGID != 88226 || !procs[2].Zombie || procs[1].Comm != "claude" ||
 		!procs[1].Start.Equal(at("Fri Nov 20 18:20:59 2026")) {
 		t.Fatalf("row 2: %+v", procs[1])
 	}

@@ -913,17 +913,28 @@ because its runner disappeared. `show` prints the agent record and
 the paths to the round's files as JSON. `ls` lists the bay's headless
 agents, including ended ones. You can give it a name to see one record.
 
-`stop` can interrupt a review or cancel a round waiting at the load
-gate. `end` releases the name and keeps the round's files. If a round
-is in progress, stop it or wait for it to finish first. `reopen` marks
+`stop` interrupts the review or the load gate, gives it up to ten
+seconds to exit, then kills remaining recorded processes. It works
+after the runner dies and reports the process IDs it ended. A process
+that leaves both the recorded tree and its process groups between
+samples can escape cleanup.
+
+`end` releases the name and keeps the round's files. Ending an agent
+or closing its bay requires the round to finish or be stopped, even
+if the runner died and the program is still alive. Forced close
+follows the same rule. An automatic close retries later. `reopen` marks
 the agent as open again if the name is free. If the name has been reused,
 commands select the open record or the most recent ended record. A
 reopened agent has the same review files.
 
 The default target is the current bay. Use `--bay ID` and, when needed,
-`--dock DOCK` to pick another bay. If you have a configured agent or
-model profile named `wait`, `show`, `ls`, `stop`, `end` or `reopen`,
-rename it in your bay config.
+`--dock DOCK` to pick another bay. Reviews follow the worktree and bay
+ID through a dock rename. A pane with the requested name takes
+precedence over a saved review for `wait` and `stop`.
+
+New pane launches reserve the program names `wait`, `show`, `ls`,
+`stop`, `end` and `reopen`. Keep the original profile in your config
+if a saved pane needs it for recovery or restore.
 
 ### Config
 

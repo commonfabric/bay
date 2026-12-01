@@ -10,24 +10,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"syscall"
 	"time"
 
+	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/detach"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
 const (
-	checkInterval   = 100 * time.Millisecond
-	processInterval = 2 * time.Second
+	checkInterval   = 50 * time.Millisecond
+	processInterval = 500 * time.Millisecond
 	stopGrace       = 10 * time.Second
 )
 
 var errStop = errors.New("stop requested")
 
-// Start gives the runner its own session and publishes its identity before
-// releasing the store lock. The runner takes that lock before reading the round.
+// Start prepares the detached runner before taking either store lock.
 func (s Store) Start(record Record, brief []byte, executable string) (string, error) {
 	if err := ValidateReview(record.Program, record.Role); err != nil {
 		return "", err
@@ -35,92 +35,103 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	if _, err := exec.LookPath(record.Program); err != nil {
 		return "", err
 	}
-
-	var worker *exec.Cmd
-	var dir string
-	err := s.withManifest(func(m *manifest.Manifest) error {
-		bay, err := checkSurface(m, record.Dock, record.BayID, record.Name)
-		if err != nil {
-			return err
-		}
-		if bay.Path == "" {
-			return fmt.Errorf("bay %q has no working directory", record.BayID)
-		}
-		record.Worktree = bay.Path
-		return s.update(func(rs *records) error {
-			if record.Name == "" {
-				record.Name = bay.UniqueSurfaceName("review", rs.openNames(record.Dock, record.BayID))
-			} else if err := rs.checkName(record.Dock, record.BayID, record.Name); err != nil {
-				return err
-			}
-			record.Number, record.State = 1, Open
-			for _, existing := range rs.Agents {
-				record.Number = max(record.Number, existing.Number+1)
-			}
-			dir, err = os.MkdirTemp(filepath.Dir(s.path), "headless-round-")
-			if err != nil {
-				return err
-			}
-			round := Round{
-				State: Waiting, Start: time.Now().UTC(),
-				Brief: filepath.Join(dir, "brief.txt"), Output: filepath.Join(dir, "output.jsonl"),
-				Error: filepath.Join(dir, "error.log"), Result: filepath.Join(dir, "result.txt"),
-			}
-			if err := os.WriteFile(round.Brief, brief, 0o600); err != nil {
-				return err
-			}
-			log, err := os.Create(round.Error)
-			if err != nil {
-				return err
-			}
-			defer log.Close()
-			ready, notify, err := os.Pipe()
-			if err != nil {
-				return err
-			}
-			defer ready.Close()
-			cmd := exec.Command(executable, "_headless-run", s.manifestPath, strconv.Itoa(record.Number), dir)
-			cmd.Dir = record.Worktree
-			cmd.Stderr = log
-			cmd.ExtraFiles = []*os.File{notify}
-			startErr := detach.Start(cmd)
-			notify.Close()
-			if startErr != nil {
-				return fmt.Errorf("starting headless runner: %w", startErr)
-			}
-			worker = cmd
-			if err := ready.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
-				return err
-			}
-			var started [1]byte
-			if _, err := io.ReadFull(ready, started[:]); err != nil {
-				return fmt.Errorf("waiting for headless runner to start: %w", err)
-			}
-			table, err := s.snapshot()
-			if err != nil {
-				return err
-			}
-			runner, ok := table[cmd.Process.Pid]
-			if !ok {
-				return fmt.Errorf("headless runner pid %d is missing from the process table", cmd.Process.Pid)
-			}
-			round.RunnerPID, round.RunnerStart = runner.PID, runner.Start
-			record.Rounds = []Round{round}
-			rs.Agents = append(rs.Agents, record)
-			return nil
-		})
-	})
+	ready, notify, err := os.Pipe()
 	if err != nil {
-		if worker != nil {
-			_ = worker.Process.Kill()
-			_ = worker.Wait()
-		}
-		if dir != "" {
-			_ = os.RemoveAll(dir)
-		}
 		return "", err
 	}
-	go func() { _ = worker.Wait() }()
+	defer ready.Close()
+	permission, goAhead, err := os.Pipe()
+	if err != nil {
+		notify.Close()
+		return "", err
+	}
+	defer goAhead.Close()
+	cmd := exec.Command(executable, "_headless-run", s.manifestPath)
+	cmd.ExtraFiles = []*os.File{notify, permission}
+	startErr := detach.Start(cmd)
+	notify.Close()
+	permission.Close()
+	if startErr != nil {
+		return "", fmt.Errorf("starting headless runner: %w", startErr)
+	}
+	go func() { _ = cmd.Wait() }()
+	if err := ready.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return "", err
+	}
+	directory, err := io.ReadAll(ready)
+	if err != nil {
+		return "", fmt.Errorf("waiting for headless runner to start: %w", err)
+	}
+	dir := string(directory)
+	round := Round{
+		State: Waiting, Start: time.Now().UTC(),
+		Brief: filepath.Join(dir, "brief.txt"), Output: filepath.Join(dir, "output.jsonl"),
+		Error: filepath.Join(dir, "error.log"), Result: filepath.Join(dir, "result.txt"),
+	}
+	if err := os.WriteFile(round.Brief, brief, 0o600); err != nil {
+		return "", err
+	}
+	table, err := s.snapshot()
+	if err != nil {
+		return "", err
+	}
+	runner := table[cmd.Process.Pid]
+	if !table.matches(runner.PID, runner.Start) {
+		return "", fmt.Errorf("headless runner pid %d is missing from the process table", cmd.Process.Pid)
+	}
+	round.RunnerPID, round.RunnerStart = runner.PID, runner.Start
+	probeCloser := errors.New("read closer identity")
+	var examined closingBay
+	var closing bool
+	for {
+		err = s.withManifest(func(m *manifest.Manifest) error {
+			bay, err := checkSurface(m, record.Dock, record.BayID, record.Name)
+			if err != nil {
+				return err
+			}
+			if bay.Path == "" {
+				return fmt.Errorf("bay %q has no working directory", record.BayID)
+			}
+			record.Worktree = config.ExpandPath(bay.Path)
+			return s.update(func(rs *records) error {
+				if mark, ok := rs.closer(record.Worktree, record.BayID); ok {
+					if !mark.same(examined) {
+						examined = mark
+						return probeCloser
+					}
+					if closing {
+						return fmt.Errorf("bay %q is closing", record.BayID)
+					}
+				}
+				if record.Name == "" {
+					record.Name = bay.UniqueSurfaceName("review", rs.openNames(record.Worktree, record.BayID))
+				} else if err := rs.checkName(record.Worktree, record.BayID, record.Name); err != nil {
+					return err
+				}
+				record.Number, record.State = 1, Open
+				for _, existing := range rs.Agents {
+					record.Number = max(record.Number, existing.Number+1)
+				}
+				record.Rounds = []Round{round}
+				rs.Agents = append(rs.Agents, record)
+				return nil
+			})
+		})
+		if !errors.Is(err, probeCloser) {
+			break
+		}
+		table, err = s.snapshot()
+		if err != nil {
+			return "", err
+		}
+		closing = table.matches(examined.PID, examined.Start)
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := fmt.Fprintln(goAhead, record.Number); err != nil {
+		return "", fmt.Errorf("giving headless runner permission to start: %w", err)
+	}
 	return record.Name, nil
 }
 
@@ -151,8 +162,8 @@ func (s Store) updateRound(number int, fn func(*Record, *Round) error) error {
 	})
 }
 
-func (s Store) Wait(ctx context.Context, dock, bay, name string) (*Round, error) {
-	r, err := s.Show(dock, bay, name)
+func (s Store) Wait(ctx context.Context, worktree, bay, name string) (*Round, error) {
+	r, err := s.Show(worktree, bay, name)
 	if err != nil {
 		return nil, err
 	}
@@ -162,18 +173,18 @@ func (s Store) Wait(ctx context.Context, dock, bay, name string) (*Round, error)
 func completionPath(dir string) string { return filepath.Join(dir, "completion") }
 
 func (s Store) wait(ctx context.Context, r *Record) (*Round, error) {
-	if !r.Latest().Active() {
+	if !r.Latest().inProgress() {
 		return r.Latest(), nil
 	}
 	// The kernel releases the completion lock even if the runner crashes.
 	path := completionPath(filepath.Dir(r.Latest().Brief))
 	done := make(chan error, 1)
-	go func() { done <- manifest.WithLock(path, func() error { return nil }) }()
+	go func() { done <- manifest.WithExistingLock(path, func() error { return nil }) }()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case err := <-done:
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
 	}
@@ -181,17 +192,17 @@ func (s Store) wait(ctx context.Context, r *Record) (*Round, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.Latest().Active() {
+	if r.Latest().inProgress() {
 		r.Latest().State = BrokenOff
 	}
 	return r.Latest(), nil
 }
 
-func (s Store) Stop(ctx context.Context, dock, bay, name string) error {
+func (s Store) Stop(ctx context.Context, worktree, bay, name string) ([]int, error) {
 	var record *Record
 	if err := s.update(func(rs *records) error {
 		var err error
-		record, err = rs.find(dock, bay, name)
+		record, err = rs.find(config.ExpandPath(worktree), bay, name)
 		if err != nil {
 			return err
 		}
@@ -204,28 +215,83 @@ func (s Store) Stop(ctx context.Context, dock, bay, name string) error {
 		record.Latest().StopRequested = true
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	round, err := s.wait(ctx, record)
-	if err == nil && round.State != Stopped {
-		err = fmt.Errorf("round %s while stopping agent %q", round.State, name)
+	if err != nil {
+		return nil, err
 	}
-	return err
+	if round.State == BrokenOff || (round.State == Failed && record.Latest().Live) {
+		return s.stopOrphan(ctx, record.Number, round)
+	}
+	if round.State != Stopped {
+		return round.EndedPIDs, fmt.Errorf("round %s while stopping agent %q: %s", round.State, name, round.Failure)
+	}
+	return round.EndedPIDs, nil
 }
 
-// Run holds the completion lock from before the starter publishes this round
-// until after the final store write.
-func (s Store) Run(number int, dir string, ready io.WriteCloser) error {
+// Run owns the round directory until the starter publishes the record
+// and sends its number. EOF releases an abandoned directory.
+func (s Store) Run(ready io.WriteCloser, permission io.ReadCloser) error {
 	defer ready.Close()
+	defer permission.Close()
+	dir, err := os.MkdirTemp(filepath.Dir(s.path), "headless-round-")
+	if err != nil {
+		return err
+	}
+	approved := false
+	defer func() {
+		if !approved {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	return manifest.WithLock(completionPath(dir), func() error {
-		if _, err := ready.Write([]byte{1}); err != nil {
+		if _, err := io.WriteString(ready, dir); err != nil {
 			return err
 		}
-		if err := ready.Close(); err != nil {
+		ready.Close()
+		var number int
+		if _, err := fmt.Fscan(permission, &number); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
 			return err
 		}
-		return s.runRound(number, dir)
+		permission.Close()
+		approved = true
+		log, err := os.Create(filepath.Join(dir, "error.log"))
+		if err != nil {
+			return err
+		}
+		defer log.Close()
+		os.Stderr = log
+		if err := s.runRound(number, dir); err != nil {
+			fmt.Fprintln(log, err)
+			return err
+		}
+		return nil
 	})
+}
+
+// ExecProgram waits until the runner has recorded this PID before it
+// replaces itself with load-gate or Codex.
+func ExecProgram(permission, ready *os.File, argv []string) error {
+	_, readyErr := ready.Write([]byte{1})
+	ready.Close()
+	if readyErr != nil {
+		permission.Close()
+		return readyErr
+	}
+	var token [1]byte
+	_, err := io.ReadFull(permission, token[:])
+	permission.Close()
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(argv[0], argv, os.Environ())
 }
 
 func (s Store) runRound(number int, dir string) error {
@@ -238,40 +304,49 @@ func (s Store) runRound(number int, dir string) error {
 		return fmt.Errorf("process does not own headless round %d", number)
 	}
 
-	worker := runner{store: s, record: record, known: make(map[int]time.Time)}
+	worker := runner{store: s, record: record, known: make(map[int]time.Time), groups: make(map[int]time.Time), signalled: make(map[int]bool)}
 	runErr := worker.run()
 	state := Done
-	if runErr != nil {
-		state = Failed
-		if errors.Is(runErr, errStop) {
-			state = Stopped
-		} else {
-			fmt.Fprintln(os.Stderr, runErr)
-		}
+	var failure string
+	switch {
+	case errors.Is(runErr, errStop):
+		state = Stopped
+	case runErr != nil:
+		state, failure = Failed, runErr.Error()
+		fmt.Fprintln(os.Stderr, runErr)
 	}
 	finish := func(_ *Record, round *Round) error {
-		if round.StopRequested && state != Stopped {
+		if round.StopRequested && state != Stopped && !errors.Is(runErr, errStopFailed) {
 			return errStop
 		}
-		round.State, round.End = state, time.Now().UTC()
+		round.State, round.End, round.Failure = state, time.Now().UTC(), failure
+		round.EndedPIDs = worker.ended
 		return nil
 	}
 	err = s.updateRound(number, finish)
 	if errors.Is(err, errStop) {
-		if err := worker.killRemaining(); err != nil {
-			return err
+		runErr = worker.cleanUp()
+		state, failure = Stopped, ""
+		if runErr != nil {
+			state, failure = Failed, runErr.Error()
+			runErr = errors.Join(errStopFailed, runErr)
+			fmt.Fprintln(os.Stderr, failure)
 		}
-		state = Stopped
 		err = s.updateRound(number, finish)
 	}
 	return err
 }
 
 type runner struct {
-	store  Store
-	record *Record
-	known  map[int]time.Time
+	store     Store
+	record    *Record
+	known     map[int]time.Time
+	groups    map[int]time.Time
+	signalled map[int]bool
+	ended     []int
 }
+
+var errStopFailed = errors.New("could not stop the round")
 
 func (w *runner) run() error {
 	round := w.record.Latest()
@@ -279,10 +354,11 @@ func (w *runner) run() error {
 	if err != nil {
 		return err
 	}
-	prompt, err := os.ReadFile(round.Brief)
+	prompt, err := os.Open(round.Brief)
 	if err != nil {
 		return err
 	}
+	defer prompt.Close()
 	if round.StopRequested {
 		return errStop
 	}
@@ -304,8 +380,8 @@ func (w *runner) run() error {
 		return nil
 	}); err != nil {
 		if errors.Is(err, errStop) {
-			if err := w.killRemaining(); err != nil {
-				return err
+			if err := w.cleanUp(); err != nil {
+				return errors.Join(errStopFailed, err)
 			}
 		}
 		return err
@@ -323,10 +399,9 @@ func (w *runner) run() error {
 	}
 	defer events.Close()
 	readEvents := w.eventReader(bufio.NewReader(events), adapter)
-	cmd := exec.Command(w.record.Program, adapter.startArgs(w.record, string(prompt))...)
+	cmd := exec.Command(w.record.Program, adapter.startArgs(w.record)...)
 	cmd.Env, cmd.Dir = programEnv(), w.record.Worktree
-	cmd.Stdout, cmd.Stderr = out, os.Stderr
-	// A nil Cmd.Stdin connects the process to os.DevNull.
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = prompt, out, os.Stderr
 	if err := w.supervise(cmd, readEvents, adapter.interrupt); err != nil {
 		return fmt.Errorf("running %s: %w", w.record.Program, err)
 	}
@@ -382,20 +457,79 @@ func (w *runner) eventReader(events *bufio.Reader, adapter adapter) func() error
 	}
 }
 
-func (w *runner) supervise(cmd *exec.Cmd, events func() error, interrupt func(int) error) error {
-	if err := cmd.Start(); err != nil {
+func (w *runner) supervise(program *exec.Cmd, events func() error, interrupt func(int) error) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if program.Err != nil {
+		return program.Err
+	}
+	permission, goAhead, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer goAhead.Close()
+	ready, readyWrite, err := os.Pipe()
+	if err != nil {
+		permission.Close()
+		return err
+	}
+	defer ready.Close()
+	cmd := exec.Command(self, append([]string{"_headless-exec", program.Path}, program.Args[1:]...)...)
+	cmd.Dir, cmd.Env = program.Dir, program.Env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = program.Stdin, program.Stdout, program.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.ExtraFiles = []*os.File{permission, readyWrite}
+	startErr := cmd.Start()
+	permission.Close()
+	readyWrite.Close()
+	if startErr != nil {
+		return startErr
+	}
+	if err := ready.SetReadDeadline(time.Now().Add(30 * time.Second)); err == nil {
+		var token [1]byte
+		_, err = io.ReadFull(ready, token[:])
+		if err == nil {
+			ready.Close()
+		} else {
+			goAhead.Close()
+			_ = cmd.Wait()
+			return err
+		}
+	} else {
+		goAhead.Close()
+		_ = cmd.Wait()
 		return err
 	}
 	pid := cmd.Process.Pid
-	// Keep the child unreaped until its initial identity has been read.
 	table, err := w.store.snapshot()
-	if err != nil {
-		return errors.Join(err, cmd.Process.Kill(), cmd.Wait())
-	}
 	rootStart := table[pid].Start
-	if !rootStart.IsZero() {
+	if err == nil && rootStart.IsZero() {
+		err = fmt.Errorf("program pid %d is missing from the process table", pid)
+	}
+	if err == nil {
 		w.known[pid] = rootStart
-		table.collect(w.known)
+		table.collect(w.known, w.groups, w.record.Latest().Start, w.record.Latest().RunnerPID)
+		err = w.store.updateRound(w.record.Number, func(_ *Record, round *Round) error {
+			round.ProgramPID, round.ProgramStart = pid, rootStart
+			round.Descendants, round.ProcessGroups = w.known, w.groups
+			if round.StopRequested {
+				return errStop
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		goAhead.Close()
+		_ = cmd.Wait()
+		return err
+	}
+	_, err = goAhead.Write([]byte{1})
+	goAhead.Close()
+	if err != nil {
+		_ = cmd.Wait()
+		return err
 	}
 
 	done := make(chan error, 1)
@@ -423,38 +557,32 @@ func (w *runner) supervise(cmd *exec.Cmd, events func() error, interrupt func(in
 		}
 		if deadline.IsZero() && (streamErr != nil || r.Latest().StopRequested) {
 			deadline = time.Now().Add(stopGrace)
+			if err := w.discover(); err != nil {
+				streamErr = errors.Join(streamErr, err)
+			}
 			if !exited {
-				now, err := w.store.snapshot()
-				if err != nil {
-					fmt.Fprintln(os.Stderr, err)
-				} else {
-					now.collect(w.known)
-					if now.matches(pid, rootStart) {
-						if err := interrupt(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
-							fmt.Fprintln(os.Stderr, err)
-						}
-					}
+				if err := w.signal(pid, rootStart, interrupt); err != nil {
+					streamErr = errors.Join(streamErr, err)
 				}
 			}
 		}
 		if !deadline.IsZero() && (exited || !time.Now().Before(deadline)) {
-			if err := w.killRemaining(); err != nil {
-				return errors.Join(streamErr, err)
+			if err := w.cleanUp(); err != nil {
+				return errors.Join(errStopFailed, streamErr, err)
 			}
 			if !exited {
 				select {
 				case <-done:
-				case <-time.After(checkInterval):
-					return errors.Join(streamErr, fmt.Errorf("pid %d did not exit after stop", pid))
+				case <-time.After(2 * checkInterval):
+					return errors.Join(errStopFailed, streamErr, fmt.Errorf("pid %d did not exit after SIGKILL", pid))
 				}
 			}
 			if streamErr != nil {
-				return streamErr
+				return errors.Join(errStopFailed, streamErr)
 			}
 			return errStop
 		}
 		if exited {
-			// The program can write the last event between the read and Wait.
 			if events != nil {
 				return errors.Join(runErr, events())
 			}
@@ -476,10 +604,47 @@ func (w *runner) supervise(cmd *exec.Cmd, events func() error, interrupt func(in
 		case table := <-sampled:
 			sampled = nil
 			if table != nil {
-				table.collect(w.known)
+				streamErr = errors.Join(streamErr, w.remember(table))
 			}
 		}
 	}
+}
+
+func (w *runner) remember(table processTable) error {
+	if w.record == nil || !table.collect(w.known, w.groups, w.record.Latest().Start, w.record.Latest().RunnerPID) {
+		return nil
+	}
+	return w.store.updateRound(w.record.Number, func(_ *Record, round *Round) error {
+		round.Descendants, round.ProcessGroups = w.known, w.groups
+		return nil
+	})
+}
+
+func (w *runner) discover() error {
+	table, err := w.store.snapshot()
+	if err != nil {
+		return err
+	}
+	return w.remember(table)
+}
+
+// Read an identity immediately before each signal, including individual
+// descendants. The kernel still identifies the target by its numeric PID.
+func (w *runner) signal(pid int, start time.Time, send func(int) error) error {
+	table, err := w.store.snapshot()
+	if err != nil || !table.matches(pid, start) {
+		return err
+	}
+	if err := send(pid); err != nil {
+		if !errors.Is(err, syscall.ESRCH) {
+			return fmt.Errorf("signalling pid %d: %w", pid, err)
+		}
+		return nil
+	}
+	if w.signalled != nil {
+		w.signalled[pid] = true
+	}
+	return nil
 }
 
 func (w *runner) killRemaining() error {
@@ -487,14 +652,111 @@ func (w *runner) killRemaining() error {
 	if err != nil {
 		return err
 	}
-	table.collect(w.known)
+	if err := w.remember(table); err != nil {
+		return err
+	}
 	var signalErr error
 	for pid, start := range w.known {
 		if table.matches(pid, start) {
-			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-				signalErr = errors.Join(signalErr, fmt.Errorf("stopping pid %d: %w", pid, err))
-			}
+			signalErr = errors.Join(signalErr, w.signal(pid, start, func(pid int) error {
+				return syscall.Kill(pid, syscall.SIGKILL)
+			}))
 		}
 	}
 	return signalErr
+}
+
+func (w *runner) cleanUp() error {
+	err := w.killRemaining()
+	deadline := time.Now().Add(2 * checkInterval)
+	for {
+		table, readErr := w.store.snapshot()
+		if readErr != nil {
+			return errors.Join(err, readErr)
+		}
+		var live []int
+		w.ended = w.ended[:0]
+		for pid, start := range w.known {
+			if table.matches(pid, start) {
+				live = append(live, pid)
+			} else if w.signalled[pid] {
+				w.ended = append(w.ended, pid)
+			}
+		}
+		slices.Sort(w.ended)
+		if len(live) == 0 {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			slices.Sort(live)
+			return errors.Join(err, fmt.Errorf("processes %v did not exit after SIGKILL", live))
+		}
+		time.Sleep(checkInterval)
+	}
+}
+
+func (s Store) stopOrphan(ctx context.Context, number int, round *Round) ([]int, error) {
+	if round.ProgramPID == 0 && len(round.Descendants) == 0 && len(round.ProcessGroups) == 0 {
+		return nil, fmt.Errorf("headless round broke off before launching a program")
+	}
+	var ended []int
+	err := manifest.WithLock(completionPath(filepath.Dir(round.Brief)), func() error {
+		record, err := s.byNumber(number)
+		if err != nil {
+			return err
+		}
+		round := record.Latest()
+		if round.State == Stopped {
+			ended = round.EndedPIDs
+			return nil
+		}
+		adapter, err := programAdapter(record.Program)
+		if err != nil {
+			return err
+		}
+		known := round.Descendants
+		if known == nil {
+			known = make(map[int]time.Time)
+		}
+		if round.ProgramPID > 0 {
+			known[round.ProgramPID] = round.ProgramStart
+		}
+		groups := round.ProcessGroups
+		if groups == nil {
+			groups = make(map[int]time.Time)
+		}
+		w := runner{store: s, record: record, known: known, groups: groups, signalled: make(map[int]bool)}
+		stopErr := w.discover()
+		if round.ProgramPID > 0 {
+			stopErr = errors.Join(stopErr, w.signal(round.ProgramPID, round.ProgramStart, adapter.interrupt))
+		}
+		deadline := time.Now().Add(stopGrace)
+		for time.Now().Before(deadline) {
+			table, err := s.snapshot()
+			if err != nil {
+				stopErr = errors.Join(stopErr, err)
+				break
+			}
+			stopErr = errors.Join(stopErr, w.remember(table))
+			if !table.matches(round.ProgramPID, round.ProgramStart) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(processInterval):
+			}
+		}
+		stopErr = errors.Join(stopErr, w.cleanUp())
+		ended = w.ended
+		writeErr := s.updateRound(number, func(_ *Record, r *Round) error {
+			r.State, r.End, r.Failure, r.EndedPIDs = Stopped, time.Now().UTC(), "", ended
+			if stopErr != nil {
+				r.State, r.Failure = Failed, stopErr.Error()
+			}
+			return nil
+		})
+		return errors.Join(stopErr, writeErr)
+	})
+	return ended, err
 }

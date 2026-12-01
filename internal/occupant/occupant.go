@@ -28,10 +28,12 @@ import (
 
 // Process is one row of the process table.
 type Process struct {
-	PID   int
-	PPID  int
-	Start time.Time // process start time, UTC, second resolution
-	Comm  string    // executable name or path as ps reports it
+	PID    int
+	PPID   int
+	PGID   int
+	Zombie bool
+	Start  time.Time // process start time, UTC, second resolution
+	Comm   string    // executable name or path as ps reports it
 }
 
 // System is the operating-system surface the resolver reads. The real

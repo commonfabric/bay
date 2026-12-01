@@ -14,9 +14,6 @@ func (e *Engine) validateAgentName(agentName string) error {
 	if agentName == "" {
 		return fmt.Errorf("agent name is required")
 	}
-	if _, configured := e.Config.Agents[agentName]; configured && headless.Reserved(agentName) {
-		return headless.ReservedError(agentName)
-	}
 	info, ok := e.Config.ResolveAgent(agentName)
 	if !ok {
 		return fmt.Errorf("unknown agent %q", agentName)
@@ -25,6 +22,13 @@ func (e *Engine) validateAgentName(agentName string) error {
 		return fmt.Errorf("agent %q has no command configured", agentName)
 	}
 	return nil
+}
+
+func (e *Engine) validateNewAgentName(agentName string) error {
+	if _, configured := e.Config.Agents[agentName]; configured && headless.Reserved(agentName) {
+		return headless.ReservedError(agentName)
+	}
+	return e.validateAgentName(agentName)
 }
 
 // DefaultAgent returns the effective default agent for a dock, or "" if none.
@@ -38,7 +42,7 @@ func (e *Engine) DefaultAgent(dockName string) string {
 
 func (e *Engine) resolveBayAgent(dockName string, m *manifest.Manifest, requested string, requireAgent bool) (string, error) {
 	if requested != "" {
-		if err := e.validateAgentName(requested); err != nil {
+		if err := e.validateNewAgentName(requested); err != nil {
 			return "", err
 		}
 		return requested, nil
@@ -51,7 +55,7 @@ func (e *Engine) resolveBayAgent(dockName string, m *manifest.Manifest, requeste
 		}
 		return "", nil
 	}
-	if err := e.validateAgentName(agentName); err != nil {
+	if err := e.validateNewAgentName(agentName); err != nil {
 		return "", err
 	}
 	return agentName, nil
@@ -65,7 +69,11 @@ func (e *Engine) resolveBayAgent(dockName string, m *manifest.Manifest, requeste
 // would override state the resumed session restores itself (Claude
 // keeps a resumed session on its own last-selected model).
 func (e *Engine) buildAgentCommand(agentName string, agentArgs, launchArgs []string, resume bool) (string, error) {
-	if err := e.validateAgentName(agentName); err != nil {
+	validate := e.validateNewAgentName
+	if resume {
+		validate = e.validateAgentName
+	}
+	if err := validate(agentName); err != nil {
 		return "", err
 	}
 	info, _ := e.Config.ResolveAgent(agentName)

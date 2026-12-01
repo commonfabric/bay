@@ -1111,7 +1111,8 @@ bay agent wait review
 
 These commands use the current bay by default. Use `--bay ID` and
 `--dock DOCK` to select a bay explicitly. The six verbs are reserved
-names for configured agents and model profiles.
+for new pane launches. Existing panes can still use those configured
+profiles when they resume or are restored.
 
 - `wait` blocks, prints the result if available and exits nonzero for
   `failed`, `stopped` and `broken-off`.
@@ -1119,16 +1120,21 @@ names for configured agents and model profiles.
   Codex event stream, error log and result.
 - `ls` includes open and ended headless agents. `--json` returns an array
   of records. `show` returns one record.
-- `stop` waits for the runner to interrupt and clean up the current round.
-  It also works while the round waits at the load gate.
+- `stop` interrupts the round, including at the load gate or after the
+  runner dies. It kills recorded survivors after up to ten seconds and
+  prints the process IDs it ended. A process that leaves both the recorded
+  tree and its process groups between samples can escape cleanup.
 - `end` releases the name and keeps the record and its files. It refuses
   while a round is in progress.
 - `reopen` marks the existing record open if its name is free.
 
 A round is `waiting` at the load gate and `running` while Codex works.
 A successful round with a result is `done`. Bay reports `broken-off`
-if the runner for an unfinished round is gone. Commands select the
-open record for a name, or the most recent ended record.
+if the runner for an unfinished round is gone. A round with surviving
+recorded processes still blocks `end` and bay close, including forced
+close. If a pane uses the name, `wait` and `stop` refuse. Reviews are
+identified by expanded worktree path and bay ID. The saved dock name
+is for display.
 
 A completed record from `bay agent ls --json` has this shape.
 
@@ -1158,7 +1164,14 @@ A completed record from `bay agent ls --json` has this shape.
         "output_path": "/bay-data/headless-round-1/output.jsonl",
         "error_path": "/bay-data/headless-round-1/error.log",
         "result_path": "/bay-data/headless-round-1/result.txt",
-        "stop_requested": false
+        "stop_requested": false,
+        "program_pid": 1235,
+        "program_start": "2026-12-01T20:00:00Z",
+        "descendants": {"1235": "2026-12-01T20:00:00Z"},
+        "process_groups": {"1235": "2026-12-01T20:00:00Z"},
+        "ended_pids": null,
+        "failure": "",
+        "processes_alive": false
       }
     ]
   }

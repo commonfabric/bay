@@ -36,6 +36,8 @@ func main() {
 			err = fixtureProcess(dir, "runner", pid, ppid)
 		case "child":
 			err = fixtureChild(dir)
+		case "wait":
+			err = fixtureWait(dir, os.Args[2])
 		}
 	}
 	if err != nil {
@@ -49,8 +51,17 @@ func fixtureWrite(dir, name, value string) error {
 }
 
 func fixtureProcess(dir, name string, pid, ppid int) error {
-	row := fmt.Sprintf("%d %d %s %s\n", pid, ppid, time.Now().UTC().Format("Mon Jan 2 15:04:05 2006"), name)
 	path := fmt.Sprintf("process-%d", pid)
+	pgid, err := unix.Getpgid(pid)
+	if err != nil {
+		return err
+	}
+	start := time.Now().UTC().Format("Mon Jan 2 15:04:05 2006")
+	if old, err := os.ReadFile(filepath.Join(dir, path)); err == nil {
+		fields := strings.Fields(string(old))
+		start = strings.Join(fields[4:9], " ")
+	}
+	row := fmt.Sprintf("%d %d %d S %s %s\n", pid, ppid, pgid, start, name)
 	if err := fixtureWrite(dir, path+".tmp", row); err != nil {
 		return err
 	}
@@ -58,25 +69,35 @@ func fixtureProcess(dir, name string, pid, ppid int) error {
 }
 
 func fixturePS(dir string, args []string) error {
-	if !slices.Equal(args, []string{"-A", "-o", "pid=,ppid=,lstart=,comm="}) {
+	parent := os.Getppid()
+	if !slices.Equal(args, []string{"-A", "-o", "pid=,ppid=,pgid=,stat=,lstart=,comm="}) {
 		return fmt.Errorf("unexpected ps args %q", args)
 	}
-	time.Sleep(30 * time.Millisecond) // Give a just-started fixture time to register.
+	if _, err := os.Stat(filepath.Join(dir, "hold-starter-ps")); err == nil {
+		if err := fixtureWrite(dir, "starter-ps", ""); err != nil {
+			return err
+		}
+		if err := fixtureWait(dir, "release-ps"); err != nil {
+			return err
+		}
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "process-*"))
 	if err != nil {
 		return err
 	}
 	for _, path := range paths {
 		pid, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(path), "process-"))
-		if err == nil && syscall.Kill(pid, 0) == nil {
+		if err == nil {
 			row, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			fmt.Print(string(row))
+			if syscall.Kill(pid, 0) == nil || (os.Getenv("BAY_HEADLESS_TEST_MODE") == "stubborn" && strings.HasSuffix(string(row), " codex\n")) {
+				fmt.Print(string(row))
+			}
 		}
 	}
-	return fixtureWrite(dir, fmt.Sprintf("ps-%d-%d", os.Getppid(), os.Getpid()), "")
+	return fixtureWrite(dir, fmt.Sprintf("ps-%d-%d", parent, os.Getpid()), "")
 }
 
 func fixtureWait(dir, file string) error {
@@ -98,7 +119,7 @@ func fixtureCodex(dir string, args []string) error {
 	if len(args) < len(want)+1 || !slices.Equal(args[:len(want)], want) {
 		return fmt.Errorf("unexpected Codex args %q", args)
 	}
-	suffix := []string{"--", "review this\n"}
+	suffix := []string{"-"}
 	if os.Getenv("BAY_HEADLESS_TEST_MODE") == "done" {
 		suffix = append([]string{"--model", "model-test"}, suffix...)
 	}
@@ -110,8 +131,13 @@ func fixtureCodex(dir string, args []string) error {
 			return fmt.Errorf("%s was inherited", key)
 		}
 	}
-	if _, err := os.Stdin.Read(make([]byte, 1)); err != io.EOF {
-		return fmt.Errorf("codex stdin returned %v", err)
+	brief, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	expected, err := os.ReadFile(filepath.Join(dir, "brief"))
+	if err != nil || string(brief) != string(expected) {
+		return fmt.Errorf("stdin did not contain the review brief")
 	}
 	if err := fixtureProcess(dir, "codex", os.Getpid(), os.Getppid()); err != nil {
 		return err
@@ -127,7 +153,7 @@ func fixtureCodex(dir string, args []string) error {
 			return err
 		}
 		return fmt.Errorf("fake Codex failed")
-	case "child", "ignore":
+	case "child", "ignore", "stubborn":
 		intr := make(chan os.Signal, 1)
 		signal.Notify(intr, syscall.SIGINT)
 		defer signal.Stop(intr)

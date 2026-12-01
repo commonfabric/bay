@@ -9,7 +9,7 @@ import (
 )
 
 type adapter interface {
-	startArgs(r *Record, prompt string) []string
+	startArgs(r *Record) []string
 	conversationID(event []byte) string
 	interrupt(pid int) error
 }
@@ -34,12 +34,12 @@ func ValidateReview(program, role string) error {
 
 type codexAdapter struct{}
 
-func (codexAdapter) startArgs(r *Record, prompt string) []string {
+func (codexAdapter) startArgs(r *Record) []string {
 	args := []string{"exec", "--json", "-s", "read-only", "-C", r.Worktree, "-c", "approval_policy=never", "-o", r.Latest().Result}
 	if r.Model != "" {
 		args = append(args, "--model", r.Model)
 	}
-	return append(args, "--", prompt)
+	return append(args, "-")
 }
 
 func (codexAdapter) conversationID(line []byte) string {

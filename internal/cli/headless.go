@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
@@ -62,16 +61,19 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		if err != nil {
 			return fmt.Errorf("reading review brief: %w", err)
 		}
-		_, dock, bay, err := headlessTarget(cmd)
+		eng, dock, bay, err := headlessTarget(cmd)
 		if err != nil {
 			return err
+		}
+		if eng.Config.Agents[program].Disabled {
+			return fmt.Errorf("agent %q is disabled", program)
 		}
 		exe, err := os.Executable()
 		if err != nil {
 			return err
 		}
 		record := headless.Record{
-			Dock: dock, BayID: bay, Name: name, Program: program, Role: role, Model: model,
+			Dock: dock, BayID: bay.ID, Name: name, Program: program, Role: role, Model: model,
 			OwnerID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		}
 		name, err = headless.NewStore(bayPaths().ManifestFile).Start(record, prompt, exe)
@@ -92,14 +94,22 @@ func addHeadlessCommands(cmd *cobra.Command) {
 	)
 }
 
-func headlessTarget(cmd *cobra.Command) (*engine.Engine, string, string, error) {
+func headlessTarget(cmd *cobra.Command) (*engine.Engine, string, *manifest.Bay, error) {
 	eng, err := newEngine()
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", nil, err
 	}
 	dockFlag, _ := cmd.Flags().GetString("dock")
 	bayFlag, _ := cmd.Flags().GetString("bay")
-	dock, bay, err := resolveSurfaceBay(eng, bayFlag, dockFlag)
+	dock, bayID, err := resolveSurfaceBay(eng, bayFlag, dockFlag)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return nil, "", nil, err
+	}
+	bay, _, err := m.ResolveBay(dock + ":" + bayID)
 	return eng, dock, bay, err
 }
 
@@ -110,19 +120,20 @@ func newHeadlessVerb(verb, short string) *cobra.Command {
 		Short:       short,
 		Annotations: map[string]string{noMonitorAutostartAnnotation: "true"},
 		Args: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(bayPaths().ConfigFile)
-			if err == nil {
-				if _, exists := cfg.Agents[verb]; exists {
-					return headless.ReservedError(verb)
-				}
-			}
 			if verb == "ls" {
 				return cobra.MaximumNArgs(1)(cmd, args)
+			}
+			if len(args) == 0 {
+				if cfg, err := config.Load(bayPaths().ConfigFile); err == nil {
+					if _, exists := cfg.Agents[verb]; exists {
+						return headless.ReservedError(verb)
+					}
+				}
 			}
 			return cobra.ExactArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			eng, dock, bay, err := headlessTarget(cmd)
+			_, dock, bay, err := headlessTarget(cmd)
 			if err != nil {
 				return err
 			}
@@ -132,17 +143,20 @@ func newHeadlessVerb(verb, short string) *cobra.Command {
 			if len(args) > 0 {
 				name = args[0]
 			}
+			if (verb == "wait" || verb == "stop") && bay.FindSurface(name) != nil {
+				return fmt.Errorf("agent %q runs in a pane; this command requires a headless agent", name)
+			}
 			switch verb {
 			case "ls":
 				var records []headless.Record
 				if name != "" {
-					r, err := findHeadless(eng, store, dock, bay, name)
+					r, err := store.Show(bay.Path, bay.ID, name)
 					if err != nil {
 						return err
 					}
 					records = []headless.Record{*r}
 				} else {
-					records, err = store.List(dock, bay)
+					records, err = store.List(bay.Path, bay.ID)
 					if err != nil {
 						return err
 					}
@@ -155,7 +169,7 @@ func newHeadlessVerb(verb, short string) *cobra.Command {
 				}
 				return nil
 			case "show":
-				r, err := findHeadless(eng, store, dock, bay, name)
+				r, err := store.Show(bay.Path, bay.ID, name)
 				if err != nil {
 					return err
 				}
@@ -163,19 +177,25 @@ func newHeadlessVerb(verb, short string) *cobra.Command {
 				enc.SetIndent("", "  ")
 				return enc.Encode(r)
 			case "wait":
-				round, err := store.Wait(cmd.Context(), dock, bay, name)
+				round, err := store.Wait(cmd.Context(), bay.Path, bay.ID, name)
 				if err != nil {
-					return headlessPaneError(eng, dock, bay, name, err)
+					return err
 				}
 				return printRoundResult(out, round)
 			case "stop":
-				err = store.Stop(cmd.Context(), dock, bay, name)
+				pids, stopErr := store.Stop(cmd.Context(), bay.Path, bay.ID, name)
+				if len(pids) > 0 {
+					fmt.Fprintf(out, "Ended processes %v\n", pids)
+				} else if stopErr == nil {
+					fmt.Fprintln(out, "No process exits to report.")
+				}
+				return stopErr
 			case "end":
-				err = store.End(dock, bay, name)
+				err = store.End(bay.Path, bay.ID, name)
 			case "reopen":
-				err = store.Reopen(dock, bay, name)
+				err = store.Reopen(dock, bay.ID, name)
 			}
-			return headlessPaneError(eng, dock, bay, name, err)
+			return err
 		},
 	}
 	if verb == "ls" {
@@ -185,22 +205,6 @@ func newHeadlessVerb(verb, short string) *cobra.Command {
 	cmd.Flags().String("dock", "", "dock name (with --bay to disambiguate)")
 	cmd.Flags().String("bay", "", "bay ID (defaults to current)")
 	return cmd
-}
-
-func findHeadless(eng *engine.Engine, store headless.Store, dock, bay, name string) (*headless.Record, error) {
-	r, err := store.Show(dock, bay, name)
-	return r, headlessPaneError(eng, dock, bay, name, err)
-}
-
-func headlessPaneError(eng *engine.Engine, dock, bay, name string, err error) error {
-	if errors.Is(err, headless.ErrAgentNotFound) {
-		if b, bayErr := eng.BayShow(dock, bay); bayErr == nil {
-			if s := b.FindSurface(name); s != nil && (s.Type == manifest.SurfaceTypeAgent || s.Session != nil) {
-				return fmt.Errorf("agent %q runs in a pane; this command requires a headless agent", name)
-			}
-		}
-	}
-	return err
 }
 
 func printRoundResult(out io.Writer, r *headless.Round) error {
@@ -238,17 +242,27 @@ func (w *resultWriter) Write(p []byte) (int, error) {
 
 func newHeadlessRunnerCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:         "_headless-run <manifest> <number> <round-dir>",
+		Use:         "_headless-run <manifest>",
 		Hidden:      true,
 		Annotations: map[string]string{noMonitorAutostartAnnotation: "true"},
-		Args:        cobra.ExactArgs(3),
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			number, err := strconv.Atoi(args[1])
-			if err != nil {
-				return err
-			}
 			ready := os.NewFile(3, "headless-ready")
-			return headless.NewStore(args[0]).Run(number, args[2], ready)
+			permission := os.NewFile(4, "headless-permission")
+			return headless.NewStore(args[0]).Run(ready, permission)
+		},
+	}
+}
+
+func newHeadlessExecCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                "_headless-exec <program> [args...]",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		Annotations:        map[string]string{noMonitorAutostartAnnotation: "true"},
+		Args:               cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return headless.ExecProgram(os.NewFile(3, "headless-program-permission"), os.NewFile(4, "headless-program-ready"), args)
 		},
 	}
 }
@@ -267,16 +281,21 @@ func completeHeadlessName(cmd *cobra.Command, args []string, _ string) ([]string
 	if len(args) != 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	_, dock, bay, err := headlessTarget(cmd)
+	_, _, bay, err := headlessTarget(cmd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	records, err := headless.NewStore(bayPaths().ManifestFile).List(dock, bay)
+	records, err := headless.NewStore(bayPaths().ManifestFile).List(bay.Path, bay.ID)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	var names []string
 	seen := make(map[string]bool)
+	for _, r := range records {
+		if r.State == headless.Open {
+			addCandidate(&names, seen, r.Name, r.State)
+		}
+	}
 	for _, r := range records {
 		addCandidate(&names, seen, r.Name, r.State)
 	}

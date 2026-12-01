@@ -1,11 +1,15 @@
 package headless
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +50,7 @@ func TestCorruptStoreIsAnError(t *testing.T) {
 
 func TestStorePreservesUnknownFields(t *testing.T) {
 	s := testStore(t)
-	input := `{"future_store":true,"agents":[{"number":1,"name":"review","dock":"dock","bay_id":"bay","state":"open","future_agent":{"key":"value"},"rounds":[{"state":"done","future_round":[1,2]}]}]}`
+	input := `{"future_store":true,"agents":[{"number":1,"name":"review","dock":"dock","bay_id":"bay","worktree":"dock","state":"open","future_agent":{"key":"value"},"rounds":[{"state":"done","future_round":[1,2]}]}]}`
 	if err := os.WriteFile(s.path, []byte(input), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +92,7 @@ func TestRunnerIdentityUsesOneSnapshot(t *testing.T) {
 		}, nil
 	}
 	if err := s.update(func(rs *records) error {
-		rs.Agents = []Record{{Number: 1, Name: "review", Dock: "dock", BayID: "bay", State: Open, Rounds: []Round{
+		rs.Agents = []Record{{Number: 1, Name: "review", Dock: "dock", Worktree: "dock", BayID: "bay", State: Open, Rounds: []Round{
 			{State: Running, RunnerPID: 10, RunnerStart: start},
 			{State: Running, RunnerPID: 11, RunnerStart: start},
 			{State: Waiting, RunnerPID: 12, RunnerStart: start},
@@ -105,7 +109,7 @@ func TestRunnerIdentityUsesOneSnapshot(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("process snapshots = %d, want 1", calls)
 	}
-	for i, want := range []string{BrokenOff, Running, Waiting, BrokenOff} {
+	for i, want := range []string{BrokenOff, BrokenOff, BrokenOff, BrokenOff} {
 		if got := records[0].Rounds[i].State; got != want {
 			t.Errorf("round %d = %s, want %s", i, got, want)
 		}
@@ -126,7 +130,7 @@ func TestDescendantsFollowRecordedOrphan(t *testing.T) {
 		13: {PID: 13, PPID: 10, Start: start},
 		14: {PID: 14, PPID: 12, Start: start},
 	}
-	table.collect(known)
+	table.collect(known, nil, start, 0)
 	if !known[12].Equal(start) || !known[14].Equal(start) || !known[13].IsZero() {
 		t.Fatalf("recorded tree = %v", known)
 	}
@@ -169,6 +173,38 @@ func TestStopSkipsReusedPID(t *testing.T) {
 	pid, start := cmd.Process.Pid, time.Now().UTC()
 	s.processes = func() ([]occupant.Process, error) {
 		return []occupant.Process{{PID: pid, Start: start.Add(3 * time.Second)}}, nil
+	}
+	w := runner{store: s, known: map[int]time.Time{pid: start}}
+	if err := w.killRemaining(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		done <- err
+		t.Fatalf("signalled a reused pid: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+func TestHeadlessChecksPIDAgainBeforeSignal(t *testing.T) {
+	cmd := exec.Command("/bin/sleep", "20")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	defer func() {
+		_ = cmd.Process.Kill()
+		<-done
+	}()
+	s := testStore(t)
+	pid, start := cmd.Process.Pid, time.Now().UTC()
+	calls := 0
+	s.processes = func() ([]occupant.Process, error) {
+		calls++
+		if calls == 1 {
+			return []occupant.Process{{PID: pid, Start: start}}, nil
+		}
+		return []occupant.Process{{PID: pid, Start: start.Add(time.Second)}}, nil
 	}
 	w := runner{store: s, known: map[int]time.Time{pid: start}}
 	if err := w.killRemaining(); err != nil {
@@ -240,5 +276,127 @@ func TestNameCheckAcquiresManifestLock(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHeadlessPsIdentityRequiresEquality(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	table := processTable{15: {PID: 15, Start: start.Add(time.Second)}}
+	if table.matches(15, start) {
+		t.Fatal("a one-second difference matched a reused PID")
+	}
+}
+
+func TestHeadlessCollectsOrphanedGroupMember(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	var processes []occupant.Process
+	// The member was reparented before the snapshot. The group leader is
+	// still known, and its start bounds the lifetime of the group.
+	if err := json.Unmarshal([]byte(fmt.Sprintf(`[
+		{"PID":40,"PPID":1,"PGID":40,"Start":%q},
+		{"PID":41,"PPID":1,"PGID":40,"Start":%q},
+		{"PID":50,"PPID":1,"PGID":50,"Start":%q},
+		{"PID":51,"PPID":1,"PGID":50,"Start":%q}
+	]`, start.Format(time.RFC3339), start.Format(time.RFC3339), start.Add(-time.Second).Format(time.RFC3339), start.Format(time.RFC3339))), &processes); err != nil {
+		t.Fatal(err)
+	}
+	table := processTable{}
+	for _, proc := range processes {
+		table[proc.PID] = proc
+	}
+	known := map[int]time.Time{40: start, 50: start.Add(-time.Second)}
+	table.collect(known, make(map[int]time.Time), start, 0)
+	if _, ok := known[41]; !ok {
+		t.Error("orphan in a recorded process group was missed")
+	}
+	if _, ok := known[51]; ok {
+		t.Error("group older than the round was included")
+	}
+}
+
+func TestHeadlessStoreSyncsAroundRename(t *testing.T) {
+	s := testStore(t)
+	var phases []string
+	s.syncFile = func(file *os.File) error {
+		if file.Name() != filepath.Dir(s.path) {
+			phases = append(phases, "file")
+		} else if _, err := os.Stat(s.path); os.IsNotExist(err) {
+			phases = append(phases, "directory before rename")
+		} else {
+			phases = append(phases, "directory after rename")
+		}
+		return file.Sync()
+	}
+	if err := s.update(func(*records) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"file", "directory before rename", "file", "directory after rename"}; !slices.Equal(phases, want) {
+		t.Fatalf("sync order = %v, want %v", phases, want)
+	}
+}
+
+func TestHeadlessRecordedGroupSurvivesItsLeader(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	known := map[int]time.Time{40: start}
+	groups := map[int]time.Time{40: start}
+	table := processTable{41: {PID: 41, PPID: 1, PGID: 40, Start: start}}
+	if !table.collect(known, groups, start, 0) || !known[41].Equal(start) {
+		t.Fatalf("surviving group member missing from %v", known)
+	}
+	reused := processTable{
+		40: {PID: 40, PPID: 1, PGID: 40, Start: start.Add(time.Second)},
+		42: {PID: 42, PPID: 1, PGID: 40, Start: start.Add(time.Second)},
+	}
+	reused.collect(known, groups, start, 0)
+	if !known[42].IsZero() {
+		t.Fatal("reused group was included")
+	}
+}
+
+func TestHeadlessNeverCollectsTheRunnersGroup(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	table := processTable{
+		39: {PID: 39, PGID: 39, Start: start},
+		40: {PID: 40, PPID: 39, PGID: 40, Start: start},
+		41: {PID: 41, PPID: 40, PGID: 39, Start: start},
+	}
+	known := map[int]time.Time{40: start}
+	table.collect(known, make(map[int]time.Time), start, 39)
+	if known[41].IsZero() || !known[39].IsZero() {
+		t.Fatalf("recorded child and runner = %v, %v", known[41], known[39])
+	}
+}
+
+func TestHeadlessWaitDoesNotRecreateAnAbandonedBriefDirectory(t *testing.T) {
+	s := testStore(t)
+	dir := filepath.Join(filepath.Dir(s.path), "abandoned")
+	record := Record{Number: 1, Rounds: []Round{{State: Waiting, Brief: filepath.Join(dir, "brief.txt")}}}
+	if err := s.update(func(rs *records) error {
+		rs.Agents = append(rs.Agents, record)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	round, err := s.wait(context.Background(), &record)
+	if err != nil || round.State != BrokenOff {
+		t.Fatalf("abandoned round = %+v, %v", round, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("wait recreated abandoned directory: %v", err)
+	}
+}
+
+func TestHeadlessStorePreservesUnknownCloserFields(t *testing.T) {
+	s := testStore(t)
+	data := []byte(`{"closing_bays":[{"worktree":"/work","bay_id":"b1","pid":1234,"future_closer":true}]}`)
+	if err := os.WriteFile(s.path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.update(func(*records) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(s.path)
+	if err != nil || !strings.Contains(string(saved), `"future_closer"`) {
+		t.Fatalf("store lost unknown closer fields: %s, %v", saved, err)
 	}
 }
