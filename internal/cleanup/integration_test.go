@@ -824,6 +824,38 @@ func TestIntegration_WhatGitStatusHidesKeepsTheBay(t *testing.T) {
 	}
 }
 
+// What is written during an automatic close is seen before the removal, also
+// where git's own check does not see it.
+func TestIntegration_AHiddenFileWrittenDuringACloseKeepsTheBay(t *testing.T) {
+	for _, hide := range []string{"skip-worktree", "assume-unchanged", "untracked"} {
+		t.Run(hide, func(t *testing.T) {
+			w := realWorld(t)
+			file := filepath.Join(w.bay.Path, "new.txt")
+			if hide == "untracked" {
+				w.run(w.bay.Path, "git", "config", "status.showUntrackedFiles", "no")
+			} else {
+				w.run(w.bay.Path, "git", "update-index", "--"+hide, ".gitignore")
+				file = filepath.Join(w.bay.Path, ".gitignore")
+			}
+			it := w.approve()
+			it.Approved, it.Head = nil, w.run(w.bay.Path, "git", "rev-parse", "HEAD")
+			looks := 0
+			it.Still = func(*manifest.Dock, *manifest.Bay) error {
+				if looks++; looks == 2 {
+					w.write(file, ".env\nnode_modules\nCLAUDE.local.md\nwork\n")
+				}
+				return nil
+			}
+			if err := w.eng.CloseForItem(it); err == nil || !strings.Contains(err.Error(), "files were changed") || w.now() == nil {
+				t.Errorf("%v", err)
+			}
+			if text, err := os.ReadFile(file); err != nil || !strings.Contains(string(text), "work") {
+				t.Errorf("%q %v", text, err)
+			}
+		})
+	}
+}
+
 // A commit on a detached HEAD outlives the folder it was made in.
 func TestIntegration_AMissingFolderKeepsTheBay(t *testing.T) {
 	w := realWorld(t)
