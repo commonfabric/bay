@@ -1102,12 +1102,13 @@ Keys on a status page:
 
 After an answer, a trial's acceptance or change, or a reversal, the page
 tells the session that has to act on it. It finds the Claude session in
-the bay the entry came from, as `bay who` does, and types one line into
+the bay the entry came from, or in the item's bay when the entry records
+none and the item has exactly one, as `bay who` does, and types one line into
 it, such as `docket: restart q1 was answered on the status page. Run
 docket show restart and act on it.` The line never carries the answer;
 the session reads that from docket. A busy session queues the line. The
 page types nothing, and says so at its foot, when the entry records no
-bay, when the bay has no Claude session, when the session waits on a
+bay and its item has no single bay, when the bay has no Claude session, when the session waits on a
 prompt such as a permission question, or when its input box holds text
 you typed. A dim suggestion in the input box is not typed text; typing
 replaces it. In those cases the answer waits in docket for the session

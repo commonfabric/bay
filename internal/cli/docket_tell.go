@@ -25,6 +25,15 @@ func tellVerb(args []string) string {
 	return "answered"
 }
 
+// tellBay is the bay whose session is told about entry: the bay the entry
+// came from, or else the item's bay when the item has exactly one.
+func tellBay(entry docket.PageEntry) string {
+	if entry.Bay == "" && len(entry.ItemBays) == 1 {
+		return entry.ItemBays[0]
+	}
+	return entry.Bay
+}
+
 // tmuxRunner runs tmux with the given arguments and returns its output.
 type tmuxRunner func(args ...string) (string, error)
 
@@ -33,7 +42,7 @@ type tmuxRunner func(args ...string) (string, error)
 // the pane of the bay's Claude session, or "" and why there is none.
 func tellSession(ref, line string, find func(ref string) (pane, why string), tmux tmuxRunner) string {
 	if ref == "" {
-		return "the entry records no bay, so no session was told"
+		return "the entry records no bay and its item has no single bay, so no session was told"
 	}
 	pane, why := find(ref)
 	if pane == "" {

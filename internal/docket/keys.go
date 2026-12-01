@@ -189,7 +189,8 @@ On a status page:
                   shows
                   After an answer or a reversal, the view types one line
                   into the session of the bay the entry came from,
-                  telling it to read the answer in docket. It types
+                  or of the item's bay when the entry records none
+                  and the item has one, telling it to read the answer in docket. It types
                   nothing when that session's input box holds text you
                   typed, or when it waits on a prompt; the bar says so
   c               on an alert: type what fixed it and clear the alert

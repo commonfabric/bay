@@ -982,7 +982,8 @@ the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
 `docket clear`.
 
 After the person answers or reverses an entry on the page, the page types
-one line into the Claude session of the bay the entry came from:
+one line into the Claude session of the bay the entry came from, or of
+the item's bay when the entry records none and the item has exactly one:
 
     docket: <item> <id> was answered on the status page. Run docket show <item> and act on it.
 
