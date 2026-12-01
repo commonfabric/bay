@@ -1560,6 +1560,29 @@ data directory (`~/.local/share/bay/monitor.log`, or under
 output is discarded and the monitor still starts. Check that file when
 the monitor stops unexpectedly.
 
+### Which conversation runs in a pane
+
+`bay setup` offers `SessionStart` and `SessionEnd` hooks for
+`~/.claude/settings.json`. They record, on the pane's surface, the program,
+the login's directory, the conversation's id and its transcript file, for an
+agent started by `bay agent` or typed into a shell. A `claude -p` that an
+agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
+shell is recorded while it runs. `bay show --json` and `bay tree --json` give
+the record as `session`. Codex is not recorded yet. A login with a directory
+of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
+that file and leaves the rest of it as it is. It does not change a file that
+is read-only, that has a second name by a hard link, or that is in a folder it
+cannot write to; add the hooks by hand there.
+
+A record whose process has exited has `"ended": true` there, such as
+after an agent was killed. A closed bay's records are kept in the archive,
+marked the same way.
+
+The record is missing in three cases: an agent is stopped (Ctrl-Z), another
+is run in the same pane and ends, and the first is continued; another bay
+command holds the manifest for half a second while the hook runs; or bay
+takes more than 3 seconds to save a pane it has just opened.
+
 ## Listing views
 
 `bay pwd` shows your current location:
