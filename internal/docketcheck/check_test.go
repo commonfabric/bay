@@ -170,3 +170,21 @@ func TestTruncateKeepsWholeCharacters(t *testing.T) {
 		t.Errorf("truncate: %q", got)
 	}
 }
+
+func TestCheckKeepsAnEmptyListOfFindingsAsAList(t *testing.T) {
+	c := Checker{
+		Dir:       t.TempDir(),
+		Summarize: func(context.Context, string) (string, error) { return `{"findings":[]}`, nil },
+		Gather: func(string) transcript.Conversation {
+			return transcript.Conversation{LastReply: transcript.Prompt{Timestamp: base, Text: "Done."}}
+		},
+		Now: func() time.Time { return base },
+	}
+	if _, _, err := c.Check(context.Background(), "loom/b7", "/w", nil, items(), false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(c.Dir, "loom", "b7.json"))
+	if err != nil || !strings.Contains(string(data), `"findings": []`) {
+		t.Errorf("kept report: %s %v", data, err)
+	}
+}

@@ -261,8 +261,12 @@ func (c Checker) Check(ctx context.Context, ref, path string, linked []string, i
 		if err != nil {
 			return Report{}, false, err
 		}
-		if r.Findings, err = Parse(out, entries); err != nil {
+		found, err := Parse(out, entries)
+		if err != nil {
 			return Report{}, false, err
+		}
+		if found != nil {
+			r.Findings = found
 		}
 	}
 	return r, true, c.save(r)
