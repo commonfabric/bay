@@ -1088,8 +1088,12 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 	}
 	// Option-, and Option-. send F12 and the key, which act while a filter
 	// is typed. Ctrl-o and Tab are not keys of the list.
-	if keys, _ := ParseKeys("\x0f\t"); len(keys) != 0 {
+	if keys, _ := ParseKeys("\x0f\t"); len(keys) != 1 || keys[0] != "tab" {
 		t.Errorf("ParseKeys = %v", keys)
+	}
+	was := s.cursor
+	if a := s.Key("tab"); a != None || s.cursor != was {
+		t.Errorf("Tab in the list: %v, cursor %d from %d", a, s.cursor, was)
 	}
 	s.Key("F")
 	s.Key("f12")

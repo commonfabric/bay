@@ -14,6 +14,7 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func TestRunAgentSession(t *testing.T) {
@@ -84,6 +85,26 @@ func TestRunAgentSession_UnderAnotherAgent(t *testing.T) {
 	}
 }
 
+// A Claude that has the pane's environment but does not run in it.
+func TestRunAgentSession_NotThePanesClaude(t *testing.T) {
+	for name, inPane := range map[string]bool{"another Claude in the pane": true, "none in the pane": false} {
+		eng, mockTmux, pids := whoFixtureTmux(t)
+		mockTmux.SetCurrentPaneID(sessionBay(t, eng).FindSurface("shell").Tmux.PaneID)
+		sys := &whoFakeSystem{procs: []occupant.Process{
+			{PID: pids["shell"], PPID: 1, Comm: "-zsh"},
+			{PID: 900, PPID: 1, Comm: "claude"},
+			{PID: 901, PPID: 900, Comm: "sh"},
+		}}
+		if inPane {
+			sys.procs = append(sys.procs, occupant.Process{PID: 500, PPID: pids["shell"], Comm: "claude"})
+		}
+		err := runAgentSession(eng, sys, agentSessionHook{CallerPID: 901, Event: "start", Login: "/l", In: strings.NewReader(`{"session_id":"x"}`)})
+		if s := sessionBay(t, eng).FindSurface("shell").Session; err != nil || s != nil {
+			t.Errorf("%s: err = %v, session = %+v, want none", name, err, s)
+		}
+	}
+}
+
 // Bay starts an agent before it saves the agent's pane.
 func TestRunAgentSession_PaneSavedLater(t *testing.T) {
 	eng, mockTmux, pids := whoFixtureTmux(t)
@@ -91,6 +112,9 @@ func TestRunAgentSession_PaneSavedLater(t *testing.T) {
 	t.Chdir(bay.Path)
 	pane := bay.FindSurface("shell").Tmux.PaneID
 	mockTmux.SetCurrentPaneID(pane)
+	if err := mockTmux.SetPaneOption(pane, engine.LaunchedPaneOption, "1"); err != nil {
+		t.Fatal(err)
+	}
 	setPane := func(id string) error {
 		m, err := eng.LoadManifest()
 		if err != nil {
@@ -127,19 +151,23 @@ func TestRunAgentSession_Waits(t *testing.T) {
 		hook agentSessionHook
 		now  time.Time
 		move func(pane string, dockPane bool)
+		mark func(value string)
 		t    *testing.T
+		eng  *engine.Engine
 	}
 	for name, tc := range map[string]struct {
 		change func(f *fixture)
 		waits  bool
 	}{
-		"new pane":           {func(f *fixture) {}, true},
-		"old pane":           {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(-time.Minute) }, false},
-		"a second ahead":     {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(time.Second) }, true},
-		"started later":      {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(time.Minute) }, false},
-		"end":                {func(f *fixture) { f.hook.Event = "end" }, false},
-		"outside the dock":   {func(f *fixture) { f.t.Chdir(f.t.TempDir()) }, false},
-		"a pane of the dock": {func(f *fixture) { f.move("%none", true) }, false},
+		"new pane":         {func(f *fixture) {}, true},
+		"old pane":         {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(-time.Minute) }, false},
+		"a second ahead":   {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(time.Second) }, true},
+		"started later":    {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(time.Minute) }, false},
+		"end":              {func(f *fixture) { f.hook.Event = "end" }, false},
+		"outside the dock": {func(f *fixture) { f.t.Chdir(f.t.TempDir()) }, true},
+		"not bay's pane":   {func(f *fixture) { f.mark("") }, false},
+		"mark unreadable":  {func(f *fixture) { f.eng.Tmux = noPaneOptions{f.eng.Tmux} }, true},
+		"a dock's, marked": {func(f *fixture) { f.move("%none", true) }, true},
 		"under claude": {func(f *fixture) {
 			f.sys.procs = append(f.sys.procs, occupant.Process{PID: 600, PPID: 500, Comm: "claude"})
 			f.hook.CallerPID = 600
@@ -156,7 +184,7 @@ func TestRunAgentSession_Waits(t *testing.T) {
 			pane := bay.FindSurface("shell").Tmux.PaneID
 			mockTmux.SetCurrentPaneID(pane)
 			now := time.Now()
-			f := &fixture{t: t, now: now, sys: &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}}
+			f := &fixture{t: t, eng: eng, now: now, sys: &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}}
 			f.sys.procs[0].Start = now
 			f.hook = agentSessionHook{CallerPID: 500, Event: "start", Login: "/l", In: strings.NewReader(`{"session_id":"x"}`), Now: now, Wait: wait}
 			f.move = func(id string, dockPane bool) {
@@ -173,6 +201,12 @@ func TestRunAgentSession_Waits(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			f.mark = func(value string) {
+				if err := mockTmux.SetPaneOption(pane, engine.LaunchedPaneOption, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.mark("1")
 			f.move("%none", false)
 			tc.change(f)
 			begin := time.Now()
@@ -183,6 +217,39 @@ func TestRunAgentSession_Waits(t *testing.T) {
 				t.Errorf("took %s, waits = %v", took, tc.waits)
 			}
 		})
+	}
+}
+
+// noPaneOptions is a tmux that has no options on panes.
+type noPaneOptions struct{ tmux.Interface }
+
+func (noPaneOptions) GetPaneOption(pane, option string) (string, error) {
+	return "", errors.New("unknown flag -p")
+}
+
+// An entry is the hook only when it runs at every start, or every end.
+func TestSettingsHaveHook_Matcher(t *testing.T) {
+	for matcher, want := range map[string][2]bool{ // start, end
+		``:                                  {true, true},
+		`"matcher":null,`:                   {true, true},
+		`"matcher":"",`:                     {true, true},
+		`"matcher":"*",`:                    {true, true},
+		`"matcher":".*",`:                   {true, true},
+		`"matcher":"startup",`:              {false, false},
+		`"matcher":"startup|resume",`:       {false, false},
+		`"matcher":"startup|resume|clear",`: {false, false},
+		`"matcher":"clear|resume|compact|startup",`: {true, false},
+		`"matcher":"start|resume|clear|compact",`:   {false, false},
+		`"matcher":"(",`: {false, false},
+		`"matcher":7,`:   {false, false},
+	} {
+		for i, event := range []string{"start", "end"} {
+			name := []string{"SessionStart", "SessionEnd"}[i]
+			data := `{"hooks":{"` + name + `":[{` + matcher + `"hooks":[{"type":"command","command":"/x/bay agent-session ` + event + `"}]}]}}`
+			if got := settingsHaveHook([]byte(data), name, "bay agent-session "+event); got != want[i] {
+				t.Errorf("%s %s: got %v, want %v", name, matcher, got, want[i])
+			}
+		}
 	}
 }
 
@@ -411,6 +478,84 @@ func TestAddClaudeHook_KeepsTheRest(t *testing.T) {
 		got, _ := os.ReadFile(p)
 		if want := strings.Replace(tc.in, "@", tc.add, 1); string(got) != want {
 			t.Errorf("%s:\n got %q\nwant %q", name, got, want)
+		}
+	}
+}
+
+// A null is replaced by what is added, and nothing else is.
+func TestAddClaudeHook_Null(t *testing.T) {
+	const entry = `[{"hooks":[{"type":"command","command":"C","timeout":5}]}]`
+	for in, want := range map[string]string{
+		`{"a":1,"hooks":null,"b":null}`:             `{"a":1,"hooks":{"E":` + entry + `},"b":null}`,
+		`{"a":1,"hooks":{"D":null,"E":null},"b":2}`: `{"a":1,"hooks":{"D":null,"E":` + entry + `},"b":2}`,
+	} {
+		p := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := addClaudeHook(p, "E", "C", 5); err != nil {
+			t.Errorf("%s: %v", in, err)
+		}
+		if got, _ := os.ReadFile(p); string(got) != want {
+			t.Errorf("%s:\n got %s\nwant %s", in, got, want)
+		}
+	}
+}
+
+// An entry is added once, though two setups have both found it missing.
+func TestAddClaudeHook_Once(t *testing.T) {
+	const ours = "bay agent-session start 2>/dev/null || true"
+	for have, same := range map[string]bool{
+		ours:                         true,
+		"bay agent-session start":    true,
+		"bay  agent-session   start": true,
+		"/usr/local/bin/bay agent-session start 2>/dev/null": true,
+		`"$HOME/go/bin/bay" agent-session start || true`:     true,
+		`[ -n "$TMUX" ] && bay agent-session start`:          true,
+		"sh -c 'bay agent-session start'":                    true,
+		"x;bay agent-session start>/dev/null":                true,
+		"bay agent-session end":                              false,
+		"bay agent-session started":                          false,
+		"mybay agent-session start":                          false,
+		"bay agent-sessions start":                           false,
+		"bay who":                                            false,
+	} {
+		p := filepath.Join(t.TempDir(), "settings.json")
+		if err := addClaudeHook(p, "SessionStart", have, 5); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.ReadFile(p)
+		if got := claudeHookHasCommand(p, "SessionStart", ours); got != same {
+			t.Errorf("%q: found = %v, want %v", have, got, same)
+		}
+		if err := addClaudeHook(p, "SessionStart", ours, 5); err != nil {
+			t.Fatal(err)
+		}
+		if after, _ := os.ReadFile(p); (string(after) == string(before)) != same {
+			t.Errorf("%q: then\n%s", have, after)
+		}
+	}
+}
+
+// An entry of another type does not run its command.
+func TestClaudeHookHasCommand_Type(t *testing.T) {
+	for kind, want := range map[string]bool{"command": true, "prompt": false} {
+		data := `{"hooks":{"E":[{"matcher":"m","hooks":[{"type":"` + kind + `","command":"C"}]}]}}`
+		if got := settingsHaveHook([]byte(data), "E", "C"); got != want {
+			t.Errorf("%s: %v, want %v", kind, got, want)
+		}
+	}
+}
+
+func TestAddClaudeHook_EmptyFile(t *testing.T) {
+	for _, content := range []string{"", " \n\t\r\n"} {
+		p := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := addClaudeHook(p, "E", "C", 5)
+		if after, _ := os.ReadFile(p); err == nil || !strings.Contains(err.Error(), "is empty") || string(after) != content {
+			t.Errorf("%q: err = %v, then %q", content, err, after)
 		}
 	}
 }

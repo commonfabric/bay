@@ -78,6 +78,18 @@ const KeysHelp = `In the list:
                   marked empty and can be closed
   X               on a bay's row, close the bay even with
                   uncommitted changes, which are lost (y confirms)
+  S               start a session for the item or area under the cursor:
+                  a bay with an agent that begins from the item's
+                  record. y starts it in the dock the prompt names, Tab
+                  names the next dock. With no dock to offer, Tab
+                  chooses one first. When the last closed bay left a
+                  branch that is not merged, m starts on main and b on
+                  the branch, in place of y. Refused, with the reason, on an
+                  item that has a bay of its own, on a closed item and
+                  on the desk. The list goes on working while the bay
+                  is made; its window is shown on the right if the
+                  cursor is still on the row. An item whose last bay was
+                  closed can be started again
   a               show more levels: front, then front + back, then
                   front + back + shelved; the line at the foot shows
                   (fb) or (fbs) when it is more than front

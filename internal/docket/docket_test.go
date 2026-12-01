@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func ptr(s string) *string { return &s }
@@ -497,6 +499,7 @@ func TestRenderKeepsTheCursorInViewAndClipsLongLines(t *testing.T) {
 
 // fakeTmux records the commands a View runs and answers the reads it makes.
 type fakeTmux struct {
+	version string // the tmux server's version
 	calls   []string
 	exists  map[string]bool   // window ids and "=session:window" targets that exist
 	panes   int               // panes in the view window: the sidebar, then the client
@@ -515,6 +518,8 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 	switch args[0] {
 	case "display-message":
 		switch args[len(args)-1] {
+		case "#{version}":
+			return f.version + "\n", nil
 		case "#{window_bell_flag}":
 			if f.bell[args[3]] {
 				return "1\n", nil
@@ -775,6 +780,31 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 	}
 	if f.ran("new-session") != 2 || f.ran("split-window") != 1 {
 		t.Errorf("second setup created more: %v", f.calls)
+	}
+}
+
+func TestTheViewsKeysKeepThePanesDrawn(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{}, version: "3.7b"}
+	v := newFakeView(f)
+	v.BayKeys = []BayKey{{Key: "M-o", Command: `display-message -d 2000 "agent" \; switch-client -T bay-agent`, Tmux: true}}
+	if err := v.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	shown := 0
+	for _, call := range f.calls {
+		if !strings.HasPrefix(call, "bind-key") || !strings.Contains(call, "display-message") {
+			continue
+		}
+		shown++
+		if !strings.Contains(call, "display-message -C ") || !strings.Contains(call, tmux.PastList) {
+			t.Errorf("stops the panes drawing, or starts beneath the list: %s", call)
+		}
+	}
+	if shown != 4 {
+		t.Errorf("%d keys show a message, want M-p, M-', M-M and M-o: %v", shown, f.calls)
+	}
+	if got := auxPrefixBindings("bind-key -T prefix d detach-client", true); !strings.Contains(got, "display-message -C '"+tmux.PastList+"not in") {
+		t.Errorf("the right pane's prefix key: %s", got)
 	}
 }
 
@@ -1715,7 +1745,7 @@ bind-key    -T prefix       [                    copy-mode
 bind-key    -T prefix       d                    detach-client
 bind-key    -T prefix       (                    switch-client -p
 bind-key    -T copy-mode    q                    send-keys -X cancel`
-	got := strings.Split(strings.TrimSpace(auxPrefixBindings(listing)), "\n")
+	got := strings.Split(strings.TrimSpace(auxPrefixBindings(listing, false)), "\n")
 	want := []string{
 		"bind-key -T docket-aux-prefix ! display-message 'not in the docket view: this key acts on the view'",
 		"bind-key    -T docket-aux-prefix       %                    split-window -h",
