@@ -1,14 +1,17 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // syncProbeConcurrency caps the number of concurrent probe goroutines in
@@ -481,6 +484,31 @@ func (g gonePanes) in(dock *manifest.Dock) map[string]bool {
 	return d.panes
 }
 
+// noteCleanupProblem sets CleanupProblem to why cleanup leaves the dead panes
+// of some docks in the record. That tmux does not run is not a problem.
+func (e *Engine) noteCleanupProblem(m *manifest.Manifest, snap *tmux.PaneSnapshot, err error) {
+	var problems []string
+	if err != nil {
+		if sessions, listErr := e.Tmux.ListSessions(); listErr != nil || len(sessions) > 0 {
+			problems = append(problems, fmt.Sprintf("reading tmux's panes: %v", err))
+		}
+	} else {
+		for i := range m.Docks {
+			if why := snap.Unclear[m.Docks[i].Name]; why != "" {
+				problems = append(problems, fmt.Sprintf("dock %s: its session's %s cannot be told: %s", m.Docks[i].Name, sessionIDOption, why))
+			}
+		}
+	}
+	e.CleanupProblem = strings.Join(problems, "; ")
+}
+
+// FindCleanupProblem is what SyncAll would set CleanupProblem to.
+func (e *Engine) FindCleanupProblem(m *manifest.Manifest) string {
+	snap, err := e.Tmux.PaneSnapshot()
+	e.noteCleanupProblem(m, snap, err)
+	return e.CleanupProblem
+}
+
 // findGonePanes finds the panes recorded in m that tmux no longer runs. m
 // must have been loaded before the call: a pane is recorded after it is
 // made, so a pane in m that is absent from the snapshot has ended.
@@ -491,16 +519,18 @@ func (g gonePanes) in(dock *manifest.Dock) map[string]bool {
 // `bay recover` needs the surfaces to know what to recreate.
 func (e *Engine) findGonePanes(m *manifest.Manifest) gonePanes {
 	if !slices.ContainsFunc(m.Docks, func(d manifest.Dock) bool { return dockHasRecordedTmuxSurfaces(&d) }) {
+		e.CleanupProblem = ""
 		return nil
 	}
 	snap, err := e.Tmux.PaneSnapshot()
+	e.noteCleanupProblem(m, snap, err)
 	if err != nil {
 		return nil
 	}
 	gone := gonePanes{}
 	for i := range m.Docks {
 		dock := &m.Docks[i]
-		if dock.SessionID == "" || snap.Markers[dock.Name] != dock.SessionID {
+		if snap.Unclear[dock.Name] != "" || dock.SessionID == "" || snap.Markers[dock.Name] != dock.SessionID {
 			continue
 		}
 		panes := map[string]bool{}
