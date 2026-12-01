@@ -1749,6 +1749,12 @@ bay dock recover dev
 
 Or run `bay recover` from inside a dock to recover just that dock.
 
+Only single-dock recovery reopens the dock's editor (`bay edit --dock`). After
+`bay recover` for all docks in a new tmux session, an editor that nobody
+reopened while recovery ran has no window but
+stays listed, and cleanup does not remove it. Recover that dock, or run
+`bay edit --dock` in it, to open the editor again.
+
 ## Multiple checkouts
 
 Each dock owns one checkout. Use a separate dock for another checkout:

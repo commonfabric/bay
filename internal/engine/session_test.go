@@ -24,7 +24,11 @@ func TestRecoveryMerge_SessionFollowsThePane(t *testing.T) {
 		for _, i := range created {
 			made[&src.Bays[0].Surfaces[i]] = true
 		}
-		mergeRecoveredDockRuntimeState(dst, src, made)
+		read := recordedPanes{ids: map[*manifest.Surface]paneIDs{}}
+		for i := range src.Bays[0].Surfaces {
+			read.ids[&src.Bays[0].Surfaces[i]] = paneIDsOf(&dst.Bays[0].Surfaces[i])
+		}
+		mergeRecoveredDockRuntimeState(dst, src, read, made)
 		return dst.Bays[0].Surfaces
 	}
 	if s := merge(dock("%1", "%2"), dock("%1", "%9")); s[0].Session == nil || s[1].Session != nil {
@@ -82,11 +86,12 @@ func TestRecover_DropsSessionsOfRecreatedPanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ := eng.LoadManifest()
+	read := recordedPanesOf(m.FindDock("labs"))
 	outcome := eng.recoverDockBays(m.FindDock("labs"), m)
 	if got := len(outcome.created); got != 2 {
 		t.Errorf("%d panes are marked as made, want 2", got)
 	}
-	if err := eng.mergeRecoveredDockState(m.FindDock("labs"), outcome.created); err != nil {
+	if err := eng.mergeRecoveredDockState(m.FindDock("labs"), read, outcome.created); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range surfaces() {
@@ -100,11 +105,12 @@ func TestRecover_DropsSessionsOfRecreatedPanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ = eng.LoadManifest()
+	read = recordedPanesOf(m.FindDock("labs"))
 	outcome = eng.recoverDockBays(m.FindDock("labs"), m)
 	if got := len(outcome.created); got != 1 {
 		t.Errorf("%d panes are marked as made, want 1", got)
 	}
-	if err := eng.mergeRecoveredDockState(m.FindDock("labs"), outcome.created); err != nil {
+	if err := eng.mergeRecoveredDockState(m.FindDock("labs"), read, outcome.created); err != nil {
 		t.Fatal(err)
 	}
 	if s := surfaces(); s[0].Session == nil || s[1].Session != nil {
