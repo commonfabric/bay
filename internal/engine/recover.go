@@ -351,18 +351,38 @@ func (e *Engine) reconcileSurfaces(dockName, tmuxWindowID, cwd string, bay *mani
 	}
 	changed := false
 
-	// Update pane IDs for existing surfaces.
-	for i, idx := range surfaceIndices {
+	// A surface keeps its own pane. The other surfaces take the other panes,
+	// in order, and those left over get new ones.
+	free := make(map[string]bool, len(tmuxPanes))
+	for _, p := range tmuxPanes {
+		free[p.ID] = true
+	}
+	var unplaced []int
+	for _, idx := range surfaceIndices {
 		s := &bay.Surfaces[idx]
-		if s.Tmux != nil && i < len(tmuxPanes) && s.Tmux.PaneID != tmuxPanes[i].ID {
-			s.Tmux.PaneID = tmuxPanes[i].ID
+		if s.Tmux != nil && free[s.Tmux.PaneID] {
+			delete(free, s.Tmux.PaneID)
+		} else {
+			unplaced = append(unplaced, idx)
+		}
+	}
+	for _, p := range tmuxPanes {
+		if len(unplaced) == 0 {
+			break
+		}
+		if !free[p.ID] {
+			continue
+		}
+		if s := &bay.Surfaces[unplaced[0]]; s.Tmux != nil {
+			s.Tmux.PaneID = p.ID
 			changed = true
 		}
+		unplaced = unplaced[1:]
 	}
 
 	// Recreate missing panes.
-	for j := len(tmuxPanes); j < len(surfaceIndices); j++ {
-		s := &bay.Surfaces[surfaceIndices[j]]
+	for _, idx := range unplaced {
+		s := &bay.Surfaces[idx]
 		if s.Tmux == nil {
 			continue
 		}

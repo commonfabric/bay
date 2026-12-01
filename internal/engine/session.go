@@ -11,10 +11,15 @@ import (
 // The agent waits for the hook.
 const sessionLockWait = 500 * time.Millisecond
 
+// startSlack is the seconds by which two readings of one process's start
+// time can differ. Some versions of ps work it out from the time the machine
+// has been up.
+const startSlack = 1
+
 // markEnded marks the conversations whose process is not running. A failure
 // to read the processes marks none.
 func (e *Engine) markEnded(bays ...*BayInfo) {
-	var pids []int
+	found := false
 	each := func(fn func(*SurfaceInfo)) {
 		for _, b := range bays {
 			for i := range b.Surfaces {
@@ -24,11 +29,11 @@ func (e *Engine) markEnded(bays ...*BayInfo) {
 			}
 		}
 	}
-	each(func(s *SurfaceInfo) { pids = append(pids, s.Session.PID) })
-	if len(pids) == 0 {
+	each(func(*SurfaceInfo) { found = true })
+	if !found {
 		return
 	}
-	procs, err := e.processes(pids)
+	procs, err := e.processes()
 	if err != nil {
 		return
 	}
@@ -37,7 +42,7 @@ func (e *Engine) markEnded(bays ...*BayInfo) {
 		started[p.PID] = p.Start.Unix()
 	}
 	each(func(s *SurfaceInfo) {
-		if at, ok := started[s.Session.PID]; !ok || at != s.Session.Start {
+		if at, ok := started[s.Session.PID]; !ok || at < s.Session.Start-startSlack || at > s.Session.Start+startSlack {
 			s.Session = endedSession(s.Session)
 		}
 	})

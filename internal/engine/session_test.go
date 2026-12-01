@@ -103,6 +103,58 @@ func TestRecover_DropsSessionsOfRecreatedPanes(t *testing.T) {
 	if got := len(outcome.created); got != 1 {
 		t.Errorf("%d panes are marked as made, want 1", got)
 	}
+	if err := eng.mergeRecoveredDockState(m.FindDock("labs"), outcome.created); err != nil {
+		t.Fatal(err)
+	}
+	if s := surfaces(); s[0].Session == nil || s[1].Session != nil {
+		t.Errorf("second pane died: sessions = %+v, %+v, want the first only", s[0].Session, s[1].Session)
+	}
+	// The first pane of a window. The second surface keeps its pane.
+	record()
+	before := surfaces()
+	if err := eng.Tmux.KillPane(before[0].Tmux.PaneID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	after := surfaces()
+	if after[1].Tmux.PaneID != before[1].Tmux.PaneID || after[0].Tmux.PaneID == before[0].Tmux.PaneID || after[0].Tmux.PaneID == after[1].Tmux.PaneID {
+		t.Errorf("panes were %s, %s and are %s, %s", before[0].Tmux.PaneID, before[1].Tmux.PaneID, after[0].Tmux.PaneID, after[1].Tmux.PaneID)
+	}
+	if after[0].Session != nil || after[1].Session == nil || after[1].Session.ID != after[1].Name {
+		t.Errorf("first pane died: sessions = %+v, %+v, want the second only", after[0].Session, after[1].Session)
+	}
+	if panes, err := eng.Tmux.ListPanes(after[0].Tmux.WindowID); err != nil || len(panes) != 2 {
+		t.Errorf("panes = %+v, %v, want 2", panes, err)
+	}
+}
+
+// Surfaces whose panes are not in the window take the panes that are there,
+// in order.
+func TestRecover_TakesPanesInOrder(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeShell, Name: "two", SplitDir: "v"}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	surfaces := m.FindDock("labs").FindBayByID(bay.ID).Surfaces
+	one, two := surfaces[0].Tmux.PaneID, surfaces[1].Tmux.PaneID
+	surfaces[0].Tmux.PaneID, surfaces[1].Tmux.PaneID = "%x", "%y"
+	outcome := eng.recoverDockBays(m.FindDock("labs"), m)
+	if surfaces[0].Tmux.PaneID != one || surfaces[1].Tmux.PaneID != two || len(outcome.created) != 0 || !outcome.changed {
+		t.Errorf("panes %s, %s, want %s, %s; %d made", surfaces[0].Tmux.PaneID, surfaces[1].Tmux.PaneID, one, two, len(outcome.created))
+	}
 }
 
 // What is shown says whether the conversation's process is running, and the
@@ -123,11 +175,15 @@ func TestSessionEnded(t *testing.T) {
 		want  bool
 	}{
 		"running":           {running, nil, false},
+		"a second earlier":  {[]occupant.Process{{PID: 500, Start: time.Unix(999, 0)}}, nil, false},
+		"a second later":    {[]occupant.Process{{PID: 500, Start: time.Unix(1001, 0)}}, nil, false},
+		"two seconds later": {[]occupant.Process{{PID: 500, Start: time.Unix(1002, 0)}}, nil, true},
+		"2 seconds earlier": {[]occupant.Process{{PID: 500, Start: time.Unix(998, 0)}}, nil, true},
 		"gone":              {nil, nil, true},
 		"another process":   {[]occupant.Process{{PID: 500, Start: time.Unix(2000, 0)}}, nil, true},
 		"cannot be checked": {nil, errors.New("ps"), false},
 	} {
-		eng.processes = func([]int) ([]occupant.Process, error) { return tc.procs, tc.err }
+		eng.processes = func() ([]occupant.Process, error) { return tc.procs, tc.err }
 		info, err := eng.BayInfoByName("labs", bay.ID)
 		if err != nil || info.Surfaces[0].Session == nil || info.Surfaces[0].Session.Ended != tc.want {
 			t.Errorf("%s: show: %v, %+v", name, err, info)
@@ -148,7 +204,7 @@ func TestSessionEnded(t *testing.T) {
 	if s := m.FindDock("labs").FindBayByID(bay.ID).Surfaces[0].Session; s == nil || s.Ended {
 		t.Errorf("manifest: %+v", s)
 	}
-	eng.processes = func([]int) ([]occupant.Process, error) { return running, nil }
+	eng.processes = func() ([]occupant.Process, error) { return running, nil }
 	if err := eng.BayClose("labs", bay.ID, true); err != nil {
 		t.Fatal(err)
 	}

@@ -34,25 +34,6 @@ func (RealSystem) Processes() ([]Process, error) {
 	return ParsePS(out), nil
 }
 
-// ProcessesOf returns those of the given processes that are running.
-func (RealSystem) ProcessesOf(pids []int) ([]Process, error) {
-	list := make([]string, len(pids))
-	for i, p := range pids {
-		list[i] = strconv.Itoa(p)
-	}
-	cmd := exec.Command("ps", "-o", "pid=,ppid=,lstart=,comm=", "-p", strings.Join(list, ","))
-	cmd.Env = psEnv()
-	out, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(bytes.TrimSpace(exit.Stderr)) == 0 {
-		err = nil // some of them, or all, are not running
-	}
-	if err != nil {
-		return nil, fmt.Errorf("ps: %w", err)
-	}
-	return ParsePS(out), nil
-}
-
 // ParsePS parses `ps -A -o pid=,ppid=,lstart=,comm=` output. lstart is
 // five fields ("Fri Nov 20 18:20:59 2026"); comm is the rest of the line
 // and may contain spaces. Unparseable lines are skipped.

@@ -33,8 +33,8 @@ type Engine struct {
 	// override this to record calls without forking.
 	startWorker func(exe string, args []string) error
 
-	// processes returns those of the given processes that are running.
-	processes func(pids []int) ([]occupant.Process, error)
+	// processes returns the processes of the machine.
+	processes func() ([]occupant.Process, error)
 
 	// BaysClosed, when set, is called with the bays other than home that
 	// have been closed, as dock/bay, before their windows are killed. A
@@ -85,7 +85,7 @@ func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmu
 		Tmux:         t,
 		Git:          g,
 		startWorker:  startWorkerProcess,
-		processes:    occupant.RealSystem{}.ProcessesOf,
+		processes:    occupant.RealSystem{}.Processes,
 	}
 }
 

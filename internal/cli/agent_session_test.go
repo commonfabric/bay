@@ -49,6 +49,10 @@ func TestRunAgentSession(t *testing.T) {
 	if s := sessionBay(t, eng).FindSurface("shell").Session; s == nil || *s != want {
 		t.Fatalf("session = %+v, want %+v", s, want)
 	}
+	run(501, "start", "one") // as compaction reports it
+	if s := sessionBay(t, eng).FindSurface("shell").Session; s == nil || *s != want {
+		t.Fatalf("after a second start: session = %+v, want %+v", s, want)
+	}
 	if run(601, "start", "nested"); got() != "one" {
 		t.Errorf("a claude run by an agent's tool replaced the session: %q", got())
 	}
@@ -131,6 +135,8 @@ func TestRunAgentSession_Waits(t *testing.T) {
 	}{
 		"new pane":           {func(f *fixture) {}, true},
 		"old pane":           {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(-time.Minute) }, false},
+		"a second ahead":     {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(time.Second) }, true},
+		"started later":      {func(f *fixture) { f.sys.procs[0].Start = f.now.Add(time.Minute) }, false},
 		"end":                {func(f *fixture) { f.hook.Event = "end" }, false},
 		"outside the dock":   {func(f *fixture) { f.t.Chdir(f.t.TempDir()) }, false},
 		"a pane of the dock": {func(f *fixture) { f.move("%none", true) }, false},
@@ -192,7 +198,12 @@ func TestRunAgentSession_Locked(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		err := manifest.WithLock(filepath.Join(bay.Path, "..", "..", "..", "manifest.json"), func() error {
+		path := filepath.Join(bay.Path, "..", "..", "..", "manifest.json")
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = manifest.WithLock(path, func() error {
 			done := make(chan error, 1)
 			go func() {
 				done <- runAgentSession(eng, sys, agentSessionHook{CallerPID: 500, Event: event, Login: "/l", In: strings.NewReader(`{"session_id":"x"}`)})
@@ -207,6 +218,9 @@ func TestRunAgentSession_Locked(t *testing.T) {
 		})
 		if !errors.Is(err, manifest.ErrLocked) {
 			t.Errorf("%s: err = %v, want ErrLocked", event, err)
+		}
+		if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+			t.Errorf("%s: the manifest changed: %v\n%s", event, err, after)
 		}
 	}
 }
@@ -351,7 +365,7 @@ func TestAddClaudeHook(t *testing.T) {
 	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Error("the link was replaced")
 	}
-	for content, ok := range map[string]bool{"null": true, "{}": true, `{"hooks":[]}`: false, "": false, `{"hooks":{"SessionStart":"x"}}`: false,
+	for content, ok := range map[string]bool{"null": true, "{}": true, `{"hooks":[]}`: false, "": false, `{"hooks":{"SessionStart":"x"}}`: false, `{"hooks":{"SessionStart":{}}}`: false,
 		`{"a":1} trailing`: false, "{\"a\":1}\n{\"b\":2}": false, `{"a":1,"a":2}`: false, `[]`: false} {
 		p := filepath.Join(t.TempDir(), "settings.json")
 		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
@@ -361,6 +375,68 @@ func TestAddClaudeHook(t *testing.T) {
 		after, _ := os.ReadFile(p)
 		if (err == nil) != ok || !ok && string(after) != content {
 			t.Errorf("%q: err = %v, then %q", content, err, after)
+		}
+	}
+}
+
+// Only the entry is added, laid out like what is around it.
+func TestAddClaudeHook_KeepsTheRest(t *testing.T) {
+	one := func(indent, unit, nl string) string {
+		u := func(n int) string { return nl + indent + strings.Repeat(unit, n) }
+		return "{" + u(1) + `"hooks": [` + u(2) + "{" + u(3) + `"type": "command",` + u(3) + `"command": "C",` + u(3) + `"timeout": 5` + u(2) + "}" + u(1) + "]" + u(0) + "}"
+	}
+	const compact = `{"hooks":[{"type":"command","command":"C","timeout":5}]}`
+	// @ is where the entry goes; the text given for it is added there.
+	for name, tc := range map[string]struct{ in, add string }{
+		"tabs":          {"{\n\t\"a\": [1, 2],\n\t\"b\": 1.50@\n}\n", ",\n\t\"hooks\": {\n\t\t\"E\": [\n\t\t\t" + one("\t\t\t", "\t", "\n") + "\n\t\t]\n\t}"},
+		"four spaces":   {"{\n    \"hooks\": {\n        \"E\": [@]\n    }\n}", "\n            " + one("            ", "    ", "\n") + "\n        "},
+		"crlf":          {"{\r\n  \"hooks\": {\r\n    \"E\": [\r\n      {}@\r\n    ]\r\n  }\r\n}\r\n", ",\r\n      " + one("      ", "  ", "\r\n")},
+		"one line":      {`{"a":1,"hooks":{"E":[@]}}`, compact},
+		"one-line list": {"{\n  \"hooks\": {\"E\": [{}@]}\n}\n", "," + compact},
+		"spaces":        {`{"hooks": {"a": [], "E": [{}, {}@] } }`, ", " + compact},
+		"keys":          {`{"\u0061\ud800\/":"\ud800","<&>":1E+2,"":{"x":1,"x":2},"hooks":{"\u0062":[1.0] @}}`, ""},
+		"escaped name":  {`{"ho\u006fks":{"E":[@]}}`, compact},
+		"only case":     {`{"Hooks":1,"hooks":{"e":[],"E":[@]}}`, compact},
+	} {
+		if name == "keys" { // the space stays after what is added
+			tc.in, tc.add = strings.Replace(tc.in, " @", "@ ", 1), `,"E":[`+compact+`]`
+		}
+		p := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(p, []byte(strings.Replace(tc.in, "@", "", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := addClaudeHook(p, "E", "C", 5); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		got, _ := os.ReadFile(p)
+		if want := strings.Replace(tc.in, "@", tc.add, 1); string(got) != want {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, want)
+		}
+	}
+}
+
+// A file that a rename would not treat like a write is refused.
+func TestAddClaudeHook_Refuses(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write a read-only file")
+	}
+	for name, prepare := range map[string]func(dir, path string) error{
+		"read-only file":      func(_, path string) error { return os.Chmod(path, 0o400) },
+		"read-only directory": func(dir, _ string) error { return os.Chmod(dir, 0o500) },
+		"hard link":           func(dir, path string) error { return os.Link(path, filepath.Join(dir, "other")) },
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "settings.json")
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := prepare(dir, path); err != nil {
+			t.Fatal(err)
+		}
+		err := addClaudeHook(path, "E", "C", 5)
+		_ = os.Chmod(dir, 0o700)
+		if data, _ := os.ReadFile(path); err == nil || string(data) != "{}" {
+			t.Errorf("%s: err = %v, then %q", name, err, data)
 		}
 	}
 }

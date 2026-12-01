@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/BurntSushi/toml"
 	"github.com/commonfabric/bay/internal/config"
@@ -1586,88 +1588,159 @@ type claudeHook struct {
 	Timeout int    `json:"timeout,omitempty"` // seconds
 }
 
-// jsonObject is an object's fields in order, each value as written.
-type jsonObject []jsonField
-
-type jsonField struct {
-	key   string
-	value json.RawMessage
+// jsonSpan is an object or a list in a text: where its brackets are, and its
+// parts in order.
+type jsonSpan struct {
+	open, close int
+	parts       []jsonPart
 }
 
-// parseJSONObject reads an object, or null as an empty one. A repeated key,
-// or anything after the object, is an error.
-func parseJSONObject(data []byte) (jsonObject, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
+// jsonPart is one value of an object or a list. start is where its key
+// begins, or its value in a list.
+type jsonPart struct {
+	key               string
+	start, value, end int
+}
+
+// isNull reports whether the part's value is null.
+func (p jsonPart) isNull(data []byte) bool { return string(data[p.value:p.end]) == "null" }
+
+// scanJSON reads the object or list, as bracket says, at data[from:to]. A
+// repeated key, or anything else there, is an error.
+func scanJSON(data []byte, from, to int, bracket json.Delim) (jsonSpan, error) {
+	span := jsonSpan{}
+	dec := json.NewDecoder(bytes.NewReader(data[from:to]))
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, err
+		return span, err
 	}
-	var obj jsonObject
-	if tok != nil {
-		if tok != json.Delim('{') {
-			return nil, fmt.Errorf("not an object")
+	if tok != bracket {
+		return span, fmt.Errorf("it does not begin with %s", bracket)
+	}
+	at := func() int { return from + int(dec.InputOffset()) }
+	skip := func(i int, chars string) int {
+		for i < to && strings.IndexByte(chars, data[i]) >= 0 {
+			i++
 		}
-		for dec.More() {
+		return i
+	}
+	span.open = at() - 1
+	seen := map[string]bool{}
+	for dec.More() {
+		part := jsonPart{start: skip(at(), " \t\r\n,")}
+		part.value = part.start
+		if bracket == '{' {
 			tok, err := dec.Token()
 			if err != nil {
-				return nil, err
+				return span, err
 			}
-			key, _ := tok.(string)
-			if obj.get(key) != nil {
-				return nil, fmt.Errorf("the key %q is repeated", key)
+			part.key, _ = tok.(string)
+			if seen[part.key] {
+				return span, fmt.Errorf("the key %q is repeated", part.key)
 			}
-			var value json.RawMessage
-			if err := dec.Decode(&value); err != nil {
-				return nil, err
-			}
-			obj = append(obj, jsonField{key, value})
+			seen[part.key] = true
+			part.value = skip(at(), " \t\r\n:")
 		}
-		if _, err := dec.Token(); err != nil {
-			return nil, err
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return span, err
 		}
+		part.end = part.value + len(value)
+		span.parts = append(span.parts, part)
 	}
+	if _, err := dec.Token(); err != nil {
+		return span, err
+	}
+	span.close = at() - 1
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, fmt.Errorf("there is text after the first value")
+		return span, fmt.Errorf("there is text after the end")
 	}
-	return obj, nil
+	return span, nil
 }
 
-// get returns a key's value, or nil.
-func (o jsonObject) get(key string) json.RawMessage {
-	for _, f := range o {
-		if f.key == key {
-			return f.value
+// find returns the part with the key.
+func (s jsonSpan) find(key string) (jsonPart, bool) {
+	for _, p := range s.parts {
+		if p.key == key {
+			return p, true
 		}
 	}
-	return nil
+	return jsonPart{}, false
 }
 
-// set replaces a key's value where it stands, or adds the key at the end.
-func (o *jsonObject) set(key string, value json.RawMessage) {
-	for i := range *o {
-		if (*o)[i].key == key {
-			(*o)[i].value = value
-			return
-		}
+// splice replaces data[from:to].
+func splice(data []byte, from, to int, text string) []byte {
+	return slices.Concat(data[:from], []byte(text), data[to:])
+}
+
+// jsonSpace is the white space before data[i].
+func jsonSpace(data []byte, i int) string {
+	from := i
+	for from > 0 && strings.IndexByte(" \t\r\n", data[from-1]) >= 0 {
+		from--
 	}
-	*o = append(*o, jsonField{key, value})
+	return string(data[from:i])
 }
 
-func (o jsonObject) encode() (json.RawMessage, error) {
-	var out bytes.Buffer
-	for i, f := range o {
-		if i > 0 {
-			out.WriteByte(',')
-		}
-		key, err := encodeJSON(f.key)
+// insertJSON adds a value, under key in an object, at the end of span. It
+// changes no byte outside what it adds, and lays that out like the part
+// before it, or like the text if span is empty.
+func insertJSON(data []byte, span jsonSpan, key string, value json.RawMessage) ([]byte, error) {
+	// How the text is laid out: the line ending, and the indent of a level.
+	newline, unit, lines := "\n", "  ", true
+	if bytes.Contains(data, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	root := bytes.IndexByte(data, '{')
+	if first := root + 1 + len(data[root+1:]) - len(bytes.TrimLeft(data[root+1:], " \t\r\n")); data[first] != '}' {
+		_, indent, ok := cutLast(jsonSpace(data, first), "\n")
+		unit, lines = indent, ok
+	}
+
+	var lead, trail, indent string
+	from, to := span.open+1, span.close
+	if n := len(span.parts); n > 0 {
+		space := jsonSpace(data, span.parts[n-1].start)
+		_, indent, lines = cutLast(space, "\n")
+		lead = "," + space
+		from = span.parts[n-1].end
+		to = from
+	} else if lines {
+		line := data[bytes.LastIndexByte(data[:span.open], '\n')+1 : span.open]
+		outer := string(line[:len(line)-len(bytes.TrimLeft(line, " \t"))])
+		indent = outer + unit
+		lead, trail = newline+indent, newline+outer
+	}
+
+	text := ""
+	if key != "" {
+		name, err := encodeJSON(key)
 		if err != nil {
 			return nil, err
 		}
-		out.Write(key)
-		out.WriteByte(':')
-		out.Write(f.value)
+		text = string(name) + ":"
+		if lines {
+			text += " "
+		}
 	}
-	return json.RawMessage("{" + out.String() + "}"), nil
+	var out bytes.Buffer
+	if lines {
+		if err := json.Indent(&out, value, indent, unit); err != nil {
+			return nil, err
+		}
+		text += strings.ReplaceAll(out.String(), "\n", newline)
+	} else {
+		text += string(value)
+	}
+	return splice(data, from, to, lead+text+trail), nil
+}
+
+// cutLast cuts s around the last sep.
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
 }
 
 // encodeJSON is json.Marshal that leaves &, < and > as they are.
@@ -1679,56 +1752,55 @@ func encodeJSON(v any) (json.RawMessage, error) {
 	return bytes.TrimSpace(out.Bytes()), err
 }
 
-// updateClaudeHooks replaces an event's list of hook groups in settings.json
-// and leaves every other value, and the order of the keys, as they are. A
-// file that does not exist is empty settings. A file it does not understand
-// is an error, and stays unchanged.
-func updateClaudeHooks(path, event string, change func(groups []json.RawMessage) []json.RawMessage) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data = []byte("{}")
-	} else if err != nil {
-		return err
+// withClaudeHook is settings.json with a group added at the end of an event's
+// list. All other bytes stay as they are, except a null in place of the
+// settings, the hooks or the list.
+func withClaudeHook(data []byte, event string, group json.RawMessage) ([]byte, error) {
+	if string(bytes.TrimSpace(data)) == "null" {
+		data = bytes.Replace(data, []byte("null"), []byte("{}"), 1)
 	}
-	settings, err := parseJSONObject(data)
+	settings, err := scanJSON(data, 0, len(data), '{')
 	if err != nil {
-		return fmt.Errorf("parse %s: %w", path, err)
+		return nil, err
 	}
-	var hooks jsonObject
-	if raw := settings.get("hooks"); raw != nil {
-		if hooks, err = parseJSONObject(raw); err != nil {
-			return fmt.Errorf("%s: hooks: %w", path, err)
+	list, err := encodeJSON([]json.RawMessage{group})
+	if err != nil {
+		return nil, err
+	}
+	part, ok := settings.find("hooks")
+	if !ok {
+		hooks, err := encodeJSON(map[string]json.RawMessage{event: list})
+		if err != nil {
+			return nil, err
 		}
+		return insertJSON(data, settings, "hooks", hooks)
 	}
-	var groups []json.RawMessage
-	if raw := hooks.get(event); raw != nil {
-		if err := json.Unmarshal(raw, &groups); err != nil {
-			return fmt.Errorf("%s: hooks.%s is not a list", path, event)
-		}
+	if part.isNull(data) {
+		data = splice(data, part.value, part.end, "{}")
+		part.end = part.value + len("{}")
 	}
-	list, err := encodeJSON(change(groups))
+	hooks, err := scanJSON(data, part.value, part.end, '{')
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("hooks: %w", err)
 	}
-	hooks.set(event, list)
-	raw, err := hooks.encode()
+	part, ok = hooks.find(event)
+	if !ok {
+		return insertJSON(data, hooks, event, list)
+	}
+	if part.isNull(data) {
+		data = splice(data, part.value, part.end, "[]")
+		part.end = part.value + len("[]")
+	}
+	groups, err := scanJSON(data, part.value, part.end, '[')
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("hooks.%s: %w", event, err)
 	}
-	settings.set("hooks", raw)
-	if raw, err = settings.encode(); err != nil {
-		return err
-	}
-	var out bytes.Buffer
-	if err := json.Indent(&out, raw, "", "  "); err != nil {
-		return err
-	}
-	out.WriteByte('\n')
-	return replaceFile(path, out.Bytes())
+	return insertJSON(data, groups, "", group)
 }
 
 // replaceFile writes a file in one step. Through a symbolic link it replaces
-// the file that the link leads to, which must exist.
+// the file that the link leads to, which must exist. It refuses a file that
+// is read-only, or that has a second name by a hard link.
 func replaceFile(path string, data []byte) error {
 	mode := os.FileMode(0o644)
 	target, err := filepath.EvalSymlinks(path)
@@ -1746,6 +1818,14 @@ func replaceFile(path string, data []byte) error {
 		return err
 	} else {
 		mode = fi.Mode().Perm()
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+			return fmt.Errorf("%s has another name by a hard link", target)
+		}
+		f, err := os.OpenFile(target, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		f.Close()
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
 	if err != nil {
@@ -1788,15 +1868,27 @@ func claudeHookGroup(command string, timeout int) (json.RawMessage, error) {
 	return encodeJSON(map[string]any{"hooks": []claudeHook{{Type: "command", Command: command, Timeout: timeout}}})
 }
 
-// addClaudeHook adds a command to an event's hooks, after those there.
+// addClaudeHook adds a command to an event's hooks, after those there. A file
+// that does not exist is empty settings. A file it does not understand is an
+// error, and stays unchanged.
 func addClaudeHook(path, event, command string, timeout int) error {
 	group, err := claudeHookGroup(command, timeout)
 	if err != nil {
 		return err
 	}
-	return updateClaudeHooks(path, event, func(groups []json.RawMessage) []json.RawMessage {
-		return append(groups, group)
-	})
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data = []byte("{}\n")
+	} else if err != nil {
+		return err
+	}
+	if data, err = withClaudeHook(data, event, group); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if !json.Valid(data) {
+		return fmt.Errorf("%s: adding the hook would break it", path)
+	}
+	return replaceFile(path, data)
 }
 
 // claudeStyleHookConfigured reports whether settings.json has any entry
@@ -1818,16 +1910,9 @@ func claudeStyleHookConfigured(settingsPath, eventName string) bool {
 	return ok
 }
 
-// writeClaudeStyleHook merges a single hook event into settings.json,
-// preserving any existing top-level fields and other hook events.
+// writeClaudeStyleHook adds a hook with no timeout.
 func writeClaudeStyleHook(settingsPath, eventName, command string) error {
-	group, err := claudeHookGroup(command, 0)
-	if err != nil {
-		return err
-	}
-	return updateClaudeHooks(settingsPath, eventName, func([]json.RawMessage) []json.RawMessage {
-		return []json.RawMessage{group}
-	})
+	return addClaudeHook(settingsPath, eventName, command, 0)
 }
 
 // antigravityHookConfigured reports whether Antigravity's hooks.json

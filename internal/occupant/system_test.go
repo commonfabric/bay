@@ -1,7 +1,6 @@
 package occupant
 
 import (
-	"os"
 	"os/exec"
 	"testing"
 )
@@ -58,27 +57,5 @@ func TestLsofResult(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-// A process that has exited is left out, and is not a failure.
-func TestProcessesOf(t *testing.T) {
-	cmd := exec.Command("true")
-	if err := cmd.Run(); err != nil {
-		t.Skipf("cannot run true: %v", err)
-	}
-	gone, self := cmd.Process.Pid, os.Getpid()
-	for _, pids := range [][]int{{self}, {self, gone}, {gone}} {
-		procs, err := RealSystem{}.ProcessesOf(pids)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := 0
-		if pids[0] == self {
-			want = 1
-		}
-		if len(procs) != want || want == 1 && (procs[0].PID != self || procs[0].Start.IsZero()) {
-			t.Errorf("ProcessesOf(%v) = %+v", pids, procs)
-		}
 	}
 }

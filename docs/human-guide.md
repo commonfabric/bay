@@ -1556,10 +1556,11 @@ agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
 shell is recorded while it runs. `bay show --json` and `bay tree --json` give
 the record as `session`. Codex is not recorded yet. A login with a directory
 of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
-that file and keeps its other values and the order of its keys; it lays the
-file out with two-space indents.
+that file and leaves the rest of it as it is. It does not change a file that
+is read-only, that has a second name by a hard link, or that is in a folder it
+cannot write to; add the hooks by hand there.
 
-A record whose process is not running has `"ended": true` there, such as
+A record whose process has exited has `"ended": true` there, such as
 after an agent was killed. A closed bay's records are kept in the archive,
 marked the same way.
 

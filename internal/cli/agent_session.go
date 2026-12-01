@@ -161,37 +161,41 @@ func otherAgents() map[string]bool {
 // and not in the manifest.
 func hookPane(eng *engine.Engine, procs []occupant.Process, h agentSessionHook) (dock, bay, surface string, err error) {
 	deadline := time.Now().Add(h.Wait)
-	for {
-		dock, bay, surface, err = surfaceOfCurrentPane(eng)
-		if !errors.Is(err, errNotBayPane) || h.Event != "start" || !time.Now().Before(deadline) || !inNewPane(eng, procs, h.Now) || !inDockFolder(eng) {
-			return dock, bay, surface, err
-		}
-		time.Sleep(50 * time.Millisecond)
+	dock, bay, surface, err = surfaceOfCurrentPane(eng)
+	if !errors.Is(err, errNotBayPane) || h.Event != "start" {
+		return dock, bay, surface, err
 	}
+	pane, paneErr := eng.Tmux.CurrentPaneID()
+	if paneErr != nil || !isNewPane(eng, pane, procs, h.Now) || !inDockFolder(eng, pane) {
+		return dock, bay, surface, err
+	}
+	for errors.Is(err, errNotBayPane) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		dock, bay, surface, err = surfaceOfPane(eng, pane)
+	}
+	return dock, bay, surface, err
 }
 
-// inNewPane reports whether the current pane's first process started within
-// newPaneAge of now.
-func inNewPane(eng *engine.Engine, procs []occupant.Process, now time.Time) bool {
-	pane, err := eng.Tmux.CurrentPaneID()
-	if err != nil {
-		return false
-	}
+// isNewPane reports whether the pane's first process started within
+// newPaneAge of now. A start time up to a second ahead of now counts, as
+// some versions of ps give one.
+func isNewPane(eng *engine.Engine, pane string, procs []occupant.Process, now time.Time) bool {
 	pid, err := eng.Tmux.GetPanePID(pane)
 	if err != nil {
 		return false
 	}
 	for _, p := range procs {
 		if p.PID == pid {
-			return now.Sub(p.Start) <= newPaneAge
+			age := now.Sub(p.Start)
+			return age >= -time.Second && age <= newPaneAge
 		}
 	}
 	return false
 }
 
 // inDockFolder reports whether the working directory is a dock's, and the
-// current pane is not one that the dock holds outside its bays.
-func inDockFolder(eng *engine.Engine) bool {
+// pane is not one that the dock holds outside its bays.
+func inDockFolder(eng *engine.Engine, pane string) bool {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return false
@@ -200,7 +204,6 @@ func inDockFolder(eng *engine.Engine) bool {
 	if err != nil {
 		return false
 	}
-	pane, _ := eng.Tmux.CurrentPaneID()
 	in := false
 	for i := range m.Docks {
 		d := &m.Docks[i]

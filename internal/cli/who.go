@@ -147,6 +147,11 @@ func surfaceOfCurrentPane(eng *engine.Engine) (string, string, string, error) {
 	if err != nil || paneID == "" {
 		return "", "", "", fmt.Errorf("cannot determine current pane")
 	}
+	return surfaceOfPane(eng, paneID)
+}
+
+// surfaceOfPane returns the dock, bay ID and surface name that hold the pane.
+func surfaceOfPane(eng *engine.Engine, paneID string) (string, string, string, error) {
 	m, err := eng.LoadManifest()
 	if err != nil {
 		return "", "", "", err
