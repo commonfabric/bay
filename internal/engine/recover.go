@@ -522,7 +522,8 @@ func (e *Engine) mergeRecoveredDockState(recovered *manifest.Dock, created map[*
 
 // mergeRecoveredDockRuntimeState copies what recovery found or made in src to
 // dst, the dock as it is now. created is the surfaces of src whose panes
-// recovery made. A conversation that ran in a pane that is gone is dropped;
+// recovery made. A dock-level surface that was not remade in a new session
+// gets no pane ID. A conversation that ran in a pane that is gone is dropped;
 // one reported since src was read is kept.
 func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, created map[*manifest.Surface]bool) bool {
 	changed := false
@@ -539,6 +540,18 @@ func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, created map[*manife
 		}
 		if dst.Host.PID != src.Host.PID {
 			dst.Host.PID = src.Host.PID
+			changed = true
+		}
+	}
+
+	for i := range src.Surfaces {
+		s := &src.Surfaces[i]
+		d := dst.FindDockSurface(s.Name)
+		if s.Tmux == nil || d == nil || d.Tmux == nil {
+			continue
+		}
+		if d.Tmux.WindowID != s.Tmux.WindowID || d.Tmux.PaneID != s.Tmux.PaneID {
+			d.Tmux.WindowID, d.Tmux.PaneID = s.Tmux.WindowID, s.Tmux.PaneID
 			changed = true
 		}
 	}
