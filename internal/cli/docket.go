@@ -958,9 +958,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				held := sidebar.SecondOpening()
 				action = sidebar.Key(key)
 				// An opening whose question was given up is not kept.
-				if held != "" && action != docket.StartSession && sidebar.SecondOpening() == "" {
-					removeOpenings(held)
-				}
+				releaseOpening(held, sidebar.SecondOpening(), action)
 			}
 			note = sidebar.Notice()
 			if action == docket.Quit {
@@ -1084,15 +1082,13 @@ func runSidebar(view *docket.View, stateDir string) error {
 			sidebar.BranchChecked(b.ask, b.unmerged)
 			showPrompt()
 		case o := <-openings:
-			if !sidebar.OpeningEdited(o.req, o.file, o.ok) {
-				removeOpenings(o.file, o.req.Opening)
-			}
+			o.settle(sidebar.OpeningEdited(o.req, o.file, o.ok))
 			flash(o.note)
 			showPrompt()
 		case r := <-started:
 			starts.end(r.key)
 			reload()
-			if r.ok && sidebar.CanShowStarted(r.item) {
+			if r.ok && sidebar.CanShowStarted(r.item) && (r.role == "" || sidebar.GoToBay(r.item, r.bay)) {
 				view.Page = false
 				sidebar.ShowCurrent()
 				showRow(false)

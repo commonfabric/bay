@@ -171,7 +171,7 @@ func StartRefusal(items map[string]Item, name string, f StartFacts) string {
 	}
 	for _, s := range item.Sites {
 		if s.Kind == "bay" && !item.Helpers[s.Ref] {
-			return name + " already has a bay, " + s.Ref + "; S in the list starts a second session"
+			return name + " already has a bay, " + s.Ref
 		}
 	}
 	if len(f.Docks) == 0 {

@@ -132,3 +132,31 @@ func TestSecondSessionIsNotOfferedWithoutAPrimaryBay(t *testing.T) {
 		t.Error("offered with no dock")
 	}
 }
+
+func TestGoToBay(t *testing.T) {
+	s := startList(t, "rules")
+	rules := s.items["rules"]
+	rules.Sites = append(rules.Sites, Site{Kind: "bay", Ref: "loom/b9"})
+	s.items["rules"] = rules
+	s.rebuild()
+	if !s.GoToBay("rules", "loom/b9") || s.Current().Bay != "loom/b9" {
+		t.Errorf("at %+v", s.Current())
+	}
+	if s.GoToBay("rules", "loom/b8") || s.Current().Bay != "loom/b9" {
+		t.Errorf("a bay with no row moved the cursor to %+v", s.Current())
+	}
+}
+
+func TestSecondSessionIsNotOfferedOnAClosedItemOrTheDesk(t *testing.T) {
+	items, f := startTree()
+	shut := items["shut"]
+	shut.Sites = []Site{{Kind: "bay", Ref: "loom/b4"}}
+	items["shut"] = shut
+	root := Item{Name: RootItem, Kind: "area", Status: "open", Sites: []Site{{Kind: "bay", Ref: "loom/b5"}}}
+	items[RootItem] = root
+	for _, name := range []string{"shut", RootItem} {
+		if newSecondPrompt(items, name, f) != nil {
+			t.Errorf("offered for %s", name)
+		}
+	}
+}

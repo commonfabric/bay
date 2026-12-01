@@ -25,6 +25,22 @@ func removeOpenings(files ...string) {
 	}
 }
 
+// releaseOpening removes the opening file that the list's prompt held before
+// a key, when the prompt no longer holds one and no session is started with
+// it.
+func releaseOpening(held, now string, action docket.Action) {
+	if now == "" && action != docket.StartSession {
+		removeOpenings(held)
+	}
+}
+
+// settle removes the files of an edit whose result the prompt did not use.
+func (r openingResult) settle(used bool) {
+	if !used {
+		removeOpenings(r.file, r.req.Opening)
+	}
+}
+
 // editOpening has the person edit the opening of a second session in an
 // editor that edit runs on a file and waits for. An opening already edited
 // is edited again. An unchanged default is kept as the default, and an empty
@@ -64,12 +80,10 @@ func editOpening(req docket.StartRequest, defaultText string, edit func(file str
 	case err != nil:
 		os.Remove(file)
 		return fail(err.Error())
-	case text == "":
+	}
+	if err := checkOpening(text); err != nil {
 		os.Remove(file)
-		return fail("the opening is empty")
-	case strings.HasPrefix(text, "-"):
-		os.Remove(file)
-		return fail("the opening begins with a dash, which the agent would take as an option")
+		return fail(err.Error())
 	}
 	if req.Opening != "" {
 		os.Remove(req.Opening)

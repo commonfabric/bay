@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -86,12 +87,12 @@ Without --dock, the bay goes in the primary bay's dock.
   bay start view-search --role implementer --prompt-file opening.txt`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if role == "" && (cmd.Flags().Changed("role") || cmd.Flags().Changed("prompt") || cmd.Flags().Changed("prompt-file")) {
+				return fmt.Errorf("--prompt and --prompt-file need --role, and a role is not empty")
+			}
 			s, err := newStarter(cmd.OutOrStdout())
 			if err != nil {
 				return err
-			}
-			if role == "" && (cmd.Flags().Changed("role") || cmd.Flags().Changed("prompt") || cmd.Flags().Changed("prompt-file")) {
-				return fmt.Errorf("--prompt and --prompt-file need --role, and a role is not empty")
 			}
 			if role != "" {
 				if prompt, err = readOpening(cmd, prompt, promptFile); err != nil {
@@ -196,8 +197,9 @@ func (c *startFactsCache) load() docket.StartFacts {
 
 // startResult is how a start in the background ended.
 type startResult struct {
-	key, item, note string
-	ok              bool
+	key, item, role, note string
+	bay                   string // the bay started, as dock/bay
+	ok                    bool
 }
 
 // startKey names a start, so that no start is asked for twice at once.
@@ -285,17 +287,20 @@ func unmergedBranch(repo, branch string) bool {
 	return err != nil || merged != tree
 }
 
+// startProgram returns the program that starts a session.
+var startProgram = os.Executable
+
 // startSession runs bay start as a process of its own session, so that it
 // goes on when the list ends. Its output goes to a file for the same
 // reason.
 func startSession(req docket.StartRequest) startResult {
-	r := startResult{key: startKey(req), item: req.Item}
+	r := startResult{key: startKey(req), item: req.Item, role: req.Role}
 	defer removeOpenings(req.Opening)
 	fail := func(text string) startResult {
 		r.note = "no session was started for " + req.Item + ": " + text
 		return r
 	}
-	self, err := os.Executable()
+	self, err := startProgram()
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -317,8 +322,20 @@ func startSession(req docket.StartRequest) startResult {
 		}
 		return fail(strings.TrimPrefix(text, "Error: "))
 	}
-	r.ok, r.note = true, text
+	r.ok, r.note, r.bay = true, text, startedBay(text)
 	return r
+}
+
+// startedRe matches the line in which launch names the bay it started.
+var startedRe = regexp.MustCompile(`(?m)^Started an agent on \S+ in (\S+?)(?: with the role \S+)?\.$`)
+
+// startedBay returns the bay, as dock/bay, that the output of bay start
+// names, or "".
+func startedBay(output string) string {
+	if m := startedRe.FindStringSubmatch(output); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // startPrompt is the first instruction of the agent started on an item.
@@ -420,9 +437,30 @@ func (s starter) launch(item string, opts engine.BayNewOptions) error {
 	return nil
 }
 
+// openingLimit is the most bytes a first instruction can have. tmux refuses
+// a command of 16 KB, which also holds the agent's own arguments.
+const openingLimit = 12000
+
+// checkOpening says why a first instruction cannot be given to an agent, or
+// returns nil when it can.
+func checkOpening(text string) error {
+	switch {
+	case text == "":
+		return fmt.Errorf("the first instruction is empty")
+	case strings.HasPrefix(text, "-"):
+		return fmt.Errorf("the first instruction begins with a dash, which the agent would take as an option")
+	case strings.ContainsRune(text, 0):
+		return fmt.Errorf("the first instruction holds a zero byte")
+	case len(text) > openingLimit:
+		return fmt.Errorf("the first instruction has %d bytes, and the most is %d; put it in a file and write: Read <file> and follow it", len(text), openingLimit)
+	case len(strings.Fields(text)) == 1:
+		return fmt.Errorf("the first instruction is one word, which the agent could take as one of its commands; write a sentence")
+	}
+	return nil
+}
+
 // readOpening returns the first instruction that --prompt or --prompt-file
-// gives, or "" when neither is given. An instruction that begins with a dash
-// is refused, because the agent's command would take it as an option.
+// gives, or "" when neither is given.
 func readOpening(cmd *cobra.Command, prompt, file string) (string, error) {
 	if !cmd.Flags().Changed("prompt") && !cmd.Flags().Changed("prompt-file") {
 		return "", nil
@@ -441,13 +479,7 @@ func readOpening(cmd *cobra.Command, prompt, file string) (string, error) {
 		prompt = string(data)
 	}
 	prompt = strings.TrimSpace(prompt)
-	switch {
-	case prompt == "":
-		return "", fmt.Errorf("the first instruction is empty")
-	case strings.HasPrefix(prompt, "-"):
-		return "", fmt.Errorf("the first instruction begins with a dash, which the agent would take as an option")
-	}
-	return prompt, nil
+	return prompt, checkOpening(prompt)
 }
 
 // secondPrompt is the first instruction of a second session on an item.
