@@ -134,6 +134,10 @@ func parseWhoTarget(eng *engine.Engine, target string) (dockName, bayName, surfa
 	return dockName, bayName, surface, err
 }
 
+// errNotBayPane means that the current pane is not in the manifest, or is
+// another pane with a recorded one's ID.
+var errNotBayPane = errors.New("is not a bay surface")
+
 // surfaceOfCurrentPane finds the bay surface that owns the current tmux
 // pane, searching every bay. The pane, not the working directory, is
 // the caller's identity: an agent may have cd'd into another bay's
@@ -143,6 +147,11 @@ func surfaceOfCurrentPane(eng *engine.Engine) (string, string, string, error) {
 	if err != nil || paneID == "" {
 		return "", "", "", fmt.Errorf("cannot determine current pane")
 	}
+	return surfaceOfPane(eng, paneID)
+}
+
+// surfaceOfPane returns the dock, bay ID and surface name that hold the pane.
+func surfaceOfPane(eng *engine.Engine, paneID string) (string, string, string, error) {
 	m, err := eng.LoadManifest()
 	if err != nil {
 		return "", "", "", err
@@ -168,7 +177,7 @@ func surfaceOfCurrentPane(eng *engine.Engine) (string, string, string, error) {
 			}
 		}
 	}
-	return "", "", "", fmt.Errorf("current pane %s is not a bay surface", paneID)
+	return "", "", "", fmt.Errorf("current pane %s %w", paneID, errNotBayPane)
 }
 
 func runWho(eng *engine.Engine, sys occupant.System, target string) (*whoResult, error) {

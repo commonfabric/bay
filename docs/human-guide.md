@@ -318,10 +318,14 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 `bay start <item>` creates a bay for an open item or area that has no
 primary bay, and starts an agent that begins from the item's record. The
 window you are in stays. It also works for an item whose last bay was
-closed; the new bay begins at the default branch as last fetched, and not
-at a branch the closed bay left. `bay start --show <item>` prints what the
+closed; the new bay begins at the default branch as last fetched, or with
+`--branch <branch>` at a branch the closed bay left. `bay start --show <item>` prints what the
 agent would be given: its first instruction and the item's record,
-including the Handoff. An agent opened in the bay in any other way is given
+including the Handoff. Without `--dock`, the bay goes in the dock of the
+item's last closed bay, or the first dock recommended for the item
+(`docket site <item> dock <dock>`, which `bay spinoff --dock` runs for a
+new item), or the dock all bays of its area are in, or else the current
+dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
 #### Lifecycle state
@@ -1153,6 +1157,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
 | `x` | Close the item or area under the cursor: then `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it. Esc gives up. An item or area with open items under it is not closed, including items at levels not shown, and neither is an item that lists more than one bay. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
+| `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on an item that has a bay of its own, on a closed item and on the desk. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row |
 | `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. `y` confirms |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
@@ -1215,7 +1220,8 @@ running `docket set`, `[` and `]` move it among its siblings the same way,
 `x` closes it by running `docket close`, and the keys of a status page
 dismiss or reverse a decision, answer a trial and clear an alert by running
 `docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. On a bay's row, `x` and `X`
-close the bay with `bay close`. It keeps the marks and the hotlist in
+close the bay with `bay close`. `S` starts a session by running
+`bay start`, which records the new bay on the item. It keeps the marks and the hotlist in
 the root item's folder, as `items/_root/marks.json` and
 `items/_root/hotlist.json` in docket's folder. It reads the older
 `view-marks.json` and `view-hotlist.json` when those are missing, and
@@ -1381,6 +1387,13 @@ also how you keep a bay command bound globally on purpose: leave the
 unscoped line in place and pin it. Chord sub-table bindings use a
 `table:key` form, e.g.
 `# bay-keep: bay-agent:c bay-agent-bay:x bay-home:Enter`.
+
+The agent menu's hints (`M-o`, `M-o b` and `M-o h`) are written with
+`display-message -C`, which keeps the panes drawn while a hint shows.
+That flag needs tmux 3.6, and an older tmux rejects a line that holds it.
+`bay setup` therefore leaves it out when the installed tmux is older. Run
+setup again after upgrading tmux, or where a `~/.tmux.conf` is shared with
+a machine whose tmux is older; it offers to change the three lines.
 
 After writing changes, `bay setup` offers to reload `~/.tmux.conf` in
 the running tmux server (`tmux source-file ~/.tmux.conf`) so updated
@@ -1562,6 +1575,42 @@ data directory (`~/.local/share/bay/monitor.log`, or under
 output is discarded and the monitor still starts. Check that file when
 the monitor stops unexpectedly.
 
+### Which conversation runs in a pane
+
+`bay setup` offers `SessionStart` and `SessionEnd` hooks for
+`~/.claude/settings.json`. They record, on the pane's surface, the program,
+the login's directory, the conversation's id and its transcript file, for an
+agent started by `bay agent` or typed into a shell. A `claude -p` that an
+agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
+shell is recorded while it runs. `bay show --json` and `bay tree --json` give
+the record as `session`. Codex is not recorded yet. A login with a directory
+of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
+that file and leaves the rest of it as it is, except that a `null`, or the
+white space in an empty `{ }` or `[ ]`, is replaced where an entry goes. An
+entry that runs `bay agent-session` for the event, by name or by path, is
+taken as the hook, and no second one is added, unless its `matcher` leaves out
+some starts or ends. An entry with options before `agent-session`, in
+backticks or with no `type` is not recognised, so a second one is added.
+Setup does not change a file that is read-only, that has a second name by a hard link, or that is in a folder it
+cannot write to; add the hooks by hand there.
+
+A record whose process has exited has `"ended": true` there, such as
+after an agent was killed. A closed bay's records are kept in the archive,
+marked the same way.
+
+The record is missing in three cases: an agent is stopped (Ctrl-Z), another
+is run in the same pane and ends, and the first is continued; another bay
+command holds the manifest for half a second while the hook runs; or bay
+takes more than 3 seconds to save a pane it has just opened. The last
+case includes `bay recover`, which saves a dock's panes after all its bays:
+when it is slow after a tmux restart, the agents it restarts can have no
+record until their next session start (`/clear`, `/resume`, a compaction or a
+restart of Claude). The hook waits only in a pane that bay started a command in. It
+does not wait in a pane that you or Claude's agent teams open with tmux. It
+waits when tmux cannot say which of these a pane is. A pane opened by a `bay`
+from before this mark counts as one you opened, so the first record of an
+agent that starts before its pane is saved is missing there.
+
 ## Listing views
 
 `bay pwd` shows your current location:
@@ -1707,6 +1756,12 @@ bay dock recover dev
 ```
 
 Or run `bay recover` from inside a dock to recover just that dock.
+
+Only single-dock recovery reopens the dock's editor (`bay edit --dock`). After
+`bay recover` for all docks in a new tmux session, an editor that nobody
+reopened while recovery ran has no window but
+stays listed, and cleanup does not remove it. Recover that dock, or run
+`bay edit --dock` in it, to open the editor again.
 
 ## Multiple checkouts
 

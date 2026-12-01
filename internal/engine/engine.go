@@ -12,6 +12,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -31,6 +32,9 @@ type Engine struct {
 	// startWorker dispatches a detached prepare-worker process. Tests
 	// override this to record calls without forking.
 	startWorker func(exe string, args []string) error
+
+	// processes returns the processes of the machine.
+	processes func() ([]occupant.Process, error)
 
 	// BaysClosed, when set, is called with the bays other than home that
 	// have been closed, as dock/bay, before their windows are killed. A
@@ -81,6 +85,7 @@ func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmu
 		Tmux:         t,
 		Git:          g,
 		startWorker:  startWorkerProcess,
+		processes:    occupant.RealSystem{}.Processes,
 	}
 }
 
@@ -313,6 +318,10 @@ func abbreviateBranch(branch string) string {
 // reads as a hint that the Name was branch-derived.
 const branchAbbrevReservedPrefix = "br-"
 
+// LaunchedPaneOption is the tmux option on a pane that bay started a command
+// in. Bay saves the pane after that.
+const LaunchedPaneOption = "@bay-launched"
+
 // launchSurfaceInTmux launches the appropriate command in a tmux pane
 // based on the surface type and returns a populated Surface.
 // Used by bay creation and surface add operations. When resume is
@@ -325,6 +334,9 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 		Tmux:    &manifest.TmuxAttrs{},
 	}
 
+	if surfaceType != manifest.SurfaceTypeShell {
+		_ = e.Tmux.SetPaneOption(tmuxPaneID, LaunchedPaneOption, "1")
+	}
 	switch surfaceType {
 	case manifest.SurfaceTypeAgent:
 		s.Agent = &agent

@@ -38,6 +38,9 @@ type Item struct {
 	Updated   string     `json:"updated"`
 	Links     []string   `json:"links"`
 	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
+	// Helpers are the bays, as dock/bay, that bay records with a role in
+	// the item. A bay that is not among them is the item's primary bay.
+	Helpers map[string]bool `json:"-"`
 }
 
 // Renames maps each old name of an item to the item's name now. Docket

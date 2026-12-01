@@ -535,6 +535,34 @@ func TestIntegration_KillSessionKillsWindowsLinkedElsewhere(t *testing.T) {
 	}
 }
 
+// A pane option stays when the pane is respawned, and a pane split from it
+// does not have it.
+func TestIntegration_PaneOption(t *testing.T) {
+	s, win, pane := setupSession(t)
+	r := s.realImplementation(t)
+	get := func(id string) string {
+		t.Helper()
+		v, err := r.GetPaneOption(id, "@bay-launched")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if got := get(pane); got != "" {
+		t.Errorf("before it is set: %q", got)
+	}
+	if err := r.SetPaneOption(pane, "@bay-launched", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RespawnPane(pane, t.TempDir(), "sleep 60"); err != nil {
+		t.Fatal(err)
+	}
+	split := s.split(pane, "v", false)
+	if a, b := get(pane), get(split); a != "1" || b != "" {
+		t.Errorf("respawned pane %q, split pane %q in %s; want 1 and none", a, b, win)
+	}
+}
+
 // TestMain lets the test binary play a process inside a tmux window:
 // with BAY_TEST_KILL_SESSION set, it kills that session from inside it.
 func TestMain(m *testing.M) {
@@ -567,4 +595,56 @@ func TestIntegration_KillSessionFromInsideKillsEveryWindow(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("the session survived: %s", s.mustCmd("list-windows", "-a", "-F", "#{session_name}:#{window_index} #{pane_current_command}"))
+}
+
+// TestIntegration_PaneStateWhenServerIsGone pins the difference between a
+// pane that is gone and a server that does not answer.
+func TestIntegration_PaneStateWhenServerIsGone(t *testing.T) {
+	s, _, root := setupSession(t)
+	r := s.realImplementation(t)
+	if err := r.SetSessionOption("test", SessionIDOption, "id-1"); err != nil {
+		t.Fatal(err)
+	}
+	s.newDetachedSession("other session")
+	s.mustCmd("set-option", "-g", "remain-on-exit", "on")
+	dead := s.mustCmd("new-window", "-d", "-t", "test:", "-P", "-F", "#{pane_id}", "true")
+	var snap *PaneSnapshot
+	var err error
+	for i := 0; i < 50; i++ {
+		if snap, err = r.PaneSnapshot(); err != nil {
+			t.Fatal(err)
+		}
+		if !snap.Live[dead] {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !snap.Live[root] || snap.Live[dead] || len(snap.Live) != 2 {
+		t.Errorf("live = %v, want %s and the other session's pane, without %s", snap.Live, root, dead)
+	}
+	if len(snap.Markers) != 2 || snap.Markers["test"] != "id-1" || snap.Markers["other session"] != "" {
+		t.Errorf("markers = %v", snap.Markers)
+	}
+	for pane, want := range map[string]bool{root: true, dead: false, "%999": false} {
+		if got, err := r.PaneExists(pane); err != nil || got != want {
+			t.Errorf("PaneExists(%s) = %v, %v; want %v", pane, got, err, want)
+		}
+	}
+
+	s.killServer()
+	if snap, err := r.PaneSnapshot(); err == nil || snap != nil {
+		t.Errorf("PaneSnapshot with no server = %v, %v; want an error", snap, err)
+	}
+	if got, err := r.PaneExists(root); err == nil {
+		t.Errorf("PaneExists with no server = %v, nil; want an error", got)
+	}
+}
+
+// TestIntegration_PastListIsEmptyOutsideTheView pins that a message shown
+// anywhere but in the docket view starts at the left.
+func TestIntegration_PastListIsEmptyOutsideTheView(t *testing.T) {
+	s, _, _ := setupSession(t)
+	if got := s.mustCmd("display-message", "-p", PastList+"x"); got != "x" {
+		t.Errorf("PastList outside the view = %q", strings.TrimSuffix(got, "x"))
+	}
 }

@@ -352,6 +352,14 @@ func (r *Real) RespawnPane(paneID string, cwd string, command string) error {
 	return runSilent(args...)
 }
 
+func (r *Real) SetPaneOption(paneID string, option string, value string) error {
+	return runSilent("set-option", "-p", "-t", paneID, option, value)
+}
+
+func (r *Real) GetPaneOption(paneID string, option string) (string, error) {
+	return run("show-options", "-pqv", "-t", paneID, option)
+}
+
 func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}")
 	if err != nil {
@@ -399,10 +407,33 @@ func (r *Real) GetPanePID(paneID string) (int, error) {
 func (r *Real) PaneExists(paneID string) (bool, error) {
 	out, err := run("display-message", "-t", paneID, "-p", "#{pane_dead}")
 	if err != nil {
-		return false, nil // pane doesn't exist at all
+		if strings.Contains(err.Error(), "can't find pane") {
+			return false, nil
+		}
+		return false, err
 	}
-	// pane_dead is "1" for dead panes (remain-on-exit), "0" for live
+	// pane_dead is "1" for dead panes (remain-on-exit), "0" for live, and
+	// empty when there is no such pane.
 	return strings.TrimSpace(out) == "0", nil
+}
+
+func (r *Real) PaneSnapshot() (*PaneSnapshot, error) {
+	out, err := run("list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{"+SessionIDOption+"}\t#{session_name}")
+	if err != nil {
+		return nil, err
+	}
+	snap := &PaneSnapshot{Markers: map[string]string{}, Live: map[string]bool{}}
+	for _, line := range strings.Split(out, "\n") {
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) != 4 || !strings.HasPrefix(parts[0], "%") || parts[3] == "" {
+			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
+		}
+		snap.Markers[parts[3]] = parts[2]
+		if parts[1] == "0" {
+			snap.Live[parts[0]] = true
+		}
+	}
+	return snap, nil
 }
 
 func (r *Real) GetPaneCursorY(paneID string) (int, error) {
@@ -526,31 +557,11 @@ func (r *Real) CurrentPaneID() (string, error) {
 // before considering bay "done," so the parent pane update stays blocked
 // for the full display duration — defeating the point of the async call.
 func (r *Real) DisplayMessageAsync(msg string, durationMs int) error {
-	args := []string{"display-message"}
-	if durationMs > 0 {
-		args = append(args, "-d", strconv.Itoa(durationMs))
-	}
-	args = append(args, msg)
-	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
-	if err != nil {
-		return fmt.Errorf("open /dev/null: %w", err)
-	}
-	defer devNull.Close()
-	cmd := exec.Command("tmux", args...)
-	cmd.Stdin = devNull
-	cmd.Stdout = devNull
-	cmd.Stderr = devNull
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("tmux display-message: %w", err)
-	}
-	return cmd.Process.Release()
+	return showMessageAsync(msg, messageOpts(durationMs)...)
 }
 
 func (r *Real) DisplayMessage(msg string, durationMs int) error {
-	if durationMs > 0 {
-		return runSilent("display-message", "-d", strconv.Itoa(durationMs), msg)
-	}
-	return runSilent("display-message", msg)
+	return ShowMessage(run, msg, messageOpts(durationMs)...)
 }
 
 // FindDockEditorWindow returns the window ID of the dock-level editor

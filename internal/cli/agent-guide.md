@@ -238,7 +238,16 @@ Use `bay tree --json` for the global hierarchy:
               "type": "agent",
               "backend": "tmux-pane",
               "agent": "claude",
-              "status": "ok"
+              "status": "ok",
+              "session": {
+                "program": "claude",
+                "login": "/Users/dev/.claude2",
+                "id": "f3a365cf-a1d2-4873-bef0-03325066d6a9",
+                "transcript": "/Users/dev/.claude2/projects/-Users-dev-projects-labs-worktrees-b1/f3a365cf-a1d2-4873-bef0-03325066d6a9.jsonl",
+                "pid": 4242,
+                "start": 1764489600,
+                "reported_at": 1764489602
+              }
             },
             {
               "id": 2,
@@ -270,6 +279,10 @@ Field semantics:
   (worktree directory gone).
 - `waiting` — true if any surface in the bay has an agent
   waiting for input.
+- `session` — on a surface, the Claude conversation that reported itself
+  in the pane (also in `bay show --json`). Absent when none has. `ended`
+  is true when its process is no longer running. `start` and `reported_at`
+  are Unix seconds.
 
 Use `bay tree --json --rows` for denormalized rows across the hierarchy
 (easier to filter):
@@ -693,7 +706,9 @@ others use `--no-messages`.
 
 The new item goes under the current item when that is an area, and beside
 it when that is a goal. `--under <item>` or `--top` overrides this.
-`--from <item>` names the original when the bay has no item. The move is
+`--dock <dock>` names the dock where the work belongs. Give it when that is
+not the current one, also with `--wait`: it is recorded on the item as
+recommended. `--from <item>` names the original when the bay has no item. The move is
 logged on the original. The bay is created without leaving the current
 window, at once, without a check of the machine's load. The agent is
 started with an instruction to begin from the item's record; an agent
@@ -718,7 +733,11 @@ bay start --show view-search        # what an agent would be given; changes noth
 
 It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last
-fetched, not at a branch that a closed bay left. `--agent` names the agent.
+fetched, or with `--branch <branch>` at a branch that a closed bay left. `--agent` names the agent.
+Without `--dock`, the dock is that of the item's last closed bay, or the
+first recommended for the item (`docket site <item> dock <dock>`; an item
+can have several), or the one all bays of its area are in, or the current
+one.
 
 #### `bay state [id] [<state>]`
 
@@ -1164,6 +1183,10 @@ resume args (e.g., `--continue`), starts the monitor. Idempotent.
 Scope depends on where it runs: inside a dock's tmux session it
 recovers just that dock; outside tmux it recovers every dock. Use
 `bay dock recover <name>` to target one dock from anywhere.
+
+Only single-dock recovery reopens the dock's editor. After recovery of every
+dock in a new tmux session, an editor not reopened meanwhile has no window and stays in `bay tree`
+until that dock is recovered or `bay edit --dock` runs in it.
 
 #### `bay doctor`
 
