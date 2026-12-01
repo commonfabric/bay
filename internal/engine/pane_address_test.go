@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/tmux"
@@ -265,6 +266,9 @@ func TestPaneAddress_None(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := mock.SetSessionOption("labs", tmux.RecoveryOption, ""); err != nil {
+		t.Fatal(err)
+	}
 	s := addressSurfaces(t, eng, bayID)[0]
 	data, err := json.Marshal(paneAddress{Dock: "labs", Bay: bayID, Surface: s.ID, Session: m.FindDock("labs").SessionID, Pane: pane})
 	if err != nil {
@@ -440,4 +444,143 @@ func TestMergeRecoveredDockState_FailedSaveKeepsAddresses(t *testing.T) {
 	if n != 2 {
 		t.Errorf("%d addresses are left, want 2", n)
 	}
+}
+
+// interrupted is a dock whose recovery made panes and did not save them. It
+// returns the first pane and what a new recovery has read.
+func interrupted(t *testing.T) (eng *Engine, mock *tmux.Mock, bayID, pane string, d *manifest.Dock, read recordedPanes) {
+	t.Helper()
+	eng, mock, bayID = addressFixture(t)
+	start := func() (*manifest.Manifest, *manifest.Dock, recordedPanes) {
+		m, err := eng.LoadManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := m.FindDock("labs")
+		read := recordedPanesOf(d)
+		if _, err := eng.applyRecoveredSessionID(d); err != nil {
+			t.Fatal(err)
+		}
+		return m, d, read
+	}
+	m, first, firstRead := start()
+	eng.beginRecovery(first, &firstRead)
+	invalidateRecordedTmuxAttrs(first)
+	var panes []string
+	eng.Tmux = startWatcher{mock, func(pane string) { panes = append(panes, pane) }}
+	eng.recoverDockBays(first, m, firstRead)
+	eng.Tmux = mock
+	if len(panes) == 0 {
+		t.Fatal("no agent was started")
+	}
+	_, d, read = start()
+	return eng, mock, bayID, panes[0], d, read
+}
+
+// hookedTmux runs before and after its calls.
+type hookedTmux struct {
+	*tmux.Mock
+	beforeName, afterName, afterRecovery func()
+}
+
+func (h hookedTmux) SetSessionOption(session, option, value string) error {
+	if option == tmux.RecoveryOption && h.beforeName != nil {
+		h.beforeName()
+	}
+	err := h.Mock.SetSessionOption(session, option, value)
+	if option == tmux.RecoveryOption && h.afterName != nil {
+		h.afterName()
+	}
+	return err
+}
+
+func (h hookedTmux) PaneRecovery(paneID string, limit time.Duration) (string, error) {
+	recovery, err := h.Mock.PaneRecovery(paneID, limit)
+	if h.afterRecovery != nil {
+		h.afterRecovery()
+	}
+	return recovery, err
+}
+
+// A hook that read its pane before the next recovery started does not record.
+func TestRecordSessionByAddress_NextRecoveryStarted(t *testing.T) {
+	eng, mock, bayID, pane, d, read := interrupted(t)
+	p := paneAt(t, mock, pane)
+	eng.beginRecovery(d, &read)
+	if err := eng.RecordSessionByAddress(p, manifest.AgentSession{ID: "late"}); !errors.Is(err, ErrNoPaneAddress) {
+		t.Errorf("err = %v, want ErrNoPaneAddress", err)
+	}
+	if got := addressSurfaces(t, eng, bayID)[0].Session; got != nil && got.ID == "late" {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+// What is recorded before the next recovery names itself is in what it reads.
+func TestBeginRecovery_NamesThenReads(t *testing.T) {
+	eng, mock, bayID, pane, d, read := interrupted(t)
+	p := paneAt(t, mock, pane)
+	eng.Tmux = hookedTmux{Mock: mock, beforeName: func() {
+		if err := eng.RecordSessionByAddress(p, manifest.AgentSession{ID: "before"}); err != nil {
+			t.Error(err)
+		}
+	}}
+	eng.beginRecovery(d, &read)
+	if got := d.FindBayByID(bayID).Surfaces[0].Session; got == nil || got.ID != "before" {
+		t.Errorf("recovery read %+v", got)
+	}
+}
+
+// A hook that saw the earlier name under the lock writes before the next
+// recovery reads.
+func TestBeginRecovery_ReadsAfterTheHookWrites(t *testing.T) {
+	eng, mock, bayID, pane, d, read := interrupted(t)
+	p := paneAt(t, mock, pane)
+	named, done := make(chan struct{}), make(chan struct{})
+	starter := *eng
+	starter.Tmux = hookedTmux{Mock: mock, afterName: func() { close(named) }}
+	eng.Tmux = hookedTmux{Mock: mock, afterRecovery: func() {
+		go func() {
+			defer close(done)
+			starter.beginRecovery(d, &read)
+		}()
+		<-named
+		select {
+		case <-done:
+		case <-time.After(100 * time.Millisecond):
+		}
+	}}
+	if err := eng.RecordSessionByAddress(p, manifest.AgentSession{ID: "during"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no tmux call under the lock, or the recovery did not finish")
+	}
+	if got := d.FindBayByID(bayID).Surfaces[0].Session; got == nil || got.ID != "during" {
+		t.Errorf("recovery read %+v", got)
+	}
+}
+
+// A tmux that does not answer leaves the pane without an address.
+func TestRecordSessionByAddress_TmuxSilent(t *testing.T) {
+	eng, mock, bayID, pane, _, _ := interrupted(t)
+	p := paneAt(t, mock, pane)
+	eng.Tmux = silentTmux{mock}
+	if err := eng.RecordSessionByAddress(p, manifest.AgentSession{ID: "x"}); !errors.Is(err, ErrNoPaneAddress) {
+		t.Errorf("err = %v, want ErrNoPaneAddress", err)
+	}
+	if got := addressSurfaces(t, eng, bayID)[0].Session; got != nil && got.ID == "x" {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+type silentTmux struct{ *tmux.Mock }
+
+func (t silentTmux) PaneRecovery(pane string, limit time.Duration) (string, error) {
+	recovery, _ := t.Mock.PaneRecovery(pane, limit)
+	if limit != sessionLockWait {
+		return recovery, nil
+	}
+	return recovery, errors.New("no answer")
 }

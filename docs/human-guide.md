@@ -1597,7 +1597,8 @@ takes more than 3 seconds to save a pane it has just opened. `bay recover`
 saves a dock's panes after all its bays; until then the hook finds the surface
 by an address that recovery wrote on the pane. A record is still missing when
 the agent was recovered by an older `bay`, when that bay could not be
-recovered, or when another `bay recover` started in the dock's session.
+recovered, when another `bay recover` started in the dock's session, or when the pane's
+window is also linked into another tmux session.
 Two `bay recover` at once can also leave a running conversation recorded
 beside the other one's pane. The hook waits
 only in a pane that bay started a command in. It does not wait in a pane that you or Claude's agent teams open with tmux. It

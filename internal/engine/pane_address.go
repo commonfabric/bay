@@ -59,14 +59,23 @@ func (e *Engine) beginRecovery(dock *manifest.Dock, read *recordedPanes) {
 	if e.Tmux.SetSessionOption(dock.Name, tmux.RecoveryOption, run) != nil {
 		return
 	}
-	m, err := e.LoadManifest()
+	err := e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+		now := m.FindDock(dock.Name)
+		if now == nil {
+			return false, ErrNoPaneAddress
+		}
+		readConversations(dock, now, read)
+		return false, nil
+	})
 	if err != nil {
 		return
 	}
-	now := m.FindDock(dock.Name)
-	if now == nil {
-		return
-	}
+	read.run = run
+}
+
+// readConversations takes the conversations of now into dock, for the
+// surfaces that still have the IDs recovery read.
+func readConversations(dock, now *manifest.Dock, read *recordedPanes) {
 	for i := range dock.Bays {
 		bay := findBayForRecoveryMerge(now, &dock.Bays[i])
 		if bay == nil {
@@ -79,7 +88,6 @@ func (e *Engine) beginRecovery(dock *manifest.Dock, read *recordedPanes) {
 			}
 		}
 	}
-	read.run = run
 }
 
 // RecordSessionByAddress is RecordSession for a pane that recovery made and
@@ -104,17 +112,22 @@ func (e *Engine) EndSessionByAddress(pane tmux.CurrentPane, id string) error {
 }
 
 func (e *Engine) updateSessionByAddress(pane tmux.CurrentPane, fn func(*manifest.Surface) bool) error {
-	if pane.Address == "" || pane.Recovery == "" {
+	if pane.Address == "" {
 		return ErrNoPaneAddress
 	}
 	var a paneAddress
 	if err := json.Unmarshal([]byte(pane.Address), &a); err != nil {
 		return fmt.Errorf("%w: %q: %v", ErrNoPaneAddress, pane.Address, err)
 	}
-	if a.Run != pane.Recovery {
-		return ErrNoPaneAddress
-	}
 	return manifest.LockedUpdateMaybeWithin(e.manifestPath, sessionLockWait, func(m *manifest.Manifest) (bool, error) {
+		// beginRecovery reads the conversations under this lock after it
+		// names its recovery, so one that names itself after this read
+		// finds what is written here. A tmux that does not answer in time
+		// is no address that holds.
+		now, err := e.Tmux.PaneRecovery(pane.ID, sessionLockWait)
+		if err != nil || a.Run == "" || now != a.Run {
+			return false, ErrNoPaneAddress
+		}
 		dock := m.FindDock(a.Dock)
 		if dock == nil || dock.SessionID != a.Session {
 			return false, ErrNoPaneAddress

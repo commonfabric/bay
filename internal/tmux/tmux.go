@@ -1,6 +1,8 @@
 // Package tmux provides an interface for tmux operations needed by bay.
 package tmux
 
+import "time"
+
 // Interface defines tmux operations that bay needs.
 type Interface interface {
 	// Sessions
@@ -67,6 +69,10 @@ type Interface interface {
 	// CurrentPane reads the current pane with one tmux command.
 	CurrentPane() (CurrentPane, error)
 
+	// PaneRecovery returns the RecoveryOption of the pane's session, or "". It
+	// is an error when tmux does not answer within limit.
+	PaneRecovery(paneID string, limit time.Duration) (string, error)
+
 	// WaitingOrBellWindowIDs returns windows in the session that are waiting
 	// for user attention. Two signals are merged because different agents
 	// surface readiness differently: Codex rings the terminal bell natively;
@@ -123,9 +129,8 @@ type PaneSnapshot struct {
 type CurrentPane struct {
 	ID  string
 	PID int
-	// Recovery and Address are the RecoveryOption of the pane's session and
-	// the PaneAddressOption of the pane, or "".
-	Recovery, Address string
+	// Address is the PaneAddressOption of the pane, or "".
+	Address string
 }
 
 // PaneAddressOption is the tmux option on a pane that recovery made and has

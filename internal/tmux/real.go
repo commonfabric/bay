@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -539,19 +541,35 @@ func (r *Real) CurrentPaneID() (string, error) {
 }
 
 func (r *Real) CurrentPane() (CurrentPane, error) {
-	out, err := currentFormat("#{pane_id}\t#{pane_pid}\t#{" + RecoveryOption + "}\t#{" + PaneAddressOption + "}")
+	out, err := currentFormat("#{pane_id}\t#{pane_pid}\t#{" + PaneAddressOption + "}")
 	if err != nil {
 		return CurrentPane{}, err
 	}
-	parts := strings.SplitN(out, "\t", 4)
-	for len(parts) < 4 { // empty options at the end are trimmed
+	parts := strings.SplitN(out, "\t", 3)
+	for len(parts) < 3 { // empty options at the end are trimmed
 		parts = append(parts, "")
 	}
 	pid, err := strconv.Atoi(parts[1])
 	if err != nil || !strings.HasPrefix(parts[0], "%") {
 		return CurrentPane{}, fmt.Errorf("unexpected answer for the current pane: %q", out)
 	}
-	return CurrentPane{ID: parts[0], PID: pid, Recovery: parts[2], Address: parts[3]}, nil
+	return CurrentPane{ID: parts[0], PID: pid, Address: parts[2]}, nil
+}
+
+func (r *Real) PaneRecovery(paneID string, limit time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "tmux", "display-message", "-t", paneID, "-p", "#{pane_id}\t#{"+RecoveryOption+"}")
+	cmd.WaitDelay = limit
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("reading %s of %s: %w", RecoveryOption, paneID, err)
+	}
+	id, recovery, _ := strings.Cut(strings.TrimSpace(string(out)), "\t")
+	if id != paneID { // a missing pane answers with no ID
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	return recovery, nil
 }
 
 // --- Client display ---

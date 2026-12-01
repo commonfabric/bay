@@ -21,7 +21,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -673,8 +675,8 @@ func TestIntegration_PaneOptionKeepsItsText(t *testing.T) {
 	}
 }
 
-// TestIntegration_CurrentPane pins that one command reads the pane and the two
-// options, with the text of the address unchanged.
+// TestIntegration_CurrentPane pins that one command reads the pane and its
+// address, with the text of the address unchanged.
 func TestIntegration_CurrentPane(t *testing.T) {
 	s, _, pane := setupSession(t)
 	r := s.realImplementation(t)
@@ -697,14 +699,48 @@ func TestIntegration_CurrentPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
-	want.Recovery = "0123abcd"
-	if err := r.SetSessionOption("test", RecoveryOption, want.Recovery); err != nil {
-		t.Fatal(err)
-	}
-	check()
 	want.Address = ""
 	if err := r.SetPaneOption(pane, PaneAddressOption, ""); err != nil {
 		t.Fatal(err)
 	}
 	check()
+}
+
+// TestIntegration_PaneRecovery pins that the session's option is read through
+// the pane, that a missing pane is an error, and that a server that does not
+// answer is one in time.
+func TestIntegration_PaneRecovery(t *testing.T) {
+	s, _, pane := setupSession(t)
+	r := s.realImplementation(t)
+	if got, err := r.PaneRecovery(pane, 5*time.Second); err != nil || got != "" {
+		t.Errorf("unset: %q, %v", got, err)
+	}
+	if err := r.SetSessionOption("test", RecoveryOption, "0123abcd"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.PaneRecovery(pane, 5*time.Second); err != nil || got != "0123abcd" {
+		t.Errorf("set: %q, %v", got, err)
+	}
+	if got, err := r.PaneRecovery("%9999", 5*time.Second); err == nil {
+		t.Errorf("missing pane: %q, no error", got)
+	}
+	out, err := run("display-message", "-t", pane, "-p", "#{pid}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Kill(pid, syscall.SIGCONT)
+	begin := time.Now()
+	if got, err := r.PaneRecovery(pane, 200*time.Millisecond); err == nil {
+		t.Errorf("stopped server: %q, no error", got)
+	}
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Errorf("took %s", took)
+	}
 }
