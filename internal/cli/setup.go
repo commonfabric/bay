@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -1683,7 +1684,8 @@ func jsonSpace(data []byte, i int) string {
 }
 
 // insertJSON adds a value, under key in an object, at the end of span. It
-// changes no byte outside what it adds, and lays that out like the part
+// changes no byte outside what it adds, except that it replaces the white
+// space of an empty span, and lays that out like the part
 // before it, or like the text if span is empty.
 func insertJSON(data []byte, span jsonSpan, key string, value json.RawMessage) ([]byte, error) {
 	// How the text is laid out: the line ending, and the indent of a level.
@@ -1753,8 +1755,9 @@ func encodeJSON(v any) (json.RawMessage, error) {
 }
 
 // withClaudeHook is settings.json with a group added at the end of an event's
-// list. All other bytes stay as they are, except a null in place of the
-// settings, the hooks or the list.
+// list. All other bytes stay as they are, with two exceptions: a null in place
+// of the settings, the hooks or the list, and white space inside an empty
+// object or list that receives the entry, are replaced.
 func withClaudeHook(data []byte, event string, group json.RawMessage) ([]byte, error) {
 	if string(bytes.TrimSpace(data)) == "null" {
 		data = bytes.Replace(data, []byte("null"), []byte("{}"), 1)
@@ -1839,12 +1842,29 @@ func replaceFile(path string, data []byte) error {
 	return os.Rename(tmp.Name(), target)
 }
 
-// claudeHookHasCommand reports whether the event's hooks run command.
+// agentSessionRun matches a command that runs "bay agent-session", with bay
+// given by name or by path.
+var agentSessionRun = regexp.MustCompile(`(?:^|[\s;&|({/"'])bay["']?\s+agent-session\s+["']?(start|end)(?:$|[\s;&|)}<>"'])`)
+
+// sameHook reports whether two hook commands are the same one: equal, or both
+// recording the same event of a conversation.
+func sameHook(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, y := agentSessionRun.FindStringSubmatch(a), agentSessionRun.FindStringSubmatch(b)
+	return x != nil && y != nil && x[1] == y[1]
+}
+
+// claudeHookHasCommand reports whether the event's hooks in the file run
+// command, as sameHook compares them.
 func claudeHookHasCommand(path, event, command string) bool {
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
+	return err == nil && settingsHaveHook(data, event, command)
+}
+
+// settingsHaveHook is claudeHookHasCommand for the text of settings.json.
+func settingsHaveHook(data []byte, event, command string) bool {
 	var settings map[string]any
 	if json.Unmarshal(data, &settings) != nil {
 		return false
@@ -1855,7 +1875,12 @@ func claudeHookHasCommand(path, event, command string) bool {
 		group, _ := g.(map[string]any)
 		list, _ := group["hooks"].([]any)
 		for _, h := range list {
-			if hook, _ := h.(map[string]any); hook["command"] == command {
+			hook, _ := h.(map[string]any)
+			have, ok := hook["command"].(string)
+			if !ok || hook["type"] != "command" || !sameHook(have, command) {
+				continue
+			}
+			if !agentSessionRun.MatchString(command) || runsEveryTime(event, group["matcher"]) {
 				return true
 			}
 		}
@@ -1863,12 +1888,42 @@ func claudeHookHasCommand(path, event, command string) bool {
 	return false
 }
 
+// startSources is the ways a Claude session starts, which the matchers of
+// SessionStart hooks are compared with.
+var startSources = []string{"startup", "resume", "clear", "compact"}
+
+// runsEveryTime reports whether hooks with a matcher run each time the event
+// happens.
+func runsEveryTime(event string, matcher any) bool {
+	if matcher == nil {
+		return true
+	}
+	pattern, ok := matcher.(string)
+	if !ok {
+		return false
+	}
+	if pattern == "" || pattern == "*" || pattern == ".*" {
+		return true
+	}
+	re, err := regexp.Compile("^(?:" + pattern + ")$")
+	if event != "SessionStart" || err != nil {
+		return false
+	}
+	for _, source := range startSources {
+		if !re.MatchString(source) {
+			return false
+		}
+	}
+	return true
+}
+
 // claudeHookGroup is a group of one command.
 func claudeHookGroup(command string, timeout int) (json.RawMessage, error) {
 	return encodeJSON(map[string]any{"hooks": []claudeHook{{Type: "command", Command: command, Timeout: timeout}}})
 }
 
-// addClaudeHook adds a command to an event's hooks, after those there. A file
+// addClaudeHook adds a command to an event's hooks, after those there, unless
+// they run it already. A file
 // that does not exist is empty settings. A file it does not understand is an
 // error, and stays unchanged.
 func addClaudeHook(path, event, command string, timeout int) error {
@@ -1881,6 +1936,12 @@ func addClaudeHook(path, event, command string, timeout int) error {
 		data = []byte("{}\n")
 	} else if err != nil {
 		return err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return fmt.Errorf("%s is empty; put {} in it, or remove it, and run setup again", path)
+	}
+	if settingsHaveHook(data, event, command) {
+		return nil
 	}
 	if data, err = withClaudeHook(data, event, group); err != nil {
 		return fmt.Errorf("%s: %w", path, err)

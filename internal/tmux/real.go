@@ -352,6 +352,14 @@ func (r *Real) RespawnPane(paneID string, cwd string, command string) error {
 	return runSilent(args...)
 }
 
+func (r *Real) SetPaneOption(paneID string, option string, value string) error {
+	return runSilent("set-option", "-p", "-t", paneID, option, value)
+}
+
+func (r *Real) GetPaneOption(paneID string, option string) (string, error) {
+	return run("show-options", "-pqv", "-t", paneID, option)
+}
+
 func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}")
 	if err != nil {
