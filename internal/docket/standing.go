@@ -264,6 +264,16 @@ type Tally struct {
 	Working   int
 	Outside   int
 	Landing   int
+	Aged      int // the items that show an age
+	Oldest    int // the highest level of age among them
+}
+
+// AddAge counts one item's level of age.
+func (t *Tally) AddAge(level int) {
+	if level > 0 {
+		t.Aged++
+		t.Oldest = max(t.Oldest, level)
+	}
 }
 
 // Add counts one item's standing.
@@ -292,6 +302,8 @@ func (t *Tally) Merge(o Tally) {
 	t.Working += o.Working
 	t.Outside += o.Outside
 	t.Landing += o.Landing
+	t.Aged += o.Aged
+	t.Oldest = max(t.Oldest, o.Oldest)
 }
 
 // Token returns what an area's row draws after its title, and its style:

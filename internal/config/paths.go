@@ -22,6 +22,9 @@ type Paths struct {
 	DocketViewWidth string
 	// DocketViewRow keeps the docket view's row that the right side shows.
 	DocketViewRow string
+	// DocketActivity keeps when each bay was last worked in, which the
+	// docket view's ages are worked out from.
+	DocketActivity string
 }
 
 // DefaultPaths returns the standard paths using XDG defaults.
@@ -42,5 +45,6 @@ func DefaultPaths() Paths {
 		ForceCloseConfirm: filepath.Join(dataDir, "force-close-confirm"),
 		DocketViewWidth:   filepath.Join(dataDir, "docket-view-width.json"),
 		DocketViewRow:     filepath.Join(dataDir, "docket-view-row.json"),
+		DocketActivity:    filepath.Join(dataDir, "docket-activity.json"),
 	}
 }

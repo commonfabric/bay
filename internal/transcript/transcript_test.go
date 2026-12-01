@@ -31,8 +31,8 @@ func TestEncodeClaudeDir(t *testing.T) {
 		"/a/b.c_d e":                            "-a-b-c-d-e",
 	}
 	for in, want := range cases {
-		if got := encodeClaudeDir(in); got != want {
-			t.Errorf("encodeClaudeDir(%q) = %q, want %q", in, got, want)
+		if got := ClaudeDir(in); got != want {
+			t.Errorf("ClaudeDir(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

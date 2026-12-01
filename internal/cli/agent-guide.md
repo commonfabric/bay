@@ -960,6 +960,17 @@ bay's lifecycle state (`bay state`), and from bay's waiting mark on the
 bay's window. Keeping `bay state` current is what makes a row read `✓`
 once its PR is open.
 
+An open goal in front shows an age (`▁` `▃` `▅` `▇`) once nobody has worked
+on it for 2, 4, 8 or 16 weekdays. The count starts at the last of: a prompt
+the person typed in one of the item's bays, an answer, a trial's verdict or
+a decision dismissed or reversed, the item's creation or move to front, and
+an agent's turn in one of its bays that lasted two minutes or more. While
+the view runs, a prompt sent with tmux send-keys is not counted as the
+person's. A hold pauses the age only when it names another open goal in
+front (`docket hold --item`) or a date (`docket hold --until`); the count
+starts again when it ends. The view reads the agents' transcripts for this
+and keeps what it found in `docket-activity.json` in bay's data folder.
+
 #### `bay docket status <item>`
 
 Print the status page of a docket item or area: its mark beside its state
