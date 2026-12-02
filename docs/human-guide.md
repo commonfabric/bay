@@ -1213,6 +1213,20 @@ to read.
 `bay docket status <item>` shows the same page in any terminal, and prints
 it when its output is not a terminal.
 
+`bay docket check [dock/bay...]` compares what each bay's agent session says
+with the docket entries for that bay, and reports where they differ. It
+reports three kinds of difference: a question the agent's latest reply asks
+the person that docket does not record, an open entry that the person
+answered in the session, and an open entry the session shows no longer needs
+an answer. Each finding quotes the session. The comparison is made by the
+model of the `describe` command, so a finding can be wrong; read the quotation
+before acting on it. The command never changes docket. With no bays named it
+checks every bay that has entries or works on an open item. It reads the
+transcripts of every Claude login (`~/.claude`, `~/.claude2` and so on). It
+keeps its reports in `docket-check/` in bay's data directory, and a bay whose
+session and entries are unchanged is not asked again. `--show` prints the kept
+reports without checking, and `--force` checks again.
+
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets
 one window belong to two sessions, and each session has its own current

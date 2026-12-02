@@ -1018,6 +1018,27 @@ recommendation reads `Accepted the recommendation: <its words>`. An entry
 records the bay it came from when it is asked with `docket ask`; for an
 older entry, `docket claim <item> <id>` run from the bay records it.
 
+#### `bay docket check [dock/bay...] [--show] [--force]`
+
+Compare what each bay's agent session says with the docket entries for the
+bay, and report the differences. It reads the session's transcript, as the
+description worker does, and asks the configured describe command's model.
+It never changes docket. The kinds of difference:
+
+- `not in docket`: the session's latest reply asks the person for a decision,
+  a review or a go-ahead that no open entry records. Record it with
+  `docket ask`.
+- `answered in the session`: a message from the person answers an entry that
+  docket still holds open. Record it with `docket answer`.
+- `no longer needs an answer`: the session shows an open entry needs no answer.
+  Close it with `docket withdraw`.
+
+Each finding quotes the session, and a model makes the comparison, so check
+the quotation before acting. A bay is checked when it has entries, or works on
+an open item. Reports are kept under bay's data directory in `docket-check/`,
+and a bay whose session and entries are unchanged is not asked again.
+`--show` prints the kept reports; `--force` checks again.
+
 ### Surface commands
 
 #### `bay surface new <kind> [args] [--bay BAY] [--dock DOCK] [--window|--split h|v]`
