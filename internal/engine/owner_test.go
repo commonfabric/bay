@@ -716,6 +716,83 @@ func TestTwoBaysRecordedWithTheSameIDs(t *testing.T) {
 	actsOn(t, eng, mock, twin, warnings)
 }
 
+// A dock-level surface is closed in the recorded session, and also in a
+// session with another ID when its pane has its mark.
+func TestDockSurfaceClose_ClosesItsOwnWindow(t *testing.T) {
+	for name, change := range map[string]func(mock *tmux.Mock){
+		"the recorded session": func(*tmux.Mock) {},
+		"another session ID, a marked pane": func(mock *tmux.Mock) {
+			_ = mock.SetSessionOption("labs", tmux.SessionIDOption, "another")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			mock := eng.Tmux.(*tmux.Mock)
+			warnings := &bytes.Buffer{}
+			eng.Stderr = warnings
+			made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.DockEditorAdd("labs", "vi", "/tmp"); err != nil {
+				t.Fatal(err)
+			}
+			m, _ := eng.LoadManifest()
+			editor := m.FindDock("labs").FindDockSurface("edit").Tmux
+			change(mock)
+			if err := eng.DockSurfaceClose("labs", "edit"); err != nil {
+				t.Fatal(err)
+			}
+			if ok, _ := mock.WindowExists(editor.WindowID); ok {
+				t.Errorf("the editor's window %s is still there", editor.WindowID)
+			}
+			if ok, _ := mock.PaneExists(surfaceOf(t, eng, made.ID, "agent").Tmux.PaneID); !ok {
+				t.Errorf("the bay's agent pane is gone")
+			}
+			m, _ = eng.LoadManifest()
+			if m.FindDock("labs").FindDockSurface("edit") != nil {
+				t.Errorf("the editor is still recorded")
+			}
+			if warnings.Len() > 0 {
+				t.Errorf("warnings: %q", warnings.String())
+			}
+		})
+	}
+}
+
+// A bay that has no pane recorded has nothing in tmux to close, so its close
+// is not refused in a session that is not the recorded one, and changes
+// nothing there.
+func TestClose_BayWithNoRecordedPane(t *testing.T) {
+	eng, mock, a, _, warnings := staleFixture(t)
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		bay := m.FindDock("labs").FindBayByID(a)
+		for i := range bay.Surfaces {
+			bay.Surfaces[i].Tmux = nil
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	byHand(t, mock, "by-hand")
+	before := tmuxState(t, mock, "labs")
+	if err := eng.SurfaceClose("labs", a, "sh", false); err != nil {
+		t.Errorf("surface close: %v", err)
+	}
+	if err := eng.BayClose("labs", a, true); err != nil {
+		t.Errorf("bay close: %v", err)
+	}
+	if after := tmuxState(t, mock, "labs"); !slices.Equal(before, after) {
+		t.Errorf("tmux had %v, and after the closes %v", before, after)
+	}
+	if surfaceOf(t, eng, a, "agent") != nil {
+		t.Errorf("the bay is still recorded")
+	}
+	if warnings.Len() > 0 {
+		t.Errorf("warnings: %q", warnings.String())
+	}
+}
+
 // In the dock's own session the same commands act.
 func TestClose_InTheRecordedSession(t *testing.T) {
 	eng, mock, a, b, warnings := staleFixture(t)
