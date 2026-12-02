@@ -1788,6 +1788,33 @@ func (s *Sidebar) click(line, column int) Action {
 	return Show
 }
 
+// Folds returns the names of the folded areas, sorted. While every area
+// is unfolded for a time, they are the folds that will be put back.
+func (s *Sidebar) Folds() []string {
+	folds := s.folded
+	if s.saved != nil {
+		folds = s.saved
+	}
+	var names []string
+	for name, folded := range folds {
+		if folded {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SetFolds folds the named areas and unfolds every other. A name that is
+// not an open area folds nothing.
+func (s *Sidebar) SetFolds(names []string) {
+	s.folded, s.saved = map[string]bool{}, nil
+	for _, name := range names {
+		s.folded[name] = true
+	}
+	s.rebuild()
+}
+
 func (s *Sidebar) toggleFold() {
 	row := s.Current()
 	if !row.Area || row.HotRow {
