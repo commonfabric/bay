@@ -47,6 +47,7 @@ type Row struct {
 	Empty     bool   // an area with no open items at any level
 	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
 	HotRow    bool   // the row is the one in the hotlist, not the one in its area
+	Label     string // a bay's row: the name it shows for the bay
 }
 
 // Sidebar is the state of the list: which items are shown, and where the
@@ -718,14 +719,25 @@ func (s *Sidebar) Current() Row { return s.rows[s.cursor] }
 
 // Shown returns the row the right side shows for the row under the
 // cursor. For an area with a bay of its own that is the area as a row for
-// that bay. For any other row it is the row under the cursor; an area
-// with no bay shows its status page.
+// that bay. For an item with more than one bay it is the item with no
+// bay, which shows its status page: each bay's own row shows that bay's
+// window. For any other row it is the row under the cursor; an area with
+// no bay shows its status page.
 func (s *Sidebar) Shown() Row {
 	row := s.rows[s.cursor]
 	if row.Area && len(row.Bays) > 0 {
 		return Row{Name: row.Name, Title: row.Title, Bays: row.Bays}
 	}
+	if row.severalBays() {
+		row.Bays = nil
+	}
 	return row
+}
+
+// severalBays reports whether the row is an item's own row and the item
+// has more than one bay.
+func (r Row) severalBays() bool {
+	return !r.Area && !r.Desk && r.Bay == "" && len(r.Bays) > 1
 }
 
 // Action is what the caller must do after a key.
@@ -812,7 +824,8 @@ func (s *Sidebar) bayRows(item Item, depth int) []Row {
 	var rows []Row
 	for _, ref := range item.BayRefs() {
 		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
-			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
+			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Label: item.BayLabel(ref),
+			Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
 	}
 	return rows
 }
@@ -826,8 +839,7 @@ func (s *Sidebar) listsBays(k int) bool {
 
 // moveToItem moves the cursor to the next row in the direction of delta
 // that is neither an area nor an item followed by a row for each of its
-// bays, and reports whether there was one. Such an item's row shows the
-// same window as the row of its first bay.
+// bays, and reports whether there was one.
 func (s *Sidebar) moveToItem(delta int) bool {
 	for k := s.cursor + delta; k >= 0 && k < len(s.rows); k += delta {
 		if !s.rows[k].Area && !s.listsBays(k) {
@@ -1014,6 +1026,11 @@ func (s *Sidebar) key(key string) Action {
 			name := s.target
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
+				// The window of an item with more than one bay is on
+				// the row of its first bay.
+				if s.Current().severalBays() && s.listsBays(s.cursor) {
+					s.cursor++
+				}
 				return Window
 			}
 		case key == "esc":
@@ -1205,6 +1222,8 @@ func (s *Sidebar) key(key string) Action {
 	case "?":
 		return Help
 	case "q":
+		s.notice = "Q leaves the view; q does nothing"
+	case "Q":
 		return Quit
 	}
 	return None
@@ -1807,6 +1826,33 @@ func (s *Sidebar) click(line, column int) Action {
 	return Show
 }
 
+// Folds returns the names of the folded areas, sorted. While every area
+// is unfolded for a time, they are the folds that will be put back.
+func (s *Sidebar) Folds() []string {
+	folds := s.folded
+	if s.saved != nil {
+		folds = s.saved
+	}
+	var names []string
+	for name, folded := range folds {
+		if folded {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SetFolds folds the named areas and unfolds every other. A name that is
+// not an open area folds nothing.
+func (s *Sidebar) SetFolds(names []string) {
+	s.folded, s.saved = map[string]bool{}, nil
+	for _, name := range names {
+		s.folded[name] = true
+	}
+	s.rebuild()
+}
+
 func (s *Sidebar) toggleFold() {
 	row := s.Current()
 	if !row.Area || row.HotRow {
@@ -2116,7 +2162,8 @@ func keyHints(pairs ...string) []Span {
 
 // shownRow is the index of the row whose window the right side shows, or
 // -1 when that row is not in the list, as under a folded area. For an
-// item followed by a row for each of its bays it is the first bay's row.
+// item with one bay that is followed by a row for the bay, it is the
+// bay's row.
 func (s *Sidebar) shownRow() int {
 	name := s.showing
 	if name == "" {
@@ -2126,7 +2173,7 @@ func (s *Sidebar) shownRow() int {
 		if r.Name != name || r.HotRow {
 			continue
 		}
-		if s.listsBays(k) {
+		if s.listsBays(k) && !r.severalBays() {
 			return k + 1
 		}
 		return k
@@ -2194,11 +2241,11 @@ func baseSpans(r Row) []Span {
 	case r.Desk:
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
 	case r.Bay != "" && r.Gone:
-		return []Span{{indent + "↳ " + r.Bay + " (gone)", "dim"}}
+		return []Span{{indent + "↳ " + r.bayText() + " (gone)", "dim"}}
 	case r.Bay != "" && r.Waiting:
-		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.Bay, "bay"}}
+		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.bayText(), "bay"}}
 	case r.Bay != "":
-		return []Span{{indent + "↳ " + r.Bay, "bay"}}
+		return []Span{{indent + "↳ " + r.bayText(), "bay"}}
 	case r.Area:
 		fold := "▾"
 		if r.Folded {
@@ -2218,6 +2265,19 @@ func baseSpans(r Row) []Span {
 		spans = append(spans, Span{" (" + r.Level + ")", "dim"})
 	}
 	return spans
+}
+
+// bayText is the text of a bay's row: the bay's label, and in the hotlist
+// the item's name before it.
+func (r Row) bayText() string {
+	label := r.Label
+	if label == "" {
+		label = r.Bay
+	}
+	if item, _, ok := strings.Cut(r.Name, " "); ok && r.HotRow {
+		return item + " · " + label
+	}
+	return label
 }
 
 // WaitingMark is the mark of an item that needs the person. It is also

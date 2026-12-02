@@ -376,12 +376,12 @@ func TestTheShownRowIsMarkedWhenTheCursorIsOnAnotherRow(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	for _, c := range []struct{ key, want string }{
-		{"", ""},   // the desk shows itself
-		{"j", ""},  // people shows its own status page
-		{"j", ""},  // restart shows itself
-		{"j", ""},  // tooling shows its own status page
-		{"j", "5"}, // sidebar shows its first bay
-		{"j", ""},  // the first bay shows itself
+		{"", ""},  // the desk shows itself
+		{"j", ""}, // people shows its own status page
+		{"j", ""}, // restart shows itself
+		{"j", ""}, // tooling shows its own status page
+		{"j", ""}, // sidebar has two bays and shows its own status page
+		{"j", ""}, // the first bay shows itself
 	} {
 		if c.key != "" {
 			s.Key(c.key)

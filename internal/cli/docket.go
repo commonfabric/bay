@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -512,20 +513,26 @@ func saveWidth(path, oldPath string, width int) error {
 	return nil
 }
 
-// loadShownRow reads the key of the row the right side last showed, and ""
-// when none is saved.
-func loadShownRow(path string) string {
-	var saved struct {
-		Row string `json:"row"`
-	}
+// viewState is what the list keeps between runs: the key of the row the
+// right side last showed, and the areas that are folded.
+type viewState struct {
+	Row    string   `json:"row"`
+	Folded []string `json:"folded,omitempty"`
+}
+
+// loadViewState reads the list's saved state. A file that is missing or
+// cannot be read gives the state of a list that starts for the first
+// time.
+func loadViewState(path string) viewState {
+	var saved viewState
 	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, &saved)
 	}
-	return saved.Row
+	return saved
 }
 
-func saveShownRow(path, key string) error {
-	data, err := json.Marshal(map[string]string{"row": key})
+func saveViewState(path string, state viewState) error {
+	data, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
@@ -811,8 +818,12 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}()
 	}
 	check()
-	// The list starts on the row the right side still shows from before.
-	sidebar.ReturnTo(loadShownRow(bayPaths().DocketViewRow))
+	// The list starts with the areas folded that were folded before, on
+	// the row the right side still shows from before.
+	state := loadViewState(bayPaths().DocketViewRow)
+	sidebar.SetFolds(state.Folded)
+	sidebar.ReturnTo(state.Row)
+	state.Folded = sidebar.Folds()
 	// The list starts at the width it had when it was last used. A width
 	// the list is later given is saved, except a collapsed one and one a
 	// zoomed pane gives it. When the terminal changes size, tmux changes
@@ -844,7 +855,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 		if err != nil {
 			note = err.Error()
 		} else {
-			_ = saveShownRow(bayPaths().DocketViewRow, sidebar.ShownKey())
+			state.Row = sidebar.ShownKey()
+			_ = saveViewState(bayPaths().DocketViewRow, state)
 		}
 	}
 	// A prompt whose keys the list cannot show is shown in full on the
@@ -961,6 +973,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 				releaseOpening(held, sidebar.SecondOpening(), action)
 			}
 			note = sidebar.Notice()
+			if folds := sidebar.Folds(); !slices.Equal(folds, state.Folded) {
+				state.Folded = folds
+				_ = saveViewState(bayPaths().DocketViewRow, state)
+			}
 			if action == docket.Quit {
 				// Leave the view without closing it: return the terminal
 				// to the tmux session it came from, or detach it when it

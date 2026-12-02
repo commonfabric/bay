@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -262,7 +263,12 @@ func runBayClose(eng *engine.Engine, dockName, bayID string, force, tap bool) er
 			closeForce = true
 		}
 	}
-	return eng.BayClose(dockName, bayID, closeForce)
+	err := eng.BayClose(dockName, bayID, closeForce)
+	if errors.Is(err, engine.ErrBayClosedMeanwhile) {
+		fmt.Fprintf(os.Stderr, "bay %s: %v\n", bayID, engine.ErrBayClosedMeanwhile)
+		return nil
+	}
+	return err
 }
 
 // bayCloseTapMessage names what a confirmed close will do, so the
