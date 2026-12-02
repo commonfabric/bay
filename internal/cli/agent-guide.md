@@ -69,7 +69,12 @@ and host terminal.
 A **surface** is the unit of navigation — anything you can focus and
 jump to. Surfaces replace the old window/pane hierarchy. Each surface
 has:
-- An **ID** — integer, unique within its bay, never reused.
+- An **ID** — integer, unique within its bay. A new surface's ID is the time
+  it was made, in milliseconds, times 2048 plus a random number below 2048
+  (16 digits), so a closed surface's ID is not given to a later one unless
+  the clock reads its millisecond again and the draw lands on that number, or
+  on a taken one just before it.
+  Surfaces made by an older bay have small IDs.
 - A **name** — unique within its bay (e.g., `agent`, `shell`,
   `editor`).
 - A **type** — semantic role: `agent`, `editor`, `shell`, or `cmd`.
@@ -108,6 +113,14 @@ deletes the canonical checkout.
 | `shell` | `tmux-pane` | Interactive shell |
 | `cmd` | `tmux-pane` | One-off command |
 | `editor` | `tmux-pane` | Terminal editor (nvim, vim) |
+
+### Headless reviews
+
+A headless review runs one Codex round with read-only access to the bay's
+worktree. It runs outside tmux and can finish after the conversation that
+started it has exited. Bay assigns a number such as `r12`, unique within
+one Bay state directory selected by `XDG_DATA_HOME`. Bay records the
+owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
 
 ## Self resolution
 
@@ -167,7 +180,7 @@ Returns the current bay context:
   "bay_id": "b1",
   "bay": "auth-fix",
   "surface": "agent",
-  "surface_id": 1,
+  "surface_id": 3678569247576864,
   "path": "/Users/dev/projects/labs-worktrees/b1"
 }
 ```
@@ -233,7 +246,7 @@ Use `bay tree --json` for the global hierarchy:
           "surface_count": 2,
           "surfaces": [
             {
-              "id": 1,
+              "id": 3678569247576864,
               "name": "agent",
               "type": "agent",
               "backend": "tmux-pane",
@@ -250,7 +263,7 @@ Use `bay tree --json` for the global hierarchy:
               }
             },
             {
-              "id": 2,
+              "id": 3678569247579011,
               "name": "shell",
               "type": "shell",
               "backend": "tmux-pane",
@@ -296,7 +309,7 @@ Use `bay tree --json --rows` for denormalized rows across the hierarchy
     "bay_dirty": false,
     "bay_merged": false,
     "bay_sync_status": "ok",
-    "surface_id": 1,
+    "surface_id": 3678569247576864,
     "surface_name": "agent",
     "surface_type": "agent",
     "surface_agent": "claude",
@@ -329,7 +342,7 @@ current dock.
   "default_agent": "claude",
   "surfaces": [
     {
-      "id": 1,
+      "id": 3678569247576864,
       "name": "agent",
       "type": "agent",
       "backend": "tmux-pane",
@@ -337,7 +350,7 @@ current dock.
       "status": "ok"
     },
     {
-      "id": 2,
+      "id": 3678569247579011,
       "name": "shell",
       "type": "shell",
       "backend": "tmux-pane",
@@ -706,7 +719,9 @@ others use `--no-messages`.
 
 The new item goes under the current item when that is an area, and beside
 it when that is a goal. `--under <item>` or `--top` overrides this.
-`--from <item>` names the original when the bay has no item. The move is
+`--dock <dock>` names the dock where the work belongs. Give it when that is
+not the current one, also with `--wait`: it is recorded on the item as
+recommended. `--from <item>` names the original when the bay has no item. The move is
 logged on the original. The bay is created without leaving the current
 window, at once, without a check of the machine's load. The agent is
 started with an instruction to begin from the item's record; an agent
@@ -727,11 +742,26 @@ current window, and start an agent that begins from the item's record.
 bay start view-search               # create the bay and start the agent
 bay start view-search --dock labs   # in another dock
 bay start --show view-search        # what an agent would be given; changes nothing
+bay start view-search --role review # a second session, beside the primary bay
 ```
+
+`--role` needs an item that has a primary bay. The new bay gets that role
+and goes in the primary bay's dock unless `--dock` is given. `--prompt
+<text>` or `--prompt-file <file>` replaces the default first instruction,
+which says to read the record, leave State and Handoff to the primary
+session, and wait. `--role` cannot be combined with `--branch`.
+An instruction is refused when it is empty, begins with a dash, is one
+word, holds a zero byte, or has more than 12,000 bytes once quoted for the
+shell, where an apostrophe takes four; put a long one in a file and write
+"Read <file> and follow it".
 
 It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last
-fetched, not at a branch that a closed bay left. `--agent` names the agent.
+fetched, or with `--branch <branch>` at a branch that a closed bay left. `--agent` names the agent.
+Without `--dock`, the dock is that of the item's last closed bay, or the
+first recommended for the item (`docket site <item> dock <dock>`; an item
+can have several), or the one all bays of its area are in, or the current
+one.
 
 #### `bay state [id] [<state>]`
 
@@ -987,7 +1017,8 @@ the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
 `docket clear`.
 
 After the person answers or reverses an entry on the page, the page types
-one line into the Claude session of the bay the entry came from:
+one line into the Claude session of the bay the entry came from, or of
+the item's bay when the entry records none and the item has exactly one:
 
     docket: <item> <id> was answered on the status page. Run docket show <item> and act on it.
 
@@ -1143,6 +1174,86 @@ bay shell --bay home        # shell in dock checkout
 bay agent codex --bay home  # agent in dock checkout
 ```
 
+### Headless review commands
+
+```sh
+review=$(bay agent codex --headless --brief review.txt)
+bay agent wait "$review" --timeout 10m --print
+bay agent show "$review" --json
+bay agent ls --all --json
+bay agent stop "$review"
+```
+
+Start in the current bay or select one with `--bay ID [--dock DOCK]`.
+Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
+`--role` accepts `review`, the default. Reviews take numbers. The
+start command prints the number when the runner publishes its record.
+`wait`, `show`, `ls`, and `stop` are reserved program names under
+`bay agent`. Profiles with those names must be renamed before they
+can be launched with `bay agent`.
+
+`wait` prints the result path if a result file exists. With `--print`,
+it prints the file, including a partial result if one exists.
+The exit code is 0 for `done` and 1 for `failed`, `stopped`,
+`broken-off`, or a timeout. `show`, `wait`, and `stop` use the review
+number across the current Bay state. `ls` lists reviews for the current
+bay unless you pass `--all`, which lists the entire state directory. A
+review awaiting its first record reads as `waiting` while its runner
+holds its lock or its folder is under 15 seconds old. After that it
+reads as `broken-off` if the runner still has not published a record.
+
+A live runner holds locks on the worktree and its ancestor folders.
+Bays that share the same state directory share this protection. Closing
+a bay that would remove one of those folders fails, including with
+`--force`. Batch close skips it and continues. Only a running review
+refuses a close. Two closes of the same folder wait for each other for
+up to 30 seconds, then the later one fails with "another close of this
+folder is in progress". A close whose bay was removed meanwhile prints
+"closed by another close while this one waited" and exits 0. Use
+`bay agent ls --all` to find reviews started from other bays.
+
+The read-only sandbox covers the commands Codex runs for the review.
+Your own Codex configuration, its MCP server commands and its hooks run
+outside that sandbox, as they do in any Codex session.
+
+`stop` prevents a waiting review from starting Codex. For a running
+review, it sends SIGINT to Codex and sends SIGKILL if Codex is still
+running after 10 seconds. The command waits up to 15 seconds.
+A program Codex started and left running may continue under the
+read-only sandbox. If the runner is killed outright, an unfinished
+review reads as `broken-off`. Codex may run on, and bay allows
+the worktree to close.
+
+`show --json` returns one record. `ls --json` returns an array of these
+records. States are `waiting`, `running`, `done`, `failed`, and
+`stopped`. Readers can also report `broken-off`. Optional fields include
+`model`, `owner_session_id`, `conversation_id`, `started`, `ended`,
+`exit_code`, and `error`.
+
+```json
+{
+  "number": 12,
+  "program": "codex",
+  "role": "review",
+  "model": "example-model",
+  "dock": "labs",
+  "bay_id": "b1001",
+  "worktree": "/worktrees/b1001",
+  "folder": "16777233-42",
+  "owner_session_id": "owner-uuid",
+  "conversation_id": "codex-uuid",
+  "state": "done",
+  "created": "2026-12-01T20:00:00Z",
+  "started": "2026-12-01T20:00:01Z",
+  "ended": "2026-12-01T20:01:00Z",
+  "exit_code": 0,
+  "brief_path": "/bay-data/headless/reviews/r12/brief",
+  "events_path": "/bay-data/headless/reviews/r12/events.jsonl",
+  "stderr_path": "/bay-data/headless/reviews/r12/stderr.log",
+  "result_path": "/bay-data/headless/reviews/r12/result.md"
+}
+```
+
 ### Global commands
 
 #### `bay ls [--json] [--rows] [-s]`
@@ -1199,7 +1310,9 @@ Health checks: config validity, dock checkout accessibility, agent availability,
 manifest consistency, monitor status, tmux keybindings, bay awareness
 in dock checkouts, and (when `[describe]` is enabled) auto-description
 summarizer health: it warns after three consecutive summarizer failures,
-with the last error. If bay descriptions stop appearing, run this first.
+with the last error. It also warns when bay cannot tell whether a dock's
+session is its own, or cannot read tmux's panes, and so leaves the records of
+closed panes in place. If bay descriptions stop appearing, run this first.
 
 #### `bay monitor start|stop|status`
 

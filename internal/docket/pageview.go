@@ -22,7 +22,14 @@ type PageView struct {
 	typingOn PageEntry
 	notice   string
 	request  PageRequest
+	// unfocused is true while the keyboard is in another pane.
+	unfocused bool
 }
+
+// SetFocused says whether the keyboard is in the page's pane. While it is
+// not, the bar names the key that brings it there in place of the page's
+// keys.
+func (v *PageView) SetFocused(focused bool) { v.unfocused = !focused }
 
 // PageAction is what the caller must do after a key on a status page.
 type PageAction int
@@ -319,6 +326,8 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 		bar = []Span{{label + tailText(v.typed, width-TextWidth(label)-1) + "_", ""}}
 	case v.notice != "":
 		bar = []Span{{" " + v.notice, ""}}
+	case v.unfocused:
+		bar = []Span{{" " + PageFocusHint, "dim"}}
 	case v.record != nil:
 		bar = append([]Span{{" ", ""}}, keyHints("j k", "scroll", "o", "back to the status page")...)
 	default:

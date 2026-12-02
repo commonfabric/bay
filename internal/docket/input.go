@@ -12,9 +12,11 @@ import (
 // arrived. The caller puts those bytes in front of its next read.
 //
 // A printable character is named by itself. The other names are "enter",
-// "esc", "backspace", "up", "down", "ctrl-c" and "f5" to "f12". A press of the left mouse
+// "esc", "tab", "backspace", "up", "down", "ctrl-c" and "f5" to "f12". A press of the left mouse
 // button is "click:", its line, ":" and its column, both counted from 0. The wheel is "wheelup"
-// or "wheeldown". Every other key and mouse report produces no name.
+// or "wheeldown". A terminal that reports when it gains and loses the
+// keyboard sends "focus-in" and "focus-out". Every other key and mouse
+// report produces no name.
 func ParseKeys(input string) (keys []string, rest string) {
 	if input == "\x1b" {
 		// Nothing came with it, so the Escape key was pressed.
@@ -38,6 +40,8 @@ func ParseKeys(input string) (keys []string, rest string) {
 			keys = append(keys, "backspace")
 		case c == '\x03':
 			keys = append(keys, "ctrl-c")
+		case c == '\t':
+			keys = append(keys, "tab")
 		case c < ' ':
 		default:
 			if !utf8.FullRuneInString(input) {
@@ -76,6 +80,12 @@ func parseEscape(input string) (name string, used int, complete bool) {
 				body, final := input[2:k], input[k]
 				if strings.HasPrefix(body, "<") {
 					return mouse(body[1:], final), k + 1, true
+				}
+				if body == "" && final == 'I' {
+					return "focus-in", k + 1, true
+				}
+				if body == "" && final == 'O' {
+					return "focus-out", k + 1, true
 				}
 				if body == "" {
 					return arrow(final), k + 1, true

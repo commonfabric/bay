@@ -20,7 +20,8 @@ type Paths struct {
 	ForceCloseConfirm string
 	// DocketViewWidth keeps the width of the docket view's list.
 	DocketViewWidth string
-	// DocketViewRow keeps the docket view's row that the right side shows.
+	// DocketViewRow keeps the docket view's row that the right side shows
+	// and the areas folded in the list.
 	DocketViewRow string
 	// DocketActivity keeps when each bay was last worked in, which the
 	// docket view's ages are worked out from.

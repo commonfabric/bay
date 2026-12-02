@@ -23,6 +23,7 @@ type spinoffOptions struct {
 	Since                              string
 	NoMessages                         bool
 	Dock, Agent                        string
+	Recommended                        bool // Dock was named, so it is recorded on the item
 }
 
 // spinoff holds what the command reads and runs outside bay's own state.
@@ -47,7 +48,8 @@ the brief, and the messages from the one where the topic began are saved
 in a file, without tool output. The move is logged on the current item.
 Then a bay is created, without leaving the current window, and an agent
 started in it that begins from the item's record. --wait leaves out the
-bay and the agent.
+bay and the agent. --dock names the dock for the bay; it is recorded on the
+item as the dock recommended for it, also with --wait.
 
   bay spinoff view-search --title "Search the list" \
       --purpose "..." --state "Where the discussion stopped" \
@@ -84,7 +86,8 @@ To start a session for an item that is already there, use bay start.`,
 			if show != "" {
 				return s.show(show)
 			}
-			if o.Dock == "" && !o.Wait {
+			o.Recommended = cmd.Flags().Changed("dock")
+			if o.Dock == "" && !o.Wait && start == "" {
 				if o.Dock, err = resolveCurrentDock(eng); err != nil {
 					return fmt.Errorf("%w; name the dock with --dock", err)
 				}
@@ -93,7 +96,15 @@ To start a session for an item that is already there, use bay start.`,
 				o.Agent = ""
 			}
 			if start != "" {
-				return s.start(start, o.Dock, o.Agent)
+				if o.Dock == "" {
+					o.Dock = s.offeredDock(start)
+				}
+				if o.Dock == "" {
+					if o.Dock, err = resolveCurrentDock(eng); err != nil {
+						return fmt.Errorf("%w; name the dock with --dock", err)
+					}
+				}
+				return s.start(start, o.Dock, o.Agent, "")
 			}
 			o.ParentSet = cmd.Flags().Changed("under")
 			if brief == "-" {
@@ -135,7 +146,7 @@ To start a session for an item that is already there, use bay start.`,
 	f.StringVar(&o.Parent, "under", "", "item to put the new one under")
 	f.BoolVar(&o.Top, "top", false, "put the new item at the top of the tree")
 	f.BoolVar(&o.Wait, "wait", false, "save the item without a bay or an agent")
-	f.StringVar(&o.Dock, "dock", "", "dock for the bay (defaults to the current one)")
+	f.StringVar(&o.Dock, "dock", "", "dock for the bay (defaults to the current one); recorded on the item as the recommended one, also with --wait")
 	f.StringVar(&o.Agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
 	f.StringVar(&start, "start", "", "same as bay start")
 	f.StringVar(&show, "show", "", "same as bay start --show")
@@ -179,6 +190,15 @@ func (s spinoff) create(o spinoffOptions) error {
 			return err
 		}
 	}
+	if o.Recommended {
+		m, err := s.eng.LoadManifest()
+		if err != nil {
+			return err
+		}
+		if d := m.FindDock(o.Dock); d == nil || d.Path == "" {
+			return fmt.Errorf("bay has no dock %q with a checkout", o.Dock)
+		}
+	}
 	var messages string
 	if !o.NoMessages {
 		if messages, err = s.messages(o); err != nil {
@@ -213,7 +233,7 @@ func (s spinoff) create(o spinoffOptions) error {
 	}
 	if o.Wait {
 		fmt.Fprintf(s.out, "It waits. To see what an agent would be given: bay start --show %s. To start one: bay start %s.\n", o.Name, o.Name)
-	} else if err := s.start(o.Name, o.Dock, o.Agent); err != nil {
+	} else if err := s.start(o.Name, o.Dock, o.Agent, ""); err != nil {
 		return fmt.Errorf("item %s is complete, but no agent was started: %w; try `bay start %s`", o.Name, err, o.Name)
 	}
 	fmt.Fprintf(s.out, "In this session: say what moved, that item %s has it, and what is still open here. "+
@@ -289,6 +309,11 @@ func (s spinoff) fill(o spinoffOptions, from docket.Item, messages string) error
 		{"purpose", o.Purpose}, {"state", state}, {"handoff", handoff},
 	} {
 		if err := s.docket(w.text, "write", o.Name, w.section); err != nil {
+			return err
+		}
+	}
+	if o.Recommended {
+		if err := s.docket("", "site", o.Name, docket.DockSite, o.Dock); err != nil {
 			return err
 		}
 	}

@@ -152,7 +152,7 @@ func TestTheListShowsAges(t *testing.T) {
 	}
 	s.Key("-")
 	s.Key(" ")
-	if got := text(); !strings.Contains(got, "zone ▅2") {
+	if got := text(); !strings.Contains(got, "zone (2) ▅2") {
 		t.Errorf("folded:\n%s", got)
 	}
 	s.SetAges(nil)

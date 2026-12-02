@@ -390,13 +390,14 @@ func TestAStatusPageAsksTheListToGoToAnItemsWindow(t *testing.T) {
 			t.Errorf("%s: %v", key, a)
 		}
 	}
-	if a := s.Key("enter"); a != Window || s.Current().Name != "sidebar" {
+	// sidebar has two bays, so its window is on the row of its first bay.
+	if a := s.Key("enter"); a != Window || s.Current().Name != "sidebar bay/b8" {
 		t.Errorf("enter: %v on %s", a, s.Current().Name)
 	}
 	for _, key := range []string{"f12", "@", "n", "o"} {
 		s.Key(key)
 	}
-	if a := s.Key("enter"); a != None || s.Current().Name != "sidebar" || s.Notice() == "" {
+	if a := s.Key("enter"); a != None || s.Current().Name != "sidebar bay/b8" || s.Notice() == "" {
 		t.Errorf("an unknown item: %v on %s, notice %q", a, s.Current().Name, s.Notice())
 	}
 	// s switches the right side between status pages and windows.
@@ -1088,8 +1089,12 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 	}
 	// Option-, and Option-. send F12 and the key, which act while a filter
 	// is typed. Ctrl-o and Tab are not keys of the list.
-	if keys, _ := ParseKeys("\x0f\t"); len(keys) != 0 {
+	if keys, _ := ParseKeys("\x0f\t"); len(keys) != 1 || keys[0] != "tab" {
 		t.Errorf("ParseKeys = %v", keys)
+	}
+	was := s.cursor
+	if a := s.Key("tab"); a != None || s.cursor != was {
+		t.Errorf("Tab in the list: %v, cursor %d from %d", a, s.cursor, was)
 	}
 	s.Key("F")
 	s.Key("f12")
