@@ -26,6 +26,16 @@ var errWriterBusy = errors.New("another implement round is running in this workt
 
 var errGitDirChanged = errors.New("the worktree's git folder changed while the round waited")
 
+// gitDirKey returns the worktree's own git folder and its key.
+func gitDirKey(worktree string) (string, string, error) {
+	gitDir, err := OwnGitDir(worktree)
+	if err != nil {
+		return "", "", err
+	}
+	key, err := folderKey(gitDir)
+	return gitDir, key, err
+}
+
 // SameFolder reports whether two paths name the same folder.
 func SameFolder(a, b string) bool {
 	ai, err := os.Stat(a)
@@ -85,13 +95,9 @@ func (s Store) writerLockPath(key string) string {
 	return filepath.Join(s.root, "folders", key+".writer")
 }
 
-// lockWriter takes the lock of a worktree's own git folder, keyed as
-// folders are. One implement round holds it at a time.
-func (s Store) lockWriter(gitDir string, flags int, timeout time.Duration) (*os.File, error) {
-	key, err := folderKey(gitDir)
-	if err != nil {
-		return nil, err
-	}
+// lockWriter takes the lock of a worktree's own git folder, by the
+// folder's key. One implement round holds it at a time.
+func (s Store) lockWriter(key string, flags int, timeout time.Duration) (*os.File, error) {
 	if flags&os.O_CREATE != 0 {
 		if err := os.MkdirAll(filepath.Dir(s.writerLockPath(key)), 0o700); err != nil {
 			return nil, err
@@ -110,7 +116,11 @@ func (s Store) CheckWriter(worktree string) error {
 	if err != nil {
 		return err
 	}
-	file, err := s.lockWriter(gitDir, os.O_RDWR, 0)
+	key, err := folderKey(gitDir)
+	if err != nil {
+		return err
+	}
+	file, err := s.lockWriter(key, os.O_RDWR, 0)
 	closeFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

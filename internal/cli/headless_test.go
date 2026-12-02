@@ -102,7 +102,13 @@ type reviewFixture struct {
 
 func newReviewFixture(t *testing.T, mode string, gate bool) reviewFixture {
 	t.Helper()
-	f := reviewFixture{t: t, dir: t.TempDir(), env: os.Environ()}
+	// The fixture's git must not reach a repository named by the
+	// environment of whoever runs the tests.
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return strings.HasPrefix(name, "GIT_")
+	})
+	f := reviewFixture{t: t, dir: t.TempDir(), env: env}
 	var err error
 	f.exe, err = os.Executable()
 	if err != nil {
@@ -586,10 +592,10 @@ func TestHeadlessImplementLocks(t *testing.T) {
 }
 
 func TestHeadlessImplementRunnerRechecksPreflight(t *testing.T) {
-	for _, check := range []string{"writer", "git"} {
+	for _, check := range []string{"writer", "git", "moved"} {
 		t.Run(check, func(t *testing.T) {
 			t.Parallel()
-			f, _ := newImplementFixture(t, "running")
+			f, repo := newImplementFixture(t, "running")
 			delayed := f.implement()
 			delayed.Env = append(delayed.Env, "BAY_TEST_HOLD_RUNNER=1")
 			var out bytes.Buffer
@@ -608,11 +614,23 @@ func TestHeadlessImplementRunnerRechecksPreflight(t *testing.T) {
 			if check == "writer" {
 				f.run(f.implement(), "r2\n", true)
 				f.waitRunning("r2")
-			} else {
+			} else if check == "git" {
 				if err := os.Remove(filepath.Join(f.dir, "worktree", ".git")); err != nil {
 					t.Fatal(err)
 				}
 				want = "git rev-parse --path-format=absolute --git-dir"
+			} else {
+				// Point the worktree at another worktree's git folder,
+				// which has its own index and HEAD and so its own lock.
+				f.git(repo, "worktree", "add", "-b", "other", filepath.Join(f.dir, "other"))
+				other, err := os.ReadFile(filepath.Join(f.dir, "other", ".git"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(f.dir, "worktree", ".git"), other, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				want = "the worktree's git folder changed"
 			}
 			f.write("release-runner", "")
 			if err := delayed.Wait(); (err != nil) != (check == "writer") || err != nil && !strings.Contains(out.String(), want) {

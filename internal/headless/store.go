@@ -54,6 +54,7 @@ type Record struct {
 	StderrPath     string     `json:"stderr_path"`
 	ResultPath     string     `json:"result_path"`
 	GitDir         string     `json:"git_dir,omitempty"`
+	GitDirKey      string     `json:"git_dir_key,omitempty"`
 	WritableRoots  []string   `json:"writable_roots,omitempty"`
 	HeadBefore     string     `json:"head_before,omitempty"`
 	HeadAfter      string     `json:"head_after,omitempty"`

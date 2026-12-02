@@ -53,6 +53,13 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 		return "", err
 	}
 	record.Number, record.Folder = number, key
+	if record.Role == Implement {
+		// The round may use only this git folder, found now, before the
+		// runner starts.
+		if record.GitDir, record.GitDirKey, err = gitDirKey(record.Worktree); err != nil {
+			return "", err
+		}
+	}
 	record.Created = time.Now().UTC()
 	reviewFiles(dir, &record)
 	if err := os.WriteFile(record.BriefPath, brief, 0o600); err != nil {
@@ -144,8 +151,8 @@ func Run(dir string) error {
 		if runErr == nil {
 			r.Worktree = physical
 			if r.Role == Implement {
-				if r.GitDir, runErr = OwnGitDir(r.Worktree); runErr == nil {
-					writer, runErr = s.lockWriter(r.GitDir, os.O_CREATE|os.O_RDWR, folderLockTimeout)
+				if runErr = checkGitDir(&r); runErr == nil {
+					writer, runErr = s.lockWriter(r.GitDirKey, os.O_CREATE|os.O_RDWR, folderLockTimeout)
 				}
 			}
 		}
@@ -177,6 +184,19 @@ func Run(dir string) error {
 	return saveRecord(dir, &r)
 }
 
+// checkGitDir fails when the worktree's own git folder is no longer the
+// one found when the round started, by path or by identity.
+func checkGitDir(r *Record) error {
+	gitDir, key, err := gitDirKey(r.Worktree)
+	if err != nil {
+		return err
+	}
+	if gitDir != r.GitDir || key != r.GitDirKey {
+		return errGitDirChanged
+	}
+	return nil
+}
+
 func runRound(dir string, r *Record) error {
 	poller := time.NewTicker(checkInterval)
 	defer poller.Stop()
@@ -192,7 +212,11 @@ func runRound(dir string, r *Record) error {
 		if err != nil {
 			return err
 		}
-		// The writer lock is for the git folder found before the gate.
+		// The writer lock is for the git folder found when the round
+		// started.
+		if err := checkGitDir(r); err != nil {
+			return err
+		}
 		if own := r.WritableRoots[len(r.WritableRoots)-1]; !SameFolder(own, r.GitDir) {
 			return errGitDirChanged
 		}
