@@ -72,7 +72,8 @@ has:
 - An **ID** — integer, unique within its bay. A new surface's ID is the time
   it was made, in milliseconds, times 2048 plus a random number below 2048
   (16 digits), so a closed surface's ID is not given to a later one unless
-  the clock reads its millisecond again and the same number is drawn.
+  the clock reads its millisecond again and the draw lands on that number, or
+  on a taken one just before it.
   Surfaces made by an older bay have small IDs.
 - A **name** — unique within its bay (e.g., `agent`, `shell`,
   `editor`).
@@ -171,7 +172,7 @@ Returns the current bay context:
   "bay_id": "b1",
   "bay": "auth-fix",
   "surface": "agent",
-  "surface_id": 1,
+  "surface_id": 3678569247576864,
   "path": "/Users/dev/projects/labs-worktrees/b1"
 }
 ```
@@ -237,7 +238,7 @@ Use `bay tree --json` for the global hierarchy:
           "surface_count": 2,
           "surfaces": [
             {
-              "id": 1,
+              "id": 3678569247576864,
               "name": "agent",
               "type": "agent",
               "backend": "tmux-pane",
@@ -254,7 +255,7 @@ Use `bay tree --json` for the global hierarchy:
               }
             },
             {
-              "id": 2,
+              "id": 3678569247579011,
               "name": "shell",
               "type": "shell",
               "backend": "tmux-pane",
@@ -300,7 +301,7 @@ Use `bay tree --json --rows` for denormalized rows across the hierarchy
     "bay_dirty": false,
     "bay_merged": false,
     "bay_sync_status": "ok",
-    "surface_id": 1,
+    "surface_id": 3678569247576864,
     "surface_name": "agent",
     "surface_type": "agent",
     "surface_agent": "claude",
@@ -333,7 +334,7 @@ current dock.
   "default_agent": "claude",
   "surfaces": [
     {
-      "id": 1,
+      "id": 3678569247576864,
       "name": "agent",
       "type": "agent",
       "backend": "tmux-pane",
@@ -341,7 +342,7 @@ current dock.
       "status": "ok"
     },
     {
-      "id": 2,
+      "id": 3678569247579011,
       "name": "shell",
       "type": "shell",
       "backend": "tmux-pane",

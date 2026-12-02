@@ -485,7 +485,7 @@ func (w *WorktreeAttrs) NeedsPRCheck(now int64) bool {
 
 // Surface is the unit of navigation — anything you can focus and jump to.
 type Surface struct {
-	ID      int            `json:"id"`      // unique within bay, stable across renames, never reused
+	ID      int            `json:"id"`      // unique within bay, stable across renames; see nextSurfaceID
 	Name    string         `json:"name"`    // unique within bay; used for fuzzy nav
 	Type    SurfaceType    `json:"type"`    // semantic role: agent, editor, shell, cmd
 	Backend SurfaceBackend `json:"backend"` // interaction model: tmux-pane, gui-app
@@ -1051,8 +1051,9 @@ const surfaceDraws = 2048
 
 // nextSurfaceID returns the millisecond now times surfaceDraws, plus a
 // drawn number below surfaceDraws; when the surfaces have that ID, the next
-// free one after it. The ID of a closed surface comes back only if the
-// clock reads its millisecond again and the same number is drawn.
+// free one after it. The ID of a closed surface comes back only if the clock
+// reads its millisecond again and the draw lands on it, or on a taken ID
+// just before it.
 func nextSurfaceID(surfaces []Surface) int {
 	taken := make(map[int]bool, len(surfaces))
 	for _, s := range surfaces {
