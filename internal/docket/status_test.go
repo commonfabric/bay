@@ -1194,29 +1194,37 @@ func TestAnAreasStatusPageBeginsWithItsPurposeAndOneLineForEachItemThatNeedsTheP
 		item.Status, item.Level = "open", "front"
 		src.Items[name] = item
 	}
-	// In the area's order: decisions only, a stopped session, questions,
-	// then restart, on which all work is stopped.
+	// In the area's order: decisions only, two stopped sessions, a bay
+	// that waits for a judgement, questions, then restart, on which all
+	// work is stopped.
 	goal("decided", Item{Questions: []Question{
 		{ID: "d1", Kind: KindDecision, Text: "Kept the flag", Because: "a script reads it"},
 		{ID: "d2", Kind: KindDecision, Text: "Dropped the cache"}}})
 	goal("stopped", Item{Sites: []Site{{"bay", "loom/b19"}}, Remaining: &left, Questions: []Question{
 		{ID: "d1", Kind: KindDecision, Text: "Chose a name"}}})
+	goal("silent", Item{Sites: []Site{{"bay", "loom/b21"}}})
+	goal("judged", Item{Sites: []Site{{"bay", "loom/b20"}}})
 	goal("asked", Item{Questions: []Question{
 		{ID: "d1", Kind: KindDecision, Text: "Used a lock"},
 		{ID: "t2", Kind: KindTrial, Text: "Open the list."},
 		{ID: "q3", Text: "Which   port?\nContext: two are free."},
 		{ID: "q4", Text: "Which host?"}}})
+	src.Facts.States["loom/b20"] = "judging"
+	src.Facts.Waiting["loom/b21"] = true
 	people := src.Items["people"]
-	people.Order = []string{"decided", "stopped", "asked", "restart", "images"}
+	people.Order = []string{"decided", "stopped", "silent", "judged", "asked", "restart", "images"}
 	src.Items["people"] = people
-	path := filepath.Join(src.StateDir, "items", "people")
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatal(err)
+	write := func(name, record string) {
+		path := filepath.Join(src.StateDir, "items", name)
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "record.md"), []byte(record), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	record := "# People\n\n## Purpose\n\nThe people list is correct.\n\n## State\n\nTwo goals open.\n"
-	if err := os.WriteFile(filepath.Join(path, "record.md"), []byte(record), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	write("people", "# People\n\n## Purpose\n\nThe people list is correct.\n\n## State\n\nTwo goals open.\n")
+	write("judged", "# Judged\n\n## State\n\nThe report is written.\nMore.\n")
 	page, err := StatusPage(src, "people", 200)
 	if err != nil {
 		t.Fatal(err)
@@ -1224,21 +1232,29 @@ func TestAnAreasStatusPageBeginsWithItsPurposeAndOneLineForEachItemThatNeedsTheP
 	text := pageText(page)
 	want := ` people: People
  area, front
- ▶ 3 items in this area need you; all work is stopped on one
+ ▶ 5 items in this area need you; all work is stopped on one
 
  Purpose
    The people list is correct.
 
  Needs you, in order
-   1. ▶ restart: answer q1, which stops all work (also a trial and a decision): Merge it?
-   2. ▶ stopped: the session in loom/b19 stopped and waits for input (also a decision). Left: the trial
-   3. ▶ asked: answer q3 (also a question, a trial and a decision): Which port? Context: two are free.
-   4. · decided: dismiss or reverse d1 (also a decision): Kept the flag, because a script reads it
+   1. ▶ restart: answer q1, which stops all work: Merge it? (also a trial and a decision)
+   2. ▶ judged: its session is waiting for the person to judge the result. Left: The report is written.
+   3. ▶ asked: answer q3: Which port? Context: two are free. (also a question, a trial and a decision)
+   4. · decided: dismiss or reverse d1: Kept the flag, because a script reads it (also a decision)
+
+ A session stopped, with nothing asked of you
+   ▶ stopped: left: the trial (also a decision)
+   ▶ silent: its record does not say what is left
 
  Picture
 `
 	if !strings.HasPrefix(text, want) {
 		t.Errorf("page:\n%s\nwant it to begin:\n%s", text, want)
+	}
+	// The lines name no bay of an item that has one bay.
+	if lines, _, _ := strings.Cut(text, " Picture"); strings.Contains(lines, "loom/") {
+		t.Errorf("the lines name a bay:\n%s", lines)
 	}
 	// The entries follow in full, in the same order, and the keys act on
 	// them.
@@ -1246,27 +1262,35 @@ func TestAnAreasStatusPageBeginsWithItsPurposeAndOneLineForEachItemThatNeedsTheP
 	for _, e := range page.Entries {
 		got = append(got, e.Item+" "+e.ID)
 	}
-	if s := strings.Join(got, ","); s != "restart q1,restart t2,restart d3,stopped d1,asked d1,asked t2,asked q3,asked q4,decided d1,decided d2" {
+	if s := strings.Join(got, ","); s != "restart q1,restart t2,restart d3,asked d1,asked t2,asked q3,asked q4,decided d1,decided d2,stopped d1" {
 		t.Errorf("entries = %s", s)
 	}
 	if full := strings.Index(text, " Needs you, in full"); full < strings.Index(text, " Picture") {
 		t.Errorf("the entries in full do not follow the picture:\n%s", text)
 	}
-	// A line is cut to the width of the page.
-	page, err = StatusPage(src, "people", 60)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range page.Lines {
-		if s := line.String(); strings.Contains(s, "3. ") && (TextWidth(s) > 60 || !strings.HasSuffix(s, "…")) {
-			t.Errorf("line %q is not cut to 60 columns", s)
+	// What is needed is cut to the width of the page, and the count of
+	// the other entries stays. A page too narrow for both cuts the line.
+	for width, end := range map[int]string{80: "… (also a question, a trial and a decision)", 50: "…"} {
+		page, err = StatusPage(src, "people", width)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range page.Lines {
+			if s := strings.TrimRight(line.String(), " "); strings.Contains(s, "3. ") && (TextWidth(s) > width || !strings.HasSuffix(s, end)) {
+				t.Errorf("at %d columns the line is %q", width, s)
+			}
 		}
 	}
+	// An item with several bays names the bay that waits.
+	src.Facts.States["bay/b8"] = "trying"
+	sidebar := src.Items["sidebar"]
+	sidebar.Questions = nil
+	src.Items["sidebar"] = sidebar
 	// An area with no purpose says so, and the whole tree's page leaves
-	// the section out. An area in which nothing waits says so.
+	// the section out.
 	page, _ = StatusPage(src, "tooling", 200)
 	if text := pageText(page); !strings.Contains(text, "The record has no Purpose section.") ||
-		!strings.Contains(text, "1. ▶ sidebar: answer") {
+		!strings.Contains(text, "1. ▶ sidebar: its session is waiting for the person to try something by hand in bay/b8") {
 		t.Errorf("the page of tooling:\n%s", text)
 	}
 	page, _ = StatusPage(src, RootItem, 200)
@@ -1274,11 +1298,13 @@ func TestAnAreasStatusPageBeginsWithItsPurposeAndOneLineForEachItemThatNeedsTheP
 		strings.Index(text, " Alerts") > strings.Index(text, " Needs you, in order") {
 		t.Errorf("the whole tree's page:\n%s", text)
 	}
-	for _, name := range []string{"restart", "decided", "stopped", "asked"} {
+	// An area in which nothing waits says so.
+	for _, name := range []string{"restart", "decided", "stopped", "silent", "judged", "asked"} {
 		delete(src.Items, name)
 	}
 	page, _ = StatusPage(src, "people", 200)
-	if text := pageText(page); strings.Count(text, "Nothing waits for you.") != 2 {
+	if text := pageText(page); !strings.Contains(text, "Nothing is asked of you.") ||
+		!strings.Contains(text, "Nothing waits for you.") || strings.Contains(text, "A session stopped") {
 		t.Errorf("the page of an area in which nothing waits:\n%s", text)
 	}
 }
