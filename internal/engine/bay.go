@@ -429,11 +429,25 @@ func worktreeLockPath(bay *manifest.Bay, dock *manifest.Dock) (string, error) {
 	if !filepath.IsAbs(checkout) {
 		cwd, err := os.Getwd()
 		if err != nil {
-			return "", fmt.Errorf("%w: resolving %q: %w", headless.ErrCloseLock, bay.Path, err)
+			return "", err
 		}
 		checkout = cwd + "/" + checkout
 	}
 	return strings.TrimRight(checkout, "/") + "/" + path, nil
+}
+
+// reviewBlocksClose reports whether a running review holds the folder a
+// close of the bay would remove. It waits for nothing.
+func (e *Engine) reviewBlocksClose(dockName, bayID string) bool {
+	m, err := e.LoadManifest()
+	if err != nil {
+		return false
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return false
+	}
+	return e.checkWorktreeClose(dock.FindBayByID(bayID), dock) != nil
 }
 
 func (e *Engine) checkWorktreeClose(bay *manifest.Bay, dock *manifest.Dock) error {
@@ -442,7 +456,7 @@ func (e *Engine) checkWorktreeClose(bay *manifest.Bay, dock *manifest.Dock) erro
 	}
 	path, err := worktreeLockPath(bay, dock)
 	if err != nil {
-		return err
+		return nil
 	}
 	return headless.NewStore(e.manifestPath).CheckClose(path)
 }
@@ -557,25 +571,18 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
 	if removesWorktree(bay, dock) {
-		// The close lock is taken here, after the slow safety checks, so
-		// that a close held up by them never refuses another close.
+		// The close lock is taken here, after the slow safety checks. It
+		// refuses the close only when a review is running there.
 		store := headless.NewStore(e.manifestPath)
-		lockPath, err := worktreeLockPath(bay, dock)
-		if err != nil {
-			return closeBayResult{}, err
-		}
-		lock, err := store.BeginClose(lockPath)
-		if err != nil {
-			return closeBayResult{}, err
-		}
-		var closeLocks []*os.File
-		if lock != nil {
-			// Closing the descriptor leaves any inherited descriptor locked.
-			defer lock.Close()
-			closeLocks = append(closeLocks, lock)
+		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
+			release, err := store.BeginClose(lockPath)
+			if err != nil {
+				return closeBayResult{}, err
+			}
+			defer release()
 		}
 		repoPath := config.ExpandPath(dock.Path)
-		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree, closeLocks...); err != nil {
+		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
 			if !force {
 				return closeBayResult{}, fmt.Errorf("removing worktree: %w", err)
 			}

@@ -22,7 +22,7 @@ func TestCheckCloseLeavesMissingLockFileAbsent(t *testing.T) {
 }
 
 func TestFolderLocksRetryShortContention(t *testing.T) {
-	for _, mode := range []string{"close", "preview", "review"} {
+	for _, mode := range []string{"close", "review"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			s := NewStore(filepath.Join(t.TempDir(), "manifest.json"))
@@ -40,13 +40,11 @@ func TestFolderLocksRetryShortContention(t *testing.T) {
 
 			switch mode {
 			case "close":
-				var lock *os.File
-				lock, err = s.BeginClose(path)
-				if lock != nil {
-					lock.Close()
+				var release func()
+				release, err = s.BeginClose(path)
+				if release != nil {
+					release()
 				}
-			case "preview":
-				err = s.CheckClose(path)
 			case "review":
 				var locks []*os.File
 				_, locks, err = s.lockWorktree(path, key)
@@ -62,44 +60,128 @@ func TestFolderLocksRetryShortContention(t *testing.T) {
 	}
 }
 
-func TestCloseLockErrors(t *testing.T) {
-	t.Parallel()
-	s := NewStore(filepath.Join(t.TempDir(), "manifest.json"))
-	path := t.TempDir()
-	lock, err := s.BeginClose(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { lock.Close() })
-	start := time.Now()
-	err = s.CheckClose(path)
-	if !errors.Is(err, ErrCloseBlocked) || !errors.Is(err, ErrCloseLock) {
-		t.Fatalf("preview returned %v, want both close lock errors", err)
-	}
-	if time.Since(start) < folderLockTimeout {
-		t.Fatal("preview returned before its contention timeout")
-	}
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
-	}
-
+func holdReview(t *testing.T, s Store, path string) func() {
+	t.Helper()
 	key, err := folderKey(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := s.folderLockPath(key)
-	if err := os.Remove(file); err != nil {
+	_, locks, err := s.lockWorktree(path, key)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(file, 0o700); err != nil {
+	return func() { closeLocks(locks) }
+}
+
+func TestCloseRefusesOnlyForRunningReview(t *testing.T) {
+	t.Parallel()
+	s := NewStore(filepath.Join(t.TempDir(), "manifest.json"))
+	path := t.TempDir()
+	stop := holdReview(t, s, path)
+	start := time.Now()
+	if err := s.CheckClose(path); !errors.Is(err, ErrCloseBlocked) {
+		t.Fatalf("preview during a review returned %v", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("preview waited on the lock")
+	}
+	if _, err := s.BeginClose(path); !errors.Is(err, ErrCloseBlocked) {
+		t.Fatalf("close during a review returned %v", err)
+	}
+	stop()
+	release, err := s.BeginClose(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.BeginClose(path)
-	if !errors.Is(err, ErrCloseLock) || errors.Is(err, ErrCloseBlocked) {
-		t.Fatalf("close returned %v, want a lock open error", err)
+	release()
+}
+
+func TestCloseGoesOnWithoutLockStorage(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s := NewStore(filepath.Join(dir, "manifest.json"))
+	if err := os.WriteFile(filepath.Join(dir, "headless"), nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if err := s.CheckClose(path); !errors.Is(err, ErrCloseLock) || errors.Is(err, ErrCloseBlocked) {
-		t.Fatalf("preview returned %v, want a lock open error", err)
+	release, err := s.BeginClose(t.TempDir())
+	if err != nil {
+		t.Fatalf("close with unusable lock storage returned %v", err)
+	}
+	release()
+
+	s = NewStore(filepath.Join(t.TempDir(), "manifest.json"))
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{file, filepath.Join(t.TempDir(), "missing")} {
+		release, err := s.BeginClose(path)
+		if err != nil {
+			t.Fatalf("close of %s returned %v", path, err)
+		}
+		release()
+		if err := s.CheckClose(path); err != nil {
+			t.Fatalf("preview of %s returned %v", path, err)
+		}
+	}
+}
+
+func TestClosesOfOneFolderWaitForEachOther(t *testing.T) {
+	t.Parallel()
+	s := NewStore(filepath.Join(t.TempDir(), "manifest.json"))
+	path := t.TempDir()
+	release, err := s.BeginClose(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	go func() {
+		release, err := s.BeginClose(path)
+		if err == nil {
+			release()
+		}
+		second <- err
+	}()
+	time.Sleep(folderLockTimeout + 500*time.Millisecond)
+	select {
+	case err := <-second:
+		t.Fatalf("second close finished while the first held the folder: %v", err)
+	default:
+	}
+	release()
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Fatalf("second close returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("second close did not finish after the first released")
+	}
+}
+
+func TestCloseRemovesLockFilesOfRemovedFolder(t *testing.T) {
+	t.Parallel()
+	s := NewStore(filepath.Join(t.TempDir(), "manifest.json"))
+	path := filepath.Join(t.TempDir(), "worktree")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key, err := folderKey(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := s.BeginClose(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	for _, file := range []string{s.folderLockPath(key), s.closeMutexPath(key)} {
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatalf("lock file %s left after its folder was removed: %v", file, err)
+		}
 	}
 }
 
@@ -108,11 +190,11 @@ func TestReviewStoresAreIndependent(t *testing.T) {
 	path := t.TempDir()
 	for range 2 {
 		s := NewStore(filepath.Join(t.TempDir(), "manifest.json"))
-		lock, err := s.BeginClose(path)
+		release, err := s.BeginClose(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer lock.Close()
+		defer release()
 		number, _, err := s.allocate()
 		if number != 1 || err != nil {
 			t.Fatalf("first number in store = %d, %v", number, err)

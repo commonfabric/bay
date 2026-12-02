@@ -2,7 +2,6 @@ package git
 
 import (
 	"fmt"
-	"os"
 	"sync"
 )
 
@@ -223,7 +222,7 @@ func (m *Mock) CheckoutDetach(path, ref string) error {
 	return nil
 }
 
-func (m *Mock) RemoveWorktree(repoPath, worktreePath string, force bool, locks ...*os.File) error {
+func (m *Mock) RemoveWorktree(repoPath, worktreePath string, force bool) error {
 	m.record("RemoveWorktree", repoPath, worktreePath, fmt.Sprintf("%t", force))
 	r := m.repo(repoPath)
 	if !r.worktrees[worktreePath] && !force {

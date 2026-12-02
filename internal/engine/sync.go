@@ -268,7 +268,12 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		if stillEmpty, err := e.bayIsEmpty(o.dock, o.bay); err != nil || !stillEmpty {
 			continue
 		}
-		if err := e.BayClose(o.dock, o.bay, false); err != nil && !errors.Is(err, headless.ErrCloseLock) {
+		// A running review keeps the close pending without waiting on
+		// its lock; a later pass tries again.
+		if e.reviewBlocksClose(o.dock, o.bay) {
+			continue
+		}
+		if err := e.BayClose(o.dock, o.bay, false); err != nil && !errors.Is(err, headless.ErrCloseBlocked) {
 			e.clearPendingClose(o.dock, o.bay)
 		}
 	}

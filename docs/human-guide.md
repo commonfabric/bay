@@ -385,9 +385,14 @@ and result in that directory.
 A waiting or running review blocks removal of its worktree or any
 ancestor worktree for bays sharing the same state, including with
 `--force`. Batch close skips blocked bays and continues with the
-others. Automatic close retries later.
+others. Automatic close retries later. Only a running review refuses a
+close. Two closes of the same folder wait for each other.
 `bay agent ls --all` shows reviews started from other bays, including
 ones registered against the same folder or a folder beneath it.
+
+The read-only sandbox covers the commands Codex runs for the review.
+Your own Codex configuration, its MCP server commands and its hooks run
+outside that sandbox, as they do in any Codex session.
 
 ### Dirty and merged flags
 

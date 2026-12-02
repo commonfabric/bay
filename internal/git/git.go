@@ -1,8 +1,6 @@
 // Package git provides an interface for git operations that bay needs.
 package git
 
-import "os"
-
 // Interface defines git operations that bay needs.
 type Interface interface {
 	// Repo operations
@@ -16,7 +14,7 @@ type Interface interface {
 	// branch names an existing local or remote-tracking branch, the
 	// worktree checks it out directly.
 	CreateWorktree(repoPath, worktreePath, branch string) error
-	RemoveWorktree(repoPath string, worktreePath string, force bool, locks ...*os.File) error
+	RemoveWorktree(repoPath string, worktreePath string, force bool) error
 	// CheckoutDetach moves the worktree at path to a detached HEAD at ref
 	// (e.g. "origin/main"). It targets the ref directly, never a local
 	// branch, so it can return a worktree to a clean base without

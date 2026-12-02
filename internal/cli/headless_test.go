@@ -576,7 +576,9 @@ func TestHeadlessCloseRejectsRunningReview(t *testing.T) {
 	}
 }
 
-func TestReviewClosingGitKeepsReservationAfterParentDies(t *testing.T) {
+// The close lock stays in bay's process: git, and any program git
+// starts, never holds it.
+func TestReviewStartRefusedWhileClosingAndGitHoldsNoLock(t *testing.T) {
 	t.Parallel()
 	f := reviewCloseFixture(t, "empty")
 	closer := f.command("close", "b1001", "--dock", "labs", "--force")
@@ -589,22 +591,20 @@ func TestReviewClosingGitKeepsReservationAfterParentDies(t *testing.T) {
 	}()
 	f.waitForFile("git-removing")
 	f.run(f.start(), "the bay is closing", false)
+	r := f.show("r1")
+	if r.State != headless.Failed || r.Error != "the bay is closing" || r.Started != nil {
+		t.Fatalf("record while closing = %+v", r)
+	}
 	if err := closer.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = closer.Wait()
-	f.run(f.start(), "the bay is closing", false)
-	for _, id := range []string{"r1", "r2"} {
-		r := f.show(id)
-		if r.State != headless.Failed || r.Error != "the bay is closing" || r.Started != nil {
-			t.Fatalf("record while closing = %+v", r)
-		}
+	// git is still running and holds no lock.
+	store := headless.NewStore(f.manifestPath())
+	if err := store.CheckClose(filepath.Join(f.dir, "worktree")); err != nil {
+		t.Fatalf("git kept the close lock after bay's process ended: %v", err)
 	}
 	f.write("release-git", "")
-	store := headless.NewStore(f.manifestPath())
-	eventually(t, func() bool { return store.CheckClose(filepath.Join(f.dir, "worktree")) == nil })
-	f.run(f.start(), "r3\n", true)
-	f.run(f.command("agent", "wait", "r3"), "review result is empty", false)
 }
 
 func TestReviewStartRefusesSavedRelativeWorktree(t *testing.T) {

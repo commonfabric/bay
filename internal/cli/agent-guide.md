@@ -1178,8 +1178,13 @@ reads as `broken-off` if the runner still has not published a record.
 A live runner holds locks on the worktree and its ancestor folders.
 Bays that share the same state directory share this protection. Closing
 a bay that would remove one of those folders fails, including with
-`--force`. Batch close skips it and continues. Use
+`--force`. Batch close skips it and continues. Only a running review
+refuses a close; two closes of the same folder wait for each other. Use
 `bay agent ls --all` to find reviews started from other bays.
+
+The read-only sandbox covers the commands Codex runs for the review.
+Your own Codex configuration, its MCP server commands and its hooks run
+outside that sandbox, as they do in any Codex session.
 
 `stop` prevents a waiting review from starting Codex. For a running
 review, it sends SIGINT to Codex and sends SIGKILL if Codex is still

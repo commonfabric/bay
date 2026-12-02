@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-var ErrCloseLock = errors.New("could not lock folder for close")
-
-var ErrCloseBlocked = fmt.Errorf("%w: a review is running in this folder or below it (see bay agent ls --all)", ErrCloseLock)
+// ErrCloseBlocked is the only error a close of a folder can meet here:
+// a running review holds a lock on the folder or one below it.
+var ErrCloseBlocked = errors.New("a review is running in this folder or below it (see bay agent ls --all)")
 
 const folderLockTimeout = 2 * time.Second
 
@@ -70,68 +70,93 @@ func (s Store) lockFolder(key string, mode int, timeout time.Duration) (*os.File
 	return openLock(path, os.O_CREATE|os.O_RDWR, mode, timeout)
 }
 
-func closeLockError(path string, err error) error {
+func (s Store) closeMutexPath(key string) string {
+	return filepath.Join(s.root, "folders", key+".close")
+}
+
+// BeginClose protects a folder that the caller is about to remove. It
+// returns ErrCloseBlocked when a running review holds the folder, and
+// otherwise a release function, never another error: when the folder or
+// the lock files cannot be read or made, the close goes on without a
+// lock. Closes of the same folder wait for one another. Both locks
+// belong to the calling process alone and end with it. Release removes
+// the lock files once the folder is gone.
+func (s Store) BeginClose(path string) (release func(), err error) {
+	for {
+		key, err := folderKey(path)
+		if err != nil {
+			return func() {}, nil
+		}
+		if err := os.MkdirAll(filepath.Join(s.root, "folders"), 0o700); err != nil {
+			return func() {}, nil
+		}
+		mutex, err := os.OpenFile(s.closeMutexPath(key), os.O_CREATE|os.O_RDWR, 0o600)
+		if err == nil && flock(mutex, syscall.LOCK_EX) != nil {
+			mutex.Close()
+			mutex = nil
+		} else if err != nil {
+			mutex = nil
+		}
+		lock, err := openLock(s.folderLockPath(key), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			closeFile(mutex)
+			return nil, fmt.Errorf("%s: %w", path, ErrCloseBlocked)
+		}
+		if err != nil {
+			lock = nil
+		}
+		if current, err := folderKey(path); err != nil || current == key {
+			return func() {
+				if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+					if lock != nil {
+						os.Remove(s.folderLockPath(key))
+					}
+					if mutex != nil {
+						os.Remove(s.closeMutexPath(key))
+					}
+				}
+				closeFile(lock)
+				closeFile(mutex)
+			}, nil
+		}
+		closeFile(lock)
+		closeFile(mutex)
+	}
+}
+
+func closeFile(file *os.File) {
+	if file != nil {
+		file.Close()
+	}
+}
+
+// CheckClose reports ErrCloseBlocked when a running review holds the
+// folder. It waits for nothing, creates no lock file, and reports no
+// other error.
+func (s Store) CheckClose(path string) error {
+	key, err := folderKey(path)
+	if err != nil {
+		return nil
+	}
+	lock, err := openLock(s.folderLockPath(key), os.O_RDWR, syscall.LOCK_EX, 0)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return fmt.Errorf("%s: %w", path, ErrCloseBlocked)
 	}
-	return fmt.Errorf("%s: %w: %w", path, ErrCloseLock, err)
-}
-
-// BeginClose locks a folder until the caller and any inheriting git process
-// close the file. A missing folder returns a nil file.
-func (s Store) BeginClose(path string) (*os.File, error) {
-	return s.beginClose(path, folderLockTimeout)
-}
-
-func (s Store) beginClose(path string, timeout time.Duration) (*os.File, error) {
-	for {
-		key, err := folderKey(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, closeLockError(path, err)
-		}
-		lock, err := s.lockFolder(key, syscall.LOCK_EX, timeout)
-		if err != nil {
-			return nil, closeLockError(path, err)
-		}
-		if current, err := folderKey(path); err == nil && current == key {
-			return lock, nil
-		}
-		lock.Close()
-	}
-}
-
-// CheckClose probes the close lock without creating a lock file.
-func (s Store) CheckClose(path string) error {
-	key, err := folderKey(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return closeLockError(path, err)
-	}
-	lock, err := openLock(s.folderLockPath(key), os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return closeLockError(path, err)
-	}
-	if err := lock.Close(); err != nil {
-		return closeLockError(path, err)
-	}
+	closeFile(lock)
 	return nil
 }
 
-// RemoveEmptyFolder removes a directory only while its close lock is held.
+// RemoveEmptyFolder removes an empty folder unless a running review
+// holds it.
 func (s Store) RemoveEmptyFolder(path string) error {
-	lock, err := s.beginClose(path, 0)
-	if lock == nil {
+	if err := s.CheckClose(path); err != nil {
 		return err
 	}
-	defer lock.Close()
+	release, err := s.BeginClose(path)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return os.Remove(path)
 }
 
