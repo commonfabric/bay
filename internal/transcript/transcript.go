@@ -67,7 +67,10 @@ func later(a, b Prompt) Prompt {
 // from the standard per-user locations; tests override the roots.
 type Reader struct {
 	ClaudeRoot string // default ~/.claude/projects
-	CodexRoot  string // default ~/.codex/sessions
+	// ClaudeRoots, when set, replaces ClaudeRoot with several roots, one
+	// per Claude login; the newest session across them is read.
+	ClaudeRoots []string
+	CodexRoot   string // default ~/.codex/sessions
 }
 
 // Gather returns the conversation for cwd across all supported agents,
@@ -109,15 +112,50 @@ func (r Reader) claudeRoot() string {
 }
 
 func (r Reader) claudeConversation(cwd string) Conversation {
-	root := r.claudeRoot()
-	if root == "" {
-		return Conversation{}
+	roots := r.ClaudeRoots
+	if len(roots) == 0 {
+		roots = []string{r.claudeRoot()}
 	}
-	path := newestJSONL(filepath.Join(root, ClaudeDir(cwd)))
+	path, newest := "", time.Time{}
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		p := newestJSONL(filepath.Join(root, ClaudeDir(cwd)))
+		if p == "" {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && (path == "" || info.ModTime().After(newest)) {
+			path, newest = p, info.ModTime()
+		}
+	}
 	if path == "" {
 		return Conversation{}
 	}
 	return parseClaude(path)
+}
+
+// ClaudeLoginRoots returns the projects directory of every Claude login in
+// the home directory: ~/.claude/projects, and that of each ~/.claude*
+// directory beside it, such as ~/.claude2.
+func ClaudeLoginRoots() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	return ClaudeLoginRootsIn(home)
+}
+
+// ClaudeLoginRootsIn is ClaudeLoginRoots for the given home directory.
+func ClaudeLoginRootsIn(home string) []string {
+	dirs, _ := filepath.Glob(filepath.Join(home, ".claude*", "projects"))
+	var roots []string
+	for _, d := range dirs {
+		if info, err := os.Stat(d); err == nil && info.IsDir() {
+			roots = append(roots, d)
+		}
+	}
+	return roots
 }
 
 // claudeWrappers are prefixes of synthetic (non-typed) user entries —

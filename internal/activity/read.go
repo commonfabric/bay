@@ -21,7 +21,7 @@ const codexWalk = time.Minute
 // files returns the transcripts of the bays, each with its bay.
 func (s *Scanner) files(bays []Bay, now time.Time) map[string]string {
 	out := map[string]string{}
-	roots, _ := filepath.Glob(filepath.Join(s.Home, ".claude*", "projects"))
+	roots := transcript.ClaudeLoginRootsIn(s.Home)
 	byPath := map[string]string{}
 	for _, bay := range bays {
 		byPath[bay.Path] = bay.Ref

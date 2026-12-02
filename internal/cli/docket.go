@@ -37,7 +37,7 @@ an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
 and 'docket clear'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
 	}
-	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd())
+	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketCheckCmd())
 	return cmd
 }
 
@@ -772,11 +772,13 @@ func runSidebar(view *docket.View, stateDir string) error {
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?1004h")
 	defer fmt.Print("\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
-	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
+	manifestPath := bayPaths().ManifestFile
+	items, err := docket.LoadItemsWithBays(stateDir, manifestPath)
 	if err != nil {
 		return err
 	}
 	sidebar := docket.NewSidebar(items)
+	sidebar.RefreshReviews(manifestPath)
 	if order, err := docket.LoadRootOrder(stateDir); err == nil {
 		sidebar.SetRootOrder(order)
 	}
@@ -923,7 +925,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 		fmt.Print(b.String())
 	}
 	reload := func() {
-		items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
+		sidebar.RefreshReviews(manifestPath)
+		items, err := docket.LoadItemsWithBays(stateDir, manifestPath)
 		if err != nil {
 			flash(err.Error())
 			return
@@ -953,7 +956,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	}
 	// Bay's manifest holds which bay works on which item. linksSeen is the
 	// set of those links the list was last loaded with.
-	links := bayLinkWatch{path: bayPaths().ManifestFile}
+	links := bayLinkWatch{path: manifestPath}
 	links.changed()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
@@ -1161,6 +1164,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if stale {
 				reload()
 				changed = true
+			} else {
+				changed = sidebar.RefreshReviews(manifestPath) || changed
 			}
 			if !changed {
 				continue
