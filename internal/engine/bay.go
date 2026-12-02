@@ -504,6 +504,13 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// default branch as landed.
 	branchSafeToDelete := false
 	forceRemoveWorktree := force
+	// The branch is deleted only while it still points at the commit the
+	// checks below saw. A commit made after them, such as one from a
+	// headless implement round that ends during the close, keeps it.
+	var branchTip string
+	if bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && bay.Worktree.Branch != "" {
+		branchTip, _ = e.Git.BranchTip(config.ExpandPath(dock.Path), bay.Worktree.Branch)
+	}
 	if bay.Type == manifest.BayTypeWorktree && !force {
 		if _, statErr := os.Stat(bay.Path); statErr == nil {
 			dirty, blockingDirty, err := e.CheckDirtyChanges(bay)
@@ -608,8 +615,8 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		// Delete the local branch now that the worktree is gone.
 		// git refuses to delete a branch checked out in a worktree,
 		// so this must come after RemoveWorktree.
-		if branchSafeToDelete {
-			_ = e.Git.DeleteBranch(repoPath, bay.Worktree.Branch)
+		if branchSafeToDelete && branchTip != "" {
+			_ = e.Git.DeleteBranchAt(repoPath, bay.Worktree.Branch, branchTip)
 		}
 		_ = store.RemoveEmptyFolder(dock.EffectiveWorktreeDir())
 	}

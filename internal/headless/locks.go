@@ -73,8 +73,19 @@ func (s Store) writerLockPath(key string) string {
 	return filepath.Join(s.root, "folders", key+".writer")
 }
 
-func (s Store) lockWriter(key string, flags int) (*os.File, error) {
-	file, err := openLock(s.writerLockPath(key), flags, syscall.LOCK_EX, 0)
+// lockWriter takes the lock of a worktree's own git folder, keyed as
+// folders are. One implement round holds it at a time.
+func (s Store) lockWriter(gitDir string, flags int, timeout time.Duration) (*os.File, error) {
+	key, err := folderKey(gitDir)
+	if err != nil {
+		return nil, err
+	}
+	if flags&os.O_CREATE != 0 {
+		if err := os.MkdirAll(filepath.Dir(s.writerLockPath(key)), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	file, err := openLock(s.writerLockPath(key), flags, syscall.LOCK_EX, timeout)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return nil, errWriterBusy
 	}
@@ -83,11 +94,11 @@ func (s Store) lockWriter(key string, flags int) (*os.File, error) {
 
 // CheckWriter probes for a running implement round without creating a lock file.
 func (s Store) CheckWriter(worktree string) error {
-	key, err := folderKey(worktree)
+	gitDir, err := OwnGitDir(worktree)
 	if err != nil {
 		return err
 	}
-	file, err := s.lockWriter(key, os.O_RDWR)
+	file, err := s.lockWriter(gitDir, os.O_RDWR, 0)
 	closeFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -162,7 +173,6 @@ func (s Store) BeginClose(path string) (release func(), err error) {
 			return func() {
 				if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 					if lock != nil {
-						os.Remove(s.writerLockPath(key))
 						os.Remove(s.folderLockPath(key))
 					}
 					if mutex != nil {

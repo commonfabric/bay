@@ -196,3 +196,29 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatalf("write %s: %v", path, err)
 	}
 }
+
+func TestReal_DeleteBranchAtKeepsABranchThatMoved(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	gitRun(t, "-C", clone, "branch", "work")
+	r := &Real{}
+	tip, err := r.BranchTip(clone, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "checkout", "-q", "work")
+	gitRun(t, "-C", clone, "commit", "-q", "--allow-empty", "-m", "later")
+	gitRun(t, "-C", clone, "checkout", "-q", "-")
+	if err := r.DeleteBranchAt(clone, "work", tip); err == nil {
+		t.Fatal("deleted a branch that moved after its tip was read")
+	}
+	moved, err := r.BranchTip(clone, "work")
+	if err != nil || moved == tip {
+		t.Fatalf("branch after refused delete = %q, %v", moved, err)
+	}
+	if err := r.DeleteBranchAt(clone, "work", moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.BranchTip(clone, "work"); err == nil {
+		t.Fatal("branch still exists after delete at its tip")
+	}
+}

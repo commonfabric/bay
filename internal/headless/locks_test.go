@@ -174,14 +174,11 @@ func TestCloseRemovesLockFilesOfRemovedFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(s.writerLockPath(key), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	release()
-	for _, file := range []string{s.folderLockPath(key), s.writerLockPath(key), s.closeMutexPath(key)} {
+	for _, file := range []string{s.folderLockPath(key), s.closeMutexPath(key)} {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
 			t.Fatalf("lock file %s left after its folder was removed: %v", file, err)
 		}

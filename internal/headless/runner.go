@@ -144,7 +144,10 @@ func Run(dir string) error {
 		if runErr == nil {
 			r.Worktree = physical
 			if r.Role == Implement {
-				writer, runErr = s.lockWriter(r.Folder, os.O_CREATE|os.O_RDWR)
+				var gitDir string
+				if gitDir, runErr = OwnGitDir(r.Worktree); runErr == nil {
+					writer, runErr = s.lockWriter(gitDir, os.O_CREATE|os.O_RDWR, folderLockTimeout)
+				}
 			}
 		}
 	}

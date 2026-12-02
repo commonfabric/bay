@@ -53,6 +53,11 @@ type Interface interface {
 	// Branch operations
 	CreateBranch(path, branchName string) error
 	DeleteBranch(repoPath, branchName string) error
+	// BranchTip returns the commit a local branch points at.
+	BranchTip(repoPath, branchName string) (string, error)
+	// DeleteBranchAt deletes a local branch only while it still points
+	// at tip, in one step.
+	DeleteBranchAt(repoPath, branchName, tip string) error
 	// BranchExists reports whether branchName exists as a local branch
 	// or as a remote-tracking branch (origin/<branchName>).
 	BranchExists(repoPath, branchName string) (bool, error)

@@ -1201,7 +1201,7 @@ bay agent show "$round"
 For `--role review`, use the current bay or select one with
 `--bay ID [--dock DOCK]`. For `--role implement`, explicitly select a
 bay with a linked Git worktree using `--bay ID [--dock DOCK]`. Bay
-refuses the caller's own bay and accepts calls from outside a bay.
+refuses the caller's own worktree, the one its bay or working folder is in, however it is registered, and accepts calls from outside a bay.
 Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
 The start command prints the number when the runner publishes its record.
 `wait`, `show`, `ls`, and `stop` are reserved program names under
@@ -1232,10 +1232,13 @@ The read-only sandbox covers the commands Codex runs for the review.
 Your own Codex configuration, its MCP server commands and its hooks run
 outside that sandbox, as they do in any Codex session.
 
-Implement rounds use `workspace-write`. The runner adds exactly four
-extra writable Git folders for Codex. These are the shared `objects`,
-`refs`, and `logs` directories and the worktree's own Git directory. A second implement
-round for the same worktree fails immediately. A review can run alongside
+Implement rounds use `workspace-write`. The runner adds the Git folders a
+commit needs as writable for Codex: the shared `objects`, `refs`, and
+`logs` directories, the shared `reftable` directory when the repository
+has one, and the worktree's own Git directory. Codex starts without the
+variables that point Git elsewhere, such as `GIT_DIR` and
+`GIT_INDEX_FILE`. A second implement round for the same worktree fails
+immediately, also when it names a bay registered on a folder inside it. A review can run alongside
 an implement round. These permissions protect against mistakes and
 provide no security boundary. A process that can write the worktree's
 own Git directory can redirect what Git later runs there. The shared `refs` directory also lets it move

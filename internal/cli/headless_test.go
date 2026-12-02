@@ -440,7 +440,21 @@ func TestHeadlessImplementRefusals(t *testing.T) {
 	f.run(f.start("--role", "implement"), "--role implement requires --bay", false)
 	own := f.implement()
 	own.Dir = filepath.Join(f.dir, "worktree")
-	f.run(own, "caller's own bay", false)
+	f.run(own, "caller's own worktree", false)
+	// The same worktree registered again through a symlink is still the
+	// caller's own.
+	alias := filepath.Join(f.dir, "alias")
+	if err := os.Symlink(filepath.Join(f.dir, "worktree"), alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+		return m.FindDock("labs").AddBay(manifest.Bay{ID: "b1003", Path: alias, Type: manifest.BayTypeExternal})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	aliased := f.start("--role", "implement", "--dock", "labs", "--bay", "b1003")
+	aliased.Dir = filepath.Join(f.dir, "worktree")
+	f.run(aliased, "caller's own worktree", false)
 	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
 		return m.FindDock("labs").AddBay(manifest.Bay{ID: "b1002", Path: repo, Type: manifest.BayTypeExternal})
 	}); err != nil {
@@ -534,14 +548,28 @@ func TestHeadlessImplementLocks(t *testing.T) {
 	f.run(implement(), "r1\n", true)
 	f.waitRunning("r1")
 	f.run(implement(), "another implement round is running in this worktree", false)
+	// A bay registered on a folder inside the same worktree shares its
+	// index and HEAD, so it shares the lock too.
+	sub := filepath.Join(f.dir, "worktree", "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+		return m.FindDock("labs").AddBay(manifest.Bay{ID: "b1003", Path: sub, Type: manifest.BayTypeExternal})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inner := f.start("--role", "implement", "--dock", "labs", "--bay", "b1003")
+	inner.Dir = filepath.Dir(f.dir)
+	f.run(inner, "another implement round is running in this worktree", false)
 	for _, bay := range []string{"b1001", "b1002"} {
 		f.run(f.command("close", bay, "--dock", "labs", "--force"), "see bay agent ls --all", false)
 	}
 	// Check close before starting the review, so only the implement round holds the folder locks.
 	f.run(f.start(), "r2\n", true)
 	f.waitRunning("r2")
-	listed := f.run(f.command("agent", "ls", "--all"), "r1\timplement\trunning\tlabs/b1001", true)
-	if !strings.Contains(listed, "r2\treview\trunning\tlabs/b1001") {
+	listed := f.run(f.command("agent", "ls", "--all"), "r1\trunning\tlabs/b1001\timplement", true)
+	if !strings.Contains(listed, "r2\trunning\tlabs/b1001\treview") {
 		t.Fatalf("listing omitted the running review: %q", listed)
 	}
 	f.write("release", "")
@@ -902,7 +930,7 @@ func TestHeadlessWaitEndsForUnpublishedReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run(f.command("agent", "wait", "r1", "--timeout", "15s"), "review round broken-off (the runner did not start)", false)
-	f.run(f.command("agent", "ls", "--all"), "r1\treview\tbroken-off", true)
+	f.run(f.command("agent", "ls", "--all"), "r1\tbroken-off", true)
 	if r := f.show("r1"); r.State != headless.BrokenOff || r.Error != "the runner did not start" {
 		t.Fatalf("unpublished review = %+v", r)
 	}

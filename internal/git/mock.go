@@ -25,6 +25,7 @@ type repoState struct {
 	mergedPRs        map[string]bool   // PR number → local HEAD is contained in merged PR
 	merged           map[string]bool   // branch → merged
 	branchExists     map[string]bool   // branch → exists (local or remote)
+	branchTips       map[string]string // branch → commit, for BranchTip
 	deleteBranchErr  bool              // when true, DeleteBranch returns an error
 	repoRoot         string
 	unlandedBranches map[string]bool
@@ -76,6 +77,7 @@ func (m *Mock) repo(path string) *repoState {
 			mergedPRs:      make(map[string]bool),
 			merged:         make(map[string]bool),
 			branchExists:   make(map[string]bool),
+			branchTips:     make(map[string]string),
 			excludeMatches: make(map[string]excludeMatch),
 		}
 		m.repos[path] = r
@@ -166,9 +168,18 @@ func (m *Mock) RemovedWorktrees() []Call {
 	return m.Calls("RemoveWorktree")
 }
 
-// DeletedBranches returns all DeleteBranch calls.
+// DeletedBranches returns all DeleteBranch calls and the DeleteBranchAt
+// calls that deleted their branch, in the order made.
 func (m *Mock) DeletedBranches() []Call {
-	return m.Calls("DeleteBranch")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var result []Call
+	for _, c := range m.calls {
+		if c.Method == "DeleteBranch" || c.Method == "DeleteBranchAt" {
+			result = append(result, c)
+		}
+	}
+	return result
 }
 
 // --- Interface implementation ---
@@ -323,6 +334,51 @@ func (m *Mock) DeleteBranch(repoPath, branchName string) error {
 	if m.repo(repoPath).deleteBranchErr {
 		return fmt.Errorf("mock: delete branch %q failed", branchName)
 	}
+	return nil
+}
+
+// BranchTip returns the commit configured with SetBranchTip, or a
+// stand-in named for the branch.
+func (m *Mock) BranchTip(repoPath, branchName string) (string, error) {
+	m.record("BranchTip", repoPath, branchName)
+	r := m.repo(repoPath)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return r.tip(branchName), nil
+}
+
+// tip is the configured commit of a branch, or a stand-in named for it.
+func (r *repoState) tip(branchName string) string {
+	if tip, ok := r.branchTips[branchName]; ok {
+		return tip
+	}
+	return "tip-of-" + branchName
+}
+
+// SetBranchTip configures the commit a branch points at.
+func (m *Mock) SetBranchTip(repoPath, branchName, tip string) {
+	r := m.repo(repoPath)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r.branchTips[branchName] = tip
+}
+
+// DeleteBranchAt deletes the branch only while it points at tip. A
+// refused call is recorded as DeleteBranchAtRefused.
+func (m *Mock) DeleteBranchAt(repoPath, branchName, tip string) error {
+	r := m.repo(repoPath)
+	m.mu.Lock()
+	if r.deleteBranchErr {
+		m.mu.Unlock()
+		return fmt.Errorf("mock: delete branch %q failed", branchName)
+	}
+	current := r.tip(branchName)
+	m.mu.Unlock()
+	if current != tip {
+		m.record("DeleteBranchAtRefused", repoPath, branchName, tip)
+		return fmt.Errorf("mock: branch %q is at %q, not %q", branchName, current, tip)
+	}
+	m.record("DeleteBranchAt", repoPath, branchName, tip)
 	return nil
 }
 

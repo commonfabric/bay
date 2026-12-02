@@ -3,6 +3,7 @@ package headless
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -26,7 +27,19 @@ func ImplementRoots(worktree string) ([]string, error) {
 	if gitDir == common {
 		return nil, fmt.Errorf("headless implement rounds require a linked git worktree: its git directory is the shared git directory")
 	}
-	return []string{filepath.Join(common, "objects"), filepath.Join(common, "refs"), filepath.Join(common, "logs"), gitDir}, nil
+	roots := []string{filepath.Join(common, "objects"), filepath.Join(common, "refs"), filepath.Join(common, "logs")}
+	// A repository that keeps its refs in the reftable format writes
+	// branch updates there.
+	if info, err := os.Stat(filepath.Join(common, "reftable")); err == nil && info.IsDir() {
+		roots = append(roots, filepath.Join(common, "reftable"))
+	}
+	return append(roots, gitDir), nil
+}
+
+// OwnGitDir returns the worktree's own git folder, which holds its index
+// and HEAD. Two folders in one worktree have the same one.
+func OwnGitDir(worktree string) (string, error) {
+	return gitDirPath(worktree, "--git-dir")
 }
 
 func gitDirPath(worktree, flag string) (string, error) {
@@ -47,23 +60,37 @@ func worktreeHead(worktree string) string {
 
 // Commits returns the oneline log for the HEADs recorded by the runner.
 func (r Record) Commits() (string, error) {
-	if r.HeadBefore == "" || r.HeadAfter == "" || r.HeadBefore == r.HeadAfter {
+	if r.HeadAfter == "" || r.HeadBefore == r.HeadAfter {
 		return "", nil
 	}
+	if r.HeadBefore == "" {
+		// The branch had no commit when the round started.
+		return gitOutput(r.Worktree, "log", "--oneline", "--end-of-options", r.HeadAfter, "--")
+	}
 	return gitOutput(r.Worktree, "log", "--oneline", "--end-of-options", r.HeadBefore+".."+r.HeadAfter, "--")
+}
+
+// repositoryEnv lists the variables that point git at a repository,
+// index or object store other than the one found from the working folder,
+// as `git rev-parse --local-env-vars` prints them.
+var repositoryEnv = []string{
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+	"GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+	"GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+}
+
+func withoutRepositoryEnv(env []string) []string {
+	return slices.DeleteFunc(env, func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(repositoryEnv, name) || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_")
+	})
 }
 
 func gitOutput(worktree string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = worktree
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
-		name, _, _ := strings.Cut(entry, "=")
-		switch name {
-		case "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE":
-			return true
-		}
-		return false
-	})
+	cmd.Env = withoutRepositoryEnv(cmd.Environ())
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError

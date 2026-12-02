@@ -228,10 +228,11 @@ review runs outside tmux. Use `bay agent show "$review"` to see its
 status and files.
 
 To have Codex edit and commit, use `--role implement` and select another
-bay with a linked Git worktree. Add `--dock` if you need to specify the dock.
+bay with a linked Git worktree by its ID, here the `login-bug` bay, `b1002`.
+Add `--dock` if you need to specify the dock.
 
 ```sh
-round=$(bay agent codex --headless --role implement --bay review --brief implement.txt)
+round=$(bay agent codex --headless --role implement --bay b1002 --brief implement.txt)
 bay agent wait "$round" --print
 bay agent show "$round"
 ```

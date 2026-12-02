@@ -82,17 +82,10 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		store := reviewStore()
 		worktree := config.ExpandPath(bay.Path)
 		if role == headless.Implement {
-			callerDock, callerBay, err := eng.ResolveSelf()
-			if err != nil && !errors.Is(err, engine.ErrNotInBay) {
+			if err := checkImplementTarget(eng, dock, bay, worktree); err != nil {
 				return err
-			}
-			if callerDock == dock && callerBay == bay.ID {
-				return fmt.Errorf("cannot run an implement round in the caller's own bay (%s:%s)", dock, bay.ID)
 			}
 			if err := store.CheckWriter(worktree); err != nil {
-				return err
-			}
-			if _, err := headless.ImplementRoots(worktree); err != nil {
 				return err
 			}
 		}
@@ -113,6 +106,56 @@ func addHeadlessCommands(cmd *cobra.Command) {
 	}
 
 	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd())
+}
+
+// checkImplementTarget refuses an implement round in a folder that is not
+// a linked git worktree, and in the caller's own worktree: the one its
+// bay is in, or the one its working folder is in, however either is
+// registered or reached.
+func checkImplementTarget(eng *engine.Engine, dock string, bay *manifest.Bay, worktree string) error {
+	if _, err := headless.ImplementRoots(worktree); err != nil {
+		return err
+	}
+	target, err := headless.OwnGitDir(worktree)
+	if err != nil {
+		return err
+	}
+	refuse := fmt.Errorf("cannot run an implement round in the caller's own worktree (%s:%s)", dock, bay.ID)
+	callerDock, callerBay, selfErr := eng.ResolveSelf()
+	if selfErr != nil && !errors.Is(selfErr, engine.ErrNotInBay) {
+		return selfErr
+	}
+	if callerDock == dock && callerBay == bay.ID {
+		return refuse
+	}
+	var callerFolders []string
+	if wd, err := os.Getwd(); err == nil {
+		callerFolders = append(callerFolders, wd)
+	}
+	if selfErr == nil {
+		if m, err := eng.LoadManifest(); err == nil {
+			if d := m.FindDock(callerDock); d != nil {
+				if b := d.FindBayByID(callerBay); b != nil && b.Path != "" {
+					callerFolders = append(callerFolders, config.ExpandPath(b.Path))
+				}
+			}
+		}
+	}
+	for _, folder := range callerFolders {
+		if own, err := headless.OwnGitDir(folder); err == nil && sameFolder(own, target) {
+			return refuse
+		}
+	}
+	return nil
+}
+
+func sameFolder(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
 }
 
 func headlessTarget(cmd *cobra.Command) (*engine.Engine, string, *manifest.Bay, error) {
@@ -322,7 +365,7 @@ func newReviewListCmd() *cobra.Command {
 			return json.NewEncoder(out).Encode(records)
 		}
 		for _, r := range records {
-			if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%s/%s\n", r.ID(), r.RoundRole(), r.State, r.Dock, r.BayID); err != nil {
+			if _, err := fmt.Fprintf(out, "%s\t%s\t%s/%s\t%s\n", r.ID(), r.State, r.Dock, r.BayID, r.RoundRole()); err != nil {
 				return err
 			}
 		}

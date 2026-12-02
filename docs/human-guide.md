@@ -413,9 +413,12 @@ Your own Codex configuration, its MCP server commands and its hooks run
 outside that sandbox, as they do in any Codex session.
 
 An implement round gives Codex write access to the worktree and adds
-four writable Git folders. These are the shared `objects`, `refs`, and
-`logs` directories and the worktree's own Git directory. Only one
-implement round can hold a worktree at a time. Reviews can run alongside
+the Git folders a commit needs. These are the shared `objects`, `refs`,
+and `logs` directories, the shared `reftable` directory when the
+repository has one, and the worktree's own Git directory. Codex starts
+without the variables that point Git elsewhere, such as `GIT_DIR` and
+`GIT_INDEX_FILE`. Only one implement round can hold a worktree at a
+time, however many bays are registered on folders inside it. Reviews can run alongside
 it. These permissions protect against mistakes and provide no security
 boundary. A process that can write the worktree's own Git directory can
 redirect what Git later runs there. The shared `refs` directory also lets it move
@@ -956,7 +959,7 @@ once Codex starts.
   the Git `HEAD` before and after Codex runs, when available. You can use
   a round number after its bay closes. The commit list requires access
   to the round's worktree.
-- `ls` shows the role and state of each round for the current bay.
+- `ls` shows the number, state, bay and role of each round for the current bay.
   `--all` includes every saved round in the current Bay state, and
   `--json` returns an array of records.
 - `stop` requests a stop and waits up to 15 seconds for the round to

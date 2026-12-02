@@ -68,7 +68,7 @@ func (codexAdapter) conversationID(line []byte) string {
 
 func programEnv() []string {
 	var env []string
-	for _, item := range os.Environ() {
+	for _, item := range withoutRepositoryEnv(os.Environ()) {
 		if strings.HasPrefix(item, "TMUX=") || strings.HasPrefix(item, "TMUX_PANE=") {
 			continue
 		}
