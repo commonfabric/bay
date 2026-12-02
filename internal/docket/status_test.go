@@ -593,6 +593,7 @@ func TestAQuestionIsShownWholeInItsPartsAndOnlyTheFirstThreeAreWhole(t *testing.
 			"       Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead.",
 		"   d6  decided without you, major\n",
 		"   3 decisions not yet acknowledged: 2 major, shown above; 1 further down under \"Decided without\n   you\".",
+		"   1 minor, recorded and not shown here: docket show restart\n",
 		" The other questions, whole\n   q4\n       Rename the file?\n       Context: two scripts read it.\n",
 		" Decided without you\n   d8  decided without you\n       What: Kept the name\n",
 	} {

@@ -603,9 +603,10 @@ func (b *pageBuilder) decide(questions []raised, named bool) []raised {
 }
 
 // acknowledge adds the "Acknowledge" section: the major decisions made
-// without the person, whole, then a line that counts the others. below
+// without the person, whole, then a line that counts the others, and a
+// count of the minor decisions recorded on owner, the page's item. below
 // is how many more wait on the pages of the items beneath an area.
-func (b *pageBuilder) acknowledge(major []raised, normal, below int, named bool) {
+func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int, named bool) {
 	b.heading("Acknowledge")
 	for _, r := range major {
 		b.header(r, named)
@@ -626,6 +627,15 @@ func (b *pageBuilder) acknowledge(major []raised, normal, below int, named bool)
 			count(total, "decision"), len(major), normal)
 	}
 	b.text("dim", text)
+	minor := 0
+	for _, q := range owner.Questions {
+		if q.Minor() {
+			minor++
+		}
+	}
+	if minor > 0 {
+		b.text("dim", fmt.Sprintf("%d minor, recorded and not shown here: docket show %s", minor, owner.Name))
+	}
 	if below > 0 {
 		b.text("dim", fmt.Sprintf("Not counted here: %d not yet acknowledged and not major, on the pages of items beneath this area. \"From below\" says which items.", below))
 	}
@@ -731,7 +741,7 @@ func (b *pageBuilder) item(item Item, state, history string) {
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
 	rest := b.decide(only(open, isKind(KindQuestion)), false)
-	b.acknowledge(major, len(normal), 0, false)
+	b.acknowledge(item, major, len(normal), 0, false)
 	b.try(only(open, isKind(KindTrial)), false)
 	b.later(rest, normal, false)
 	if cut {
@@ -947,7 +957,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
 	rest := b.decide(only(open, isKind(KindQuestion)), true)
-	b.acknowledge(major, len(normal), below, true)
+	b.acknowledge(area, major, len(normal), below, true)
 	b.try(only(open, isKind(KindTrial)), true)
 
 	b.heading("From below")

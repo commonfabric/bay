@@ -1191,7 +1191,8 @@ those first sections is cut short. The page of an item has, from the top:
   "EXCEPTION TO A STATED RULE". The other decisions are further down,
   under "Decided without you". A minor decision
   (`--weight minor`) is recorded and never shown on a page; `docket show`
-  prints it;
+  prints it, and the page counts them (`3 minor, recorded and not shown
+  here`);
 - **Try**: each open trial, with its steps and its keys;
 - **In progress**: each of the item's bays with its lifecycle mark, the
   word and its meaning, and what the item waits on;
