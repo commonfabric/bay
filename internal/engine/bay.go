@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
@@ -158,9 +160,6 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 
 	// Resolve agent args.
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agentName, m)
-	if opts.Prompt != "" {
-		launchArgs = append(append([]string{}, launchArgs...), opts.Prompt)
-	}
 
 	// rollbackWorktree cleans up a worktree on failure.
 	rollbackWorktree := func() {
@@ -200,11 +199,22 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	e.cleanPlaceholders(dockName)
 	e.positionNewWindow(dockName, windowID, "", opts.Background, m)
 
+	// rollbackWindow removes the window and the worktree on failure. A
+	// session that was there before the bay keeps a window; a session made
+	// for the bay ends with it.
+	rollbackWindow := func() {
+		if !sessionCreated {
+			e.keepSessionWithout(dockName, windowID)
+		}
+		_ = e.Tmux.KillWindow(windowID)
+		rollbackWorktree()
+	}
+
 	// Get the first pane in the new window.
-	panes, _ := e.Tmux.ListPanes(windowID)
-	var tmuxPaneID string
-	if len(panes) > 0 {
-		tmuxPaneID = panes[0].ID
+	tmuxPaneID, err := e.firstPane(windowID)
+	if err != nil {
+		rollbackWindow()
+		return nil, err
 	}
 
 	// Launch the initial surface.
@@ -222,10 +232,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		surfaceName = "shell"
 	}
 
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, "", bayPath, agentArgs, launchArgs, false)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, "", bayPath, agentArgs, launchArgs, opts.Prompt, false)
 	if err != nil {
-		_ = e.Tmux.KillWindow(windowID)
-		rollbackWorktree()
+		rollbackWindow()
 		return nil, err
 	}
 	surface.Name = surfaceName
@@ -301,8 +310,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		}
 		return nil
 	}); err != nil {
-		_ = e.Tmux.KillWindow(windowID)
-		rollbackWorktree()
+		rollbackWindow()
 		return nil, err
 	}
 	if finalName != displayName {
@@ -414,6 +422,56 @@ func (e *Engine) closeBayStateWithAdditionalClosingWindows(dockName, bayID strin
 	return result, err
 }
 
+// ErrBayClosedMeanwhile reports that another close removed the bay while
+// this close waited for it.
+var ErrBayClosedMeanwhile = errors.New("closed by another close while this one waited")
+
+func removesWorktree(bay *manifest.Bay, dock *manifest.Dock) bool {
+	return bay != nil && bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && dock.Path != ""
+}
+
+// worktreeLockPath resolves a relative entry from the dock checkout.
+func worktreeLockPath(bay *manifest.Bay, dock *manifest.Dock) (string, error) {
+	path := config.ExpandPath(bay.Path)
+	if path == "" || filepath.IsAbs(path) {
+		return path, nil
+	}
+	checkout := config.ExpandPath(dock.Path)
+	if !filepath.IsAbs(checkout) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		checkout = cwd + "/" + checkout
+	}
+	return strings.TrimRight(checkout, "/") + "/" + path, nil
+}
+
+// reviewBlocksClose reports whether a running review holds the folder a
+// close of the bay would remove. It waits for nothing.
+func (e *Engine) reviewBlocksClose(dockName, bayID string) bool {
+	m, err := e.LoadManifest()
+	if err != nil {
+		return false
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return false
+	}
+	return e.checkWorktreeClose(dock.FindBayByID(bayID), dock) != nil
+}
+
+func (e *Engine) checkWorktreeClose(bay *manifest.Bay, dock *manifest.Dock) error {
+	if !removesWorktree(bay, dock) {
+		return nil
+	}
+	path, err := worktreeLockPath(bay, dock)
+	if err != nil {
+		return nil
+	}
+	return headless.NewStore(e.manifestPath).CheckClose(path)
+}
+
 func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (closeBayResult, error) {
 	m, err := e.LoadManifest()
 	if err != nil {
@@ -523,7 +581,24 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
-	if bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && dock.Path != "" {
+	if removesWorktree(bay, dock) {
+		// The close lock is taken here, after the slow safety checks. It
+		// refuses the close only when a review is running there.
+		store := headless.NewStore(e.manifestPath)
+		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
+			release, err := store.BeginClose(lockPath)
+			if err != nil {
+				return closeBayResult{}, err
+			}
+			defer release()
+			// Another close of this bay may have finished while this
+			// one waited for it.
+			if current, err := e.LoadManifest(); err == nil {
+				if d := current.FindDock(dockName); d == nil || d.FindBayByID(bayID) == nil {
+					return closeBayResult{}, fmt.Errorf("bay %q in dock %q: %w", bayID, dockName, ErrBayClosedMeanwhile)
+				}
+			}
+		}
 		repoPath := config.ExpandPath(dock.Path)
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
 			if !force {
@@ -536,7 +611,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if branchSafeToDelete {
 			_ = e.Git.DeleteBranch(repoPath, bay.Worktree.Branch)
 		}
-		_ = os.Remove(dock.EffectiveWorktreeDir())
+		_ = store.RemoveEmptyFolder(dock.EffectiveWorktreeDir())
 	}
 
 	// Archive the bay. Disambiguate name if it already exists
@@ -991,10 +1066,15 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 	}
 
 	if dryRun {
-		// Dry-run: check dirty/unlanded status but don't mutate anything.
+		// Dry-run checks folder locks and worktree safety.
 		for _, t := range targets {
 			label := t.dock + ":" + t.id
-			bay := m.FindDock(t.dock).FindBayByID(t.id)
+			dock := m.FindDock(t.dock)
+			bay := dock.FindBayByID(t.id)
+			if err := e.checkWorktreeClose(bay, dock); err != nil {
+				skipped = append(skipped, label+" ("+err.Error()+")")
+				continue
+			}
 			if bay != nil && bay.Path != "" && !force {
 				if dirty, err := e.HasBlockingDirtyChanges(bay); err == nil && dirty {
 					skipped = append(skipped, label+" (dirty)")
@@ -1087,7 +1167,13 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 				skipped = append(skipped, label+" (non-home bay skipped)")
 				continue
 			}
-			bay := m.FindDock(t.dock).FindBayByID(t.id)
+			dock := m.FindDock(t.dock)
+			bay := dock.FindBayByID(t.id)
+			if err := e.checkWorktreeClose(bay, dock); err != nil {
+				skipped = append(skipped, label+" ("+err.Error()+")")
+				nonHomeSkipped[t.dock] = true
+				continue
+			}
 			if bay != nil && !manifest.IsHomeBay(bay) && bay.Path != "" && !force {
 				if dirty, err := e.HasBlockingDirtyChanges(bay); err == nil && dirty {
 					skipped = append(skipped, label+" (dirty)")

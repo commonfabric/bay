@@ -390,13 +390,14 @@ func TestAStatusPageAsksTheListToGoToAnItemsWindow(t *testing.T) {
 			t.Errorf("%s: %v", key, a)
 		}
 	}
-	if a := s.Key("enter"); a != Window || s.Current().Name != "sidebar" {
+	// sidebar has two bays, so its window is on the row of its first bay.
+	if a := s.Key("enter"); a != Window || s.Current().Name != "sidebar bay/b8" {
 		t.Errorf("enter: %v on %s", a, s.Current().Name)
 	}
 	for _, key := range []string{"f12", "@", "n", "o"} {
 		s.Key(key)
 	}
-	if a := s.Key("enter"); a != None || s.Current().Name != "sidebar" || s.Notice() == "" {
+	if a := s.Key("enter"); a != None || s.Current().Name != "sidebar bay/b8" || s.Notice() == "" {
 		t.Errorf("an unknown item: %v on %s, notice %q", a, s.Current().Name, s.Notice())
 	}
 	// s switches the right side between status pages and windows.

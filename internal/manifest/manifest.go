@@ -5,6 +5,7 @@ package manifest
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -484,7 +485,7 @@ func (w *WorktreeAttrs) NeedsPRCheck(now int64) bool {
 
 // Surface is the unit of navigation — anything you can focus and jump to.
 type Surface struct {
-	ID      int            `json:"id"`      // unique within bay, stable across renames, never reused
+	ID      int            `json:"id"`      // unique within bay, stable across renames; see nextSurfaceID
 	Name    string         `json:"name"`    // unique within bay; used for fuzzy nav
 	Type    SurfaceType    `json:"type"`    // semantic role: agent, editor, shell, cmd
 	Backend SurfaceBackend `json:"backend"` // interaction model: tmux-pane, gui-app
@@ -493,8 +494,10 @@ type Surface struct {
 	Agent   *string `json:"agent,omitempty"`   // type=agent: agent config key
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
-	// Session is the agent conversation running in the pane, whatever the
-	// surface's type. Nil when none has reported itself.
+	// Session is the agent conversation that last reported itself for the
+	// surface, whatever its type. Nil when none has. While recovery runs, or
+	// after one that was interrupted, it can run in a pane that Tmux does
+	// not have yet.
 	Session *AgentSession `json:"session,omitempty"`
 
 	// Backend-specific. Exactly one non-nil, matching Backend.
@@ -504,7 +507,9 @@ type Surface struct {
 
 // AgentSession is what an agent program reports about the conversation it
 // starts in a pane. The program's process can end without reporting that, so
-// a reader that needs a live one checks PID and Start.
+// a reader that needs a live one checks PID and Start. One that acts on the
+// pane also checks that the dock's session is the live one, as the pane IDs
+// beside the record can be those of an earlier tmux server.
 type AgentSession struct {
 	Program    string `json:"program"`              // "claude"
 	Login      string `json:"login"`                // the login's configuration directory
@@ -1014,13 +1019,7 @@ func (d *Dock) AddDockSurface(s Surface) (int, error) {
 	if d.FindDockSurface(s.Name) != nil {
 		return 0, fmt.Errorf("dock surface %q already exists in dock %q", s.Name, d.Name)
 	}
-	max := 0
-	for _, s := range d.Surfaces {
-		if s.ID > max {
-			max = s.ID
-		}
-	}
-	s.ID = max + 1
+	s.ID = nextSurfaceID(d.Surfaces)
 	d.Surfaces = append(d.Surfaces, s)
 	return s.ID, nil
 }
@@ -1038,15 +1037,39 @@ func (d *Dock) RemoveDockSurface(name string) error {
 
 // --- Surface operations ---
 
-// NextSurfaceID returns the next surface ID (max+1) for the bay.
-func (b *Bay) NextSurfaceID() int {
-	max := 0
-	for _, s := range b.Surfaces {
-		if s.ID > max {
-			max = s.ID
+// SurfaceClock gives the time that new surface IDs are made from, in
+// milliseconds.
+var SurfaceClock = func() int { return int(time.Now().UnixMilli()) }
+
+// SurfaceDraw gives the drawn part of a new surface ID, a number below n.
+var SurfaceDraw = func(n int) int { return rand.IntN(n) }
+
+// surfaceDraws is how many IDs each millisecond has. A surface ID made now
+// has 16 digits and is below 2^53, so a program that reads JSON numbers as
+// doubles reads it exactly until the year 2109.
+const surfaceDraws = 2048
+
+// nextSurfaceID returns the millisecond now times surfaceDraws, plus a
+// drawn number below surfaceDraws; when the surfaces have that ID, the next
+// free one after it. The ID of a closed surface comes back only if the clock
+// reads its millisecond again and the draw lands on it, or on a taken ID
+// just before it.
+func nextSurfaceID(surfaces []Surface) int {
+	taken := make(map[int]bool, len(surfaces))
+	for _, s := range surfaces {
+		taken[s.ID] = true
+	}
+	base, draw := SurfaceClock()*surfaceDraws, SurfaceDraw(surfaceDraws)
+	for i := 0; ; i++ {
+		if id := base + i/surfaceDraws*surfaceDraws + (draw+i)%surfaceDraws; !taken[id] {
+			return id
 		}
 	}
-	return max + 1
+}
+
+// NextSurfaceID returns the next surface ID for the bay.
+func (b *Bay) NextSurfaceID() int {
+	return nextSurfaceID(b.Surfaces)
 }
 
 // FindSurface returns a pointer to the surface with the given name, or nil.

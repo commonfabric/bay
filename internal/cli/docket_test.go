@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -85,16 +86,24 @@ func TestTmuxTextShowsAHashAsItIs(t *testing.T) {
 	}
 }
 
-func TestTheShownRowIsSavedAndReadBack(t *testing.T) {
+func TestTheShownRowAndTheFoldsAreSavedAndReadBack(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bay", "docket-view-row.json")
-	if got := loadShownRow(path); got != "" {
-		t.Errorf("nothing saved: %q", got)
+	if got := loadViewState(path); got.Row != "" || len(got.Folded) != 0 {
+		t.Errorf("nothing saved: %+v", got)
 	}
-	if err := saveShownRow(path, "\x00docket"); err != nil {
+	want := viewState{Row: "\x00docket", Folded: []string{"people", "tooling"}}
+	if err := saveViewState(path, want); err != nil {
 		t.Fatal(err)
 	}
-	if got := loadShownRow(path); got != "\x00docket" {
-		t.Errorf("read back %q", got)
+	if got := loadViewState(path); !reflect.DeepEqual(got, want) {
+		t.Errorf("read back %+v", got)
+	}
+	// A file that holds only a row, as an earlier list wrote it, is read.
+	if err := os.WriteFile(path, []byte(`{"row":"restart"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadViewState(path); got.Row != "restart" || len(got.Folded) != 0 {
+		t.Errorf("an older file: %+v", got)
 	}
 }
 

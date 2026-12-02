@@ -328,6 +328,21 @@ new item), or the dock all bays of its area are in, or else the current
 dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
+With `--role <role>`, `bay start` starts a second session on an item that
+already has a primary bay, such as a reviewer. It gets a bay of its own
+with that role, at the default branch, in the primary bay's dock unless
+`--dock` names another. Its first instruction is `--prompt <text>` or the
+contents of `--prompt-file <file>` (`-` for standard input). The default
+one tells it to read the item's record, to leave State and Handoff to the
+primary session, and to wait for an instruction. A session that must not
+read the record needs an instruction that says so. An item can have several
+bays with the same role; the command names those there are.
+`bay start --show <item> --role <role>` prints the instruction.
+An instruction is refused when it is empty, begins with a dash, is one
+word, holds a zero byte, or has more than 12,000 bytes once quoted for the
+shell, where an apostrophe takes four. Put a long one in a file and write
+"Read <file> and follow it".
+
 #### Lifecycle state
 
 A bay's session can record where the bay's work is with one mark, its
@@ -372,6 +387,30 @@ surfaces — they manage their own windows.
 Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
+
+### Headless reviews
+
+A headless review runs one Codex round with read-only access to a bay's
+worktree. It runs outside tmux and continues after the command or
+conversation that started it exits. A review takes a number such as
+`r12` that is unique within one Bay state directory, selected by
+`XDG_DATA_HOME`. Bay keeps its brief, Codex's event stream, error log,
+and result in that directory.
+
+A waiting or running review blocks removal of its worktree or any
+ancestor worktree for bays sharing the same state, including with
+`--force`. Batch close skips blocked bays and continues with the
+others. Automatic close retries later. Only a running review refuses a
+close. Two closes of the same folder wait for each other for up to 30
+seconds; after that the later close fails and says another close is in
+progress. A close whose bay another close removed while it waited says
+so and exits 0.
+`bay agent ls --all` shows reviews started from other bays, including
+ones registered against the same folder or a folder beneath it.
+
+The read-only sandbox covers the commands Codex runs for the review.
+Your own Codex configuration, its MCP server commands and its hooks run
+outside that sandbox, as they do in any Codex session.
 
 ### Dirty and merged flags
 
@@ -806,6 +845,7 @@ bay new --item <name> [--role <role>]    # create a bay with its item and role
 bay new --background                     # create a bay without switching to it
 bay spinoff <name> ...                   # move a topic to its own item and session
 bay start <item> [--dock <dock>]         # create the item's bay and start an agent
+bay start <item> --role <role> [--prompt <text> | --prompt-file <file>]  # start a second session
 bay start --show <item>                  # what an agent on the item would be given
 bay ls                                   # list bays in current dock
 bay ls --json                            # machine-readable bay list
@@ -871,6 +911,52 @@ bay home                        # focus/create dock checkout shell
 bay restore                     # alias for bay surface restore (undo-close)
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
+
+### Headless review commands
+
+```sh
+bay agent codex --headless --brief review.txt
+bay agent wait r12 --timeout 10m
+bay agent wait r12 --print
+bay agent show r12 --json
+bay agent ls --all
+bay agent stop r12
+```
+
+The start command prints the review number and returns once the runner
+has written its record. If the start times out, Bay requests a stop.
+Use `--brief -` to read the prompt from stdin.
+Pass `--bay ID` and, if needed, `--dock DOCK` to select another bay.
+The bay needs an absolute worktree path. External bays can run reviews
+outside a Git repository.
+`--role review` is the only supported role and is the default.
+`--model MODEL` selects the Codex model. If `load-gate` is on PATH, the
+review shows as `waiting` until the gate admits it, then as `running`
+once Codex starts.
+
+- `wait` prints the result path when one exists. `--print` prints the
+  contents, including any partial result. It exits 0 for `done` and
+  1 for `failed`, `stopped`, `broken-off`, or a timeout. Without
+  `--timeout`, it waits indefinitely.
+- `show` displays the review and its file paths. `--json` prints the
+  record, including its timestamps, exit code, and conversation ID
+  when available. You can use a review number after its bay closes.
+- `ls` shows reviews for the current bay. `--all` includes every saved
+  review in the current Bay state, and `--json` returns an array of records.
+- `stop` requests a stop and waits up to 15 seconds for the review to
+  end. A review at the gate stops before it starts Codex. A running
+  review sends Codex SIGINT and gives it up to 10 seconds to exit
+  before sending SIGKILL. A review whose Codex finished with a result
+  before the stop reached it ends as `done`.
+
+`wait`, `show`, `ls`, and `stop` are reserved program names for
+`bay agent`. Profiles with those names must be renamed before they
+can be launched with `bay agent`.
+
+A stop ends Codex. Any program Codex started and left running may
+continue, with read-only access to the worktree. If the runner is killed
+outright, bay shows the unfinished review as `broken-off`. Codex may
+run on, and bay allows the worktree to close.
 
 ### Config
 
@@ -978,10 +1064,11 @@ session:
   | Mark | Meaning |
   |------|---------|
   | `▾` / `▸` in bold light blue | An area, unfolded / folded |
+  | dim `(12)` after a folded area's name | The fold hides twelve items, at the levels and with the filter the list shows. Areas beneath it are not counted; their items are |
   | orange `▶3` after an area's name | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
   | dim `●`, `‖` or `✓` after an area's name | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
-  | cyan `↳ dock/bay` | One bay of an item that has several |
-  | orange `▶ dock/bay` | That bay waits for you |
+  | cyan `↳ review` | One bay of an item that has several, named by its role in the item. The item's primary bay, which has no role, is `↳ primary`. Two bays of one item with the same role also show their dock and bay, as `↳ client loom/b20`. In the hotlist the item's name comes first, as `↳ google-messages · review` |
+  | orange `▶ review` | That bay waits for you |
   | yellow `?2` | Two questions wait for your answer. On an area's row or the desk's, they are the area's own or the whole tree's own, after the count for everything in it |
   | yellow `✋` | A trial waits for you to try it |
   | red `!` | All work on the item is stopped until you answer |
@@ -997,8 +1084,14 @@ session:
   empty on the desk's row, and left out of a pane of one or two lines. A
   search that matches a title only is highlighted there.
 
-  The dim line at the foot of the list is not a row. It reads `? help`,
-  and it says the list's mode only when that is not the default: `(fb)`
+  The dim line at the foot of the list is not a row. It reads `? help`
+  while the keyboard is in the list. While the keyboard is in another
+  pane, or the terminal is not the window in front, it reads
+  `Option-h to type here` in place of `? help`. A status page does the same
+  with its line of keys, which reads `Option-l to type here` while the
+  keyboard is elsewhere. So only the pane that takes what you type shows
+  its keys. This needs tmux's `focus-events` option to be on; with it
+  off, both panes always show their keys. The line also says the list's mode only when that is not the default: `(fb)`
   when the front and back levels are shown and `(fbs)` when shelved items
   are shown too, a filter, a search (`/text 2 of 5`), or that every area
   is unfolded. At its right end it repeats what the desk's row says, so
@@ -1044,13 +1137,16 @@ session:
 - The right side shows the bay window of the item chosen in the list, with
   all of that window's panes. An item with no bay window shows its status
   page, and `s` shows the status page of any row (see below).
+  The row of an item with more than one bay always shows the item's status
+  page. Each bay has a row of its own below it, which shows that bay's
+  window.
   Closing a bay with `bay close` takes the bay off the docket items that
   name it and notes it in each item's history. `docket doctor` lists the
   open items whose bay does not exist or has no window.
   An area that has a bay of its own shows that bay. An area without one
   shows its status page.
-  When the cursor is on an item that lists its bays, the row that the
-  right side shows is shaded grey.
+  When `B` lists the one bay of an item and the cursor is on the item, the
+  bay's row is shaded grey: it is the row that the right side shows.
   When the cursor is on a row of the hotlist, the row in the tree that `o`
   goes to has a dim grey background. When the cursor is on a row in the tree
   that is in the hotlist, its hotlist row has it. A row that is not in the
@@ -1172,7 +1268,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
 | `x` | Close the item or area under the cursor: then `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it. Esc gives up. An item or area with open items under it is not closed, including items at levels not shown, and neither is an item that lists more than one bay. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
-| `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on an item that has a bay of its own, on a closed item and on the desk. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row |
+| `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the cursor goes to the new bay's row, which an area has only while `B` shows all bays |
 | `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. `y` confirms |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
@@ -1181,7 +1277,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + back, then front + back + shelved |
-| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page |
+| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page, and so does the row of an item with more than one bay |
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |
@@ -1192,7 +1288,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `-` | Go to the row's parent: from a bay's row to its item, from an item or an area to the item or area it is under, and from a row at the top of the tree to the desk. A row of the hotlist goes to what holds its item in the tree. A parent that is not in the list is brought in as a jump to a mark brings a row in. `''` goes back to the row you left |
 | `!` | Go to the desk's row and show the status page for the whole tree, whatever the right side was showing. `!` again returns the cursor to the row it left and the right side to what it showed, a window or a page. `''` returns too. Moving the cursor off the desk's row ends it |
 | `?` | Show the help |
-| `q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running |
+| `Q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running. `q` does nothing but say so |
 
 Keys from either side of the `_docket` session:
 
@@ -1214,7 +1310,7 @@ Keys from either side of the `_docket` session:
 | `Option+M` and a letter | Mark the row the right side shows, as `m` does; the same mark again takes it off |
 | `Option+1` to `Option+9` | Go to that row of the hotlist, as `1` to `9` do |
 | `Option+d` | Move between the list and the right side |
-| `Option+D` | Leave the view, as `q` does |
+| `Option+D` | Leave the view, as `Q` does |
 
 The keys that move the cursor, fold, or use marks from either side work
 while the list is collapsed and while a pane of the view is zoomed. When the list cannot be
@@ -1244,7 +1340,9 @@ removes them when it saves. It keeps the list's width in
 `docket-view-width.json` in bay's data folder. The row the right side
 shows is kept in `docket-view-row.json` in bay's data folder, so that a
 list that starts again puts its cursor back on that row; a row whose
-level the list does not show as it starts is brought in. It writes
+level the list does not show as it starts is brought in. The same file
+keeps the areas that are folded, so that a list that starts again folds
+them again; an area above the row it returns to is unfolded. It writes
 nothing else.
 
 ### Infrastructure
@@ -1617,14 +1715,21 @@ after an agent was killed. A closed bay's records are kept in the archive,
 marked the same way.
 
 The record is missing in three cases: an agent is stopped (Ctrl-Z), another
-is run in the same pane and ends, and the first is continued; another bay
-command holds the manifest for half a second while the hook runs; or bay
-takes more than 3 seconds to save a pane it has just opened. The last
-case includes `bay recover`, which saves a dock's panes after all its bays:
-when it is slow after a tmux restart, the agents it restarts can have no
-record until their next session start (`/clear`, `/resume`, a compaction or a
-restart of Claude). The hook waits only in a pane that bay started a command in. It
-does not wait in a pane that you or Claude's agent teams open with tmux. It
+is run in the same pane and ends, and the first is continued; other bay
+commands hold the manifest for 3 seconds while the hook runs, such as many
+agents starting at once in panes that recovery has not saved; or bay
+takes more than 3 seconds to save a pane it has just opened. `bay recover`
+saves a dock's panes after all its bays; until then the hook finds the surface
+by an address that recovery wrote on the pane. A record is still missing when
+the agent was recovered by an older `bay`, when that bay could not be
+recovered, when another `bay recover` started in the dock's session, or when the pane's
+window is also linked into another tmux session. When tmux does not answer the
+hook within 250 ms in such a pane, the hook fails and says so. A `bay recover`
+that cannot name itself on the dock's session stops for that dock, and says
+so; run it again.
+Two `bay recover` at once can also leave a running conversation recorded
+beside the other one's pane. The hook waits
+only in a pane that bay started a command in. It does not wait in a pane that you or Claude's agent teams open with tmux. It
 waits when tmux cannot say which of these a pane is. A pane opened by a `bay`
 from before this mark counts as one you opened, so the first record of an
 agent that starts before its pane is saved is missing there.
