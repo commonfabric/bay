@@ -170,7 +170,7 @@ func StartRefusal(items map[string]Item, name string, f StartFacts) string {
 		return name + " is closed; reopen it first: docket reopen " + name
 	}
 	for _, s := range item.Sites {
-		if s.Kind == "bay" && !item.Helpers[s.Ref] {
+		if s.Kind == "bay" && item.Roles[s.Ref] == "" {
 			return name + " already has a bay, " + s.Ref
 		}
 	}

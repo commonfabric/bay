@@ -48,7 +48,7 @@ func TestSecondSessionNamesTheBaysThatHaveItsRole(t *testing.T) {
 	items, f := startTree()
 	rules := items["rules"]
 	rules.Sites = append(rules.Sites, Site{Kind: "bay", Ref: "loom/b9"}, Site{Kind: "bay", Ref: "labs/b8"})
-	rules.Helpers = map[string]bool{"loom/b9": true, "labs/b8": true}
+	rules.Roles = map[string]string{"loom/b9": "review", "labs/b8": "review"}
 	items["rules"] = rules
 	// loom/b7 has the role on another item.
 	f.Roles = map[string]string{"loom/b9": "review", "labs/b8": "review", "loom/b7": "review"}

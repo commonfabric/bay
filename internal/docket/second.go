@@ -28,7 +28,7 @@ type secondPrompt struct {
 // primaryBay returns the item's primary bay, or "".
 func (i Item) primaryBay() string {
 	for _, ref := range i.BayRefs() {
-		if !i.Helpers[ref] {
+		if i.Roles[ref] == "" {
 			return ref
 		}
 	}

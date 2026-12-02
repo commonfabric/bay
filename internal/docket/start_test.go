@@ -40,7 +40,7 @@ func startTree() (map[string]Item, StartFacts) {
 	shut.Status = "closed"
 	items["shut"] = shut
 	helped := items["helped"]
-	helped.Helpers = map[string]bool{"loom/b2": true}
+	helped.Roles = map[string]string{"loom/b2": "helper"}
 	items["helped"] = helped
 	again := items["again"]
 	again.Aliases = []string{"before"}
