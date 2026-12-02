@@ -1,0 +1,240 @@
+package docket
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/commonfabric/bay/internal/headless"
+	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+)
+
+func reviewTexts(s *Sidebar) []string {
+	var texts []string
+	for _, row := range s.Rows() {
+		if !row.selectable() {
+			texts = append(texts, Line{Spans: rowSpans(row)}.String())
+		}
+	}
+	return texts
+}
+
+func TestReviewRowsFollowTheItemsBaysAndLeaveTheirMarksAlone(t *testing.T) {
+	s := NewSidebar(tree())
+	before := slices.Clone(s.Rows())
+	now := time.Now()
+	fourMinutesAgo := now.Add(-4 * time.Minute)
+	twentyMinutesAgo := now.Add(-20 * time.Minute)
+	fiftyMinutesAgo := now.Add(-50 * time.Minute)
+	s.setReviews([]headless.Record{
+		{Number: 9, Dock: "loom", BayID: "b19", State: headless.Failed, Ended: &fiftyMinutesAgo},
+		{Number: 10, Dock: "bay", BayID: "b7", State: headless.Waiting, Created: fiftyMinutesAgo},
+		{Number: 11, Dock: "loom", BayID: "b7", State: headless.Done, Ended: &twentyMinutesAgo},
+		{Number: 12, Dock: "bay", BayID: "b8", State: headless.Running, Created: fiftyMinutesAgo, Started: &fourMinutesAgo},
+	}, now)
+	lines, _ := s.RenderLines(60, 15)
+	var got []string
+	for k, row := range s.Rows() {
+		if row.selectable() {
+			got = append(got, row.Name)
+		} else {
+			got = append(got, lines[k].String())
+		}
+	}
+	want := []string{DeskRow, "people", "restart", "    r11 review done 20m ago", "tooling",
+		"sidebar", "sidebar bay/b8", "sidebar loom/b19", "    r12 review running 4m", "    r9 review failed 50m ago"}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows = %q\nwant   %q", got, want)
+	}
+	for text, style := range map[string]string{"r11 review done": "dim", "r12 review running": "", "r9 review failed": "blocking"} {
+		found := false
+		for _, line := range lines {
+			found = found || slices.Contains(line.Spans, Span{"    " + text, style})
+		}
+		if !found {
+			t.Errorf("%q has no %q span", text, style)
+		}
+	}
+	if got := slices.DeleteFunc(slices.Clone(s.Rows()), func(r Row) bool { return !r.selectable() }); !reflect.DeepEqual(got, before) {
+		t.Errorf("item and bay rows changed from %+v to %+v", before, got)
+	}
+}
+
+func TestReviewRowsShowFiveRecentOrActiveReviewsWithAnOverflowCount(t *testing.T) {
+	s := NewSidebar(tree())
+	now := time.Now()
+	old := now.Add(-2 * time.Hour)
+	hourAgo := now.Add(-time.Hour)
+	justUnder := hourAgo.Add(time.Second)
+	broken := now.Add(-2 * time.Minute)
+	records := []headless.Record{
+		{Number: 1, Dock: "bay", BayID: "b8", State: headless.Running, Started: &old},
+		{Number: 2, Dock: "loom", BayID: "b19", State: headless.Waiting, Created: old},
+		{Number: 3, Dock: "bay", BayID: "b8", State: headless.Stopped, Ended: &justUnder},
+		{Number: 4, Dock: "bay", BayID: "b8", State: headless.Done, Ended: &justUnder},
+		{Number: 5, Dock: "loom", BayID: "b19", State: headless.Failed, Ended: &justUnder},
+		{Number: 6, Dock: "bay", BayID: "b8", State: headless.Waiting, Created: old},
+		{Number: 7, Dock: "loom", BayID: "b19", State: headless.BrokenOff, Started: &broken},
+		{Number: 8, Dock: "bay", BayID: "b8", State: headless.Done, Ended: &hourAgo},
+		{Number: 9, Dock: "loom", BayID: "b19", State: headless.Failed, Ended: &old},
+		{Number: 10, Dock: "loom", BayID: "b19", State: headless.BrokenOff, Created: old},
+	}
+	s.setReviews(records, now)
+	want := []string{"    r7 review broken off started 2m ago", "    r6 review waiting 2h", "    r5 review failed 59m ago",
+		"    r4 review done 59m ago", "    r3 review stopped 59m ago", "    and 2 more"}
+	if got := reviewTexts(s); !slices.Equal(got, want) {
+		t.Errorf("reviews = %q\nwant      %q", got, want)
+	}
+	s.setReviews(records, now.Add(time.Second))
+	want = []string{"    r7 review broken off started 2m ago", "    r6 review waiting 2h", "    r2 review waiting 2h", "    r1 review running 2h"}
+	if got := reviewTexts(s); !slices.Equal(got, want) {
+		t.Errorf("after expiration = %q\nwant               %q", got, want)
+	}
+}
+
+func TestFoldingHidesReviewsOfTheAreaAndItsItems(t *testing.T) {
+	items := tree()
+	area := items["tooling"]
+	area.Sites = []Site{{"bay", "bay/b9"}}
+	items[area.Name] = area
+	s := NewSidebar(items)
+	now := time.Now()
+	s.setReviews([]headless.Record{
+		{Number: 1, Dock: "bay", BayID: "b9", State: headless.Waiting, Created: now},
+		{Number: 2, Dock: "bay", BayID: "b8", State: headless.Waiting, Created: now},
+	}, now)
+	want := []string{"  r1 review waiting 0s", "    r2 review waiting 0s"}
+	if got := reviewTexts(s); !slices.Equal(got, want) {
+		t.Fatalf("unfolded = %q, want %q", got, want)
+	}
+	if !s.ReturnTo("tooling") {
+		t.Fatal("tooling is missing")
+	}
+	s.Key(" ")
+	if got := reviewTexts(s); len(got) != 0 {
+		t.Errorf("folded = %q", got)
+	}
+	s.Key(" ")
+	if got := reviewTexts(s); !slices.Equal(got, want) {
+		t.Errorf("unfolded again = %q, want %q", got, want)
+	}
+}
+
+func TestReviewRowsAreSkippedByTheCursor(t *testing.T) {
+	items := tree()
+	area := items["tooling"]
+	area.Sites = []Site{{"bay", "bay/b9"}}
+	items[area.Name] = area
+	s := NewSidebar(items)
+	now := time.Now()
+	s.setReviews([]headless.Record{
+		{Number: 1, Dock: "loom", BayID: "b7", State: headless.Waiting, Created: now},
+		{Number: 2, Dock: "bay", BayID: "b9", State: headless.Waiting, Created: now},
+		{Number: 3, Dock: "loom", BayID: "b19", State: headless.Waiting, Created: now},
+	}, now)
+	s.SetHotlist([]string{"restart", "sidebar"})
+	if a := s.Key("2"); a != Show || !s.Current().HotRow || s.Current().Name != "sidebar" {
+		t.Fatalf("2: action %v, row %+v", a, s.Current())
+	}
+	for _, c := range []struct{ key, row string }{
+		{"1", "restart"}, {"n", "sidebar"}, {"o", "sidebar"}, {"G", "sidebar loom/b19"}, {"n", "sidebar loom/b19"},
+		{"j", "sidebar loom/b19"}, {"K", DeskRow}, {"J", "sidebar loom/b19"},
+		{"1", "restart"}, {"o", "restart"}, {"j", "tooling"}, {"k", "restart"},
+		{"down", "tooling"}, {"up", "restart"}, {"j", "tooling"}, {"j", "sidebar"}, {"p", "sidebar"},
+		{"r", "restart"},
+	} {
+		if row, _, _ := press(s, c.key); row != c.row {
+			t.Fatalf("%q: on %q, want %q", c.key, row, c.row)
+		}
+	}
+	if hits := s.searchHits("review waiting", s.levels); len(hits) != 0 {
+		t.Errorf("review text matched search: %v", hits)
+	}
+	for _, key := range strings.Split("/sidebar", "") {
+		s.Key(key)
+	}
+	s.Key("enter")
+	s.Key("n")
+	if got := s.Current().Name; got != "sidebar" {
+		t.Errorf("search for sidebar reached %q", got)
+	}
+	s.RenderLines(60, 20)
+	for k, row := range s.Rows() {
+		if !row.selectable() {
+			if a := s.Click(k, 4); a != None || s.Current().Name != "sidebar" {
+				t.Errorf("click on %q: action %v, cursor on %q", row.review.label.Text, a, s.Current().Name)
+			}
+		}
+	}
+}
+
+func TestCursorSkipsAReviewWhenItsItemLeavesTheList(t *testing.T) {
+	items := tree()
+	s := NewSidebar(items)
+	now := time.Now()
+	s.setReviews([]headless.Record{{Number: 1, Dock: "loom", BayID: "b7", State: headless.Waiting, Created: now}}, now)
+	s.ReturnTo("sidebar")
+	delete(items, "sidebar")
+	delete(items, "tooling")
+	s.SetItems(items)
+	if got := s.Current().Name; got != "restart" {
+		t.Errorf("cursor on %q after reload, want restart", got)
+	}
+}
+
+func TestReviewReadErrorLeavesTheRestOfTheListAsBefore(t *testing.T) {
+	stateDir := t.TempDir()
+	itemDir := filepath.Join(stateDir, "items", "restart")
+	if err := os.MkdirAll(itemDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	item := `{"name":"restart","kind":"goal","status":"open","sites":[{"kind":"bay","ref":"loom/b7"}]}`
+	if err := os.WriteFile(filepath.Join(itemDir, "item.json"), []byte(item), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bayDir := t.TempDir()
+	manifestPath := filepath.Join(bayDir, "manifest.json")
+	if err := manifesttest.Save(manifestPath, &manifest.Manifest{Version: manifest.CurrentVersion, Docks: []manifest.Dock{
+		{Name: "loom", Bays: []manifest.Bay{{ID: "b2", Item: "restart"}}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := LoadItemsWithBays(stateDir, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSidebar(items)
+	s.ReturnTo("restart")
+	before := slices.Clone(s.Rows())
+	reviewDir := filepath.Join(bayDir, "headless", "reviews", "r1")
+	if err := os.MkdirAll(reviewDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ended := time.Now()
+	data, err := json.Marshal(headless.Record{Number: 1, Dock: "loom", BayID: "b2", State: headless.Done, Ended: &ended})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(reviewDir, "record.json")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !s.RefreshReviews(manifestPath) || len(reviewTexts(s)) != 1 {
+		t.Fatalf("did not load the review next to the manifest: %q", reviewTexts(s))
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !s.RefreshReviews(manifestPath) || !reflect.DeepEqual(s.Rows(), before) || s.Current().Name != "restart" {
+		t.Errorf("after the read error: rows %+v, cursor on %q", s.Rows(), s.Current().Name)
+	}
+	if s.RefreshReviews(manifestPath) {
+		t.Error("a second read error reported a change")
+	}
+}
