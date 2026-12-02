@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/git"
@@ -19,9 +18,6 @@ import (
 
 // Engine is the core coordinator for all bay operations.
 type Engine struct {
-	// looking counts the checks that LookWithin stopped waiting for.
-	looking sync.WaitGroup
-
 	Config       *config.Config
 	Tmux         tmux.Interface
 	Git          git.Interface

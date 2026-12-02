@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
@@ -755,7 +756,7 @@ func (e *Engine) LookWithin(dockName, bayID string, limit time.Duration) (Look, 
 		err  error
 	}
 	done := make(chan result, 1)
-	e.looking.Go(func() {
+	looking.Go(func() {
 		m, err := e.LoadManifest()
 		if err != nil {
 			done <- result{err: err}
@@ -777,8 +778,11 @@ func (e *Engine) LookWithin(dockName, bayID string, limit time.Duration) (Look, 
 	}
 }
 
+// looking counts the checks that LookWithin stopped waiting for.
+var looking sync.WaitGroup
+
 // Settle waits for the checks that LookWithin stopped waiting for.
-func (e *Engine) Settle() { e.looking.Wait() }
+func (e *Engine) Settle() { looking.Wait() }
 
 // LossRefusal stops a close that would lose something.
 type LossRefusal struct{ Block *manifest.CloseBlock }

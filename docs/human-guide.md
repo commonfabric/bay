@@ -536,7 +536,7 @@ The bays of an item that `docket close` marked are left to this. When
 their last window goes away they are not closed a minute later, as other
 bays are. While docket cannot be read, no bay that names an item is.
 
-Closing can lose work unseen in three cases:
+Closing can lose work unseen in four cases:
 
 - A file written, or an item reopened, between the last check and the
   removal. As it removes the worktree, git refuses when it shows a new or
@@ -547,6 +547,11 @@ Closing can lose work unseen in three cases:
   passes the checks above.
 - You agreed to lose an ignored file over 64 MB, and before the removal it
   changed without changing its size or modification time.
+- Someone deletes a branch on the remote in the moment between bay's last
+  question to the remote and what bay does on its answer: deleting the local
+  branch whose commits that remote branch held, or removing a worktree whose
+  HEAD is detached at a commit that only that remote branch held. bay asks the
+  remote again immediately before each, so the moment is short.
 
 Nothing is closed this way when bay or docket uses other data than the
 default (`HOME`, `XDG_DATA_HOME`, `DOCKET_STATE`), or when the monitor does not
