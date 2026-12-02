@@ -617,17 +617,17 @@ func (b *pageBuilder) acknowledge(major []raised, normal, below int, named bool)
 	case total == 0:
 		text = "Nothing decided without you waits here."
 	case len(major) == 0:
-		text = fmt.Sprintf("%s made without you, none major. Each is further down under \"Decided without you\".",
+		text = fmt.Sprintf("%s not yet acknowledged, none major. Each is further down under \"Decided without you\".",
 			count(normal, "decision"))
 	case normal == 0:
-		text = fmt.Sprintf("%s made without you, shown above.", count(total, "major decision"))
+		text = fmt.Sprintf("%s not yet acknowledged, shown above.", count(total, "major decision"))
 	default:
-		text = fmt.Sprintf("%s made without you: %d major, shown above; %d further down under \"Decided without you\".",
+		text = fmt.Sprintf("%s not yet acknowledged: %d major, shown above; %d further down under \"Decided without you\".",
 			count(total, "decision"), len(major), normal)
 	}
 	b.text("dim", text)
 	if below > 0 {
-		b.text("dim", fmt.Sprintf("Not counted here: %d that are not major, on the pages of items beneath this area. \"From below\" says which items.", below))
+		b.text("dim", fmt.Sprintf("Not counted here: %d not yet acknowledged and not major, on the pages of items beneath this area. \"From below\" says which items.", below))
 	}
 }
 

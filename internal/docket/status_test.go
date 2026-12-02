@@ -502,7 +502,7 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
        Keys: a types an answer. Enter goes to its item.
 
  Acknowledge
-   a decision made without you, none major. Each is further down under "Decided without you".
+   a decision not yet acknowledged, none major. Each is further down under "Decided without you".
 
  Try
    t2  trial · 2d ago
@@ -592,7 +592,7 @@ func TestAQuestionIsShownWholeInItsPartsAndOnlyTheFirstThreeAreWhole(t *testing.
 		"   d5  decided without you, major\n       What: Wrote during a read\n       Why: the rule cannot hold here\n" +
 			"       Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead.",
 		"   d6  decided without you, major\n",
-		"   3 decisions made without you: 2 major, shown above; 1 further down under \"Decided without you\".",
+		"   3 decisions not yet acknowledged: 2 major, shown above; 1 further down under \"Decided without\n   you\".",
 		" The other questions, whole\n   q4\n       Rename the file?\n       Context: two scripts read it.\n",
 		" Decided without you\n   d8  decided without you\n       What: Kept the name\n",
 	} {
@@ -700,8 +700,8 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
        What: Dropped the cache
        Why: it was stale
        Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead.
-   2 decisions made without you: 1 major, shown above; 1 further down under "Decided without you".
-   Not counted here: 3 that are not major, on the pages of items beneath this area. "From below" says which items.
+   2 decisions not yet acknowledged: 1 major, shown above; 1 further down under "Decided without you".
+   Not counted here: 3 not yet acknowledged and not major, on the pages of items beneath this area. "From below" says which items.
 
  Try
    restart t2  trial · 2d ago
