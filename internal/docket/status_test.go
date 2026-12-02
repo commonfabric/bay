@@ -1308,3 +1308,18 @@ func TestAnAreasStatusPageBeginsWithItsPurposeAndOneLineForEachItemThatNeedsTheP
 		t.Errorf("the page of an area in which nothing waits:\n%s", text)
 	}
 }
+
+func TestAStatusPageShowsTheLinesAboutItsSessionUnderTheMark(t *testing.T) {
+	src := statusState(t)
+	src.Session = []string{"area session: idle 4m", "3 reports"}
+	for _, name := range []string{"people", "restart"} {
+		page, err := StatusPage(src, name, 200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(pageText(page), "\n")
+		if !strings.Contains(lines[2], "need") || lines[3] != " area session: idle 4m" || lines[4] != " 3 reports" {
+			t.Errorf("the page of %s begins:\n%s", name, strings.Join(lines[:6], "\n"))
+		}
+	}
+}

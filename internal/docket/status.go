@@ -52,6 +52,9 @@ type PageSource struct {
 	Ages map[string]Age
 	// Start is what decides whether a session can be started for an item.
 	Start StartFacts
+	// Session holds lines about the session of the item or area the page
+	// is for. The page shows them under the line with the item's mark.
+	Session []string
 }
 
 // pageBuilder collects the lines of a page.
@@ -201,6 +204,14 @@ func (b *pageBuilder) closedEntries(item Item) bool {
 func (b *pageBuilder) standingLine(stand Standing) {
 	symbol, style := stand.Mark.Symbol()
 	b.indented(style, "", symbol+" "+stand.Words())
+	b.sessionLines()
+}
+
+// sessionLines adds the lines about the session of the page's item.
+func (b *pageBuilder) sessionLines() {
+	for _, text := range b.src.Session {
+		b.indented("dim", "", text)
+	}
 }
 
 // sinceWhen says how long ago a time was, or "never" when none is known.
@@ -621,6 +632,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 		where = " in the whole tree"
 	}
 	b.indented(style, "", symbol+" "+strings.Replace(tally.Words(), " here", where, 1))
+	b.sessionLines()
 
 	if area.Name == RootItem {
 		if alerts := area.OpenEntries(KindAlert); len(alerts) > 0 {
