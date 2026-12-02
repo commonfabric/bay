@@ -452,3 +452,17 @@ func TestAFailedStartAndTheDocksSession(t *testing.T) {
 		}
 	}
 }
+
+func TestStartPromptContinuesTheWork(t *testing.T) {
+	prompt := startPrompt("search")
+	for _, unwanted := range []string{"design discussion", "do not build"} {
+		if strings.Contains(prompt, unwanted) {
+			t.Errorf("an item's first instruction still says %q", unwanted)
+		}
+	}
+	for _, want := range []string{"docket show search", "continue the work", "docket decided", "a design decision the record does not settle, a trial, or a problem that blocks the work"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("an item's first instruction lacks %q", want)
+		}
+	}
+}

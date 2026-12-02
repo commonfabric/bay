@@ -317,7 +317,9 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 
 `bay start <item>` creates a bay for an open item or area that has no
 primary bay, and starts an agent that begins from the item's record. The
-window you are in stays. It also works for an item whose last bay was
+agent is told to say where the work stands, continue it, and ask you only
+for a design decision the record does not settle, a trial, or a problem
+that blocks it. The window you are in stays. It also works for an item whose last bay was
 closed; the new bay begins at the default branch as last fetched, or with
 `--branch <branch>` at a branch the closed bay left. `bay start --show <item>` prints what the
 agent would be given: its first instruction and the item's record,

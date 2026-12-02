@@ -744,6 +744,10 @@ original and when its item closes; longer conversations are fine.
 
 Start a session for a docket item: create its bay, without leaving the
 current window, and start an agent that begins from the item's record.
+The agent is told to say where the work stands and continue it: to make
+ordinary decisions itself, record the questionable ones with `docket
+decided`, and ask Mike only for a design decision the record does not
+settle, a trial, or a problem that blocks the work.
 
 ```
 bay start view-search               # create the bay and start the agent
