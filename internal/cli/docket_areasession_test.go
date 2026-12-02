@@ -323,6 +323,15 @@ func TestRunTellNeverTypesAnOldMessage(t *testing.T) {
 	if err := os.WriteFile(tellFile("tooling", ".log.999999.tmp"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A line cut short by a killed writer ends the log.
+	torn, err := os.OpenFile(tellFile("tooling", ".log"), os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := torn.WriteString(`{"id":"torn","area":"tool`); err != nil {
+		t.Fatal(err)
+	}
+	torn.Close()
 	f := &fakeTeller{found: session}
 	if _, err := runTell(f.teller(time.Now(), true), "tooling", "today", fromMike, "m"); err != nil {
 		t.Fatal(err)

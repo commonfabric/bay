@@ -638,17 +638,26 @@ func findTell(msgs []tellStatus, id string) (tellStatus, bool) {
 }
 
 // writeTellStatus adds st to the log of its area, as one line written at
-// once, so that the log holds every change to every message.
+// once, so that the log holds every change to every message. When the log
+// ends in a line cut short, as by a killed writer, a line break is written
+// first, so that st is not joined to it.
 func writeTellStatus(st tellStatus) error {
 	if err := os.MkdirAll(tellDir(), 0o755); err != nil {
 		return err
 	}
 	data, _ := json.Marshal(st)
-	f, err := os.OpenFile(tellFile(st.Area, ".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(tellFile(st.Area, ".log"), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(data, '\n'))
+	line := append(data, '\n')
+	if info, err := f.Stat(); err == nil && info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, info.Size()-1); err == nil && last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
+	_, err = f.Write(line)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
