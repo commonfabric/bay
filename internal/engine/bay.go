@@ -12,6 +12,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // BayNewOptions are options for creating a new bay.
@@ -354,7 +355,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 				newName := uniqueBayName(dock, bay, abbreviateBranch(opts.Branch))
 				if newName != bay.Name {
 					bay.Name = newName
-					e.updateWindowNames(bay, "")
+					e.updateWindowNames(ownerOf(dock), bay, "")
 				}
 			}
 			return nil
@@ -393,8 +394,29 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 }
 
 type closeBayResult struct {
-	windowIDs   []string
+	windowIDs []string
+	// owner is the dock's session as it was recorded with windowIDs.
+	owner       tmux.Owner
 	dismissDock bool
+}
+
+// killClosed kills what a closed bay had in tmux: the dock's session when
+// the close dismisses the dock, and the bay's windows otherwise. It warns
+// when they are of another session than the bay was recorded in.
+func (e *Engine) killClosed(dockName, bayID string, result closeBayResult) {
+	leftOpen := false
+	if result.dismissDock {
+		leftOpen = e.killSessionOf(result.owner)
+	} else {
+		keep := e.ensureHomeIfLastWindow
+		if manifest.IsReservedBayID(bayID) {
+			keep = nil
+		}
+		leftOpen = e.killWindowsOf(result.owner, result.windowIDs, keep)
+	}
+	if leftOpen {
+		e.warnLeftOpen("the bay "+dockName+":"+bayID, dockName)
+	}
 }
 
 // closeBayState does the safety checks, worktree removal, archive,
@@ -543,11 +565,12 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Collect window IDs (deduped) the caller should kill once all
 	// manifest state is persisted.
 	windowIDs := windowIDsForBay(bay)
+	owner := ownerOf(dock)
 
 	if bay.Type == manifest.BayTypeHome {
 		closingWindowIDs := append([]string{}, windowIDs...)
 		closingWindowIDs = append(closingWindowIDs, additionalClosingWindowIDs...)
-		dismissDock, err := e.homeCloseWouldDismissDock(dockName, closingWindowIDs)
+		dismissDock, err := e.homeCloseWouldDismissDock(dock, closingWindowIDs)
 		if err != nil {
 			if !force {
 				return closeBayResult{}, err
@@ -575,7 +598,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}); err != nil {
 			return closeBayResult{}, err
 		}
-		return closeBayResult{windowIDs: windowIDs, dismissDock: dismissDock}, nil
+		return closeBayResult{windowIDs: windowIDs, owner: owner, dismissDock: dismissDock}, nil
 	}
 
 	// Remove worktree from disk. This is destructive of the worktree
@@ -643,11 +666,17 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
 		}
+		// The windows to kill are those the record has now, with the
+		// session it has now. A recovery may have saved other ones since
+		// the bay was read.
+		if now := dock.FindBayByID(bayID); now != nil {
+			windowIDs, owner = windowIDsForBay(now), ownerOf(dock)
+		}
 		return dock.RemoveBay(bayID)
 	}); err != nil {
 		return closeBayResult{}, err
 	}
-	return closeBayResult{windowIDs: windowIDs}, nil
+	return closeBayResult{windowIDs: windowIDs, owner: owner}, nil
 }
 
 // HasUnlandedCommits reports whether committed work in bay is not safely
@@ -933,18 +962,12 @@ func (e *Engine) BayClose(dockName, bayID string, force bool) error {
 	if err != nil {
 		return err
 	}
-	if result.dismissDock {
-		_ = e.Tmux.KillSession(dockName)
-		return nil
-	}
 	// Manifest is saved. Now kill the windows — bay may die mid-call if
 	// it's running in one of these panes, but the user-visible state is
 	// already correct.
-	for _, id := range result.windowIDs {
-		if !manifest.IsReservedBayID(bayID) {
-			e.ensureHomeIfLastWindow(dockName, id)
-		}
-		_ = e.Tmux.KillWindow(id)
+	e.killClosed(dockName, bayID, result)
+	if result.dismissDock {
+		return nil
 	}
 
 	// Re-evaluate tab name lengths now that bay count changed.
@@ -1007,7 +1030,7 @@ func (e *Engine) BayCloseAllWouldDismissDock(dockName string) (bool, error) {
 	if !hasHome {
 		return false, nil
 	}
-	return e.homeCloseWouldDismissDock(dockName, closingWindowIDs)
+	return e.homeCloseWouldDismissDock(dock, closingWindowIDs)
 }
 
 // bayCloseBatch is the shared implementation for batch-close operations.
@@ -1094,8 +1117,8 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 	// closeBayState performs the dirty/unlanded safety checks, so
 	// dirty bays are naturally skipped (added to skipped list).
 	type pendingKill struct {
-		dock      string
-		windowIDs []string
+		dock, id string
+		result   closeBayResult
 	}
 	var pending []pendingKill
 	flush := e.batchClosed()
@@ -1107,16 +1130,15 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 			continue
 		}
 		closed = append(closed, label)
-		pending = append(pending, pendingKill{dock: t.dock, windowIDs: result.windowIDs})
+		pending = append(pending, pendingKill{dock: t.dock, id: t.id, result: result})
 	}
 	flush()
 
 	// Second pass: kill tmux windows. Safe to die at any point — every
 	// closed-bay's manifest entry is already persisted.
 	for _, p := range pending {
-		for _, id := range p.windowIDs {
-			e.ensureHomeIfLastWindow(p.dock, id)
-			_ = e.Tmux.KillWindow(id)
+		if e.killWindowsOf(p.result.owner, p.result.windowIDs, e.ensureHomeIfLastWindow) {
+			e.warnLeftOpen("the bay "+p.dock+":"+p.id, p.dock)
 		}
 	}
 	return closed, skipped, nil
@@ -1192,9 +1214,8 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 	}
 
 	type pendingKill struct {
-		dock        string
-		windowIDs   []string
-		dismissDock bool
+		dock, id string
+		result   closeBayResult
 	}
 	var pending []pendingKill
 	closingByDock := map[string][]string{}
@@ -1222,45 +1243,51 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 			continue
 		}
 		closed = append(closed, label)
-		pending = append(pending, pendingKill{dock: t.dock, windowIDs: result.windowIDs, dismissDock: result.dismissDock})
+		pending = append(pending, pendingKill{dock: t.dock, id: t.id, result: result})
 		closingByDock[t.dock] = append(closingByDock[t.dock], result.windowIDs...)
 	}
 	flush()
 
 	currentWindowID, _ := e.Tmux.CurrentWindowID()
-	dismissDocks := map[string]bool{}
+	dismissOwner := map[string]tmux.Owner{}
 	for _, p := range pending {
-		if p.dismissDock {
-			dismissDocks[p.dock] = true
+		if p.result.dismissDock {
+			dismissOwner[p.dock] = p.result.owner
+		}
+	}
+	warned := map[string]bool{}
+	warn := func(what, dock string) {
+		if !warned[what] {
+			warned[what] = true
+			e.warnLeftOpen(what, dock)
 		}
 	}
 	killedSessions := map[string]bool{}
-	type delayedKill struct {
-		dock     string
-		windowID string
-	}
-	var currentKills []delayedKill
+	// The window this process runs in is killed last, because killing it
+	// ends the process.
+	var currentKills []pendingKill
 	for _, p := range pending {
-		if dismissDocks[p.dock] {
+		if o, dismiss := dismissOwner[p.dock]; dismiss {
 			if !killedSessions[p.dock] {
-				_ = e.Tmux.KillSession(p.dock)
 				killedSessions[p.dock] = true
+				if e.killSessionOf(o) {
+					warn("the dock "+p.dock, p.dock)
+				}
 			}
 			continue
 		}
-		for _, id := range p.windowIDs {
-			if id == currentWindowID {
-				currentKills = append(currentKills, delayedKill{dock: p.dock, windowID: id})
-				continue
-			}
-			_ = e.Tmux.KillWindow(id)
+		others := slices.DeleteFunc(slices.Clone(p.result.windowIDs), func(id string) bool { return id == currentWindowID })
+		if len(others) != len(p.result.windowIDs) {
+			currentKills = append(currentKills, p)
+		}
+		if e.killWindowsOf(p.result.owner, others, nil) {
+			warn("the bay "+p.dock+":"+p.id, p.dock)
 		}
 	}
-	for _, k := range currentKills {
-		if dismissDocks[k.dock] {
-			continue
+	for _, p := range currentKills {
+		if e.killWindowsOf(p.result.owner, []string{currentWindowID}, nil) {
+			warn("the bay "+p.dock+":"+p.id, p.dock)
 		}
-		_ = e.Tmux.KillWindow(k.windowID)
 	}
 	return closed, skipped, nil
 }
@@ -1295,7 +1322,7 @@ func (e *Engine) BayUpdate(dockName, bayID string, branch, pr *string) error {
 		}
 
 		if nameChanged {
-			e.updateWindowNames(bay, "")
+			e.updateWindowNames(ownerOf(dock), bay, "")
 		}
 
 		return nil
@@ -1366,7 +1393,7 @@ func (e *Engine) BayRename(dockName, bayID, newName string) error {
 
 		bay.Name = newName
 		bay.LastActive = time.Now().Unix()
-		e.updateWindowNames(bay, "")
+		e.updateWindowNames(ownerOf(dock), bay, "")
 
 		return nil
 	})
@@ -1724,7 +1751,7 @@ func bayWindowLabel(bay *manifest.Bay) string {
 //
 // When primaryLabel is empty and no compact label is available, falls back to
 // the bay's ID so the tab still has a stable label.
-func (e *Engine) updateWindowNames(bay *manifest.Bay, primaryLabel string) {
+func (e *Engine) updateWindowNames(owner tmux.Owner, bay *manifest.Bay, primaryLabel string) {
 	if primaryLabel == "" {
 		primaryLabel = bayWindowLabel(bay)
 	}
@@ -1742,9 +1769,9 @@ func (e *Engine) updateWindowNames(bay *manifest.Bay, primaryLabel string) {
 	for _, s := range bay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" && !seen[s.Tmux.WindowID] {
 			if s.Tmux.LayoutGroup <= 1 {
-				_ = e.Tmux.RenameWindow(s.Tmux.WindowID, primaryLabel)
+				_, _ = e.Tmux.RenameWindowOf(owner, s.Tmux.WindowID, primaryLabel)
 			} else if surfName := firstInGroup[s.Tmux.LayoutGroup]; surfName != "" {
-				_ = e.Tmux.RenameWindow(s.Tmux.WindowID, ":"+surfName)
+				_, _ = e.Tmux.RenameWindowOf(owner, s.Tmux.WindowID, ":"+surfName)
 			}
 			seen[s.Tmux.WindowID] = true
 		}
@@ -1801,7 +1828,7 @@ func (e *Engine) refreshDockWindowNames(dock *manifest.Dock) {
 		if truncate {
 			name = TruncateBayCompactLabelWithSiblings(bay, maxLen, commonPrefixes[i])
 		}
-		e.updateWindowNames(bay, name)
+		e.updateWindowNames(ownerOf(dock), bay, name)
 	}
 }
 

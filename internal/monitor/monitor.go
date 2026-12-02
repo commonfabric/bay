@@ -307,6 +307,10 @@ func (m *Monitor) CheckOnce() error {
 
 	for i := range mf.Docks {
 		dock := &mf.Docks[i]
+		// The recorded window IDs are of the dock's windows only while
+		// its session is the one they were recorded in. Otherwise they
+		// may name windows of other bays, which are not read or marked.
+		held := engine.SessionHolds(m.tmux, dock)
 		for j := range dock.Bays {
 			bay := &dock.Bays[j]
 			for _, s := range bay.Surfaces {
@@ -314,6 +318,10 @@ func (m *Monitor) CheckOnce() error {
 					continue
 				}
 				if !hasMonitorableSurface(s) {
+					continue
+				}
+				if !held {
+					delete(m.tracked, s.Tmux.WindowID)
 					continue
 				}
 

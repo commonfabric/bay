@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,13 +66,7 @@ func (r *Real) NewSession(name string) error {
 // last, because killing it ends the process.
 func (r *Real) KillSession(name string) error {
 	if out, err := run("list-windows", "-t", exactSession(name), "-F", "#{window_id}"); err == nil {
-		ids := strings.Fields(out)
-		if own := ownWindowID(); own != "" {
-			if k := slices.Index(ids, own); k >= 0 {
-				ids = append(append(ids[:k:k], ids[k+1:]...), own)
-			}
-		}
-		for _, id := range ids {
+		for _, id := range ownWindowLast(strings.Fields(out)) {
 			_ = runSilent("kill-window", "-t", sessionWindow(name, id))
 		}
 	}
@@ -312,6 +305,15 @@ func (r *Real) SelectPane(paneID string) error {
 }
 
 func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool) (string, error) {
+	out, err := run(splitWindowArgs(targetID, dir, cwd, before)...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// splitWindowArgs is the split-window command that prints the new pane's ID.
+func splitWindowArgs(targetID string, dir string, cwd string, before bool) []string {
 	flag := "-v"
 	if dir == "h" {
 		flag = "-h"
@@ -320,12 +322,7 @@ func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool)
 	if before {
 		args = append(args, "-fb")
 	}
-	args = append(args, "-t", targetID, flag, "-c", cwd, "-P", "-F", "#{pane_id}")
-	out, err := run(args...)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
+	return append(args, "-t", targetID, flag, "-c", cwd, "-P", "-F", "#{pane_id}")
 }
 
 func (r *Real) KillPane(paneID string) error {

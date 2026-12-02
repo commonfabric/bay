@@ -264,13 +264,24 @@ func TestPIDFile(t *testing.T) {
 
 // createTestManifest builds a manifest with one dock ("dev") containing one bay
 // with an agent surface and a shell surface.
+// devSessionID is the ID of the session of the dock dev, in tmux and in the
+// record.
+const devSessionID = "dev-id"
+
+// newDevSession makes the session of the dock dev.
+func newDevSession(mock *tmux.Mock) {
+	_ = mock.NewSession("dev")
+	_ = mock.SetSessionOption("dev", tmux.SessionIDOption, devSessionID)
+}
+
 func createTestManifest(t *testing.T, dir string, tmuxWindowID string) string {
 	t.Helper()
 	agentName := "claude"
 	m := manifest.New()
 	m.Docks = []manifest.Dock{
 		{
-			Name: "dev",
+			Name:      "dev",
+			SessionID: devSessionID,
 			Bays: []manifest.Bay{
 				{
 					Name: "test-bay",
@@ -304,7 +315,8 @@ func createShellOnlyManifest(t *testing.T, dir string, tmuxWindowID string) stri
 	m := manifest.New()
 	m.Docks = []manifest.Dock{
 		{
-			Name: "dev",
+			Name:      "dev",
+			SessionID: devSessionID,
 			Bays: []manifest.Bay{
 				{
 					Name: "shell-bay",
@@ -327,11 +339,52 @@ func createShellOnlyManifest(t *testing.T, dir string, tmuxWindowID string) stri
 	return path
 }
 
+// A window whose ID is recorded for a dock is not read or marked when the
+// dock's session has another ID than the record: the window may be another
+// bay's. A mark set before is forgotten, not cleared.
+func TestCheckLoop_LeavesWindowsOfAnotherSession(t *testing.T) {
+	dir := t.TempDir()
+	mock := tmux.NewMock()
+
+	newDevSession(mock)
+	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
+	panes, _ := mock.ListPanes(winID)
+	mock.SetCaptureContent(panes[0].ID, "some output\nWaiting for input\n$")
+
+	manifestPath := createTestManifest(t, dir, winID)
+	patternsPath := filepath.Join(dir, "waiting-patterns.txt")
+	if err := os.WriteFile(patternsPath, []byte("(?i)waiting for input\n"), 0o644); err != nil {
+		t.Fatalf("writing patterns: %v", err)
+	}
+	mon := New(mock, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	if err := mon.CheckOnce(); err != nil {
+		t.Fatalf("CheckOnce: %v", err)
+	}
+	if val, _ := mock.GetWindowOption(winID, "@bay-waiting"); val != "1" {
+		t.Fatalf("in the recorded session @bay-waiting = %q, want 1", val)
+	}
+
+	_ = mock.SetSessionOption("dev", tmux.SessionIDOption, "a-recovery-began")
+	mock.Calls = nil
+	if err := mon.CheckOnce(); err != nil {
+		t.Fatalf("CheckOnce: %v", err)
+	}
+	for _, c := range mock.Calls {
+		switch c.Method {
+		case "ListPanes", "CapturePane", "SetWindowOption", "UnsetWindowOption":
+			t.Errorf("%s%v was called for a window of another session", c.Method, c.Args)
+		}
+	}
+	if len(mon.tracked) != 0 {
+		t.Errorf("tracked windows: %v", mon.tracked)
+	}
+}
+
 func TestCheckLoop_SetsHighlightOnMatch(t *testing.T) {
 	dir := t.TempDir()
 	mock := tmux.NewMock()
 
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
 	panes, _ := mock.ListPanes(winID)
 	paneID := panes[0].ID
@@ -373,7 +426,7 @@ func TestCheckLoop_ClearsHighlightWhenNoMatch(t *testing.T) {
 	dir := t.TempDir()
 	mock := tmux.NewMock()
 
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
 	panes, _ := mock.ListPanes(winID)
 	paneID := panes[0].ID
@@ -420,7 +473,7 @@ func TestCheckLoop_ReassertsWaitingAfterFocusClear(t *testing.T) {
 	dir := t.TempDir()
 	mock := tmux.NewMock()
 
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
 	panes, _ := mock.ListPanes(winID)
 	paneID := panes[0].ID
@@ -466,7 +519,7 @@ func TestCheckLoop_SkipsShellOnlyWindows(t *testing.T) {
 	dir := t.TempDir()
 	mock := tmux.NewMock()
 
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "shell-bay", "/tmp")
 	panes, _ := mock.ListPanes(winID)
 	paneID := panes[0].ID
@@ -496,7 +549,7 @@ func TestCheckLoop_HandlesANSIInPaneContent(t *testing.T) {
 	dir := t.TempDir()
 	mock := tmux.NewMock()
 
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
 	panes, _ := mock.ListPanes(winID)
 	paneID := panes[0].ID
@@ -529,7 +582,7 @@ func TestCheckLoop_ReloadsPatterns(t *testing.T) {
 	dir := t.TempDir()
 	mock := tmux.NewMock()
 
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
 	panes, _ := mock.ListPanes(winID)
 	paneID := panes[0].ID
@@ -626,14 +679,15 @@ func TestCheckOnce_RenamesWindowOnBranchChange(t *testing.T) {
 		t.Fatalf("mkdir wt: %v", err)
 	}
 
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "w1", wtPath)
 
 	m := manifest.New()
 	m.Docks = []manifest.Dock{
 		{
-			Name: "dev",
-			Path: filepath.Join(dir, "repo"),
+			Name:      "dev",
+			Path:      filepath.Join(dir, "repo"),
+			SessionID: devSessionID,
 			Bays: []manifest.Bay{
 				{
 					Name:     "w1",
@@ -691,6 +745,7 @@ func TestCheckOnce_RenamesWindowOnBranchChange(t *testing.T) {
 	// Tmux window should also have been renamed.
 	renamed := false
 	for _, c := range mock.Calls {
+		// The call that follows a refused RenameWindowOf is not made.
 		if c.Method == "RenameWindow" && len(c.Args) == 2 && c.Args[0] == winID && c.Args[1] == "wt.login-bug" {
 			renamed = true
 			break
@@ -706,7 +761,7 @@ func TestCheckOnce_NoEngine_DoesNotPanic(t *testing.T) {
 	// one — prompt detection only.
 	dir := t.TempDir()
 	mock := tmux.NewMock()
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
 
 	manifestPath := createTestManifest(t, dir, winID)
@@ -729,14 +784,15 @@ func TestCheckOnce_DetectsPR(t *testing.T) {
 	mock := tmux.NewMock()
 	mockGit := git.NewMock()
 
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
 
 	agentName := "claude"
 	m := manifest.New()
 	m.Docks = []manifest.Dock{
 		{
-			Name: "dev",
+			Name:      "dev",
+			SessionID: devSessionID,
 			Bays: []manifest.Bay{
 				{
 					Name:     "test-bay",
@@ -791,7 +847,8 @@ func TestCheckOnce_PRCheckedAtPreventsRecheckWithinTTL(t *testing.T) {
 	m := manifest.New()
 	m.Docks = []manifest.Dock{
 		{
-			Name: "dev",
+			Name:      "dev",
+			SessionID: devSessionID,
 			Bays: []manifest.Bay{
 				{
 					Name:     "test-bay",
@@ -839,7 +896,8 @@ func TestCheckOnce_SkipsPRDetectionForBayWithNoPath(t *testing.T) {
 	m := manifest.New()
 	m.Docks = []manifest.Dock{
 		{
-			Name: "dev",
+			Name:      "dev",
+			SessionID: devSessionID,
 			Bays: []manifest.Bay{
 				{
 					Name:     "test-bay",
@@ -882,7 +940,8 @@ func TestCheckOnce_DetectsMergedBranch(t *testing.T) {
 	m := manifest.New()
 	m.Docks = []manifest.Dock{
 		{
-			Name: "dev",
+			Name:      "dev",
+			SessionID: devSessionID,
 			Bays: []manifest.Bay{
 				{
 					Name:       "feature-bay",
@@ -1027,7 +1086,8 @@ func TestCheckOnce_SkipsMergeCheckForInactiveBay(t *testing.T) {
 	m := manifest.New()
 	m.Docks = []manifest.Dock{
 		{
-			Name: "dev",
+			Name:      "dev",
+			SessionID: devSessionID,
 			Bays: []manifest.Bay{
 				{
 					Name:     "old-bay",
@@ -1150,7 +1210,7 @@ func TestLogCleanupProblem(t *testing.T) {
 func TestCheckOnce_LogsCleanupProblem(t *testing.T) {
 	dir := t.TempDir()
 	mock := tmux.NewMock()
-	mock.NewSession("dev")
+	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
 	manifestPath := createTestManifest(t, dir, winID)
 	patternsPath := filepath.Join(dir, "waiting-patterns.txt")

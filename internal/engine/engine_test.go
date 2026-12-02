@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -4478,14 +4479,15 @@ func TestUpdateWindowNames_FallsBackToID(t *testing.T) {
 			},
 		},
 	}
-	eng.updateWindowNames(bay, "")
+	owner := tmux.Owner{Session: "labs", ID: "id-1"}
+	eng.updateWindowNames(owner, bay, "")
 
 	for _, c := range mockTmux.Calls {
-		if c.Method == "RenameWindow" && len(c.Args) == 2 && c.Args[0] == "@42" && c.Args[1] == "w7" {
+		if c.Method == "RenameWindowOf" && slices.Equal(c.Args, []string{"labs", "id-1", "@42", "w7"}) {
 			return
 		}
 	}
-	t.Errorf("expected RenameWindow(@42, w7) (ID fallback); got calls: %v", mockTmux.Calls)
+	t.Errorf("expected RenameWindowOf(labs, id-1, @42, w7) (ID fallback); got calls: %v", mockTmux.Calls)
 }
 
 // TestSyncRename_ReplacesPlaceholder covers the placeholder fill: an

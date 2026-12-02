@@ -1326,6 +1326,14 @@ Only single-dock recovery reopens the dock's editor. After recovery of every
 dock in a new tmux session, an editor not reopened meanwhile has no window and stays in `bay tree`
 until that dock is recovered or `bay edit --dock` runs in it.
 
+After tmux has restarted and before recovery has saved, the pane and window
+IDs in the record can name panes of other bays. In that time `bay close`
+and `bay surface close` change the record, close nothing in tmux, and print
+a warning on stderr that begins `bay: closed`. `bay surface new --split`
+opens a window of its own, and a rename leaves tmux window names alone.
+Wait for recovery to finish before closing a bay or surface when you need
+its pane gone.
+
 #### `bay doctor`
 
 Health checks: config validity, dock checkout accessibility, agent availability,

@@ -391,7 +391,7 @@ func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate) 
 			newName := uniqueBayName(dock, bay, abbreviateBranch(update.branch))
 			if newName != bay.Name {
 				bay.Name = newName
-				e.updateWindowNames(bay, "")
+				e.updateWindowNames(ownerOf(dock), bay, "")
 				changed = true
 			}
 		}

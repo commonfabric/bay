@@ -1876,6 +1876,29 @@ won't mistake it for the original — it tags every session it manages
 with an identity marker and refuses to clean up surfaces against a
 session it doesn't recognize. Run `bay recover` to rebuild and re-tag.
 
+### Closing, splitting and renaming before recovery has finished
+
+Bay records each pane and window by the ID that tmux gave it. tmux gives
+the same IDs out again after it restarts, so a recorded ID can then name a
+pane or window of another bay, or of a session that is not bay's. Bay
+uses a recorded ID to change tmux only while the dock's session has the
+identity marker that the record has. This is not the case after tmux has
+restarted and before `bay recover` has run, and while a recovery has made
+its panes and has not saved them yet. In that time:
+
+- `bay close`, `bay surface close` and closing a dock-level surface change
+  the record and close nothing in tmux. Bay prints a warning that says
+  so. A pane that a running recovery makes for what you closed stays
+  open and is not in the record; close it by hand.
+- `bay surface new --split` and `bay surface restore` open the surface
+  in a window of its own.
+- A rename does not rename a tmux window. The names are set again by the
+  next recovery.
+- The monitor does not mark the dock's windows as waiting.
+
+The check and the change are one tmux command, so a recovery that starts
+between them cannot make the change land on its panes.
+
 ### After closing your terminal
 
 Same thing: `bay recover`. The tmux sessions may still be alive (tmux

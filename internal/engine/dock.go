@@ -315,7 +315,7 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	// failure mid-loop we use them to kill just the windows
 	// for bays that *were* removed from the manifest, so we don't
 	// leave orphaned tmux windows with no manifest reference.
-	var killedWindowIDs []string
+	var removed []closeBayResult
 	flush := e.batchClosed()
 	for _, bayID := range bayIDs {
 		result, err := e.closeBayState(name, bayID, force)
@@ -325,14 +325,13 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 				// Sync tmux state with the manifest mutations we already
 				// did before bailing out — otherwise the bays we
 				// closed earlier in the loop would have orphan windows.
-				for _, id := range killedWindowIDs {
-					e.ensurePlaceholderIfLastWindow(name, id)
-					_ = e.Tmux.KillWindow(id)
+				for _, r := range removed {
+					e.killWindowsOf(r.owner, r.windowIDs, e.ensurePlaceholderIfLastWindow)
 				}
 				return fmt.Errorf("bay %q: %w", bayID, err)
 			}
 		}
-		killedWindowIDs = append(killedWindowIDs, result.windowIDs...)
+		removed = append(removed, result)
 	}
 	flush()
 
