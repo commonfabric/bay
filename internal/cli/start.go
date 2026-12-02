@@ -417,6 +417,12 @@ func (s starter) show(name string) error {
 // start creates the item's bay and starts an agent in it. A bay recorded
 // under an old name of the item counts as the item's.
 func (s starter) start(name, dock, agent, branch string) error {
+	return s.startWith(name, dock, agent, branch, "")
+}
+
+// startWith is start with the given first instruction, or the one the
+// item's kind calls for when prompt is "".
+func (s starter) startWith(name, dock, agent, branch, prompt string) error {
 	item, err := s.item(name)
 	if err != nil {
 		return err
@@ -434,9 +440,12 @@ func (s starter) start(name, dock, agent, branch string) error {
 			return fmt.Errorf("item %s already has a bay, %s; open an agent there, or start a second session with --role", item.Name, b.Ref)
 		}
 	}
-	prompt, note := firstPrompt(item, hasAreaRole())
-	if note != "" {
-		fmt.Fprintln(s.out, note)
+	if prompt == "" {
+		var note string
+		prompt, note = firstPrompt(item, hasAreaRole())
+		if note != "" {
+			fmt.Fprintln(s.out, note)
+		}
 	}
 	if branch != "" {
 		d := m.FindDock(dock)

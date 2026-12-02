@@ -2882,3 +2882,52 @@ func TestTheCursorStaysOnARenamedItemsRow(t *testing.T) {
 		t.Errorf("cursor on %q, want survive", got)
 	}
 }
+
+func TestPageViewTellsOnlyOnAnAreaPage(t *testing.T) {
+	v := NewPageView("search")
+	if v.Key("t") != PageNone || v.typing != "" || !strings.Contains(v.notice, "an area or the desk") {
+		t.Errorf("t on an item's page: typing %q, notice %q", v.typing, v.notice)
+	}
+	v = NewPageView("tooling")
+	v.SetTells(true)
+	v.Key("t")
+	for _, k := range []string{"-", "h", "i"} {
+		v.Key(k)
+	}
+	lines, _ := v.Render(80, 5)
+	if bar := lines[len(lines)-1].String(); !strings.Contains(bar, "to the session: -hi_") {
+		t.Errorf("bar = %q", bar)
+	}
+	if v.Key("enter") != PageTell || v.Request().Text != "-hi" || v.typing != "" {
+		t.Errorf("enter: %+v, typing %q", v.Request(), v.typing)
+	}
+	v.Key("t")
+	v.Key("x")
+	if v.Key("esc") != PageNone || v.typing != "" {
+		t.Error("esc did not abandon the message")
+	}
+}
+
+func TestUnhandledReports(t *testing.T) {
+	dir := t.TempDir()
+	if n, err := UnhandledReports(dir, "tooling"); n != 0 || err != nil {
+		t.Errorf("no file: %d, %v", n, err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "items", "tooling"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"event": "report", "id": "r1", "at": 1, "text": "a"}
+{"event": "report", "id": "r2", "at": 1, "text": "b"}
+{"event": "handled", "id": "r1", "at": 2, "text": "done"}
+{"event": "handled", "id": "r9", "at": 2, "text": "none such"}
+{"event": "later-kind", "id": "r3"}
+not json
+{"event": "report", "id": "r3", "at": 3, "text": "c"}
+{"event": "rep`
+	if err := os.WriteFile(filepath.Join(dir, "items", "tooling", "reports.jsonl"), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := UnhandledReports(dir, "tooling"); n != 2 || err != nil {
+		t.Errorf("got %d, %v; want 2", n, err)
+	}
+}

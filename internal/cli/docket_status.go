@@ -40,8 +40,9 @@ o shows the item's whole record. Without a terminal the page is printed.`,
 }
 
 // statusPage builds the status page of the named item from docket's
-// files, bay's state file and tmux.
-func statusPage(stateDir, name string, width int) (docket.Page, error) {
+// files, bay's state file and tmux. told is when this page last sent the
+// session of its area a message; zero when it has not.
+func statusPage(stateDir, name string, width int, told time.Time) (docket.Page, error) {
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
 		return docket.Page{}, err
@@ -64,6 +65,7 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 		RootOrder: order,
 		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missingBays(items)},
 		Now:       time.Now(),
+		Session:   pageSessionLines(stateDir, items, name, told),
 	}, name, width)
 }
 
@@ -148,7 +150,7 @@ func runStatus(name string) error {
 	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
-		page, err := statusPage(stateDir, name, 100)
+		page, err := statusPage(stateDir, name, 100, time.Time{})
 		if err != nil {
 			return err
 		}
@@ -166,6 +168,11 @@ func runStatus(name string) error {
 	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
 	view := docket.NewPageView(name)
+	view.SetTells(isAreaPage(stateDir, name))
+	// told is when this page last sent the area's session a message, and
+	// tellDone brings back what came of it.
+	var told time.Time
+	tellDone := make(chan string, 1)
 	// In the docket view the page's bar shows its keys only while the
 	// keyboard is on the right side, so the page asks for reports of the
 	// pane gaining and losing the keyboard.
@@ -185,7 +192,7 @@ func runStatus(name string) error {
 	// at the next change.
 	build := func() {
 		width, _ := size()
-		page, err := statusPage(stateDir, name, width)
+		page, err := statusPage(stateDir, name, width, told)
 		if err != nil {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}
@@ -282,7 +289,24 @@ func runStatus(name string) error {
 				width, _ := size()
 				out, _ := runDocket("show", name)
 				view.ShowRecord(plainLines(out, width-2))
+			case docket.PageTell:
+				text := view.Request().Text
+				view.SetNotice("telling the session ...")
+				go func() {
+					note, err := realAreaTeller().tellArea(docket.Renamed(name, pageRenames(stateDir)), text)
+					if err != nil {
+						note = "not sent: " + err.Error() + "; your message was: " + text
+					}
+					tellDone <- note
+				}()
 			}
+		case note := <-tellDone:
+			if strings.HasPrefix(note, "told ") || strings.HasPrefix(note, "started ") {
+				told = time.Now()
+			}
+			areaSessions.forget(docket.Renamed(name, pageRenames(stateDir)))
+			view.SetNotice(note)
+			build()
 		case <-resized:
 			build()
 		case <-tick.C:

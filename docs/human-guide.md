@@ -1229,6 +1229,7 @@ Keys on a status page:
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
+| `t` | On an area's page or the desk's: type a message to its session, as `bay docket tell` does. `Esc` gives up the line |
 
 After an answer, a trial's acceptance or change, or a reversal, the page
 tells the session that has to act on it. It finds the Claude session in
@@ -1243,6 +1244,41 @@ prompt such as a permission question, or when its input box holds text
 you typed. A dim suggestion in the input box is not typed text; typing
 replaces it. In those cases the answer waits in docket for the session
 to read.
+
+#### An area's session
+
+An area, and the desk, can have an agent session of its own, which you
+talk to about the items beneath it. Its role is written in
+`~/.config/agent-instructions/area-session.md`. The session is the agent
+in the area's primary bay; the desk's is the desk window. Under the mark,
+an area's page and the desk's page show one line for the session and,
+when there are any, the number of reports from items that it has not yet
+handled:
+
+    area session: waiting, active 4m ago
+    3 reports
+
+`t` on the page, or `bay docket tell <area> "<text>"` anywhere, gives the
+session a message:
+
+- a session that is working, or that waits and was active in the last 60
+  minutes, has the message typed into it, as an answer's line is (never
+  into an input box that holds your text);
+- a session that waits and was last active an hour ago or more is replaced:
+  a new agent starts in the same bay from the area's record, with your
+  message, and then the old one is closed;
+- an area with no session gets one: an agent in its bay, or a new bay in the
+  dock `bay start` would offer.
+
+After a message, the line says `told at 10:42, not started on it yet`,
+then `working`, then `answered; waiting for you`. While the role file is
+missing, `t` sends nothing and says where the draft is.
+
+Items tell their area about something that needs it with `docket report
+<item> "<text>"`; the area's session reads them with `docket reports
+<area>`. `docket set <area> --start-on-report on` makes each report run
+`bay docket tell` for the area, so that a session starts; it is off by
+default.
 
 `bay docket status <item>` shows the same page in any terminal, and prints
 it when its output is not a terminal.
