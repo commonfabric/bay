@@ -70,8 +70,10 @@ A **surface** is the unit of navigation — anything you can focus and
 jump to. Surfaces replace the old window/pane hierarchy. Each surface
 has:
 - An **ID** — integer, unique within its bay. A new surface's ID is the time
-  it was made, in milliseconds (13 digits), so a closed surface's ID is not
-  given to a later one. Surfaces made by an older bay have small IDs.
+  it was made, in milliseconds, times 2048 plus a random number below 2048
+  (16 digits), so a closed surface's ID is not given to a later one unless
+  the clock reads its millisecond again and the same number is drawn.
+  Surfaces made by an older bay have small IDs.
 - A **name** — unique within its bay (e.g., `agent`, `shell`,
   `editor`).
 - A **type** — semantic role: `agent`, `editor`, `shell`, or `cmd`.
