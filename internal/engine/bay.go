@@ -419,9 +419,8 @@ func removesWorktree(bay *manifest.Bay, dock *manifest.Dock) bool {
 	return bay != nil && bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && dock.Path != ""
 }
 
-// worktreeRemovalPath resolves a relative entry from the checkout that
-// git worktree remove uses as its working directory.
-func worktreeRemovalPath(bay *manifest.Bay, dock *manifest.Dock) (string, error) {
+// worktreeLockPath resolves a relative entry from the dock checkout.
+func worktreeLockPath(bay *manifest.Bay, dock *manifest.Dock) (string, error) {
 	path := config.ExpandPath(bay.Path)
 	if path == "" || filepath.IsAbs(path) {
 		return path, nil
@@ -430,7 +429,7 @@ func worktreeRemovalPath(bay *manifest.Bay, dock *manifest.Dock) (string, error)
 	if !filepath.IsAbs(checkout) {
 		cwd, err := os.Getwd()
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%w: resolving %q: %w", headless.ErrCloseLock, bay.Path, err)
 		}
 		checkout = cwd + "/" + checkout
 	}
@@ -441,7 +440,7 @@ func (e *Engine) checkWorktreeClose(bay *manifest.Bay, dock *manifest.Dock) erro
 	if !removesWorktree(bay, dock) {
 		return nil
 	}
-	path, err := worktreeRemovalPath(bay, dock)
+	path, err := worktreeLockPath(bay, dock)
 	if err != nil {
 		return err
 	}
@@ -472,14 +471,14 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	}
 
 	var closeLocks []*os.File
-	var removalPath string
+	store := headless.NewStore(e.manifestPath)
 	removeWorktree := removesWorktree(bay, dock)
 	if removeWorktree {
-		removalPath, err = worktreeRemovalPath(bay, dock)
+		lockPath, err := worktreeLockPath(bay, dock)
 		if err != nil {
 			return closeBayResult{}, err
 		}
-		lock, err := headless.NewStore(e.manifestPath).BeginClose(removalPath)
+		lock, err := store.BeginClose(lockPath)
 		if err != nil {
 			return closeBayResult{}, err
 		}
@@ -578,7 +577,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// kill bay's process.
 	if removeWorktree {
 		repoPath := config.ExpandPath(dock.Path)
-		if err := e.Git.RemoveWorktree(repoPath, removalPath, forceRemoveWorktree, closeLocks...); err != nil {
+		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree, closeLocks...); err != nil {
 			if !force {
 				return closeBayResult{}, fmt.Errorf("removing worktree: %w", err)
 			}
@@ -589,7 +588,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if branchSafeToDelete {
 			_ = e.Git.DeleteBranch(repoPath, bay.Worktree.Branch)
 		}
-		_ = os.Remove(dock.EffectiveWorktreeDir())
+		_ = store.RemoveEmptyFolder(dock.EffectiveWorktreeDir())
 	}
 
 	// Archive the bay. Disambiguate name if it already exists

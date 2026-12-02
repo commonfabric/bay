@@ -166,7 +166,7 @@ func newHeadlessRunnerCmd() *cobra.Command {
 		Annotations: map[string]string{noMonitorAutostartAnnotation: "true"},
 		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return headless.Run(args[0], cmd.InOrStdin())
+			return headless.Run(args[0])
 		},
 	}
 }
@@ -271,15 +271,15 @@ func newReviewShowCmd() *cobra.Command {
 func newReviewListCmd() *cobra.Command {
 	var all, asJSON bool
 	cmd := newReviewCommand("ls", "List headless reviews", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
-		var dock, id, path string
+		var id, path string
 		if !all {
-			_, targetDock, bay, err := headlessTarget(cmd)
+			_, _, bay, err := headlessTarget(cmd)
 			if err != nil {
 				return err
 			}
-			dock, id, path = targetDock, bay.ID, config.ExpandPath(bay.Path)
+			id, path = bay.ID, config.ExpandPath(bay.Path)
 		}
-		records, err := reviewStore().List(dock, id, path)
+		records, err := reviewStore().List(id, path)
 		if err != nil {
 			return err
 		}

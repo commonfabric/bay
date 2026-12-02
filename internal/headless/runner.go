@@ -3,7 +3,6 @@ package headless
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,14 +51,14 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	}
 	record.Number, record.Folder = number, key
 	record.Created = time.Now().UTC()
-	record.BriefPath = filepath.Join(dir, "brief")
-	record.EventsPath = filepath.Join(dir, "events.jsonl")
-	record.StderrPath = filepath.Join(dir, "stderr.log")
-	record.ResultPath = filepath.Join(dir, "result.md")
+	reviewFiles(dir, &record)
 	if err := os.WriteFile(record.BriefPath, brief, 0o600); err != nil {
 		return "", fmt.Errorf("saving review brief: %w", err)
 	}
-	if err := launchRunner(executable, dir, &record); err != nil {
+	if err := writeReviewRecord(startupPath(dir), &record); err != nil {
+		return "", fmt.Errorf("saving review launch metadata: %w", err)
+	}
+	if err := launchRunner(executable, dir, record.StderrPath); err != nil {
 		return "", fmt.Errorf("starting review %s: %w (see %s)", record.ID(), err, record.StderrPath)
 	}
 
@@ -67,6 +66,7 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	defer tick.Stop()
 	timeout := time.NewTimer(startTimeout)
 	defer timeout.Stop()
+	timedOut := false
 	for {
 		r, err := loadRecord(dir)
 		if err == nil {
@@ -78,40 +78,40 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 		if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
+		if timedOut {
+			timeoutErr := fmt.Errorf("review %s did not start within %s (see %s)", record.ID(), startTimeout, record.StderrPath)
+			if err := requestStop(dir); err != nil {
+				return "", errors.Join(timeoutErr, fmt.Errorf("requesting a stop: %w", err))
+			}
+			return "", timeoutErr
+		}
 		select {
 		case <-tick.C:
 		case <-timeout.C:
-			return "", fmt.Errorf("review %s did not start within %s (see %s)", record.ID(), startTimeout, record.StderrPath)
+			timedOut = true
 		}
 	}
 }
 
-func launchRunner(executable, dir string, record *Record) error {
-	input, send, err := os.Pipe()
+func launchRunner(executable, dir, stderrPath string) error {
+	log, err := os.OpenFile(stderrPath, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
-	}
-	defer send.Close()
-	log, err := os.OpenFile(record.StderrPath, os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		input.Close()
 		return err
 	}
 	defer log.Close()
 	cmd := exec.Command(executable, "_headless-run", dir)
-	cmd.Stdin, cmd.Stderr = input, log
-	err = detach.Start(cmd)
-	input.Close()
-	if err != nil {
+	cmd.Stderr = log
+	if err := detach.Start(cmd); err != nil {
 		return err
 	}
 	go func() { _ = cmd.Wait() }()
-	return json.NewEncoder(send).Encode(record)
+	return nil
 }
 
 // Run owns the record and locks for a single review.
-func Run(dir string, input io.Reader) error {
-	lock, err := openLock(runnerLock(dir), syscall.LOCK_EX)
+func Run(dir string) error {
+	runErr := checkStop(dir)
+	lock, err := openLock(runnerLock(dir), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, 0)
 	if err != nil {
 		return err
 	}
@@ -122,26 +122,42 @@ func Run(dir string, input io.Reader) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	var r Record
-	if err := json.NewDecoder(input).Decode(&r); err != nil {
-		return fmt.Errorf("reading review metadata: %w", err)
+	r, err := readReviewRecord(startupPath(dir))
+	if err != nil {
+		return fmt.Errorf("reading review launch metadata: %w", err)
 	}
-	s := Store{root: filepath.Dir(filepath.Dir(dir))}
-	physical, locks, err := s.lockWorktree(r.Worktree, r.Folder)
-	if err == nil {
-		r.Worktree = physical
-		err = runReview(dir, &r)
-		// The folder locks are released before the terminal record is
-		// saved, so a caller woken by that record can close the worktree.
-		closeLocks(locks)
+	if runErr == nil {
+		runErr = checkStop(dir)
 	}
+	var locks []*os.File
+	if runErr == nil {
+		s := Store{root: filepath.Dir(filepath.Dir(dir))}
+		var physical string
+		physical, locks, runErr = s.lockWorktree(r.Worktree, r.Folder)
+		if runErr == nil {
+			r.Worktree = physical
+		}
+	}
+	if stopErr := checkStop(dir); stopErr != nil {
+		runErr = stopErr
+	}
+	if runErr == nil {
+		r.State = Waiting
+		runErr = saveRecord(dir, &r)
+		if runErr == nil {
+			runErr = runReview(dir, &r)
+		}
+	}
+	// The folder locks are released before publishing the terminal record.
+	closeLocks(locks)
+
 	r.State = Done
 	switch {
-	case errors.Is(err, errStop):
+	case errors.Is(runErr, errStop):
 		r.State = Stopped
-	case err != nil:
-		r.State, r.Error = Failed, err.Error()
-		fmt.Fprintln(os.Stderr, err)
+	case runErr != nil:
+		r.State, r.Error = Failed, runErr.Error()
+		fmt.Fprintln(os.Stderr, runErr)
 	}
 	ended := time.Now().UTC()
 	r.Ended = &ended
@@ -149,28 +165,20 @@ func Run(dir string, input io.Reader) error {
 }
 
 func runReview(dir string, r *Record) error {
-	r.State = Waiting
-	if err := saveRecord(dir, r); err != nil {
-		return err
-	}
-
 	poller := time.NewTicker(checkInterval)
 	defer poller.Stop()
 	if err := waitForGate(dir, r.Dock+"/"+r.BayID+": "+r.ID(), poller.C); err != nil {
 		return err
 	}
-	if err := checkStop(dir); err != nil {
-		return err
-	}
-
 	adapter, err := programAdapter(r.Program)
 	if err != nil {
 		return err
 	}
-	prompt, err := os.ReadFile(r.BriefPath)
+	prompt, err := os.Open(r.BriefPath)
 	if err != nil {
 		return err
 	}
+	defer prompt.Close()
 	out, err := os.OpenFile(r.EventsPath, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -182,28 +190,33 @@ func runReview(dir string, r *Record) error {
 	}
 	defer events.Close()
 
-	cmd := exec.Command(r.Program, adapter.startArgs(r, string(prompt))...)
+	cmd := exec.Command(r.Program, adapter.startArgs(r)...)
 	cmd.Dir, cmd.Env = r.Worktree, programEnv()
-	cmd.Stdout, cmd.Stderr = out, os.Stderr
-	// A nil Stdin connects the command to the null device.
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = prompt, out, os.Stderr
+	readEvents := eventReader(events, adapter, dir, r)
+	publishRunning := func() error {
+		started := time.Now().UTC()
+		r.Started, r.State = &started, Running
+		return saveRecord(dir, r)
+	}
+	if err := checkStop(dir); err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("starting %s: %w", r.Program, err)
 	}
-	started := time.Now().UTC()
-	r.Started, r.State = &started, Running
-	recordErr := saveRecord(dir, r)
-	waitErr := superviseCodex(dir, cmd, poller.C, eventReader(events, adapter, dir, r))
+	waitErr := superviseCodex(dir, cmd, poller.C, publishRunning, readEvents)
 	exitCode := cmd.ProcessState.ExitCode()
 	r.ExitCode = &exitCode
 
 	resultErr := syncResult(r.ResultPath)
-	if errors.Is(waitErr, errStop) || errors.Is(checkStop(dir), errStop) {
+	if errors.Is(waitErr, errStop) {
 		return errStop
 	}
 	if waitErr != nil {
-		return errors.Join(recordErr, fmt.Errorf("running %s: %w", r.Program, waitErr))
+		return fmt.Errorf("running %s: %w", r.Program, waitErr)
 	}
-	return errors.Join(recordErr, resultErr)
+	return resultErr
 }
 
 func checkStop(dir string) error {
@@ -266,11 +279,22 @@ func waitProcess(cmd *exec.Cmd) <-chan error {
 	return done
 }
 
-func superviseCodex(dir string, cmd *exec.Cmd, tick <-chan time.Time, readEvents func() error) error {
-	done := waitProcess(cmd)
+func superviseCodex(dir string, cmd *exec.Cmd, tick <-chan time.Time, publishRunning, readEvents func() error) error {
 	var kill <-chan time.Time
 	var stopTimer *time.Timer
 	var eventErr, stopErr error
+	var signalled bool
+	checkStopRequest := func() {
+		stopErr = checkStop(dir)
+		if errors.Is(stopErr, errStop) {
+			signalled = cmd.Process.Signal(os.Interrupt) == nil
+			stopTimer = time.NewTimer(stopGrace)
+			kill = stopTimer.C
+		}
+	}
+	checkStopRequest()
+	recordErr := publishRunning()
+	done := waitProcess(cmd)
 	for {
 		select {
 		case err := <-done:
@@ -279,23 +303,25 @@ func superviseCodex(dir string, cmd *exec.Cmd, tick <-chan time.Time, readEvents
 			}
 			if stopTimer != nil {
 				stopTimer.Stop()
+			}
+			if signalled {
 				return errStop
 			}
-			return errors.Join(err, eventErr, stopErr)
+			if errors.Is(stopErr, errStop) {
+				stopErr = nil
+			}
+			return errors.Join(err, eventErr, stopErr, recordErr)
 		case <-tick:
 			if eventErr == nil {
 				eventErr = readEvents()
 			}
 			if stopTimer == nil && stopErr == nil {
-				stopErr = checkStop(dir)
-				if errors.Is(stopErr, errStop) {
-					_ = cmd.Process.Signal(os.Interrupt)
-					stopTimer = time.NewTimer(stopGrace)
-					kill = stopTimer.C
-				}
+				checkStopRequest()
 			}
 		case <-kill:
-			_ = cmd.Process.Kill()
+			if cmd.Process.Kill() == nil {
+				signalled = true
+			}
 			kill = nil
 		}
 	}

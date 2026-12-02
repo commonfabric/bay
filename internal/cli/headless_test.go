@@ -38,6 +38,12 @@ func TestMain(m *testing.M) {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
+			if os.Getenv("BAY_TEST_HOLD_RUNNER") == "1" {
+				if err := exec.Command(os.Getenv("BAY_HEADLESS_TEST_HELPER"), "wait", "release-runner").Run(); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+			}
 			runFixtureCLI(args)
 		}
 	}
@@ -138,7 +144,7 @@ func newReviewFixture(t *testing.T, mode string, gate bool) reviewFixture {
 	}
 	f.write("brief", "review this\n")
 	t.Cleanup(func() {
-		for _, name := range []string{"release", "release-child", "release-git", "cleanup"} {
+		for _, name := range []string{"release", "release-child", "release-git", "release-runner", "cleanup"} {
 			_ = os.WriteFile(filepath.Join(f.dir, name), nil, 0o600)
 		}
 	})
@@ -241,7 +247,7 @@ func (f reviewFixture) manifestPath() string {
 func TestHeadlessReviewSurvivesStarter(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t, "done", true)
-	brief := "--profile must be treated as review text\n"
+	brief := "--profile must be treated as review text\n" + strings.Repeat("large review brief\n", 60_000)
 	f.write("brief", brief)
 	start := f.command("agent", "codex", "--headless", "--brief", "-", "--role", "review", "--model", "model-test")
 	start.Stdin = strings.NewReader(brief)
@@ -430,7 +436,9 @@ func TestHeadlessListScopesReviewsToBay(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t, "empty", false)
 	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
-		return m.FindDock("labs").AddBay(manifest.Bay{
+		dock := m.FindDock("labs")
+		dock.Bays[0].ID = "b1"
+		return dock.AddBay(manifest.Bay{
 			ID: "b1002", Path: filepath.Join(f.dir, "worktree"), Type: manifest.BayTypeExternal,
 		})
 	}); err != nil {
@@ -440,6 +448,12 @@ func TestHeadlessListScopesReviewsToBay(t *testing.T) {
 	f.run(f.start("--bay", "b1002"), "r2\n", true)
 	for _, id := range []string{"r1", "r2"} {
 		f.run(f.command("agent", "wait", id), "review result is empty", false)
+	}
+	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+		m.FindDock("labs").Name = "renamed"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		args []string
@@ -519,7 +533,7 @@ func TestHeadlessBrokenOffWait(t *testing.T) {
 }
 
 func TestHeadlessCloseRejectsRunningReview(t *testing.T) {
-	for _, alias := range []string{"same", "case", "symlink", "ancestor", "relative"} {
+	for _, alias := range []string{"same", "case", "symlink", "ancestor", "relative", "tilde"} {
 		t.Run(alias, func(t *testing.T) {
 			t.Parallel()
 			f := reviewCloseFixture(t, "running")
@@ -542,6 +556,8 @@ func TestHeadlessCloseRejectsRunningReview(t *testing.T) {
 				closePath = f.dir
 			case "relative":
 				closePath = "worktree"
+			case "tilde":
+				closePath = homeRelativePath(t, worktree)
 			}
 			if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
 				return m.FindDock("labs").AddBay(manifest.Bay{
@@ -590,6 +606,7 @@ func TestReviewClosingGitKeepsReservationAfterParentDies(t *testing.T) {
 	f.run(f.start(), "r3\n", true)
 	f.run(f.command("agent", "wait", "r3"), "review result is empty", false)
 }
+
 func TestReviewStartRefusesSavedRelativeWorktree(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t, "empty", false)
@@ -601,4 +618,84 @@ func TestReviewStartRefusesSavedRelativeWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run(f.start("--dock", "labs", "--bay", "b1001"), "absolute worktree path", false)
+}
+
+func homeRelativePath(t *testing.T, path string) string {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(home, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "~/" + rel
+}
+
+func TestHeadlessClosePassesSavedPathToGit(t *testing.T) {
+	for _, spelling := range []string{"relative", "tilde"} {
+		t.Run(spelling, func(t *testing.T) {
+			t.Parallel()
+			f := reviewCloseFixture(t, "empty")
+			saved := "worktree"
+			if spelling == "tilde" {
+				saved = homeRelativePath(t, filepath.Join(f.dir, "worktree"))
+			}
+			if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+				m.FindDock("labs").Bays[0].Path = saved
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.write("release-git", "")
+			f.run(f.command("close", "b1001", "--dock", "labs", "--force"), "", true)
+			if got := f.read("git-path"); got != saved {
+				t.Fatalf("git received %q, want saved path %q", got, saved)
+			}
+		})
+	}
+}
+
+func TestHeadlessTimedOutStartStopsLateRunner(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "empty", false)
+	f.setenv("BAY_TEST_HOLD_RUNNER", "1")
+	f.run(f.start(), "review r1 did not start within 10s", false)
+
+	dir := filepath.Join(f.dir, "data", "bay", "headless", "reviews", "r1")
+	if _, err := os.Stat(filepath.Join(dir, "stop")); err != nil {
+		t.Fatalf("start timeout did not leave a stop request: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "record.json")); !os.IsNotExist(err) {
+		t.Fatalf("runner already published its first record: %v", err)
+	}
+	f.write("release-runner", "")
+	f.waitForFile("data/bay/headless/reviews/r1/record.json")
+	f.run(f.command("agent", "wait", "r1"), "review round stopped", false)
+	r := f.show("r1")
+	if r.State != headless.Stopped || r.Started != nil || r.ConversationID != "" {
+		t.Fatalf("late runner record = %+v", r)
+	}
+	if _, err := os.Stat(r.EventsPath); !os.IsNotExist(err) {
+		t.Fatalf("late runner created the Codex event stream: %v", err)
+	}
+}
+
+func TestHeadlessWaitEndsForUnpublishedReview(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "empty", false)
+	dir := filepath.Join(f.dir, "data", "bay", "headless", "reviews", "r1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.command("agent", "wait", "r1", "--timeout", "15s"), "review round broken-off (the runner did not start)", false)
+	f.run(f.command("agent", "ls", "--all"), "r1\tbroken-off", true)
+	if r := f.show("r1"); r.State != headless.BrokenOff || r.Error != "the runner did not start" {
+		t.Fatalf("unpublished review = %+v", r)
+	}
 }

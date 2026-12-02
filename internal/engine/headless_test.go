@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/commonfabric/bay/internal/headless"
 )
 
 func reviewFolderLock(t *testing.T, dir, path string) *os.File {
@@ -94,5 +97,75 @@ func TestHeadlessBatchCloseSkipsBlockedBay(t *testing.T) {
 				t.Fatal("unblocked bay was kept")
 			}
 		})
+	}
+}
+
+func TestHeadlessCloseLockErrorKeepsBay(t *testing.T) {
+	defer withZeroGrace()()
+	eng, dir := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "headless")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(root, "folders")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.DockClose("labs", true); !errors.Is(err, headless.ErrCloseLock) || errors.Is(err, headless.ErrCloseBlocked) {
+		t.Fatalf("forced dock close returned %v, want a lock storage error", err)
+	}
+	if _, err := eng.BayShow("labs", bay.ID); err != nil {
+		t.Fatalf("forced dock close removed the bay: %v", err)
+	}
+	if err := eng.Tmux.KillPane(bay.Surfaces[0].Tmux.PaneID); err != nil {
+		t.Fatal(err)
+	}
+	eng.SyncAll()
+	current, err := eng.BayShow("labs", bay.ID)
+	if err != nil || current.PendingCloseAt == 0 {
+		t.Fatalf("bay did not keep its pending close: %+v, %v", current, err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	eng.SyncAll()
+	if _, err := eng.BayShow("labs", bay.ID); err == nil {
+		t.Fatal("bay did not close after lock storage became available")
+	}
+}
+
+func TestHeadlessCloseProtectsEmptyWorktreeParent(t *testing.T) {
+	eng, dir := testEngine(t)
+	for _, protected := range []bool{true, false} {
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent := filepath.Dir(bay.Path)
+		var lock *os.File
+		if protected {
+			lock = reviewFolderLock(t, dir, parent)
+		}
+		if err := eng.BayClose("labs", bay.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		_, err = os.Stat(parent)
+		if protected {
+			if err != nil {
+				t.Fatalf("parent with a review lock was removed: %v", err)
+			}
+			if err := lock.Close(); err != nil {
+				t.Fatal(err)
+			}
+		} else if !os.IsNotExist(err) {
+			t.Fatalf("empty parent without a review lock was kept: %v", err)
+		}
 	}
 }

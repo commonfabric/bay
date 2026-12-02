@@ -20,8 +20,11 @@ func main() {
 	switch filepath.Base(os.Args[0]) {
 	case "git":
 		args := os.Args[1:]
-		if len(args) >= 4 && slices.Equal(args[2:4], []string{"worktree", "remove"}) {
-			err = fixtureWrite(dir, "git-removing", strconv.Itoa(os.Getpid()))
+		if len(args) >= 5 && slices.Equal(args[2:4], []string{"worktree", "remove"}) {
+			err = fixtureWrite(dir, "git-path", args[4])
+			if err == nil {
+				err = fixtureWrite(dir, "git-removing", strconv.Itoa(os.Getpid()))
+			}
 			if err == nil {
 				err = fixtureWait(dir, "release-git")
 			}
@@ -36,6 +39,8 @@ func main() {
 		switch os.Args[1] {
 		case "child":
 			err = fixtureChild(dir)
+		case "wait":
+			err = fixtureWait(dir, os.Args[2])
 		}
 	}
 	if err != nil {
@@ -75,37 +80,37 @@ func fixtureWait(dir, file string) error {
 }
 
 func fixtureCodex(dir string, args []string) error {
-	want := []string{"exec", "--json", "-s", "read-only", "-C"}
+	want := []string{"exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C"}
 	if len(args) < 12 || !slices.Equal(args[:len(want)], want) ||
-		!slices.Equal(args[6:9], []string{"-c", "approval_policy=never", "-o"}) {
+		!slices.Equal(args[7:10], []string{"-c", "approval_policy=never", "-o"}) {
 		return fmt.Errorf("unexpected Codex args %q", args)
 	}
-	worktree, err := os.Stat(args[5])
+	worktree, err := os.Stat(args[6])
 	if err != nil {
 		return err
 	}
 	cwd, err := os.Stat(".")
 	if err != nil || !os.SameFile(worktree, cwd) {
-		return fmt.Errorf("Codex started outside its worktree %q", args[5])
+		return fmt.Errorf("Codex started outside its worktree %q", args[6])
 	}
 	brief, err := os.ReadFile(filepath.Join(dir, "brief"))
 	if err != nil {
 		return err
 	}
-	suffix := []string{"--", string(brief)}
+	suffix := []string{"-"}
 	if os.Getenv("BAY_HEADLESS_TEST_MODE") == "done" {
 		suffix = append([]string{"-m", "model-test"}, suffix...)
 	}
-	if !slices.Equal(args[10:], suffix) {
-		return fmt.Errorf("unexpected model or prompt %q", args[10:])
+	if !slices.Equal(args[11:], suffix) {
+		return fmt.Errorf("unexpected model or prompt %q", args[11:])
 	}
 	for _, key := range []string{"TMUX", "TMUX_PANE"} {
 		if _, ok := os.LookupEnv(key); ok {
 			return fmt.Errorf("%s was inherited", key)
 		}
 	}
-	if input, err := io.ReadAll(os.Stdin); err != nil || len(input) != 0 {
-		return fmt.Errorf("expected empty stdin, got %q (%v)", input, err)
+	if input, err := io.ReadAll(os.Stdin); err != nil || !slices.Equal(input, brief) {
+		return fmt.Errorf("stdin did not match the brief (%d bytes, want %d): %v", len(input), len(brief), err)
 	}
 
 	mode := os.Getenv("BAY_HEADLESS_TEST_MODE")
@@ -116,7 +121,7 @@ func fixtureCodex(dir string, args []string) error {
 	}
 	fmt.Println(`{"type":"thread.started","thread_id":"review-thread"}`)
 	fmt.Fprint(os.Stderr, "codex stderr\n")
-	result := args[9]
+	result := args[10]
 	switch mode {
 	case "empty":
 		return os.WriteFile(result, nil, 0o600)

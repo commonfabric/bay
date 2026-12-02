@@ -378,12 +378,14 @@ Surfaces within a bay that share a tmux window are in the same
 A headless review runs one Codex round with read-only access to a bay's
 worktree. It runs outside tmux and continues after the command or
 conversation that started it exits. A review takes a number such as
-`r12`. Bay keeps its brief, Codex's event stream, error log, and result
-in the bay data directory.
+`r12` that is unique within one Bay state directory, selected by
+`XDG_DATA_HOME`. Bay keeps its brief, Codex's event stream, error log,
+and result in that directory.
 
 A waiting or running review blocks removal of its worktree or any
-ancestor worktree, including with `--force`. Batch close skips blocked
-bays and continues with the others. Automatic close retries later.
+ancestor worktree for bays sharing the same state, including with
+`--force`. Batch close skips blocked bays and continues with the
+others. Automatic close retries later.
 `bay agent ls --all` shows reviews started from other bays, including
 ones registered against the same folder or a folder beneath it.
 
@@ -898,9 +900,11 @@ bay agent stop r12
 ```
 
 The start command prints the review number and returns once the runner
-has written its record. Use `--brief -` to read the prompt from stdin.
+has written its record. If the start times out, Bay requests a stop.
+Use `--brief -` to read the prompt from stdin.
 Pass `--bay ID` and, if needed, `--dock DOCK` to select another bay.
-The bay needs an absolute worktree path.
+The bay needs an absolute worktree path. External bays can run reviews
+outside a Git repository.
 `--role review` is the only supported role and is the default.
 `--model MODEL` selects the Codex model. If `load-gate` is on PATH, the
 review shows as `waiting` until the gate admits it, then as `running`
@@ -914,15 +918,15 @@ once Codex starts.
   record, including its timestamps, exit code, and conversation ID
   when available. You can use a review number after its bay closes.
 - `ls` shows reviews for the current bay. `--all` includes every saved
-  review, and `--json` returns an array of records.
+  review in the current Bay state, and `--json` returns an array of records.
 - `stop` requests a stop and waits up to 15 seconds for the review to
   end. A review at the gate stops before it starts Codex. A running
   review sends Codex SIGINT and gives it up to 10 seconds to exit
   before sending SIGKILL.
 
 `wait`, `show`, `ls`, and `stop` are reserved program names for
-`bay agent`. Rename a configured agent or profile that uses one of
-these names.
+`bay agent`. Profiles with those names must be renamed before they
+can be launched with `bay agent`.
 
 A stop ends Codex. Any program Codex started and left running may
 continue, with read-only access to the worktree. If the runner is killed

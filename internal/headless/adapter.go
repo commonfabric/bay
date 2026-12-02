@@ -8,7 +8,7 @@ import (
 )
 
 type adapter interface {
-	startArgs(r *Record, prompt string) []string
+	startArgs(r *Record) []string
 	conversationID(event []byte) string
 }
 
@@ -32,12 +32,12 @@ func ValidateReview(program, role string) error {
 
 type codexAdapter struct{}
 
-func (codexAdapter) startArgs(r *Record, prompt string) []string {
-	args := []string{"exec", "--json", "-s", "read-only", "-C", r.Worktree, "-c", "approval_policy=never", "-o", r.ResultPath}
+func (codexAdapter) startArgs(r *Record) []string {
+	args := []string{"exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C", r.Worktree, "-c", "approval_policy=never", "-o", r.ResultPath}
 	if r.Model != "" {
 		args = append(args, "-m", r.Model)
 	}
-	return append(args, "--", prompt)
+	return append(args, "-")
 }
 
 func (codexAdapter) conversationID(line []byte) string {

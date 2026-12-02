@@ -113,8 +113,9 @@ deletes the canonical checkout.
 
 A headless review runs one Codex round with read-only access to the bay's
 worktree. It runs outside tmux and can finish after the conversation that
-started it has exited. Bay assigns a machine-wide number such as `r12`
-and records the owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
+started it has exited. Bay assigns a number such as `r12`, unique within
+one Bay state directory selected by `XDG_DATA_HOME`. Bay records the
+owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
 
 ## Self resolution
 
@@ -1161,18 +1162,23 @@ Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
 `--role` accepts `review`, the default. Reviews take numbers. The
 start command prints the number when the runner publishes its record.
 `wait`, `show`, `ls`, and `stop` are reserved program names under
-`bay agent`. A configured profile collision requires a rename.
+`bay agent`. Profiles with those names must be renamed before they
+can be launched with `bay agent`.
 
 `wait` prints the result path if a result file exists. With `--print`,
 it prints the file, including a partial result if one exists.
 The exit code is 0 for `done` and 1 for `failed`, `stopped`,
 `broken-off`, or a timeout. `show`, `wait`, and `stop` use the review
-number across all bays. `ls` lists reviews for the current bay unless
-you pass `--all`.
+number across the current Bay state. `ls` lists reviews for the current
+bay unless you pass `--all`, which lists the entire state directory. A
+review awaiting its first record reads as `waiting` while its runner
+holds its lock or its folder is under 15 seconds old. After that it
+reads as `broken-off` if the runner still has not published a record.
 
 A live runner holds locks on the worktree and its ancestor folders.
-Closing a bay that would remove one of those folders fails, including
-with `--force`. Batch close skips it and continues. Use
+Bays that share the same state directory share this protection. Closing
+a bay that would remove one of those folders fails, including with
+`--force`. Batch close skips it and continues. Use
 `bay agent ls --all` to find reviews started from other bays.
 
 `stop` prevents a waiting review from starting Codex. For a running

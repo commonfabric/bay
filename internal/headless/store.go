@@ -14,8 +14,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/commonfabric/bay/internal/manifest"
 )
 
 const (
@@ -28,6 +26,7 @@ const (
 
 	checkInterval = 50 * time.Millisecond
 	stopTimeout   = 15 * time.Second
+	startupGrace  = 15 * time.Second
 )
 
 type Record struct {
@@ -98,31 +97,67 @@ func (s Store) allocate() (int, string, error) {
 	return 0, "", fmt.Errorf("out of review numbers")
 }
 
-func recordPath(dir string) string { return filepath.Join(dir, "record.json") }
-func runnerLock(dir string) string { return filepath.Join(dir, "runner.lock") }
-func stopPath(dir string) string   { return filepath.Join(dir, "stop") }
+func recordPath(dir string) string  { return filepath.Join(dir, "record.json") }
+func startupPath(dir string) string { return filepath.Join(dir, "startup.json") }
+func runnerLock(dir string) string  { return filepath.Join(dir, "runner.lock") }
+func stopPath(dir string) string    { return filepath.Join(dir, "stop") }
+
+func reviewFiles(dir string, r *Record) {
+	r.BriefPath = filepath.Join(dir, "brief")
+	r.EventsPath = filepath.Join(dir, "events.jsonl")
+	r.StderrPath = filepath.Join(dir, "stderr.log")
+	r.ResultPath = filepath.Join(dir, "result.md")
+}
 
 // saveRecord is used only by the runner, while it holds runner.lock.
 func saveRecord(dir string, r *Record) error {
+	return writeReviewRecord(recordPath(dir), r)
+}
+
+func writeReviewRecord(path string, r *Record) error {
+	dir := filepath.Dir(path)
 	file, err := os.CreateTemp(dir, ".record-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
 	writeErr := json.NewEncoder(file).Encode(r)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), recordPath(dir))
+	if err := os.Rename(file.Name(), path); err != nil {
+		return err
+	}
+	folder, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return folder.Sync()
 }
 
 func loadRecord(dir string) (Record, error) {
+	return readReviewRecord(recordPath(dir))
+}
+
+func readReviewRecord(path string) (Record, error) {
 	var r Record
-	data, err := os.ReadFile(recordPath(dir))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return r, err
 	}
 	return r, json.Unmarshal(data, &r)
+}
+
+func requestStop(dir string) error {
+	file, err := os.OpenFile(stopPath(dir), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	return file.Close()
 }
 
 func runnerAlive(dir string) (bool, error) {
@@ -157,25 +192,70 @@ func refresh(dir string, r Record) (Record, error) {
 	return r, err
 }
 
-func (s Store) Show(id string) (Record, error) {
-	if _, ok := reviewNumber(id); !ok {
-		return Record{}, fmt.Errorf("invalid review number %q (expected r<N>)", id)
-	}
-	dir := s.reviewDir(id)
+func readReview(dir string, number int) (Record, error) {
 	r, err := loadRecord(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return r, fmt.Errorf("review %s not found", id)
+	if err == nil {
+		return refresh(dir, r)
 	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return r, err
+	}
+
+	info, err := os.Stat(dir)
 	if err != nil {
 		return r, err
 	}
-	return refresh(dir, r)
+	if !info.IsDir() {
+		return r, os.ErrNotExist
+	}
+	r, err = readReviewRecord(startupPath(dir))
+	if errors.Is(err, os.ErrNotExist) {
+		r = Record{Number: number, Created: info.ModTime().UTC()}
+		reviewFiles(dir, &r)
+	} else if err != nil {
+		return r, err
+	}
+	alive, err := runnerAlive(dir)
+	if err != nil {
+		return r, err
+	}
+	// The runner may have published its first record while we probed the lock.
+	if published, err := loadRecord(dir); err == nil {
+		return refresh(dir, published)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return r, err
+	}
+	r.State = Waiting
+	if !alive && time.Since(r.Created) >= startupGrace {
+		r.State, r.Error = BrokenOff, "the runner did not start"
+	}
+	return r, nil
+}
+
+func (s Store) Show(id string) (Record, error) {
+	number, ok := reviewNumber(id)
+	if !ok {
+		return Record{}, fmt.Errorf("invalid review number %q (expected r<N>)", id)
+	}
+	dir, err := filepath.Abs(s.reviewDir(id))
+	if err != nil {
+		return Record{}, err
+	}
+	r, err := readReview(dir, number)
+	if errors.Is(err, os.ErrNotExist) {
+		return r, fmt.Errorf("review %s not found", id)
+	}
+	return r, err
 }
 
 // List returns reviews in number order. An empty bay ID includes all bays.
-func (s Store) List(dock, bay, path string) ([]Record, error) {
+func (s Store) List(bay, path string) ([]Record, error) {
 	records := []Record{}
-	entries, err := os.ReadDir(filepath.Join(s.root, "reviews"))
+	reviews, err := filepath.Abs(filepath.Join(s.root, "reviews"))
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(reviews)
 	if errors.Is(err, os.ErrNotExist) {
 		return records, nil
 	}
@@ -192,25 +272,20 @@ func (s Store) List(dock, bay, path string) ([]Record, error) {
 			return nil, err
 		}
 	}
-	_, globalBayID := manifest.BayNumber(bay)
 	for _, entry := range entries {
-		if _, ok := reviewNumber(entry.Name()); !ok || !entry.IsDir() {
+		number, ok := reviewNumber(entry.Name())
+		if !ok || !entry.IsDir() {
 			continue
 		}
-		dir := s.reviewDir(entry.Name())
-		r, err := loadRecord(dir)
+		r, err := readReview(filepath.Join(reviews, entry.Name()), number)
 		if errors.Is(err, os.ErrNotExist) {
-			continue // The runner has yet to publish a record.
-		}
-		if err != nil {
-			return nil, err
-		}
-		if bay != "" && (r.BayID != bay || r.Folder != key || (!globalBayID && r.Dock != dock)) {
 			continue
 		}
-		r, err = refresh(dir, r)
 		if err != nil {
 			return nil, err
+		}
+		if bay != "" && (r.BayID != bay || r.Folder != key) {
+			continue
 		}
 		records = append(records, r)
 	}
@@ -223,8 +298,15 @@ func (s Store) Wait(ctx context.Context, id string) (Record, error) {
 	defer tick.Stop()
 	for {
 		r, err := s.Show(id)
-		if err != nil || !r.active() {
+		if err != nil || r.State == BrokenOff {
 			return r, err
+		}
+		if !r.active() {
+			// The terminal record becomes visible before its directory sync.
+			alive, err := runnerAlive(s.reviewDir(id))
+			if err != nil || !alive {
+				return r, err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -242,11 +324,15 @@ func (s Store) Stop(ctx context.Context, id string) error {
 	if !r.active() {
 		return fmt.Errorf("review %s is not running", id)
 	}
-	file, err := os.OpenFile(stopPath(s.reviewDir(id)), os.O_CREATE|os.O_WRONLY, 0o600)
+	dir := s.reviewDir(id)
+	alive, err := runnerAlive(dir)
 	if err != nil {
 		return err
 	}
-	if err := file.Close(); err != nil {
+	if !alive {
+		return fmt.Errorf("review %s is not running", id)
+	}
+	if err := requestStop(dir); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, stopTimeout)

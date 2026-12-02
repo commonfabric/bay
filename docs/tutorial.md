@@ -222,14 +222,16 @@ review=$(bay agent codex --headless --brief review.txt)
 bay agent wait "$review" --print
 ```
 
-Reviews take numbers such as `r12`. The first command prints the
-number and returns while the review runs outside tmux. Use
-`bay agent show "$review"` to see its status and files.
+Reviews take numbers such as `r12`, unique within your Bay state
+directory. The first command prints the number and returns while the
+review runs outside tmux. Use `bay agent show "$review"` to see its
+status and files.
 
 `bay agent stop "$review"` ends Codex. A program Codex left running
 may continue under the read-only sandbox. If the runner is killed
 outright, the review shows as broken off. Codex may run on, and bay
-allows you to close the worktree.
+allows you to close the worktree. Folder protection applies to bays
+that share your Bay state directory (`XDG_DATA_HOME`).
 
 ## 6. Inspect
 

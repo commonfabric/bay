@@ -320,7 +320,7 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	for _, bayID := range bayIDs {
 		result, err := e.closeBayState(name, bayID, force)
 		if err != nil {
-			if !force || errors.Is(err, headless.ErrCloseBlocked) {
+			if !force || errors.Is(err, headless.ErrCloseLock) {
 				flush()
 				// Sync tmux state with the manifest mutations we already
 				// did before bailing out — otherwise the bays we
