@@ -508,8 +508,9 @@ worktree is closed that way only when it would lose nothing; otherwise the
 first invocation opens a tmux popup that asks as `bay close` does at a
 terminal. Agents should pass `--force` alone, never `--tap`.
 
-A submodule's repository, checked out or not, keeps a bay, and is named first
-in what a close would lose: `the submodule <name>: its own commits and files
+A repository that removing the worktree deletes, such as a submodule's,
+checked out or not and nested or not, keeps a bay, and is named first in what
+a close would lose: `the submodule <name>: its own commits and files
 were not checked`. Names in that text are printable ASCII; other characters
 are written `\u{hex}`.
 

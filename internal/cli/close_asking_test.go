@@ -150,7 +150,7 @@ func TestTheKeysTextIsShownAsItIs(t *testing.T) {
 // The popup runs the question of a terminal, and waits after a refusal.
 func TestThePopupAsksAsATerminalDoes(t *testing.T) {
 	got := popupCommand("/a b/bay", "labs", "b1")
-	want := `'/a b/bay' close 'b1' --dock 'labs' --fit || { printf '\nPress Enter to close this window. '; read _; }`
+	want := `'/a b/bay' close 'b1' --dock 'labs' --popup || { printf '\nPress Enter to close this window. '; read _; }`
 	if got != want {
 		t.Errorf("%q", got)
 	}
@@ -481,7 +481,7 @@ func TestTheKeyClosesOnlyAnEmptyBay(t *testing.T) {
 	}
 }
 
-// --fit makes the question fit the terminal, and a terminal whose size
+// --popup makes the question fit the terminal, and a terminal whose size
 // cannot be told has room for nothing.
 func TestFitAsksForTheTerminalsRoom(t *testing.T) {
 	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
@@ -500,11 +500,39 @@ func TestFitAsksForTheTerminalsRoom(t *testing.T) {
 		t.Errorf("a pipe has %d rows of %d", rows, cols)
 	}
 	cmd := newBayCloseCmd()
-	cmd.SetArgs([]string{"b1", "--dock", "none", "--fit"})
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"b1", "--dock", "none", "--popup"})
+	var said bytes.Buffer
+	cmd.SetOut(&said)
+	cmd.SetErr(&said)
 	_ = cmd.Execute()
 	if rows, _ := askRoom(); rows != 1 {
-		t.Errorf("--fit gives %d rows", rows)
+		t.Errorf("--popup gives %d rows", rows)
+	}
+	// The popup shows the error, and not the usage after it.
+	if strings.Contains(said.String(), "Usage:") {
+		t.Errorf("%q", said.String())
+	}
+}
+
+// In a popup a bay is closed only after an answer, also when it would lose
+// nothing that is not kept elsewhere, as a bay whose commits the remote has.
+func TestThePopupAlwaysAsks(t *testing.T) {
+	for _, answer := range []string{"n\n", "y\n"} {
+		eng, g, bay := askingEngine(t)
+		g.SetUnmerged(bay.Path, 1)
+		var out bytes.Buffer
+		err := closeAsking(eng, "labs", bay.ID, strings.NewReader(answer), &out, 30, 80)
+		closed := len(g.RemovedWorktrees()) == 1
+		if closed != (answer == "y\n") || (err == nil) != closed || !strings.Contains(out.String(), "loses nothing that is not kept elsewhere") {
+			t.Errorf("%q: closed %v, %v, %q", answer, closed, err, out.String())
+		}
+	}
+	// Without a terminal to ask in, the popup's command does not close.
+	defer func(f func() bool, room func() (int, int)) { canAsk, askRoom = f, room }(canAsk, askRoom)
+	canAsk = func() bool { return false }
+	askRoom = func() (int, int) { return 30, 80 }
+	eng, g, bay := askingEngine(t)
+	if err := runBayClose(eng, "labs", bay.ID, false, false); err == nil || len(g.RemovedWorktrees()) != 0 {
+		t.Errorf("closed without an answer: %v", err)
 	}
 }

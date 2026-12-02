@@ -1,6 +1,7 @@
 package git
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,12 +11,13 @@ import (
 	"strings"
 )
 
-// Submodules names the submodule repositories that removing a worktree
-// deletes, whether or not they are checked out: the repositories in the
-// worktree's own git folder, under modules, anything else there, and the
-// checked-out gitlinks that hold a git folder of their own. state names
-// their branches, tags and HEADs, so that a commit made in one changes it.
-// What they hold is not looked at.
+// Submodules names the repositories that removing a worktree deletes,
+// whether or not they are checked out: every repository in the worktree's
+// own git folder, those inside another included, anything else under its
+// modules, and the checked-out gitlinks that hold a git folder of their own.
+// A name is the path under modules, or under the git folder for one outside
+// modules. state names their HEADs, refs and logs, so that a commit made
+// in one changes it. What they hold is not looked at.
 func (r *Real) Submodules(path string) (names []string, state string, err error) {
 	gitDir, err := gitOutput(path, "rev-parse", "--absolute-git-dir")
 	if err != nil {
@@ -23,28 +25,52 @@ func (r *Real) Submodules(path string) (names []string, state string, err error)
 	}
 	var repos []string
 	modules := filepath.Join(gitDir, "modules")
-	err = filepath.WalkDir(modules, func(p string, d fs.DirEntry, err error) error {
+	name := func(p string) (string, error) {
+		if rel, err := filepath.Rel(modules, p); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel), nil
+		}
+		rel, err := filepath.Rel(gitDir, p)
+		return "git folder: " + filepath.ToSlash(rel), err
+	}
+	inModules := func(p string) bool {
+		rel, err := filepath.Rel(modules, p)
+		return err == nil && rel != "." && !strings.HasPrefix(rel, "..")
+	}
+	err = filepath.WalkDir(gitDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if p == modules && errors.Is(err, fs.ErrNotExist) {
-				return fs.SkipAll
-			}
 			return err
 		}
-		if p == modules {
+		if p == gitDir {
 			return nil
 		}
-		rel, err := filepath.Rel(modules, p)
-		if err != nil {
-			return err
+		parent := filepath.Dir(p)
+		// Within a repository only its modules can hold more.
+		if slices.Contains(repos, parent) {
+			if d.IsDir() && d.Name() == "modules" {
+				return nil
+			}
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if d.IsDir() && isGitDir(p) {
-			names = append(names, filepath.ToSlash(rel))
+			n, err := name(p)
+			if err != nil {
+				return err
+			}
+			names = append(names, n)
 			repos = append(repos, p)
-			return fs.SkipDir
+			return nil
 		}
-		if !d.IsDir() {
-			// Something that is in no repository is named by its folder.
-			names = append(names, filepath.ToSlash(filepath.Dir(rel)))
+		if !d.IsDir() && inModules(p) {
+			// Something under modules that is in no repository is named by
+			// its folder.
+			n, err := name(parent)
+			if err != nil {
+				return err
+			}
+			names = append(names, n)
 		}
 		return nil
 	})
@@ -70,22 +96,46 @@ func (r *Real) Submodules(path string) (names []string, state string, err error)
 	names = slices.Compact(names)
 	var b strings.Builder
 	for _, repo := range repos {
-		refs, err := localCmd("git", "--git-dir="+repo, "for-each-ref", "--format=%(objectname) %(refname)").Output()
-		if err != nil {
-			return nil, "", fmt.Errorf("git --git-dir=%s for-each-ref: %w", repo, err)
-		}
-		head, err := os.ReadFile(filepath.Join(repo, "HEAD"))
-		if err != nil {
+		if err := writeRepoState(&b, repo); err != nil {
 			return nil, "", err
 		}
-		fmt.Fprintf(&b, "%q %s %s\n", repo, strings.TrimSpace(string(head)), refs)
 	}
 	return names, b.String(), nil
 }
 
+// writeRepoState writes what names a repository's commits: the content of
+// its HEAD, refs, packed refs and logs. It reads the files, because git
+// refuses a module whose checkout is gone.
+func writeRepoState(b *strings.Builder, repo string) error {
+	for _, part := range []string{"HEAD", "packed-refs", "refs", "reftable", "logs"} {
+		top := filepath.Join(repo, part)
+		err := filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if p == top && errors.Is(err, fs.ErrNotExist) {
+					return nil
+				}
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(b, "%q %x\n", p, sha256.Sum256(data))
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // isGitDir reports whether a folder is a repository's git folder.
 func isGitDir(p string) bool {
-	head, err := os.Lstat(filepath.Join(p, "HEAD"))
+	head, err := os.Stat(filepath.Join(p, "HEAD"))
 	if err != nil || !head.Mode().IsRegular() {
 		return false
 	}

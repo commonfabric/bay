@@ -131,7 +131,7 @@ func printPrepareStartedSummary(eng *engine.Engine, dockName, bayID string) {
 }
 
 func newBayCloseCmd() *cobra.Command {
-	var force, tap, fit, clean, done, all, dryRun bool
+	var force, tap, popup, clean, done, all, dryRun bool
 	var dockFlag string
 
 	cmd := &cobra.Command{
@@ -172,7 +172,9 @@ popup that asks as 'bay close' does at a terminal.`,
 			if tap && batchFlags > 0 {
 				return fmt.Errorf("--tap applies to a single bay close, not --done/--clean/--all")
 			}
-			if fit {
+			if popup {
+				// The popup shows the error, not the usage.
+				cmd.SilenceUsage = true
 				askRoom = terminalRoom
 			}
 
@@ -241,8 +243,8 @@ popup that asks as 'bay close' does at a terminal.`,
 
 	cmd.Flags().BoolVar(&force, "force", false, "force close even if dirty; skip home dismissal confirmation")
 	cmd.Flags().BoolVar(&tap, "tap", false, "hold the close until a quick second invocation (keybinding double-tap guard)")
-	cmd.Flags().BoolVar(&fit, "fit", false, "ask only when the question fits in the terminal (for a popup)")
-	_ = cmd.Flags().MarkHidden("fit")
+	cmd.Flags().BoolVar(&popup, "popup", false, "always ask, and only when the question fits in the terminal (for a popup)")
+	_ = cmd.Flags().MarkHidden("popup")
 	cmd.Flags().BoolVar(&done, "done", false, "close bays that are not dirty or pending")
 	cmd.Flags().BoolVar(&clean, "clean", false, "close all non-dirty bays")
 	cmd.Flags().BoolVar(&all, "all", false, "close all bays, then home after confirmation if final")
@@ -273,9 +275,12 @@ func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask
 			closeForce = true
 		}
 	}
+	rows, cols := askRoom()
 	if !closeForce && ask {
-		rows, cols := askRoom()
 		return closeAsking(eng, dockName, bayID, askIn, os.Stderr, rows, cols)
+	}
+	if !closeForce && rows > 0 {
+		return fmt.Errorf("%s:%s is kept: there is no terminal to ask in", dockName, bayID)
 	}
 	return eng.BayClose(dockName, bayID, closeForce)
 }
@@ -329,7 +334,7 @@ var askInPopup = func(eng *engine.Engine, dockName, bayID string) error {
 // a bay. A refusal, or an answer of no, waits for Enter so that it can be
 // read before the popup goes.
 func popupCommand(self, dockName, bayID string) string {
-	return shellQuote(self) + " close " + shellQuote(bayID) + " --dock " + shellQuote(dockName) + " --fit" +
+	return shellQuote(self) + " close " + shellQuote(bayID) + " --dock " + shellQuote(dockName) + " --popup" +
 		" || { printf '\\nPress Enter to close this window. '; read _; }"
 }
 
@@ -342,23 +347,41 @@ var (
 // closeAsking closes a bay. When that would lose something it names it and
 // asks first.
 //
-// With rows, the question must fit in that many rows of cols columns, as in
-// a popup that cannot scroll back; one that does not is not asked.
+// With rows, as in a popup, it always asks, and the question must fit in
+// that many rows of cols columns, because a popup cannot scroll back; one
+// that does not is not asked.
 func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out io.Writer, rows, cols int) error {
-	err := eng.BayClose(dockName, bayID, false)
-	if err == nil {
-		return nil
+	var err error
+	if rows == 0 {
+		if err = eng.BayClose(dockName, bayID, false); err == nil {
+			return nil
+		}
 	}
 	found := inspectBay(eng, dockName+"/"+bayID)
 	// What could not be checked is not asked about.
-	if found.Found == nil || found.Found.Kind == manifest.BlockError || len(found.Found.Losses()) == 0 {
+	if found.Found != nil && found.Found.Kind == manifest.BlockError {
+		if err == nil {
+			err = fmt.Errorf("%s:%s is kept: what closing it would lose could not be checked (%s)", dockName, bayID, found.Found.Detail)
+		}
+		return err
+	}
+	var losses []string
+	if found.Found != nil {
+		losses = found.Found.Losses()
+	}
+	if len(losses) == 0 && rows == 0 {
 		return err
 	}
 	lines := []string{fmt.Sprintf("Closing %s:%s loses:", dockName, bayID)}
-	for _, loss := range found.Found.Losses() {
+	for _, loss := range losses {
 		lines = append(lines, "  - "+loss)
 	}
-	lines = append(lines, "Close it and lose them? [y/N] ")
+	question := "Close it and lose them? [y/N] "
+	if len(losses) == 0 {
+		lines = []string{fmt.Sprintf("Closing %s:%s loses nothing that is not kept elsewhere.", dockName, bayID)}
+		question = "Close it? [y/N] "
+	}
+	lines = append(lines, question)
 	if need := rowsFor(lines, cols); rows > 0 && need > rows {
 		return fmt.Errorf("what closing %s:%s would lose takes %d lines, and this window has %d. In a terminal, run: bay close %s --dock %s",
 			dockName, bayID, need, rows, bayID, dockName)
@@ -382,7 +405,7 @@ func rowsFor(lines []string, cols int) int {
 }
 
 // askRoom returns the rows and columns that a question at a terminal must
-// fit in, or 0 rows when it may scroll. --fit sets it.
+// fit in, or 0 rows when it may scroll. --popup sets it.
 var askRoom = func() (rows, cols int) { return 0, 0 }
 
 // terminalRoom is the size of the terminal on stderr. One that cannot be

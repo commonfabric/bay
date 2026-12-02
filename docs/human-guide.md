@@ -1950,15 +1950,19 @@ names all that would be lost and asks. `Option+Shift+W` waits up to 3
 seconds to learn whether the bay would lose anything. When it would lose
 nothing, a second press closes it, but not within 0.7 seconds of the message;
 the close refuses whatever the bay holds by then. Otherwise the key opens a
-popup that runs that question. A question taller than the popup is not asked:
-the popup names the command to run in a terminal instead.
+popup that runs that question, and the popup always asks, also when the bay
+would lose nothing that is kept elsewhere: one press never closes a bay. A
+question taller than the popup is not asked: the popup names the command to
+run in a terminal instead.
 
 What a loss names is shown in printable ASCII: any other character in a name
 is written as `\u{hex}`, and a backslash as `\\`, so that a name cannot change
-what a terminal or tmux shows. A submodule's repository, checked out or not,
-keeps a bay. It is named first, as `the submodule <name>: its own commits and
-files were not checked`, and is never among the names that `and N more`
-stands for. bay does not look inside it.
+what a terminal or tmux shows. A repository that removing the worktree
+deletes keeps a bay: a submodule's, checked out or not, one inside another
+submodule, or any other in the worktree's git folder. It is named first, as
+`the submodule <name>: its own commits and files were not checked`, and is
+never among the names that `and N more` stands for. bay does not look inside
+it, but a commit made in it after the question changes what `y` agrees to.
 `bay close --force` prints what it loses, or `NOT CHECKED`, and then closes
 the bay without asking. When the folder cannot be removed, because a folder in
 it cannot be read for example, the bay is closed and a line beginning
