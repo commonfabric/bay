@@ -71,15 +71,19 @@ type Sidebar struct {
 	wrapped     string          // "top" or "bottom" when the last search move went past the end of the list
 	rows        []Row
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
-	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; else ""
+	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@" while a status page sends a name; else ""
 	closing     string            // the item x asks to close; else ""
 	bayClose    BayClose          // the bay x or X asks to close; its Ref is "" when none
 	dropping    bool              // the reason for dropping closing is being typed
 	reason      string            // the reason typed so far
 	outcome     string            // "finished" or "dropped", once chosen
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
-	target      string            // the name typed so far of the item a status page asks the list to go to
-	treeFrom    string            // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
+	starting    *startPrompt      // what S asks; nil when it asks nothing
+	startFacts  StartFacts
+	startAsk    StartAsk     // what S asks once the branch has been checked
+	start       StartRequest // what StartSession asks for
+	target      string       // the name typed so far of the item a status page asks the list to go to
+	treeFrom    string       // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
 	// jumps are the keys (rowKey) of the rows that jumps left, the oldest
 	// first, each once. jumpAt is the place in jumps of the row the cursor
 	// is on while , and . walk through them, and len(jumps) when
@@ -767,6 +771,12 @@ const (
 	// CloseBay asks the caller to close a bay, or to take a bay that no
 	// longer exists off its item. BayCloseRequest says which.
 	CloseBay
+	// StartSession asks the caller to start a session for an item.
+	// StartRequest names it.
+	StartSession
+	// CheckBranch asks the caller to find out whether the branch of
+	// StartAsk holds work that is not merged, and to call BranchChecked.
+	CheckBranch
 )
 
 // SiblingMove is a move of an item to just before or just after a sibling.
@@ -1026,12 +1036,28 @@ func (s *Sidebar) key(key string) Action {
 	}
 	s.command = false
 	s.notice = ""
+	// A key gives up a branch check that has not ended.
+	s.startAsk = StartAsk{}
 	if pending := s.pending; pending != "" {
 		s.pending = ""
-		if sent == "" && pending == "x" {
+		if pending == "S" {
+			if p := s.starting; sent == "" && p != nil {
+				open, start, req := p.key(key)
+				if open {
+					s.pending = "S"
+					return None
+				}
+				s.starting = nil
+				if start {
+					s.start = req
+					return StartSession
+				}
+				return None
+			}
+			s.starting = nil
+		} else if sent == "" && pending == "x" {
 			return s.chooseOutcome(key)
-		}
-		if sent == "" {
+		} else if sent == "" {
 			return s.mark(pending, key)
 		}
 	}
@@ -1139,6 +1165,8 @@ func (s *Sidebar) key(key string) Action {
 		s.startClose(false)
 	case "X":
 		s.startClose(true)
+	case "S":
+		return s.askStart()
 	case ">":
 		return Deeper
 	case "<":
@@ -1165,6 +1193,62 @@ func (s *Sidebar) key(key string) Action {
 	}
 	return None
 }
+
+// SetStartFacts replaces what the docks of a new session are chosen from.
+func (s *Sidebar) SetStartFacts(f StartFacts) { s.startFacts = f }
+
+// askStart asks whether to start a session for the item under the cursor,
+// or says why none can be started.
+func (s *Sidebar) askStart() Action {
+	row := s.Current()
+	name, _, _ := strings.Cut(row.Name, " ")
+	if row.Desk {
+		name = RootItem
+	}
+	if s.notice = StartRefusal(s.items, name, s.startFacts); s.notice != "" {
+		return None
+	}
+	s.startAsk = NewStartAsk(s.items, name, s.startFacts)
+	if s.startAsk.Branch != "" {
+		return CheckBranch
+	}
+	s.openStart()
+	return None
+}
+
+// openStart asks what startAsk holds.
+func (s *Sidebar) openStart() { s.starting, s.pending = newStartPrompt(s.startAsk), "S" }
+
+// StartAsk returns what S is to ask.
+func (s *Sidebar) StartAsk() StartAsk { return s.startAsk }
+
+// BranchChecked opens the prompt of S for ask, with its branch when that
+// holds work that is not merged. It does nothing when the person has gone
+// on to something else.
+func (s *Sidebar) BranchChecked(ask StartAsk, unmerged bool) {
+	if s.startAsk.Item != ask.Item || !s.CanShowStarted(ask.Item) ||
+		StartRefusal(s.items, ask.Item, s.startFacts) != "" {
+		return
+	}
+	if !unmerged {
+		s.startAsk.Branch = ""
+	}
+	s.openStart()
+}
+
+// StartRequest returns the session that StartSession asks for.
+func (s *Sidebar) StartRequest() StartRequest { return s.start }
+
+// CanShowStarted reports whether the session just started for the named
+// item may take the right side: the cursor is still on its row, and no
+// prompt or typing waits.
+func (s *Sidebar) CanShowStarted(item string) bool {
+	name, _, _ := strings.Cut(s.Current().Name, " ")
+	return name == item && s.pending == "" && !s.dropping && !s.typing && !s.searching
+}
+
+// ShowCurrent records that the caller shows the cursor's row.
+func (s *Sidebar) ShowCurrent() { s.did(Show) }
 
 // startClose asks how the item under the cursor closes, or says why it
 // cannot. An item or area with open items under it is not closed, nor an
@@ -1822,6 +1906,8 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 		return keyQuestion{"mark this row:", "mark:", []string{"a-z", "marks", "esc", "cancels"}}, true
 	case s.pending == "'":
 		return keyQuestion{"go to a mark:", "go to:", []string{"a-z", "goes", "'", "back", "esc", "cancels"}}, true
+	case s.pending == "S" && s.starting != nil:
+		return s.starting.question(), true
 	case s.pending == "x" && s.bayClose.Gone:
 		return keyQuestion{"take " + s.bayClose.Ref + " off " + s.bayClose.Item + "?", "take off?",
 			[]string{"y", "takes it off", "esc", "cancels"}}, true

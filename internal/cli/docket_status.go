@@ -56,6 +56,7 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 	}
 	return docket.StatusPage(docket.PageSource{
 		Problems:  problems,
+		Start:     startFacts.load(),
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,
@@ -233,9 +234,11 @@ func runStatus(name string) error {
 			}
 			switch view.Key(key) {
 			case docket.PageRun:
-				args := view.Request().Args
-				if out, err := runDocket(args...); err != nil {
-					view.SetNotice("docket " + args[0] + ": " + out)
+				req := view.Request()
+				if out, err := runDocket(req.Args...); err != nil {
+					view.SetNotice("docket " + req.Args[0] + ": " + out)
+				} else if req.Tell {
+					view.SetNotice(tellSession(tellBay(req.Entry), tellLine(req.Entry, tellVerb(req.Args)), findSessionPane, realTmux))
 				}
 				build()
 			case docket.PageGo:

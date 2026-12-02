@@ -45,9 +45,19 @@ type Interface interface {
 	RespawnPane(paneID string, cwd string, command string) error
 	ListPanes(windowID string) ([]Pane, error)
 	GetPanePID(paneID string) (int, error)
+	SetPaneOption(paneID string, option string, value string) error
+	GetPaneOption(paneID string, option string) (string, error) // "" when it is not set
 
 	// Pane state
+
+	// PaneExists reports whether the pane exists and its process runs. An
+	// error means tmux did not answer, so nothing is known about the pane.
 	PaneExists(paneID string) (bool, error)
+	// PaneSnapshot reads every pane and every session's identity marker
+	// in one tmux command, so that all of it comes from one server at one
+	// moment. It returns an error, and no snapshot, when tmux did not
+	// answer in full.
+	PaneSnapshot() (*PaneSnapshot, error)
 	GetPaneCursorY(paneID string) (int, error)
 
 	// Current context
@@ -96,6 +106,18 @@ type Window struct {
 	ID    string // tmux unique ID like "@4"
 	Name  string
 	Index int
+}
+
+// PaneSnapshot is what one tmux server held at one moment.
+type PaneSnapshot struct {
+	// Markers has an entry for each session: its SessionIDOption value,
+	// or "" when the session has none.
+	Markers map[string]string
+	// Unclear has the sessions whose own value cannot be told, with why.
+	// Markers has "" for them.
+	Unclear map[string]string
+	// Live has the IDs of the panes, in any session, whose process runs.
+	Live map[string]bool
 }
 
 // Pane represents a tmux pane.

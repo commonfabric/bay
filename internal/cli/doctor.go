@@ -84,6 +84,9 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 	} else {
 		missingCount := 0
 		worktreesWithBranches := 0
+		if !checkCleanup(eng, m, w) {
+			ok = false
+		}
 		for i := range m.Docks {
 			dock := &m.Docks[i]
 			if dock.Path != "" {
@@ -227,6 +230,17 @@ func checkSessionMarker(eng *engine.Engine, dock *manifest.Dock, w io.Writer) bo
 	return false
 }
 
+// checkCleanup reports why cleanup would leave the records of dead panes,
+// returning false when it warns.
+func checkCleanup(eng *engine.Engine, m *manifest.Manifest, w io.Writer) bool {
+	problem := eng.FindCleanupProblem(m)
+	if problem == "" {
+		return true
+	}
+	fmt.Fprintf(w, "[WARN] bay does not clean up after closed panes: %s\n", problem)
+	return false
+}
+
 // checkDockAwareness prints INFO lines for missing bay-awareness setup
 // in a dock's worktree dir and checkout (path is the expanded checkout
 // path). Non-git checkouts are skipped entirely: `bay dock init` leaves
@@ -336,7 +350,7 @@ func missingKeybindings(content string) []bayKeybinding {
 		activeLines[trimmed] = true
 	}
 	var missing []bayKeybinding
-	for _, kb := range bayKeybindings {
+	for _, kb := range installedKeybindings() {
 		if kept[kb.id()] {
 			continue
 		}
@@ -349,7 +363,7 @@ func missingKeybindings(content string) []bayKeybinding {
 
 func tmuxKeybindingLines() []string {
 	var lines []string
-	for _, kb := range bayKeybindings {
+	for _, kb := range installedKeybindings() {
 		lines = append(lines, kb.canonicalLine())
 	}
 	return lines

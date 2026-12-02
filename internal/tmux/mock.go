@@ -50,6 +50,7 @@ type mockPane struct {
 	dead     bool   // set by SetPaneDead
 	capture  string // content returned by CapturePane
 	cursorY  int
+	options  map[string]string
 }
 
 // --- LayoutNode helpers ---
@@ -230,6 +231,14 @@ type Mock struct {
 	// time bay issues a tmux kill" without instrumenting production
 	// code. method is "KillPane" / "KillWindow" / "KillSession".
 	OnKill func(method, target string)
+
+	// PaneSnapshotUnclear is the sessions PaneSnapshot cannot tell the marker of.
+	PaneSnapshotUnclear map[string]string
+	// PaneSnapshotErr, when set, is what PaneSnapshot returns.
+	PaneSnapshotErr error
+	// OnPaneSnapshot is an optional test hook run after PaneSnapshot has
+	// read its values and before it returns them.
+	OnPaneSnapshot func()
 }
 
 // NewMock creates a new Mock with initialized state.
@@ -630,6 +639,28 @@ func (m *Mock) CapturePane(paneID string, lines int) (string, error) {
 	return p.capture, nil
 }
 
+func (m *Mock) SetPaneOption(paneID string, option string, value string) error {
+	m.record("SetPaneOption", paneID, option, value)
+	p, ok := m.panes[paneID]
+	if !ok {
+		return fmt.Errorf("pane %q not found", paneID)
+	}
+	if p.options == nil {
+		p.options = map[string]string{}
+	}
+	p.options[option] = value
+	return nil
+}
+
+func (m *Mock) GetPaneOption(paneID string, option string) (string, error) {
+	m.record("GetPaneOption", paneID, option)
+	p, ok := m.panes[paneID]
+	if !ok {
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	return p.options[option], nil
+}
+
 func (m *Mock) RespawnPane(paneID string, cwd string, command string) error {
 	m.record("RespawnPane", paneID, cwd, command)
 	if _, ok := m.panes[paneID]; !ok {
@@ -690,6 +721,30 @@ func (m *Mock) PaneExists(paneID string) (bool, error) {
 	m.record("PaneExists", paneID)
 	_, ok := m.panes[paneID]
 	return ok, nil
+}
+
+func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
+	m.record("PaneSnapshot")
+	if m.PaneSnapshotErr != nil {
+		return nil, m.PaneSnapshotErr
+	}
+	snap := &PaneSnapshot{Markers: map[string]string{}, Live: map[string]bool{}}
+	for name := range m.sessions {
+		snap.Markers[name] = m.sessionOptions[name][SessionIDOption]
+	}
+	snap.Unclear = m.PaneSnapshotUnclear
+	for name := range snap.Unclear {
+		snap.Markers[name] = ""
+	}
+	for id, p := range m.panes {
+		if !p.dead {
+			snap.Live[id] = true
+		}
+	}
+	if m.OnPaneSnapshot != nil {
+		m.OnPaneSnapshot()
+	}
+	return snap, nil
 }
 
 func (m *Mock) GetPaneCursorY(paneID string) (int, error) {
@@ -754,6 +809,11 @@ func (m *Mock) DisplayMessage(msg string, durationMs int) error {
 
 func (m *Mock) FindDockEditorWindow(session string) (string, bool) {
 	m.record("FindDockEditorWindow", session)
+	for id, w := range m.windows {
+		if w.session == session && w.options["@bay-dock-editor"] == "1" {
+			return id, true
+		}
+	}
 	return "", false
 }
 

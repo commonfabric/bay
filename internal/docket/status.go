@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -21,6 +22,11 @@ type PageEntry struct {
 	Kind string // KindQuestion, KindTrial, KindDecision or KindAlert
 	Bay  string // the bay the entry came from, as dock/bay, or ""
 	Fix  string // on an alert, the item that owns the fix, or ""
+	// ItemBays are the bays of the entry's item, as dock/bay.
+	ItemBays []string
+	// Recommended is, on a question, the words of its recommendation, or
+	// "" when it gives none.
+	Recommended string
 }
 
 // Page is the status page of one item or area.
@@ -39,6 +45,8 @@ type PageSource struct {
 	// Problems are what docket doctor finds in docket's files. The page
 	// for the whole tree lists them.
 	Problems []DoctorFinding
+	// Start is what decides whether a session can be started for an item.
+	Start StartFacts
 }
 
 // pageBuilder collects the lines of a page.
@@ -154,7 +162,10 @@ func (b *pageBuilder) entry(item Item, q Question) {
 		style = "blocking"
 	}
 	b.page.Entries = append(b.page.Entries, PageEntry{Line: len(b.page.Lines), Item: item.Name,
-		ID: q.ID, Kind: q.KindOf(), Bay: q.Bay, Fix: q.Item})
+		ID: q.ID, Kind: q.KindOf(), Bay: q.Bay, Fix: q.Item, ItemBays: item.BayRefs()})
+	if q.KindOf() == KindQuestion {
+		b.page.Entries[len(b.page.Entries)-1].Recommended = Recommendation(q.Text)
+	}
 	b.line(style, "  "+id+"  "+strings.Join(parts, " · "))
 	b.indented("", "      ", q.FullText())
 }
@@ -354,7 +365,11 @@ func (b *pageBuilder) item(item Item, state, history string) {
 
 	b.heading("In progress")
 	if !b.bays(item) {
-		b.text("dim", "No bay works on this item.")
+		text := "No bay works on this item."
+		if StartRefusal(b.src.Items, item.Name, b.src.Start) == "" {
+			text += " S in the list starts a session for it."
+		}
+		b.text("dim", text)
 	}
 	for _, hold := range item.Holds {
 		b.text("held", "Waits on: "+hold.On)
@@ -500,6 +515,9 @@ func (b *pageBuilder) area(area Item, state string) {
 		}
 	}
 	section("In progress", MarkWorking, "No agent is working.")
+	if StartRefusal(b.src.Items, area.Name, b.src.Start) == "" {
+		b.text("dim", "This area has no session of its own. S in the list starts one.")
+	}
 	section("Waiting outside", MarkOutside, "Nothing waits on something outside.")
 	section("Landing", MarkLanding, "Nothing is landing.")
 
@@ -578,4 +596,36 @@ func recordSection(path, title string) (string, error) {
 		}
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n")), nil
+}
+
+var (
+	recommendRe    = regexp.MustCompile(`(?i)\b(?:i recommend|recommend(?:ed|ation)?(?: now| unchanged| updated)?)\s*[:,]?\s*([^.\n]+)`)
+	confidenceRe   = regexp.MustCompile(`(?i)[,;]?\s*(?:with\s+)?(?:low|medium|high|medium-high)(?:\s+confidence)?\s*$`)
+	markedOptionRe = regexp.MustCompile(`(?i)\(recommended\b`)
+)
+
+// Recommendation returns the words of a question's recommendation, such as
+// "(a)" from "Recommended: (a), medium confidence", or "" when it gives
+// none. A recommendation still pending is none. An option marked
+// "(recommended)" gives "the option marked recommended".
+func Recommendation(text string) string {
+	for _, m := range recommendRe.FindAllStringSubmatchIndex(text, -1) {
+		if m[0] > 0 && text[m[0]-1] == '(' {
+			continue // "(recommended)" marks an option
+		}
+		words := strings.TrimSpace(text[m[2]:m[3]])
+		lower := strings.ToLower(words)
+		if !strings.HasPrefix(lower, "pending") && !strings.HasPrefix(lower, "once") {
+			words = strings.TrimSpace(confidenceRe.ReplaceAllString(words, ""))
+			words = strings.TrimRight(words, ",;: ")
+			if words != "" {
+				return words
+			}
+		}
+		break
+	}
+	if markedOptionRe.MatchString(text) {
+		return "the option marked recommended"
+	}
+	return ""
 }

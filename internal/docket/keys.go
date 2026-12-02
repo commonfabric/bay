@@ -78,6 +78,18 @@ const KeysHelp = `In the list:
                   marked empty and can be closed
   X               on a bay's row, close the bay even with
                   uncommitted changes, which are lost (y confirms)
+  S               start a session for the item or area under the cursor:
+                  a bay with an agent that begins from the item's
+                  record. y starts it in the dock the prompt names, Tab
+                  names the next dock. With no dock to offer, Tab
+                  chooses one first. When the last closed bay left a
+                  branch that is not merged, m starts on main and b on
+                  the branch, in place of y. Refused, with the reason, on an
+                  item that has a bay of its own, on a closed item and
+                  on the desk. The list goes on working while the bay
+                  is made; its window is shown on the right if the
+                  cursor is still on the row. An item whose last bay was
+                  closed can be started again
   a               show more levels: front, then front + back, then
                   front + back + shelved; the line at the foot shows
                   (fb) or (fbs) when it is more than front
@@ -171,11 +183,21 @@ On a status page:
   r               on a decision: type what to do instead and reverse it
                   (docket reverse). On a trial: type what to change
                   (docket answer). Esc gives up the line
-  y               on a trial: accept it (docket answer ... accepted)
+  a               on a question: type your answer under it (docket
+                  answer). Esc gives up the line
+  y               on a trial: accept it (docket answer ... accepted). On
+                  a question: accept its recommendation, which the bar
+                  shows
+                  After an answer or a reversal, the view types one line
+                  into the session of the bay the entry came from,
+                  or of the item's bay when the entry records none
+                  and the item has one, telling it to read the answer in docket. It types
+                  nothing when that session's input box holds text you
+                  typed, or when it waits on a prompt; the bar says so
   c               on an alert: type what fixed it and clear the alert
                   (docket clear)
-  Enter           go to the entry's item in the list and show its window,
-                  where a question is answered; on an alert, the item
+  Enter           go to the entry's item in the list and show its window;
+                  on an alert, the item
                   that owns the fix; with no entry, the page's own item
   o               show the item's whole record; o again returns
   s               show the row's window again

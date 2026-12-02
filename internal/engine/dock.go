@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
@@ -29,6 +31,8 @@ type SurfaceInfo struct {
 	Agent   string `json:"agent,omitempty"`
 	Command string `json:"command,omitempty"`
 	Status  string `json:"status"`
+
+	Session *manifest.AgentSession `json:"session,omitempty"`
 }
 
 // BayInfo holds summary information about a bay.
@@ -308,7 +312,7 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	// Manifest pass: archive + remove each bay. On the success
 	// path we discard the returned window IDs because DockCloseFinish
 	// kills every window in the session. On a
-	// non-force failure mid-loop we use them to kill just the windows
+	// failure mid-loop we use them to kill just the windows
 	// for bays that *were* removed from the manifest, so we don't
 	// leave orphaned tmux windows with no manifest reference.
 	var killedWindowIDs []string
@@ -316,7 +320,7 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	for _, bayID := range bayIDs {
 		result, err := e.closeBayState(name, bayID, force)
 		if err != nil {
-			if !force {
+			if !force || errors.Is(err, headless.ErrCloseBlocked) {
 				flush()
 				// Sync tmux state with the manifest mutations we already
 				// did before bailing out — otherwise the bays we
@@ -401,6 +405,13 @@ func (e *Engine) List() ([]DockInfo, error) {
 		}
 		docks = append(docks, info)
 	}
+	var bays []*BayInfo
+	for i := range docks {
+		for j := range docks[i].Bays {
+			bays = append(bays, &docks[i].Bays[j])
+		}
+	}
+	e.markEnded(bays...)
 	return docks, nil
 }
 
@@ -454,6 +465,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 			Type:    string(s.Type),
 			Backend: string(s.Backend),
 			Status:  manifest.SyncStatusOK,
+			Session: s.Session,
 		}
 		if s.Agent != nil {
 			sInfo.Agent = *s.Agent
@@ -507,5 +519,6 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 	agent := e.resolvedDockAgent(dockName, m)
 	waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dockName)
 	info := e.buildBayInfo(bay, agent, waitingWindows)
+	e.markEnded(&info)
 	return &info, nil
 }
