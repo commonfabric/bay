@@ -5,6 +5,7 @@ package manifest
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1040,15 +1041,29 @@ func (d *Dock) RemoveDockSurface(name string) error {
 // milliseconds.
 var SurfaceClock = func() int { return int(time.Now().UnixMilli()) }
 
-// nextSurfaceID returns the time now, or one more than the highest ID there
-// is if that is more. The ID of a closed surface comes back only if a
-// surface is made when the clock reads no later than that ID.
+// SurfaceDraw gives the drawn part of a new surface ID, a number below n.
+var SurfaceDraw = func(n int) int { return rand.IntN(n) }
+
+// surfaceDraws is how many IDs each millisecond has. A surface ID made now
+// has 16 digits and is below 2^53, so a program that reads JSON numbers as
+// doubles reads it exactly until the year 2109.
+const surfaceDraws = 2048
+
+// nextSurfaceID returns the millisecond now times surfaceDraws, plus a
+// drawn number below surfaceDraws; when the surfaces have that ID, the next
+// free one after it. The ID of a closed surface comes back only if the
+// clock reads its millisecond again and the same number is drawn.
 func nextSurfaceID(surfaces []Surface) int {
-	id := SurfaceClock()
+	taken := make(map[int]bool, len(surfaces))
 	for _, s := range surfaces {
-		id = max(id, s.ID+1)
+		taken[s.ID] = true
 	}
-	return id
+	base, draw := SurfaceClock()*surfaceDraws, SurfaceDraw(surfaceDraws)
+	for i := 0; ; i++ {
+		if id := base + i/surfaceDraws*surfaceDraws + (draw+i)%surfaceDraws; !taken[id] {
+			return id
+		}
+	}
 }
 
 // NextSurfaceID returns the next surface ID for the bay.
