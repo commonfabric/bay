@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNew_ReturnsEmptyManifest(t *testing.T) {
@@ -574,19 +575,155 @@ func TestRemoveBay_PurgesClosedEntriesForBay(t *testing.T) {
 
 // --- Surface operations ---
 
-func TestNextSurfaceID_Empty(t *testing.T) {
-	bay := &Bay{}
-	if id := bay.NextSurfaceID(); id != 1 {
-		t.Errorf("NextSurfaceID() = %d, want 1", id)
+// setSurfaceClock stops the clock that new surface IDs are made from.
+func setSurfaceClock(t *testing.T, ms int) {
+	t.Helper()
+	old := SurfaceClock
+	SurfaceClock = func() int { return ms }
+	t.Cleanup(func() { SurfaceClock = old })
+}
+
+// setSurfaceDraws makes the drawn parts of new surface IDs these numbers, in
+// turn.
+func setSurfaceDraws(t *testing.T, draws ...int) {
+	t.Helper()
+	old := SurfaceDraw
+	SurfaceDraw = func(n int) int {
+		if n != surfaceDraws || len(draws) == 0 {
+			t.Fatalf("SurfaceDraw(%d) with draws %v left", n, draws)
+		}
+		d := draws[0]
+		draws = draws[1:]
+		return d
+	}
+	t.Cleanup(func() { SurfaceDraw = old })
+}
+
+func TestSurfaceClock(t *testing.T) {
+	before := time.Now().UnixMilli()
+	if got := int64(SurfaceClock()); got < before || got > time.Now().UnixMilli() {
+		t.Errorf("SurfaceClock() = %d, want the time now in milliseconds (%d)", got, before)
 	}
 }
 
-func TestNextSurfaceID_WithExisting(t *testing.T) {
-	bay := &Bay{
-		Surfaces: []Surface{{ID: 1}, {ID: 3}},
+func TestSurfaceDraw(t *testing.T) {
+	seen := map[int]bool{}
+	for range 10000 {
+		d := SurfaceDraw(surfaceDraws)
+		if d < 0 || d >= surfaceDraws {
+			t.Fatalf("SurfaceDraw(%d) = %d", surfaceDraws, d)
+		}
+		seen[d] = true
 	}
-	if id := bay.NextSurfaceID(); id != 4 {
-		t.Errorf("NextSurfaceID() = %d, want 4", id)
+	if len(seen) < surfaceDraws/2 {
+		t.Errorf("10000 draws gave %d different numbers", len(seen))
+	}
+}
+
+// IDs made now fit in a JSON number read as a double, with room to spare.
+func TestNextSurfaceID_Size(t *testing.T) {
+	year2100 := int(time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli())
+	setSurfaceClock(t, year2100)
+	setSurfaceDraws(t, surfaceDraws-1)
+	if id := (&Bay{}).NextSurfaceID(); id >= 1<<53 {
+		t.Errorf("ID in 2100 = %d, not below 2^53", id)
+	}
+	id := int(time.Now().UnixMilli()) * surfaceDraws
+	if digits := len(strconv.Itoa(id)); digits != 16 {
+		t.Errorf("an ID made now has %d digits, the guides say 16", digits)
+	}
+}
+
+func TestNextSurfaceID_Empty(t *testing.T) {
+	setSurfaceClock(t, 1000)
+	setSurfaceDraws(t, 5)
+	if id := (&Bay{}).NextSurfaceID(); id != 1000*2048+5 {
+		t.Errorf("NextSurfaceID() = %d, want %d", id, 1000*2048+5)
+	}
+}
+
+// An ID the surfaces have is passed over to the next free one, after the
+// last ID of the millisecond to its first, and past a full millisecond to
+// the next one's.
+func TestNextSurfaceID_Taken(t *testing.T) {
+	setSurfaceClock(t, 1000)
+	base := 1000 * 2048
+	bay := &Bay{Surfaces: []Surface{{ID: base + 5}, {ID: base + 6}, {ID: base + 2047}}}
+	setSurfaceDraws(t, 5, 2047, 0)
+	for _, want := range []int{base + 7, base, base} {
+		if id := bay.NextSurfaceID(); id != want {
+			t.Errorf("NextSurfaceID() = %d, want %d", id, want)
+		}
+	}
+	full := &Bay{}
+	for i := range surfaceDraws {
+		full.Surfaces = append(full.Surfaces, Surface{ID: base + i})
+	}
+	setSurfaceDraws(t, 9)
+	got := make(chan int, 1)
+	go func() { got <- full.NextSurfaceID() }()
+	select {
+	case id := <-got:
+		if id != base+2048+9 {
+			t.Errorf("full millisecond: NextSurfaceID() = %d, want %d", id, base+2048+9)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("full millisecond: NextSurfaceID() did not return in 5 s")
+	}
+}
+
+// With the clock behind, the ID comes from the clock and is not put above
+// the highest one there is, so one closed in the clock's millisecond can come
+// back only with the same draw.
+func TestNextSurfaceID_ClockBehind(t *testing.T) {
+	setSurfaceClock(t, 500)
+	setSurfaceDraws(t, 3)
+	bay := &Bay{Surfaces: []Surface{{ID: 1000 * 2048}, {ID: 2}}}
+	if id := bay.NextSurfaceID(); id != 500*2048+3 {
+		t.Errorf("NextSurfaceID() = %d, want %d", id, 500*2048+3)
+	}
+}
+
+// Closing the newest surface does not free its ID for the next one, in a bay
+// or a dock, also in the same millisecond, unless the same number is drawn.
+func TestAddSurface_NewestClosed(t *testing.T) {
+	setSurfaceClock(t, 1000)
+	setSurfaceDraws(t, 4, 4, 5, 5, 4)
+	bay := &Bay{Surfaces: []Surface{{ID: 1, Name: "agent"}}}
+	dock := &Dock{}
+	first, err := bay.AddSurface(Surface{Name: "shell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDock, err := dock.AddDockSurface(Surface{Name: "edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bay.RemoveSurface("shell"); err != nil {
+		t.Fatal(err)
+	}
+	if err := dock.RemoveDockSurface("edit"); err != nil {
+		t.Fatal(err)
+	}
+	second, err := bay.AddSurface(Surface{Name: "shell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDock, err := dock.AddDockSurface(Surface{Name: "edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == first || secondDock == firstDock {
+		t.Errorf("ID reused: bay %d then %d, dock %d then %d", first, second, firstDock, secondDock)
+	}
+	if bay.Surfaces[0].ID != 1 {
+		t.Errorf("existing surface renumbered to %d", bay.Surfaces[0].ID)
+	}
+	if err := bay.RemoveSurface("shell"); err != nil {
+		t.Fatal(err)
+	}
+	if third, _ := bay.AddSurface(Surface{Name: "shell"}); third != first {
+		t.Errorf("same millisecond and draw: %d, want %d again", third, first)
 	}
 }
 
@@ -623,6 +760,8 @@ func TestFindSurfaceByID(t *testing.T) {
 }
 
 func TestAddSurface(t *testing.T) {
+	setSurfaceClock(t, 0)
+	setSurfaceDraws(t, 1, 1)
 	bay := &Bay{}
 
 	id, err := bay.AddSurface(Surface{
@@ -658,20 +797,6 @@ func TestAddSurface_DuplicateName(t *testing.T) {
 	_, err := bay.AddSurface(Surface{Name: "agent"})
 	if err == nil {
 		t.Fatal("expected error for duplicate surface name")
-	}
-}
-
-func TestAddSurface_IDsNeverReused(t *testing.T) {
-	bay := &Bay{
-		Surfaces: []Surface{{ID: 1, Name: "agent"}, {ID: 3, Name: "shell"}},
-	}
-
-	id, err := bay.AddSurface(Surface{Name: "editor"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id != 4 {
-		t.Errorf("id = %d, want 4 (should not reuse 2)", id)
 	}
 }
 
