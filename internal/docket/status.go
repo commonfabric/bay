@@ -22,6 +22,8 @@ type PageEntry struct {
 	Kind string // KindQuestion, KindTrial, KindDecision or KindAlert
 	Bay  string // the bay the entry came from, as dock/bay, or ""
 	Fix  string // on an alert, the item that owns the fix, or ""
+	// ItemBays are the bays of the entry's item, as dock/bay.
+	ItemBays []string
 	// Recommended is, on a question, the words of its recommendation, or
 	// "" when it gives none.
 	Recommended string
@@ -43,6 +45,8 @@ type PageSource struct {
 	// Problems are what docket doctor finds in docket's files. The page
 	// for the whole tree lists them.
 	Problems []DoctorFinding
+	// Start is what decides whether a session can be started for an item.
+	Start StartFacts
 }
 
 // pageBuilder collects the lines of a page.
@@ -158,7 +162,7 @@ func (b *pageBuilder) entry(item Item, q Question) {
 		style = "blocking"
 	}
 	b.page.Entries = append(b.page.Entries, PageEntry{Line: len(b.page.Lines), Item: item.Name,
-		ID: q.ID, Kind: q.KindOf(), Bay: q.Bay, Fix: q.Item})
+		ID: q.ID, Kind: q.KindOf(), Bay: q.Bay, Fix: q.Item, ItemBays: item.BayRefs()})
 	if q.KindOf() == KindQuestion {
 		b.page.Entries[len(b.page.Entries)-1].Recommended = Recommendation(q.Text)
 	}
@@ -361,7 +365,11 @@ func (b *pageBuilder) item(item Item, state, history string) {
 
 	b.heading("In progress")
 	if !b.bays(item) {
-		b.text("dim", "No bay works on this item.")
+		text := "No bay works on this item."
+		if StartRefusal(b.src.Items, item.Name, b.src.Start) == "" {
+			text += " S in the list starts a session for it."
+		}
+		b.text("dim", text)
 	}
 	for _, hold := range item.Holds {
 		b.text("held", "Waits on: "+hold.On)
@@ -507,6 +515,9 @@ func (b *pageBuilder) area(area Item, state string) {
 		}
 	}
 	section("In progress", MarkWorking, "No agent is working.")
+	if StartRefusal(b.src.Items, area.Name, b.src.Start) == "" {
+		b.text("dim", "This area has no session of its own. S in the list starts one.")
+	}
 	section("Waiting outside", MarkOutside, "Nothing waits on something outside.")
 	section("Landing", MarkLanding, "Nothing is landing.")
 

@@ -25,6 +25,10 @@ type Engine struct {
 	manifestPath string
 	archivePath  string
 
+	// CleanupProblem is why the last SyncAll left dead panes of some docks in
+	// the record, or "".
+	CleanupProblem string
+
 	// DocketState is docket's state directory, whose items are read when a
 	// bay number is given out. Empty reads none.
 	DocketState string

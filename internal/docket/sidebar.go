@@ -48,6 +48,7 @@ type Row struct {
 	Inside    int    // a folded area: the items its fold hides, areas not counted
 	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
 	HotRow    bool   // the row is the one in the hotlist, not the one in its area
+	Label     string // a bay's row: the name it shows for the bay
 }
 
 // Sidebar is the state of the list: which items are shown, and where the
@@ -72,15 +73,19 @@ type Sidebar struct {
 	wrapped     string          // "top" or "bottom" when the last search move went past the end of the list
 	rows        []Row
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
-	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; else ""
+	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@" while a status page sends a name; else ""
 	closing     string            // the item x asks to close; else ""
 	bayClose    BayClose          // the bay x or X asks to close; its Ref is "" when none
 	dropping    bool              // the reason for dropping closing is being typed
 	reason      string            // the reason typed so far
 	outcome     string            // "finished" or "dropped", once chosen
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
-	target      string            // the name typed so far of the item a status page asks the list to go to
-	treeFrom    string            // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
+	starting    *startPrompt      // what S asks; nil when it asks nothing
+	startFacts  StartFacts
+	startAsk    StartAsk     // what S asks once the branch has been checked
+	start       StartRequest // what StartSession asks for
+	target      string       // the name typed so far of the item a status page asks the list to go to
+	treeFrom    string       // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
 	// jumps are the keys (rowKey) of the rows that jumps left, the oldest
 	// first, each once. jumpAt is the place in jumps of the row the cursor
 	// is on while , and . walk through them, and len(jumps) when
@@ -721,14 +726,25 @@ func (s *Sidebar) Current() Row { return s.rows[s.cursor] }
 
 // Shown returns the row the right side shows for the row under the
 // cursor. For an area with a bay of its own that is the area as a row for
-// that bay. For any other row it is the row under the cursor; an area
-// with no bay shows its status page.
+// that bay. For an item with more than one bay it is the item with no
+// bay, which shows its status page: each bay's own row shows that bay's
+// window. For any other row it is the row under the cursor; an area with
+// no bay shows its status page.
 func (s *Sidebar) Shown() Row {
 	row := s.rows[s.cursor]
 	if row.Area && len(row.Bays) > 0 {
 		return Row{Name: row.Name, Title: row.Title, Bays: row.Bays}
 	}
+	if row.severalBays() {
+		row.Bays = nil
+	}
 	return row
+}
+
+// severalBays reports whether the row is an item's own row and the item
+// has more than one bay.
+func (r Row) severalBays() bool {
+	return !r.Area && !r.Desk && r.Bay == "" && len(r.Bays) > 1
 }
 
 // Action is what the caller must do after a key.
@@ -775,6 +791,12 @@ const (
 	// CloseBay asks the caller to close a bay, or to take a bay that no
 	// longer exists off its item. BayCloseRequest says which.
 	CloseBay
+	// StartSession asks the caller to start a session for an item.
+	// StartRequest names it.
+	StartSession
+	// CheckBranch asks the caller to find out whether the branch of
+	// StartAsk holds work that is not merged, and to call BranchChecked.
+	CheckBranch
 )
 
 // SiblingMove is a move of an item to just before or just after a sibling.
@@ -806,7 +828,8 @@ func (s *Sidebar) bayRows(item Item, depth int) []Row {
 	var rows []Row
 	for _, ref := range item.BayRefs() {
 		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
-			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
+			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Label: item.BayLabel(ref),
+			Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
 	}
 	return rows
 }
@@ -820,8 +843,7 @@ func (s *Sidebar) listsBays(k int) bool {
 
 // moveToItem moves the cursor to the next row in the direction of delta
 // that is neither an area nor an item followed by a row for each of its
-// bays, and reports whether there was one. Such an item's row shows the
-// same window as the row of its first bay.
+// bays, and reports whether there was one.
 func (s *Sidebar) moveToItem(delta int) bool {
 	for k := s.cursor + delta; k >= 0 && k < len(s.rows); k += delta {
 		if !s.rows[k].Area && !s.listsBays(k) {
@@ -1008,6 +1030,11 @@ func (s *Sidebar) key(key string) Action {
 			name := s.target
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
+				// The window of an item with more than one bay is on
+				// the row of its first bay.
+				if s.Current().severalBays() && s.listsBays(s.cursor) {
+					s.cursor++
+				}
 				return Window
 			}
 		case key == "esc":
@@ -1034,12 +1061,28 @@ func (s *Sidebar) key(key string) Action {
 	}
 	s.command = false
 	s.notice = ""
+	// A key gives up a branch check that has not ended.
+	s.startAsk = StartAsk{}
 	if pending := s.pending; pending != "" {
 		s.pending = ""
-		if sent == "" && pending == "x" {
+		if pending == "S" {
+			if p := s.starting; sent == "" && p != nil {
+				open, start, req := p.key(key)
+				if open {
+					s.pending = "S"
+					return None
+				}
+				s.starting = nil
+				if start {
+					s.start = req
+					return StartSession
+				}
+				return None
+			}
+			s.starting = nil
+		} else if sent == "" && pending == "x" {
 			return s.chooseOutcome(key)
-		}
-		if sent == "" {
+		} else if sent == "" {
 			return s.mark(pending, key)
 		}
 	}
@@ -1147,6 +1190,8 @@ func (s *Sidebar) key(key string) Action {
 		s.startClose(false)
 	case "X":
 		s.startClose(true)
+	case "S":
+		return s.askStart()
 	case ">":
 		return Deeper
 	case "<":
@@ -1167,10 +1212,68 @@ func (s *Sidebar) key(key string) Action {
 	case "?":
 		return Help
 	case "q":
+		s.notice = "Q leaves the view; q does nothing"
+	case "Q":
 		return Quit
 	}
 	return None
 }
+
+// SetStartFacts replaces what the docks of a new session are chosen from.
+func (s *Sidebar) SetStartFacts(f StartFacts) { s.startFacts = f }
+
+// askStart asks whether to start a session for the item under the cursor,
+// or says why none can be started.
+func (s *Sidebar) askStart() Action {
+	row := s.Current()
+	name, _, _ := strings.Cut(row.Name, " ")
+	if row.Desk {
+		name = RootItem
+	}
+	if s.notice = StartRefusal(s.items, name, s.startFacts); s.notice != "" {
+		return None
+	}
+	s.startAsk = NewStartAsk(s.items, name, s.startFacts)
+	if s.startAsk.Branch != "" {
+		return CheckBranch
+	}
+	s.openStart()
+	return None
+}
+
+// openStart asks what startAsk holds.
+func (s *Sidebar) openStart() { s.starting, s.pending = newStartPrompt(s.startAsk), "S" }
+
+// StartAsk returns what S is to ask.
+func (s *Sidebar) StartAsk() StartAsk { return s.startAsk }
+
+// BranchChecked opens the prompt of S for ask, with its branch when that
+// holds work that is not merged. It does nothing when the person has gone
+// on to something else.
+func (s *Sidebar) BranchChecked(ask StartAsk, unmerged bool) {
+	if s.startAsk.Item != ask.Item || !s.CanShowStarted(ask.Item) ||
+		StartRefusal(s.items, ask.Item, s.startFacts) != "" {
+		return
+	}
+	if !unmerged {
+		s.startAsk.Branch = ""
+	}
+	s.openStart()
+}
+
+// StartRequest returns the session that StartSession asks for.
+func (s *Sidebar) StartRequest() StartRequest { return s.start }
+
+// CanShowStarted reports whether the session just started for the named
+// item may take the right side: the cursor is still on its row, and no
+// prompt or typing waits.
+func (s *Sidebar) CanShowStarted(item string) bool {
+	name, _, _ := strings.Cut(s.Current().Name, " ")
+	return name == item && s.pending == "" && !s.dropping && !s.typing && !s.searching
+}
+
+// ShowCurrent records that the caller shows the cursor's row.
+func (s *Sidebar) ShowCurrent() { s.did(Show) }
 
 // startClose asks how the item under the cursor closes, or says why it
 // cannot. An item or area with open items under it is not closed, nor an
@@ -1710,6 +1813,33 @@ func (s *Sidebar) click(line, column int) Action {
 	return Show
 }
 
+// Folds returns the names of the folded areas, sorted. While every area
+// is unfolded for a time, they are the folds that will be put back.
+func (s *Sidebar) Folds() []string {
+	folds := s.folded
+	if s.saved != nil {
+		folds = s.saved
+	}
+	var names []string
+	for name, folded := range folds {
+		if folded {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SetFolds folds the named areas and unfolds every other. A name that is
+// not an open area folds nothing.
+func (s *Sidebar) SetFolds(names []string) {
+	s.folded, s.saved = map[string]bool{}, nil
+	for _, name := range names {
+		s.folded[name] = true
+	}
+	s.rebuild()
+}
+
 func (s *Sidebar) toggleFold() {
 	row := s.Current()
 	if !row.Area || row.HotRow {
@@ -1828,6 +1958,8 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 		return keyQuestion{"mark this row:", "mark:", []string{"a-z", "marks", "esc", "cancels"}}, true
 	case s.pending == "'":
 		return keyQuestion{"go to a mark:", "go to:", []string{"a-z", "goes", "'", "back", "esc", "cancels"}}, true
+	case s.pending == "S" && s.starting != nil:
+		return s.starting.question(), true
 	case s.pending == "x" && s.bayClose.Gone:
 		return keyQuestion{"take " + s.bayClose.Ref + " off " + s.bayClose.Item + "?", "take off?",
 			[]string{"y", "takes it off", "esc", "cancels"}}, true
@@ -2015,7 +2147,8 @@ func keyHints(pairs ...string) []Span {
 
 // shownRow is the index of the row whose window the right side shows, or
 // -1 when that row is not in the list, as under a folded area. For an
-// item followed by a row for each of its bays it is the first bay's row.
+// item with one bay that is followed by a row for the bay, it is the
+// bay's row.
 func (s *Sidebar) shownRow() int {
 	name := s.showing
 	if name == "" {
@@ -2025,7 +2158,7 @@ func (s *Sidebar) shownRow() int {
 		if r.Name != name || r.HotRow {
 			continue
 		}
-		if s.listsBays(k) {
+		if s.listsBays(k) && !r.severalBays() {
 			return k + 1
 		}
 		return k
@@ -2093,11 +2226,11 @@ func baseSpans(r Row) []Span {
 	case r.Desk:
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
 	case r.Bay != "" && r.Gone:
-		return []Span{{indent + "↳ " + r.Bay + " (gone)", "dim"}}
+		return []Span{{indent + "↳ " + r.bayText() + " (gone)", "dim"}}
 	case r.Bay != "" && r.Waiting:
-		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.Bay, "bay"}}
+		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.bayText(), "bay"}}
 	case r.Bay != "":
-		return []Span{{indent + "↳ " + r.Bay, "bay"}}
+		return []Span{{indent + "↳ " + r.bayText(), "bay"}}
 	case r.Area:
 		fold := "▾"
 		if r.Folded {
@@ -2121,6 +2254,19 @@ func baseSpans(r Row) []Span {
 		spans = append(spans, Span{" (" + r.Level + ")", "dim"})
 	}
 	return spans
+}
+
+// bayText is the text of a bay's row: the bay's label, and in the hotlist
+// the item's name before it.
+func (r Row) bayText() string {
+	label := r.Label
+	if label == "" {
+		label = r.Bay
+	}
+	if item, _, ok := strings.Cut(r.Name, " "); ok && r.HotRow {
+		return item + " · " + label
+	}
+	return label
 }
 
 // WaitingMark is the mark of an item that needs the person. It is also
