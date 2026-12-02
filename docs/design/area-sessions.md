@@ -50,9 +50,13 @@ The command acts on the first case that applies:
 | Has a bay but no agent | Starts an agent in that bay, as above. |
 | Has no bay | Runs `bay start <area>` with the area's first instruction and the line. |
 
-After typing a line, `tell` checks that the session took it: the line must
-leave the input box within a few seconds. If it does not, `tell` reports
-that and leaves the text where it is.
+Typing uses `tellSession` in `internal/cli/docket_tell.go`, the sender
+that the status page already uses to tell a session about an answered
+question. It does not type into a pane whose input box holds text. It
+treats dim suggestion text as empty. When it refuses, `tell` reports why
+and starts nothing, and the page keeps the typed line so that it is not
+lost. After typing, `tell` checks that the line left the input box. If
+the line stays in the box, `tell` reports that.
 
 Sixty minutes is the point after which a long conversation costs more to
 wake than a new session costs to read the record. The number is a starting
@@ -78,8 +82,10 @@ is recorded as a decision for Mike to see.
 
 ## 2. The input line
 
-On the status page of an area and of the desk, `m` opens a typed line
-labelled `message`. It uses the page's existing typed-line mode (the mode
+On the status page of an area and of the desk, `t` (tell) opens a typed
+line labelled `message`. `m` and `M` are not used, because they set marks
+in the list, and `M` works while the keyboard is in the right pane. `t` is
+free in both the list and the page. The page's key help lists it. It uses the page's existing typed-line mode (the mode
 `a` uses to answer a question). Enter runs `tell` with the line. Esc
 abandons it. The page shows the outcome as its notice: "sent to the
 area's session", "started a session in bay/b12", or the failure.
@@ -89,15 +95,29 @@ and, when there are any, one line for reports:
 
     area session: working
     area session: waiting, active 4m ago
-    area session: waiting, active 2h ago; m starts a new one
-    no area session; m starts one
+    area session: waiting, active 2h ago; t starts a new one
+    no area session; t starts one
     3 reports
+
+Between sending a message and the session's answer, the session line says
+so, using the time the page sent it:
+
+    area session: told at 10:42, not started on it yet
+    area session: told at 10:42, working
+    area session: told at 10:42, answered; waiting for you
+
+"Not started on it yet" means the session still waits for input after the
+message was sent. "Answered" means the session went from working back to
+waiting after the message was sent. A newly started session counts as
+"not started on it yet" until its agent first works. The page keeps the
+time of the last message to each area while it runs. A page opened later
+shows the plain lines.
 
 These are the `PageSource.Session` lines that the status page already
 prints. The session working on `an-area-s-status-page` owns the page's
 layout. This item fills those lines from its own file,
 `internal/cli/docket_areasession.go`, and touches `pageview.go` only to
-add the `message` mode.
+add the `message` mode on `t`.
 
 ## 3. Reports
 
@@ -208,7 +228,7 @@ primary session, and wait.
 3. `bay docket tell` and the page's input line and lines (parts 1 and 2),
    on a branch based on 64b9bd8 from `area-status-page`.
 4. One trial for Mike: in a build he runs, open an area with no session,
-   type a message, and see a session start and answer. Type again within
+   press `t`, type a message, and see a session start and answer. Type again within
    the hour and see the same session get it.
 
 ## Decided, for Mike to see
