@@ -168,10 +168,12 @@ func runStatus(name string) error {
 	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
 	view := docket.NewPageView(name)
-	view.SetTells(isAreaPage(stateDir, name))
+	tells := isAreaPage(stateDir, name)
+	view.SetTells(tells)
 	// sent is the message this page last gave to the area's session. What
 	// came of it is read from the status bay docket tell writes.
 	var sent tellStatus
+	continued := map[string]bool{}
 	// In the docket view the page's bar shows its keys only while the
 	// keyboard is on the right side, so the page asks for reports of the
 	// pane gaining and losing the keyboard.
@@ -196,7 +198,11 @@ func runStatus(name string) error {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}
 		view.SetPage(page)
-		view.SetUnsent(unsentMessage(docket.Renamed(name, pageRenames(stateDir)), sent))
+		if tells {
+			area := docket.Renamed(name, pageRenames(stateDir))
+			continueStopped(area, continued)
+			view.SetUnsent(unsentMessage(area, sent))
+		}
 	}
 	last := ""
 	draw := func() {
@@ -296,7 +302,7 @@ func runStatus(name string) error {
 				area := docket.Renamed(name, pageRenames(stateDir))
 				text := view.Request().Text
 				sent = tellStatus{ID: newTellID(), Area: area, Text: text, From: fromMike, At: time.Now().Unix()}
-				if err := sendTell(area, text, sent.ID); err != nil {
+				if err := sendTell(area, text, sent.ID, fromMike); err != nil {
 					sent.Done, sent.Note = true, "bay docket tell could not be started: "+err.Error()
 				}
 				areaSessions.forget(area)

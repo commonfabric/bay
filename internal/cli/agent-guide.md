@@ -1042,9 +1042,11 @@ older entry, `docket claim <item> <id>` run from the bay records it.
 
 Give a line to the session of a docket area, or of the desk when the area
 is `_root`. It exits 0 only when exactly one session holds the line, and
-prints what was done. The area's session is the agent in its primary bay.
-When bay cannot tell whether the area has a session (`bay who` fails, or
-the agent is not Claude), it refuses and starts nothing.
+prints what was done. The area's session is the Claude Code session in
+its primary bay, in a surface of any type. When bay cannot tell whether
+the area has a session (`bay who` fails, a Claude cannot be read, a pane
+is not live, or an agent surface runs another program), it refuses and
+starts nothing. An area has one session at a time.
 
 - A session that is working, or was active in the last 60 minutes, has
   the line typed into it. It is not typed into a session showing a
@@ -1058,7 +1060,7 @@ the agent is not Claude), it refuses and starts nothing.
   with `docket session <area> end` and closed only once the new agent's
   process runs, its conversation holds the line, and the old one is
   still doing nothing. The new surface then takes the old one's name. At
-  any doubt the old session is kept and told.
+  any doubt the new session is closed, and then the old one is told.
 - The desk is never replaced: it is told, or started with `docket desk`
   when its window does not exist.
 - An area with no bay gets one with `bay start`.
@@ -1067,9 +1069,12 @@ A line that begins with `/` or `!`, or holds a control character or line
 break, is refused. `--from` says who wrote the line; a new session's first
 instruction says so, and only `mike` is presented as Mike's message.
 Messages to one area are given one at a time. `--id` names a message, so
-that running it again does not give it twice. The outcome of each area's
-last message is kept in `~/.local/share/bay/area-tell/<area>.json`, which
-the status page reads. It refuses while
+that running it again does not give it twice. Each step is written to
+`~/.local/share/bay/area-tell/<area>.json` before it is taken, with the
+outcome at the end. The next run for the area continues an attempt whose
+process stopped part-way, before it gives its own message. The status page
+reads that file, and `<area>.unsent.json`, the last message from the page
+that was not given. It refuses while
 `~/.config/agent-instructions/area-session.md` is missing. The person runs
 it with `t` on an area's status page; docket runs it with `--from docket`
 for `docket report` when the area has `--start-on-report on`.
@@ -1078,7 +1083,9 @@ An area's session follows that file. It reads the reports items send it
 with `docket reports <area>`, and marks each one with
 `docket handled <area> <id> "<what was done>"`. An item's session tells its
 area about something that needs it, such as being ready for review or
-stalled, with `docket report <item> "<text>"`.
+stalled, with `docket report <item> "<text>"`. These docket commands, and
+`--start-on-report`, need a docket that has them; until docket's
+`area-reports` branch lands, the installed docket rejects them.
 
 #### `bay docket check [dock/bay...] [--show] [--force]`
 

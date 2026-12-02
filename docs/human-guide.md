@@ -1259,6 +1259,10 @@ handled:
 `t` on the page, or `bay docket tell <area> "<text>"` anywhere, gives the
 session a message:
 
+- the area's session is the Claude Code session in its primary bay, in a
+  surface of any type. When bay cannot read whether there is one (a pane
+  that is not live, a Claude it cannot read, or another agent such as
+  Codex), nothing is told or started;
 - a session that is working, or that waits and was active in the last 60
   minutes, has the message typed into it, as an answer's line is. It is
   not typed into an input box that holds your text, a pane in tmux's copy
@@ -1272,8 +1276,9 @@ session a message:
   message. Only once that agent runs and its conversation holds your
   message, and the old session is still doing nothing, is the old
   conversation recorded on the area's sessions list (`docket sessions
-  <area>`) and the old one closed. At any doubt, the old session keeps
-  running and gets your message, and the page says why it was kept;
+  <area>`) and the old one closed. An area has one session at a time: at
+  any doubt, the new session is closed and the old one gets your message,
+  and the page says why it was kept;
 - an area with no session gets one: an agent in its bay, or a new bay in the
   dock `bay start` would offer;
 - the desk is never replaced. It is told, or started when its window does
@@ -1284,14 +1289,17 @@ would run it as a command. So is a message with a control character or a
 line break.
 
 Each message is given by a `bay docket tell` process of its own, so
-choosing another row while it runs does not stop it. Messages to one area
+choosing another row while it runs does not stop it. If that process is
+stopped part-way, the page starts it again, and it carries on from the
+step it reached, so the message is not given twice. Messages to one area
 are given one at a time. Under the session's line the page shows what
 came of the last message, such as `message of 10:42: told the session in
 bay/b12`, or `message of 10:42 not given: ...; t types it again`. In that
 case `t` starts the line with the message, so it is not lost. While the
 role file is missing, `t` sends nothing and says where the draft is.
 
-Items tell their area about something that needs it with `docket report
+Reports need a docket that has the `report` command (on docket's
+`area-reports` branch until it lands). Items tell their area about something that needs it with `docket report
 <item> "<text>"`; the area's session reads them with `docket reports
 <area>`. `docket set <area> --start-on-report on` makes each report run
 `bay docket tell` for the area, so that a session starts; it is off by

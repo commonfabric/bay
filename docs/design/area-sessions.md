@@ -34,7 +34,10 @@ while the area has no session.
 
     bay docket tell <area> "<text>"
 
-The area's session is the agent in the area's primary bay. Docket already
+The area's session is the Claude Code session in the area's primary bay,
+in a surface of any type: `bay who` finds Claude by its process, and in
+Mike's record 34 of 81 Claude sessions run in surfaces of type `shell`.
+Docket already
 allows an area to have a primary bay, and `bay start` already works on an
 area. Using a bay means the page gets the session's state from facts bay
 already keeps: whether the bay exists, whether its agent waits for input,
@@ -44,17 +47,23 @@ The command acts on the first case that applies:
 
 | The area's session | What `tell` does |
 |---|---|
-| Cannot be known: `bay who` fails, finds no session in a bay that has an agent surface, or finds an agent that is not Claude | Refuses and starts nothing. |
+| Cannot be known: `bay who` fails; a Claude process runs but cannot be read (no messaging socket); a surface's pane is not live, as after tmux restarts; or an agent surface runs a program that is not Claude | Refuses and starts nothing. |
 | Is working (its agent does not wait for input) | Types the line into it. The session reads it at its next turn. |
 | Waits for input, and was last active less than 60 minutes ago | Types the line into it. |
 | Waits for input, was last active 60 minutes ago or more, and is quiet (below) | Replaces it (below). |
 | Waits for input, was last active 60 minutes ago or more, and is not known to be quiet | Types the line into it, and says why it was not replaced. |
-| Has a bay but no agent surface | Starts an agent in that bay. |
+| Has a bay in which no pane runs Claude | Starts an agent in that bay. |
 | Has no bay | Runs `bay start <area>` with the area's first instruction and the line. |
 
 `tell` exits 0 only when exactly one session holds the line: it was typed
 and left the input box, or a new session runs and its conversation holds
 it. Every other outcome exits non-zero with the reason.
+
+**One session per area.** An area has one session at a time. A new
+session is kept only once the old one is closed. When anything stops the
+old one from being closed, the new one is closed instead, and then the
+old one is told. A message reaches the old session only after the new
+one is closed, so two sessions never both hold it.
 
 **Typing.** Typing uses one function, `typeInto` in
 `internal/cli/docket_tell.go`. The status page's line about an answered
@@ -126,14 +135,15 @@ to run and to hold the message. The steps:
    message.
 3. Wait, up to 90 seconds, until the new surface's pane has a running
    Claude process (its process file names the pane and its pid exists)
-   whose conversation file holds the message. If it does not, close the
-   new surface, tell the old session, and stop.
+   whose conversation file holds the first instruction as a whole
+   message: the value of a `content` or `text` field, so that a short
+   text is not found inside a longer one. The last look is after the 90
+   seconds have passed, so a wait that was itself held up, as a stopped
+   process is, still sees a session that started meanwhile.
 4. Check again that the old session is quiet, since a wakeup, a peer's
-   message or Mike may have started it working during the wait. If not,
-   keep both sessions, and stop. The message is already held by the new
-   one.
+   message or Mike may have started it working during the wait.
 5. Record the old conversation with `docket session <area> end`, with a
-   15-second limit. If that fails, keep both, and stop.
+   15-second limit.
 6. Close the old surface without force, so a bay left empty gets bay's
    grace period. `SurfaceClose` does not report a failure to kill the
    pane, so `tell` then checks the pane is gone. If the close fails,
@@ -142,6 +152,33 @@ to run and to hold the message. The steps:
 7. Give the new surface the old one's name, so the area's session is
    found by the same name.
 
+When step 3, 4, 5 or 6 fails, the new session is closed, its conversation
+is recorded as ended so that it can be resumed, and then the old session
+is told. When the new session cannot be closed, the old one is not told,
+because the new one may hold the message, and `tell` exits non-zero.
+
+Text that someone types into the old session after step 4 and before step
+6 (at most the 15 seconds of the record, normally under a second) is
+closed with the old session and is lost.
+
+**A run stopped part-way is continued.** `tell` writes each step to the
+area's outcome file before it takes the step, and also before it types
+into a session. A later run for the same area, holding the area's lock,
+knows the earlier run has ended. Before it gives its own message, it
+continues the earlier attempt from the step written:
+
+- before typing: it looks in the session's conversation for the message,
+  and types it only when it is not there;
+- starting: it looks for the surface or bay the start made, by comparing
+  the bay's surfaces with the list written before the start. When there
+  is none, it gives the message from the top;
+- from any later step: it carries on from that step.
+
+The status page starts this run itself when it sees that the process
+giving a message has ended part-way, and shows "the process giving it
+stopped part-way; it is being continued". A message is never offered
+again while an attempt to give it is unfinished.
+
 **One message at a time.** Messages to one area are given one at a time,
 under a lock file in bay's data folder (`area-tell/<area>.lock`). A second
 message waits, then finds the session the first one left, which is recent,
@@ -149,11 +186,16 @@ and types into it. So a second `t` or a rerun never starts a second
 session. `--id` names a message: a rerun with an id that is already done
 prints its outcome and gives nothing.
 
-**The outcome is kept.** `tell` writes the outcome of the last message to
-each area in `area-tell/<area>.json`: its text, who it is from, when, the
-process giving it, whether it is done, and what came of it. The page reads
-this file, so a page started later, or after the page that sent the
-message was ended, still shows it.
+**The outcome is kept.** `tell` writes the progress and outcome of the
+last message to each area in `area-tell/<area>.json`: its text, who it is
+from, when, the process giving it, the step reached, and what came of it.
+The last message from the page that was not given is kept in
+`area-tell/<area>.unsent.json` until a later message from the page is
+given, so that a failed message is still offered after another one
+finishes. The page reads both files, so a page started later, or after
+the page that sent the message was ended, still shows them. The three
+files of an area are small and are kept; a half-written file whose
+writer has ended is removed by the next run.
 
 **Which dock.** `bay start` on an area with no bay needs a dock. `tell`
 uses the dock that holds the most bays of open items beneath the area. If
@@ -169,7 +211,9 @@ not keep the old desk running while checking the new one, because `docket
 desk` starts nothing while a desk window exists. When the desk's window
 does not exist, `tell` runs `docket desk --no-switch` with
 `$DOCKET_DESK_COMMAND` (or `claude`), the first instruction and the line,
-and waits for it as in step 3.
+and waits for it as in step 3. A desk that does not show the message in
+that time is closed, so that a later message is not typed into a desk
+that may hold this one.
 
 **Typing into a session.** Docket's rule says a docket command never types
 an answer into a session. `tell` types a line that Mike himself wrote to
@@ -205,13 +249,16 @@ any, one line for reports:
     message of 10:42: being given
     message of 10:42: told the session in bay/b12
     message of 10:42 not given: its input box holds typed text; t types it again
+    message of 10:42: the process giving it stopped part-way; it is being continued
+    earlier message of 10:30 not given: ...; t types it again
     3 reports
 
-The message line comes from the file `tell` writes. Until that file names
-the page's message, the page shows it as being given. When the file says
-the message is being given but its process is gone, the page shows it as
-not given. When a message typed on the page was not given, `t` starts the
-line with its text, so it is not lost. A key press clears the page's
+The message lines come from the files `tell` writes. Until the outcome
+file names the page's message, the page shows it as being given. When the
+file says the message is being given but its process is gone, the page
+starts `tell` again with the same id, which continues it. When a message
+typed on the page was not given, `t` starts the line with its text, so it
+is not lost. A line longer than the page is wrapped. A key press clears the page's
 notice, but not these lines.
 
 The page looks for the session in the background, at most every ten
@@ -348,5 +395,7 @@ its own.
   like the reviews desk uses, would need new tracking of its own.
 - "Recent" means active in the last 60 minutes.
 - The desk is told, never replaced.
+- An area has one session at a time. When the old session cannot be
+  closed, the new one is closed and the old one is told.
 - `tell` types Mike's own line into a running session. This does not
   break the rule that docket never types an answer into a session.
