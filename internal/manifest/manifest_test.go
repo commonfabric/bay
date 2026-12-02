@@ -660,8 +660,15 @@ func TestNextSurfaceID_Taken(t *testing.T) {
 		full.Surfaces = append(full.Surfaces, Surface{ID: base + i})
 	}
 	setSurfaceDraws(t, 9)
-	if id := full.NextSurfaceID(); id != base+2048+9 {
-		t.Errorf("full millisecond: NextSurfaceID() = %d, want %d", id, base+2048+9)
+	got := make(chan int, 1)
+	go func() { got <- full.NextSurfaceID() }()
+	select {
+	case id := <-got:
+		if id != base+2048+9 {
+			t.Errorf("full millisecond: NextSurfaceID() = %d, want %d", id, base+2048+9)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("full millisecond: NextSurfaceID() did not return in 5 s")
 	}
 }
 
