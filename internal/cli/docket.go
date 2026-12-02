@@ -221,6 +221,8 @@ var styles = map[string]string{
 	"twin":     twinStyle,
 	"match":    "\x1b[1;7m",
 	"heading":  "\x1b[1m",
+	"age":      "\x1b[38;5;214m",
+	"oldest":   "\x1b[1;31m",
 }
 
 // bayWindows maps each bay, as dock/bay, to the ids of its windows, and
@@ -821,6 +823,15 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}()
 	}
 	check()
+	// When each bay was last worked in is read from the transcripts in the
+	// background, and the ages are worked out after each scan and load.
+	watch := newAgeWatch(stateDir)
+	watch.follow(items, missingBays(items))
+	go watch.run()
+	showAges := func() bool {
+		return sidebar.SetAges(docket.Levels(watch.ages(time.Now())))
+	}
+	showAges()
 	// The list starts with the areas folded that were folded before, on
 	// the row the right side still shows from before.
 	state := loadViewState(bayPaths().DocketViewRow)
@@ -924,7 +935,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 		if order, err := docket.LoadRootOrder(stateDir); err == nil {
 			sidebar.SetRootOrder(order)
 		}
-		sidebar.SetMissing(missingBays(items))
+		missing := missingBays(items)
+		sidebar.SetMissing(missing)
+		watch.follow(items, missing)
+		showAges()
 		forgetMarks()
 		forgetHotlist()
 		check()
@@ -1125,6 +1139,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 			flash(note)
 			note = ""
 			showPrompt()
+		case <-watch.scanned:
+			if !showAges() {
+				continue
+			}
 		case <-resized:
 		case n := <-checked:
 			checking = false

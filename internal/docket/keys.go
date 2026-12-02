@@ -17,6 +17,9 @@ const KeysHelp = `In the list:
                   row to the first. On an item that lists its bays, the
                   stop is the row of the bay that waits. An area or the
                   desk is a stop when it needs you on its own account
+  Z               move to the next item that shows an age (▁▃▅▇), or
+                  folded area with one in it, from the last row to
+                  the first
   g, G            go to the first or last row
   Enter           move to the right side, also from an area
   Space           fold or unfold the area under the cursor
@@ -125,7 +128,7 @@ const KeysHelp = `In the list:
   wheel           scroll the list; the cursor stays on its row
   , .             go back, or forward, through the rows that jumps left,
                   as Ctrl-o and Ctrl-i do in vim. A jump
-                  is a move by -, !, ', a digit, o, r, or a search. The
+                  is a move by -, !, ', a digit, o, r, Z, or a search. The
                   list keeps the last thirty rows, each once. '' still
                   switches between the last two rows
   -               go to the row's parent: from a bay's row to its item,

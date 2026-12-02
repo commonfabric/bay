@@ -77,7 +77,9 @@ func Renamed(name string, renames map[string]string) string {
 
 // Hold is one thing an item's work waits on.
 type Hold struct {
-	On string `json:"on"`
+	On    string `json:"on"`
+	Item  string `json:"item"`  // the item it waits on, or ""
+	Until string `json:"until"` // the date it waits for, as 2026-12-31, or ""
 }
 
 // Question is one entry an agent opened on an item for the item's owner.

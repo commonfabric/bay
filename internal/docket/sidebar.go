@@ -45,6 +45,7 @@ type Row struct {
 	Gone      bool   // none of the row's bays exists
 	Waiting   bool   // on a bay's row, the bay waits for the person
 	Empty     bool   // an area with no open items at any level
+	Age       int    // the item's level of age, 0 to 4
 	Inside    int    // a folded area: the items its fold hides, areas not counted
 	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
 	HotRow    bool   // the row is the one in the hotlist, not the one in its area
@@ -105,6 +106,7 @@ type Sidebar struct {
 	waiting  map[string]bool         // the bays, as dock/bay, whose agent waits for the person
 	states   map[string]string       // for each bay, as dock/bay, that has one, its lifecycle state word
 	reviews  map[string][]reviewLine // the review lines for each bay, as dock/bay
+	ages     map[string]int          // for each item that shows an age, its level
 	problems int                     // the problems docket doctor finds in docket's files
 	cursor   int
 	showing  string // the name of the row the right side was last asked to show
@@ -369,6 +371,17 @@ func (s *Sidebar) SetProblems(n int) bool {
 	return true
 }
 
+// SetAges tells the list the level of age of each item that shows one. It
+// reports whether that changed what the list shows.
+func (s *Sidebar) SetAges(ages map[string]int) bool {
+	if maps.Equal(s.ages, ages) {
+		return false
+	}
+	s.ages = ages
+	s.rebuild()
+	return true
+}
+
 // Facts returns what the list knows about the bays.
 func (s *Sidebar) Facts() Facts {
 	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing}
@@ -588,7 +601,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				out = append(out, Row{Name: item.Name, Title: item.Title, Depth: depth,
 					Level: item.Level, Mark: stand.Mark, Open: stand.Questions,
 					Trials: stand.Trials, Decisions: stand.Decisions, Blocking: stand.Blocking,
-					Bays: bays, Gone: gone})
+					Bays: bays, Gone: gone, Age: s.ages[item.Name]})
 				if len(bays) > 1 || s.allBays {
 					out = append(out, s.bayRows(item, depth)...)
 				}
@@ -596,6 +609,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 					out = append(out, s.reviewRows(bays, depth)...)
 				}
 				tally.Add(stand)
+				tally.AddAge(s.ages[item.Name])
 			}
 			out = append(out, below...)
 			tally.Merge(belowTally)
@@ -901,6 +915,25 @@ func (s *Sidebar) moveToWaiting() bool {
 	return false
 }
 
+// moveToAged moves the cursor to the next item, after the cursor's and
+// wrapping to the first, that shows an age. An item in the hotlist is a
+// stop only in its area. An area that is folded over such an item is a
+// stop. It reports whether there is a stop.
+func (s *Sidebar) moveToAged() bool {
+	for i := 1; i <= len(s.rows); i++ {
+		k := (s.cursor + i) % len(s.rows)
+		r := s.rows[k]
+		if r.HotRow || r.Bay != "" {
+			continue
+		}
+		if r.Age > 0 || (r.Area && r.Folded && r.Tally.Aged > 0) {
+			s.cursor = k
+			return true
+		}
+	}
+	return false
+}
+
 // MaxJumps is how many rows the jump list keeps.
 const MaxJumps = 30
 
@@ -1164,6 +1197,12 @@ func (s *Sidebar) key(key string) Action {
 			return Show
 		}
 		s.notice = "no row is waiting"
+	case "Z":
+		if from := rowKey(s.Current()); s.moveToAged() {
+			s.leave(from)
+			return Show
+		}
+		s.notice = "no item shows an age"
 	case "J", "K":
 		was := s.cursor
 		dir := map[string]int{"J": 1, "K": -1}[key]
@@ -2298,6 +2337,16 @@ func baseSpans(r Row) []Span {
 		marks = append(marks, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
 	}
 	switch {
+	case r.Bay != "":
+		// A bay's row shows no age; its item's row does.
+	case r.Age > 0:
+		mark, style := AgeMark(r.Age)
+		marks = append(marks, Span{" " + mark, style})
+	case (r.Desk || (r.Area && r.Folded)) && r.Tally.Aged > 0:
+		mark, style := AgeMark(r.Tally.Oldest)
+		marks = append(marks, Span{fmt.Sprintf(" %s%d", mark, r.Tally.Aged), style})
+	}
+	switch {
 	case r.Desk:
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
 	case r.Bay != "" && r.Gone:
@@ -2386,6 +2435,10 @@ func OtherLegend() []Line {
 		entry(Span{TrialMark, "question"}, "a trial waits for you to try it"),
 		entry(Span{"!", "blocking"}, "all work is stopped until you answer"),
 		entry(Span{"+3", "dim"}, "three decisions made without you; see s"),
+		entry(Span{"▁ ▃ ▅", "age"}, "you could advance it, and it has gone"),
+		entry(Span{"▇", "oldest"}, "2, 4, 8 or 16 weekdays with no work on it"),
+		entry(Span{"▾ area ▅3", "age"}, "on the desk or a folded area: three items"),
+		entry(Span{"", ""}, "show an age, and the oldest is this old"),
 		entry(Span{"(back)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"(bay gone)", "dim"}, "the item's bay no longer exists"),
 		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/commonfabric/bay/internal/activity"
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -56,6 +57,7 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 	}
 	return docket.StatusPage(docket.PageSource{
 		Problems:  problems,
+		Ages:      savedAges(stateDir, items),
 		Start:     startFacts.load(),
 		StateDir:  stateDir,
 		Items:     items,
@@ -63,6 +65,15 @@ func statusPage(stateDir, name string, width int) (docket.Page, error) {
 		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missingBays(items)},
 		Now:       time.Now(),
 	}, name, width)
+}
+
+// savedAges works out the ages from the list's last scan.
+func savedAges(stateDir string, items map[string]docket.Item) map[string]docket.Age {
+	saved := activity.Load(bayPaths().DocketActivity)
+	if !saved.Scanned() {
+		return nil
+	}
+	return docket.Ages(items, saved.Bays, docket.LoadEvents(stateDir), time.Now())
 }
 
 // doctorCheck keeps what docket doctor last found, and runs it again only

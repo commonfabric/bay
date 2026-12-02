@@ -94,7 +94,9 @@ func (r Reader) Gather(cwd string) Conversation {
 // per-project transcript directory name (e.g. /Users/x/p -> -Users-x-p).
 var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]+`)
 
-func encodeClaudeDir(cwd string) string {
+// ClaudeDir is the name of the folder of a worktree's Claude transcripts,
+// under a login's projects folder.
+func ClaudeDir(cwd string) string {
 	return nonAlnum.ReplaceAllString(cwd, "-")
 }
 
@@ -119,7 +121,7 @@ func (r Reader) claudeConversation(cwd string) Conversation {
 		if root == "" {
 			continue
 		}
-		p := newestJSONL(filepath.Join(root, encodeClaudeDir(cwd)))
+		p := newestJSONL(filepath.Join(root, ClaudeDir(cwd)))
 		if p == "" {
 			continue
 		}
@@ -141,6 +143,11 @@ func ClaudeLoginRoots() []string {
 	if err != nil {
 		return nil
 	}
+	return ClaudeLoginRootsIn(home)
+}
+
+// ClaudeLoginRootsIn is ClaudeLoginRoots for the given home directory.
+func ClaudeLoginRootsIn(home string) []string {
 	dirs, _ := filepath.Glob(filepath.Join(home, ".claude*", "projects"))
 	var roots []string
 	for _, d := range dirs {
