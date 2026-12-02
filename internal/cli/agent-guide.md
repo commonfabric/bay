@@ -1179,7 +1179,10 @@ A live runner holds locks on the worktree and its ancestor folders.
 Bays that share the same state directory share this protection. Closing
 a bay that would remove one of those folders fails, including with
 `--force`. Batch close skips it and continues. Only a running review
-refuses a close; two closes of the same folder wait for each other. Use
+refuses a close. Two closes of the same folder wait for each other for
+up to 30 seconds, then the later one fails with "another close of this
+folder is in progress". A close whose bay was removed meanwhile prints
+"closed by another close while this one waited" and exits 0. Use
 `bay agent ls --all` to find reviews started from other bays.
 
 The read-only sandbox covers the commands Codex runs for the review.

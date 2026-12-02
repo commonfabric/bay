@@ -386,7 +386,10 @@ A waiting or running review blocks removal of its worktree or any
 ancestor worktree for bays sharing the same state, including with
 `--force`. Batch close skips blocked bays and continues with the
 others. Automatic close retries later. Only a running review refuses a
-close. Two closes of the same folder wait for each other.
+close. Two closes of the same folder wait for each other for up to 30
+seconds; after that the later close fails and says another close is in
+progress. A close whose bay another close removed while it waited says
+so and exits 0.
 `bay agent ls --all` shows reviews started from other bays, including
 ones registered against the same folder or a folder beneath it.
 

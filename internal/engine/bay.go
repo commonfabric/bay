@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -415,6 +416,10 @@ func (e *Engine) closeBayStateWithAdditionalClosingWindows(dockName, bayID strin
 	return result, err
 }
 
+// ErrBayClosedMeanwhile reports that another close removed the bay while
+// this close waited for it.
+var ErrBayClosedMeanwhile = errors.New("closed by another close while this one waited")
+
 func removesWorktree(bay *manifest.Bay, dock *manifest.Dock) bool {
 	return bay != nil && bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && dock.Path != ""
 }
@@ -580,6 +585,13 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 				return closeBayResult{}, err
 			}
 			defer release()
+			// Another close of this bay may have finished while this
+			// one waited for it.
+			if current, err := e.LoadManifest(); err == nil {
+				if d := current.FindDock(dockName); d == nil || d.FindBayByID(bayID) == nil {
+					return closeBayResult{}, fmt.Errorf("bay %q in dock %q: %w", bayID, dockName, ErrBayClosedMeanwhile)
+				}
+			}
 		}
 		repoPath := config.ExpandPath(dock.Path)
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {

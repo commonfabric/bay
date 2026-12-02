@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/commonfabric/bay/internal/headless"
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 func reviewFolderLock(t *testing.T, dir, path string) *os.File {
@@ -145,5 +149,37 @@ func TestHeadlessCloseProtectsEmptyWorktreeParent(t *testing.T) {
 		} else if !os.IsNotExist(err) {
 			t.Fatalf("empty parent without a review lock was kept: %v", err)
 		}
+	}
+}
+
+func TestHeadlessCloseReportsBayClosedMeanwhile(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first, err := headless.NewStore(eng.manifestPath).BeginClose(bay.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- eng.BayClose("labs", bay.ID, true) }()
+	time.Sleep(300 * time.Millisecond)
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		return m.FindDock("labs").RemoveBay(bay.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first()
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrBayClosedMeanwhile) {
+			t.Fatalf("close of a bay closed meanwhile returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("close did not finish after the other close released the folder")
 	}
 }

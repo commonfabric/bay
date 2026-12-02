@@ -13,7 +13,13 @@ import (
 // a running review holds a lock on the folder or one below it.
 var ErrCloseBlocked = errors.New("a review is running in this folder or below it (see bay agent ls --all)")
 
+// ErrCloseInProgress reports that another close of the same folder has
+// held it for longer than closeWaitLimit.
+var ErrCloseInProgress = errors.New("another close of this folder is in progress")
+
 const folderLockTimeout = 2 * time.Second
+
+var closeWaitLimit = 30 * time.Second
 
 var errBayClosing = errors.New("the bay is closing")
 
@@ -67,7 +73,23 @@ func (s Store) lockFolder(key string, mode int, timeout time.Duration) (*os.File
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	return openLock(path, os.O_CREATE|os.O_RDWR, mode, timeout)
+	for {
+		file, err := openLock(path, os.O_CREATE|os.O_RDWR, mode, timeout)
+		if err != nil || sameFile(file, path) {
+			return file, err
+		}
+		// A close removed the lock file after this one opened it.
+		file.Close()
+	}
+}
+
+func sameFile(file *os.File, path string) bool {
+	held, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	current, err := os.Stat(path)
+	return err == nil && os.SameFile(held, current)
 }
 
 func (s Store) closeMutexPath(key string) string {
@@ -76,9 +98,10 @@ func (s Store) closeMutexPath(key string) string {
 
 // BeginClose protects a folder that the caller is about to remove. It
 // returns ErrCloseBlocked when a running review holds the folder, and
-// otherwise a release function, never another error: when the folder or
-// the lock files cannot be read or made, the close goes on without a
-// lock. Closes of the same folder wait for one another. Both locks
+// ErrCloseInProgress when another close has held it for closeWaitLimit.
+// Otherwise it returns a release function, never another error: when the
+// folder or the lock files cannot be read or made, the close goes on
+// without a lock. Closes of the same folder wait for one another. Both locks
 // belong to the calling process alone and end with it. Release removes
 // the lock files once the folder is gone.
 func (s Store) BeginClose(path string) (release func(), err error) {
@@ -90,14 +113,17 @@ func (s Store) BeginClose(path string) (release func(), err error) {
 		if err := os.MkdirAll(filepath.Join(s.root, "folders"), 0o700); err != nil {
 			return func() {}, nil
 		}
-		mutex, err := os.OpenFile(s.closeMutexPath(key), os.O_CREATE|os.O_RDWR, 0o600)
-		if err == nil && flock(mutex, syscall.LOCK_EX) != nil {
-			mutex.Close()
-			mutex = nil
-		} else if err != nil {
+		mutex, err := openLock(s.closeMutexPath(key), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, closeWaitLimit)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("%s: %w", path, ErrCloseInProgress)
+		}
+		if err != nil || !sameFile(mutex, s.closeMutexPath(key)) {
+			// Without the mutex the close goes on without waiting for
+			// other closes of the folder.
+			closeFile(mutex)
 			mutex = nil
 		}
-		lock, err := openLock(s.folderLockPath(key), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
+		lock, err := s.lockFolder(key, syscall.LOCK_EX, folderLockTimeout)
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			closeFile(mutex)
 			return nil, fmt.Errorf("%s: %w", path, ErrCloseBlocked)
@@ -130,14 +156,19 @@ func closeFile(file *os.File) {
 	}
 }
 
-// CheckClose reports ErrCloseBlocked when a running review holds the
-// folder. It waits for nothing, creates no lock file, and reports no
-// other error.
+// CheckClose reports ErrCloseInProgress when another close holds the
+// folder, and ErrCloseBlocked when a running review does. It waits for
+// nothing, creates no lock file, and reports no other error.
 func (s Store) CheckClose(path string) error {
 	key, err := folderKey(path)
 	if err != nil {
 		return nil
 	}
+	mutex, err := openLock(s.closeMutexPath(key), os.O_RDWR, syscall.LOCK_EX, 0)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return fmt.Errorf("%s: %w", path, ErrCloseInProgress)
+	}
+	closeFile(mutex)
 	lock, err := openLock(s.folderLockPath(key), os.O_RDWR, syscall.LOCK_EX, 0)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return fmt.Errorf("%s: %w", path, ErrCloseBlocked)

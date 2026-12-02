@@ -201,3 +201,26 @@ func TestReviewStoresAreIndependent(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseWaitIsBounded(t *testing.T) {
+	limit := closeWaitLimit
+	closeWaitLimit = 300 * time.Millisecond
+	t.Cleanup(func() { closeWaitLimit = limit })
+	s := NewStore(filepath.Join(t.TempDir(), "manifest.json"))
+	path := t.TempDir()
+	release, err := s.BeginClose(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := s.CheckClose(path); !errors.Is(err, ErrCloseInProgress) || errors.Is(err, ErrCloseBlocked) {
+		t.Fatalf("preview during another close returned %v", err)
+	}
+	start := time.Now()
+	if _, err := s.BeginClose(path); !errors.Is(err, ErrCloseInProgress) {
+		t.Fatalf("second close returned %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("second close waited %s", elapsed)
+	}
+}
