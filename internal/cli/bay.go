@@ -1069,10 +1069,7 @@ func resolveTarget(eng *engine.Engine, target string) (string, string, error) {
 	if target == "self" {
 		return eng.ResolveSelf()
 	}
-	if dock, bay, err := parseBayArg(target); err == nil && dock == "" {
-		return resolveBareBay(eng, bay)
-	}
-	return eng.ResolveBay(target)
+	return resolveBareBayOrItem(eng, target)
 }
 
 func newBayLsCmd() *cobra.Command {

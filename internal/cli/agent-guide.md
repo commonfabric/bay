@@ -56,6 +56,15 @@ A **full reference** is `dock:id` (e.g., `labs:b1`). A bare ID
 (`b1`) resolves to the current dock first; if absent there, falls
 through to a cross-dock search (which errors on ambiguity).
 
+An **item address** names a bay by the docket item it records: `item`
+is the item's primary bay, `item:role` its bay with that role, and
+`item/surface` or `item:role/surface` one surface of that bay (e.g.,
+`collection-naming:review/agent`). Commands that take a bay accept
+`item` and `item:role`, as does `--bay`; commands that take a surface,
+and `bay who`, accept the `/surface` forms. A form with `/` is always an
+item address; otherwise an ID or `dock:id` that names a bay wins, and
+`--dock` turns item addresses off.
+
 A bay also has a **path** — the on-disk working directory. For
 worktree bays it is a subdir named by the bay's ID (`b1001`, `b1002`,
 ...) under the dock's worktree dir. A closed bay's folder name is not
@@ -403,7 +412,8 @@ Commands that target a bay take the **ID** as the positional
 (e.g., `bay close b1`). The exception is `bay new [name]`, where
 the positional names the new bay's display Name (or is left
 empty for the auto-fill-from-branch behavior). Surfaces use a
-qualified form: `id:surface-name` or `dock:id:surface-name`.
+qualified form: `id:surface-name` or `dock:id:surface-name`, or an item
+address: `item/surface-name` or `item:role/surface-name`.
 
 | Command | Default target when omitted |
 |---------|-----------------------------|
@@ -880,8 +890,10 @@ login it runs under, and the address to reach it with `SendMessage`.
 Read-only.
 
 The address is a bay address: `b100`, `loom:b100`, `b100:agent2`, or
-`loom:b100:agent2`. With two parts, the first is a dock if one has that
-name, otherwise a bay. With no surface:
+`loom:b100:agent2`, or an item address: `collection-naming`,
+`collection-naming:review`, or either with `/agent2`. With two parts, the
+first is a dock if one has that name, otherwise a bay, and then an item
+and role when no bay has that ID. With no surface:
 
 - The surface named `agent` is used when Claude runs in it.
 - Otherwise the one surface in the bay that runs Claude is used. The
@@ -897,6 +909,7 @@ sign messages.
 ```
 bay who loom:b100            # human-readable
 bay who b100:agent2 --json   # machine-readable
+bay who collection-naming:review/agent   # by item, role and surface
 bay who --json               # your own surface
 ```
 
