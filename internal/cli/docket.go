@@ -41,7 +41,7 @@ an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
 and 'docket clear'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
 	}
-	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd())
+	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketCheckCmd())
 	return cmd
 }
 

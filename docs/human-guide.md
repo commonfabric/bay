@@ -1328,6 +1328,20 @@ to read.
 `bay docket status <item>` shows the same page in any terminal, and prints
 it when its output is not a terminal.
 
+`bay docket check [dock/bay...]` compares what each bay's agent session says
+with the docket entries for that bay, and reports where they differ. It
+reports three kinds of difference: a question the agent's latest reply asks
+the person that docket does not record, an open entry that the person
+answered in the session, and an open entry the session shows no longer needs
+an answer. Each finding quotes the session. The comparison is made by the
+model of the `describe` command, so a finding can be wrong; read the quotation
+before acting on it. The command never changes docket. With no bays named it
+checks every bay that has entries or works on an open item. It reads the
+transcripts of every Claude login (`~/.claude`, `~/.claude2` and so on). It
+keeps its reports in `docket-check/` in bay's data directory, and a bay whose
+session and entries are unchanged is not asked again. `--show` prints the kept
+reports without checking, and `--force` checks again.
+
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets
 one window belong to two sessions, and each session has its own current
@@ -1821,14 +1835,21 @@ after an agent was killed. A closed bay's records are kept in the archive,
 marked the same way.
 
 The record is missing in three cases: an agent is stopped (Ctrl-Z), another
-is run in the same pane and ends, and the first is continued; another bay
-command holds the manifest for half a second while the hook runs; or bay
-takes more than 3 seconds to save a pane it has just opened. The last
-case includes `bay recover`, which saves a dock's panes after all its bays:
-when it is slow after a tmux restart, the agents it restarts can have no
-record until their next session start (`/clear`, `/resume`, a compaction or a
-restart of Claude). The hook waits only in a pane that bay started a command in. It
-does not wait in a pane that you or Claude's agent teams open with tmux. It
+is run in the same pane and ends, and the first is continued; other bay
+commands hold the manifest for 3 seconds while the hook runs, such as many
+agents starting at once in panes that recovery has not saved; or bay
+takes more than 3 seconds to save a pane it has just opened. `bay recover`
+saves a dock's panes after all its bays; until then the hook finds the surface
+by an address that recovery wrote on the pane. A record is still missing when
+the agent was recovered by an older `bay`, when that bay could not be
+recovered, when another `bay recover` started in the dock's session, or when the pane's
+window is also linked into another tmux session. When tmux does not answer the
+hook within 250 ms in such a pane, the hook fails and says so. A `bay recover`
+that cannot name itself on the dock's session stops for that dock, and says
+so; run it again.
+Two `bay recover` at once can also leave a running conversation recorded
+beside the other one's pane. The hook waits
+only in a pane that bay started a command in. It does not wait in a pane that you or Claude's agent teams open with tmux. It
 waits when tmux cannot say which of these a pane is. A pane opened by a `bay`
 from before this mark counts as one you opened, so the first record of an
 agent that starts before its pane is saved is missing there.

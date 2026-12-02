@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -249,6 +250,146 @@ func TestSettingsHaveHook_Matcher(t *testing.T) {
 			if got := settingsHaveHook([]byte(data), name, "bay agent-session "+event); got != want[i] {
 				t.Errorf("%s %s: got %v, want %v", name, matcher, got, want[i])
 			}
+		}
+	}
+}
+
+// A start in a pane that recovery has not saved is recorded by the pane's
+// address, at once and for the pane's own Claude only.
+func TestRunAgentSession_ByAddress(t *testing.T) {
+	const wait = 400 * time.Millisecond
+	for name, tc := range map[string]struct {
+		address string
+		caller  int
+		want    string
+		waits   bool
+	}{
+		"held":             {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none","run":"r"}`, 500, "x", false},
+		"of another run":   {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none","run":"q"}`, 500, "", true},
+		"of another pane":  {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%other","run":"r"}`, 500, "", true},
+		"none":             {"", 500, "", true},
+		"another's Claude": {`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none","run":"r"}`, 901, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, mockTmux, pids := whoFixtureTmux(t)
+			bay := sessionBay(t, eng)
+			s := bay.FindSurface("shell")
+			pane := s.Tmux.PaneID
+			mockTmux.SetCurrentPaneID(pane)
+			m, err := eng.LoadManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := m.FindDock("labs")
+			address := tc.address
+			if address != "" {
+				address = fmt.Sprintf(address, s.ID, d.SessionID)
+			}
+			d.FindBayByID("b1001").FindSurface("shell").Tmux.PaneID = "%none"
+			if err := manifesttest.Save(filepath.Join(bay.Path, "..", "..", "..", "manifest.json"), m); err != nil {
+				t.Fatal(err)
+			}
+			for option, value := range map[string]string{engine.LaunchedPaneOption: "1", tmux.PaneAddressOption: address} {
+				if err := mockTmux.SetPaneOption(pane, option, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := mockTmux.SetSessionOption("labs", tmux.RecoveryOption, "r"); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			sys := &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}
+			sys.procs[0].Start = now
+			sys.procs = append(sys.procs, occupant.Process{PID: 900, PPID: 1, Comm: "claude"}, occupant.Process{PID: 901, PPID: 900, Comm: "sh"})
+			run := func(event string) {
+				t.Helper()
+				err := runAgentSession(eng, sys, agentSessionHook{CallerPID: tc.caller, Event: event, Login: "/l", In: strings.NewReader(`{"session_id":"x","transcript_path":"/t"}`), Now: now, Wait: wait})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			begin := time.Now()
+			run("start")
+			if took := time.Since(begin); (took >= wait) != tc.waits {
+				t.Errorf("took %s, waits = %v", took, tc.waits)
+			}
+			got := sessionBay(t, eng).FindSurface("shell").Session
+			if (tc.want == "") != (got == nil) {
+				t.Fatalf("session = %+v, want %q", got, tc.want)
+			}
+			if got == nil {
+				return
+			}
+			want := manifest.AgentSession{Program: "claude", Login: "/l", ID: "x", Transcript: "/t", PID: 500, Start: got.Start, ReportedAt: now.Unix()}
+			if *got != want {
+				t.Errorf("session = %+v, want %+v", *got, want)
+			}
+			run("end")
+			if s := sessionBay(t, eng).FindSurface("shell").Session; s != nil {
+				t.Errorf("after the end: %+v", s)
+			}
+		})
+	}
+}
+
+// A report by address that cannot be stored is an error, and is not tried
+// another way.
+func TestRunAgentSession_ByAddressLocked(t *testing.T) {
+	eng, mockTmux, pids := whoFixtureTmux(t)
+	bay := sessionBay(t, eng)
+	s := bay.FindSurface("shell")
+	mockTmux.SetCurrentPaneID(s.Tmux.PaneID)
+	path := filepath.Join(bay.Path, "..", "..", "..", "manifest.json")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.FindDock("labs")
+	address := fmt.Sprintf(`{"dock":"labs","bay":"b1001","surface":%d,"session":%q,"pane":"%%none","run":"r"}`, s.ID, d.SessionID)
+	for _, err := range []error{
+		mockTmux.SetPaneOption(s.Tmux.PaneID, tmux.PaneAddressOption, address),
+		mockTmux.SetSessionOption("labs", tmux.RecoveryOption, "r"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.FindBayByID("b1001").FindSurface("shell").Tmux.PaneID = "%none"
+	if err := manifesttest.Save(path, m); err != nil {
+		t.Fatal(err)
+	}
+	sys := &whoFakeSystem{procs: shellWithClaude(pids["shell"], 500)}
+	err = manifest.WithLock(path, func() error {
+		return runAgentSession(eng, sys, agentSessionHook{CallerPID: 500, Event: "start", Login: "/l", In: strings.NewReader(`{"session_id":"x"}`), Now: time.Now()})
+	})
+	if !errors.Is(err, manifest.ErrLocked) {
+		t.Errorf("err = %v, want ErrLocked", err)
+	}
+}
+
+// How many tmux commands a hook costs in a pane that bay does not know.
+func TestRunAgentSession_TmuxCallsInAnUnknownPane(t *testing.T) {
+	for event, want := range map[string]int{"start": 2, "end": 1} {
+		eng, mockTmux, pids := whoFixtureTmux(t)
+		windowID, err := mockTmux.NewWindow("labs", "by hand", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		panes, err := mockTmux.ListPanes(windowID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mockTmux.SetCurrentPaneID(panes[0].ID)
+		_ = pids
+		sys := &whoFakeSystem{procs: shellWithClaude(panes[0].PID, 500)}
+		now := time.Now()
+		sys.procs[0].Start = now
+		mockTmux.Calls = nil
+		if err := runAgentSession(eng, sys, agentSessionHook{CallerPID: 500, Event: event, Login: "/l", In: strings.NewReader(`{"session_id":"x"}`), Now: now, Wait: time.Second}); err != nil {
+			t.Fatal(err)
+		}
+		if len(mockTmux.Calls) != want {
+			t.Errorf("%s: %d tmux calls, want %d: %v", event, len(mockTmux.Calls), want, mockTmux.Calls)
 		}
 	}
 }
