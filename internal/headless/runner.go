@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -212,6 +214,11 @@ func runRound(dir string, r *Record) error {
 	}
 	cmd := exec.Command(r.Program, args...)
 	cmd.Dir, cmd.Env = r.programDir(), programEnv(r.Role)
+	if r.Role == Implement {
+		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(entry string) bool {
+			return strings.HasPrefix(entry, "TMPDIR=")
+		}), "TMPDIR="+r.TempDir())
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = prompt, out, os.Stderr
 	readEvents := eventReader(events, adapter, dir, r)
 	publishRunning := func() error {

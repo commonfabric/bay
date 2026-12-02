@@ -109,11 +109,20 @@ func fixtureCodex(dir string, args []string) error {
 	}
 	resultIndex := 10
 	if implement {
-		roots := "sandbox_workspace_write.writable_roots=[" + strconv.Quote(filepath.Join(args[6], ".git")) + "]"
-		if len(args) < 14 || !slices.Equal(args[9:12], []string{"-c", roots, "-o"}) {
+		tmp := filepath.Join(filepath.Dir(args[6]), "tmp")
+		roots := "sandbox_workspace_write.writable_roots=[" + strconv.Quote(filepath.Join(args[6], ".git")) + ", " + strconv.Quote(tmp) + "]"
+		want := []string{"-c", roots, "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+			"-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-o"}
+		if len(args) < 18 || !slices.Equal(args[9:16], want) {
 			return fmt.Errorf("unexpected implement args %q", args)
 		}
-		resultIndex = 12
+		if os.Getenv("TMPDIR") != tmp {
+			return fmt.Errorf("implement TMPDIR = %q, want %q", os.Getenv("TMPDIR"), tmp)
+		}
+		if info, err := os.Stat(tmp); err != nil || !info.IsDir() {
+			return fmt.Errorf("implement temporary folder missing: %v", err)
+		}
+		resultIndex = 16
 	} else if args[9] != "-o" {
 		return fmt.Errorf("unexpected review args %q", args)
 	}

@@ -141,9 +141,12 @@ Bay records the owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
 
 A review reads the bay's worktree under a read-only sandbox. An implement
 round starts at the bay's committed HEAD. Codex's repository writes are
-limited to the round's private clone, including its `.git` folder. Local
-changes in the bay stay in the bay. Bay brings back a changed branch tip
-as a new branch named `implement/<round>`. You can close or tidy the bay
+limited to the round's private clone, including its `.git` folder. The
+system's temporary folders are not writable; Codex's `TMPDIR` is a
+folder of the round's own. Local changes in the bay stay in the bay.
+Bay brings back a changed branch tip as a new branch named
+`implement/<round>`, also after a failed or stopped round, and only if
+no branch of that name exists. You can close or tidy the bay
 while the round runs.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest.

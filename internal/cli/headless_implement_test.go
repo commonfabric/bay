@@ -218,13 +218,16 @@ func TestHeadlessImplementLeavesExistingResultBranchAlone(t *testing.T) {
 	f := newImplementFixture(t, "implement-two")
 	parent, _ := f.initRepository()
 	f.git(f.repo, "branch", "implement/r1", parent)
+	// A ref of the owner's under refs/headless is not bay's to write.
+	f.git(f.repo, "update-ref", "refs/headless/r1", parent)
 	refs := f.git(f.repo, "show-ref")
 	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
 	f.write("release", "")
 	f.run(f.command("agent", "wait", "r1", "--print"), "Bring-back error:", true)
 	r := f.show("r1")
 	if r.Implementation == nil || r.State != headless.Done || r.ResultBranch != "" || r.BringBackError == "" ||
-		r.ResultCommit != f.git(r.Clone, "rev-parse", "refs/heads/implement/r1") || r.ResultCommit == parent {
+		r.ResultCommit != f.git(r.Clone, "rev-parse", "refs/heads/implement/r1") || r.ResultCommit == parent ||
+		!strings.Contains(r.BringBackError, "branch implement/r1 already exists") {
 		t.Fatalf("implement round = %+v, implementation = %+v", r, r.Implementation)
 	}
 	if got := f.git(f.repo, "show-ref"); got != refs {
@@ -305,5 +308,19 @@ func TestHeadlessImplementRunnerDeathLeavesClone(t *testing.T) {
 	f.waitForFile(filepath.Join("data", "bay", "headless", "reviews", "r1", "result.md"))
 	if got := f.git(f.repo, "show-ref"); got != refs {
 		t.Fatalf("broken-off round changed refs:\n%s", got)
+	}
+}
+
+func TestHeadlessImplementStartsWhenTheDefaultBranchHasTheRoundsName(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	f.initRepository()
+	// The clone makes a local branch for the repository's default branch.
+	f.git(f.repo, "branch", "-m", "implement/r1")
+	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "result.md", true)
+	if r := f.show("r1"); r.State != headless.Done || !strings.Contains(r.BringBackError, "already exists") {
+		t.Fatalf("implement round = %+v, implementation = %+v", r, r.Implementation)
 	}
 }

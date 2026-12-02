@@ -43,11 +43,15 @@ func (codexAdapter) startArgs(r *Record) ([]string, error) {
 	args := []string{"exec", "--json", "--skip-git-repo-check", "-s", sandbox, "-C", r.programDir(), "-c", "approval_policy=never"}
 	if r.Role == Implement {
 		var roots strings.Builder
-		if err := toml.NewEncoder(&roots).Encode(map[string][]string{"writable_roots": {filepath.Join(r.Clone, ".git")}}); err != nil {
+		if err := toml.NewEncoder(&roots).Encode(map[string][]string{"writable_roots": {filepath.Join(r.Clone, ".git"), r.TempDir()}}); err != nil {
 			return nil, fmt.Errorf("encoding writable roots: %w", err)
 		}
 		_, value, _ := strings.Cut(roots.String(), "=")
-		args = append(args, "-c", "sandbox_workspace_write.writable_roots="+strings.TrimSpace(value))
+		// The system's temporary folders are not writable: another bay
+		// can be in one. The round has its own, beside its clone.
+		args = append(args, "-c", "sandbox_workspace_write.writable_roots="+strings.TrimSpace(value),
+			"-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+			"-c", "sandbox_workspace_write.exclude_slash_tmp=true")
 	}
 	args = append(args, "-o", r.ResultPath)
 	if r.Model != "" {
@@ -55,6 +59,10 @@ func (codexAdapter) startArgs(r *Record) ([]string, error) {
 	}
 	return append(args, "-"), nil
 }
+
+// TempDir is an implement round's temporary folder, given to Codex as
+// TMPDIR.
+func (r Record) TempDir() string { return filepath.Join(filepath.Dir(r.Clone), "tmp") }
 
 func (r Record) programDir() string {
 	if r.Role == Implement {

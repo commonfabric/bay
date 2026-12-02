@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -24,21 +25,30 @@ func inspectBase(worktree string) (*Implementation, error) {
 	if err != nil {
 		return nil, err
 	}
-	status, err := gitOutput(worktree, "status", "--porcelain", "--untracked-files=normal")
-	if err != nil {
-		return nil, err
+	dirty := false
+	if inside, err := gitOutput(worktree, "rev-parse", "--is-inside-work-tree"); err == nil && inside == "true" {
+		status, err := statusWithoutFilters(func(args ...string) (string, error) { return gitOutput(worktree, args...) })
+		if err != nil {
+			return nil, err
+		}
+		dirty = status != ""
 	}
 	return &Implementation{
 		BaseCommit: commit, BaseBranch: strings.TrimPrefix(branch, "refs/heads/"),
-		BaseDirty: status != "", Repository: repository,
+		BaseDirty: dirty, Repository: repository,
 	}, nil
 }
 
 func (r Record) cloneBase(dir string) error {
+	if err := os.MkdirAll(r.TempDir(), 0o700); err != nil {
+		return err
+	}
 	if _, err := gitOutput(dir, "clone", "--quiet", "--shared", "--no-checkout", "--", r.Repository, r.Clone); err != nil {
 		return fmt.Errorf("cloning repository: %w", err)
 	}
-	if _, err := cloneGitOutput(r.Clone, "checkout", "--quiet", "-b", r.ImplementBranch(), r.BaseCommit); err != nil {
+	// -B, because the clone may already have a local branch of that name
+	// when it is the repository's default branch.
+	if _, err := cloneGitOutput(r.Clone, "checkout", "--quiet", "-B", r.ImplementBranch(), r.BaseCommit); err != nil {
 		return fmt.Errorf("checking out starting commit: %w", err)
 	}
 	return nil
@@ -52,35 +62,52 @@ func (r *Record) collectImplementation(dir string) error {
 	if headErr == nil {
 		r.HeadOnBranch = new(head == ref)
 	}
-	status, statusErr := cloneStatus(r.Clone)
+	status, statusErr := statusWithoutFilters(func(args ...string) (string, error) { return cloneGitOutput(r.Clone, args...) })
 	if statusErr == nil {
 		r.DirtyAfter = new(status != "")
 	}
-	if err := errors.Join(commitErr, headErr, statusErr); err != nil {
-		return fmt.Errorf("inspecting clone: %w", err)
+	if commitErr != nil || commit == r.BaseCommit {
+		return errors.Join(commitErr, inspectErr(headErr, statusErr))
 	}
-	if commit == r.BaseCommit {
-		return nil
-	}
-
-	repository := "--git-dir=" + r.Repository
-	staged := "refs/headless/" + r.ID()
-	if _, err := gitOutput(dir, repository, "fetch", "--no-tags", "--quiet", "--no-write-fetch-head",
-		"--no-auto-maintenance", "--no-recurse-submodules", r.Clone, "+"+ref+":"+staged); err != nil {
-		return err
-	}
-	_, createErr := gitOutput(dir, repository, "update-ref", "--no-deref", ref, commit, "")
-	if createErr == nil {
-		r.ResultBranch = r.ImplementBranch()
-	}
-	_, cleanupErr := gitOutput(dir, repository, "update-ref", "-d", staged)
-	return errors.Join(createErr, cleanupErr)
+	return errors.Join(r.bringBack(dir, ref, commit), inspectErr(headErr, statusErr))
 }
 
-// cloneStatus disables clean filters before Git compares files with the index.
-func cloneStatus(clone string) (string, error) {
+func inspectErr(errs ...error) error {
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("inspecting clone: %w", err)
+	}
+	return nil
+}
+
+// bringBack creates the branch in the repository at the commit read from
+// the clone. It fetches that commit, not the branch, so a later change
+// to the clone's branch is not taken, and it writes no ref but the new
+// branch, which it creates only if no ref of that name exists.
+func (r *Record) bringBack(dir, ref, commit string) error {
+	repository := "--git-dir=" + r.Repository
+	if _, err := gitOutput(dir, repository, "rev-parse", "--verify", "--quiet", ref); err == nil {
+		return fmt.Errorf("branch %s already exists in the repository; the commits stay in %s", r.ImplementBranch(), r.Clone)
+	}
+	if _, err := gitOutput(dir, repository, "symbolic-ref", "--quiet", ref); err == nil {
+		return fmt.Errorf("%s is a symbolic ref in the repository; the commits stay in %s", ref, r.Clone)
+	}
+	if _, err := gitOutput(dir, repository, "-c", "uploadpack.allowAnySHA1InWant=true", "fetch", "--no-tags", "--quiet",
+		"--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules", r.Clone, commit); err != nil {
+		return err
+	}
+	if _, err := gitOutput(dir, repository, "update-ref", "--no-deref", ref, commit, ""); err != nil {
+		return err
+	}
+	r.ResultBranch = r.ImplementBranch()
+	return nil
+}
+
+// statusWithoutFilters runs git status with the clean and process
+// filters that the repository's configuration names turned off, and
+// without looking into submodules, whose configuration is not read here.
+func statusWithoutFilters(git func(args ...string) (string, error)) (string, error) {
 	const filters = "^filter\\..*\\.(clean|process|required)$"
-	names, err := cloneGitOutput(clone, "config", "--null", "--name-only", "--get-regexp", filters)
+	names, err := git("config", "--null", "--name-only", "--get-regexp", filters)
 	if err != nil && !gitExited(err, 1) {
 		return "", err
 	}
@@ -98,7 +125,7 @@ func cloneStatus(clone string) (string, error) {
 		}
 		args = append(args, "-c", name+"="+value)
 	}
-	return cloneGitOutput(clone, append(args, "status", "--porcelain", "--untracked-files=normal")...)
+	return git(append(args, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all")...)
 }
 
 func symbolicHead(head string, err error) (string, error) {
@@ -155,7 +182,9 @@ func gitOutput(dir string, args ...string) (string, error) {
 	flags := []string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
 	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
 	cmd.Dir = dir
-	cmd.Env = withoutRepositoryEnv(cmd.Environ())
+	cmd.Env = slices.DeleteFunc(withoutRepositoryEnv(cmd.Environ()), func(entry string) bool {
+		return strings.HasPrefix(entry, "GIT_CONFIG=")
+	})
 	cmd.WaitDelay = checkInterval
 	out, err := cmd.Output()
 	if err != nil {

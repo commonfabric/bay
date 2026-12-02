@@ -434,9 +434,13 @@ ones registered against the same folder or a folder beneath it.
 An implement round starts from the selected bay's committed HEAD.
 Codex can edit files and use Git in the round's private clone, including
 its `.git` folder. The clone is the only repository Codex can write to.
+The system's temporary folders are not writable in the round; Codex gets
+a temporary folder of its own beside the clone, as `TMPDIR`.
 Local changes in the bay stay in the bay. You can close or tidy a bay
 while an implement round runs. When the round ends, Bay brings its
-branch back as a new branch such as `implement/r12` if the tip changed.
+branch back as a new branch such as `implement/r12` if the tip changed,
+also when the round failed or was stopped, so that its commits are not
+lost. Bay creates the branch only if no branch of that name exists.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the
 manifest and leaves it there after the round. Treat the clone as the
