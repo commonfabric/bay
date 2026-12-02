@@ -1064,6 +1064,7 @@ session:
   | Mark | Meaning |
   |------|---------|
   | `▾` / `▸` in bold light blue | An area, unfolded / folded |
+  | dim `(12)` after a folded area's name | The fold hides twelve items, at the levels and with the filter the list shows. Areas beneath it are not counted; their items are |
   | orange `▶3` after an area's name | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
   | dim `●`, `‖` or `✓` after an area's name | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
   | cyan `↳ review` | One bay of an item that has several, named by its role in the item. The item's primary bay, which has no role, is `↳ primary`. Two bays of one item with the same role also show their dock and bay, as `↳ client loom/b20`. In the hotlist the item's name comes first, as `↳ google-messages · review` |
