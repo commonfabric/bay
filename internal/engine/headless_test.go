@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
@@ -181,5 +182,26 @@ func TestHeadlessCloseReportsBayClosedMeanwhile(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("close did not finish after the other close released the folder")
+	}
+}
+
+// The close checks run under the close lock, so a round that ends during
+// a close cannot change what they saw. A running round refuses the close
+// before any check reads the worktree.
+func TestHeadlessCloseTakesItsLockBeforeTheSafetyChecks(t *testing.T) {
+	eng, dir := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Branch: "fix/held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewFolderLock(t, dir, bay.Path)
+	if err := eng.BayClose("labs", bay.ID, false); !errors.Is(err, headless.ErrCloseBlocked) {
+		t.Fatalf("close during a round returned %v", err)
+	}
+	g := eng.Git.(*git.Mock)
+	for _, method := range []string{"IsDirty", "HasUnpushedCommits", "BranchLanded"} {
+		if calls := g.Calls(method); len(calls) != 0 {
+			t.Errorf("close read the worktree with %s before taking its lock: %v", method, calls)
+		}
 	}
 }

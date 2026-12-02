@@ -27,6 +27,9 @@ func ImplementRoots(worktree string) ([]string, error) {
 	if gitDir == common {
 		return nil, fmt.Errorf("headless implement rounds require a linked git worktree: its git directory is the shared git directory")
 	}
+	if inside, err := gitOutput(worktree, "rev-parse", "--is-inside-work-tree"); err != nil || inside != "true" {
+		return nil, fmt.Errorf("headless implement rounds require a folder inside a linked git worktree, not inside a git directory")
+	}
 	roots := []string{filepath.Join(common, "objects"), filepath.Join(common, "refs"), filepath.Join(common, "logs")}
 	// A repository that keeps its refs in the reftable format writes
 	// branch updates there.
@@ -54,7 +57,7 @@ func gitDirPath(worktree, flag string) (string, error) {
 }
 
 func worktreeHead(worktree string) string {
-	head, _ := gitOutput(worktree, "rev-parse", "HEAD")
+	head, _ := gitOutput(worktree, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}")
 	return head
 }
 
@@ -71,19 +74,19 @@ func (r Record) Commits() (string, error) {
 }
 
 // repositoryEnv lists the variables that point git at a repository,
-// index or object store other than the one found from the working folder,
-// as `git rev-parse --local-env-vars` prints them.
+// work tree, index or object store other than the one found from the
+// working folder. Configuration variables are kept.
 var repositoryEnv = []string{
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
-	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
-	"GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
-	"GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_IMPLICIT_WORK_TREE",
+	"GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE",
+	"GIT_PREFIX", "GIT_NAMESPACE",
 }
 
 func withoutRepositoryEnv(env []string) []string {
 	return slices.DeleteFunc(env, func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		return slices.Contains(repositoryEnv, name) || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_")
+		return slices.Contains(repositoryEnv, name)
 	})
 }
 

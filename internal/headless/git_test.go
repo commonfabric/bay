@@ -22,20 +22,26 @@ func testGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestProgramEnvDropsRepositoryVariables(t *testing.T) {
-	for _, name := range []string{"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_CONFIG_KEY_0"} {
-		t.Setenv(name, "/elsewhere")
+func TestProgramEnvDropsRepositoryVariablesOnlyForImplement(t *testing.T) {
+	dropped := []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"}
+	kept := []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_AUTHOR_NAME"}
+	for _, name := range append(slices.Clone(dropped), kept...) {
+		t.Setenv(name, "x")
 	}
-	t.Setenv("GIT_AUTHOR_NAME", "kept")
-	env := programEnv()
-	for _, entry := range env {
-		name, _, _ := strings.Cut(entry, "=")
-		if slices.Contains(repositoryEnv, name) || strings.HasPrefix(name, "GIT_CONFIG_KEY_") {
-			t.Errorf("program environment keeps %s", entry)
+	has := func(env []string, name string) bool { return slices.Contains(env, name+"=x") }
+	implement, review := programEnv(Implement), programEnv(Review)
+	for _, name := range dropped {
+		if has(implement, name) {
+			t.Errorf("implement environment keeps %s", name)
+		}
+		if !has(review, name) {
+			t.Errorf("review environment dropped %s", name)
 		}
 	}
-	if !slices.Contains(env, "GIT_AUTHOR_NAME=kept") {
-		t.Error("program environment dropped GIT_AUTHOR_NAME")
+	for _, name := range kept {
+		if !has(implement, name) || !has(review, name) {
+			t.Errorf("an environment dropped %s", name)
+		}
 	}
 }
 
@@ -73,5 +79,26 @@ func TestImplementRootsIncludeReftableWhenPresent(t *testing.T) {
 	roots, err = ImplementRoots(worktree)
 	if err != nil || !slices.Contains(roots, filepath.Join(common, "reftable")) {
 		t.Fatalf("roots with a reftable folder = %q, %v", roots, err)
+	}
+}
+
+func TestImplementRootsRefuseAWorktreesGitFolder(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	testGit(t, filepath.Dir(repo), "init", "-q", "--template=", repo)
+	testGit(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	testGit(t, repo, "worktree", "add", "-q", "-b", "work", filepath.Join(filepath.Dir(repo), "wt"))
+	if _, err := ImplementRoots(filepath.Join(repo, ".git", "worktrees", "wt")); err == nil {
+		t.Fatal("a worktree's git folder was accepted as an implement target")
+	}
+}
+
+func TestWorktreeHeadIsEmptyOnAnUnbornBranchWithAFileNamedHEAD(t *testing.T) {
+	repo := t.TempDir()
+	testGit(t, repo, "init", "-q", "--template=")
+	if err := os.WriteFile(filepath.Join(repo, "HEAD"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if head := worktreeHead(repo); head != "" {
+		t.Fatalf("head of an unborn branch = %q", head)
 	}
 }

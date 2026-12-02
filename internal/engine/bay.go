@@ -504,12 +504,26 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// default branch as landed.
 	branchSafeToDelete := false
 	forceRemoveWorktree := force
-	// The branch is deleted only while it still points at the commit the
-	// checks below saw. A commit made after them, such as one from a
-	// headless implement round that ends during the close, keeps it.
-	var branchTip string
-	if bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && bay.Worktree.Branch != "" {
-		branchTip, _ = e.Git.BranchTip(config.ExpandPath(dock.Path), bay.Worktree.Branch)
+	// The close lock is taken before the safety checks and held until the
+	// worktree is gone, so no headless round can change the worktree or
+	// its branch between the checks and the removal. It refuses the close
+	// only when a headless round is running there.
+	store := headless.NewStore(e.manifestPath)
+	if removesWorktree(bay, dock) {
+		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
+			release, err := store.BeginClose(lockPath)
+			if err != nil {
+				return closeBayResult{}, err
+			}
+			defer release()
+			// Another close of this bay may have finished while this
+			// one waited for it.
+			if current, err := e.LoadManifest(); err == nil {
+				if d := current.FindDock(dockName); d == nil || d.FindBayByID(bayID) == nil {
+					return closeBayResult{}, fmt.Errorf("bay %q in dock %q: %w", bayID, dockName, ErrBayClosedMeanwhile)
+				}
+			}
+		}
 	}
 	if bay.Type == manifest.BayTypeWorktree && !force {
 		if _, statErr := os.Stat(bay.Path); statErr == nil {
@@ -589,23 +603,6 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
 	if removesWorktree(bay, dock) {
-		// The close lock is taken here, after the slow safety checks. It
-		// refuses the close only when a headless round is running there.
-		store := headless.NewStore(e.manifestPath)
-		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
-			release, err := store.BeginClose(lockPath)
-			if err != nil {
-				return closeBayResult{}, err
-			}
-			defer release()
-			// Another close of this bay may have finished while this
-			// one waited for it.
-			if current, err := e.LoadManifest(); err == nil {
-				if d := current.FindDock(dockName); d == nil || d.FindBayByID(bayID) == nil {
-					return closeBayResult{}, fmt.Errorf("bay %q in dock %q: %w", bayID, dockName, ErrBayClosedMeanwhile)
-				}
-			}
-		}
 		repoPath := config.ExpandPath(dock.Path)
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
 			if !force {
@@ -615,8 +612,8 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		// Delete the local branch now that the worktree is gone.
 		// git refuses to delete a branch checked out in a worktree,
 		// so this must come after RemoveWorktree.
-		if branchSafeToDelete && branchTip != "" {
-			_ = e.Git.DeleteBranchAt(repoPath, bay.Worktree.Branch, branchTip)
+		if branchSafeToDelete {
+			_ = e.Git.DeleteBranch(repoPath, bay.Worktree.Branch)
 		}
 		_ = store.RemoveEmptyFolder(dock.EffectiveWorktreeDir())
 	}
@@ -1522,11 +1519,41 @@ func (e *Engine) ResolveSelf() (string, string, error) {
 		}
 	}
 
-	return "", "", ErrNotInBay
+	return "", "", fmt.Errorf("not in a bay")
 }
 
-// ErrNotInBay reports that ResolveSelf could not find a bay for the caller.
-var ErrNotInBay = errors.New("not in a bay")
+// CallerFolders returns the working folder and the folder of every bay
+// the caller is in, by its working folder and by its tmux window. Unlike
+// ResolveSelf, it does not stop at the first match.
+func (e *Engine) CallerFolders() ([]string, error) {
+	m, err := e.LoadManifest()
+	if err != nil {
+		return nil, err
+	}
+	var folders []string
+	cwd, cwdErr := os.Getwd()
+	if cwdErr == nil {
+		folders = append(folders, cwd)
+	}
+	winID, tmuxErr := e.Tmux.CurrentWindowID()
+	for i := range m.Docks {
+		dock := &m.Docks[i]
+		for j := range dock.Bays {
+			bay := &dock.Bays[j]
+			in := cwdErr == nil && !manifest.IsHomeBay(bay) && config.IsPathUnder(cwd, bay.Path)
+			for _, s := range bay.Surfaces {
+				in = in || (tmuxErr == nil && winID != "" && s.Tmux != nil && s.Tmux.WindowID == winID)
+			}
+			if !in {
+				continue
+			}
+			if path, err := worktreeLockPath(bay, dock); err == nil && path != "" {
+				folders = append(folders, path)
+			}
+		}
+	}
+	return folders, nil
+}
 
 // ResolveByWindowID finds the bay that owns the given tmux window ID.
 func (e *Engine) ResolveByWindowID(tmuxWindowID string) (dockName, bayID string, bay *manifest.Bay, err error) {

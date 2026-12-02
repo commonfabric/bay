@@ -1237,8 +1237,8 @@ commit needs as writable for Codex: the shared `objects`, `refs`, and
 `logs` directories, the shared `reftable` directory when the repository
 has one, and the worktree's own Git directory. Codex starts without the
 variables that point Git elsewhere, such as `GIT_DIR` and
-`GIT_INDEX_FILE`. A second implement round for the same worktree fails
-immediately, also when it names a bay registered on a folder inside it. A review can run alongside
+`GIT_INDEX_FILE`. A second implement round for the same worktree is refused while
+the first runs, also when it names a bay registered on a folder inside it. A review can run alongside
 an implement round. These permissions protect against mistakes and
 provide no security boundary. A process that can write the worktree's
 own Git directory can redirect what Git later runs there. The shared `refs` directory also lets it move

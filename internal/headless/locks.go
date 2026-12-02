@@ -24,6 +24,18 @@ var errBayClosing = errors.New("the bay is closing")
 
 var errWriterBusy = errors.New("another implement round is running in this worktree")
 
+var errGitDirChanged = errors.New("the worktree's git folder changed while the round waited")
+
+// SameFolder reports whether two paths name the same folder.
+func SameFolder(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
 func folderKey(path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil {

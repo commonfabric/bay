@@ -144,9 +144,8 @@ func Run(dir string) error {
 		if runErr == nil {
 			r.Worktree = physical
 			if r.Role == Implement {
-				var gitDir string
-				if gitDir, runErr = OwnGitDir(r.Worktree); runErr == nil {
-					writer, runErr = s.lockWriter(gitDir, os.O_CREATE|os.O_RDWR, folderLockTimeout)
+				if r.GitDir, runErr = OwnGitDir(r.Worktree); runErr == nil {
+					writer, runErr = s.lockWriter(r.GitDir, os.O_CREATE|os.O_RDWR, folderLockTimeout)
 				}
 			}
 		}
@@ -193,6 +192,10 @@ func runRound(dir string, r *Record) error {
 		if err != nil {
 			return err
 		}
+		// The writer lock is for the git folder found before the gate.
+		if own := r.WritableRoots[len(r.WritableRoots)-1]; !SameFolder(own, r.GitDir) {
+			return errGitDirChanged
+		}
 	}
 	adapter, err := programAdapter(r.Program)
 	if err != nil {
@@ -219,7 +222,7 @@ func runRound(dir string, r *Record) error {
 		return err
 	}
 	cmd := exec.Command(r.Program, args...)
-	cmd.Dir, cmd.Env = r.Worktree, programEnv()
+	cmd.Dir, cmd.Env = r.Worktree, programEnv(r.Role)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = prompt, out, os.Stderr
 	readEvents := eventReader(events, adapter, dir, r)
 	publishRunning := func() error {
@@ -293,7 +296,7 @@ func waitForGate(dir, label string, tick <-chan time.Time) error {
 		select {
 		case <-retry.C:
 			cmd := exec.Command(gate, "--check", "--label", label)
-			cmd.Env, cmd.Stderr = programEnv(), os.Stderr
+			cmd.Env, cmd.Stderr = programEnv(Review), os.Stderr
 			if err := cmd.Start(); err != nil {
 				return fmt.Errorf("starting load-gate: %w", err)
 			}

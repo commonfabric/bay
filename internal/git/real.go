@@ -483,25 +483,6 @@ func (r *Real) DeleteBranch(repoPath, branchName string) error {
 	return nil
 }
 
-// BranchTip returns the commit a local branch points at.
-func (r *Real) BranchTip(repoPath, branchName string) (string, error) {
-	out, err := exec.Command("git", "-C", repoPath, "rev-parse", "--verify", "--end-of-options", "refs/heads/"+branchName+"^{commit}").Output()
-	if err != nil {
-		return "", fmt.Errorf("git rev-parse refs/heads/%s: %w", branchName, err)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// DeleteBranchAt deletes a local branch only while it still points at
-// tip. git checks and deletes the ref in one step.
-func (r *Real) DeleteBranchAt(repoPath, branchName, tip string) error {
-	cmd := exec.Command("git", "-C", repoPath, "update-ref", "-d", "refs/heads/"+branchName, tip)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git update-ref -d: %s: %w", strings.TrimSpace(string(out)), err)
-	}
-	return nil
-}
-
 // PRForBranch looks up the PR number for the given branch via `gh pr view`.
 //
 // Return semantics (important for the PRChecked sentinel in the caller):

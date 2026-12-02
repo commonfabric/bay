@@ -110,8 +110,8 @@ func addHeadlessCommands(cmd *cobra.Command) {
 
 // checkImplementTarget refuses an implement round in a folder that is not
 // a linked git worktree, and in the caller's own worktree: the one its
-// bay is in, or the one its working folder is in, however either is
-// registered or reached.
+// working folder is in, or the one of any bay it is in by working folder
+// or tmux window, however that bay is registered.
 func checkImplementTarget(eng *engine.Engine, dock string, bay *manifest.Bay, worktree string) error {
 	if _, err := headless.ImplementRoots(worktree); err != nil {
 		return err
@@ -120,42 +120,16 @@ func checkImplementTarget(eng *engine.Engine, dock string, bay *manifest.Bay, wo
 	if err != nil {
 		return err
 	}
-	refuse := fmt.Errorf("cannot run an implement round in the caller's own worktree (%s:%s)", dock, bay.ID)
-	callerDock, callerBay, selfErr := eng.ResolveSelf()
-	if selfErr != nil && !errors.Is(selfErr, engine.ErrNotInBay) {
-		return selfErr
+	folders, err := eng.CallerFolders()
+	if err != nil {
+		return err
 	}
-	if callerDock == dock && callerBay == bay.ID {
-		return refuse
-	}
-	var callerFolders []string
-	if wd, err := os.Getwd(); err == nil {
-		callerFolders = append(callerFolders, wd)
-	}
-	if selfErr == nil {
-		if m, err := eng.LoadManifest(); err == nil {
-			if d := m.FindDock(callerDock); d != nil {
-				if b := d.FindBayByID(callerBay); b != nil && b.Path != "" {
-					callerFolders = append(callerFolders, config.ExpandPath(b.Path))
-				}
-			}
-		}
-	}
-	for _, folder := range callerFolders {
-		if own, err := headless.OwnGitDir(folder); err == nil && sameFolder(own, target) {
-			return refuse
+	for _, folder := range folders {
+		if own, err := headless.OwnGitDir(folder); err == nil && headless.SameFolder(own, target) {
+			return fmt.Errorf("cannot run an implement round in the caller's own worktree (%s:%s)", dock, bay.ID)
 		}
 	}
 	return nil
-}
-
-func sameFolder(a, b string) bool {
-	ai, err := os.Stat(a)
-	if err != nil {
-		return false
-	}
-	bi, err := os.Stat(b)
-	return err == nil && os.SameFile(ai, bi)
 }
 
 func headlessTarget(cmd *cobra.Command) (*engine.Engine, string, *manifest.Bay, error) {

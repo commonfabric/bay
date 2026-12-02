@@ -66,9 +66,16 @@ func (codexAdapter) conversationID(line []byte) string {
 	return ""
 }
 
-func programEnv() []string {
+// programEnv is the program's environment: bay's own without tmux's
+// variables, and for an implement round also without the variables that
+// point git at another repository, so its commits land in its worktree.
+func programEnv(role string) []string {
+	base := os.Environ()
+	if role == Implement {
+		base = withoutRepositoryEnv(base)
+	}
 	var env []string
-	for _, item := range withoutRepositoryEnv(os.Environ()) {
+	for _, item := range base {
 		if strings.HasPrefix(item, "TMUX=") || strings.HasPrefix(item, "TMUX_PANE=") {
 			continue
 		}
