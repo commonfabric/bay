@@ -1160,10 +1160,11 @@ session:
   | Mark | Meaning |
   |------|---------|
   | `▾` / `▸` in bold light blue | An area, unfolded / folded |
+  | dim `(12)` after a folded area's name | The fold hides twelve items, at the levels and with the filter the list shows. Areas beneath it are not counted; their items are |
   | orange `▶3` after an area's name | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
   | dim `●`, `‖` or `✓` after an area's name | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
-  | cyan `↳ dock/bay` | One bay of an item that has several |
-  | orange `▶ dock/bay` | That bay waits for you |
+  | cyan `↳ review` | One bay of an item that has several, named by its role in the item. The item's primary bay, which has no role, is `↳ primary`. Two bays of one item with the same role also show their dock and bay, as `↳ client loom/b20`. In the hotlist the item's name comes first, as `↳ google-messages · review` |
+  | orange `▶ review` | That bay waits for you |
   | yellow `?2` | Two questions wait for your answer. On an area's row or the desk's, they are the area's own or the whole tree's own, after the count for everything in it |
   | yellow `✋` | A trial waits for you to try it |
   | red `!` | All work on the item is stopped until you answer |
@@ -1226,13 +1227,16 @@ session:
 - The right side shows the bay window of the item chosen in the list, with
   all of that window's panes. An item with no bay window shows its status
   page, and `s` shows the status page of any row (see below).
+  The row of an item with more than one bay always shows the item's status
+  page. Each bay has a row of its own below it, which shows that bay's
+  window.
   Closing a bay with `bay close` takes the bay off the docket items that
   name it and notes it in each item's history. `docket doctor` lists the
   open items whose bay does not exist or has no window.
   An area that has a bay of its own shows that bay. An area without one
   shows its status page.
-  When the cursor is on an item that lists its bays, the row that the
-  right side shows is shaded grey.
+  When `B` lists the one bay of an item and the cursor is on the item, the
+  bay's row is shaded grey: it is the row that the right side shows.
   When the cursor is on a row of the hotlist, the row in the tree that `o`
   goes to has a dim grey background. When the cursor is on a row in the tree
   that is in the hotlist, its hotlist row has it. A row that is not in the
@@ -1355,7 +1359,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + back, then front + back + shelved |
-| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page |
+| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page, and so does the row of an item with more than one bay |
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |
@@ -1366,7 +1370,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `-` | Go to the row's parent: from a bay's row to its item, from an item or an area to the item or area it is under, and from a row at the top of the tree to the desk. A row of the hotlist goes to what holds its item in the tree. A parent that is not in the list is brought in as a jump to a mark brings a row in. `''` goes back to the row you left |
 | `!` | Go to the desk's row and show the status page for the whole tree, whatever the right side was showing. `!` again returns the cursor to the row it left and the right side to what it showed, a window or a page. `''` returns too. Moving the cursor off the desk's row ends it |
 | `?` | Show the help |
-| `q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running |
+| `Q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running. `q` does nothing but say so |
 
 Keys from either side of the `_docket` session:
 
@@ -1388,7 +1392,7 @@ Keys from either side of the `_docket` session:
 | `Option+M` and a letter | Mark the row the right side shows, as `m` does; the same mark again takes it off |
 | `Option+1` to `Option+9` | Go to that row of the hotlist, as `1` to `9` do |
 | `Option+d` | Move between the list and the right side |
-| `Option+D` | Leave the view, as `q` does |
+| `Option+D` | Leave the view, as `Q` does |
 
 The keys that move the cursor, fold, or use marks from either side work
 while the list is collapsed and while a pane of the view is zoomed. When the list cannot be
@@ -1420,7 +1424,9 @@ removes them when it saves. It keeps the list's width in
 `docket-view-width.json` in bay's data folder. The row the right side
 shows is kept in `docket-view-row.json` in bay's data folder, so that a
 list that starts again puts its cursor back on that row; a row whose
-level the list does not show as it starts is brought in. It writes
+level the list does not show as it starts is brought in. The same file
+keeps the areas that are folded, so that a list that starts again folds
+them again; an area above the row it returns to is unfolded. It writes
 nothing else.
 
 ### Infrastructure

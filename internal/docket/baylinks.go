@@ -34,10 +34,15 @@ func ApplyBayLinks(items map[string]Item, links []BayLink) {
 	renames := Renames(items)
 	helpers := map[string]map[string]bool{}
 	byItem := map[string][]Site{}
+	roles := map[string]map[string]string{}
 	for _, primary := range []bool{true, false} {
 		for _, l := range links {
 			if (l.Role == "") == primary {
 				name := Renamed(l.Item, renames)
+				if roles[name] == nil {
+					roles[name] = map[string]string{}
+				}
+				roles[name][l.Ref] = l.Role
 				if !primary {
 					if helpers[name] == nil {
 						helpers[name] = map[string]bool{}
@@ -55,7 +60,7 @@ func ApplyBayLinks(items map[string]Item, links []BayLink) {
 				sites = append(sites, s)
 			}
 		}
-		item.Sites, item.Helpers = sites, helpers[name]
+		item.Sites, item.Helpers, item.Roles = sites, helpers[name], roles[name]
 		items[name] = item
 	}
 }
