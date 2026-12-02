@@ -405,33 +405,75 @@ func (r *Real) GetPanePID(paneID string) (int, error) {
 }
 
 func (r *Real) PaneExists(paneID string) (bool, error) {
-	out, err := run("display-message", "-t", paneID, "-p", "#{pane_dead}")
+	out, err := run("display-message", "-t", paneID, "-p", "pane #{pane_id}:#{pane_dead}")
 	if err != nil {
-		if strings.Contains(err.Error(), "can't find pane") {
-			return false, nil
-		}
 		return false, err
 	}
-	// pane_dead is "1" for dead panes (remain-on-exit), "0" for live, and
-	// empty when there is no such pane.
-	return strings.TrimSpace(out) == "0", nil
+	switch strings.TrimSpace(out) {
+	case "pane " + paneID + ":0":
+		return true, nil
+	case "pane " + paneID + ":1", "pane :": // remain-on-exit; no such pane
+		return false, nil
+	}
+	// A server that is exiting can answer with nothing and no error.
+	return false, fmt.Errorf("unexpected answer for pane %s: %q", paneID, out)
 }
 
+// snapshotEnd follows the panes in PaneSnapshot's output. Without it the
+// output is not whole.
+const snapshotEnd = "bay-panes-end"
+
+// PaneSnapshot asks in one command sequence, so that all of it comes from one
+// moment. A format takes a server, global window, window or pane option before
+// the session's own, and a global session option for a session with none. So
+// the sequence also prints the first two and the last, and a session is
+// unclear when it shows one of those values or its panes show different ones.
+// An empty server or global window option is not printed; every session then
+// shows no marker. Reading each session with show-options would give its own
+// value alone, but needs the sessions' names first, from an earlier moment.
 func (r *Real) PaneSnapshot() (*PaneSnapshot, error) {
-	out, err := run("list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{"+SessionIDOption+"}\t#{session_name}")
+	out, err := run("show-options", "-sqv", SessionIDOption,
+		";", "show-options", "-gqv", SessionIDOption,
+		";", "show-options", "-gwqv", SessionIDOption,
+		";", "list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{"+SessionIDOption+"}\t#{session_name}",
+		";", "display-message", "-p", snapshotEnd)
 	if err != nil {
 		return nil, err
 	}
-	snap := &PaneSnapshot{Markers: map[string]string{}, Live: map[string]bool{}}
-	for _, line := range strings.Split(out, "\n") {
+	out, whole := strings.CutSuffix(out, "\n"+snapshotEnd)
+	if !whole {
+		return nil, fmt.Errorf("incomplete list-panes output: %q", out)
+	}
+	lines := strings.Split(out, "\n")
+	above := map[string]bool{}
+	for len(lines) > 0 && !strings.HasPrefix(lines[0], "%") && !strings.Contains(lines[0], "\t") && len(above) < 3 {
+		above[lines[0]] = true
+		lines = lines[1:]
+	}
+	if len(lines) == 0 {
+		return nil, fmt.Errorf("list-panes named no pane: %q", out)
+	}
+	snap := &PaneSnapshot{Markers: map[string]string{}, Unclear: map[string]string{}, Live: map[string]bool{}}
+	for _, line := range lines {
 		parts := strings.SplitN(line, "\t", 4)
 		if len(parts) != 4 || !strings.HasPrefix(parts[0], "%") || parts[3] == "" {
 			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
 		}
-		snap.Markers[parts[3]] = parts[2]
+		session, marker := parts[3], parts[2]
+		if before, seen := snap.Markers[session]; seen && before != marker {
+			snap.Unclear[session] = "a window or pane of it has the option"
+		} else if above[marker] {
+			snap.Unclear[session] = "the option is set on the server, or for all sessions or windows"
+		}
+		if _, seen := snap.Markers[session]; !seen {
+			snap.Markers[session] = marker
+		}
 		if parts[1] == "0" {
 			snap.Live[parts[0]] = true
 		}
+	}
+	for session := range snap.Unclear {
+		snap.Markers[session] = ""
 	}
 	return snap, nil
 }

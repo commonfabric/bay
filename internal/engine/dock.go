@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
@@ -310,7 +312,7 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	// Manifest pass: archive + remove each bay. On the success
 	// path we discard the returned window IDs because DockCloseFinish
 	// kills every window in the session. On a
-	// non-force failure mid-loop we use them to kill just the windows
+	// failure mid-loop we use them to kill just the windows
 	// for bays that *were* removed from the manifest, so we don't
 	// leave orphaned tmux windows with no manifest reference.
 	var killedWindowIDs []string
@@ -318,7 +320,7 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	for _, bayID := range bayIDs {
 		result, err := e.closeBayState(name, bayID, force)
 		if err != nil {
-			if !force {
+			if !force || errors.Is(err, headless.ErrCloseBlocked) {
 				flush()
 				// Sync tmux state with the manifest mutations we already
 				// did before bailing out — otherwise the bays we

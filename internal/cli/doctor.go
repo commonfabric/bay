@@ -84,6 +84,9 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 	} else {
 		missingCount := 0
 		worktreesWithBranches := 0
+		if !checkCleanup(eng, m, w) {
+			ok = false
+		}
 		for i := range m.Docks {
 			dock := &m.Docks[i]
 			if dock.Path != "" {
@@ -224,6 +227,17 @@ func checkSessionMarker(eng *engine.Engine, dock *manifest.Dock, w io.Writer) bo
 	}
 	fmt.Fprintf(w, "[WARN] dock %q: tmux session not tagged %s — bay's command keys are dead there (navigation keys still work); run `bay recover`\n",
 		dock.Name, tmux.SessionIDOption)
+	return false
+}
+
+// checkCleanup reports why cleanup would leave the records of dead panes,
+// returning false when it warns.
+func checkCleanup(eng *engine.Engine, m *manifest.Manifest, w io.Writer) bool {
+	problem := eng.FindCleanupProblem(m)
+	if problem == "" {
+		return true
+	}
+	fmt.Fprintf(w, "[WARN] bay does not clean up after closed panes: %s\n", problem)
 	return false
 }
 
