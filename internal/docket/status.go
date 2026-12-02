@@ -22,6 +22,8 @@ type PageEntry struct {
 	Kind string // KindQuestion, KindTrial, KindDecision or KindAlert
 	Bay  string // the bay the entry came from, as dock/bay, or ""
 	Fix  string // on an alert, the item that owns the fix, or ""
+	// ItemBays are the bays of the entry's item, as dock/bay.
+	ItemBays []string
 	// Recommended is, on a question, the words of its recommendation, or
 	// "" when it gives none.
 	Recommended string
@@ -160,7 +162,7 @@ func (b *pageBuilder) entry(item Item, q Question) {
 		style = "blocking"
 	}
 	b.page.Entries = append(b.page.Entries, PageEntry{Line: len(b.page.Lines), Item: item.Name,
-		ID: q.ID, Kind: q.KindOf(), Bay: q.Bay, Fix: q.Item})
+		ID: q.ID, Kind: q.KindOf(), Bay: q.Bay, Fix: q.Item, ItemBays: item.BayRefs()})
 	if q.KindOf() == KindQuestion {
 		b.page.Entries[len(b.page.Entries)-1].Recommended = Recommendation(q.Text)
 	}
