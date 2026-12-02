@@ -222,14 +222,30 @@ review=$(bay agent codex --headless --brief review.txt)
 bay agent wait "$review" --print
 ```
 
-Reviews take numbers such as `r12`, unique within your Bay state
+Rounds take numbers such as `r12`, unique within your Bay state
 directory. The first command prints the number and returns while the
 review runs outside tmux. Use `bay agent show "$review"` to see its
 status and files.
 
-`bay agent stop "$review"` ends Codex. A program Codex left running
-may continue under the read-only sandbox. If the runner is killed
-outright, the review shows as broken off. Codex may run on, and bay
+To have Codex edit and commit, use `--role implement` and select another
+bay with a linked Git worktree. Add `--dock` if you need to specify the dock.
+
+```sh
+round=$(bay agent codex --headless --role implement --bay review --brief implement.txt)
+bay agent wait "$round" --print
+bay agent show "$round"
+```
+
+`show` lists the implement round's commits. One implement round can
+use a worktree at a time, and reviews can still run there. Implement
+permissions protect against mistakes and provide no security boundary.
+A process that can write the worktree's own Git directory can redirect
+what Git later runs there.
+
+`bay agent stop` interrupts Codex and kills it if it keeps running. A
+helper Codex left running can continue and, in an implement round, can
+still write the worktree. If the runner is killed outright, the round
+shows as broken off. Codex may run on, and bay
 allows you to close the worktree. Folder protection applies to bays
 that share your Bay state directory (`XDG_DATA_HOME`).
 

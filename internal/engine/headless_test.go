@@ -92,7 +92,7 @@ func TestHeadlessBatchCloseSkipsBlockedBay(t *testing.T) {
 				}
 				if err != nil || !slices.Equal(closed, []string{"labs:" + free.ID}) ||
 					len(skipped) != 1 || !strings.HasPrefix(skipped[0], "labs:"+blocked.ID+" (") ||
-					!strings.Contains(skipped[0], "a review is running") {
+					!strings.Contains(skipped[0], "a headless round is running") {
 					t.Fatalf("close (dry run %t) closed %v, skipped %v, error %v", dryRun, closed, skipped, err)
 				}
 			}

@@ -388,29 +388,38 @@ Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
 
-### Headless reviews
+### Headless Codex rounds
 
-A headless review runs one Codex round with read-only access to a bay's
-worktree. It runs outside tmux and continues after the command or
-conversation that started it exits. A review takes a number such as
-`r12` that is unique within one Bay state directory, selected by
+A headless round runs Codex outside tmux and continues after the command
+or conversation that started it exits. The default `review` role gives
+Codex read-only access to the worktree. The `implement` role lets Codex
+edit and commit in another bay's linked Git worktree. A round takes a
+number such as `r12` that is unique within one Bay state directory, selected by
 `XDG_DATA_HOME`. Bay keeps its brief, Codex's event stream, error log,
 and result in that directory.
 
-A waiting or running review blocks removal of its worktree or any
+A waiting or running round blocks removal of its worktree or any
 ancestor worktree for bays sharing the same state, including with
 `--force`. Batch close skips blocked bays and continues with the
-others. Automatic close retries later. Only a running review refuses a
-close. Two closes of the same folder wait for each other for up to 30
-seconds; after that the later close fails and says another close is in
-progress. A close whose bay another close removed while it waited says
-so and exits 0.
-`bay agent ls --all` shows reviews started from other bays, including
+others. Automatic close retries later. Two closes of the same folder
+wait for each other for up to 30 seconds. After that the later close
+fails and says another close is in progress. A close whose bay another
+close removed while it waited says so and exits 0.
+`bay agent ls --all` shows rounds started from other bays, including
 ones registered against the same folder or a folder beneath it.
 
 The read-only sandbox covers the commands Codex runs for the review.
 Your own Codex configuration, its MCP server commands and its hooks run
 outside that sandbox, as they do in any Codex session.
+
+An implement round gives Codex write access to the worktree and adds
+four writable Git folders. These are the shared `objects`, `refs`, and
+`logs` directories and the worktree's own Git directory. Only one
+implement round can hold a worktree at a time. Reviews can run alongside
+it. These permissions protect against mistakes and provide no security
+boundary. A process that can write the worktree's own Git directory can
+redirect what Git later runs there. The shared `refs` directory also lets it move
+other branches of the repository.
 
 ### Dirty and merged flags
 
@@ -912,10 +921,11 @@ bay restore                     # alias for bay surface restore (undo-close)
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
 
-### Headless review commands
+### Headless round commands
 
 ```sh
 bay agent codex --headless --brief review.txt
+bay agent codex --headless --role implement --bay b12 --brief implement.txt
 bay agent wait r12 --timeout 10m
 bay agent wait r12 --print
 bay agent show r12 --json
@@ -923,40 +933,46 @@ bay agent ls --all
 bay agent stop r12
 ```
 
-The start command prints the review number and returns once the runner
+The start command prints the round number and returns once the runner
 has written its record. If the start times out, Bay requests a stop.
 Use `--brief -` to read the prompt from stdin.
 Pass `--bay ID` and, if needed, `--dock DOCK` to select another bay.
-The bay needs an absolute worktree path. External bays can run reviews
-outside a Git repository.
-`--role review` is the only supported role and is the default.
+The bay needs an absolute worktree path. For `--role review`, the default,
+external bays can run outside a Git repository. `--role implement`
+requires `--bay` and a linked Git worktree in a bay other than the caller's.
+You can start an implement round from outside a bay.
 `--model MODEL` selects the Codex model. If `load-gate` is on PATH, the
-review shows as `waiting` until the gate admits it, then as `running`
+round shows as `waiting` until the gate admits it, then as `running`
 once Codex starts.
 
 - `wait` prints the result path when one exists. `--print` prints the
   contents, including any partial result. It exits 0 for `done` and
   1 for `failed`, `stopped`, `broken-off`, or a timeout. Without
   `--timeout`, it waits indefinitely.
-- `show` displays the review and its file paths. `--json` prints the
-  record, including its timestamps, exit code, and conversation ID
-  when available. You can use a review number after its bay closes.
-- `ls` shows reviews for the current bay. `--all` includes every saved
-  review in the current Bay state, and `--json` returns an array of records.
-- `stop` requests a stop and waits up to 15 seconds for the review to
-  end. A review at the gate stops before it starts Codex. A running
-  review sends Codex SIGINT and gives it up to 10 seconds to exit
-  before sending SIGKILL. A review whose Codex finished with a result
+- `show` displays the round and its file paths. For an implement round,
+  it lists commits in the recorded `HEAD` range or prints `no commits`.
+  `--json` prints the record, including its timestamps, exit code, and conversation ID
+  when available. Implement records also include the writable roots and
+  the Git `HEAD` before and after Codex runs, when available. You can use
+  a round number after its bay closes. The commit list requires access
+  to the round's worktree.
+- `ls` shows the role and state of each round for the current bay.
+  `--all` includes every saved round in the current Bay state, and
+  `--json` returns an array of records.
+- `stop` requests a stop and waits up to 15 seconds for the round to
+  end. A round at the gate stops before it starts Codex. For a running
+  round, Bay sends Codex SIGINT and gives it up to 10 seconds to exit
+  before sending SIGKILL. A round whose Codex finished with a result
   before the stop reached it ends as `done`.
 
 `wait`, `show`, `ls`, and `stop` are reserved program names for
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 
-A stop ends Codex. Any program Codex started and left running may
-continue, with read-only access to the worktree. If the runner is killed
-outright, bay shows the unfinished review as `broken-off`. Codex may
-run on, and bay allows the worktree to close.
+Stopping a round interrupts and ends Codex. A helper process Codex left
+running can continue and, in an implement round, can still write the
+worktree. If the runner is killed outright, bay shows the unfinished
+round as `broken-off`. Codex may run on, and bay allows the worktree to close.
 
 ### Config
 
@@ -1059,12 +1075,13 @@ session:
   its tab in the dock does; while the agent's prompt is still on screen,
   bay marks it again.
 
-  Under an item and its bay rows, the list shows up to five headless reviews
-  from its bays, newest first, and `and N more` when more qualify. It shows
-  waiting or running reviews and reviews that ended less than an hour ago.
-  For a broken-off review with no end time, it uses the last recorded start
-  or creation time. Folding an area hides its review rows. The cursor skips
-  review rows, and they leave the item's mark and the area's tally unchanged.
+  Under an item and its bay rows, the list shows up to five headless rounds
+  from its bays, newest first, and `and N more` when more qualify. Each row
+  shows the role, such as `r12 implement running 4m`. It shows waiting or
+  running rounds and rounds that ended less than an hour ago. For a
+  broken-off round with no end time, it uses the last recorded start or
+  creation time. Folding an area hides its round rows. The cursor skips
+  these rows, and they leave the item's mark and the area's tally unchanged.
 
   The other marks and colors of a row:
 

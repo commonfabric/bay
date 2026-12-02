@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
@@ -383,7 +385,7 @@ func TestHeadlessRefusals(t *testing.T) {
 	for _, program := range []string{"claude", "antigravity"} {
 		f.run(f.start(program), "--headless supports Codex only", false)
 	}
-	f.run(f.start("--role", "implement"), "supports only --role review", false)
+	f.run(f.start("--role", "unknown"), "supports --role review or implement", false)
 	f.run(f.command("agent", "--headless"), "requires --brief", false)
 	f.run(f.start("codex", "review"), "reviews take numbers in this version", false)
 
@@ -391,6 +393,212 @@ func TestHeadlessRefusals(t *testing.T) {
 	for _, verb := range []string{"wait", "show", "ls", "stop"} {
 		f.write("reserved.toml", fmt.Sprintf("[agents.%s]\ncommand = 'codex'\n", verb))
 		f.run(f.command("--config", cfg, "agent", verb), "uses a reserved name", false)
+	}
+}
+
+func newImplementFixture(t *testing.T, mode string) (reviewFixture, string) {
+	t.Helper()
+	f := newReviewFixture(t, mode, false)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(git, filepath.Join(f.dir, "bin", "git")); err != nil {
+		t.Fatal(err)
+	}
+	f.setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	f.setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	f.setenv("GIT_CONFIG_COUNT", "0")
+	f.setenv("GIT_AUTHOR_NAME", "Bay Test")
+	f.setenv("GIT_AUTHOR_EMAIL", "bay@example.invalid")
+	f.setenv("GIT_COMMITTER_NAME", "Bay Test")
+	f.setenv("GIT_COMMITTER_EMAIL", "bay@example.invalid")
+	repo := filepath.Join(f.dir, `repo "quoted"`)
+	f.git(f.dir, "init", "--template=", repo)
+	f.git(repo, "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", "base commit")
+	f.git(repo, "worktree", "add", "-b", "implementation", filepath.Join(f.dir, "worktree"))
+	return f, repo
+}
+
+func (f reviewFixture) git(dir string, args ...string) string {
+	f.t.Helper()
+	cmd := exec.Command(filepath.Join(f.dir, "bin", "git"), args...)
+	cmd.Dir, cmd.Env = dir, f.env
+	return strings.TrimSpace(f.run(cmd, "", true))
+}
+
+func (f reviewFixture) implement(args ...string) *exec.Cmd {
+	cmd := f.start(append([]string{"codex", "--role", "implement", "--dock", "labs", "--bay", "b1001"}, args...)...)
+	cmd.Env = append(cmd.Env, "BAY_TEST_EXPECT_IMPLEMENT=1")
+	cmd.Dir = f.dir
+	return cmd
+}
+
+func TestHeadlessImplementRefusals(t *testing.T) {
+	t.Parallel()
+	f, repo := newImplementFixture(t, "running")
+	f.run(f.start("--role", "implement"), "--role implement requires --bay", false)
+	own := f.implement()
+	own.Dir = filepath.Join(f.dir, "worktree")
+	f.run(own, "caller's own bay", false)
+	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+		return m.FindDock("labs").AddBay(manifest.Bay{ID: "b1002", Path: repo, Type: manifest.BayTypeExternal})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nonLinked := f.start("--role", "implement", "--bay", "b1002")
+	nonLinked.Dir = f.dir
+	f.run(nonLinked, "require a linked git worktree", false)
+	if _, err := os.Stat(filepath.Join(f.dir, "data/bay/headless/reviews")); !os.IsNotExist(err) {
+		t.Fatalf("refused start left round storage: %v", err)
+	}
+}
+
+func TestHeadlessImplementCommits(t *testing.T) {
+	t.Parallel()
+	f, repo := newImplementFixture(t, "commit")
+	worktree := filepath.Join(f.dir, "worktree")
+	before := f.git(worktree, "rev-parse", "HEAD")
+	common, err := filepath.EvalSymlinks(filepath.Join(repo, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRoots := []string{filepath.Join(common, "objects"), filepath.Join(common, "refs"), filepath.Join(common, "logs"), filepath.Join(common, "worktrees", "worktree")}
+	caller := filepath.Join(f.dir, "caller")
+	if err := os.Mkdir(caller, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+		return m.FindDock("labs").AddBay(manifest.Bay{ID: "b1002", Path: caller, Type: manifest.BayTypeExternal})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	start := f.implement("--model", "model-test", "--brief", "-")
+	start.Dir = caller
+	start.Stdin = strings.NewReader(f.read("brief"))
+	f.run(start, "r1\n", true)
+	f.waitRunning("r1")
+	var args struct{ Roots []string }
+	if _, err := toml.Decode("Roots="+f.read("writable-roots"), &args); err != nil || !slices.Equal(args.Roots, wantRoots) {
+		t.Fatalf("Codex writable roots = %q, %v, want %q", args.Roots, err, wantRoots)
+	}
+	r := f.show("r1")
+	if r.Role != headless.Implement || r.HeadBefore != before || r.HeadAfter != "" || !slices.Equal(r.WritableRoots, wantRoots) {
+		t.Fatalf("running implement record = %+v", r)
+	}
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "result.md", true)
+	after := f.git(worktree, "rev-parse", "HEAD")
+	r = f.show("r1")
+	if before == after || r.HeadBefore != before || r.HeadAfter != after || r.State != headless.Done {
+		t.Fatalf("completed implement record = %+v, want %s..%s", r, before, after)
+	}
+	log := f.git(worktree, "log", "--oneline", before+".."+after)
+	f.run(f.command("agent", "show", "r1"), "Commits:\n"+log+"\n", true)
+}
+
+func TestHeadlessImplementWithUnreadableHead(t *testing.T) {
+	t.Parallel()
+	f, _ := newImplementFixture(t, "running")
+	f.git(filepath.Join(f.dir, "worktree"), "update-ref", "-d", "refs/heads/implementation")
+	f.write("release", "")
+	f.run(f.implement(), "r1\n", true)
+	f.run(f.command("agent", "wait", "r1"), "result.md", true)
+	if r := f.show("r1"); r.State != headless.Done || r.HeadBefore != "" || r.HeadAfter != "" {
+		t.Fatalf("implement record with unreadable HEAD = %+v", r)
+	}
+	f.run(f.command("agent", "show", "r1"), "no commits\n", true)
+}
+
+func TestHeadlessImplementLocks(t *testing.T) {
+	t.Parallel()
+	f, _ := newImplementFixture(t, "running")
+	f.setenv("BAY_TEST_FAKE_CLOSE", "1")
+	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+		dock := m.FindDock("labs")
+		dock.Path = f.dir
+		dock.Bays[0].Type = manifest.BayTypeWorktree
+		dock.Bays[0].Worktree = &manifest.WorktreeAttrs{}
+		return dock.AddBay(manifest.Bay{
+			ID: "b1002", Path: f.dir, Type: manifest.BayTypeWorktree, Worktree: &manifest.WorktreeAttrs{},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Use a folder outside both bays while leaving the target unchanged.
+	implement := func() *exec.Cmd {
+		cmd := f.implement()
+		cmd.Dir = filepath.Dir(f.dir)
+		return cmd
+	}
+	f.run(implement(), "r1\n", true)
+	f.waitRunning("r1")
+	f.run(implement(), "another implement round is running in this worktree", false)
+	for _, bay := range []string{"b1001", "b1002"} {
+		f.run(f.command("close", bay, "--dock", "labs", "--force"), "see bay agent ls --all", false)
+	}
+	// Check close before starting the review, so only the implement round holds the folder locks.
+	f.run(f.start(), "r2\n", true)
+	f.waitRunning("r2")
+	listed := f.run(f.command("agent", "ls", "--all"), "r1\timplement\trunning\tlabs/b1001", true)
+	if !strings.Contains(listed, "r2\treview\trunning\tlabs/b1001") {
+		t.Fatalf("listing omitted the running review: %q", listed)
+	}
+	f.write("release", "")
+	for _, id := range []string{"r1", "r2"} {
+		f.run(f.command("agent", "wait", id), "result.md", true)
+	}
+	r := f.show("r1")
+	if r.HeadBefore == "" || r.HeadBefore != r.HeadAfter {
+		t.Fatalf("implement record after a round with no commits = %+v", r)
+	}
+	f.run(f.command("agent", "show", "r1"), "no commits\n", true)
+	f.run(implement(), "r3\n", true)
+	f.run(f.command("agent", "wait", "r3"), "result.md", true)
+}
+
+func TestHeadlessImplementRunnerRechecksPreflight(t *testing.T) {
+	for _, check := range []string{"writer", "git"} {
+		t.Run(check, func(t *testing.T) {
+			t.Parallel()
+			f, _ := newImplementFixture(t, "running")
+			delayed := f.implement()
+			delayed.Env = append(delayed.Env, "BAY_TEST_HOLD_RUNNER=1")
+			var out bytes.Buffer
+			delayed.Stdout, delayed.Stderr = &out, &out
+			if err := delayed.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if delayed.ProcessState == nil {
+					_ = delayed.Process.Kill()
+					_ = delayed.Wait()
+				}
+			}()
+			f.waitForFile("runner-r1")
+			want := "another implement round is running in this worktree"
+			if check == "writer" {
+				f.run(f.implement(), "r2\n", true)
+				f.waitRunning("r2")
+			} else {
+				if err := os.Remove(filepath.Join(f.dir, "worktree", ".git")); err != nil {
+					t.Fatal(err)
+				}
+				want = "git rev-parse --path-format=absolute --git-dir"
+			}
+			f.write("release-runner", "")
+			if err := delayed.Wait(); (err != nil) != (check == "writer") || err != nil && !strings.Contains(out.String(), want) {
+				t.Fatalf("delayed start returned %q, %v", &out, err)
+			}
+			f.run(f.command("agent", "wait", "r1"), want, false)
+			if r := f.show("r1"); r.State != headless.Failed || !strings.Contains(r.Error, want) || r.Started != nil {
+				t.Fatalf("delayed implement record = %+v", r)
+			}
+			if check == "writer" {
+				f.write("release", "")
+				f.run(f.command("agent", "wait", "r2"), "result.md", true)
+			}
+		})
 	}
 }
 
@@ -568,8 +776,8 @@ func TestHeadlessCloseRejectsRunningReview(t *testing.T) {
 			}
 			f.run(f.start("--bay", "b1001"), "r1\n", true)
 			f.waitRunning("r1")
-			f.run(f.command("close", "b1002", "--force"), "a review is running", false)
-			f.run(f.command("dock", "close", "labs", "--force"), "a review is running", false)
+			f.run(f.command("close", "b1002", "--force"), "a headless round is running", false)
+			f.run(f.command("dock", "close", "labs", "--force"), "a headless round is running", false)
 			f.write("release", "")
 			f.run(f.command("agent", "wait", "r1"), "result.md", true)
 		})
@@ -694,7 +902,7 @@ func TestHeadlessWaitEndsForUnpublishedReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run(f.command("agent", "wait", "r1", "--timeout", "15s"), "review round broken-off (the runner did not start)", false)
-	f.run(f.command("agent", "ls", "--all"), "r1\tbroken-off", true)
+	f.run(f.command("agent", "ls", "--all"), "r1\treview\tbroken-off", true)
 	if r := f.show("r1"); r.State != headless.BrokenOff || r.Error != "the runner did not start" {
 		t.Fatalf("unpublished review = %+v", r)
 	}

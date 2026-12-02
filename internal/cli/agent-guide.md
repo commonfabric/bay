@@ -115,11 +115,12 @@ deletes the canonical checkout.
 | `cmd` | `tmux-pane` | One-off command |
 | `editor` | `tmux-pane` | Terminal editor (nvim, vim) |
 
-### Headless reviews
+### Headless Codex rounds
 
-A headless review runs one Codex round with read-only access to the bay's
-worktree. It runs outside tmux and can finish after the conversation that
-started it has exited. Bay assigns a number such as `r12`, unique within
+A headless round runs Codex outside tmux and can finish after the conversation
+that started it has exited. `review` is the default role with read-only
+access to the worktree. `implement` lets Codex edit and commit in another
+bay's linked Git worktree. Bay assigns a number such as `r12`, unique within
 one Bay state directory selected by `XDG_DATA_HOME`. Bay records the
 owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
 
@@ -1185,7 +1186,7 @@ bay shell --bay home        # shell in dock checkout
 bay agent codex --bay home  # agent in dock checkout
 ```
 
-### Headless review commands
+### Headless round commands
 
 ```sh
 review=$(bay agent codex --headless --brief review.txt)
@@ -1193,12 +1194,16 @@ bay agent wait "$review" --timeout 10m --print
 bay agent show "$review" --json
 bay agent ls --all --json
 bay agent stop "$review"
+round=$(bay agent codex --headless --role implement --bay b12 --brief implement.txt)
+bay agent show "$round"
 ```
 
-Start in the current bay or select one with `--bay ID [--dock DOCK]`.
+For `--role review`, use the current bay or select one with
+`--bay ID [--dock DOCK]`. For `--role implement`, explicitly select a
+bay with a linked Git worktree using `--bay ID [--dock DOCK]`. Bay
+refuses the caller's own bay and accepts calls from outside a bay.
 Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
-`--role` accepts `review`, the default. Reviews take numbers. The
-start command prints the number when the runner publishes its record.
+The start command prints the number when the runner publishes its record.
 `wait`, `show`, `ls`, and `stop` are reserved program names under
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
@@ -1206,33 +1211,42 @@ can be launched with `bay agent`.
 `wait` prints the result path if a result file exists. With `--print`,
 it prints the file, including a partial result if one exists.
 The exit code is 0 for `done` and 1 for `failed`, `stopped`,
-`broken-off`, or a timeout. `show`, `wait`, and `stop` use the review
-number across the current Bay state. `ls` lists reviews for the current
-bay unless you pass `--all`, which lists the entire state directory. A
-review awaiting its first record reads as `waiting` while its runner
-holds its lock or its folder is under 15 seconds old. After that it
+`broken-off`, or a timeout. `show`, `wait`, and `stop` use the round
+number across the current Bay state. `show` lists the commits in the
+recorded `HEAD` range of an implement round or prints `no commits`.
+`ls` lists rounds and their roles for the current bay. Pass `--all` to
+list the entire state directory. A round awaiting its first record reads
+as `waiting` while its runner holds its lock or its folder is under 15 seconds old. After that it
 reads as `broken-off` if the runner still has not published a record.
 
 A live runner holds locks on the worktree and its ancestor folders.
 Bays that share the same state directory share this protection. Closing
 a bay that would remove one of those folders fails, including with
-`--force`. Batch close skips it and continues. Only a running review
-refuses a close. Two closes of the same folder wait for each other for
-up to 30 seconds, then the later one fails with "another close of this
+`--force`. Batch close skips it and continues. Two closes of the same
+folder wait for each other for up to 30 seconds, then the later one fails with "another close of this
 folder is in progress". A close whose bay was removed meanwhile prints
 "closed by another close while this one waited" and exits 0. Use
-`bay agent ls --all` to find reviews started from other bays.
+`bay agent ls --all` to find rounds started from other bays.
 
 The read-only sandbox covers the commands Codex runs for the review.
 Your own Codex configuration, its MCP server commands and its hooks run
 outside that sandbox, as they do in any Codex session.
 
-`stop` prevents a waiting review from starting Codex. For a running
-review, it sends SIGINT to Codex and sends SIGKILL if Codex is still
+Implement rounds use `workspace-write`. The runner adds exactly four
+extra writable Git folders for Codex. These are the shared `objects`,
+`refs`, and `logs` directories and the worktree's own Git directory. A second implement
+round for the same worktree fails immediately. A review can run alongside
+an implement round. These permissions protect against mistakes and
+provide no security boundary. A process that can write the worktree's
+own Git directory can redirect what Git later runs there. The shared `refs` directory also lets it move
+other branches of the repository.
+
+`stop` prevents a waiting round from starting Codex. For a running
+round, it sends SIGINT to Codex and sends SIGKILL if Codex is still
 running after 10 seconds. The command waits up to 15 seconds.
-A program Codex started and left running may continue under the
-read-only sandbox. If the runner is killed outright, an unfinished
-review reads as `broken-off`. Codex may run on, and bay allows
+A helper process Codex left running can continue and, for an implement
+round, can still write the worktree. If the runner is killed outright,
+an unfinished round reads as `broken-off`. Codex may run on, and bay allows
 the worktree to close.
 
 `show --json` returns one record. `ls --json` returns an array of these
@@ -1241,11 +1255,16 @@ records. States are `waiting`, `running`, `done`, `failed`, and
 `model`, `owner_session_id`, `conversation_id`, `started`, `ended`,
 `exit_code`, and `error`.
 
+Implement records include `writable_roots` once the runner resolves the
+Git folders, `head_before` when the runner reads `HEAD` before Codex
+starts, and `head_after` when it reads `HEAD` after Codex exits. The
+runner leaves out a Git `HEAD` field if it could not read that value.
+
 ```json
 {
   "number": 12,
   "program": "codex",
-  "role": "review",
+  "role": "implement",
   "model": "example-model",
   "dock": "labs",
   "bay_id": "b1001",
@@ -1258,6 +1277,14 @@ records. States are `waiting`, `running`, `done`, `failed`, and
   "started": "2026-12-01T20:00:01Z",
   "ended": "2026-12-01T20:01:00Z",
   "exit_code": 0,
+  "writable_roots": [
+    "/labs/.git/objects",
+    "/labs/.git/refs",
+    "/labs/.git/logs",
+    "/labs/.git/worktrees/b1001"
+  ],
+  "head_before": "b58a0445683e620ecaaf93566cb14758092deed8",
+  "head_after": "beef26ae87fa03cc5d2abfe19462317790d3ccaf",
   "brief_path": "/bay-data/headless/reviews/r12/brief",
   "events_path": "/bay-data/headless/reviews/r12/events.jsonl",
   "stderr_path": "/bay-data/headless/reviews/r12/stderr.log",

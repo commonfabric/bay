@@ -9,9 +9,8 @@ import (
 	"time"
 )
 
-// ErrCloseBlocked is the only error a close of a folder can meet here:
-// a running review holds a lock on the folder or one below it.
-var ErrCloseBlocked = errors.New("a review is running in this folder or below it (see bay agent ls --all)")
+// ErrCloseBlocked reports that a round holds the folder or one below it.
+var ErrCloseBlocked = errors.New("a headless round is running in this folder or below it (see bay agent ls --all)")
 
 // ErrCloseInProgress reports that another close of the same folder has
 // held it for longer than closeWaitLimit.
@@ -22,6 +21,8 @@ const folderLockTimeout = 2 * time.Second
 var closeWaitLimit = 30 * time.Second
 
 var errBayClosing = errors.New("the bay is closing")
+
+var errWriterBusy = errors.New("another implement round is running in this worktree")
 
 func folderKey(path string) (string, error) {
 	info, err := os.Stat(path)
@@ -68,6 +69,32 @@ func (s Store) folderLockPath(key string) string {
 	return filepath.Join(s.root, "folders", key+".lock")
 }
 
+func (s Store) writerLockPath(key string) string {
+	return filepath.Join(s.root, "folders", key+".writer")
+}
+
+func (s Store) lockWriter(key string, flags int) (*os.File, error) {
+	file, err := openLock(s.writerLockPath(key), flags, syscall.LOCK_EX, 0)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, errWriterBusy
+	}
+	return file, err
+}
+
+// CheckWriter probes for a running implement round without creating a lock file.
+func (s Store) CheckWriter(worktree string) error {
+	key, err := folderKey(worktree)
+	if err != nil {
+		return err
+	}
+	file, err := s.lockWriter(key, os.O_RDWR)
+	closeFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (s Store) lockFolder(key string, mode int, timeout time.Duration) (*os.File, error) {
 	path := s.folderLockPath(key)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -97,7 +124,7 @@ func (s Store) closeMutexPath(key string) string {
 }
 
 // BeginClose protects a folder that the caller is about to remove. It
-// returns ErrCloseBlocked when a running review holds the folder, and
+// returns ErrCloseBlocked when a running round holds the folder, and
 // ErrCloseInProgress when another close has held it for closeWaitLimit.
 // Otherwise it returns a release function, never another error: when the
 // folder or the lock files cannot be read or made, the close goes on
@@ -135,6 +162,7 @@ func (s Store) BeginClose(path string) (release func(), err error) {
 			return func() {
 				if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 					if lock != nil {
+						os.Remove(s.writerLockPath(key))
 						os.Remove(s.folderLockPath(key))
 					}
 					if mutex != nil {
@@ -157,7 +185,7 @@ func closeFile(file *os.File) {
 }
 
 // CheckClose reports ErrCloseInProgress when another close holds the
-// folder, and ErrCloseBlocked when a running review does. It waits for
+// folder, and ErrCloseBlocked when a running round does. It waits for
 // nothing, creates no lock file, and reports no other error.
 func (s Store) CheckClose(path string) error {
 	key, err := folderKey(path)
@@ -177,7 +205,7 @@ func (s Store) CheckClose(path string) error {
 	return nil
 }
 
-// RemoveEmptyFolder removes an empty folder unless a running review
+// RemoveEmptyFolder removes an empty folder unless a running round
 // holds it.
 func (s Store) RemoveEmptyFolder(path string) error {
 	if err := s.CheckClose(path); err != nil {

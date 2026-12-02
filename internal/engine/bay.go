@@ -583,7 +583,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// kill bay's process.
 	if removesWorktree(bay, dock) {
 		// The close lock is taken here, after the slow safety checks. It
-		// refuses the close only when a review is running there.
+		// refuses the close only when a headless round is running there.
 		store := headless.NewStore(e.manifestPath)
 		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
 			release, err := store.BeginClose(lockPath)
@@ -1515,8 +1515,11 @@ func (e *Engine) ResolveSelf() (string, string, error) {
 		}
 	}
 
-	return "", "", fmt.Errorf("not in a bay")
+	return "", "", ErrNotInBay
 }
+
+// ErrNotInBay reports that ResolveSelf could not find a bay for the caller.
+var ErrNotInBay = errors.New("not in a bay")
 
 // ResolveByWindowID finds the bay that owns the given tmux window ID.
 func (e *Engine) ResolveByWindowID(tmuxWindowID string) (dockName, bayID string, bay *manifest.Bay, err error) {

@@ -25,7 +25,7 @@ var errStop = errors.New("stop requested")
 
 // Start saves the brief, then waits for the detached runner to publish a record.
 func (s Store) Start(record Record, brief []byte, executable string) (string, error) {
-	if err := ValidateReview(record.Program, record.Role); err != nil {
+	if err := ValidateRound(record.Program, record.Role); err != nil {
 		return "", err
 	}
 	if _, err := exec.LookPath(record.Program); err != nil {
@@ -35,6 +35,9 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 		return "", fmt.Errorf("the bay has no working folder")
 	}
 	if !filepath.IsAbs(record.Worktree) {
+		if record.Role == Implement {
+			return "", fmt.Errorf("headless implement rounds require an absolute worktree path (got %q)", record.Worktree)
+		}
 		return "", fmt.Errorf("headless reviews require an absolute worktree path (got %q)", record.Worktree)
 	}
 	key, err := folderKey(record.Worktree)
@@ -53,13 +56,13 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	record.Created = time.Now().UTC()
 	reviewFiles(dir, &record)
 	if err := os.WriteFile(record.BriefPath, brief, 0o600); err != nil {
-		return "", fmt.Errorf("saving review brief: %w", err)
+		return "", fmt.Errorf("saving %s brief: %w", record.Role, err)
 	}
 	if err := writeReviewRecord(startupPath(dir), &record); err != nil {
-		return "", fmt.Errorf("saving review launch metadata: %w", err)
+		return "", fmt.Errorf("saving %s launch metadata: %w", record.Role, err)
 	}
 	if err := launchRunner(executable, dir, record.StderrPath); err != nil {
-		return "", fmt.Errorf("starting review %s: %w (see %s)", record.ID(), err, record.StderrPath)
+		return "", fmt.Errorf("starting %s %s: %w (see %s)", record.Role, record.ID(), err, record.StderrPath)
 	}
 
 	tick := time.NewTicker(checkInterval)
@@ -70,8 +73,11 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	for {
 		r, err := loadRecord(dir)
 		if err == nil {
-			if r.Error == errBayClosing.Error() {
-				return "", fmt.Errorf("review %s: %w (see %s)", r.ID(), errBayClosing, r.StderrPath)
+			switch r.Error {
+			case errBayClosing.Error():
+				return "", fmt.Errorf("%s %s: %w (see %s)", r.Role, r.ID(), errBayClosing, r.StderrPath)
+			case errWriterBusy.Error():
+				return "", fmt.Errorf("%s %s: %w (see %s)", r.Role, r.ID(), errWriterBusy, r.StderrPath)
 			}
 			return r.ID(), nil
 		}
@@ -79,7 +85,7 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 			return "", err
 		}
 		if timedOut {
-			timeoutErr := fmt.Errorf("review %s did not start within %s (see %s)", record.ID(), startTimeout, record.StderrPath)
+			timeoutErr := fmt.Errorf("%s %s did not start within %s (see %s)", record.Role, record.ID(), startTimeout, record.StderrPath)
 			if err := requestStop(dir); err != nil {
 				return "", errors.Join(timeoutErr, fmt.Errorf("requesting a stop: %w", err))
 			}
@@ -108,7 +114,7 @@ func launchRunner(executable, dir, stderrPath string) error {
 	return nil
 }
 
-// Run owns the record and locks for a single review.
+// Run owns the record and locks for a single round.
 func Run(dir string) error {
 	runErr := checkStop(dir)
 	lock, err := openLock(runnerLock(dir), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
@@ -130,12 +136,16 @@ func Run(dir string) error {
 		runErr = checkStop(dir)
 	}
 	var locks []*os.File
+	var writer *os.File
 	if runErr == nil {
 		s := Store{root: filepath.Dir(filepath.Dir(dir))}
 		var physical string
 		physical, locks, runErr = s.lockWorktree(r.Worktree, r.Folder)
 		if runErr == nil {
 			r.Worktree = physical
+			if r.Role == Implement {
+				writer, runErr = s.lockWriter(r.Folder, os.O_CREATE|os.O_RDWR)
+			}
 		}
 	}
 	if stopErr := checkStop(dir); stopErr != nil {
@@ -145,10 +155,11 @@ func Run(dir string) error {
 		r.State = Waiting
 		runErr = saveRecord(dir, &r)
 		if runErr == nil {
-			runErr = runReview(dir, &r)
+			runErr = runRound(dir, &r)
 		}
 	}
-	// The folder locks are released before publishing the terminal record.
+	// Release the worktree locks before publishing the terminal record.
+	closeFile(writer)
 	closeLocks(locks)
 
 	r.State = Done
@@ -164,7 +175,7 @@ func Run(dir string) error {
 	return saveRecord(dir, &r)
 }
 
-func runReview(dir string, r *Record) error {
+func runRound(dir string, r *Record) error {
 	poller := time.NewTicker(checkInterval)
 	defer poller.Stop()
 	if err := waitForGate(dir, r.Dock+"/"+r.BayID+": "+r.ID(), poller.C); err != nil {
@@ -172,6 +183,13 @@ func runReview(dir string, r *Record) error {
 	}
 	if key, err := folderKey(r.Worktree); err != nil || key != r.Folder {
 		return errBayClosing
+	}
+	if r.Role == Implement {
+		var err error
+		r.WritableRoots, err = ImplementRoots(r.Worktree)
+		if err != nil {
+			return err
+		}
 	}
 	adapter, err := programAdapter(r.Program)
 	if err != nil {
@@ -193,7 +211,11 @@ func runReview(dir string, r *Record) error {
 	}
 	defer events.Close()
 
-	cmd := exec.Command(r.Program, adapter.startArgs(r)...)
+	args, err := adapter.startArgs(r)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(r.Program, args...)
 	cmd.Dir, cmd.Env = r.Worktree, programEnv()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = prompt, out, os.Stderr
 	readEvents := eventReader(events, adapter, dir, r)
@@ -201,6 +223,9 @@ func runReview(dir string, r *Record) error {
 		started := time.Now().UTC()
 		r.Started, r.State = &started, Running
 		return saveRecord(dir, r)
+	}
+	if r.Role == Implement {
+		r.HeadBefore = worktreeHead(r.Worktree)
 	}
 	if err := checkStop(dir); err != nil {
 		return err
@@ -211,8 +236,11 @@ func runReview(dir string, r *Record) error {
 	waitErr := superviseCodex(dir, cmd, poller.C, publishRunning, readEvents)
 	exitCode := cmd.ProcessState.ExitCode()
 	r.ExitCode = &exitCode
+	if r.Role == Implement {
+		r.HeadAfter = worktreeHead(r.Worktree)
+	}
 
-	resultErr := syncResult(r.ResultPath)
+	resultErr := syncResult(r.ResultPath, r.Role)
 	return roundOutcome(r.Program, waitErr, exitCode, resultErr)
 }
 
@@ -364,10 +392,10 @@ func eventReader(file *os.File, adapter adapter, dir string, r *Record) func() e
 	}
 }
 
-func syncResult(path string) error {
+func syncResult(path, role string) error {
 	result, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
-		return fmt.Errorf("opening review result: %w", err)
+		return fmt.Errorf("opening %s result: %w", role, err)
 	}
 	defer result.Close()
 	info, err := result.Stat()
@@ -375,13 +403,13 @@ func syncResult(path string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("review result is not a regular file")
+		return fmt.Errorf("%s result is not a regular file", role)
 	}
 	if err := result.Sync(); err != nil {
 		return err
 	}
 	if info.Size() == 0 {
-		return fmt.Errorf("review result is empty")
+		return fmt.Errorf("%s result is empty", role)
 	}
 	return nil
 }

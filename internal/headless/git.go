@@ -1,0 +1,76 @@
+package headless
+
+import (
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// ImplementRoots returns the extra writable roots for a linked worktree.
+func ImplementRoots(worktree string) ([]string, error) {
+	if !filepath.IsAbs(worktree) {
+		return nil, fmt.Errorf("headless implement rounds require an absolute worktree path (got %q)", worktree)
+	}
+	gitDir, err := gitDirPath(worktree, "--git-dir")
+	if err != nil {
+		return nil, err
+	}
+	common, err := gitDirPath(worktree, "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	if gitDir == common {
+		return nil, fmt.Errorf("headless implement rounds require a linked git worktree: its git directory is the shared git directory")
+	}
+	return []string{filepath.Join(common, "objects"), filepath.Join(common, "refs"), filepath.Join(common, "logs"), gitDir}, nil
+}
+
+func gitDirPath(worktree, flag string) (string, error) {
+	path, err := gitOutput(worktree, "rev-parse", "--path-format=absolute", flag)
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(path) || !utf8.ValidString(path) {
+		return "", fmt.Errorf("git rev-parse %s returned an invalid absolute path %q", flag, path)
+	}
+	return filepath.EvalSymlinks(path)
+}
+
+func worktreeHead(worktree string) string {
+	head, _ := gitOutput(worktree, "rev-parse", "HEAD")
+	return head
+}
+
+// Commits returns the oneline log for the HEADs recorded by the runner.
+func (r Record) Commits() (string, error) {
+	if r.HeadBefore == "" || r.HeadAfter == "" || r.HeadBefore == r.HeadAfter {
+		return "", nil
+	}
+	return gitOutput(r.Worktree, "log", "--oneline", "--end-of-options", r.HeadBefore+".."+r.HeadAfter, "--")
+}
+
+func gitOutput(worktree string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = worktree
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE":
+			return true
+		}
+		return false
+	})
+	out, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return "", fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(string(exit.Stderr)), err)
+		}
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}

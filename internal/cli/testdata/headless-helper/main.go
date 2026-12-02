@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -80,11 +81,32 @@ func fixtureWait(dir, file string) error {
 }
 
 func fixtureCodex(dir string, args []string) error {
-	want := []string{"exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C"}
+	implement := os.Getenv("BAY_TEST_EXPECT_IMPLEMENT") == "1"
+	sandbox := "read-only"
+	if implement {
+		sandbox = "workspace-write"
+	}
+	want := []string{"exec", "--json", "--skip-git-repo-check", "-s", sandbox, "-C"}
 	if len(args) < 12 || !slices.Equal(args[:len(want)], want) ||
-		!slices.Equal(args[7:10], []string{"-c", "approval_policy=never", "-o"}) {
+		!slices.Equal(args[7:9], []string{"-c", "approval_policy=never"}) {
 		return fmt.Errorf("unexpected Codex args %q", args)
 	}
+	resultFlag := 9
+	if implement {
+		const key = "sandbox_workspace_write.writable_roots="
+		roots, ok := strings.CutPrefix(args[10], key)
+		if len(args) < 14 || args[9] != "-c" || !ok {
+			return fmt.Errorf("unexpected writable roots args %q", args)
+		}
+		if err := fixtureWrite(dir, "writable-roots", roots); err != nil {
+			return err
+		}
+		resultFlag += 2
+	}
+	if args[resultFlag] != "-o" {
+		return fmt.Errorf("unexpected result flag in %q", args)
+	}
+	result := args[resultFlag+1]
 	worktree, err := os.Stat(args[6])
 	if err != nil {
 		return err
@@ -98,11 +120,12 @@ func fixtureCodex(dir string, args []string) error {
 		return err
 	}
 	suffix := []string{"-"}
-	if os.Getenv("BAY_HEADLESS_TEST_MODE") == "done" {
+	mode := os.Getenv("BAY_HEADLESS_TEST_MODE")
+	if mode == "done" || mode == "commit" && implement {
 		suffix = append([]string{"-m", "model-test"}, suffix...)
 	}
-	if !slices.Equal(args[11:], suffix) {
-		return fmt.Errorf("unexpected model or prompt %q", args[11:])
+	if !slices.Equal(args[resultFlag+2:], suffix) {
+		return fmt.Errorf("unexpected model or prompt %q", args[resultFlag+2:])
 	}
 	for _, key := range []string{"TMUX", "TMUX_PANE"} {
 		if _, ok := os.LookupEnv(key); ok {
@@ -113,7 +136,6 @@ func fixtureCodex(dir string, args []string) error {
 		return fmt.Errorf("stdin did not match the brief (%d bytes, want %d): %v", len(input), len(brief), err)
 	}
 
-	mode := os.Getenv("BAY_HEADLESS_TEST_MODE")
 	intr := make(chan os.Signal, 1)
 	if mode == "stop" || mode == "ignore" {
 		signal.Notify(intr, syscall.SIGINT)
@@ -121,7 +143,6 @@ func fixtureCodex(dir string, args []string) error {
 	}
 	fmt.Println(`{"type":"thread.started","thread_id":"review-thread"}`)
 	fmt.Fprint(os.Stderr, "codex stderr\n")
-	result := args[10]
 	switch mode {
 	case "empty":
 		return os.WriteFile(result, nil, 0o600)
@@ -154,6 +175,16 @@ func fixtureCodex(dir string, args []string) error {
 	}
 	if err := fixtureWait(dir, "release"); err != nil {
 		return err
+	}
+	if implement && mode == "commit" {
+		if err := os.WriteFile("implemented.txt", []byte("implemented\n"), 0o600); err != nil {
+			return err
+		}
+		for _, args := range [][]string{{"add", "implemented.txt"}, {"-c", "core.hooksPath=/dev/null", "commit", "-m", "implement the brief"}} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				return fmt.Errorf("git %q: %w\n%s", args, err, out)
+			}
+		}
 	}
 	fmt.Println(`{"type":"turn.completed"}`)
 	resultText := "review result\n"

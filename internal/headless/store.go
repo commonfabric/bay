@@ -1,4 +1,4 @@
-// Package headless stores and runs review rounds outside tmux.
+// Package headless stores and runs Codex rounds outside tmux.
 package headless
 
 import (
@@ -17,6 +17,9 @@ import (
 )
 
 const (
+	Review    = "review"
+	Implement = "implement"
+
 	Waiting   = "waiting"
 	Running   = "running"
 	Done      = "done"
@@ -50,10 +53,21 @@ type Record struct {
 	EventsPath     string     `json:"events_path"`
 	StderrPath     string     `json:"stderr_path"`
 	ResultPath     string     `json:"result_path"`
+	WritableRoots  []string   `json:"writable_roots,omitempty"`
+	HeadBefore     string     `json:"head_before,omitempty"`
+	HeadAfter      string     `json:"head_after,omitempty"`
 }
 
 func (r Record) ID() string   { return "r" + strconv.Itoa(r.Number) }
 func (r Record) active() bool { return r.State == Waiting || r.State == Running }
+
+// RoundRole gives records without role metadata the default role.
+func (r Record) RoundRole() string {
+	if r.Role == "" {
+		return Review
+	}
+	return r.Role
+}
 
 type Store struct {
 	root string
@@ -331,7 +345,7 @@ func (s Store) Stop(ctx context.Context, id string) error {
 		return err
 	}
 	if !r.active() {
-		return fmt.Errorf("review %s is not running", id)
+		return fmt.Errorf("%s %s is not running", r.RoundRole(), id)
 	}
 	dir := s.reviewDir(id)
 	alive, err := runnerAlive(dir)
@@ -342,7 +356,7 @@ func (s Store) Stop(ctx context.Context, id string) error {
 		// A review whose runner has yet to publish a record still
 		// reads the stop request before it starts Codex.
 		if _, err := os.Stat(recordPath(dir)); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("review %s is not running", id)
+			return fmt.Errorf("%s %s is not running", r.RoundRole(), id)
 		}
 	}
 	if err := requestStop(dir); err != nil {
@@ -352,10 +366,10 @@ func (s Store) Stop(ctx context.Context, id string) error {
 	defer cancel()
 	r, err = s.Wait(ctx, id)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("timed out waiting for review %s to stop", id)
+		return fmt.Errorf("timed out waiting for %s %s to stop", r.RoundRole(), id)
 	}
 	if err == nil && r.State == BrokenOff {
-		return fmt.Errorf("review %s broke off after the stop request", id)
+		return fmt.Errorf("%s %s broke off after the stop request", r.RoundRole(), id)
 	}
 	return err
 }
