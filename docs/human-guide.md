@@ -289,7 +289,9 @@ bay's git state; `--json` prints the same as a list of objects. Docket uses
 it, and bay's docket view takes each item's bays from the same state.
 
 The item and role appear in `bay show`, `bay show --json`, `bay ls --json`
-and `bay tree --json`. A bay with no item has neither field. A single
+and `bay tree --json`. `bay ls --json` and `bay tree --json` leave both
+fields out for a bay with no item; `bay show --json` always has `item`,
+`role` and `state`, as empty strings when unset. A single
 argument that looks like a bay ID (such as `b3`) names the bay to read;
 to set an item or role that looks like a bay ID, name the bay too:
 `bay item self b3`.
@@ -432,7 +434,7 @@ preview what would be closed.
 ### Orphan cleanup
 
 If a bay's last pane disappears — via tmux-native kill
-(`Ctrl-B x`, process exit), or via `Option+W`/`bay sf close` (no
+(`Ctrl-B x`, process exit), or via `Option+w`/`bay sf close` (no
 `--force`) — bay schedules the bay for auto-close after a
 60-second grace window. You can rescue it during that window by
 adding a surface back (`bay sf new --bay <id>`); the pending close
@@ -939,11 +941,12 @@ bay close <id> --force                   # close anyway; says what is lost (keep
 bay close self --force --tap             # Option+Shift+W form: close an empty bay after a second press, or ask in a popup
 bay close --done                         # close bays not dirty or pending
 bay close --clean                        # close all non-dirty bays
+bay close --all                          # close all bays, then home after confirmation if final
 bay close --done --dry-run               # preview what --done would close
 bay tidy [id]                            # post-merge: detach to clean base + delete branch, keep the bay
 bay show [id]                            # detailed view (default: current)
 bay show [id] --json                     # machine-readable
-bay show [id] --short                    # one-line summary (id — name — branch — #PR)
+bay show [id] --short                    # one-line summary (label — first line of description — branch — PR#N)
 bay show [id] --short --plain            # same, no ANSI (for tmux display-message etc.)
 bay show [id] --flash                    # first-line flash in status bar (Option+/)
 bay show [id] --popup                    # full description in popup (Option+?)
@@ -1524,7 +1527,7 @@ prefix required — just press the key combo directly.
 | `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
 | `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
 | `Option+z` | Restore most recently closed surface (undo-close) |
-| `Option+/` | Flash current bay (name — first-line description — branch — #PR) |
+| `Option+/` | Flash current bay (label — first line of description — branch — PR#N) |
 | `Option+?` | Popup with full bay description (including body) |
 | `Option+p` | Command palette (Tab inside to flip window/pane mode) |
 

@@ -591,7 +591,7 @@ not work around it; ask the owner. `--keep-bays` keeps the bays.
 Direct `bay close <id>`, `--done`, `--clean`, `--all`, and
 `bay sf close --force` close immediately (no grace).
 
-**Undo-close interaction.** `bay sf close` (and `Option+W`) and
+**Undo-close interaction.** `bay sf close` (and `Option+w`) and
 sync-discovered tmux pane exits push a surface entry onto the dock's
 undo-close queue regardless of whether the bay survives. When the
 close is the last surface, the surface is queued and `PendingCloseAt`
@@ -712,7 +712,7 @@ bay describe "Login flow fixes"              # top-level shortcut
 #### `bay item [id] [<name>]`, `bay role [id] [<role>]`
 
 A bay can record the docket item it works on (`item`) and its role in that
-item (`role`). The item with no role is the primary bay; an item has at most
+item (`role`). The bay with the item and no role is the primary bay; an item has at most
 one primary bay across all docks, and bay refuses a second one. Names use
 lower-case letters, digits and hyphens. Bay does not check that docket has
 the item, but refuses one that docket has as closed: reopen it first.
@@ -1027,7 +1027,8 @@ item chosen in the list. It is a view for the person at the terminal. An
 agent has no reason to run it, and must not type into the windows it shows.
 It reads docket's files and bay's manifest. It changes an item's level
 when the person presses `>` or `<`, closes an item or a bay when the
-person presses `x` or `X`. It keeps its marks and hotlist in
+person presses `x` or `X`, reopens a closed item on `R`, and makes a
+follow-up item on `N`. It keeps its marks and hotlist in
 docket's root item folder (`items/_root/marks.json` and `hotlist.json`),
 and the list's width in bay's data folder. The root of docket's tree is the
 item `_root`; the list's first row, the desk, stands for it. An item that
