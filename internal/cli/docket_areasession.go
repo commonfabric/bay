@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +35,11 @@ type areaSession struct {
 	Pane    string    // the agent's tmux pane, or "" when no agent runs
 	Working bool      // the agent is busy, not waiting for input
 	Active  time.Time // when the conversation last changed; zero when unknown
+	State   string    // the bay's lifecycle state word, or ""
+	// Login and Conversation are the agent's login folder and
+	// conversation id, recorded on the area before the agent is closed.
+	Login        string
+	Conversation string
 }
 
 // recent reports whether the session was active less than areaIdle ago.
@@ -61,12 +69,22 @@ type areaTeller struct {
 	// startIn starts an agent with prompt in the bay ref, beside what is
 	// there.
 	startIn func(ref, prompt string) error
+	// quiet reports whether the session can be closed: it is doing
+	// nothing and holds nothing, as far as can be read. why says what
+	// stopped it, or what could not be read.
+	quiet func(s areaSession) (ok bool, why string)
+	// record writes an event, "end" or "start", for the session's
+	// conversation on the area's sessions list, so that a closed
+	// conversation can be found and resumed.
+	record func(area string, s areaSession, event string) error
 	// closeSurface closes the surface of the bay ref.
 	closeSurface func(ref, surface string) error
 	// startBay creates a bay for the area with an agent given prompt, and
 	// returns the bay as dock/bay.
 	startBay func(area, prompt string) (string, error)
-	// startDesk starts the desk with prompt, replacing any desk window.
+	// closeDesk closes the desk's window.
+	closeDesk func() error
+	// startDesk starts the desk with prompt.
 	startDesk func(prompt string) error
 }
 
@@ -87,17 +105,37 @@ func (t areaTeller) tellArea(area, line string) (string, error) {
 	now := t.now()
 	prompt := areaPrompt(area, line)
 	desk := area == docket.RootItem
+	if s.Pane != "" {
+		if s.Working || s.recent(now) {
+			return t.tell(s, line), nil
+		}
+		// An old session is replaced only when everything that could make
+		// closing it lose work can be read and is clear.
+		if ok, why := t.quiet(s); !ok {
+			return t.tell(s, line) + "; it was last active " + ago(now, s.Active) + " ago but was not replaced: " + why, nil
+		}
+	}
+	// Each sessions-list event is written only once what it records has
+	// happened, or before it happens with a correcting event if it then
+	// does not.
 	switch {
-	case s.Pane != "" && (s.Working || s.recent(now)):
-		return t.tell(s, line), nil
 	case desk:
+		if s.Pane != "" {
+			if err := t.closeDesk(); err != nil {
+				return t.tell(s, line) + "; it was not replaced: its window could not be closed: " + err.Error(), nil
+			}
+		}
+		recorded := s.Pane == "" || t.record(area, s, "end") == nil
 		if err := t.startDesk(prompt); err != nil {
 			return "", err
 		}
-		if s.Pane != "" {
-			return fmt.Sprintf("started a new desk session; the old one was last active %s ago and is closed", ago(now, s.Active)), nil
+		switch {
+		case s.Pane == "":
+			return "started the desk", nil
+		case !recorded:
+			return fmt.Sprintf("started a new desk session; the old one (conversation %s) is closed, but could not be recorded on the sessions list", s.Conversation), nil
 		}
-		return "started the desk", nil
+		return fmt.Sprintf("started a new desk session; the old one was last active %s ago and is closed", ago(now, s.Active)), nil
 	case s.Ref != "":
 		if err := t.startIn(s.Ref, prompt); err != nil {
 			return "", err
@@ -105,9 +143,13 @@ func (t areaTeller) tellArea(area, line string) (string, error) {
 		if s.Pane == "" {
 			return "started a session in " + s.Ref, nil
 		}
+		if err := t.record(area, s, "end"); err != nil {
+			return fmt.Sprintf("started a new session in %s; the old one was left running, because its conversation could not be recorded: %v", s.Ref, err), nil
+		}
 		// The new agent is started before the old one is closed, so the
 		// bay is never left without a surface, which would close it.
 		if err := t.closeSurface(s.Ref, s.Surface); err != nil {
+			_ = t.record(area, s, "start")
 			return fmt.Sprintf("started a new session in %s; the old one could not be closed: %v", s.Ref, err), nil
 		}
 		return fmt.Sprintf("started a new session in %s; the old one was last active %s ago and is closed", s.Ref, ago(now, s.Active)), nil
@@ -202,11 +244,17 @@ func findAreaSession(area string) (areaSession, error) {
 		return s, nil
 	}
 	dock, bay, _ := strings.Cut(s.Ref, "/")
+	if d := m.FindDock(dock); d != nil {
+		if b := d.FindBayByID(bay); b != nil {
+			s.State = b.State
+		}
+	}
 	res, err := runWho(eng, occupant.RealSystem{}, dock+":"+bay)
 	if err != nil || !res.Occupied || res.Pane == "" {
 		return s, nil
 	}
 	s.Surface, s.Pane, s.Working = res.Surface, res.Pane, res.Status == "busy"
+	s.Login, s.Conversation = res.Login, res.SessionID
 	if home, err := os.UserHomeDir(); err == nil {
 		if path, err := transcript.FindClaudeSession(home, res.SessionID); err == nil {
 			if info, err := os.Stat(path); err == nil {
@@ -228,6 +276,9 @@ func findDeskSession() areaSession {
 	s := areaSession{Pane: pane}
 	if sec, err := strconv.ParseInt(activity, 10, 64); err == nil && sec > 0 {
 		s.Active = time.Unix(sec, 0)
+	}
+	if proc, err := processOf(pane); err == nil {
+		s.Login, s.Conversation = proc.Login, proc.Conversation
 	}
 	return s
 }
@@ -259,6 +310,8 @@ func realAreaTeller() areaTeller {
 		hasRole: hasAreaRole,
 		find:    findAreaSession,
 		tell:    tellPane,
+		quiet:   quietSession,
+		record:  recordSession,
 		startIn: func(ref, prompt string) error {
 			eng, err := newEngine()
 			if err != nil {
@@ -297,8 +350,11 @@ func realAreaTeller() areaTeller {
 			}
 			return "a new bay in " + dock, nil
 		},
+		closeDesk: func() error {
+			_, err := realTmux("kill-window", "-t", "="+deskTarget)
+			return err
+		},
 		startDesk: func(prompt string) error {
-			_, _ = realTmux("kill-window", "-t", "="+deskTarget)
 			out, err := exec.Command("docket", "desk", "--no-switch", "--command", "claude "+shellQuote(prompt)).CombinedOutput()
 			if err != nil {
 				return fmt.Errorf("docket desk: %s", strings.TrimSpace(string(out)))
@@ -408,4 +464,124 @@ func pageRenames(stateDir string) map[string]string {
 		return nil
 	}
 	return docket.Renames(items)
+}
+
+// busyStates are the bay lifecycle states in which the person is judging
+// or trying the work, so its session must stay.
+var busyStates = map[string]bool{"judging": true, "trying": true}
+
+// quietSession reports whether the session can be closed without losing
+// work: its bay is not being judged or tried, its process says it is idle,
+// and its screen shows an empty input box with no background work in the
+// footer. Anything that cannot be read counts against closing.
+func quietSession(s areaSession) (bool, string) {
+	if busyStates[s.State] {
+		return false, "its bay's state is " + s.State
+	}
+	if s.Conversation == "" || s.Login == "" {
+		return false, "its conversation is not known"
+	}
+	proc, err := processOf(s.Pane)
+	if err != nil {
+		return false, "its process status cannot be read: " + err.Error()
+	}
+	if proc.Conversation != s.Conversation {
+		return false, "its pane now runs another conversation"
+	}
+	if proc.Status != "idle" {
+		return false, "its process status is " + proc.Status
+	}
+	screen, err := realTmux("capture-pane", "-p", "-e", "-t", s.Pane)
+	if err != nil {
+		return false, "its screen cannot be read: " + err.Error()
+	}
+	return screenQuiet(screen)
+}
+
+// backgroundWork matches what Claude Code's footer shows while work runs
+// beside the conversation: background tasks, shells, and the list of
+// agents, which begins with the main conversation's line.
+var backgroundWork = regexp.MustCompile(`\b\d+ (background tasks?|shells?)\b|⏺ main|◯ |waiting on|still running`)
+
+// screenQuiet reports whether a session's screen, captured with its
+// styles, shows an empty input box and a footer with no background work.
+func screenQuiet(screen string) (bool, string) {
+	box, typed, below := inputBoxLines(screen)
+	switch {
+	case !box:
+		return false, "it shows no input box, so it may be asking something"
+	case typed:
+		return false, "its input box holds typed text"
+	}
+	footer := ""
+	for _, l := range below {
+		footer += strings.TrimSpace(stripStyles(l)) + "\n"
+	}
+	if strings.TrimSpace(footer) == "" {
+		return false, "its footer cannot be read"
+	}
+	if m := backgroundWork.FindString(footer); m != "" {
+		return false, "its footer shows background work (" + strings.TrimSpace(m) + ")"
+	}
+	return true, ""
+}
+
+// processRecord is what Claude Code writes for a running process in
+// <login>/sessions/<pid>.json.
+type processRecord struct {
+	Tmux         string `json:"tmux"`      // session:@window.%pane
+	Status       string `json:"status"`    // "idle", "busy", or "shell" while background shells run
+	Conversation string `json:"sessionId"` // the conversation's id
+	Login        string `json:"-"`         // the login folder the file is in
+}
+
+// processOf returns the record of the one Claude Code process whose tmux
+// pane is pane.
+func processOf(pane string) (processRecord, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return processRecord{}, err
+	}
+	files, _ := filepath.Glob(filepath.Join(home, ".claude*", "sessions", "*.json"))
+	var found []processRecord
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var rec processRecord
+		if json.Unmarshal(data, &rec) != nil || !strings.HasSuffix(rec.Tmux, "."+pane) {
+			continue
+		}
+		rec.Login = filepath.Dir(filepath.Dir(f))
+		found = append(found, rec)
+	}
+	switch {
+	case len(found) == 0:
+		return processRecord{}, errors.New("no process file names its pane")
+	case len(found) > 1:
+		return processRecord{}, errors.New("more than one process file names its pane")
+	case found[0].Status == "":
+		return processRecord{}, errors.New("its process file gives no status")
+	}
+	return found[0], nil
+}
+
+// recordSession writes event, "end" or "start", for the session's
+// conversation on the area's sessions list, at the present time, with its
+// bay and surface.
+func recordSession(area string, s areaSession, event string) error {
+	args := []string{"session", area, event, "--program", "claude", "--login", s.Login, "--id", s.Conversation}
+	if s.Ref != "" {
+		_, bay, _ := strings.Cut(s.Ref, "/")
+		args = append(args, "--bay", bay)
+		if s.Surface != "" {
+			args = append(args, "--pane", s.Surface)
+		}
+	}
+	out, err := exec.Command("docket", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("docket session: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
 }

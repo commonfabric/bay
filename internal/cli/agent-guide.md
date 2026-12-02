@@ -1044,9 +1044,14 @@ Give a line to the session of a docket area, or of the desk when the area
 is `_root`. The area's session is the agent in its primary bay. A session
 that is working, or was active in the last 60 minutes, has the line typed
 into it, with the same checks as the status page's lines (no prompt open,
-no typed text in its input box). An older one is replaced: a new agent
+no typed text in its input box). An older one is replaced only when it
+can be seen to be doing nothing: its bay is not judging or trying, its
+Claude Code process status is `idle`, its input box is empty, and its
+footer shows no background shells, tasks or subagents. Then a new agent
 starts in the same bay with the area's first instruction and the line,
-and then the old surface is closed. An area with no bay gets one with
+the old conversation is recorded with `docket session <area> end`, and the
+old surface is closed. Otherwise the old session is told. So an area's
+session that waits on background work is never replaced under it. An area with no bay gets one with
 `bay start`. It refuses while `~/.config/agent-instructions/area-session.md`
 is missing. The person runs it with `t` on an area's status page; docket
 runs it for `docket report` when the area has `--start-on-report on`.

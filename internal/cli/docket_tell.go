@@ -95,6 +95,13 @@ func findSessionPane(ref string) (pane, why string) {
 // text drawn without the dim style: a dim line is a suggestion that typing
 // replaces.
 func inputBox(screen string) (box, typed bool) {
+	box, typed, _ = inputBoxLines(screen)
+	return box, typed
+}
+
+// inputBoxLines is inputBox, and also returns the screen's lines below the
+// box's closing rule: the footer. below is nil when there is no box.
+func inputBoxLines(screen string) (box, typed bool, below []string) {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	plain := make([]string, len(lines))
 	for k, l := range lines {
@@ -112,14 +119,14 @@ func inputBox(screen string) (box, typed bool) {
 		if k+1 < end && strings.HasPrefix(plain[k+1], "❯") {
 			for _, l := range lines[k+1 : end] {
 				if undimmed(strings.Replace(l, "❯", "", 1)) != "" {
-					return true, true
+					return true, true, lines[end+1:]
 				}
 			}
-			return true, false
+			return true, false, lines[end+1:]
 		}
 		end = k
 	}
-	return false, false
+	return false, false, nil
 }
 
 // stripStyles removes the SGR escape sequences from s.

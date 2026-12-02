@@ -1264,9 +1264,14 @@ session a message:
 - a session that is working, or that waits and was active in the last 60
   minutes, has the message typed into it, as an answer's line is (never
   into an input box that holds your text);
-- a session that waits and was last active an hour ago or more is replaced:
-  a new agent starts in the same bay from the area's record, with your
-  message, and then the old one is closed;
+- a session that waits and was last active an hour ago or more is replaced
+  only when it is plainly doing nothing: an empty input box, no question
+  open, no background commands, subagents or tasks in its footer, its
+  process idle, and its bay not judging or trying. Then a new agent starts
+  in the same bay from the area's record, with your message, the old
+  conversation is recorded on the area's sessions list (`docket sessions
+  <area>`), and the old one is closed. When any of that cannot be read,
+  the old session gets your message, and the page says why it was kept;
 - an area with no session gets one: an agent in its bay, or a new bay in the
   dock `bay start` would offer.
 

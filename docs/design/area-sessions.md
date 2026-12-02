@@ -46,7 +46,8 @@ The command acts on the first case that applies:
 |---|---|
 | Is working (its agent does not wait for input) | Types the line into it. The session reads it at its next turn. |
 | Waits for input, and was last active less than 60 minutes ago | Types the line into it. |
-| Waits for input, and was last active 60 minutes ago or more | Closes that agent surface and starts a new agent in the same bay, with the area's first instruction and the line. |
+| Waits for input, was last active 60 minutes ago or more, and is quiet (below) | Starts a new agent in the same bay with the area's first instruction and the line, records the old conversation as ended on the area's sessions list, then closes the old agent surface. |
+| Waits for input, was last active 60 minutes ago or more, and is not known to be quiet | Types the line into it, and says why it was not replaced. |
 | Has a bay but no agent | Starts an agent in that bay, as above. |
 | Has no bay | Runs `bay start <area>` with the area's first instruction and the line. |
 
@@ -57,6 +58,49 @@ treats dim suggestion text as empty. When it refuses, `tell` reports why
 and starts nothing, and the page keeps the typed line so that it is not
 lost. After typing, `tell` checks that the line left the input box. If
 the line stays in the box, `tell` reports that.
+
+**Quiet.** Sixty minutes idle is not enough to close a session. An area's
+session can sit idle for over an hour while its reviewers and merge
+scripts run in the background, and a stopped session can hold unsent text
+or a question on screen. A session is closed only when every one of these
+can be read and holds:
+
+- its bay's lifecycle state is not `judging` or `trying`;
+- its conversation id and login are known, from `bay who`, or for the
+  desk from Claude Code's process file;
+- Claude Code's process file for its pane
+  (`~/.claude*/sessions/<pid>.json`, matched on the pane in its `tmux`
+  field) names the same conversation and has `status` `idle`. The status
+  is `shell` while background commands run and `busy` while the agent
+  works;
+- its screen shows an input box with no typed text (a dim suggestion is
+  not typed text), so no question or prompt is open;
+- its footer is readable and shows no background work: no "N shells", no
+  "N background tasks", and no list of running agents.
+
+When any of these cannot be read, the session is told and kept.
+
+What cannot be read reliably: the footer's "← N agents" counts the
+sessions on the machine that can be messaged, and appears in nearly every
+pane, so it says nothing about one session's own subagents. A session's
+own background subagents show as the list under the footer (`⏺ main`,
+`◯ <agent> ...`), and also count in "N background tasks". A scheduled
+wakeup counts in "N background tasks" too: on 2026-12-02 a session with
+one background command and one scheduled wakeup showed "2 background
+tasks" and "1 shell still running". The process file's status was `shell`
+while a background command ran; it is not known to change for a subagent
+or a wakeup alone, so the footer is the signal for those.
+
+**Recording before closing.** Each event is written only once what it
+records has happened, or with a correcting event if it then does not. In a
+bay, the new agent starts, the old conversation is recorded as ended with
+`docket session <area> end`, and then the old surface is closed. If the
+record fails, the old session is left running beside the new one, and the
+notice says so. If the close fails, a `start` event is written again, so
+the list shows the conversation as running. For the desk, the old window
+is closed, its conversation is recorded as ended, and the new desk is
+started. The record gives the page what it needs to offer to resume a
+closed conversation later; this item does not build that offer.
 
 Sixty minutes is the point after which a long conversation costs more to
 wake than a new session costs to read the record. The number is a starting
