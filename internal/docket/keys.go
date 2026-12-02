@@ -84,11 +84,17 @@ const KeysHelp = `In the list:
                   names the next dock. With no dock to offer, Tab
                   chooses one first. When the last closed bay left a
                   branch that is not merged, m starts on main and b on
-                  the branch, in place of y. Refused, with the reason, on an
-                  item that has a bay of its own, on a closed item and
-                  on the desk. The list goes on working while the bay
-                  is made; its window is shown on the right if the
-                  cursor is still on the row. An item whose last bay was
+                  the branch, in place of y. Refused, with the reason, on a
+                  closed item and on the desk. On an item that has a
+                  primary bay, S asks for a second session: type its
+                  role (Tab offers one) and press Enter. Then y starts
+                  it, e edits its opening in a popup, Tab names
+                  the next dock and any other key cancels. The list goes
+                  on working while the bay is made. Its window is then
+                  shown on the right if the cursor is still on the row;
+                  after a second session the cursor goes to the new
+                  bay's row, which an area has only while B shows all
+                  bays. An item whose last bay was
                   closed can be started again
   a               show more levels: front, then front + back, then
                   front + back + shelved; the line at the foot shows
@@ -99,7 +105,9 @@ const KeysHelp = `In the list:
                   progress, what is left and what finished recently.
                   The choice stays as you move through the list. A row
                   with no window, such as an area without a bay,
-                  always shows its status page. The desk's page is
+                  always shows its status page. So does the row of
+                  an item with more than one bay: each bay's row
+                  below it shows that bay's window. The desk's page is
                   the page for the whole tree and begins with the
                   alerts
   B               show a row for every bay of every item and area,
@@ -130,7 +138,8 @@ const KeysHelp = `In the list:
                   again returns the cursor to the row it left and the
                   right side to what it showed; '' returns too
   ?               show this help
-  q               leave the view; it keeps running
+  Q               leave the view; it keeps running. q does nothing
+                  but say so
 
 From either side:
   Option-j, Option-k   move to the right side and select the pane below
@@ -158,7 +167,7 @@ From either side:
   Option-1 to Option-9 go to that row of the hotlist
   Option-h, Option-l   move to the list, or to the right side
   Option-d             move between the list and the right side
-  Option-D             leave the view, as q does
+  Option-D             leave the view, as Q does
 
 Option-J, -K, -r, -N, -P, Option-Space and the mark keys work while
 the list is collapsed or the right side is zoomed, and the row's name is

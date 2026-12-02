@@ -494,8 +494,10 @@ type Surface struct {
 	Agent   *string `json:"agent,omitempty"`   // type=agent: agent config key
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
-	// Session is the agent conversation running in the pane, whatever the
-	// surface's type. Nil when none has reported itself.
+	// Session is the agent conversation that last reported itself for the
+	// surface, whatever its type. Nil when none has. While recovery runs, or
+	// after one that was interrupted, it can run in a pane that Tmux does
+	// not have yet.
 	Session *AgentSession `json:"session,omitempty"`
 
 	// Backend-specific. Exactly one non-nil, matching Backend.
@@ -505,7 +507,9 @@ type Surface struct {
 
 // AgentSession is what an agent program reports about the conversation it
 // starts in a pane. The program's process can end without reporting that, so
-// a reader that needs a live one checks PID and Start.
+// a reader that needs a live one checks PID and Start. One that acts on the
+// pane also checks that the dock's session is the live one, as the pane IDs
+// beside the record can be those of an earlier tmux server.
 type AgentSession struct {
 	Program    string `json:"program"`              // "claude"
 	Login      string `json:"login"`                // the login's configuration directory

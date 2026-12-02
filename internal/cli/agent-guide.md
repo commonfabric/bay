@@ -743,7 +743,18 @@ current window, and start an agent that begins from the item's record.
 bay start view-search               # create the bay and start the agent
 bay start view-search --dock labs   # in another dock
 bay start --show view-search        # what an agent would be given; changes nothing
+bay start view-search --role review # a second session, beside the primary bay
 ```
+
+`--role` needs an item that has a primary bay. The new bay gets that role
+and goes in the primary bay's dock unless `--dock` is given. `--prompt
+<text>` or `--prompt-file <file>` replaces the default first instruction,
+which says to read the record, leave State and Handoff to the primary
+session, and wait. `--role` cannot be combined with `--branch`.
+An instruction is refused when it is empty, begins with a dash, is one
+word, holds a zero byte, or has more than 12,000 bytes once quoted for the
+shell, where an apostrophe takes four; put a long one in a file and write
+"Read <file> and follow it".
 
 It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last
@@ -1007,6 +1018,27 @@ it as on an answer given in the session. An answer that accepts a
 recommendation reads `Accepted the recommendation: <its words>`. An entry
 records the bay it came from when it is asked with `docket ask`; for an
 older entry, `docket claim <item> <id>` run from the bay records it.
+
+#### `bay docket check [dock/bay...] [--show] [--force]`
+
+Compare what each bay's agent session says with the docket entries for the
+bay, and report the differences. It reads the session's transcript, as the
+description worker does, and asks the configured describe command's model.
+It never changes docket. The kinds of difference:
+
+- `not in docket`: the session's latest reply asks the person for a decision,
+  a review or a go-ahead that no open entry records. Record it with
+  `docket ask`.
+- `answered in the session`: a message from the person answers an entry that
+  docket still holds open. Record it with `docket answer`.
+- `no longer needs an answer`: the session shows an open entry needs no answer.
+  Close it with `docket withdraw`.
+
+Each finding quotes the session, and a model makes the comparison, so check
+the quotation before acting. A bay is checked when it has entries, or works on
+an open item. Reports are kept under bay's data directory in `docket-check/`,
+and a bay whose session and entries are unchanged is not asked again.
+`--show` prints the kept reports; `--force` checks again.
 
 ### Surface commands
 

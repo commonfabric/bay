@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -349,7 +351,18 @@ func (r *Real) RespawnPane(paneID string, cwd string, command string) error {
 	if command != "" {
 		args = append(args, command)
 	}
-	return runSilent(args...)
+	out, err := exec.Command("tmux", args...).CombinedOutput()
+	return respawnError(out, err)
+}
+
+// respawnError returns the error of a respawn that ended with err and printed
+// out. It leaves out the command, which can hold an agent's long first
+// instruction.
+func respawnError(out []byte, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("tmux respawn-pane: %w (%s)", err, strings.TrimSpace(string(out)))
 }
 
 func (r *Real) SetPaneOption(paneID string, option string, value string) error {
@@ -578,6 +591,38 @@ func (r *Real) CurrentWindowID() (string, error) {
 
 func (r *Real) CurrentPaneID() (string, error) {
 	return currentFormat("#{pane_id}")
+}
+
+func (r *Real) CurrentPane() (CurrentPane, error) {
+	out, err := currentFormat("#{pane_id}\t#{pane_pid}\t#{" + PaneAddressOption + "}")
+	if err != nil {
+		return CurrentPane{}, err
+	}
+	parts := strings.SplitN(out, "\t", 3)
+	for len(parts) < 3 { // empty options at the end are trimmed
+		parts = append(parts, "")
+	}
+	pid, err := strconv.Atoi(parts[1])
+	if err != nil || !strings.HasPrefix(parts[0], "%") {
+		return CurrentPane{}, fmt.Errorf("unexpected answer for the current pane: %q", out)
+	}
+	return CurrentPane{ID: parts[0], PID: pid, Address: parts[2]}, nil
+}
+
+func (r *Real) PaneRecovery(paneID string, limit time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "tmux", "display-message", "-t", paneID, "-p", "#{pane_id}\t#{"+RecoveryOption+"}")
+	cmd.WaitDelay = 50 * time.Millisecond
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("reading %s of %s: %w", RecoveryOption, paneID, err)
+	}
+	id, recovery, _ := strings.Cut(strings.TrimSpace(string(out)), "\t")
+	if id != paneID { // a missing pane answers with no ID
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	return recovery, nil
 }
 
 // --- Client display ---

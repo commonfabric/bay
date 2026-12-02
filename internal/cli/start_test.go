@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -54,7 +57,7 @@ func TestTheListStartsAnItemOnceAtATime(t *testing.T) {
 	if _, ok := starts.begin(docket.StartRequest{Item: "alone", Dock: "labs"}); !ok {
 		t.Error("another item was refused")
 	}
-	starts.end("search")
+	starts.end(startKey(docket.StartRequest{Item: "search"}))
 	if _, ok := starts.begin(docket.StartRequest{Item: "search", Dock: "labs"}); !ok {
 		t.Error("refused after the start ended")
 	}
@@ -233,5 +236,219 @@ func TestSpinoffRecordsTheDockItRecommends(t *testing.T) {
 	f = newSpinoffFixture(t)
 	if err := f.create(spinoffOpts()); err != nil || f.called("site keys dock") {
 		t.Errorf("%v, calls %v", err, f.calls)
+	}
+}
+
+func TestStartSecond(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.startSecond("search", "", "", "review", ""); err == nil || !strings.Contains(err.Error(), "no primary bay") {
+		t.Errorf("with no primary bay: %v", err)
+	}
+	if err := f.start("search", "labs", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.start("search", "labs", "", ""); err == nil || !strings.Contains(err.Error(), "--role") {
+		t.Errorf("the refusal does not name --role: %v", err)
+	}
+	for _, role := range []string{"", "Bad Role", "-x"} {
+		if err := f.startSecond("search", "", "", role, ""); err == nil {
+			t.Errorf("accepted the role %q", role)
+		}
+	}
+	if err := f.startSecond("over", "", "", "review", ""); err == nil {
+		t.Error("started a closed item")
+	}
+	if err := f.startSecond("search", "", "", "review", ""); err != nil {
+		t.Fatal(err)
+	}
+	bay, err := f.eng.BayShow("labs", "b1002")
+	if err != nil || bay.Item != "search" || bay.Role != "review" {
+		t.Fatalf("bay = %+v, %v", bay, err)
+	}
+	f.out.Reset()
+	if err := f.startSecond("search", "", "", "review", "Build it."); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "already has a bay with the role review: labs/b1002") {
+		t.Errorf("output = %q", f.out.String())
+	}
+}
+
+func TestStartShowSecond(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.start("search", "labs", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(f.calls)
+	for prompt, want := range map[string]string{"": secondPrompt("search", "review", "labs/b1001"), "Build it.": "Build it."} {
+		f.out.Reset()
+		if err := f.showSecond("search", "review", prompt); err != nil {
+			t.Fatal(err)
+		}
+		if f.out.String() != want+"\n" {
+			t.Errorf("output = %q", f.out.String())
+		}
+	}
+	if len(f.calls) != calls {
+		t.Error("showing changed docket")
+	}
+}
+
+func TestReadOpening(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "opening")
+	for text, ok := range map[string]bool{
+		"Two\n\nparagraphs\n": true, " \n": false, "-x": false, "update": false, "~/notes.md": false,
+		"before\x00after it":                          false, // The quotes around the instruction count too.
+		strings.Repeat("a ", openingLimit/2-2) + "bb": true, strings.Repeat("a ", openingLimit/2-2) + "bbb": false,
+		strings.Repeat("it's ", openingLimit/8-1) + "x": true, strings.Repeat("it's ", openingLimit/8+1): false,
+		strings.Repeat("' ", openingLimit/5): false,
+	} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, flag := range [][2]string{{"prompt", text}, {"prompt-file", file}} {
+			cmd := newStartCmd()
+			if err := cmd.Flags().Set(flag[0], flag[1]); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readOpening(cmd, text, file)
+			if (err == nil) != ok || ok && got != strings.TrimSpace(text) {
+				t.Errorf("--%s %.40q (%d bytes): %.40q, %v", flag[0], text, len(text), got, err)
+			}
+		}
+	}
+}
+
+func TestStartFlagsExcludeEachOther(t *testing.T) {
+	for _, args := range [][]string{
+		{"a", "--prompt", "Build it."},
+		{"a", "--prompt-file", "x"},
+		{"a", "--role", "", "--prompt", "Build it."},
+		{"a", "--role", "review", "--prompt", "Build it.", "--prompt-file", "x"},
+		{"a", "--role", "review", "--branch", "b"},
+	} {
+		cmd := newStartCmd()
+		cmd.SetArgs(args)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		if err := cmd.Execute(); err == nil {
+			t.Errorf("%v: no error", args)
+		}
+	}
+}
+
+// respawned is the command the last pane was given.
+func (f *spinoffFixture) respawned() string {
+	last := ""
+	for _, c := range f.tmux.Calls {
+		if c.Method == "RespawnPane" {
+			last = c.Args[2]
+		}
+	}
+	return last
+}
+
+func TestStartSecondGivesTheOpeningAndTheRole(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.start("search", "labs", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ prompt, want string }{
+		{"", secondPrompt("search", "review", "labs/b1001")},
+		{"Build it.", "Build it."},
+	} {
+		if err := f.startSecond("search", "", "", "review", c.prompt); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.respawned(); !strings.HasSuffix(got, "'"+strings.ReplaceAll(c.want, "'", `'\''`)+"'") {
+			t.Errorf("command = %q", got)
+		}
+	}
+	if !f.called("site search bay labs/b1002 --role review") {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
+func TestASecondSessionsOpeningIsAlwaysQuoted(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.start("search", "labs", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.startSecond("search", "", "", "review", "~/notes.md"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.respawned(); !strings.HasSuffix(got, " '~/notes.md'") {
+		t.Errorf("command = %q", got)
+	}
+}
+
+// A closed item that still has a primary bay is refused as closed.
+func TestStartSecondRefusesAClosedItemWithAPrimaryBay(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.start("search", "labs", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.addItem(t, "search", `{"name":"search","kind":"goal","status":"closed","parent":"tooling"}`)
+	if err := f.startSecond("search", "", "", "review", ""); err == nil || !strings.Contains(err.Error(), "is closed") {
+		t.Errorf("closed item: %v", err)
+	}
+}
+
+// A failure to start the agent leaves no bay, no worktree and no record.
+func TestAStartWhoseAgentFailsLeavesNothing(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.start("search", "labs", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	calls, before := len(f.calls), len(f.tmux.Calls)
+	f.tmux.RespawnPaneErr = errors.New("command too long")
+	err := f.startSecond("search", "", "", "review", "Build it.")
+	if err == nil || !strings.Contains(err.Error(), "command too long") {
+		t.Fatalf("err = %v", err)
+	}
+	m, err := f.eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := docket.BayLinksFromManifest(m)
+	if len(links) != 1 || len(f.calls) != calls {
+		t.Errorf("links = %v, calls = %v", links, f.calls)
+	}
+	kills, removals := 0, len(f.eng.Git.(*git.Mock).RemovedWorktrees())
+	for _, c := range f.tmux.Calls[before:] {
+		if c.Method == "KillWindow" {
+			kills++
+		}
+	}
+	if kills != 1 || removals != 1 {
+		t.Errorf("%d windows killed, %d worktrees removed", kills, removals)
+	}
+}
+
+// A start that fails leaves a window in a session that was there before it,
+// and no window in a session made for it.
+func TestAFailedStartAndTheDocksSession(t *testing.T) {
+	for _, there := range []bool{true, false} {
+		f := newSpinoffFixture(t)
+		if there {
+			if err := f.tmux.NewSession("labs"); err != nil {
+				t.Fatal(err)
+			}
+			ws, _ := f.tmux.ListWindows("labs")
+			if err := f.tmux.SetWindowOption(ws[0].ID, "@bay-placeholder", "1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.tmux.RespawnPaneErr = errors.New("command too long")
+		if err := f.start("search", "labs", "", ""); err == nil {
+			t.Fatal("the start did not fail")
+		}
+		ws, err := f.tmux.ListWindows("labs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (len(ws) == 1) != there || len(ws) > 1 {
+			t.Errorf("session there before: %v; windows after: %v", there, ws)
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,7 +37,7 @@ an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
 and 'docket clear'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
 	}
-	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd())
+	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketCheckCmd())
 	return cmd
 }
 
@@ -512,20 +513,26 @@ func saveWidth(path, oldPath string, width int) error {
 	return nil
 }
 
-// loadShownRow reads the key of the row the right side last showed, and ""
-// when none is saved.
-func loadShownRow(path string) string {
-	var saved struct {
-		Row string `json:"row"`
-	}
+// viewState is what the list keeps between runs: the key of the row the
+// right side last showed, and the areas that are folded.
+type viewState struct {
+	Row    string   `json:"row"`
+	Folded []string `json:"folded,omitempty"`
+}
+
+// loadViewState reads the list's saved state. A file that is missing or
+// cannot be read gives the state of a list that starts for the first
+// time.
+func loadViewState(path string) viewState {
+	var saved viewState
 	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, &saved)
 	}
-	return saved.Row
+	return saved
 }
 
-func saveShownRow(path, key string) error {
-	data, err := json.Marshal(map[string]string{"row": key})
+func saveViewState(path string, state viewState) error {
+	data, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
@@ -758,9 +765,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 		return fmt.Errorf("the sidebar needs a terminal: %w", err)
 	}
 	defer term.Restore(fd, old)
-	// Use the alternate screen, hide the cursor, and ask for mouse presses.
-	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h")
-	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
+	// Use the alternate screen, hide the cursor, and ask for mouse presses
+	// and for reports of the pane gaining and losing the keyboard.
+	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?1004h")
+	defer fmt.Print("\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
@@ -793,6 +801,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// A session starts in the background.
 	started := make(chan startResult, 8)
 	branches := make(chan branchResult, 8)
+	openings := make(chan openingResult, 8)
 	starts := startsInProgress{}
 	// docket doctor checks docket's files after each load, in the
 	// background, and the desk's row shows how many problems it finds. A
@@ -810,13 +819,18 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}()
 	}
 	check()
-	// The list starts on the row the right side still shows from before.
-	sidebar.ReturnTo(loadShownRow(bayPaths().DocketViewRow))
+	// The list starts with the areas folded that were folded before, on
+	// the row the right side still shows from before.
+	state := loadViewState(bayPaths().DocketViewRow)
+	sidebar.SetFolds(state.Folded)
+	sidebar.ReturnTo(state.Row)
+	state.Folded = sidebar.Folds()
 	// The list starts at the width it had when it was last used. A width
 	// the list is later given is saved, except a collapsed one and one a
 	// zoomed pane gives it. When the terminal changes size, tmux changes
 	// the list's width too; the saved width is then given back to it.
 	view.ListPane = os.Getenv("TMUX_PANE")
+	sidebar.SetFocused(view.HasKeyboard(false))
 	if view.Width >= docket.CollapsedBelow {
 		_ = view.SetWidth(view.Width)
 	}
@@ -843,7 +857,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 		if err != nil {
 			note = err.Error()
 		} else {
-			_ = saveShownRow(bayPaths().DocketViewRow, sidebar.ShownKey())
+			state.Row = sidebar.ShownKey()
+			_ = saveViewState(bayPaths().DocketViewRow, state)
 		}
 	}
 	// A prompt whose keys the list cannot show is shown in full on the
@@ -937,6 +952,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if !ok {
 				return nil
 			}
+			if key == "focus-in" || key == "focus-out" {
+				sidebar.SetFocused(key == "focus-in")
+				draw()
+				continue
+			}
 			if key == "ctrl-c" {
 				// The view's tmux keys send keys to this pane, so the list
 				// keeps running.
@@ -954,9 +974,16 @@ func runSidebar(view *docket.View, stateDir string) error {
 				c, _ := strconv.Atoi(column)
 				action = sidebar.Click(l, c)
 			} else {
+				held := sidebar.SecondOpening()
 				action = sidebar.Key(key)
+				// An opening whose question was given up is not kept.
+				releaseOpening(held, sidebar.SecondOpening(), action)
 			}
 			note = sidebar.Notice()
+			if folds := sidebar.Folds(); !slices.Equal(folds, state.Folded) {
+				state.Folded = folds
+				_ = saveViewState(bayPaths().DocketViewRow, state)
+			}
 			if action == docket.Quit {
 				// Leave the view without closing it: return the terminal
 				// to the tmux session it came from, or detach it when it
@@ -1016,6 +1043,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 				if note, begin = starts.begin(r); begin {
 					go func() { started <- startSession(r) }()
 				}
+			case docket.EditOpening:
+				r := sidebar.EditRequest()
+				go func() { openings <- openingInPopup(r) }()
 			case docket.CheckBranch:
 				ask := sidebar.StartAsk()
 				go func() { branches <- checkBranch(ask) }()
@@ -1074,10 +1104,14 @@ func runSidebar(view *docket.View, stateDir string) error {
 		case b := <-branches:
 			sidebar.BranchChecked(b.ask, b.unmerged)
 			showPrompt()
+		case o := <-openings:
+			o.settle(sidebar.OpeningEdited(o.req, o.file, o.ok))
+			flash(o.note)
+			showPrompt()
 		case r := <-started:
-			starts.end(r.item)
+			starts.end(r.key)
 			reload()
-			if r.ok && sidebar.CanShowStarted(r.item) {
+			if r.ok && sidebar.CanShowStarted(r.item) && (r.role == "" || sidebar.GoToBay(r.item, r.bay)) {
 				view.Page = false
 				sidebar.ShowCurrent()
 				showRow(false)

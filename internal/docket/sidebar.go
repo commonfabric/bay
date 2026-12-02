@@ -45,13 +45,16 @@ type Row struct {
 	Gone      bool   // none of the row's bays exists
 	Waiting   bool   // on a bay's row, the bay waits for the person
 	Empty     bool   // an area with no open items at any level
+	Inside    int    // a folded area: the items its fold hides, areas not counted
 	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
 	HotRow    bool   // the row is the one in the hotlist, not the one in its area
+	Label     string // a bay's row: the name it shows for the bay
 }
 
 // Sidebar is the state of the list: which items are shown, and where the
 // cursor is. It has no terminal or tmux dependency.
 type Sidebar struct {
+	unfocused   bool // the keyboard is in another pane
 	items       map[string]Item
 	renames     map[string]string // each old name of an item, and the item's name now
 	rootOrder   []string          // the order of the items at the top of the tree
@@ -79,6 +82,7 @@ type Sidebar struct {
 	outcome     string            // "finished" or "dropped", once chosen
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
 	starting    *startPrompt      // what S asks; nil when it asks nothing
+	second      *secondPrompt     // what S asks for a second session; nil when it asks nothing
 	startFacts  StartFacts
 	startAsk    StartAsk     // what S asks once the branch has been checked
 	start       StartRequest // what StartSession asks for
@@ -547,6 +551,13 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 					continue
 				}
 				row.Folded = s.folded[item.Name] && s.filter == ""
+				if row.Folded {
+					for _, r := range below {
+						if !r.Area && r.Bay == "" {
+							row.Inside++
+						}
+					}
+				}
 				out = append(out, row)
 				if s.allBays {
 					out = append(out, s.bayRows(item, depth)...)
@@ -717,14 +728,25 @@ func (s *Sidebar) Current() Row { return s.rows[s.cursor] }
 
 // Shown returns the row the right side shows for the row under the
 // cursor. For an area with a bay of its own that is the area as a row for
-// that bay. For any other row it is the row under the cursor; an area
-// with no bay shows its status page.
+// that bay. For an item with more than one bay it is the item with no
+// bay, which shows its status page: each bay's own row shows that bay's
+// window. For any other row it is the row under the cursor; an area with
+// no bay shows its status page.
 func (s *Sidebar) Shown() Row {
 	row := s.rows[s.cursor]
 	if row.Area && len(row.Bays) > 0 {
 		return Row{Name: row.Name, Title: row.Title, Bays: row.Bays}
 	}
+	if row.severalBays() {
+		row.Bays = nil
+	}
 	return row
+}
+
+// severalBays reports whether the row is an item's own row and the item
+// has more than one bay.
+func (r Row) severalBays() bool {
+	return !r.Area && !r.Desk && r.Bay == "" && len(r.Bays) > 1
 }
 
 // Action is what the caller must do after a key.
@@ -777,6 +799,9 @@ const (
 	// CheckBranch asks the caller to find out whether the branch of
 	// StartAsk holds work that is not merged, and to call BranchChecked.
 	CheckBranch
+	// EditOpening asks the caller to have the person edit the opening of the
+	// second session that EditRequest names, and to call OpeningEdited.
+	EditOpening
 )
 
 // SiblingMove is a move of an item to just before or just after a sibling.
@@ -808,7 +833,8 @@ func (s *Sidebar) bayRows(item Item, depth int) []Row {
 	var rows []Row
 	for _, ref := range item.BayRefs() {
 		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
-			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
+			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Label: item.BayLabel(ref),
+			Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
 	}
 	return rows
 }
@@ -822,8 +848,7 @@ func (s *Sidebar) listsBays(k int) bool {
 
 // moveToItem moves the cursor to the next row in the direction of delta
 // that is neither an area nor an item followed by a row for each of its
-// bays, and reports whether there was one. Such an item's row shows the
-// same window as the row of its first bay.
+// bays, and reports whether there was one.
 func (s *Sidebar) moveToItem(delta int) bool {
 	for k := s.cursor + delta; k >= 0 && k < len(s.rows); k += delta {
 		if !s.rows[k].Area && !s.listsBays(k) {
@@ -1010,6 +1035,11 @@ func (s *Sidebar) key(key string) Action {
 			name := s.target
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
+				// The window of an item with more than one bay is on
+				// the row of its first bay.
+				if s.Current().severalBays() && s.listsBays(s.cursor) {
+					s.cursor++
+				}
 				return Window
 			}
 		case key == "esc":
@@ -1020,7 +1050,7 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	if s.command && key == "@" {
-		s.command, s.pending, s.target = false, "@", ""
+		s.command, s.pending, s.target, s.second = false, "@", "", nil
 		return None
 	}
 	sent := map[string]string{"f5": "j", "f6": "k", "f7": " ", "f8": "s", "f9": "n", "f10": "p", "f11": "b"}[key]
@@ -1060,6 +1090,20 @@ func (s *Sidebar) key(key string) Action {
 		} else if sent == "" {
 			return s.mark(pending, key)
 		}
+	}
+	if p := s.second; p != nil {
+		if sent == "" {
+			open, action := p.key(key)
+			if action == StartSession {
+				s.start = p.request()
+			}
+			if !open {
+				s.second = nil
+			}
+			return action
+		}
+		// A key sent from the right side gives the question up.
+		s.second = nil
 	}
 	if s.dropping {
 		if sent == "" {
@@ -1187,6 +1231,8 @@ func (s *Sidebar) key(key string) Action {
 	case "?":
 		return Help
 	case "q":
+		s.notice = "Q leaves the view; q does nothing"
+	case "Q":
 		return Quit
 	}
 	return None
@@ -1202,6 +1248,9 @@ func (s *Sidebar) askStart() Action {
 	name, _, _ := strings.Cut(row.Name, " ")
 	if row.Desk {
 		name = RootItem
+	}
+	if s.second = newSecondPrompt(s.items, name, s.startFacts); s.second != nil {
+		return None
 	}
 	if s.notice = StartRefusal(s.items, name, s.startFacts); s.notice != "" {
 		return None
@@ -1242,7 +1291,7 @@ func (s *Sidebar) StartRequest() StartRequest { return s.start }
 // prompt or typing waits.
 func (s *Sidebar) CanShowStarted(item string) bool {
 	name, _, _ := strings.Cut(s.Current().Name, " ")
-	return name == item && s.pending == "" && !s.dropping && !s.typing && !s.searching
+	return name == item && s.pending == "" && s.second == nil && !s.dropping && !s.typing && !s.searching
 }
 
 // ShowCurrent records that the caller shows the cursor's row.
@@ -1786,6 +1835,33 @@ func (s *Sidebar) click(line, column int) Action {
 	return Show
 }
 
+// Folds returns the names of the folded areas, sorted. While every area
+// is unfolded for a time, they are the folds that will be put back.
+func (s *Sidebar) Folds() []string {
+	folds := s.folded
+	if s.saved != nil {
+		folds = s.saved
+	}
+	var names []string
+	for name, folded := range folds {
+		if folded {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SetFolds folds the named areas and unfolds every other. A name that is
+// not an open area folds nothing.
+func (s *Sidebar) SetFolds(names []string) {
+	s.folded, s.saved = map[string]bool{}, nil
+	for _, name := range names {
+		s.folded[name] = true
+	}
+	s.rebuild()
+}
+
 func (s *Sidebar) toggleFold() {
 	row := s.Current()
 	if !row.Area || row.HotRow {
@@ -1904,6 +1980,8 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 		return keyQuestion{"mark this row:", "mark:", []string{"a-z", "marks", "esc", "cancels"}}, true
 	case s.pending == "'":
 		return keyQuestion{"go to a mark:", "go to:", []string{"a-z", "goes", "'", "back", "esc", "cancels"}}, true
+	case s.second != nil:
+		return s.second.question(), true
 	case s.pending == "S" && s.starting != nil:
 		return s.starting.question(), true
 	case s.pending == "x" && s.bayClose.Gone:
@@ -1942,6 +2020,18 @@ func (s *Sidebar) PromptMessage(hidden bool) string {
 // and back, (fbs) for all three.
 var levelTags = []string{"", "(fb)", "(fbs)"}
 
+// ListFocusHint and PageFocusHint are what the foot of the list and the
+// bar of a status page say while the keyboard is in another pane.
+const (
+	ListFocusHint = "Option-h to type here"
+	PageFocusHint = "Option-l to type here"
+)
+
+// SetFocused says whether the keyboard is in the list's pane. While it is
+// not, the foot names the key that brings it there in place of the key
+// that lists the list's keys.
+func (s *Sidebar) SetFocused(focused bool) { s.unfocused = !focused }
+
 // footPart is one part of the foot line. A part with a larger drop is
 // left out sooner when the line does not fit; a part with drop 0 stays.
 type footPart struct {
@@ -1951,8 +2041,9 @@ type footPart struct {
 
 // foot draws the line at the foot of the list in exactly width columns.
 //
-// On the left it reminds of the key that lists the keys, and says the
-// list's mode when that is not the default: the levels shown, a filter,
+// On the left it reminds of the key that lists the keys, or, while the
+// keyboard is in another pane, of the key that brings it here. It says the
+// list's mode there when that is not the default: the levels shown, a filter,
 // a search, every area unfolded. While a key waits for another key or for
 // typing, the left shows that instead; the keys a prompt accepts are
 // never left out, and the prompt's question gives way to them. On the right it repeats what the
@@ -1966,7 +2057,11 @@ func (s *Sidebar) foot(width int) []Span {
 	var left, right []footPart
 	add := func(drop int, spans ...Span) { left = append(left, footPart{spans, drop}) }
 	prompt := func(text string) { left = []footPart{{[]Span{{text, ""}}, 0}} }
-	add(4, keyHints("?", "help")...)
+	if s.unfocused {
+		add(4, Span{ListFocusHint, "dim"})
+	} else {
+		add(4, keyHints("?", "help")...)
+	}
 	if tag := levelTags[s.levels]; tag != "" {
 		add(3, Span{" " + tag, ""})
 	}
@@ -2093,7 +2188,8 @@ func keyHints(pairs ...string) []Span {
 
 // shownRow is the index of the row whose window the right side shows, or
 // -1 when that row is not in the list, as under a folded area. For an
-// item followed by a row for each of its bays it is the first bay's row.
+// item with one bay that is followed by a row for the bay, it is the
+// bay's row.
 func (s *Sidebar) shownRow() int {
 	name := s.showing
 	if name == "" {
@@ -2103,7 +2199,7 @@ func (s *Sidebar) shownRow() int {
 		if r.Name != name || r.HotRow {
 			continue
 		}
-		if s.listsBays(k) {
+		if s.listsBays(k) && !r.severalBays() {
 			return k + 1
 		}
 		return k
@@ -2171,11 +2267,11 @@ func baseSpans(r Row) []Span {
 	case r.Desk:
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
 	case r.Bay != "" && r.Gone:
-		return []Span{{indent + "↳ " + r.Bay + " (gone)", "dim"}}
+		return []Span{{indent + "↳ " + r.bayText() + " (gone)", "dim"}}
 	case r.Bay != "" && r.Waiting:
-		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.Bay, "bay"}}
+		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.bayText(), "bay"}}
 	case r.Bay != "":
-		return []Span{{indent + "↳ " + r.Bay, "bay"}}
+		return []Span{{indent + "↳ " + r.bayText(), "bay"}}
 	case r.Area:
 		fold := "▾"
 		if r.Folded {
@@ -2184,7 +2280,11 @@ func baseSpans(r Row) []Span {
 		if r.Empty {
 			return append([]Span{{indent + fold + " " + r.Name + " (empty)", "dim"}}, marks...)
 		}
-		return append([]Span{{indent + fold + " " + r.Name, "area"}}, marks...)
+		spans := []Span{{indent + fold + " " + r.Name, "area"}}
+		if r.Folded {
+			spans = append(spans, Span{fmt.Sprintf(" (%d)", r.Inside), "dim"})
+		}
+		return append(spans, marks...)
 	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
@@ -2195,6 +2295,19 @@ func baseSpans(r Row) []Span {
 		spans = append(spans, Span{" (" + r.Level + ")", "dim"})
 	}
 	return spans
+}
+
+// bayText is the text of a bay's row: the bay's label, and in the hotlist
+// the item's name before it.
+func (r Row) bayText() string {
+	label := r.Label
+	if label == "" {
+		label = r.Bay
+	}
+	if item, _, ok := strings.Cut(r.Name, " "); ok && r.HotRow {
+		return item + " · " + label
+	}
+	return label
 }
 
 // WaitingMark is the mark of an item that needs the person. It is also
