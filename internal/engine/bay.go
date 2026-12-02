@@ -358,7 +358,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 				newName := uniqueBayName(dock, bay, abbreviateBranch(opts.Branch))
 				if newName != bay.Name {
 					bay.Name = newName
-					e.updateWindowNames(ownerOf(dock), bay, "")
+					e.updateWindowNames(bayOwner(dock, bay), bay, "")
 				}
 			}
 			return nil
@@ -522,7 +522,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// The bay's panes are closed by their recorded IDs, so nothing is
 	// changed when they cannot be shown to be the bay's.
 	if panes := surfacePanes(bay.ID, bay.Surfaces); len(panes) > 0 && e.standing(ownerOf(dock), panes) == idsOfAnotherSession {
-		return closeBayResult{}, &NotOwnerError{What: "the bay " + dockName + ":" + bayID, Dock: dockName}
+		return closeBayResult{}, notOwner("the bay "+dockName+":"+bayID, dock)
 	}
 
 	// Safety checks for worktree bays + determine if the branch
@@ -573,7 +573,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Collect window IDs (deduped) the caller should kill once all
 	// manifest state is persisted.
 	windowIDs := windowIDsForBay(bay)
-	owner := ownerOf(dock)
+	owner := bayOwner(dock, bay)
 
 	if bay.Type == manifest.BayTypeHome {
 		closingWindowIDs := append([]string{}, windowIDs...)
@@ -678,7 +678,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		// session it has now. A recovery may have saved other ones since
 		// the bay was read.
 		if now := dock.FindBayByID(bayID); now != nil {
-			windowIDs, owner = windowIDsForBay(now), ownerOf(dock)
+			windowIDs, owner = windowIDsForBay(now), bayOwner(dock, now)
 		}
 		return dock.RemoveBay(bayID)
 	}); err != nil {
@@ -1330,7 +1330,7 @@ func (e *Engine) BayUpdate(dockName, bayID string, branch, pr *string) error {
 		}
 
 		if nameChanged {
-			e.updateWindowNames(ownerOf(dock), bay, "")
+			e.updateWindowNames(bayOwner(dock, bay), bay, "")
 		}
 
 		return nil
@@ -1401,7 +1401,7 @@ func (e *Engine) BayRename(dockName, bayID, newName string) error {
 
 		bay.Name = newName
 		bay.LastActive = time.Now().Unix()
-		e.updateWindowNames(ownerOf(dock), bay, "")
+		e.updateWindowNames(bayOwner(dock, bay), bay, "")
 
 		return nil
 	})
@@ -1836,7 +1836,7 @@ func (e *Engine) refreshDockWindowNames(dock *manifest.Dock) {
 		if truncate {
 			name = TruncateBayCompactLabelWithSiblings(bay, maxLen, commonPrefixes[i])
 		}
-		e.updateWindowNames(ownerOf(dock), bay, name)
+		e.updateWindowNames(bayOwner(dock, bay), bay, name)
 	}
 }
 

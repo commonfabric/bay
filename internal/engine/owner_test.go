@@ -650,6 +650,72 @@ func TestAfterTwoRecoveries(t *testing.T) {
 	actsOn(t, eng, mock, a, warnings)
 }
 
+// tmux was restarted and bays were made before any recovery, so the record
+// has the same window and pane IDs twice: for a, from the old server, and for
+// a new bay, whose pane has its mark. A split and a rename of a do not change
+// the new bay's window, and a close of a is refused.
+func TestTwoBaysRecordedWithTheSameIDs(t *testing.T) {
+	eng, mock, a, _, warnings := staleFixture(t)
+	old := *surfaceOf(t, eng, a, "agent").Tmux
+	mock.Reset()
+	var twin string
+	for i := range 8 {
+		made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			// A second pane, as the bay closed in the fixture had, so
+			// that the IDs given out next are those recorded for a.
+			if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: made.ID, Type: manifest.SurfaceTypeShell, Name: "sh", SplitDir: "v"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if now := surfaceOf(t, eng, made.ID, "agent").Tmux; now.WindowID == old.WindowID && now.PaneID == old.PaneID {
+			twin = made.ID
+			break
+		}
+	}
+	if twin == "" {
+		t.Fatalf("no new bay got the IDs %s %s recorded for a's agent", old.WindowID, old.PaneID)
+	}
+	if err := eng.BayRename("labs", twin, "twin"); err != nil {
+		t.Fatal(err)
+	}
+	before := tmuxState(t, mock, "labs")
+	if !slices.ContainsFunc(before, func(line string) bool {
+		return strings.HasPrefix(line, old.WindowID+" "+old.PaneID+" ") && strings.Contains(line, "twin")
+	}) {
+		t.Fatalf("the new bay's window is not named for it: %v", before)
+	}
+	if err := eng.BayRename("labs", a, "renamed-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SurfaceRename("labs", a, "sh", "sh2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SurfaceClose("labs", a, "agent", true); !refused(err) {
+		t.Errorf("surface close of a: %v", err)
+	}
+	if err := eng.BayClose("labs", a, true); !refused(err) {
+		t.Errorf("bay close of a: %v", err)
+	}
+	if after := tmuxState(t, mock, "labs"); !slices.Equal(before, after) {
+		t.Errorf("tmux had %v, and after the commands on a %v", before, after)
+	}
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: a, Type: manifest.SurfaceTypeShell, Name: "more", SplitDir: "h"}); err != nil {
+		t.Fatal(err)
+	}
+	if more := surfaceOf(t, eng, a, "more").Tmux; more.WindowID == old.WindowID {
+		t.Errorf("the split of a made a pane in %s, the new bay's window", more.WindowID)
+	}
+	if panes := panesOfWindow(t, mock, old.WindowID); !slices.Equal(panes, []string{old.PaneID}) {
+		t.Errorf("the new bay's window has the panes %v", panes)
+	}
+	// The new bay's own commands act on that window.
+	actsOn(t, eng, mock, twin, warnings)
+}
+
 // In the dock's own session the same commands act.
 func TestClose_InTheRecordedSession(t *testing.T) {
 	eng, mock, a, b, warnings := staleFixture(t)

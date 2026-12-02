@@ -957,6 +957,9 @@ func TestIntegration_OwnerByStamp(t *testing.T) {
 	s := startTmux(t)
 	s.newDetachedSession("dock")
 	s.newDetachedSession("other")
+	// tmux renames a window for the program that runs in it, which would
+	// show as a change in the state compared below.
+	s.mustCmd("set-option", "-g", "automatic-rename", "off")
 	s.mustCmd("set-option", "-t", "=dock:", SessionIDOption, "id-1")
 	first := s.firstWindowID("dock")
 	win := s.mustCmd("new-window", "-d", "-t", "=dock:", "-P", "-F", "#{window_id}")

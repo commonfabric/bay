@@ -1907,6 +1907,11 @@ that time:
 A bay made after a tmux restart and before `bay recover` has panes with
 the mark, so it can be split, renamed and closed as usual.
 
+A dock whose record has no marker, with panes made by an earlier version
+of bay, is refused in the same way. Do not run `bay recover` for it while
+its panes run: recovery does not take over running panes, and makes a
+second pane for each surface.
+
 `bay doctor` reports a dock whose session does not have the record's
 marker. `bay dock close` closes a dock's whole session by name in any of
 these states.

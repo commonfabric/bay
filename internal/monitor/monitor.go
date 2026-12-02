@@ -317,9 +317,9 @@ func (m *Monitor) CheckOnce() error {
 		// its session is the one they were recorded in. Otherwise they
 		// may name windows of other bays, which are not read or marked.
 		held := engine.SessionHolds(m.tmux, dock)
-		owner := engine.OwnerOf(dock)
 		for j := range dock.Bays {
 			bay := &dock.Bays[j]
+			owner := engine.OwnerOfBay(dock, bay)
 			for _, s := range bay.Surfaces {
 				if s.Tmux == nil || s.Tmux.WindowID == "" {
 					continue

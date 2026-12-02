@@ -47,12 +47,26 @@ func surfacePanes(bayID string, surfaces []manifest.Surface) []tmux.RecordedPane
 	return panes
 }
 
-// ownerOf returns the owner of the pane and window IDs recorded for dock.
+// ownerOf returns the dock's session as the owner of recorded IDs, with no
+// panes: only the session's ID shows an ID to be its own.
 func ownerOf(dock *manifest.Dock) tmux.Owner {
-	o := tmux.Owner{Session: dock.Name, ID: dock.SessionID, Panes: surfacePanes("", dock.Surfaces)}
-	for i := range dock.Bays {
-		o.Panes = append(o.Panes, surfacePanes(dock.Bays[i].ID, dock.Bays[i].Surfaces)...)
-	}
+	return tmux.Owner{Session: dock.Name, ID: dock.SessionID}
+}
+
+// bayOwner returns the owner of the pane and window IDs recorded for the
+// bay. Only the bay's own panes can show one of them to be the bay's: the
+// record of another bay of the dock may have the same IDs, from another tmux
+// server.
+func bayOwner(dock *manifest.Dock, bay *manifest.Bay) tmux.Owner {
+	o := ownerOf(dock)
+	o.Panes = surfacePanes(bay.ID, bay.Surfaces)
+	return o
+}
+
+// dockSurfaceOwner is bayOwner for a dock-level surface.
+func dockSurfaceOwner(dock *manifest.Dock, s *manifest.Surface) tmux.Owner {
+	o := ownerOf(dock)
+	o.Panes = surfacePanes("", []manifest.Surface{*s})
 	return o
 }
 
@@ -131,14 +145,22 @@ func (e *Engine) standing(o tmux.Owner, panes []tmux.RecordedPane) recordedIDs {
 type NotOwnerError struct {
 	What string // what was to be closed
 	Dock string
+	// Unmarked: the dock's record has no session ID.
+	Unmarked bool
 }
 
 func (err *NotOwnerError) Error() string {
+	if err.Unmarked {
+		return fmt.Sprintf("not closing %s, and nothing was changed: bay cannot tell which tmux panes are its own. The record of dock %q has no session ID, and these panes do not have bay's mark. `bay recover` does not take over panes that run: it makes a second pane for each surface. `bay dock close %s` closes the dock's whole session", err.What, err.Dock, err.Dock)
+	}
 	return fmt.Sprintf("not closing %s, and nothing was changed: bay cannot tell which tmux panes are its own. The tmux session %q is not the one they were recorded in (tmux was restarted, or a recovery has not finished). Run `bay recover`, or wait for the recovery to finish, and close it then", err.What, err.Dock)
 }
 
 // Short is the error in one line, for the tmux message line.
 func (err *NotOwnerError) Short() string {
+	if err.Unmarked {
+		return fmt.Sprintf("bay: not closed: bay cannot tell which panes of %q are its own. See `bay doctor`.", err.Dock)
+	}
 	return fmt.Sprintf("bay: not closed: the tmux session %q is not the one bay recorded. Run `bay recover` first.", err.Dock)
 }
 
@@ -147,9 +169,15 @@ func SessionHolds(t tmux.Interface, dock *manifest.Dock) bool {
 	return sessionState(t, ownerOf(dock)) == idsHold
 }
 
-// OwnerOf returns the owner of the pane and window IDs recorded for dock.
-func OwnerOf(dock *manifest.Dock) tmux.Owner {
-	return ownerOf(dock)
+// OwnerOfBay returns the owner of the pane and window IDs recorded for the
+// bay.
+func OwnerOfBay(dock *manifest.Dock, bay *manifest.Bay) tmux.Owner {
+	return bayOwner(dock, bay)
+}
+
+// notOwner is the error of a close of what that changed nothing.
+func notOwner(what string, dock *manifest.Dock) error {
+	return &NotOwnerError{What: what, Dock: dock.Name, Unmarked: dock.SessionID == ""}
 }
 
 // sessionIsAnother reports whether the dock has a session that is not the
