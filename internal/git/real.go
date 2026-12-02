@@ -74,12 +74,13 @@ func (r *Real) CheckoutDetach(path, ref string) error {
 	return nil
 }
 
-func (r *Real) RemoveWorktree(repoPath, worktreePath string, force bool) error {
+func (r *Real) RemoveWorktree(repoPath, worktreePath string, force bool, locks ...*os.File) error {
 	args := []string{"-C", repoPath, "worktree", "remove", worktreePath}
 	if force {
 		args = append(args, "--force")
 	}
 	cmd := exec.Command("git", args...)
+	cmd.ExtraFiles = locks
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree remove: %s: %w", strings.TrimSpace(string(out)), err)
 	}

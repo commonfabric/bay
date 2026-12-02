@@ -373,6 +373,20 @@ Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
 
+### Headless reviews
+
+A headless review runs one Codex round with read-only access to a bay's
+worktree. It runs outside tmux and continues after the command or
+conversation that started it exits. A review takes a number such as
+`r12`. Bay keeps its brief, Codex's event stream, error log, and result
+in the bay data directory.
+
+A waiting or running review blocks removal of its worktree or any
+ancestor worktree, including with `--force`. Batch close skips blocked
+bays and continues with the others. Automatic close retries later.
+`bay agent ls --all` shows reviews started from other bays, including
+ones registered against the same folder or a folder beneath it.
+
 ### Dirty and merged flags
 
 Bays have two flags instead of a status enum:
@@ -871,6 +885,49 @@ bay home                        # focus/create dock checkout shell
 bay restore                     # alias for bay surface restore (undo-close)
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
+
+### Headless review commands
+
+```sh
+bay agent codex --headless --brief review.txt
+bay agent wait r12 --timeout 10m
+bay agent wait r12 --print
+bay agent show r12 --json
+bay agent ls --all
+bay agent stop r12
+```
+
+The start command prints the review number and returns once the runner
+has written its record. Use `--brief -` to read the prompt from stdin.
+Pass `--bay ID` and, if needed, `--dock DOCK` to select another bay.
+The bay needs an absolute worktree path.
+`--role review` is the only supported role and is the default.
+`--model MODEL` selects the Codex model. If `load-gate` is on PATH, the
+review shows as `waiting` until the gate admits it, then as `running`
+once Codex starts.
+
+- `wait` prints the result path when one exists. `--print` prints the
+  contents, including any partial result. It exits 0 for `done` and
+  1 for `failed`, `stopped`, `broken-off`, or a timeout. Without
+  `--timeout`, it waits indefinitely.
+- `show` displays the review and its file paths. `--json` prints the
+  record, including its timestamps, exit code, and conversation ID
+  when available. You can use a review number after its bay closes.
+- `ls` shows reviews for the current bay. `--all` includes every saved
+  review, and `--json` returns an array of records.
+- `stop` requests a stop and waits up to 15 seconds for the review to
+  end. A review at the gate stops before it starts Codex. A running
+  review sends Codex SIGINT and gives it up to 10 seconds to exit
+  before sending SIGKILL.
+
+`wait`, `show`, `ls`, and `stop` are reserved program names for
+`bay agent`. Rename a configured agent or profile that uses one of
+these names.
+
+A stop ends Codex. Any program Codex started and left running may
+continue, with read-only access to the worktree. If the runner is killed
+outright, bay shows the unfinished review as `broken-off`. Codex may
+run on, and bay allows the worktree to close.
 
 ### Config
 

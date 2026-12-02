@@ -109,6 +109,13 @@ deletes the canonical checkout.
 | `cmd` | `tmux-pane` | One-off command |
 | `editor` | `tmux-pane` | Terminal editor (nvim, vim) |
 
+### Headless reviews
+
+A headless review runs one Codex round with read-only access to the bay's
+worktree. It runs outside tmux and can finish after the conversation that
+started it has exited. Bay assigns a machine-wide number such as `r12`
+and records the owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
+
 ## Self resolution
 
 Most commands accept `self` or default to it when no target is given.
@@ -1137,6 +1144,73 @@ bay shell --window          # shell in new window
 bay shell logs --bay b1       # in a different bay
 bay shell --bay home        # shell in dock checkout
 bay agent codex --bay home  # agent in dock checkout
+```
+
+### Headless review commands
+
+```sh
+review=$(bay agent codex --headless --brief review.txt)
+bay agent wait "$review" --timeout 10m --print
+bay agent show "$review" --json
+bay agent ls --all --json
+bay agent stop "$review"
+```
+
+Start in the current bay or select one with `--bay ID [--dock DOCK]`.
+Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
+`--role` accepts `review`, the default. Reviews take numbers. The
+start command prints the number when the runner publishes its record.
+`wait`, `show`, `ls`, and `stop` are reserved program names under
+`bay agent`. A configured profile collision requires a rename.
+
+`wait` prints the result path if a result file exists. With `--print`,
+it prints the file, including a partial result if one exists.
+The exit code is 0 for `done` and 1 for `failed`, `stopped`,
+`broken-off`, or a timeout. `show`, `wait`, and `stop` use the review
+number across all bays. `ls` lists reviews for the current bay unless
+you pass `--all`.
+
+A live runner holds locks on the worktree and its ancestor folders.
+Closing a bay that would remove one of those folders fails, including
+with `--force`. Batch close skips it and continues. Use
+`bay agent ls --all` to find reviews started from other bays.
+
+`stop` prevents a waiting review from starting Codex. For a running
+review, it sends SIGINT to Codex and sends SIGKILL if Codex is still
+running after 10 seconds. The command waits up to 15 seconds.
+A program Codex started and left running may continue under the
+read-only sandbox. If the runner is killed outright, an unfinished
+review reads as `broken-off`. Codex may run on, and bay allows
+the worktree to close.
+
+`show --json` returns one record. `ls --json` returns an array of these
+records. States are `waiting`, `running`, `done`, `failed`, and
+`stopped`. Readers can also report `broken-off`. Optional fields include
+`model`, `owner_session_id`, `conversation_id`, `started`, `ended`,
+`exit_code`, and `error`.
+
+```json
+{
+  "number": 12,
+  "program": "codex",
+  "role": "review",
+  "model": "example-model",
+  "dock": "labs",
+  "bay_id": "b1001",
+  "worktree": "/worktrees/b1001",
+  "folder": "16777233-42",
+  "owner_session_id": "owner-uuid",
+  "conversation_id": "codex-uuid",
+  "state": "done",
+  "created": "2026-12-01T20:00:00Z",
+  "started": "2026-12-01T20:00:01Z",
+  "ended": "2026-12-01T20:01:00Z",
+  "exit_code": 0,
+  "brief_path": "/bay-data/headless/reviews/r12/brief",
+  "events_path": "/bay-data/headless/reviews/r12/events.jsonl",
+  "stderr_path": "/bay-data/headless/reviews/r12/stderr.log",
+  "result_path": "/bay-data/headless/reviews/r12/result.md"
+}
 ```
 
 ### Global commands

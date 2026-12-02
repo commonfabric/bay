@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
@@ -414,6 +415,39 @@ func (e *Engine) closeBayStateWithAdditionalClosingWindows(dockName, bayID strin
 	return result, err
 }
 
+func removesWorktree(bay *manifest.Bay, dock *manifest.Dock) bool {
+	return bay != nil && bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && dock.Path != ""
+}
+
+// worktreeRemovalPath resolves a relative entry from the checkout that
+// git worktree remove uses as its working directory.
+func worktreeRemovalPath(bay *manifest.Bay, dock *manifest.Dock) (string, error) {
+	path := config.ExpandPath(bay.Path)
+	if path == "" || filepath.IsAbs(path) {
+		return path, nil
+	}
+	checkout := config.ExpandPath(dock.Path)
+	if !filepath.IsAbs(checkout) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		checkout = cwd + "/" + checkout
+	}
+	return strings.TrimRight(checkout, "/") + "/" + path, nil
+}
+
+func (e *Engine) checkWorktreeClose(bay *manifest.Bay, dock *manifest.Dock) error {
+	if !removesWorktree(bay, dock) {
+		return nil
+	}
+	path, err := worktreeRemovalPath(bay, dock)
+	if err != nil {
+		return err
+	}
+	return headless.NewStore(e.manifestPath).CheckClose(path)
+}
+
 func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (closeBayResult, error) {
 	m, err := e.LoadManifest()
 	if err != nil {
@@ -434,6 +468,25 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	if manifest.IsHomeBay(bay) {
 		if err := validateHomeBayLifecycleShape(dock, bay); err != nil {
 			return closeBayResult{}, err
+		}
+	}
+
+	var closeLocks []*os.File
+	var removalPath string
+	removeWorktree := removesWorktree(bay, dock)
+	if removeWorktree {
+		removalPath, err = worktreeRemovalPath(bay, dock)
+		if err != nil {
+			return closeBayResult{}, err
+		}
+		lock, err := headless.NewStore(e.manifestPath).BeginClose(removalPath)
+		if err != nil {
+			return closeBayResult{}, err
+		}
+		if lock != nil {
+			// Closing the descriptor leaves any inherited descriptor locked.
+			defer lock.Close()
+			closeLocks = append(closeLocks, lock)
 		}
 	}
 
@@ -523,9 +576,9 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
-	if bay.Type == manifest.BayTypeWorktree && bay.Worktree != nil && dock.Path != "" {
+	if removeWorktree {
 		repoPath := config.ExpandPath(dock.Path)
-		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
+		if err := e.Git.RemoveWorktree(repoPath, removalPath, forceRemoveWorktree, closeLocks...); err != nil {
 			if !force {
 				return closeBayResult{}, fmt.Errorf("removing worktree: %w", err)
 			}
@@ -991,10 +1044,15 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 	}
 
 	if dryRun {
-		// Dry-run: check dirty/unlanded status but don't mutate anything.
+		// Dry-run checks folder locks and worktree safety.
 		for _, t := range targets {
 			label := t.dock + ":" + t.id
-			bay := m.FindDock(t.dock).FindBayByID(t.id)
+			dock := m.FindDock(t.dock)
+			bay := dock.FindBayByID(t.id)
+			if err := e.checkWorktreeClose(bay, dock); err != nil {
+				skipped = append(skipped, label+" ("+err.Error()+")")
+				continue
+			}
 			if bay != nil && bay.Path != "" && !force {
 				if dirty, err := e.HasBlockingDirtyChanges(bay); err == nil && dirty {
 					skipped = append(skipped, label+" (dirty)")
@@ -1087,7 +1145,13 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 				skipped = append(skipped, label+" (non-home bay skipped)")
 				continue
 			}
-			bay := m.FindDock(t.dock).FindBayByID(t.id)
+			dock := m.FindDock(t.dock)
+			bay := dock.FindBayByID(t.id)
+			if err := e.checkWorktreeClose(bay, dock); err != nil {
+				skipped = append(skipped, label+" ("+err.Error()+")")
+				nonHomeSkipped[t.dock] = true
+				continue
+			}
 			if bay != nil && !manifest.IsHomeBay(bay) && bay.Path != "" && !force {
 				if dirty, err := e.HasBlockingDirtyChanges(bay); err == nil && dirty {
 					skipped = append(skipped, label+" (dirty)")
