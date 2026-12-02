@@ -44,20 +44,39 @@ The command acts on the first case that applies:
 
 | The area's session | What `tell` does |
 |---|---|
+| Cannot be known: `bay who` fails, finds no session in a bay that has an agent surface, or finds an agent that is not Claude | Refuses and starts nothing. |
 | Is working (its agent does not wait for input) | Types the line into it. The session reads it at its next turn. |
 | Waits for input, and was last active less than 60 minutes ago | Types the line into it. |
-| Waits for input, was last active 60 minutes ago or more, and is quiet (below) | Starts a new agent in the same bay with the area's first instruction and the line, records the old conversation as ended on the area's sessions list, then closes the old agent surface. |
+| Waits for input, was last active 60 minutes ago or more, and is quiet (below) | Replaces it (below). |
 | Waits for input, was last active 60 minutes ago or more, and is not known to be quiet | Types the line into it, and says why it was not replaced. |
-| Has a bay but no agent | Starts an agent in that bay, as above. |
+| Has a bay but no agent surface | Starts an agent in that bay. |
 | Has no bay | Runs `bay start <area>` with the area's first instruction and the line. |
 
-Typing uses `tellSession` in `internal/cli/docket_tell.go`, the sender
-that the status page already uses to tell a session about an answered
-question. It does not type into a pane whose input box holds text. It
-treats dim suggestion text as empty. When it refuses, `tell` reports why
-and starts nothing, and the page keeps the typed line so that it is not
-lost. After typing, `tell` checks that the line left the input box. If
-the line stays in the box, `tell` reports that.
+`tell` exits 0 only when exactly one session holds the line: it was typed
+and left the input box, or a new session runs and its conversation holds
+it. Every other outcome exits non-zero with the reason.
+
+**Typing.** Typing uses one function, `typeInto` in
+`internal/cli/docket_tell.go`. The status page's line about an answered
+question uses it too. It types nothing into a pane in tmux's copy mode, a
+session showing a prompt in place of its input box, an input box holding
+typed text (dim suggestion text counts as empty), or input in any vim
+mode but insert mode. It sends the text after `--`, so a leading dash is text,
+and escapes a final `;`, which tmux would take as the end of its command.
+After typing, `tell` checks that the line left the input box.
+
+**What a message may hold.** `tell` refuses a line that begins with `/` or
+`!`, which Claude Code would run as a command, and a line with a control
+character or a line break. It refuses a line longer than the limit `bay
+start` puts on a first instruction, and checks the whole first
+instruction with `bay start`'s check. The same rules apply to a typed
+line and to a first instruction.
+
+**Who a message is from.** `--from` is `mike`, `docket` or `agent`. The
+status page passes `mike`. Docket's report hook passes `docket`. Anything
+else defaults to `agent`. Only a message from `mike` is presented to a new
+session as Mike's message. A notice from docket is presented as a notice,
+and an agent's message as one Mike did not write.
 
 **Quiet.** Sixty minutes idle is not enough to close a session. An area's
 session can sit idle for over an hour while its reviewers and merge
@@ -66,45 +85,75 @@ or a question on screen. A session is closed only when every one of these
 can be read and holds:
 
 - its bay's lifecycle state is not `judging` or `trying`;
-- its conversation id and login are known, from `bay who`, or for the
-  desk from Claude Code's process file;
+- its conversation id and login are known, from `bay who`;
 - Claude Code's process file for its pane
   (`~/.claude*/sessions/<pid>.json`, matched on the pane in its `tmux`
-  field) names the same conversation and has `status` `idle`. The status
-  is `shell` while background commands run and `busy` while the agent
-  works;
+  field, for a process that is running) names the same conversation and
+  has `status` `idle`. The status is `shell` while background commands
+  run and `busy` while the agent works;
+- its pane is not in tmux's copy mode;
 - its screen shows an input box with no typed text (a dim suggestion is
   not typed text), so no question or prompt is open;
-- its footer is readable and shows no background work: no "N shells", no
-  "N background tasks", and no list of running agents.
+- every part of its footer, split at ` · ` and at wide gaps, is on a list
+  of parts known to mean that nothing runs beside the conversation.
+
+The footer check lists what is allowed, not what is forbidden, so it
+fails closed. A part it does not know, such as a monitor, a newer
+wording, or a count cut short in a narrow pane, keeps the session. The
+list was read on 2026-12-02 from the footers of every Claude Code pane on
+Mike's machine (Claude Code 2.1.334, in auto mode): the mode line with or
+without `-- INSERT --` and its key hint, `PR #N`, `← N agents`, `? for
+shortcuts`, and the update notice. "← N agents" counts the sessions on the
+machine that can be messaged and appears in nearly every pane, so it says
+nothing about this session's work. What it showed for work: "N shells",
+"N background tasks" (background commands, subagents and scheduled
+wakeups together: one command and one wakeup showed "2 background
+tasks"), and a list of subagents under the footer (`⏺ main`, `◯
+<agent> ...`). The list is conservative: a session is kept whenever its
+footer shows something not seen on a quiet session. A later Claude Code
+whose quiet footer reads differently is never replaced until the list
+learns its wording.
 
 When any of these cannot be read, the session is told and kept.
 
-What cannot be read reliably: the footer's "← N agents" counts the
-sessions on the machine that can be messaged, and appears in nearly every
-pane, so it says nothing about one session's own subagents. A session's
-own background subagents show as the list under the footer (`⏺ main`,
-`◯ <agent> ...`), and also count in "N background tasks". A scheduled
-wakeup counts in "N background tasks" too: on 2026-12-02 a session with
-one background command and one scheduled wakeup showed "2 background
-tasks" and "1 shell still running". The process file's status was `shell`
-while a background command ran; it is not known to change for a subagent
-or a wakeup alone, so the footer is the signal for those.
+**Replacing a session is one transaction.** The old session is never
+closed, and nothing is recorded as ended, until the new session is shown
+to run and to hold the message. The steps:
 
-**Recording before closing.** Each event is written only once what it
-records has happened, or with a correcting event if it then does not. In a
-bay, the new agent starts, the old conversation is recorded as ended with
-`docket session <area> end`, and then the old surface is closed. If the
-record fails, the old session is left running beside the new one, and the
-notice says so. If the close fails, a `start` event is written again, so
-the list shows the conversation as running. For the desk, the old window
-is closed, its conversation is recorded as ended, and the new desk is
-started. The record gives the page what it needs to offer to resume a
-closed conversation later; this item does not build that offer.
+1. Check the old session is quiet. If not, tell it, and stop.
+2. Add an agent surface to the bay, as a split of the bay's window, so no
+   tmux client changes window, with the first instruction and the
+   message.
+3. Wait, up to 90 seconds, until the new surface's pane has a running
+   Claude process (its process file names the pane and its pid exists)
+   whose conversation file holds the message. If it does not, close the
+   new surface, tell the old session, and stop.
+4. Check again that the old session is quiet, since a wakeup, a peer's
+   message or Mike may have started it working during the wait. If not,
+   keep both sessions, and stop. The message is already held by the new
+   one.
+5. Record the old conversation with `docket session <area> end`, with a
+   15-second limit. If that fails, keep both, and stop.
+6. Close the old surface without force, so a bay left empty gets bay's
+   grace period. `SurfaceClose` does not report a failure to kill the
+   pane, so `tell` then checks the pane is gone. If the close fails,
+   record `start` again, so the sessions list shows the conversation as
+   running.
+7. Give the new surface the old one's name, so the area's session is
+   found by the same name.
 
-Sixty minutes is the point after which a long conversation costs more to
-wake than a new session costs to read the record. The number is a starting
-value, kept in one constant.
+**One message at a time.** Messages to one area are given one at a time,
+under a lock file in bay's data folder (`area-tell/<area>.lock`). A second
+message waits, then finds the session the first one left, which is recent,
+and types into it. So a second `t` or a rerun never starts a second
+session. `--id` names a message: a rerun with an id that is already done
+prints its outcome and gives nothing.
+
+**The outcome is kept.** `tell` writes the outcome of the last message to
+each area in `area-tell/<area>.json`: its text, who it is from, when, the
+process giving it, whether it is done, and what came of it. The page reads
+this file, so a page started later, or after the page that sent the
+message was ended, still shows it.
 
 **Which dock.** `bay start` on an area with no bay needs a dock. `tell`
 uses the dock that holds the most bays of open items beneath the area. If
@@ -113,49 +162,60 @@ work is not in any repository still gets a worktree. That costs one
 `git worktree add`, which is fast.
 
 **The desk.** The desk is the session of the root item. It is started by
-`docket desk` in its own tmux window, not in a bay. For the desk, `tell`
-types into that window when it exists and its pane was active in the last
-60 minutes. Otherwise it closes the window and runs `docket desk
---no-switch` with the first instruction and the line as its command.
+`docket desk` in its own tmux window, not in a bay. `tell` types into the
+desk when its window exists, however long ago it was active. It never
+replaces the desk: the desk is Mike's own session, and a replacement could
+not keep the old desk running while checking the new one, because `docket
+desk` starts nothing while a desk window exists. When the desk's window
+does not exist, `tell` runs `docket desk --no-switch` with
+`$DOCKET_DESK_COMMAND` (or `claude`), the first instruction and the line,
+and waits for it as in step 3.
 
 **Typing into a session.** Docket's rule says a docket command never types
-an answer into a session. `tell` types only a line that Mike himself wrote
-to that session, or the fixed line about reports below. It never types
-an answer to one of the session's questions. The rule is kept, and this
+an answer into a session. `tell` types a line that Mike himself wrote to
+that session, the fixed line about reports below, or a line another
+session sends with `--from agent`. A new session's first instruction
+names which of these it was given. `tell` never types an answer to one of
+the session's questions. The rule is kept, and this
 is recorded as a decision for Mike to see.
 
 ## 2. The input line
 
 On the status page of an area and of the desk, `t` (tell) opens a typed
-line labelled `message`. `m` and `M` are not used, because they set marks
-in the list, and `M` works while the keyboard is in the right pane. `t` is
-free in both the list and the page. The page's key help lists it. It uses the page's existing typed-line mode (the mode
-`a` uses to answer a question). Enter runs `tell` with the line. Esc
-abandons it. The page shows the outcome as its notice: "sent to the
-area's session", "started a session in bay/b12", or the failure.
+line labelled `to the session:`. `m` and `M` are not used, because they
+set marks in the list, and `M` works while the keyboard is in the right
+pane. `t` is free in both the list and the page. The page's key help
+lists it. It uses the page's existing typed-line mode (the mode `a` uses
+to answer a question). Esc abandons the line. A rebuild of the page, every
+two seconds, keeps it.
 
-Just under the page's mark line, the page shows one line for the session
-and, when there are any, one line for reports:
+Enter starts `bay docket tell --from mike --id <id>` in a process of its
+own, in a new session group. The page does not wait for it. The view
+restarts a page when another row is chosen, and the process outlives
+that.
+
+Just under the page's mark line, the page shows one line for the session,
+one line for the last message when there was one, and, when there are
+any, one line for reports:
 
     area session: working
     area session: waiting, active 4m ago
-    area session: waiting, active 2h ago; t starts a new one
+    area session: waiting, active 2h ago; t may start a new one
     no area session; t starts one
+    message of 10:42: being given
+    message of 10:42: told the session in bay/b12
+    message of 10:42 not given: its input box holds typed text; t types it again
     3 reports
 
-Between sending a message and the session's answer, the session line says
-so, using the time the page sent it:
+The message line comes from the file `tell` writes. Until that file names
+the page's message, the page shows it as being given. When the file says
+the message is being given but its process is gone, the page shows it as
+not given. When a message typed on the page was not given, `t` starts the
+line with its text, so it is not lost. A key press clears the page's
+notice, but not these lines.
 
-    area session: told at 10:42, not started on it yet
-    area session: told at 10:42, working
-    area session: told at 10:42, answered; waiting for you
-
-"Not started on it yet" means the session still waits for input after the
-message was sent. "Answered" means the session went from working back to
-waiting after the message was sent. A newly started session counts as
-"not started on it yet" until its agent first works. The page keeps the
-time of the last message to each area while it runs. A page opened later
-shows the plain lines.
+The page looks for the session in the background, at most every ten
+seconds, so that `bay who`, `ps` and `lsof` never hold up a key press.
 
 These are the `PageSource.Session` lines that the status page already
 prints. The session working on `an-area-s-status-page` owns the page's
@@ -226,7 +286,7 @@ The setting is a field, `start_on_report`, in the area's `item.json`. An
 older docket keeps fields it does not know when it rewrites the file.
 When the setting is on, `docket report` runs, after writing the report:
 
-    bay docket tell <area> "You have new reports: run docket reports <area>."
+    bay docket tell --from docket <area> "You have new reports: run docket reports <area>."
 
 It runs this in the background and does not wait for it. A failure to
 start the session does not fail the report: the report is stored either
@@ -234,38 +294,44 @@ way, and the failure is logged on the area's History.
 
 ## 5. First instructions
 
-`internal/cli/start.go` gives every new session the same first
-instruction. That instruction treats all work as a design discussion and
-tells the session to ask first. It changes as follows.
-
-**An item's session:**
-
-> Take over the docket item X. Run `docket show X` and start from its
-> record: State says where the work stands, History how it got there, and
-> Handoff what an earlier session or conversation left for you. Say in a
-> few lines where it stands, then continue the work. Make ordinary
-> decisions yourself and record the questionable ones with `docket
-> decided`. Ask Mike only for a design decision the record does not
-> settle, a trial, or a problem that blocks the work.
-
 **An area's session** (when `bay start` or `tell` starts a session on an
 area):
 
 > You are the session of the docket area X. Read
 > ~/.config/agent-instructions/area-session.md and follow it. Run `docket
-> show X` and `docket reports X`, and start from the area's record. Then
-> answer Mike's message: <the line>
+> show X` and `docket reports X` (a docket without the reports command has
+> no reports to show), and start from the area's record. Then answer
+> Mike's message, which he typed on the area's status page: <the line>
+
+A notice from docket ends "Then act on this notice from docket: <the
+line>". A message from another session ends "Then answer this message,
+which another session sent and Mike did not write: <the line>". With no
+message it ends "Then say in a few lines where the area stands and what
+waits on Mike."
+
+`docket reports` is on docket's `area-reports` branch. The instruction
+says what to do when docket lacks it, so a session started before that
+branch lands is not stopped by it.
 
 When the role file is missing, `tell` refuses and says where the draft
-is. A session with no role would not know its job.
+is. A session with no role would not know its job. `bay start` on an area
+without the file gives it an item's first instruction and says so.
 
 A session started with `--role` (a second session on an item) keeps its
 own first instruction: read the record, leave State and Handoff to the
 primary session, and wait.
 
+**An item's session.** Its first instruction treats all work as a design
+discussion and tells the session to ask first. The proposed replacement
+("say where it stands, then continue the work; ask Mike only for a design
+decision the record does not settle, a trial, or a problem that blocks
+the work") is in a separate pull request, so that Mike can rule on it on
+its own.
+
 ## Order of work
 
-1. First instructions (part 5). This is a bay change with no new storage.
+1. First instructions (part 5). The area's is in the same pull request
+   as `tell`; the item's is in a pull request of its own.
 2. Reports in docket (parts 3 and 4), on a branch in the docket repository.
    The docket area's session has it reviewed independently, because it
    writes stored data.
@@ -281,5 +347,6 @@ primary session, and wait.
   give its state. The alternative, a folder in docket's state directory
   like the reviews desk uses, would need new tracking of its own.
 - "Recent" means active in the last 60 minutes.
+- The desk is told, never replaced.
 - `tell` types Mike's own line into a running session. This does not
   break the rule that docket never types an answer into a session.

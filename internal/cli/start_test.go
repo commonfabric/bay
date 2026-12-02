@@ -461,19 +461,8 @@ func TestFirstPromptByKind(t *testing.T) {
 	if prompt != startPrompt("search") || note != "" {
 		t.Errorf("goal: %q, %q", prompt, note)
 	}
-	for _, unwanted := range []string{"design discussion", "do not build"} {
-		if strings.Contains(prompt, unwanted) {
-			t.Errorf("an item's first instruction still says %q", unwanted)
-		}
-	}
-	for _, want := range []string{"continue the work", "docket decided", "a design decision the record does not settle, a trial, or a problem that blocks the work"} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("an item's first instruction lacks %q", want)
-		}
-	}
-
 	prompt, note = firstPrompt(area, true)
-	if prompt != areaPrompt("tooling", "") || note != "" {
+	if prompt != areaPrompt("tooling", "", "") || note != "" {
 		t.Errorf("area with role: %q, %q", prompt, note)
 	}
 	for _, want := range []string{areaRoleFile, "docket show tooling", "docket reports tooling", "what waits on Mike"} {
@@ -488,9 +477,14 @@ func TestFirstPromptByKind(t *testing.T) {
 	}
 }
 
-func TestAreaPromptCarriesTheMessage(t *testing.T) {
-	prompt := areaPrompt("tooling", "what is stalled?")
-	if !strings.HasSuffix(prompt, "Then answer Mike's message: what is stalled?") {
-		t.Errorf("prompt = %q", prompt)
+func TestAreaPromptSaysWhoTheMessageIsFrom(t *testing.T) {
+	for _, c := range []struct{ from, want string }{
+		{fromMike, "Then answer Mike's message, which he typed on the area's status page: what is stalled?"},
+		{fromDocket, "Then act on this notice from docket: what is stalled?"},
+		{fromAgent, "Then answer this message, which another session sent and Mike did not write: what is stalled?"},
+	} {
+		if prompt := areaPrompt("tooling", "what is stalled?", c.from); !strings.HasSuffix(prompt, c.want) {
+			t.Errorf("from %s: %q", c.from, prompt)
+		}
 	}
 }

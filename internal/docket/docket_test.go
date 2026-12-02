@@ -2906,6 +2906,20 @@ func TestPageViewTellsOnlyOnAnAreaPage(t *testing.T) {
 	if v.Key("esc") != PageNone || v.typing != "" {
 		t.Error("esc did not abandon the message")
 	}
+	// A message being typed outlasts the page being built again.
+	v.Key("t")
+	v.Key("y")
+	v.SetPage(Page{})
+	if v.typing != "message" || v.typed != "y" {
+		t.Errorf("after a rebuild: typing %q, typed %q", v.typing, v.typed)
+	}
+	v.Key("esc")
+	// A message that was not given is offered again.
+	v.SetUnsent("not given")
+	v.Key("t")
+	if v.typed != "not given" {
+		t.Errorf("t after an unsent message: typed %q", v.typed)
+	}
 }
 
 func TestUnhandledReports(t *testing.T) {

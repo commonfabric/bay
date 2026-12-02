@@ -342,24 +342,29 @@ func startedBay(output string) string {
 func startPrompt(item string) string {
 	return fmt.Sprintf("Take over the docket item %s. Run `docket show %s` and start from its record: "+
 		"State says where the work stands, History how it got there, and Handoff what an earlier session or conversation left for you, if there was one. "+
-		"Say in a few lines where it stands, then continue the work. "+
-		"Make ordinary decisions yourself and record the questionable ones with `docket decided`. "+
-		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item)
+		"Begin by saying in a few lines where it stands and what you would ask first. "+
+		"Unless the record says the work is approved, this is a design discussion: do not build anything yet.", item, item)
 }
 
 // areaRoleFile is the role every area's session follows.
 const areaRoleFile = "~/.config/agent-instructions/area-session.md"
 
 // areaPrompt is the first instruction of the agent started on an area. A
-// message is what Mike wrote to the area's session, or "" when he wrote
-// nothing.
-func areaPrompt(area, message string) string {
+// message is given with who it is from (fromMike, fromDocket or
+// fromAgent), or is "" when there is none.
+func areaPrompt(area, message, from string) string {
 	text := fmt.Sprintf("You are the session of the docket area %s. Read %s and follow it. "+
-		"Run `docket show %s` and `docket reports %s`, and start from the area's record. ", area, areaRoleFile, area, area)
-	if message == "" {
+		"Run `docket show %s` and `docket reports %s` (a docket without the reports command has no reports to show), "+
+		"and start from the area's record. ", area, areaRoleFile, area, area)
+	switch {
+	case message == "":
 		return text + "Then say in a few lines where the area stands and what waits on Mike."
+	case from == fromMike:
+		return text + "Then answer Mike's message, which he typed on the area's status page: " + message
+	case from == fromDocket:
+		return text + "Then act on this notice from docket: " + message
 	}
-	return text + "Then answer Mike's message: " + message
+	return text + "Then answer this message, which another session sent and Mike did not write: " + message
 }
 
 // hasAreaRole reports whether the role file for an area's session exists.
@@ -378,7 +383,7 @@ func firstPrompt(item docket.Item, hasRole bool) (prompt, note string) {
 	if !hasRole {
 		return startPrompt(item.Name), fmt.Sprintf("%s is missing, so the session on the area %s is given an item's first instruction.", areaRoleFile, item.Name)
 	}
-	return areaPrompt(item.Name, ""), ""
+	return areaPrompt(item.Name, "", ""), ""
 }
 
 // item returns the item with the given name or old name.

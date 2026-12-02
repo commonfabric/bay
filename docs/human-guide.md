@@ -316,10 +316,8 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 #### Starting a session for an item
 
 `bay start <item>` creates a bay for an open item or area that has no
-primary bay, and starts an agent that begins from the item's record. The
-agent is told to say where the work stands, continue it, and ask you only
-for a design decision the record does not settle, a trial, or a problem
-that blocks it. An agent started on an area is told to follow the role in
+primary bay, and starts an agent that begins from the item's record.
+An agent started on an area is told to follow the role in
 `~/.config/agent-instructions/area-session.md`; while that file is missing,
 it gets an item's first instruction and `bay start` says so. The
 window you are in stays. It also works for an item whose last bay was
@@ -1262,22 +1260,36 @@ handled:
 session a message:
 
 - a session that is working, or that waits and was active in the last 60
-  minutes, has the message typed into it, as an answer's line is (never
-  into an input box that holds your text);
+  minutes, has the message typed into it, as an answer's line is. It is
+  not typed into an input box that holds your text, a pane in tmux's copy
+  mode, input in any vim mode but insert mode, or a session showing a question;
 - a session that waits and was last active an hour ago or more is replaced
   only when it is plainly doing nothing: an empty input box, no question
-  open, no background commands, subagents or tasks in its footer, its
-  process idle, and its bay not judging or trying. Then a new agent starts
-  in the same bay from the area's record, with your message, the old
-  conversation is recorded on the area's sessions list (`docket sessions
-  <area>`), and the old one is closed. When any of that cannot be read,
-  the old session gets your message, and the page says why it was kept;
+  open, its process idle, its bay not judging or trying, and a footer made
+  only of parts known to mean nothing runs. A footer part bay does not
+  know, such as a monitor or a newer wording, keeps the session. Then a
+  new agent starts in the same bay from the area's record, with your
+  message. Only once that agent runs and its conversation holds your
+  message, and the old session is still doing nothing, is the old
+  conversation recorded on the area's sessions list (`docket sessions
+  <area>`) and the old one closed. At any doubt, the old session keeps
+  running and gets your message, and the page says why it was kept;
 - an area with no session gets one: an agent in its bay, or a new bay in the
-  dock `bay start` would offer.
+  dock `bay start` would offer;
+- the desk is never replaced. It is told, or started when its window does
+  not exist.
 
-After a message, the line says `told at 10:42, not started on it yet`,
-then `working`, then `answered; waiting for you`. While the role file is
-missing, `t` sends nothing and says where the draft is.
+A message that begins with `/` or `!` is refused, because the session
+would run it as a command. So is a message with a control character or a
+line break.
+
+Each message is given by a `bay docket tell` process of its own, so
+choosing another row while it runs does not stop it. Messages to one area
+are given one at a time. Under the session's line the page shows what
+came of the last message, such as `message of 10:42: told the session in
+bay/b12`, or `message of 10:42 not given: ...; t types it again`. In that
+case `t` starts the line with the message, so it is not lost. While the
+role file is missing, `t` sends nothing and says where the draft is.
 
 Items tell their area about something that needs it with `docket report
 <item> "<text>"`; the area's session reads them with `docket reports

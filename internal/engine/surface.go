@@ -278,6 +278,10 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			rollbackSurface()
 			return err
 		}
+		if opts.Prompt != "" && !e.takesPrompt(agent) {
+			rollbackSurface()
+			return fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agent)
+		}
 	}
 
 	// Resolve agent args.

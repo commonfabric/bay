@@ -27,7 +27,14 @@ type PageView struct {
 	// tells is true on the page of an area or the desk, where t sends a
 	// message to its session.
 	tells bool
+	// unsent is a message to the session that was not given, which t
+	// offers again.
+	unsent string
 }
+
+// SetUnsent gives the message to the session that was last typed on the
+// page and not given, or "" when there is none. t starts the line with it.
+func (v *PageView) SetUnsent(text string) { v.unsent = text }
 
 // SetTells says whether the page belongs to an area or the desk, whose
 // session t sends a message to.
@@ -95,7 +102,7 @@ func (v *PageView) SetPage(page Page) {
 	v.page = page
 	// A line being typed is given up when its entry has left the page, as
 	// when another session closed it.
-	if v.typing != "" && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
+	if v.typing != "" && v.typing != "message" && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
 		return e.Item == v.typingOn.Item && e.ID == v.typingOn.ID
 	}) {
 		v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere; the line you typed was not used: " + v.typed
@@ -265,7 +272,7 @@ func (v *PageView) Key(key string) PageAction {
 			v.notice = "t sends a message to the session of an area or the desk; this page is an item's"
 			break
 		}
-		v.typing = "message"
+		v.typing, v.typed = "message", v.unsent
 	}
 	return PageNone
 }

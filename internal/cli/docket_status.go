@@ -40,9 +40,9 @@ o shows the item's whole record. Without a terminal the page is printed.`,
 }
 
 // statusPage builds the status page of the named item from docket's
-// files, bay's state file and tmux. told is when this page last sent the
-// session of its area a message; zero when it has not.
-func statusPage(stateDir, name string, width int, told time.Time) (docket.Page, error) {
+// files, bay's state file and tmux. sent is the message this page last
+// gave to the session of its area, if any.
+func statusPage(stateDir, name string, width int, sent tellStatus) (docket.Page, error) {
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
 		return docket.Page{}, err
@@ -65,7 +65,7 @@ func statusPage(stateDir, name string, width int, told time.Time) (docket.Page, 
 		RootOrder: order,
 		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missingBays(items)},
 		Now:       time.Now(),
-		Session:   pageSessionLines(stateDir, items, name, told),
+		Session:   pageSessionLines(stateDir, items, name, sent),
 	}, name, width)
 }
 
@@ -150,7 +150,7 @@ func runStatus(name string) error {
 	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
-		page, err := statusPage(stateDir, name, 100, time.Time{})
+		page, err := statusPage(stateDir, name, 100, tellStatus{})
 		if err != nil {
 			return err
 		}
@@ -169,10 +169,9 @@ func runStatus(name string) error {
 
 	view := docket.NewPageView(name)
 	view.SetTells(isAreaPage(stateDir, name))
-	// told is when this page last sent the area's session a message, and
-	// tellDone brings back what came of it.
-	var told time.Time
-	tellDone := make(chan string, 1)
+	// sent is the message this page last gave to the area's session. What
+	// came of it is read from the status bay docket tell writes.
+	var sent tellStatus
 	// In the docket view the page's bar shows its keys only while the
 	// keyboard is on the right side, so the page asks for reports of the
 	// pane gaining and losing the keyboard.
@@ -192,11 +191,12 @@ func runStatus(name string) error {
 	// at the next change.
 	build := func() {
 		width, _ := size()
-		page, err := statusPage(stateDir, name, width, told)
+		page, err := statusPage(stateDir, name, width, sent)
 		if err != nil {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}
 		view.SetPage(page)
+		view.SetUnsent(unsentMessage(docket.Renamed(name, pageRenames(stateDir)), sent))
 	}
 	last := ""
 	draw := func() {
@@ -290,23 +290,18 @@ func runStatus(name string) error {
 				out, _ := runDocket("show", name)
 				view.ShowRecord(plainLines(out, width-2))
 			case docket.PageTell:
+				// The message is given by a process of its own, so that
+				// the page's ending, as when another row is chosen, does
+				// not stop it part-way.
+				area := docket.Renamed(name, pageRenames(stateDir))
 				text := view.Request().Text
-				view.SetNotice("telling the session ...")
-				go func() {
-					note, err := realAreaTeller().tellArea(docket.Renamed(name, pageRenames(stateDir)), text)
-					if err != nil {
-						note = "not sent: " + err.Error() + "; your message was: " + text
-					}
-					tellDone <- note
-				}()
+				sent = tellStatus{ID: newTellID(), Area: area, Text: text, From: fromMike, At: time.Now().Unix()}
+				if err := sendTell(area, text, sent.ID); err != nil {
+					sent.Done, sent.Note = true, "bay docket tell could not be started: "+err.Error()
+				}
+				areaSessions.forget(area)
+				build()
 			}
-		case note := <-tellDone:
-			if strings.HasPrefix(note, "told ") || strings.HasPrefix(note, "started ") {
-				told = time.Now()
-			}
-			areaSessions.forget(docket.Renamed(name, pageRenames(stateDir)))
-			view.SetNotice(note)
-			build()
 		case <-resized:
 			build()
 		case <-tick.C:

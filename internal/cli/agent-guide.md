@@ -1038,23 +1038,41 @@ recommendation reads `Accepted the recommendation: <its words>`. An entry
 records the bay it came from when it is asked with `docket ask`; for an
 older entry, `docket claim <item> <id>` run from the bay records it.
 
-#### `bay docket tell <area> <text>`
+#### `bay docket tell [--from mike|docket|agent] [--id <id>] <area> <text>`
 
 Give a line to the session of a docket area, or of the desk when the area
-is `_root`. The area's session is the agent in its primary bay. A session
-that is working, or was active in the last 60 minutes, has the line typed
-into it, with the same checks as the status page's lines (no prompt open,
-no typed text in its input box). An older one is replaced only when it
-can be seen to be doing nothing: its bay is not judging or trying, its
-Claude Code process status is `idle`, its input box is empty, and its
-footer shows no background shells, tasks or subagents. Then a new agent
-starts in the same bay with the area's first instruction and the line,
-the old conversation is recorded with `docket session <area> end`, and the
-old surface is closed. Otherwise the old session is told. So an area's
-session that waits on background work is never replaced under it. An area with no bay gets one with
-`bay start`. It refuses while `~/.config/agent-instructions/area-session.md`
-is missing. The person runs it with `t` on an area's status page; docket
-runs it for `docket report` when the area has `--start-on-report on`.
+is `_root`. It exits 0 only when exactly one session holds the line, and
+prints what was done. The area's session is the agent in its primary bay.
+When bay cannot tell whether the area has a session (`bay who` fails, or
+the agent is not Claude), it refuses and starts nothing.
+
+- A session that is working, or was active in the last 60 minutes, has
+  the line typed into it. It is not typed into a session showing a
+  prompt, an input box holding typed text, a pane in tmux's copy mode, or
+  input in any vim mode but insert mode.
+- An older one is replaced only when it can be seen to be doing nothing:
+  its bay is not judging or trying, its Claude Code process status is
+  `idle`, its input box is empty, and every part of its footer is one
+  known to mean nothing runs. Then a new agent starts in the same bay
+  with the area's first instruction and the line. The old one is recorded
+  with `docket session <area> end` and closed only once the new agent's
+  process runs, its conversation holds the line, and the old one is
+  still doing nothing. The new surface then takes the old one's name. At
+  any doubt the old session is kept and told.
+- The desk is never replaced: it is told, or started with `docket desk`
+  when its window does not exist.
+- An area with no bay gets one with `bay start`.
+
+A line that begins with `/` or `!`, or holds a control character or line
+break, is refused. `--from` says who wrote the line; a new session's first
+instruction says so, and only `mike` is presented as Mike's message.
+Messages to one area are given one at a time. `--id` names a message, so
+that running it again does not give it twice. The outcome of each area's
+last message is kept in `~/.local/share/bay/area-tell/<area>.json`, which
+the status page reads. It refuses while
+`~/.config/agent-instructions/area-session.md` is missing. The person runs
+it with `t` on an area's status page; docket runs it with `--from docket`
+for `docket report` when the area has `--start-on-report on`.
 
 An area's session follows that file. It reads the reports items send it
 with `docket reports <area>`, and marks each one with
