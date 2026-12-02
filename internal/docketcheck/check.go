@@ -176,14 +176,14 @@ func Input(conv transcript.Conversation, entries []Entry) string {
 const Instruction = `You compare an agent's work session with the list of open questions the agent recorded for a person in a tracker called docket. Report only real differences, each with a short exact quotation from the session as evidence. Report nothing you cannot quote. When in doubt, report nothing.
 
 Kinds of difference:
-- "missing": the agent's latest reply asks the person for a decision, a review, an answer or a go-ahead, and no OPEN docket entry asks for the same thing. A request is NOT missing when an OPEN entry asks for it, even in other words or as one part of a longer entry, or when the reply names the entry (such as "q2" or "docket q2"). Give the request in one line as "text".
+- "missing": the agent's latest reply asks the person for a decision, a review, an answer or a go-ahead, and no OPEN docket entry asks for the same thing. The reply must ask the person for something. An opinion, a plan, a status report, or a statement that nothing needs an answer is not a request. A request is NOT missing when an OPEN entry asks for it, even in other words or as one part of a longer entry, or when the reply names the entry (such as "q2" or "docket q2"). Give the request in one line as "text".
 - "answered": one of the person's own messages, quoted, gives the answer an OPEN entry asks for. Events such as a merge or a passing check are not answers.
 - "settled": the session shows that an OPEN entry no longer needs any answer at all, for example everything it asked about was done or dropped. An entry of which only a part is done is not settled.
 
 For "answered" and "settled", give the entry as "entry", exactly as shown in brackets, such as "loom-ci q2".
 
 Answer with JSON only, no code fences, in this form:
-{"findings":[{"kind":"missing","text":"...","evidence":"..."},{"kind":"answered","entry":"item q1","evidence":"..."}]}
+{"findings":[{"kind":"missing","text":"<the request, in one line>","evidence":"<exact quotation>"},{"kind":"answered","entry":"item q1","evidence":"<exact quotation>"}]}
 With no differences, answer {"findings":[]}.`
 
 // Parse reads the model's answer. It accepts a JSON object, possibly inside
@@ -214,8 +214,9 @@ func Parse(out string, entries []Entry) ([]Finding, error) {
 		}
 		switch f.Kind {
 		case Missing:
-			if strings.TrimSpace(f.Text) == "" {
-				continue
+			f.Text = strings.TrimSpace(f.Text)
+			if placeholder(f.Text) {
+				f.Text = f.Evidence
 			}
 			f.Entry = ""
 		case Answered, Settled:
@@ -357,3 +358,13 @@ func truncate(s string, n int) string {
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// placeholder reports whether text is empty or is one of the words a model
+// copies from the answer format instead of giving the request.
+func placeholder(text string) bool {
+	switch strings.ToLower(strings.Trim(text, ".<> ")) {
+	case "", "text", "the request", "the request, in one line":
+		return true
+	}
+	return false
+}

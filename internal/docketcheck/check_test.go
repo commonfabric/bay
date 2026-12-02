@@ -94,7 +94,7 @@ func TestParseKeepsOnlyFindingsItCanVouchFor(t *testing.T) {
 	entries := EntriesFor(items(), "loom/b7", nil, base)
 	out := "Here you go:\n```json\n" + `{"findings":[
 	  {"kind":"missing","text":"Merge it?","evidence":"Shall I merge?"},
-	  {"kind":"missing","text":"","evidence":"no text"},
+	  {"kind":"missing","text":"text","evidence":"Which chats are affected?"},
 	  {"kind":"answered","entry":"restart q1","evidence":"yes, restart it"},
 	  {"kind":"answered","entry":"restart q4","evidence":"q4 is closed already"},
 	  {"kind":"settled","entry":"nowhere q9","evidence":"not an entry"},
@@ -105,7 +105,7 @@ func TestParseKeepsOnlyFindingsItCanVouchFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Kind != Missing || got[1].Entry != "restart q1" {
+	if len(got) != 3 || got[0].Kind != Missing || got[1].Text != "Which chats are affected?" || got[2].Entry != "restart q1" {
 		t.Errorf("findings: %+v", got)
 	}
 	if _, err := Parse("no object here", entries); err == nil {
