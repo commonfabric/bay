@@ -244,7 +244,7 @@ Bays can also carry a **description** — commit-message-style
 text with two parts:
 
 - **First line**: a short (~40 character, cap 80) label shown in the
-  bay picker (Option-Shift-G), `bay ls` / `bay tree`, and the
+  bay picker (`Option+g`), `bay ls` / `bay tree`, and the
   `Option+/` flash.
 - **Body** (optional): trailing lines separated from the first line by
   a blank line. Shown only in the `Option+?` popup — useful for longer
@@ -384,6 +384,11 @@ All surfaces live in tmux (panes within windows). GUI editors (Cursor,
 VS Code, Zed) are launched via `bay edit` but are not tracked as
 surfaces — they manage their own windows.
 
+Each surface has a name, unique within its bay, and a numeric ID. A new
+surface's ID has 16 digits: it is made from the time the surface was
+created, in milliseconds, and a random number. Surfaces made by an older
+bay have small IDs. JSON output gives the ID.
+
 Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
@@ -446,12 +451,12 @@ those are explicit user actions and close immediately.
 ### Last-surface close confirmation
 
 Closing the only surface in a bay from a non-interactive
-invocation, such as the `Option+W` keybinding, requires a second close
+invocation, such as the `Option+w` keybinding, requires a second close
 attempt to keep a stray keypress from tearing down the visible pane.
 The first attempt flashes a status-line message ("press again to close
 last surface in …") and leaves the surface intact; the message stays
 on screen for exactly as long as the second tap is accepted, so when it
-disappears the confirmation window has expired. A second `Option+W`
+disappears the confirmation window has expired. A second `Option+w`
 while the message is still up proceeds normally. Interactive
 command-line invocations close the last surface on the first command.
 
@@ -463,7 +468,7 @@ Closes that aren't the last surface in a bay are unaffected, and
 `Option+z` (or `bay sf restore`) restores the most recently closed
 surface in the current dock. Bay keeps a per-dock LRU queue of the
 last 10 bay-initiated closes or sync-discovered pane exits, retained
-for 1 hour. `bay sf close`, `Option+W`, last-surface closes, and
+for 1 hour. `bay sf close`, `Option+w`, last-surface closes, and
 closed tmux panes discovered by sync all push an entry; `bay sf
 restore --list` shows the queue without restoring. Restore/list run a
 sync first, so an agent pane exited with `Ctrl-D` can be undone
@@ -1030,6 +1035,8 @@ bay status-line <field>                     # output for tmux status bar
 
 ```
 bay docket view                             # open the item list beside bay windows
+bay docket status <item>                    # show an item's status page in any terminal
+bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 ```
 
 docket is a separate tool that keeps a tree of work items. Each item names the
@@ -1363,9 +1370,21 @@ bay recover                                 # reconstruct all state after reboot
                                             # (inside a dock: that dock only)
 bay doctor                                  # health checks
 bay monitor start|stop|status               # manage background monitor
+bay prepare [id]                            # show a bay's prepare steps and their status
+bay prepare [id] --wait [--timeout 5m]      # wait until the steps finish
+bay prepare [id] --log | --follow           # print today's prepare log / follow a running one
+bay prepare [id] --retry | --kill           # retry failed steps / stop running ones
 bay completion bash|zsh|fish                # generate completion script
 bay version                                 # show version + commit
 ```
+
+Prepare steps are setup commands, such as installing dependencies, that
+bay runs in the background when it creates a bay. A repository defines
+them in `[[bay_prepare]]` blocks in a `.bay.toml` file at its root. Bay
+reads that file only when `trust_repo_bay_toml = true` is set in bay's
+config, at the top level or under `[docks.<name>]`. A dock can define
+its own steps under `[[docks.<name>.bay_prepare]]` in bay's config.
+`docs/design/prepare.md` describes the fields.
 
 ## Keybindings
 
@@ -1529,9 +1548,9 @@ server is running and the run actually changed active bindings.
 ## Command palette
 
 `Option+p` opens the command palette in a tmux popup: a
-fuzzy-searchable list of every bay command that doesn't have a
-dedicated hotkey. Commands that *do* have a hotkey show it in the
-right-hand column, so the palette doubles as a cheat-sheet.
+fuzzy-searchable list of bay's commands. A command that has a hotkey
+shows it in the right-hand column, so the palette doubles as a
+cheat-sheet.
 
 - **Filtering**: type to narrow the list (substring match on titles).
   The section grouping collapses to a single flat list while a filter
@@ -1598,7 +1617,7 @@ Bay runs a background monitor that provides two services:
 ### Waiting detection
 
 Bay detects agents that need your attention through three mechanisms,
-all unified into the `Option+R` ("next waiting") navigation:
+all unified into the `Option+r` ("next waiting") navigation:
 
 **Bell-based.** Agents that send a terminal bell (`\a`) are detected via
 tmux's `window_bell_flag`. For Claude Code, `bay setup` installs a
@@ -1757,21 +1776,29 @@ the canonical label (`<id>.<name>` for named bays, bare `<id>` for
 unnamed ones), so unnamed bays never render blank:
 
 ```
-dk dev
-  bay b1.auth-fix  br=feature/auth  n=3
-  bay b2.perf-fix  br=fix/perf      n=1
-  bay b3                            n=1
+dk dev *
+  bay b1.auth-fix *  br=feature/auth  st=pending  n=3
+  bay b2.perf-fix    br=fix/perf      st=pending  n=1
+  bay b3                                          n=1
 ```
 
 `bay tree` shows the full hierarchy:
 
 ```
-dk dev
-  bay b1.auth-fix  br=feature/auth  n=3
-  bay b2                            n=1
+dk dev *
+  bay b1.auth-fix *  br=feature/auth  st=pending
+    sf agent *  ty=agent ag=claude
+    sf shell    ty=shell
+    sf tests    ty=cmd
+  bay b2
+    sf shell    ty=shell
 dk staging
-  bay b1.deploy    br=release/v2    merged  n=1
+  bay b1.deploy      br=release/v2    st=pending
+    sf shell    ty=shell
 ```
+
+`*` marks the dock, bay and surface you are in. `st=` is `dirty` for
+uncommitted changes, or `pending` for a branch that is not merged.
 
 Use `bay tree -l` for tmux IDs. Use `bay ls -s` for compact bay-list
 output without labels or key names. Human `ls`/`tree` output truncates
@@ -2040,4 +2067,4 @@ use Cmd+Tab or your OS window manager to switch to them.
 | `rm` | `close` |
 | `cat` | `show` |
 
-These work everywhere: `bay sf ls`, `bay rename`, `bay dock rm`, etc.
+These work everywhere: `bay sf list`, `bay mv`, `bay dock rm`, etc.
