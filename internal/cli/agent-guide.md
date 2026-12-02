@@ -1042,39 +1042,35 @@ older entry, `docket claim <item> <id>` run from the bay records it.
 
 Give a line to the session of a docket area, or of the desk when the area
 is `_root`. It exits 0 only when exactly one session holds the line, and
-prints what was done. The area's session is the Claude Code session in
-its primary bay, in a surface of any type. When bay cannot tell whether
-the area has a session (`bay who` fails, a Claude cannot be read, a pane
-is not live, or an agent surface runs another program), it refuses and
-starts nothing. An area has one session at a time.
+prints what was done. It never closes a session.
 
-- A session that is working, or was active in the last 60 minutes, has
-  the line typed into it. It is not typed into a session showing a
-  prompt, an input box holding typed text, a pane in tmux's copy mode, or
-  input in any vim mode but insert mode.
-- An older one is replaced only when it can be seen to be doing nothing:
-  its bay is not judging or trying, its Claude Code process status is
-  `idle`, its input box is empty, and every part of its footer is one
-  known to mean nothing runs. Then a new agent starts in the same bay
-  with the area's first instruction and the line. The old one is recorded
-  with `docket session <area> end` and closed only once the new agent's
-  process runs, its conversation holds the line, and the old one is
-  still doing nothing. The new surface then takes the old one's name. At
-  any doubt the new session is closed, and then the old one is told.
-- The desk is never replaced: it is told, or started with `docket desk`
-  when its window does not exist.
-- An area with no bay gets one with `bay start`.
+- When Claude runs in a pane of the area's primary bay's windows, the
+  line is typed into it. Every pane of those windows counts, whether or
+  not bay records a surface for it. When several run Claude, the one in
+  the surface named `agent` gets it; otherwise it is an error naming the
+  panes. Nothing is typed into a session showing a prompt, an input box
+  holding typed text, a pane in tmux's copy mode, or input in any vim
+  mode but insert mode.
+- When none runs, a session is started with the area's first instruction
+  and the line: an agent surface in the bay, or a new bay with `bay
+  start`. For the desk, `docket desk`. It then waits up to 90 seconds for
+  the session to hold the line. When it does not, nothing is closed, and
+  the outcome says the line may not have arrived.
+- When bay cannot tell whether the area has a session (a recorded pane is
+  not live, or an agent surface runs another program), it refuses and
+  starts nothing.
 
 A line that begins with `/` or `!`, or holds a control character or line
 break, is refused. `--from` says who wrote the line; a new session's first
 instruction says so, and only `mike` is presented as Mike's message.
 Messages to one area are given one at a time. `--id` names a message, so
-that running it again does not give it twice. Each step is written to
-`~/.local/share/bay/area-tell/<area>.json` before it is taken, with the
-outcome at the end. The next run for the area continues an attempt whose
-process stopped part-way, before it gives its own message. The status page
-reads that file, and `<area>.unsent.json`, the last message from the page
-that was not given. It refuses while
+that running it again does not give it twice. What it is about to do is
+written to `~/.local/share/bay/area-tell/<area>.json` before it types or
+starts, with the outcome at the end. When a run stopped part-way, the next
+run for the area first checks, from the session as found afresh, whether
+that message arrived, and gives it only when it can tell it did not. The
+status page reads that file, and `<area>.unsent.json`, the last message
+from the page that was not given. It refuses while
 `~/.config/agent-instructions/area-session.md` is missing. The person runs
 it with `t` on an area's status page; docket runs it with `--from docket`
 for `docket report` when the area has `--start-on-report on`.
