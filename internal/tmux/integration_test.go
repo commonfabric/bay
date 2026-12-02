@@ -631,6 +631,39 @@ func TestIntegration_PaneStateWhenServerIsGone(t *testing.T) {
 		}
 	}
 
+	// The option anywhere but on a session: the sessions it hides or fills in
+	// for are unclear, and the others keep their own. The dead pane is told
+	// from the live one throughout.
+	for _, tc := range []struct {
+		scope       []string
+		value       string
+		test, other bool // unclear
+	}{
+		{[]string{"-s"}, "x", true, true},
+		{[]string{"-g"}, "x", false, true},
+		{[]string{"-g"}, "id-1", true, true},
+		{[]string{"-gw"}, "x", true, true},
+		{[]string{"-p", "-t", dead}, "x", true, false},
+		{[]string{"-w", "-t", "test:"}, "x", true, false},
+		{[]string{"-w", "-t", "other session:"}, "x", false, false},
+	} {
+		s.mustCmd(append(append([]string{"set-option"}, tc.scope...), SessionIDOption, tc.value)...)
+		snap, err := r.PaneSnapshot()
+		if err != nil {
+			t.Fatalf("%v: %v", tc.scope, err)
+		}
+		if (snap.Unclear["test"] != "") != tc.test || (snap.Unclear["other session"] != "") != tc.other {
+			t.Errorf("%v %s: unclear = %v", tc.scope, tc.value, snap.Unclear)
+		}
+		if want := map[bool]string{true: "", false: "id-1"}[tc.test]; snap.Markers["test"] != want {
+			t.Errorf("%v %s: marker = %q, want %q", tc.scope, tc.value, snap.Markers["test"], want)
+		}
+		if !snap.Live[root] || snap.Live[dead] {
+			t.Errorf("%v: live = %v", tc.scope, snap.Live)
+		}
+		s.mustCmd(append(append([]string{"set-option", "-u"}, tc.scope...), SessionIDOption)...)
+	}
+
 	s.killServer()
 	if snap, err := r.PaneSnapshot(); err == nil || snap != nil {
 		t.Errorf("PaneSnapshot with no server = %v, %v; want an error", snap, err)
