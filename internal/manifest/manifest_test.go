@@ -575,12 +575,21 @@ func TestRemoveBay_PurgesClosedEntriesForBay(t *testing.T) {
 
 // --- Surface operations ---
 
-// setSurfaceClock stops the clock that new surface IDs are made from.
-func setSurfaceClock(t *testing.T, ms int) {
+// setSurfaceClock stops the clock that new surface IDs are made from. The
+// clock moves only when SurfaceWait waits past it, and it records each wait.
+func setSurfaceClock(t *testing.T, ms int) *[]int {
 	t.Helper()
-	old := SurfaceClock
+	oldClock, oldWait := SurfaceClock, SurfaceWait
+	var waits []int
 	SurfaceClock = func() int { return ms }
-	t.Cleanup(func() { SurfaceClock = old })
+	SurfaceWait = func(past int) {
+		waits = append(waits, past)
+		if ms <= past {
+			ms = past + 1
+		}
+	}
+	t.Cleanup(func() { SurfaceClock, SurfaceWait = oldClock, oldWait })
+	return &waits
 }
 
 // setSurfaceDraws makes the drawn parts of new surface IDs these numbers, in
@@ -644,9 +653,10 @@ func TestNextSurfaceID_Empty(t *testing.T) {
 
 // An ID the surfaces have is passed over to the next free one, after the
 // last ID of the millisecond to its first, and past a full millisecond to
-// the next one's.
+// the next one's. The clock stays at one millisecond throughout.
 func TestNextSurfaceID_Taken(t *testing.T) {
 	setSurfaceClock(t, 1000)
+	SurfaceWait = func(int) {}
 	base := 1000 * 2048
 	bay := &Bay{Surfaces: []Surface{{ID: base + 5}, {ID: base + 6}, {ID: base + 2047}}}
 	setSurfaceDraws(t, 5, 2047, 0)
@@ -685,10 +695,11 @@ func TestNextSurfaceID_ClockBehind(t *testing.T) {
 }
 
 // Closing the newest surface does not free its ID for the next one, in a bay
-// or a dock, also in the same millisecond, unless the same number is drawn.
+// or a dock, when the clock has not moved on its own and the same number is
+// drawn each time.
 func TestAddSurface_NewestClosed(t *testing.T) {
 	setSurfaceClock(t, 1000)
-	setSurfaceDraws(t, 4, 4, 5, 5, 4)
+	setSurfaceDraws(t, 4, 4, 4, 4, 4)
 	bay := &Bay{Surfaces: []Surface{{ID: 1, Name: "agent"}}}
 	dock := &Dock{}
 	first, err := bay.AddSurface(Surface{Name: "shell"})
@@ -722,8 +733,51 @@ func TestAddSurface_NewestClosed(t *testing.T) {
 	if err := bay.RemoveSurface("shell"); err != nil {
 		t.Fatal(err)
 	}
-	if third, _ := bay.AddSurface(Surface{Name: "shell"}); third != first {
-		t.Errorf("same millisecond and draw: %d, want %d again", third, first)
+	if third, _ := bay.AddSurface(Surface{Name: "shell"}); third == first || third == second {
+		t.Errorf("same draw: %d, after %d and %d", third, first, second)
+	}
+}
+
+func TestNextSurfaceID_WaitsPastItsMillisecond(t *testing.T) {
+	waits := setSurfaceClock(t, 1000)
+	setSurfaceDraws(t, 7)
+	if id := nextSurfaceID(nil); id != 1000*surfaceDraws+7 {
+		t.Fatalf("id %d", id)
+	}
+	if len(*waits) != 1 || (*waits)[0] != 1000 {
+		t.Errorf("waits %v, want [1000]", *waits)
+	}
+}
+
+func TestNextSurfaceID_WaitsPastTheNextMillisecond(t *testing.T) {
+	waits := setSurfaceClock(t, 1000)
+	setSurfaceDraws(t, 0)
+	surfaces := make([]Surface, surfaceDraws)
+	for i := range surfaces {
+		surfaces[i].ID = 1000*surfaceDraws + i
+	}
+	if id := nextSurfaceID(surfaces); id != 1001*surfaceDraws {
+		t.Fatalf("id %d", id)
+	}
+	if len(*waits) != 1 || (*waits)[0] != 1001 {
+		t.Errorf("waits %v, want [1001]", *waits)
+	}
+}
+
+func TestSurfaceWait(t *testing.T) {
+	old := SurfaceClock
+	t.Cleanup(func() { SurfaceClock = old })
+	start := time.Now()
+	SurfaceClock = func() int { return int(time.Since(start) / time.Millisecond) }
+	SurfaceWait(2)
+	if now := SurfaceClock(); now <= 2 {
+		t.Errorf("returned at millisecond %d, want after 2", now)
+	}
+	SurfaceClock = func() int { return 0 }
+	start = time.Now()
+	SurfaceWait(5)
+	if took := time.Since(start); took < surfaceWaitLimit || took > 20*surfaceWaitLimit {
+		t.Errorf("clock behind: waited %v, want about %v", took, surfaceWaitLimit)
 	}
 }
 
@@ -779,13 +833,13 @@ func TestAddSurface(t *testing.T) {
 		t.Errorf("after add: %v", bay.Surfaces)
 	}
 
-	// Add a second surface
+	// A second surface, made from the next millisecond
 	id, err = bay.AddSurface(Surface{Name: "shell", Type: SurfaceTypeShell, Backend: SurfaceBackendTmux})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != 2 {
-		t.Errorf("second id = %d, want 2", id)
+	if id != surfaceDraws+1 {
+		t.Errorf("second id = %d, want %d", id, surfaceDraws+1)
 	}
 }
 

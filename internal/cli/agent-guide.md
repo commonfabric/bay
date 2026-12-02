@@ -71,9 +71,10 @@ jump to. Surfaces replace the old window/pane hierarchy. Each surface
 has:
 - An **ID** — integer, unique within its bay. A new surface's ID is the time
   it was made, in milliseconds, times 2048 plus a random number below 2048
-  (16 digits), so a closed surface's ID is not given to a later one unless
-  the clock reads its millisecond again and the draw lands on that number, or
-  on a taken one just before it.
+  (16 digits). bay gives out at most one surface ID per millisecond, so a
+  closed surface's ID is not given to a later one unless the clock is set
+  back to its millisecond and the draw lands on that number, or on a taken
+  one just before it.
   Surfaces made by an older bay have small IDs.
 - A **name** — unique within its bay (e.g., `agent`, `shell`,
   `editor`).
