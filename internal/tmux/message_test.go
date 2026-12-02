@@ -28,6 +28,24 @@ func TestDrawsUnderMessages(t *testing.T) {
 	}
 }
 
+func TestTextIsWrittenSoThatTmuxShowsItAsItIs(t *testing.T) {
+	for _, c := range []struct{ text, format, message string }{
+		{"plain text, with 'quotes' and a \\", "plain text, with 'quotes' and a \\", "plain text, with 'quotes' and a \\"},
+		{"bay#355 #{session_name} #[fg=red]", "bay##355 ##{session_name} ##[fg=red]", "bay##355 ##{session_name} ##[fg=red]"},
+		{"100% done at %H:%M, 50%% off, x%", "100% done at %H:%M, 50%% off, x%", "100%% done at %%H:%%M, 50%%%% off, x%%"},
+		{"a\x1b[31mb\tc\nd\x07e\x7ff\u0085g", `a\u{1b}[31mb\u{9}c\u{a}d\u{7}e\u{7f}f\u{85}g`, `a\u{1b}[31mb\u{9}c\u{a}d\u{7}e\u{7f}f\u{85}g`},
+		{"é — ✅", "é — ✅", "é — ✅"},
+		{"", "", ""},
+	} {
+		if got := FormatText(c.text); got != c.format {
+			t.Errorf("FormatText(%q) = %q, want %q", c.text, got, c.format)
+		}
+		if got := MessageText(c.text); got != c.message {
+			t.Errorf("MessageText(%q) = %q, want %q", c.text, got, c.message)
+		}
+	}
+}
+
 func TestShowMessageRetriesWithoutTheFlag(t *testing.T) {
 	for _, old := range []bool{false, true} {
 		var calls []string

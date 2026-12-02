@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const messageCommand = "display-message"
@@ -49,6 +50,32 @@ const ViewSession = "_docket"
 const PastList = "#{?#{==:#{client_session}," + ViewSession + "}," +
 	"#{S:#{?#{==:#{session_name}," + ViewSession + "}," +
 	"#{W:#{P:#{?#{&&:#{pane_at_left},#{!=:#{window_zoomed_flag},1}},#{R: ,#{pane_width}} ,}}},}},}"
+
+// FormatText returns text that tmux shows as it is where it reads a
+// format, such as a popup's title. tmux reads # there as the start of a
+// format, and shows nothing for a control character. A # is doubled, and a
+// control character is written \u{hex}.
+func FormatText(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		switch {
+		case r == '#':
+			b.WriteString("##")
+		case unicode.IsControl(r):
+			fmt.Fprintf(&b, `\u{%x}`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// MessageText returns text that display-message shows as it is. A message
+// is a format in which tmux also reads % as the start of a time, as
+// strftime does. The text is as FormatText gives it, with a % doubled.
+func MessageText(text string) string {
+	return strings.ReplaceAll(FormatText(text), "%", "%%")
+}
 
 // MessageArgs returns the tmux command that shows a person a message,
 // given its text, which tmux reads as a format, and display-message's

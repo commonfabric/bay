@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func TestFitPopupKeepsAPopupInsideTheTerminal(t *testing.T) {
@@ -80,9 +82,15 @@ func TestTheListKeepsItsWidthWhenTheTerminalChangesSize(t *testing.T) {
 	}
 }
 
-func TestTmuxTextShowsAHashAsItIs(t *testing.T) {
-	if got := tmuxText("bay#355 #{session_name}"); got != "bay##355 ##{session_name}" {
-		t.Errorf("tmuxText = %q", got)
+func TestAMessageIsGivenToTmuxSoThatItShowsAsItIs(t *testing.T) {
+	var calls [][]string
+	showMessageWith(func(args ...string) (string, error) {
+		calls = append(calls, args)
+		return "", nil
+	}, 3000, "bay#355 is 100% done\x1b[31m #{session_name}")
+	want := []string{"display-message", "-C", "-d", "3000", tmux.PastList + `bay##355 is 100%% done\u{1b}[31m ##{session_name}`}
+	if len(calls) != 1 || !slices.Equal(calls[0], want) {
+		t.Errorf("tmux was given %q, want %q", calls, want)
 	}
 }
 

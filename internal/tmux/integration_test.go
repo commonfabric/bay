@@ -785,3 +785,30 @@ func TestIntegration_PaneRecovery(t *testing.T) {
 		t.Errorf("took %s", took)
 	}
 }
+
+// TestIntegration_TextIsShownAsItIs checks FormatText and MessageText
+// against tmux: a message's text is read as a format and as a time, and a
+// list's format as a format only. The text has no "#[" in it: tmux prints
+// "##[" unchanged, and writes it as "#[" only when it draws the text.
+func TestIntegration_TextIsShownAsItIs(t *testing.T) {
+	s, _, _ := setupSession(t)
+	const text = "bay#355 #{session_name} #T 100% done at %H:%M, 50%% off, x% #"
+	if got := s.mustCmd("display-message", "-p", MessageText(text)); got != text {
+		t.Errorf("a message shows %q, want %q", got, text)
+	}
+	if got := s.mustCmd("list-sessions", "-F", FormatText(text)); got != text {
+		t.Errorf("a format shows %q, want %q", got, text)
+	}
+	// The text as it is, and the message's text as a format, are both
+	// shown as something else.
+	if got := s.mustCmd("display-message", "-p", text); got == text {
+		t.Errorf("a message shows unwritten text as it is: %q", got)
+	}
+	if got := s.mustCmd("list-sessions", "-F", MessageText(text)); got == text {
+		t.Errorf("a format shows a message's text as it is: %q", got)
+	}
+	const control = "a\x1b[31mb\tc\x07d"
+	if got, want := s.mustCmd("display-message", "-p", MessageText(control)), `a\u{1b}[31mb\u{9}c\u{7}d`; got != want {
+		t.Errorf("a message shows %q, want %q", got, want)
+	}
+}

@@ -56,9 +56,8 @@ func realTmux(args ...string) (string, error) {
 	return string(out), nil
 }
 
-// tmuxText returns text that tmux's display-message shows as it is: tmux
-// reads "#" there as the start of a format.
-func tmuxText(text string) string { return strings.ReplaceAll(text, "#", "##") }
+// tmuxText returns text that tmux's display-message shows as it is.
+func tmuxText(text string) string { return tmux.MessageText(text) }
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -633,13 +632,13 @@ func page(lines []docket.Line) error {
 }
 
 // popup opens a tmux popup that runs one of this program's docket
-// commands.
+// commands. The title is shown as it is.
 func popup(title, width, height, command string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	_, err = realTmux("display-popup", "-E", "-T", " "+title+" ", "-w", width, "-h", height, shellQuote(self)+" docket "+command)
+	_, err = realTmux("display-popup", "-E", "-T", tmux.FormatText(" "+title+" "), "-w", width, "-h", height, shellQuote(self)+" docket "+command)
 	return err
 }
 
