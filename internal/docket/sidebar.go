@@ -47,6 +47,7 @@ type Row struct {
 	Empty     bool   // an area with no open items at any level
 	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
 	HotRow    bool   // the row is the one in the hotlist, not the one in its area
+	Label     string // a bay's row: the name it shows for the bay
 }
 
 // Sidebar is the state of the list: which items are shown, and where the
@@ -819,7 +820,8 @@ func (s *Sidebar) bayRows(item Item, depth int) []Row {
 	var rows []Row
 	for _, ref := range item.BayRefs() {
 		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
-			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
+			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Label: item.BayLabel(ref),
+			Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
 	}
 	return rows
 }
@@ -2216,11 +2218,11 @@ func baseSpans(r Row) []Span {
 	case r.Desk:
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
 	case r.Bay != "" && r.Gone:
-		return []Span{{indent + "↳ " + r.Bay + " (gone)", "dim"}}
+		return []Span{{indent + "↳ " + r.bayText() + " (gone)", "dim"}}
 	case r.Bay != "" && r.Waiting:
-		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.Bay, "bay"}}
+		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.bayText(), "bay"}}
 	case r.Bay != "":
-		return []Span{{indent + "↳ " + r.Bay, "bay"}}
+		return []Span{{indent + "↳ " + r.bayText(), "bay"}}
 	case r.Area:
 		fold := "▾"
 		if r.Folded {
@@ -2240,6 +2242,19 @@ func baseSpans(r Row) []Span {
 		spans = append(spans, Span{" (" + r.Level + ")", "dim"})
 	}
 	return spans
+}
+
+// bayText is the text of a bay's row: the bay's label, and in the hotlist
+// the item's name before it.
+func (r Row) bayText() string {
+	label := r.Label
+	if label == "" {
+		label = r.Bay
+	}
+	if item, _, ok := strings.Cut(r.Name, " "); ok && r.HotRow {
+		return item + " · " + label
+	}
+	return label
 }
 
 // WaitingMark is the mark of an item that needs the person. It is also
