@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -56,12 +57,13 @@ func runDocketInput(stdin string, args ...string) error {
 }
 
 func newStartCmd() *cobra.Command {
-	var dock, agent, branch string
+	var dock, agent, branch, role, prompt, promptFile string
 	var show bool
 	cmd := &cobra.Command{
 		Use:   "start <item>",
-		Short: "Start a session for a docket item that has no bay",
-		Long: `Start a session for a docket item that has no bay.
+		Short: "Start a session for a docket item",
+		Long: `Start a session for a docket item that has no bay, or with --role a
+second session for one that has.
 
 Creates a bay for the item, without leaving the current window, and starts
 an agent in it that begins from the item's record. The item is an open goal
@@ -75,12 +77,35 @@ or the dock all bays of its area are in, or else the current dock.
 
   bay start view-search               create the bay and start the agent
   bay start view-search --dock labs   in another dock
-  bay start --show view-search        what the agent would be given`,
+  bay start --show view-search        what the agent would be given
+
+With --role, starts a second session on an item that has a primary bay, in
+a bay of its own with that role. It does not take the item over: --prompt
+or --prompt-file is its first instruction, in place of the default one.
+Without --dock, the bay goes in the primary bay's dock.
+
+  bay start view-search --role review
+  bay start view-search --role implementer --prompt-file opening.txt`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if role == "" && (cmd.Flags().Changed("role") || cmd.Flags().Changed("prompt") || cmd.Flags().Changed("prompt-file")) {
+				return fmt.Errorf("--prompt and --prompt-file need --role, and a role is not empty")
+			}
 			s, err := newStarter(cmd.OutOrStdout())
 			if err != nil {
 				return err
+			}
+			if role != "" {
+				if prompt, err = readOpening(cmd, prompt, promptFile); err != nil {
+					return err
+				}
+				if show {
+					return s.showSecond(args[0], role, prompt)
+				}
+				if agent == "default" {
+					agent = ""
+				}
+				return s.startSecond(args[0], dock, agent, role, prompt)
 			}
 			if show {
 				return s.show(args[0])
@@ -103,6 +128,11 @@ or the dock all bays of its area are in, or else the current dock.
 	f.StringVar(&dock, "dock", "", "dock for the bay (default: the item's last or recommended one, its area's, or the current one)")
 	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
 	f.StringVar(&branch, "branch", "", "existing branch to start on (default: the default branch)")
+	f.StringVar(&role, "role", "", "start a second session, in a bay with this role, on an item that has a bay")
+	f.StringVar(&prompt, "prompt", "", "with --role: the first instruction, in place of the default one")
+	f.StringVar(&promptFile, "prompt-file", "", "with --role: a file that holds the first instruction; - for standard input")
+	cmd.MarkFlagsMutuallyExclusive("prompt", "prompt-file")
+	cmd.MarkFlagsMutuallyExclusive("role", "branch")
 	f.BoolVar(&show, "show", false, "print what the agent would be given, and change nothing")
 	return cmd
 }
@@ -168,31 +198,43 @@ func (c *startFactsCache) load() docket.StartFacts {
 
 // startResult is how a start in the background ended.
 type startResult struct {
-	item, note string
-	ok         bool
+	key, item, role, note string
+	bay                   string // the bay started, as dock/bay
+	ok                    bool
 }
 
-// startsInProgress holds the items whose session the list is starting.
+// startKey names a start, so that no start is asked for twice at once.
+func startKey(r docket.StartRequest) string { return r.Item + " " + r.Role }
+
+// startsInProgress holds the startKeys of the sessions the list is starting.
 type startsInProgress map[string]bool
 
 // begin reports whether the session in r may be started now, and what to
-// tell the person. It refuses an item whose start has not ended.
+// tell the person. It refuses a start that has not ended, and removes the
+// opening file of a start it refuses.
 func (s startsInProgress) begin(r docket.StartRequest) (note string, ok bool) {
-	if s[r.Item] {
+	if s[startKey(r)] {
+		removeOpenings(r.Opening)
 		return "a session for " + r.Item + " is already being started", false
 	}
-	s[r.Item] = true
+	s[startKey(r)] = true
 	return "starting a session for " + r.Item + " in " + r.Dock, true
 }
 
-// end ends the item's start, however it went.
-func (s startsInProgress) end(item string) { delete(s, item) }
+// end ends the start with the key, however it went.
+func (s startsInProgress) end(key string) { delete(s, key) }
 
 // startArgs are bay's arguments that start the session.
 func startArgs(r docket.StartRequest) []string {
 	args := []string{"start", r.Item, "--dock", r.Dock}
 	if r.Branch != "" {
 		args = append(args, "--branch="+r.Branch)
+	}
+	if r.Role != "" {
+		args = append(args, "--role="+r.Role)
+	}
+	if r.Opening != "" {
+		args = append(args, "--prompt-file="+r.Opening)
 	}
 	return args
 }
@@ -246,16 +288,20 @@ func unmergedBranch(repo, branch string) bool {
 	return err != nil || merged != tree
 }
 
+// startProgram returns the program that starts a session.
+var startProgram = os.Executable
+
 // startSession runs bay start as a process of its own session, so that it
 // goes on when the list ends. Its output goes to a file for the same
 // reason.
 func startSession(req docket.StartRequest) startResult {
-	r := startResult{item: req.Item}
+	r := startResult{key: startKey(req), item: req.Item, role: req.Role}
+	defer removeOpenings(req.Opening)
 	fail := func(text string) startResult {
 		r.note = "no session was started for " + req.Item + ": " + text
 		return r
 	}
-	self, err := os.Executable()
+	self, err := startProgram()
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -277,8 +323,20 @@ func startSession(req docket.StartRequest) startResult {
 		}
 		return fail(strings.TrimPrefix(text, "Error: "))
 	}
-	r.ok, r.note = true, text
+	r.ok, r.note, r.bay = true, text, startedBay(text)
 	return r
+}
+
+// startedRe matches the line in which launch names the bay it started.
+var startedRe = regexp.MustCompile(`(?m)^Started an agent on \S+ in (\S+?)(?: with the role \S+)?\.$`)
+
+// startedBay returns the bay, as dock/bay, that the output of bay start
+// names, or "".
+func startedBay(output string) string {
+	if m := startedRe.FindStringSubmatch(output); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // startPrompt is the first instruction of the agent started on an item.
@@ -335,7 +393,7 @@ func (s starter) start(name, dock, agent, branch string) error {
 	renames := docket.Renames(map[string]docket.Item{item.Name: item})
 	for _, b := range docket.BayLinksFromManifest(m) {
 		if b.Role == "" && docket.Renamed(b.Item, renames) == item.Name {
-			return fmt.Errorf("item %s already has a bay, %s; open an agent there", item.Name, b.Ref)
+			return fmt.Errorf("item %s already has a bay, %s; open an agent there, or start a second session with --role", item.Name, b.Ref)
 		}
 	}
 	prompt := startPrompt(item.Name)
@@ -349,23 +407,155 @@ func (s starter) start(name, dock, agent, branch string) error {
 		}
 		prompt += " The bay is on the branch " + branch + ", which holds earlier work on the item."
 	}
-	bay, err := s.eng.BayNew(engine.BayNewOptions{
-		Dock: dock, Item: item.Name, Agent: agent, RequireAgent: true,
-		Prompt: prompt, Background: true, Branch: branch,
-	})
+	return s.launch(item.Name, engine.BayNewOptions{Dock: dock, Agent: agent, Prompt: prompt, Branch: branch})
+}
+
+// launch creates a bay for the item as opts says, with an agent in it, and
+// records the bay on the item.
+func (s starter) launch(item string, opts engine.BayNewOptions) error {
+	opts.Item, opts.RequireAgent, opts.Background = item, true, true
+	bay, err := s.eng.BayNew(opts)
 	if bay == nil {
 		return err
 	}
 	if err != nil {
 		fmt.Fprintf(s.out, "Warning: %s\n", err)
 	}
-	ref := dock + "/" + bay.ID
-	if err := s.docket("", "site", item.Name, "bay", ref); err != nil {
+	ref := opts.Dock + "/" + bay.ID
+	site := []string{"site", item, "bay", ref}
+	as := ""
+	if opts.Role != "" {
+		site = append(site, "--role", opts.Role)
+		as = " with the role " + opts.Role
+	}
+	if err := s.docket("", site...); err != nil {
 		fmt.Fprintf(s.out, "Warning: the bay was started, but docket did not record it: %s\n", err)
 	}
-	if err := s.docket("", "log", item.Name, "An agent was started on this item in "+ref+"."); err != nil {
+	if err := s.docket("", "log", item, "An agent was started on this item in "+ref+as+"."); err != nil {
 		fmt.Fprintf(s.out, "Warning: %s\n", err)
 	}
-	fmt.Fprintf(s.out, "Started an agent on %s in %s.\n", item.Name, ref)
+	fmt.Fprintf(s.out, "Started an agent on %s in %s%s.\n", item, ref, as)
 	return nil
+}
+
+// openingLimit is the most bytes a first instruction can have once quoted for
+// the shell, where an apostrophe takes four. tmux refuses a command of 16 KB,
+// which also holds the agent's own arguments and the worktree's path.
+const openingLimit = 12000
+
+// checkOpening says why a first instruction cannot be given to an agent, or
+// returns nil when it can.
+func checkOpening(text string) error {
+	switch {
+	case text == "":
+		return fmt.Errorf("the first instruction is empty")
+	case strings.HasPrefix(text, "-"):
+		return fmt.Errorf("the first instruction begins with a dash, which the agent would take as an option")
+	case strings.ContainsRune(text, 0):
+		return fmt.Errorf("the first instruction holds a zero byte")
+	case len(shellQuote(text)) > openingLimit:
+		return fmt.Errorf("the first instruction has %d bytes when quoted for the shell, and the most is %d; put it in a file and write: Read <file> and follow it", len(shellQuote(text)), openingLimit)
+	case len(strings.Fields(text)) == 1:
+		return fmt.Errorf("the first instruction is one word, which the agent could take as one of its commands; write a sentence")
+	}
+	return nil
+}
+
+// readOpening returns the first instruction that --prompt or --prompt-file
+// gives, or "" when neither is given.
+func readOpening(cmd *cobra.Command, prompt, file string) (string, error) {
+	if !cmd.Flags().Changed("prompt") && !cmd.Flags().Changed("prompt-file") {
+		return "", nil
+	}
+	if cmd.Flags().Changed("prompt-file") {
+		var data []byte
+		var err error
+		if file == "-" {
+			data, err = io.ReadAll(cmd.InOrStdin())
+		} else {
+			data, err = os.ReadFile(file)
+		}
+		if err != nil {
+			return "", err
+		}
+		prompt = string(data)
+	}
+	prompt = strings.TrimSpace(prompt)
+	return prompt, checkOpening(prompt)
+}
+
+// secondPrompt is the first instruction of a second session on an item.
+func secondPrompt(item, role, primary string) string {
+	return fmt.Sprintf("You are the %s session for the docket item %s. Its primary session is in the bay %s. "+
+		"Run `docket show %s` and read its record for context. The primary session owns the record: do not change its State or Handoff. "+
+		"Do not begin work until you are given an instruction.", role, item, primary, item)
+}
+
+// second returns the item, its primary bay, and its bays that have the role.
+// It returns an error when a second session cannot start on the item.
+func (s starter) second(name, role string) (item docket.Item, primary string, same []string, err error) {
+	if err = engine.ValidateItemName(role); err != nil {
+		return
+	}
+	if item, err = s.item(name); err != nil {
+		return
+	}
+	if item.Status != "open" {
+		err = fmt.Errorf("item %s is closed", item.Name)
+		return
+	}
+	m, err := s.eng.LoadManifest()
+	if err != nil {
+		return
+	}
+	renames := docket.Renames(map[string]docket.Item{item.Name: item})
+	for _, b := range docket.BayLinksFromManifest(m) {
+		if docket.Renamed(b.Item, renames) != item.Name {
+			continue
+		}
+		switch b.Role {
+		case "":
+			primary = b.Ref
+		case role:
+			same = append(same, b.Ref)
+		}
+	}
+	if primary == "" {
+		err = fmt.Errorf("item %s has no primary bay; start its first session without --role", item.Name)
+	}
+	return
+}
+
+// showSecond prints a second session's first instruction, and changes
+// nothing.
+func (s starter) showSecond(name, role, prompt string) error {
+	item, primary, _, err := s.second(name, role)
+	if err != nil {
+		return err
+	}
+	if prompt == "" {
+		prompt = secondPrompt(item.Name, role, primary)
+	}
+	fmt.Fprintln(s.out, prompt)
+	return nil
+}
+
+// startSecond creates a bay with the role for an item that has a primary
+// bay, and starts an agent in it. With no dock, the primary bay's is used;
+// with no prompt, the default one.
+func (s starter) startSecond(name, dock, agent, role, prompt string) error {
+	item, primary, same, err := s.second(name, role)
+	if err != nil {
+		return err
+	}
+	if dock == "" {
+		dock, _, _ = strings.Cut(primary, "/")
+	}
+	if prompt == "" {
+		prompt = secondPrompt(item.Name, role, primary)
+	}
+	if len(same) > 0 {
+		fmt.Fprintf(s.out, "Item %s already has a bay with the role %s: %s.\n", item.Name, role, strings.Join(same, ", "))
+	}
+	return s.launch(item.Name, engine.BayNewOptions{Dock: dock, Agent: agent, Role: role, Prompt: prompt})
 }

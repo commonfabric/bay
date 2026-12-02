@@ -202,7 +202,7 @@ func (s *Sidebar) AskFinish(f Finish) {
 // Idle reports whether the list waits for no key of a prompt or a line
 // being typed.
 func (s *Sidebar) Idle() bool {
-	return s.pending == "" && !s.dropping && s.following == "" && !s.typing && !s.searching && !s.command
+	return s.pending == "" && s.second == nil && !s.dropping && s.following == "" && !s.typing && !s.searching && !s.command
 }
 
 // BayAsked returns the bay InspectBay is about.

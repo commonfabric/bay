@@ -222,6 +222,14 @@ func runStatus(name string, closing bool) error {
 	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
 	view := docket.NewPageView(name)
+	// In the docket view the page's bar shows its keys only while the
+	// keyboard is on the right side, so the page asks for reports of the
+	// pane gaining and losing the keyboard.
+	if dv, err := newDocketView(); err == nil && inDocketView() {
+		view.SetFocused(dv.HasKeyboard(true))
+		fmt.Print("\x1b[?1004h")
+		defer fmt.Print("\x1b[?1004l")
+	}
 	size := func() (width, height int) {
 		width, height, err := term.GetSize(fd)
 		if err != nil {
@@ -299,6 +307,11 @@ func runStatus(name string, closing bool) error {
 			if !ok || key == "ctrl-c" {
 				return nil
 			}
+			if key == "focus-in" || key == "focus-out" {
+				view.SetFocused(key == "focus-in")
+				draw()
+				continue
+			}
 			switch view.Key(key) {
 			case docket.PageRun:
 				req := view.Request()
@@ -333,4 +346,15 @@ func runStatus(name string, closing bool) error {
 		}
 		draw()
 	}
+}
+
+// inDocketView reports whether this program's pane is one the docket
+// view's right side shows.
+func inDocketView() bool {
+	pane := os.Getenv("TMUX_PANE")
+	if pane == "" {
+		return false
+	}
+	out, err := realTmux("display-message", "-p", "-t", pane, "#{session_name}")
+	return err == nil && strings.TrimSpace(out) == docket.AuxSession
 }

@@ -61,6 +61,7 @@ type Row struct {
 // Sidebar is the state of the list: which items are shown, and where the
 // cursor is. It has no terminal or tmux dependency.
 type Sidebar struct {
+	unfocused   bool // the keyboard is in another pane
 	items       map[string]Item
 	renames     map[string]string // each old name of an item, and the item's name now
 	rootOrder   []string          // the order of the items at the top of the tree
@@ -89,6 +90,7 @@ type Sidebar struct {
 	outcome     string            // "finished" or "dropped", once chosen
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
 	starting    *startPrompt      // what S asks; nil when it asks nothing
+	second      *secondPrompt     // what S asks for a second session; nil when it asks nothing
 	startFacts  StartFacts
 	startAsk    StartAsk     // what S asks once the branch has been checked
 	start       StartRequest // what StartSession asks for
@@ -842,6 +844,9 @@ const (
 	// CheckBranch asks the caller to find out whether the branch of
 	// StartAsk holds work that is not merged, and to call BranchChecked.
 	CheckBranch
+	// EditOpening asks the caller to have the person edit the opening of the
+	// second session that EditRequest names, and to call OpeningEdited.
+	EditOpening
 )
 
 // SiblingMove is a move of an item to just before or just after a sibling.
@@ -1092,7 +1097,7 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	if s.command && key == "@" {
-		s.command, s.pending, s.target = false, "@", ""
+		s.command, s.pending, s.target, s.second = false, "@", "", nil
 		return None
 	}
 	sent := map[string]string{"f5": "j", "f6": "k", "f7": " ", "f8": "s", "f9": "n", "f10": "p", "f11": "b"}[key]
@@ -1146,6 +1151,20 @@ func (s *Sidebar) key(key string) Action {
 		} else if sent == "" {
 			return s.mark(pending, key)
 		}
+	}
+	if p := s.second; p != nil {
+		if sent == "" {
+			open, action := p.key(key)
+			if action == StartSession {
+				s.start = p.request()
+			}
+			if !open {
+				s.second = nil
+			}
+			return action
+		}
+		// A key sent from the right side gives the question up.
+		s.second = nil
 	}
 	if s.dropping {
 		if sent == "" {
@@ -1312,6 +1331,9 @@ func (s *Sidebar) askStart() Action {
 	name, _, _ := strings.Cut(row.Name, " ")
 	if row.Desk {
 		name = RootItem
+	}
+	if s.second = newSecondPrompt(s.items, name, s.startFacts); s.second != nil {
+		return None
 	}
 	if s.notice = StartRefusal(s.items, name, s.startFacts); s.notice != "" {
 		return None
@@ -2058,6 +2080,8 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 		return keyQuestion{"mark this row:", "mark:", []string{"a-z", "marks", "esc", "cancels"}}, true
 	case s.pending == "'":
 		return keyQuestion{"go to a mark:", "go to:", []string{"a-z", "goes", "'", "back", "esc", "cancels"}}, true
+	case s.second != nil:
+		return s.second.question(), true
 	case s.pending == "S" && s.starting != nil:
 		return s.starting.question(), true
 	case s.pending == "x" && s.bayClose.Gone:
@@ -2101,6 +2125,18 @@ func (s *Sidebar) PromptMessage(hidden bool) string {
 // and back, (fbs) for all three.
 var levelTags = []string{"", "(fb)", "(fbs)"}
 
+// ListFocusHint and PageFocusHint are what the foot of the list and the
+// bar of a status page say while the keyboard is in another pane.
+const (
+	ListFocusHint = "Option-h to type here"
+	PageFocusHint = "Option-l to type here"
+)
+
+// SetFocused says whether the keyboard is in the list's pane. While it is
+// not, the foot names the key that brings it there in place of the key
+// that lists the list's keys.
+func (s *Sidebar) SetFocused(focused bool) { s.unfocused = !focused }
+
 // footPart is one part of the foot line. A part with a larger drop is
 // left out sooner when the line does not fit; a part with drop 0 stays.
 type footPart struct {
@@ -2110,8 +2146,9 @@ type footPart struct {
 
 // foot draws the line at the foot of the list in exactly width columns.
 //
-// On the left it reminds of the key that lists the keys, and says the
-// list's mode when that is not the default: the levels shown, a filter,
+// On the left it reminds of the key that lists the keys, or, while the
+// keyboard is in another pane, of the key that brings it here. It says the
+// list's mode there when that is not the default: the levels shown, a filter,
 // a search, every area unfolded. While a key waits for another key or for
 // typing, the left shows that instead; the keys a prompt accepts are
 // never left out, and the prompt's question gives way to them. On the right it repeats what the
@@ -2125,7 +2162,11 @@ func (s *Sidebar) foot(width int) []Span {
 	var left, right []footPart
 	add := func(drop int, spans ...Span) { left = append(left, footPart{spans, drop}) }
 	prompt := func(text string) { left = []footPart{{[]Span{{text, ""}}, 0}} }
-	add(4, keyHints("?", "help")...)
+	if s.unfocused {
+		add(4, Span{ListFocusHint, "dim"})
+	} else {
+		add(4, keyHints("?", "help")...)
+	}
 	if tag := levelTags[s.levels]; tag != "" {
 		add(3, Span{" " + tag, ""})
 	}

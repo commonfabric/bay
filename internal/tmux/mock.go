@@ -233,6 +233,14 @@ type Mock struct {
 	// code. method is "KillPane" / "KillWindow" / "KillSession".
 	OnKill func(method, target string)
 
+	// RespawnPaneErr, when set, is what RespawnPane returns.
+	RespawnPaneErr error
+
+	// ListPanesErr, when set, is what ListPanes returns. With NoPanes it
+	// returns no pane and no error.
+	ListPanesErr error
+	NoPanes      bool
+
 	// PaneSnapshotUnclear is the sessions PaneSnapshot cannot tell the marker of.
 	PaneSnapshotUnclear map[string]string
 	// PaneSnapshotErr, when set, is what PaneSnapshot returns.
@@ -669,7 +677,7 @@ func (m *Mock) RespawnPane(paneID string, cwd string, command string) error {
 	if _, ok := m.panes[paneID]; !ok {
 		return fmt.Errorf("pane %q not found", paneID)
 	}
-	return nil
+	return m.RespawnPaneErr
 }
 
 // LayoutString returns a parenthesized string representation of the
@@ -686,6 +694,12 @@ func (m *Mock) LayoutString(windowID string) (string, error) {
 
 func (m *Mock) ListPanes(windowID string) ([]Pane, error) {
 	m.record("ListPanes", windowID)
+	if m.ListPanesErr != nil {
+		return nil, m.ListPanesErr
+	}
+	if m.NoPanes {
+		return nil, nil
+	}
 	w, ok := m.windows[windowID]
 	if !ok {
 		return nil, fmt.Errorf("window %q not found", windowID)

@@ -90,6 +90,17 @@ type View struct {
 // that sends the list keys.
 func (v *View) ListTarget() string { return v.listTarget() }
 
+// HasKeyboard reports whether the keyboard is in the list's pane, or, for
+// right, in the right side. It is true when tmux cannot say.
+func (v *View) HasKeyboard(right bool) bool {
+	pane := v.listTarget()
+	if right {
+		pane = viewerPane
+	}
+	out, err := v.Tmux("display-message", "-p", "-t", pane, "#{pane_active}")
+	return err != nil || strings.TrimSpace(out) != "0"
+}
+
 // listTarget returns the tmux target of the list's pane.
 func (v *View) listTarget() string {
 	if v.ListPane != "" {

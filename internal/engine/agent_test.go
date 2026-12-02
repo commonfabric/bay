@@ -18,7 +18,7 @@ func TestBuildAgentCommand_QuotesArgs(t *testing.T) {
 	}
 
 	got, err := eng.buildAgentCommand("claude", eng.Config.Agents["claude"].Args,
-		eng.Config.Agents["claude"].LaunchArgs, false)
+		eng.Config.Agents["claude"].LaunchArgs, "", false)
 	if err != nil {
 		t.Fatalf("buildAgentCommand: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestBuildAgentCommand_QuotesArgs(t *testing.T) {
 	}
 
 	// Plain flags stay unquoted; tilde paths keep their leading word form.
-	got, err = eng.buildAgentCommand("claude", []string{"--config", "~/x.toml"}, nil, false)
+	got, err = eng.buildAgentCommand("claude", []string{"--config", "~/x.toml"}, nil, "", false)
 	if err != nil {
 		t.Fatalf("buildAgentCommand: %v", err)
 	}

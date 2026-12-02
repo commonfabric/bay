@@ -487,7 +487,7 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, s *manifest.Surface, tmux
 		}
 		agentName := *s.Agent
 		agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agentName, m)
-		agentCmd, err := e.buildAgentCommand(agentName, agentArgs, launchArgs, true)
+		agentCmd, err := e.buildAgentCommand(agentName, agentArgs, launchArgs, "", true)
 		if err != nil {
 			return err
 		}

@@ -599,6 +599,7 @@ func TestIdle(t *testing.T) {
 		"a prompt": func(s *Sidebar) { s.pending = "x" }, "a reason": func(s *Sidebar) { s.dropping = true },
 		"a follow-up": func(s *Sidebar) { s.following = "a" }, "a filter": func(s *Sidebar) { s.typing = true },
 		"a search": func(s *Sidebar) { s.searching = true }, "a command": func(s *Sidebar) { s.command = true },
+		"a second session": func(s *Sidebar) { s.second = &secondPrompt{} },
 	} {
 		s := closedList()
 		if !s.Idle() {

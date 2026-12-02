@@ -329,6 +329,21 @@ new item), or the dock all bays of its area are in, or else the current
 dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
+With `--role <role>`, `bay start` starts a second session on an item that
+already has a primary bay, such as a reviewer. It gets a bay of its own
+with that role, at the default branch, in the primary bay's dock unless
+`--dock` names another. Its first instruction is `--prompt <text>` or the
+contents of `--prompt-file <file>` (`-` for standard input). The default
+one tells it to read the item's record, to leave State and Handoff to the
+primary session, and to wait for an instruction. A session that must not
+read the record needs an instruction that says so. An item can have several
+bays with the same role; the command names those there are.
+`bay start --show <item> --role <role>` prints the instruction.
+An instruction is refused when it is empty, begins with a dash, is one
+word, holds a zero byte, or has more than 12,000 bytes once quoted for the
+shell, where an apostrophe takes four. Put a long one in a file and write
+"Read <file> and follow it".
+
 #### Lifecycle state
 
 A bay's session can record where the bay's work is with one mark, its
@@ -942,6 +957,7 @@ bay new --item <name> [--role <role>]    # create a bay with its item and role
 bay new --background                     # create a bay without switching to it
 bay spinoff <name> ...                   # move a topic to its own item and session
 bay start <item> [--dock <dock>]         # create the item's bay and start an agent
+bay start <item> --role <role> [--prompt <text> | --prompt-file <file>]  # start a second session
 bay start --show <item>                  # what an agent on the item would be given
 bay ls                                   # list bays in current dock
 bay ls --json                            # machine-readable bay list
@@ -1180,8 +1196,14 @@ session:
   empty on the desk's row, and left out of a pane of one or two lines. A
   search that matches a title only is highlighted there.
 
-  The dim line at the foot of the list is not a row. It reads `? help`,
-  and it says the list's mode only when that is not the default: `(fb)`
+  The dim line at the foot of the list is not a row. It reads `? help`
+  while the keyboard is in the list. While the keyboard is in another
+  pane, or the terminal is not the window in front, it reads
+  `Option-h to type here` in place of `? help`. A status page does the same
+  with its line of keys, which reads `Option-l to type here` while the
+  keyboard is elsewhere. So only the pane that takes what you type shows
+  its keys. This needs tmux's `focus-events` option to be on; with it
+  off, both panes always show their keys. The line also says the list's mode only when that is not the default: `(fb)`
   when the front and back levels are shown and `(fbs)` when shelved items
   are shown too, a filter, a search (`/text 2 of 5`), or that every area
   is unfolded. At its right end it repeats what the desk's row says, so
@@ -1351,7 +1373,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
 | `X` | On a bay's row, the same as `x`: the prompt names all that closing the bay loses, and `y` closes it only while the bay holds what was shown. `y` does nothing while the list is too small, or too narrow, to show all of it. When what it would lose cannot be checked, neither key closes the bay; the notice names the `bay close` command to run in a terminal, where `--force` closes it anyway |
-| `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on an item that has a bay of its own, on a closed item and on the desk. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row |
+| `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the cursor goes to the new bay's row, which an area has only while `B` shows all bays |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
 | `o` | On a row of the hotlist, go to the same row in its area. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On a row in an area that is in the hotlist, go to its row in the hotlist. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
