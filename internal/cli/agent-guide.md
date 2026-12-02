@@ -1004,17 +1004,23 @@ and keeps what it found in `docket-activity.json` in bay's data folder.
 
 #### `bay docket status <item>`
 
-Print the status page of a docket item or area: its mark beside its state
-in words, the State section of its record, the open questions, trials and
-decisions made without the person, each bay with its lifecycle state, what
-is left (`docket set <item> --remaining`), and what finished in the last
-seven days. An area's page gathers the same from the items beneath it. It
-begins with the Purpose section of the area's record and, under "Needs
-you, in order", one numbered line for each item that asks something of the
-person, saying what is needed. The items whose session stopped with nothing
-asked follow in a list of their own, each with what its record says is
-left. The page of `_root` is the page for the whole tree, which begins with the
-alerts (`docket alert`). In a terminal the page stays open and takes keys;
+Print the status page of a docket item or area. The page begins with the
+item's mark beside its state in words, then "Where this stands" (the first
+lines of the State section of its record), "Decide" (each open question,
+whole and in its parts: what is asked, context, options, recommendation),
+"Acknowledge" (each major decision made without the person, and a count of
+the others) and "Try" (each open trial). Each bay with its lifecycle state,
+what is left (`docket set <item> --remaining`) and what finished in the
+last seven days follow. An area's page takes into those sections what each
+child raises: the open questions and trials and the major decisions of the
+child and of the items beneath it, at most five for a child. Under "From
+below" it has one line for each child. A decision is major when it was
+recorded with `docket decided --weight major`, or its text begins
+"EXCEPTION TO A STATED RULE"; one recorded with `--weight minor` is never
+shown on a page. A question is laid out in parts when its text names them
+("Context:", "Options:" with "(a)", "(b)", "Recommendation:"), so write
+questions that way. The page of `_root` is the page for the whole tree,
+which begins with the alerts (`docket alert`). In a terminal the page stays open and takes keys;
 with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on
 the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
