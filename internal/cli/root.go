@@ -339,6 +339,7 @@ func NewRootCmd(version string) *cobra.Command {
 		prepareWorkerCmd,
 		describeWorkerCmd,
 		newAgentSessionCmd(), // hidden, for agents' hooks
+		newHeadlessRunnerCmd(),
 	)
 
 	agentGuideCmd := newAgentGuideCmd()

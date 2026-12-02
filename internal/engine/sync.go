@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/tmux"
 )
@@ -278,7 +280,12 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 			e.clearPendingClose(o.dock, o.bay)
 			continue
 		}
-		if err := e.BayClose(o.dock, o.bay, false); err != nil {
+		// A running review keeps the close pending without waiting on
+		// its lock; a later pass tries again.
+		if e.reviewBlocksClose(o.dock, o.bay) {
+			continue
+		}
+		if err := e.BayClose(o.dock, o.bay, false); err != nil && !errors.Is(err, headless.ErrCloseBlocked) {
 			e.clearPendingClose(o.dock, o.bay)
 			e.recordRefusedClose(o.dock, o.bay, err)
 		}

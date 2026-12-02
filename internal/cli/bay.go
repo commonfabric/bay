@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -282,7 +283,12 @@ func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask
 	if !closeForce && rows > 0 {
 		return fmt.Errorf("%s:%s is kept: there is no terminal to ask in", dockName, bayID)
 	}
-	return eng.BayClose(dockName, bayID, closeForce)
+	err := eng.BayClose(dockName, bayID, closeForce)
+	if errors.Is(err, engine.ErrBayClosedMeanwhile) {
+		fmt.Fprintf(os.Stderr, "bay %s: %v\n", bayID, engine.ErrBayClosedMeanwhile)
+		return nil
+	}
+	return err
 }
 
 // closeByKey is the close of Option+Shift+W ('bay close --tap'). A worktree
