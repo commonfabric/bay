@@ -1114,13 +1114,16 @@ session:
 - The right side shows the bay window of the item chosen in the list, with
   all of that window's panes. An item with no bay window shows its status
   page, and `s` shows the status page of any row (see below).
+  The row of an item with more than one bay always shows the item's status
+  page. Each bay has a row of its own below it, which shows that bay's
+  window.
   Closing a bay with `bay close` takes the bay off the docket items that
   name it and notes it in each item's history. `docket doctor` lists the
   open items whose bay does not exist or has no window.
   An area that has a bay of its own shows that bay. An area without one
   shows its status page.
-  When the cursor is on an item that lists its bays, the row that the
-  right side shows is shaded grey.
+  When `B` lists the one bay of an item and the cursor is on the item, the
+  bay's row is shaded grey: it is the row that the right side shows.
   When the cursor is on a row of the hotlist, the row in the tree that `o`
   goes to has a dim grey background. When the cursor is on a row in the tree
   that is in the hotlist, its hotlist row has it. A row that is not in the
@@ -1237,7 +1240,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + back, then front + back + shelved |
-| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page |
+| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page, and so does the row of an item with more than one bay |
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |

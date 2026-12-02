@@ -717,14 +717,25 @@ func (s *Sidebar) Current() Row { return s.rows[s.cursor] }
 
 // Shown returns the row the right side shows for the row under the
 // cursor. For an area with a bay of its own that is the area as a row for
-// that bay. For any other row it is the row under the cursor; an area
-// with no bay shows its status page.
+// that bay. For an item with more than one bay it is the item with no
+// bay, which shows its status page: each bay's own row shows that bay's
+// window. For any other row it is the row under the cursor; an area with
+// no bay shows its status page.
 func (s *Sidebar) Shown() Row {
 	row := s.rows[s.cursor]
 	if row.Area && len(row.Bays) > 0 {
 		return Row{Name: row.Name, Title: row.Title, Bays: row.Bays}
 	}
+	if row.severalBays() {
+		row.Bays = nil
+	}
 	return row
+}
+
+// severalBays reports whether the row is an item's own row and the item
+// has more than one bay.
+func (r Row) severalBays() bool {
+	return !r.Area && !r.Desk && r.Bay == "" && len(r.Bays) > 1
 }
 
 // Action is what the caller must do after a key.
@@ -822,8 +833,7 @@ func (s *Sidebar) listsBays(k int) bool {
 
 // moveToItem moves the cursor to the next row in the direction of delta
 // that is neither an area nor an item followed by a row for each of its
-// bays, and reports whether there was one. Such an item's row shows the
-// same window as the row of its first bay.
+// bays, and reports whether there was one.
 func (s *Sidebar) moveToItem(delta int) bool {
 	for k := s.cursor + delta; k >= 0 && k < len(s.rows); k += delta {
 		if !s.rows[k].Area && !s.listsBays(k) {
@@ -1010,6 +1020,11 @@ func (s *Sidebar) key(key string) Action {
 			name := s.target
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
+				// The window of an item with more than one bay is on
+				// the row of its first bay.
+				if s.Current().severalBays() && s.listsBays(s.cursor) {
+					s.cursor++
+				}
 				return Window
 			}
 		case key == "esc":
@@ -2122,7 +2137,8 @@ func keyHints(pairs ...string) []Span {
 
 // shownRow is the index of the row whose window the right side shows, or
 // -1 when that row is not in the list, as under a folded area. For an
-// item followed by a row for each of its bays it is the first bay's row.
+// item with one bay that is followed by a row for the bay, it is the
+// bay's row.
 func (s *Sidebar) shownRow() int {
 	name := s.showing
 	if name == "" {
@@ -2132,7 +2148,7 @@ func (s *Sidebar) shownRow() int {
 		if r.Name != name || r.HotRow {
 			continue
 		}
-		if s.listsBays(k) {
+		if s.listsBays(k) && !r.severalBays() {
 			return k + 1
 		}
 		return k
