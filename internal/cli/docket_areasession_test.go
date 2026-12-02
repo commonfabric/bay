@@ -209,93 +209,161 @@ func TestAreaSessionLines(t *testing.T) {
 	unsure.Done, unsure.Unsure, unsure.Note = true, true, "z"
 	fromDocketFailed.Done, fromDocketFailed.From, fromDocketFailed.Note = true, fromDocket, "x"
 	earlier := tellStatus{ID: "m0", Area: "tooling", From: fromMike, At: now.Add(-time.Hour).Unix(), Done: true, Note: "y"}
-	none := tellStatus{}
+	none := tellMessages{}
+	b9 := areaSession{Ref: "bay/b9", Pane: "%1"}
 	cases := []struct {
-		area         string
-		s            areaSession
-		found        bool
-		last, unsent tellStatus
-		reports      int
-		want         string
+		area    string
+		s       areaSession
+		found   bool
+		msgs    tellMessages
+		reports int
+		want    string
 	}{
-		{"tooling", areaSession{}, false, none, none, 0, "area session: not known yet"},
-		{"tooling", areaSession{}, true, none, none, 0, "no area session; t starts one"},
-		{"tooling", areaSession{Ref: "bay/b9"}, true, none, none, 0, "no agent in bay/b9; t starts one"},
-		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Working: true}, true, none, none, 0, "area session: working"},
-		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Active: now.Add(-2 * time.Hour)}, true, none, none, 3, "area session: waiting, active 2h ago|3 reports"},
-		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Working: true}, true, given, none, 1, "area session: working|message of 10:41: told the session in bay/b9|1 report"},
-		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1"}, true, pending, none, 0, "area session: waiting|message of 10:41: being given"},
-		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1"}, true, stopped, none, 0, "area session: waiting|message of 10:41: the process giving it stopped part-way; whether it arrived is being checked"},
-		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1"}, true, unsure, none, 0, "area session: waiting|message of 10:41 may not have arrived: z"},
-		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1"}, true, failed, failed, 0, "area session: waiting|message of 10:41 not given: the session in bay/b9 was not told, because its input box holds typed text; t types it again"},
-		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1"}, true, fromDocketFailed, earlier, 0, "area session: waiting|message of 10:41 not given: x|earlier message of 09:42 not given: y; t types it again"},
-		{docket.RootItem, areaSession{Pane: "%7", Active: now.Add(-3 * time.Hour)}, true, none, none, 0, "desk session: waiting, active 3h ago"},
-		{docket.RootItem, areaSession{}, true, none, none, 0, "no desk session; t starts one"},
+		{"tooling", areaSession{}, false, none, 0, "area session: not known yet"},
+		{"tooling", areaSession{}, true, none, 0, "no area session; t starts one"},
+		{"tooling", areaSession{Ref: "bay/b9"}, true, none, 0, "no agent in bay/b9; t starts one"},
+		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Working: true}, true, none, 0, "area session: working"},
+		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Active: now.Add(-2 * time.Hour)}, true, none, 3, "area session: waiting, active 2h ago|3 reports"},
+		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Working: true}, true, tellMessages{Last: given}, 1, "area session: working|message of 10:41: told the session in bay/b9|1 report"},
+		{"tooling", b9, true, tellMessages{Last: pending}, 0, "area session: waiting|message of 10:41: being given"},
+		{"tooling", b9, true, tellMessages{Last: stopped}, 0, "area session: waiting|message of 10:41: the process giving it stopped part-way; whether it arrived is being checked"},
+		{"tooling", b9, true, tellMessages{Last: unsure, Undelivered: 2}, 0, "area session: waiting|message of 10:41 may not have arrived: z|2 other messages of the last day not delivered; they are in " + tellFile("tooling", ".log")},
+		{"tooling", b9, true, tellMessages{Last: failed, Offered: failed}, 0, "area session: waiting|message of 10:41 not given: the session in bay/b9 was not told, because its input box holds typed text; t types it again"},
+		{"tooling", b9, true, tellMessages{Last: fromDocketFailed, Offered: earlier, Undelivered: 1}, 0, "area session: waiting|message of 10:41 not given: x|earlier message of 09:42 not given: y; t types it again|1 other message of the last day not delivered; it is in " + tellFile("tooling", ".log")},
+		{docket.RootItem, areaSession{Pane: "%7", Active: now.Add(-3 * time.Hour)}, true, none, 0, "desk session: waiting, active 3h ago"},
+		{docket.RootItem, areaSession{}, true, none, 0, "no desk session; t starts one"},
 	}
 	for _, c := range cases {
-		got := strings.Join(areaSessionLines(c.area, c.s, c.found, c.last, c.unsent, c.reports, now), "|")
+		got := strings.Join(areaSessionLines(c.area, c.s, c.found, c.msgs, c.reports, now), "|")
 		if got != c.want {
 			t.Errorf("%+v:\n got  %q\n want %q", c.s, got, c.want)
 		}
 	}
 }
 
-func TestRunTellSettlesAndKeepsWhatWasNotGiven(t *testing.T) {
+// tellLogStates is each message in the area's log as id=outcome.
+func tellLogStates(area string) string {
+	var out []string
+	for _, st := range readTellLog(area) {
+		state := "pending"
+		switch {
+		case st.OK:
+			state = "ok"
+		case st.Unsure:
+			state = "unsure"
+		case st.Done:
+			state = "not-given"
+		}
+		out = append(out, st.ID+"="+state)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestRunTellKeepsALogOfMessages(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
-	recent := areaSession{Ref: "bay/b9", Pane: "%1", Conversation: "c1", Active: now}
+	session := areaSession{Ref: "bay/b9", Pane: "%1", Conversation: "c1", Active: now}
 	sent := tellStatus{ID: "m1", Area: "tooling", Text: "hello", From: fromMike, At: now.Unix()}
-	if st := lastMessage("tooling", sent, now); st.Done || st.Text != "hello" {
-		t.Errorf("before the command writes: %+v", st)
+	if m := pageMessages("tooling", sent, now); m.Last.Done || m.Last.Text != "hello" {
+		t.Errorf("before the command writes: %+v", m.Last)
 	}
-	if st := lastMessage("tooling", sent, now.Add(sentSilence+time.Second)); !st.Done || st.OK {
-		t.Errorf("long after: %+v", st)
+	if m := pageMessages("tooling", sent, now.Add(sentSilence+time.Second)); !m.Last.Done || m.Last.OK || m.Offered.ID != "m1" {
+		t.Errorf("long after: %+v", m)
 	}
 
-	f := &fakeTeller{found: recent, notTold: "its pane is in tmux's copy mode"}
+	// A refused message is offered again, and given again under its id.
+	f := &fakeTeller{found: session, notTold: "its pane is in tmux's copy mode"}
 	te := f.teller(time.Now(), true)
 	if r, err := runTell(te, "tooling", "hello", fromMike, "m1"); err != nil || r.OK {
 		t.Fatalf("runTell: %+v, %v", r, err)
 	}
-	if got := unsentMessage("tooling", tellStatus{}); got != "hello" {
-		t.Errorf("unsent = %q", got)
-	}
-	r, _ := runTell(te, "tooling", "hello", fromMike, "m1")
-	if len(f.calls) != 1 || !strings.Contains(r.Note, "given earlier") {
-		t.Errorf("rerun: %q, %+v", f.calls, r)
+	if m := pageMessages("tooling", tellStatus{}, time.Now()); m.Offered.Text != "hello" {
+		t.Errorf("offered = %+v", m.Offered)
 	}
 	f.notTold = ""
 	if _, err := runTell(te, "tooling", "a notice", fromDocket, "m2"); err != nil {
 		t.Fatal(err)
 	}
-	if got := unsentMessage("tooling", tellStatus{}); got != "hello" {
-		t.Errorf("unsent after a notice = %q", got)
+	if m := pageMessages("tooling", tellStatus{}, time.Now()); m.Offered.ID != "m1" {
+		t.Errorf("offered after a notice = %+v", m.Offered)
 	}
-	if _, err := runTell(te, "tooling", "hello again", fromMike, "m3"); err != nil {
-		t.Fatal(err)
+	if r, err := runTell(te, "tooling", "hello, edited", fromMike, "m1"); err != nil || !r.OK {
+		t.Fatalf("given again: %+v, %v", r, err)
 	}
-	if got := unsentMessage("tooling", tellStatus{}); got != "" {
-		t.Errorf("unsent after a given message = %q", got)
+	if m := pageMessages("tooling", tellStatus{}, time.Now()); m.Offered.ID != "" || m.Undelivered != 0 {
+		t.Errorf("after it was given: %+v", m)
 	}
 
-	// A run that stopped while typing is settled by the next run, whatever
-	// its message, before that message is given.
-	f = &fakeTeller{found: recent, holds: true}
+	// P: an earlier message's id is checked against the whole log, not
+	// only the last message.
+	f.calls = nil
+	if r, _ := runTell(te, "tooling", "hello, edited", fromMike, "m1"); len(f.calls) != 0 || !strings.Contains(r.Note, "given earlier") {
+		t.Errorf("rerun of an earlier message: %q, %+v", f.calls, r)
+	}
+	if got := tellLogStates("tooling"); got != "m1=ok m2=ok" {
+		t.Errorf("log = %s", got)
+	}
+}
+
+func TestRunTellNeverTypesAnOldMessage(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	session := areaSession{Ref: "bay/b9", Pane: "%1", Conversation: "c1", Active: now}
+	yesterday := time.Now().Add(-20 * time.Hour).Unix()
+	// Q: a message from yesterday whose run stopped before it wrote an
+	// attempt; and R: one whose run stopped after it began typing.
+	for _, st := range []tellStatus{
+		{ID: "q", Area: "tooling", Text: "yesterday", From: fromMike, At: yesterday, PID: 999999},
+		{ID: "r", Area: "tooling", Text: "typing", From: fromMike, At: yesterday, PID: 999999, Attempt: &attempt{Kind: kindType, Conversation: "c1", At: yesterday}},
+	} {
+		if err := writeTellStatus(st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(tellFile("tooling", ".log.999999.tmp"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeTeller{found: session}
+	if _, err := runTell(f.teller(time.Now(), true), "tooling", "today", fromMike, "m"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.calls, "|"); got != "tell %1 today" {
+		t.Errorf("calls = %q", got)
+	}
+	// R: the settled outcome is kept beside the new message's.
+	if got := tellLogStates("tooling"); got != "q=not-given r=unsure m=ok" {
+		t.Errorf("log = %s", got)
+	}
+	m := pageMessages("tooling", tellStatus{}, time.Now())
+	if m.Last.ID != "m" || m.Offered.ID != "q" || m.Undelivered != 1 {
+		t.Errorf("page: %+v", m)
+	}
+	if _, err := os.Stat(tellFile("tooling", ".log.999999.tmp")); err == nil {
+		t.Error("a half-written file of an ended process was left")
+	}
+
+	// A recent stopped message is settled from the session as found now.
+	f = &fakeTeller{found: session, holds: true}
 	stoppedAt := attempt{Kind: kindType, Conversation: "c1", At: time.Now().Unix()}
-	if err := writeTellStatus(tellStatus{ID: "m4", Area: "tooling", Text: "x y", From: fromMike, At: now.Unix(), PID: 999999, Attempt: &stoppedAt}); err != nil {
+	if err := writeTellStatus(tellStatus{ID: "s", Area: "tooling", Text: "x y", From: fromMike, At: time.Now().Unix(), PID: 999999, Attempt: &stoppedAt}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(tellFile("tooling", ".json.999999.tmp"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runTell(f.teller(time.Now(), true), "tooling", "later", fromMike, "m5"); err != nil {
+	if _, err := runTell(f.teller(time.Now(), true), "tooling", "later", fromMike, "t"); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(f.calls, "|"); got != "tell %1 later" {
 		t.Errorf("settled: %q", got)
 	}
-	if _, err := os.Stat(tellFile("tooling", ".json.999999.tmp")); err == nil {
-		t.Error("a half-written file of an ended process was left")
+	if got := tellLogStates("tooling"); got != "q=not-given r=unsure m=ok s=ok t=ok" {
+		t.Errorf("log = %s", got)
+	}
+
+	// Messages older than a day leave the log.
+	if err := pruneTellLog("tooling", time.Now().Add(5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tellLogStates("tooling"); got != "m=ok s=ok t=ok" {
+		t.Errorf("after pruning: %s", got)
 	}
 }
 

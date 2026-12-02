@@ -1287,7 +1287,11 @@ twice. Messages to one area
 are given one at a time. Under the session's line the page shows what
 came of the last message, such as `message of 10:42: told the session in
 bay/b12`, or `message of 10:42 not given: ...; t types it again`. In that
-case `t` starts the line with the message, so it is not lost. While the
+case `t` starts the line with the message, so it is not lost, and what you
+send from it takes that message's place. A message that may have arrived
+(`may not have arrived: ...`) is not offered again: look at the session
+first. The page also counts other messages of the last day that were not
+delivered; they are listed in `~/.local/share/bay/area-tell/<area>.log`. While the
 role file is missing, `t` sends nothing and says where the draft is.
 
 Reports need a docket that has the `report` command (on docket's

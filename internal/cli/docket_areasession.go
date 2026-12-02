@@ -592,50 +592,93 @@ type tellStatus struct {
 	Attempt *attempt `json:"attempt,omitempty"`
 }
 
-// tellDir is where the status of each area's last message and its lock
-// are kept.
+// tellDir is where each area's log of messages and its lock are kept.
 func tellDir() string { return filepath.Join(bayPaths().DataDir, "area-tell") }
 
-// tellFile is the area's file with the ending ext: ".json" for its last
-// message, ".unsent.json" for the last message from the page that was not
-// given, and ".lock" for its lock.
+// tellFile is the area's file with the ending ext: ".log" for its log of
+// messages and ".lock" for its lock.
 func tellFile(area, ext string) string { return filepath.Join(tellDir(), area+ext) }
 
-// readTellStatus returns the status of the last message to area.
-func readTellStatus(area string) (tellStatus, bool) {
-	return readTellFile(area, ".json")
-}
+// tellKeep is how long a message stays in its area's log.
+const tellKeep = 24 * time.Hour
 
-// readTellFile returns the status in the area's file with the ending ext.
-func readTellFile(area, ext string) (tellStatus, bool) {
-	data, err := os.ReadFile(tellFile(area, ext))
+// readTellLog returns the messages to area, each as its last line in the
+// log, in the order they were first written. A line that cannot be read,
+// as one cut short when its writer was killed, is skipped.
+func readTellLog(area string) []tellStatus {
+	data, err := os.ReadFile(tellFile(area, ".log"))
 	if err != nil {
-		return tellStatus{}, false
+		return nil
 	}
-	var st tellStatus
-	if json.Unmarshal(data, &st) != nil || st.Area != area {
-		return tellStatus{}, false
+	var msgs []tellStatus
+	at := map[string]int{}
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		var st tellStatus
+		if json.Unmarshal(line, &st) != nil || st.Area != area || st.ID == "" {
+			continue
+		}
+		if i, ok := at[st.ID]; ok {
+			msgs[i] = st
+			continue
+		}
+		at[st.ID] = len(msgs)
+		msgs = append(msgs, st)
 	}
-	return st, true
+	return msgs
 }
 
-// writeTellStatus replaces the status of the last message to its area.
+// findTell returns the message id in msgs.
+func findTell(msgs []tellStatus, id string) (tellStatus, bool) {
+	for _, st := range msgs {
+		if st.ID == id {
+			return st, true
+		}
+	}
+	return tellStatus{}, false
+}
+
+// writeTellStatus adds st to the log of its area, as one line written at
+// once, so that the log holds every change to every message.
 func writeTellStatus(st tellStatus) error {
-	return writeTellFile(st, ".json")
-}
-
-// writeTellFile replaces the area's file with the ending ext with st.
-func writeTellFile(st tellStatus, ext string) error {
 	if err := os.MkdirAll(tellDir(), 0o755); err != nil {
 		return err
 	}
 	data, _ := json.Marshal(st)
-	tmp := tellFile(st.Area, fmt.Sprintf("%s.%d.tmp", ext, os.Getpid()))
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	f, err := os.OpenFile(tellFile(st.Area, ".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(data, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// pruneTellLog rewrites the area's log without the messages sent more than
+// tellKeep before now, when it holds any. It runs under the area's lock.
+func pruneTellLog(area string, now time.Time) error {
+	msgs := readTellLog(area)
+	kept := msgs[:0:0]
+	for _, st := range msgs {
+		if now.Sub(time.Unix(st.At, 0)) <= tellKeep {
+			kept = append(kept, st)
+		}
+	}
+	if len(kept) == len(msgs) {
+		return nil
+	}
+	var buf bytes.Buffer
+	for _, st := range kept {
+		data, _ := json.Marshal(st)
+		buf.Write(append(data, '\n'))
+	}
+	tmp := tellFile(area, fmt.Sprintf(".log.%d.tmp", os.Getpid()))
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, tellFile(st.Area, ext)); err != nil {
+	if err := os.Rename(tmp, tellFile(area, ".log")); err != nil {
 		os.Remove(tmp)
 		return err
 	}
@@ -692,10 +735,13 @@ func newTellID() string {
 }
 
 // runTell gives the message under the area's lock, and records its
-// progress and its outcome in the area's status file. A message whose id
-// is already done is not given again. A message that an earlier run
-// stopped giving part-way is settled first: holding the lock means that
-// run has ended.
+// progress and its outcome in the area's log. Holding the lock means that
+// no other run is giving a message to the area, so a message in the log
+// that is not done was stopped part-way; those are settled first.
+//
+// A message whose id is in the log is given again only when its outcome
+// is that it was not given, and then with text in place of its old text.
+// A message that may have arrived, or that was given, is not given again.
 func runTell(t areaTeller, area, text, from, id string) (tellResult, error) {
 	release, err := holdTellLock(area)
 	if err != nil {
@@ -703,22 +749,53 @@ func runTell(t areaTeller, area, text, from, id string) (tellResult, error) {
 	}
 	defer release()
 	removeStaleTemps(area)
-	if st, ok := readTellStatus(area); ok && !st.Done {
-		r, err := giveTell(t, st, st.Attempt)
+	now := t.now()
+	if err := pruneTellLog(area, now); err != nil {
+		return tellResult{}, fmt.Errorf("the log of messages to %s cannot be written: %w", areaLabel(area), err)
+	}
+	var settled *tellResult
+	for _, st := range readTellLog(area) {
+		if st.Done {
+			continue
+		}
+		r, err := settleTell(t, st, now)
 		if st.ID == id {
-			return r, err
+			if err != nil {
+				return r, err
+			}
+			settled = &r
 		}
 	}
-	if st, ok := readTellStatus(area); ok && st.ID == id && st.Done {
+	if settled != nil {
+		return *settled, nil
+	}
+	if st, ok := findTell(readTellLog(area), id); ok && (st.OK || st.Unsure) {
 		return tellResult{OK: st.OK, Unsure: st.Unsure, Note: st.Note + " (given earlier)"}, nil
 	}
-	return giveTell(t, tellStatus{ID: id, Area: area, Text: text, From: from, At: time.Now().Unix()}, nil)
+	return giveTell(t, tellStatus{ID: id, Area: area, Text: text, From: from, At: now.Unix()}, nil)
+}
+
+// settleTell finishes a message whose run stopped part-way. One sent more
+// than resumeLimit ago is never typed or started: it is recorded as not
+// given when no attempt was written for it, and as possibly arrived when
+// one was.
+func settleTell(t areaTeller, st tellStatus, now time.Time) (tellResult, error) {
+	sent := time.Unix(st.At, 0)
+	if now.Sub(sent) <= resumeLimit {
+		return giveTell(t, st, st.Attempt)
+	}
+	r := tellResult{Note: "the process giving it stopped " + ago(now, sent) + " ago, before it began, which is too long ago to give it now"}
+	if st.Attempt != nil {
+		r = tellResult{Unsure: true, Note: "the process giving it stopped part-way " + ago(now, sent) + " ago, which is too long ago to finish it; look at the session before sending it again"}
+	}
+	st.Done, st.OK, st.Unsure, st.Note, st.Attempt = true, false, r.Unsure, r.Note, nil
+	return r, writeTellStatus(st)
 }
 
 // giveTell gives the message of st, or settles it from resume, and records
-// what it is about to do and the outcome in the area's status file.
+// what it is about to do and the outcome in the area's log.
 func giveTell(t areaTeller, st tellStatus, resume *attempt) (tellResult, error) {
-	st.PID, st.Done = os.Getpid(), false
+	st.PID, st.Done, st.OK, st.Unsure, st.Note = os.Getpid(), false, false, false, ""
 	if err := writeTellStatus(st); err != nil {
 		return tellResult{}, fmt.Errorf("the progress of the message cannot be written: %w", err)
 	}
@@ -732,14 +809,6 @@ func giveTell(t areaTeller, st tellStatus, resume *attempt) (tellResult, error) 
 		st.Note = err.Error()
 	}
 	_ = writeTellStatus(st)
-	if st.From == fromMike {
-		switch {
-		case st.OK:
-			os.Remove(tellFile(st.Area, ".unsent.json"))
-		case !st.Unsure:
-			_ = writeTellFile(st, ".unsent.json")
-		}
-	}
 	return r, err
 }
 
@@ -818,9 +887,10 @@ func sendTell(area, text, id, from string) error {
 // --- The lines the status page shows ---
 
 // areaSessionLines are the lines an area's page or the desk's page shows
-// about its session, its last message, the last message from the page
-// that was not given when that is an earlier one, and its reports.
-func areaSessionLines(area string, s areaSession, found bool, last, unsent tellStatus, reports int, now time.Time) []string {
+// about its session, its last message, the message t offers again when
+// that is an earlier one, the count of other messages not delivered, and
+// its reports.
+func areaSessionLines(area string, s areaSession, found bool, msgs tellMessages, reports int, now time.Time) []string {
 	desk := area == docket.RootItem
 	who := "area session: "
 	if desk {
@@ -844,7 +914,7 @@ func areaSessionLines(area string, s areaSession, found bool, last, unsent tellS
 		state = who + "waiting, active " + ago(now, s.Active) + " ago"
 	}
 	lines := []string{state}
-	if last.Area == area && last.At > 0 {
+	if last := msgs.Last; last.Area == area && last.At > 0 {
 		at := time.Unix(last.At, 0).Format("15:04")
 		switch {
 		case last.stopped():
@@ -855,14 +925,20 @@ func areaSessionLines(area string, s areaSession, found bool, last, unsent tellS
 			lines = append(lines, "message of "+at+": "+last.Note)
 		case last.Unsure:
 			lines = append(lines, "message of "+at+" may not have arrived: "+last.Note)
-		case last.From == fromMike:
+		case last.ID == msgs.Offered.ID:
 			lines = append(lines, "message of "+at+" not given: "+last.Note+"; t types it again")
 		default:
 			lines = append(lines, "message of "+at+" not given: "+last.Note)
 		}
 	}
-	if unsent.ID != "" && unsent.ID != last.ID {
-		lines = append(lines, "earlier message of "+time.Unix(unsent.At, 0).Format("15:04")+" not given: "+unsent.Note+"; t types it again")
+	if o := msgs.Offered; o.ID != "" && o.ID != msgs.Last.ID {
+		lines = append(lines, "earlier message of "+time.Unix(o.At, 0).Format("15:04")+" not given: "+o.Note+"; t types it again")
+	}
+	switch {
+	case msgs.Undelivered == 1:
+		lines = append(lines, "1 other message of the last day not delivered; it is in "+tellFile(area, ".log"))
+	case msgs.Undelivered > 1:
+		lines = append(lines, fmt.Sprintf("%d other messages of the last day not delivered; they are in %s", msgs.Undelivered, tellFile(area, ".log")))
 	}
 	switch {
 	case reports == 1:
@@ -888,51 +964,66 @@ func pageSessionLines(stateDir string, items map[string]docket.Item, name string
 	}
 	s, found := areaSessions.get(name)
 	reports, _ := docket.UnhandledReports(stateDir, name)
-	unsent, _ := readTellFile(name, ".unsent.json")
-	return areaSessionLines(name, s, found, lastMessage(name, sent, time.Now()), unsent, reports, time.Now())
+	return areaSessionLines(name, s, found, pageMessages(name, sent, time.Now()), reports, time.Now())
 }
 
 // sentSilence is how long a page waits to hear of a message it gave
 // before it says that nothing was heard.
 var sentSilence = tellLockWait + aliveWait + time.Minute
 
-// lastMessage is what is known of the last message to area: the status
-// bay docket tell wrote, or the message sent from this page while no
-// status names it yet.
-func lastMessage(area string, sent tellStatus, now time.Time) tellStatus {
-	st, ok := readTellStatus(area)
-	if sent.ID != "" && sent.Area == area && (!ok || st.ID != sent.ID) {
-		st = sent
-		if !st.Done && now.Sub(time.Unix(st.At, 0)) > sentSilence {
-			st.Done, st.Note = true, "bay docket tell has said nothing of it"
+// tellMessages is what a page shows of the messages to an area.
+type tellMessages struct {
+	Last tellStatus // the message sent last
+	// Offered is the last message from the page that was not given, which
+	// t offers again; a message that may have arrived is never offered.
+	Offered tellStatus
+	// Undelivered counts the other messages in the log that were not
+	// given or may not have arrived.
+	Undelivered int
+}
+
+// pageMessages reads the area's log, with sent, the message this page
+// gave, standing in for itself while the log does not name it yet.
+func pageMessages(area string, sent tellStatus, now time.Time) tellMessages {
+	msgs := readTellLog(area)
+	if sent.ID != "" && sent.Area == area {
+		if st, ok := findTell(msgs, sent.ID); !ok || st.At < sent.At {
+			if now.Sub(time.Unix(sent.At, 0)) > sentSilence {
+				sent.Done, sent.Note = true, "bay docket tell has said nothing of it"
+			}
+			msgs = slices.DeleteFunc(msgs, func(st tellStatus) bool { return st.ID == sent.ID })
+			msgs = append(msgs, sent)
 		}
 	}
-	return st
+	var m tellMessages
+	for _, st := range msgs {
+		if st.At >= m.Last.At {
+			m.Last = st
+		}
+		if st.Done && !st.OK && !st.Unsure && st.From == fromMike && st.At >= m.Offered.At {
+			m.Offered = st
+		}
+	}
+	for _, st := range msgs {
+		if st.Done && !st.OK && st.ID != m.Last.ID && st.ID != m.Offered.ID {
+			m.Undelivered++
+		}
+	}
+	return m
 }
 
-// unsentMessage is the last message typed on a status page to area that
-// was not given, or "".
-func unsentMessage(area string, sent tellStatus) string {
-	if st := lastMessage(area, sent, time.Now()); st.Done && !st.OK && st.From == fromMike {
-		return st.Text
-	}
-	if st, ok := readTellFile(area, ".unsent.json"); ok {
-		return st.Text
-	}
-	return ""
-}
-
-// continueStopped starts bay docket tell again for the area's last
-// message when the process giving it stopped part-way, so that it carries
-// on from the step it reached. continued holds the messages already
-// continued, so that each is continued once.
+// continueStopped starts bay docket tell again for the area when a message
+// in its log was being given by a process that has ended, so that the run
+// settles it. continued holds the messages already continued, so that each
+// is continued once.
 func continueStopped(area string, continued map[string]bool) {
-	st, ok := readTellStatus(area)
-	if !ok || !st.stopped() || continued[st.ID] {
-		return
+	for _, st := range readTellLog(area) {
+		if st.stopped() && !continued[st.ID] {
+			continued[st.ID] = true
+			_ = sendTell(area, st.Text, st.ID, st.From)
+			return
+		}
 	}
-	continued[st.ID] = true
-	_ = sendTell(area, st.Text, st.ID, st.From)
 }
 
 // areaSessionCache looks for each area's session in the background and

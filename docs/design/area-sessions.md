@@ -45,7 +45,9 @@ things:
   line into it.** The panes are found by asking tmux for every pane of
   each window that holds a surface bay records, so a Claude in a surface
   of any type, or in a pane split by hand that bay does not record, is
-  found. When several panes run Claude, the one in the surface named
+  found. A window of the bay that holds no recorded surface is not
+  searched, because bay keeps no other record of which windows belong to
+  a bay. When several panes run Claude, the one in the surface named
   `agent` is the area's session. Otherwise `tell` is an error that names
   the panes.
 - **When no pane runs Claude, `tell` starts a session** with the area's
@@ -111,11 +113,13 @@ and an agent's message as one Mike did not write.
 
 **Exactly once.** Messages to one area are given one at a time, under a
 lock file in bay's data folder (`area-tell/<area>.lock`). `--id` names a
-message: a rerun with an id that is already done prints its outcome and
-gives nothing. Before typing or starting, `tell` writes down what it is
-about to do in the area's outcome file. When a run is stopped part-way,
-the next run for the area settles that message first, from the area's
-session as found afresh:
+message. It is checked against every message in the area's log, not only
+the last one. A rerun of a message that was given, or that may have
+arrived, prints its outcome and gives nothing. A rerun of a message that
+was not given gives it again, with the rerun's text. Before typing or
+starting, `tell` writes down what it is about to do in the area's log.
+When a run is stopped part-way, the next run for the area settles every
+such message first, from the area's session as found afresh:
 
 - after typing began: when the area's session is still the same
   conversation, it looks there for the message, and types it only when
@@ -126,18 +130,20 @@ session as found afresh:
   the message was given. When a session runs without it, nothing is typed,
   and the message is reported as possibly not arrived. When none runs,
   the start is made again;
-- an unfinished message older than ten minutes is reported, not given.
+- an unfinished message sent more than ten minutes ago is never typed or
+  started. It is recorded as not given when no attempt was written for
+  it, and as possibly arrived when one was.
 
 The page starts that run itself when it sees that the process giving a
 message has ended part-way.
 
-**The outcome is kept.** `tell` writes the progress and outcome of the
-last message to each area in `area-tell/<area>.json`. The last message
-from the page that was not given is kept in `area-tell/<area>.unsent.json`
-until a later message from the page is given, so that a failed message is
-still offered after another one finishes. A message that may have arrived
-is not offered again. The three files of an area are small and are kept;
-a half-written file whose writer has ended is removed by the next run.
+**The outcome is kept.** `tell` adds a line to `area-tell/<area>.log` for
+each change to a message: its id, text, sender, time, and how far it got
+or what came of it. A message's state is the last line for its id, so an
+outcome stays until a later outcome for the same id replaces it. Each run
+drops the messages sent more than a day ago, by rewriting the log under
+the area's lock. A line cut short by a killed writer is skipped, and a
+half-written file whose writer has ended is removed by the next run.
 
 **Which dock.** `bay start` on an area with no bay needs a dock. `tell`
 uses the dock that holds the most bays of open items beneath the area. If
@@ -181,14 +187,19 @@ any, one line for reports:
     message of 10:42 may not have arrived: ...
     message of 10:42: the process giving it stopped part-way; whether it arrived is being checked
     earlier message of 10:30 not given: ...; t types it again
+    2 other messages of the last day not delivered; they are in ...
     3 reports
 
-The message lines come from the files `tell` writes. Until the outcome
-file names the page's message, the page shows it as being given. When the
-file says the message is being given but its process is gone, the page
-starts `tell` again with the same id, which settles it as above. When a message
-typed on the page was not given, `t` starts the line with its text, so it
-is not lost. A line longer than the page is wrapped. A key press clears the page's
+The message lines come from the area's log. The page shows the last
+message sent. Until the log names the page's message, the page shows it
+as being given. When the log says a message is being given but its
+process is gone, the page starts `tell` again with the same id, which
+settles it as above. `t` offers again the last message typed on the page
+that was not given: the line starts with its text, and what is sent from
+it is given under that message's id, in its place. A message that may
+have arrived is never offered again. The page counts the other messages
+of the last day that were not delivered, and names the log that lists
+them. A line longer than the page is wrapped. A key press clears the page's
 notice, but not these lines.
 
 The page looks for the session in the background, at most every ten

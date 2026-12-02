@@ -1063,14 +1063,17 @@ prints what was done. It never closes a session.
 A line that begins with `/` or `!`, or holds a control character or line
 break, is refused. `--from` says who wrote the line; a new session's first
 instruction says so, and only `mike` is presented as Mike's message.
-Messages to one area are given one at a time. `--id` names a message, so
-that running it again does not give it twice. What it is about to do is
-written to `~/.local/share/bay/area-tell/<area>.json` before it types or
-starts, with the outcome at the end. When a run stopped part-way, the next
+Messages to one area are given one at a time. `--id` names a message: a
+rerun of an id that was given, or may have arrived, gives nothing, and a
+rerun of one that was not given gives it again. Each change to a message
+is a JSON line in `~/.local/share/bay/area-tell/<area>.log` (`id`, `area`,
+`text`, `from`, `at`, `pid`, `done`, `ok`, `unsure`, `note`, and `attempt`
+while it is being given); a message's state is its last line, and
+messages leave the log after a day. When a run stopped part-way, the next
 run for the area first checks, from the session as found afresh, whether
-that message arrived, and gives it only when it can tell it did not. The
-status page reads that file, and `<area>.unsent.json`, the last message
-from the page that was not given. It refuses while
+that message arrived, and gives it only when it can tell it did not. A
+stopped message sent more than ten minutes ago is never given. The
+status page reads that log. It refuses while
 `~/.config/agent-instructions/area-session.md` is missing. The person runs
 it with `t` on an area's status page; docket runs it with `--from docket`
 for `docket report` when the area has `--start-on-report on`.

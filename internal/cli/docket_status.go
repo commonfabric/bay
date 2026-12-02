@@ -173,6 +173,9 @@ func runStatus(name string) error {
 	// sent is the message this page last gave to the area's session. What
 	// came of it is read from the status bay docket tell writes.
 	var sent tellStatus
+	// offered is the message not given that t offers again. What is sent
+	// from the line t opens takes its place, under its id.
+	var offered tellStatus
 	continued := map[string]bool{}
 	// In the docket view the page's bar shows its keys only while the
 	// keyboard is on the right side, so the page asks for reports of the
@@ -201,7 +204,8 @@ func runStatus(name string) error {
 		if tells {
 			area := docket.Renamed(name, pageRenames(stateDir))
 			continueStopped(area, continued)
-			view.SetUnsent(unsentMessage(area, sent))
+			offered = pageMessages(area, sent, time.Now()).Offered
+			view.SetUnsent(offered.Text)
 		}
 	}
 	last := ""
@@ -301,7 +305,11 @@ func runStatus(name string) error {
 				// not stop it part-way.
 				area := docket.Renamed(name, pageRenames(stateDir))
 				text := view.Request().Text
-				sent = tellStatus{ID: newTellID(), Area: area, Text: text, From: fromMike, At: time.Now().Unix()}
+				id := offered.ID
+				if id == "" || offered.Area != area {
+					id = newTellID()
+				}
+				sent = tellStatus{ID: id, Area: area, Text: text, From: fromMike, At: time.Now().Unix()}
 				if err := sendTell(area, text, sent.ID, fromMike); err != nil {
 					sent.Done, sent.Note = true, "bay docket tell could not be started: "+err.Error()
 				}
