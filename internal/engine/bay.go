@@ -492,8 +492,10 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			e.Losing(dockName, bayID, losses)
 		}
 	}
-	branchSafeToDelete := worktree && !how.gone && bay.Worktree != nil && bay.Worktree.Branch != "" &&
-		pathExists(bay.Path) && e.branchSafeToDelete(bay, bay.Worktree.Branch)
+	branchSafeToDelete, branchLanded := false, false
+	if worktree && !how.gone && bay.Worktree != nil && bay.Worktree.Branch != "" && pathExists(bay.Path) {
+		branchSafeToDelete, branchLanded = e.branchSafeBy(bay, bay.Worktree.Branch)
+	}
 
 	// Collect window IDs (deduped) the caller should kill once all
 	// manifest state is persisted.
@@ -555,7 +557,13 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 		// Delete the local branch now that the worktree is gone.
 		// git refuses to delete a branch checked out in a worktree,
-		// so this must come after RemoveWorktree.
+		// so this must come after RemoveWorktree. What the remote holds is
+		// asked again immediately before, from the dock's checkout.
+		if branchSafeToDelete && branchLanded {
+			e.Git.ForgetRemote()
+			landed, err := e.Git.BranchLanded(repoPath, bay.Worktree.Branch)
+			branchSafeToDelete = err == nil && landed
+		}
 		if branchSafeToDelete {
 			_ = e.Git.DeleteBranch(repoPath, bay.Worktree.Branch)
 		}
@@ -626,11 +634,19 @@ func (e *Engine) HasUnlandedCommits(bay *manifest.Bay) (bool, error) {
 // It tests the branch, because HEAD may be detached or on another branch.
 // The merged PR of a bay vouches only for what is checked out.
 func (e *Engine) branchSafeToDelete(bay *manifest.Bay, branch string) bool {
+	safe, _ := e.branchSafeBy(bay, branch)
+	return safe
+}
+
+// branchSafeBy is branchSafeToDelete, and says whether it is safe because of
+// what the remote or the default branch holds, which can change, and not
+// because of a merged PR, which cannot.
+func (e *Engine) branchSafeBy(bay *manifest.Bay, branch string) (safe, landed bool) {
 	if landed, err := e.Git.BranchLanded(bay.Path, branch); err == nil && landed {
-		return true
+		return true, true
 	}
 	isHead, err := e.Git.BranchIsHead(bay.Path, branch)
-	return err == nil && isHead && e.inMergedPR(bay)
+	return err == nil && isHead && e.inMergedPR(bay), false
 }
 
 func (e *Engine) localHeadInMergedPR(bay *manifest.Bay) bool {

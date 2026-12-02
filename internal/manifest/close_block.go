@@ -7,14 +7,15 @@ import (
 
 // The kinds of reason bay has for not closing a bay.
 const (
-	BlockFiles   = "files"   // uncommitted files
-	BlockCommits = "commits" // commits that are not merged
-	BlockIgnored = "ignored" // files that git ignores
-	BlockLeft    = "left"    // commits that were checked out there before
-	BlockDoing   = "doing"   // git has begun an operation there and not ended it
-	BlockPR      = "pr"      // an open PR holds the commits
-	BlockSession = "session" // a session is working, or may be
-	BlockError   = "error"   // a check could not be made, or the close failed
+	BlockFiles     = "files"     // uncommitted files
+	BlockCommits   = "commits"   // commits that are not merged
+	BlockIgnored   = "ignored"   // files that git ignores
+	BlockLeft      = "left"      // commits that were checked out there before
+	BlockDoing     = "doing"     // git has begun an operation there and not ended it
+	BlockUnchecked = "unchecked" // submodule repositories, which are not looked into
+	BlockPR        = "pr"        // an open PR holds the commits
+	BlockSession   = "session"   // a session is working, or may be
+	BlockError     = "error"     // a check could not be made, or the close failed
 )
 
 // CloseBlock says why bay could not close a bay: the bay was emptied, or
@@ -46,6 +47,9 @@ type CloseBlock struct {
 	Doing  string `json:"doing,omitempty"`
 	PR     string `json:"pr,omitempty"`
 	Branch string `json:"branch,omitempty"` // empty when HEAD is detached
+	// Submodules names, one to a line and all of them, the submodule
+	// repositories whose own commits and files were not checked.
+	Submodules string `json:"submodules,omitempty"`
 }
 
 // Short is the reason in the few words a row has room for.
@@ -70,6 +74,8 @@ func (b *CloseBlock) Short() string {
 		return plural(b.Left, "old commit")
 	case BlockDoing:
 		return b.Doing + " begun"
+	case BlockUnchecked:
+		return "submodule"
 	case BlockPR:
 		return "PR open"
 	case BlockSession:
@@ -83,7 +89,7 @@ func (b *CloseBlock) Short() string {
 
 // NeedsPerson reports whether only the person can settle the reason.
 func (b *CloseBlock) NeedsPerson() bool {
-	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits || b.Kind == BlockIgnored || b.Kind == BlockLeft || b.Kind == BlockDoing)
+	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits || b.Kind == BlockIgnored || b.Kind == BlockLeft || b.Kind == BlockDoing || b.Kind == BlockUnchecked)
 }
 
 // Same reports whether two reasons are equal; either may be nil.
@@ -94,12 +100,41 @@ func (b *CloseBlock) Same(o *CloseBlock) bool {
 	return *b == *o
 }
 
+// ShownName is a name as what a loss says shows it: in printable ASCII,
+// with a backslash written \\ and any other character written \u{hex}.
+// Its width in cells is its length, everywhere, and it holds nothing that a
+// terminal acts on. tmux still reads # in it.
+func ShownName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r >= 0x20 && r < 0x7f:
+			b.WriteRune(r)
+		default:
+			fmt.Fprintf(&b, `\u{%x}`, r)
+		}
+	}
+	return b.String()
+}
+
+// UncheckedSubmodule is what is said of each submodule repository a bay
+// holds.
+const UncheckedSubmodule = "its own commits and files were not checked"
+
 // MaxLeft is how many old commits are named at most.
 const MaxLeft = 5
 
 // Losses says, a phrase for each, what closing the bay would lose.
 func (b *CloseBlock) Losses() []string {
+	// What was not checked comes first, and is never cut short.
 	var out []string
+	if b.Submodules != "" {
+		for _, name := range strings.Split(b.Submodules, "\n") {
+			out = append(out, "the submodule "+name+": "+UncheckedSubmodule)
+		}
+	}
 	add := func(n int, thing, names string) {
 		if n == 0 {
 			return
@@ -116,7 +151,7 @@ func (b *CloseBlock) Losses() []string {
 	add(b.Files, "uncommitted file", b.FileNames)
 	add(b.Ignored, "ignored file", b.IgnoredNames)
 	if b.Unheld {
-		where := " that only the local branch " + b.Branch + " has"
+		where := " that only the local branch " + ShownName(b.Branch) + " has"
 		if b.Branch == "" {
 			where = " that nothing else has"
 		}

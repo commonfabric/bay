@@ -2,6 +2,7 @@ package git
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 )
 
@@ -28,6 +29,9 @@ type repoState struct {
 	otherBranch      string
 	heldErr          error
 	ignoredErr       error
+	submodules       []string
+	submoduleState   string
+	submoduleErr     error
 	otherBase        bool
 	remoteGone       bool
 	prStates         map[string]string
@@ -357,6 +361,18 @@ func (m *Mock) SetIgnoredFiles(path string, found Ignored, err error) {
 func (m *Mock) LeftBehind(path string) ([]string, error) {
 	m.record("LeftBehind", path)
 	return m.repo(path).leftBehind, m.repo(path).leftErr
+}
+
+func (m *Mock) Submodules(path string) ([]string, string, error) {
+	m.record("Submodules", path)
+	r := m.repo(path)
+	return r.submodules, strings.Join(r.submodules, ",") + r.submoduleState, r.submoduleErr
+}
+
+// SetSubmodules configures what Submodules finds.
+func (m *Mock) SetSubmodules(path string, names []string, state string, err error) {
+	r := m.repo(path)
+	r.submodules, r.submoduleState, r.submoduleErr = names, state, err
 }
 
 func (m *Mock) LogState(path string) (string, error) {

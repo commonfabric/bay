@@ -455,9 +455,7 @@ was given the item, for each bay that:
   depth, and those named as below. One that is a symlink, that git tracks
   a file in, or that holds a git repository counts all the same.
   `CLAUDE.local.md` at the root does not count while it holds only what
-  bay wrote. A submodule that is checked out counts, and is named with
-  "a submodule: its own commits and files were not checked": bay does
-  not look at whether its commits and files are anywhere else. A file that the
+  bay wrote. A file that the
   `.worktreeinclude` of the dock's checkout matches does not count while
   it is the same, byte for byte, as the checkout's file is now. One that
   was edited in the bay counts, and so does one whose file in the
@@ -894,7 +892,7 @@ bay new [name] -q                        # suppress output (scripting)
 bay close <id>                           # close + delete pushed branch ('self' for current)
 bay close home                           # close home surfaces if other surfaces remain; keeps checkout
 bay close <id> --force                   # close anyway; says what is lost (keeps unlanded branches)
-bay close self --force --tap             # Option+Shift+W form: close after a second press, losing what the first showed
+bay close self --force --tap             # Option+Shift+W form: close an empty bay after a second press, or ask in a popup
 bay close --done                         # close bays not dirty or pending
 bay close --clean                        # close all non-dirty bays
 bay close --done --dry-run               # preview what --done would close
@@ -1397,7 +1395,7 @@ prefix required — just press the key combo directly.
 | Key | Action |
 |-----|--------|
 | `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
-| `Option+W` | Close the current bay even if it holds work (press twice; the first press says all that will be lost, and a press within 0.7 seconds of that message does nothing). When that was not checked within 3 seconds, or does not fit on the line, the key does not close the bay and names the `bay close` command to run in a terminal. The second press closes the bay only while it holds what the first press showed |
+| `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
 | `Option+z` | Restore most recently closed surface (undo-close) |
 | `Option+/` | Flash current bay (name — first-line description — branch — #PR) |
 | `Option+?` | Popup with full bay description (including body) |
@@ -1939,23 +1937,28 @@ default branch. For review bays where PR code was applied as dirty files,
 bay also closes when it can verify the whole dirty tree exactly matches a
 recoverable git ref. If a close keybinding refuses, bay could not verify
 the local changes as review changes it can recreate. If you're sure
-despite a refusal, press `Option+Shift+W` twice to close the bay from the
-keyboard and lose what the first press names (unlanded commits stay on the
-local branch), or use `bay close <id> --force` from a terminal. Or use `bay close --done` to batch-close all finished bays, or
+despite a refusal, press `Option+Shift+W` to be asked in a popup, and answer
+`y` to lose what it names (unlanded commits stay on the local branch), or use
+`bay close <id> --force` from a terminal. Or use `bay close --done` to batch-close all finished bays, or
 `--clean` for anything non-dirty. Add `--dry-run` to preview first.
 
 A close also refuses when it would lose files that git ignores, commits that
 were in the worktree and are nowhere else, or when git's log of the worktree
 is not whole, with the exceptions listed under
 [Closing a docket item](#closing-a-docket-item). At a terminal, `bay close`
-names all that would be lost and asks. The first press of `Option+Shift+W`
-names it too, and waits up to 3 seconds for the check. When the check failed
-or took longer, or the message does not fit on the line, the key says so,
-does not close the bay, and names the `bay close` command to run in a
-terminal. Otherwise a second press closes the bay, but not within 0.7 seconds
-of the message, and only while the bay holds what the first press showed. If
-it holds something else, or its folder cannot be removed, the bay is kept and
-the message says why.
+names all that would be lost and asks. `Option+Shift+W` waits up to 3
+seconds to learn whether the bay would lose anything. When it would lose
+nothing, a second press closes it, but not within 0.7 seconds of the message;
+the close refuses whatever the bay holds by then. Otherwise the key opens a
+popup that runs that question. A question taller than the popup is not asked:
+the popup names the command to run in a terminal instead.
+
+What a loss names is shown in printable ASCII: any other character in a name
+is written as `\u{hex}`, and a backslash as `\\`, so that a name cannot change
+what a terminal or tmux shows. A submodule's repository, checked out or not,
+keeps a bay. It is named first, as `the submodule <name>: its own commits and
+files were not checked`, and is never among the names that `and N more`
+stands for. bay does not look inside it.
 `bay close --force` prints what it loses, or `NOT CHECKED`, and then closes
 the bay without asking. When the folder cannot be removed, because a folder in
 it cannot be read for example, the bay is closed and a line beginning

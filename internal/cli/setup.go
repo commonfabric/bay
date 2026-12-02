@@ -323,7 +323,7 @@ var bayKeybindings = []bayKeybinding{
 
 	// Utility
 	{key: "M-w", cmd: "bay sf close self", desc: "Option+w: close current surface (or pane)", tmuxVerb: "run-shell"},
-	{key: "M-W", cmd: "bay close self --force --tap", desc: "Option+W: close current bay even if it holds work (press twice; the first press names the loss)", tmuxVerb: "run-shell"},
+	{key: "M-W", cmd: "bay close self --force --tap", desc: "Option+W: close current bay (press twice when it holds nothing; otherwise asks in a popup)", tmuxVerb: "run-shell"},
 	{key: "M-z", cmd: "bay sf restore", desc: "Option+z: restore most recently closed surface (undo-close)", tmuxVerb: "run-shell"},
 	{key: "M-/", cmd: "bay show --flash", desc: "Option+/: flash current bay info (first line)", tmuxVerb: "run-shell"},
 	{key: "M-?", cmd: "bay show --popup", desc: "Option+?: popup with full bay description", tmuxVerb: "run-shell"},

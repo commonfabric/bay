@@ -35,12 +35,24 @@ func surfacesOf(bay *manifest.Bay) string {
 // maxNames is how many names a reason holds.
 const maxNames = 30
 
-// lineOf lists names one to a line, and counts those left out.
+// lineOf lists names one to a line, as manifest.ShownName shows them, and
+// counts those left out.
 func lineOf(names []string) string {
-	if len(names) > maxNames {
-		names = append(append([]string{}, names[:maxNames]...), fmt.Sprintf("and %d more", len(names)-maxNames))
+	more := len(names) - maxNames
+	names = shown(names[:min(len(names), maxNames)])
+	if more > 0 {
+		names = append(names, fmt.Sprintf("and %d more", more))
 	}
 	return strings.Join(names, "\n")
+}
+
+// shown is names as manifest.ShownName shows them.
+func shown(names []string) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = manifest.ShownName(name)
+	}
+	return out
 }
 
 // Ignored finds what git ignores in the bay's worktree, apart from what
@@ -80,7 +92,11 @@ func (e *Engine) contentOf(dock *manifest.Dock, bay *manifest.Bay) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return changes.Content + " " + logs + " " + ignored.Hash + " " + strings.Join(left, ","), nil
+	_, submodules, err := e.Git.Submodules(bay.Path)
+	if err != nil {
+		return "", err
+	}
+	return changes.Content + " " + logs + " " + ignored.Hash + " " + strings.Join(left, ",") + " " + submodules, nil
 }
 
 // InspectClose says what closing the bay would lose, from git alone: its
@@ -125,10 +141,14 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 	if err != nil {
 		return failed(err)
 	}
+	submodules, _, err := e.Git.Submodules(bay.Path)
+	if err != nil {
+		return failed(err)
+	}
 	logged := len(left)
 	left = slices.DeleteFunc(slices.Clone(left), func(name string) bool { return name == git.NoLog })
 	block := &manifest.CloseBlock{NoLog: len(left) < logged, Left: len(left), LeftNames: lineOf(left), Files: files, FileNames: lineOf(dirty), Commits: commits, Branch: branch,
-		Ignored: ignored.Count, IgnoredNames: lineOf(ignored.Names)}
+		Ignored: ignored.Count, IgnoredNames: lineOf(ignored.Names), Submodules: strings.Join(shown(submodules), "\n")}
 	if bay.Worktree != nil {
 		block.PR = bay.Worktree.PR
 	}
@@ -168,6 +188,8 @@ func kindOf(b *manifest.CloseBlock) string {
 		return manifest.BlockFiles
 	case b.Commits > 0:
 		return manifest.BlockCommits
+	case b.Submodules != "":
+		return manifest.BlockUnchecked
 	case b.Doing != "":
 		return manifest.BlockDoing
 	case b.Ignored > 0:
@@ -733,7 +755,7 @@ func (e *Engine) LookWithin(dockName, bayID string, limit time.Duration) (Look, 
 		err  error
 	}
 	done := make(chan result, 1)
-	go func() {
+	e.looking.Go(func() {
 		m, err := e.LoadManifest()
 		if err != nil {
 			done <- result{err: err}
@@ -746,7 +768,7 @@ func (e *Engine) LookWithin(dockName, bayID string, limit time.Duration) (Look, 
 		}
 		look, err := e.LookAt(dock, dock.FindBayByID(bayID))
 		done <- result{look, err}
-	}()
+	})
 	select {
 	case r := <-done:
 		return r.look, r.err
@@ -754,6 +776,9 @@ func (e *Engine) LookWithin(dockName, bayID string, limit time.Duration) (Look, 
 		return Look{}, fmt.Errorf("not in %s", limit)
 	}
 }
+
+// Settle waits for the checks that LookWithin stopped waiting for.
+func (e *Engine) Settle() { e.looking.Wait() }
 
 // LossRefusal stops a close that would lose something.
 type LossRefusal struct{ Block *manifest.CloseBlock }

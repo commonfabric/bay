@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -41,11 +40,6 @@ type Rebuildable struct {
 	// NoHash leaves the files unread, and Ignored.Hash empty.
 	NoHash bool
 }
-
-// SubmoduleNote is what the list of ignored files says of a submodule that
-// is checked out. Its files are counted, and their content is compared, but
-// whether its commits and files are anywhere else is not looked at.
-const SubmoduleNote = "a submodule: its own commits and files were not checked"
 
 // maxHashed is the size above which a file's size and time stand for its
 // content.
@@ -117,10 +111,7 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 			continue
 		}
 		found.Count += n
-		switch {
-		case slices.Contains(submodules, name):
-			name += "/ (" + SubmoduleNote + ")"
-		case dir:
+		if dir {
 			name = fmt.Sprintf("%s/ (%d)", name, n)
 		}
 		found.Names = append(found.Names, name)

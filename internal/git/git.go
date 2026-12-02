@@ -89,6 +89,9 @@ type Interface interface {
 	Doing(path string) (string, error)
 	// LogState names the content of the logs LeftBehind reads.
 	LogState(path string) (string, error)
+	// Submodules names the submodule repositories that removing the
+	// worktree at path deletes, checked out or not, and names their state.
+	Submodules(path string) (names []string, state string, err error)
 	// ForgetRemote makes the next question to a remote ask it anew.
 	ForgetRemote()
 	// LocalBranchExists reports whether a local branch exists.

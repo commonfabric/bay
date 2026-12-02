@@ -92,10 +92,11 @@ type Interface interface {
 	// delay other UI updates tmux is holding back until run-shell exits.
 	DisplayMessageAsync(msg string, durationMs int) error
 	DisplayPopup(cmd string) error
+	// Popup opens a popup with a title that runs a shell command, at nine
+	// tenths of the client's width and height. It closes when the command
+	// ends.
+	Popup(title, cmd string) error
 	ClientWidth() (int, error)
-	// MessageRoom returns how many cells of a message DisplayMessage shows
-	// on the client's line before the rest is cut.
-	MessageRoom() (int, error)
 	// StatusReservedCells returns status-left-length + status-right-length —
 	// the maximum cells reserved for status-left and status-right sections.
 	// Used to compute how much width is actually available for window tabs.

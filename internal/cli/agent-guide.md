@@ -503,9 +503,15 @@ git still has a record of it, and `--force` closes it. If the folder was moved, 
 `git worktree repair <new path>` there.
 
 `--tap` holds the close until a second identical invocation within
-1.5 s — it backs the Option+Shift+W keybinding for human users. The
-second invocation closes only while the bay holds what the first one
-named, and the first refuses when it could not name all of it. Agents should pass `--force` alone, never `--tap`.
+1.5 s — it backs the Option+Shift+W keybinding for human users. A
+worktree is closed that way only when it would lose nothing; otherwise the
+first invocation opens a tmux popup that asks as `bay close` does at a
+terminal. Agents should pass `--force` alone, never `--tap`.
+
+A submodule's repository, checked out or not, keeps a bay, and is named first
+in what a close would lose: `the submodule <name>: its own commits and files
+were not checked`. Names in that text are printable ASCII; other characters
+are written `\u{hex}`.
 
 Batch flags (without an ID):
 - `--done`: close bays that are not dirty and not pending (have

@@ -4882,3 +4882,70 @@ func TestABranchIsDeletedOnAFreshAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A submodule's repository keeps a bay. What was not checked is named
+// first, and never left out for a count.
+func TestASubmoduleKeepsABayAndIsNamedFirst(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mock := eng.Git.(*git.Mock)
+	var names []string
+	names = append(names, "a\x1b[8mb")
+	for i := range 39 {
+		names = append(names, fmt.Sprintf("a%02d.log", i))
+	}
+	mock.SetIgnoredFiles(bay.Path, git.Ignored{Count: 40, Names: names}, nil)
+	mock.SetSubmodules(bay.Path, []string{"sub", "z\x1b#"}, "", nil)
+	m, _ := eng.LoadManifest()
+	dock := m.FindDock("labs")
+	b := dock.FindBayByID(bay.ID)
+	for what, block := range map[string]*manifest.CloseBlock{
+		"inspect": eng.InspectClose(dock, b), "reason": eng.CloseReason(dock, b), "check": eng.CheckClose(dock, b, true),
+	} {
+		if block == nil || block.Kind != manifest.BlockUnchecked {
+			t.Fatalf("%s: %+v", what, block)
+		}
+		losses := block.Losses()
+		if want := []string{
+			"the submodule sub: its own commits and files were not checked",
+			`the submodule z\u{1b}#: its own commits and files were not checked`,
+		}; !slices.Equal(losses[:2], want) || !strings.Contains(losses[2], "and 10 more") || !strings.Contains(losses[2], `a\u{1b}[8mb`) {
+			t.Errorf("%s: %q", what, losses)
+		}
+	}
+	look, err := eng.LookAt(dock, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.SetSubmodules(bay.Path, []string{"sub", "z\x1b#"}, "a commit", nil)
+	if again, _ := eng.LookAt(dock, b); again.Content == look.Content {
+		t.Error("a commit in a submodule does not change the content")
+	}
+}
+
+// Whether the remote holds a branch is asked again immediately before the
+// branch is deleted, from the dock's checkout.
+func TestBayClose_AsksAgainBeforeDeletingABranch(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Branch: "fix/cleanup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(bay.Path, 0o755)
+	m, _ := eng.LoadManifest()
+	mockGit := eng.Git.(*git.Mock)
+	// The remote deleted the branch after the bay was checked.
+	mockGit.SetBranchUnlanded(m.FindDock("labs").Path, "fix/cleanup")
+	if err := eng.BayClose("labs", bay.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if deleted := mockGit.DeletedBranches(); len(deleted) != 0 {
+		t.Errorf("deleted %v", deleted)
+	}
+}

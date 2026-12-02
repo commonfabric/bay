@@ -222,8 +222,6 @@ type Mock struct {
 	currentPaneIDSet   bool
 
 	clientWidth         int
-	messageRoom         int
-	messageRoomErr      error
 	statusReservedCells int
 	displayMessages     []string // recorded DisplayMessage calls in order
 
@@ -857,6 +855,11 @@ func (m *Mock) DisplayPopup(cmd string) error {
 	return nil
 }
 
+func (m *Mock) Popup(title, cmd string) error {
+	m.record("Popup", title, cmd)
+	return nil
+}
+
 func (m *Mock) ClientWidth() (int, error) {
 	m.record("ClientWidth")
 	if m.clientWidth <= 0 {
@@ -898,23 +901,6 @@ func (m *Mock) SetCaptureContent(paneID string, content string) {
 	if p, ok := m.panes[paneID]; ok {
 		p.capture = content
 	}
-}
-
-// MessageRoom returns what SetMessageRoom set, or 1000.
-func (m *Mock) MessageRoom() (int, error) {
-	m.record("MessageRoom")
-	if m.messageRoomErr != nil {
-		return 0, m.messageRoomErr
-	}
-	if m.messageRoom <= 0 {
-		return 1000, nil
-	}
-	return m.messageRoom, nil
-}
-
-// SetMessageRoom sets what MessageRoom returns.
-func (m *Mock) SetMessageRoom(cells int, err error) {
-	m.messageRoom, m.messageRoomErr = cells, err
 }
 
 // SetClientWidth sets the value returned by ClientWidth.

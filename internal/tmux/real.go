@@ -684,32 +684,8 @@ func (r *Real) DisplayPopup(cmd string) error {
 	return runSilent("display-popup", "-E", cmd)
 }
 
-// MessageRoom returns how many cells of a message the attached client shows:
-// its width, less the spaces that put a message beneath the docket view's
-// right pane.
-func (r *Real) MessageRoom() (int, error) {
-	format := "#{client_width}"
-	if ServerDrawsUnderMessages(run) {
-		format += "|" + PastList + "|"
-	}
-	out, err := run(messageCommand, "-p", format)
-	if err != nil {
-		return 0, err
-	}
-	return messageRoom(out)
-}
-
-// messageRoom reads what MessageRoom's format gives: the client's width,
-// then the spaces put before a message, between two bars.
-func messageRoom(out string) (int, error) {
-	out = strings.TrimRight(out, "\n")
-	width, pad, _ := strings.Cut(out, "|")
-	w, err := strconv.Atoi(strings.TrimSpace(width))
-	if err != nil || w <= 0 {
-		return 0, fmt.Errorf("the width of the tmux client is not known (%q)", out)
-	}
-	pad = strings.TrimSuffix(pad, "|")
-	return max(w-len(pad), 0), nil
+func (r *Real) Popup(title, cmd string) error {
+	return runSilent("display-popup", "-E", "-T", title, "-w", "90%", "-h", "90%", cmd)
 }
 
 // ClientWidth returns the width in cells of the attached tmux client.
