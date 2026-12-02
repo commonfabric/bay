@@ -69,7 +69,12 @@ and host terminal.
 A **surface** is the unit of navigation — anything you can focus and
 jump to. Surfaces replace the old window/pane hierarchy. Each surface
 has:
-- An **ID** — integer, unique within its bay, never reused.
+- An **ID** — integer, unique within its bay. A new surface's ID is the time
+  it was made, in milliseconds, times 2048 plus a random number below 2048
+  (16 digits), so a closed surface's ID is not given to a later one unless
+  the clock reads its millisecond again and the draw lands on that number, or
+  on a taken one just before it.
+  Surfaces made by an older bay have small IDs.
 - A **name** — unique within its bay (e.g., `agent`, `shell`,
   `editor`).
 - A **type** — semantic role: `agent`, `editor`, `shell`, or `cmd`.
@@ -175,7 +180,7 @@ Returns the current bay context:
   "bay_id": "b1",
   "bay": "auth-fix",
   "surface": "agent",
-  "surface_id": 1,
+  "surface_id": 3678569247576864,
   "path": "/Users/dev/projects/labs-worktrees/b1"
 }
 ```
@@ -241,7 +246,7 @@ Use `bay tree --json` for the global hierarchy:
           "surface_count": 2,
           "surfaces": [
             {
-              "id": 1,
+              "id": 3678569247576864,
               "name": "agent",
               "type": "agent",
               "backend": "tmux-pane",
@@ -258,7 +263,7 @@ Use `bay tree --json` for the global hierarchy:
               }
             },
             {
-              "id": 2,
+              "id": 3678569247579011,
               "name": "shell",
               "type": "shell",
               "backend": "tmux-pane",
@@ -304,7 +309,7 @@ Use `bay tree --json --rows` for denormalized rows across the hierarchy
     "bay_dirty": false,
     "bay_merged": false,
     "bay_sync_status": "ok",
-    "surface_id": 1,
+    "surface_id": 3678569247576864,
     "surface_name": "agent",
     "surface_type": "agent",
     "surface_agent": "claude",
@@ -337,7 +342,7 @@ current dock.
   "default_agent": "claude",
   "surfaces": [
     {
-      "id": 1,
+      "id": 3678569247576864,
       "name": "agent",
       "type": "agent",
       "backend": "tmux-pane",
@@ -345,7 +350,7 @@ current dock.
       "status": "ok"
     },
     {
-      "id": 2,
+      "id": 3678569247579011,
       "name": "shell",
       "type": "shell",
       "backend": "tmux-pane",
@@ -737,7 +742,18 @@ current window, and start an agent that begins from the item's record.
 bay start view-search               # create the bay and start the agent
 bay start view-search --dock labs   # in another dock
 bay start --show view-search        # what an agent would be given; changes nothing
+bay start view-search --role review # a second session, beside the primary bay
 ```
+
+`--role` needs an item that has a primary bay. The new bay gets that role
+and goes in the primary bay's dock unless `--dock` is given. `--prompt
+<text>` or `--prompt-file <file>` replaces the default first instruction,
+which says to read the record, leave State and Handoff to the primary
+session, and wait. `--role` cannot be combined with `--branch`.
+An instruction is refused when it is empty, begins with a dash, is one
+word, holds a zero byte, or has more than 12,000 bytes once quoted for the
+shell, where an apostrophe takes four; put a long one in a file and write
+"Read <file> and follow it".
 
 It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last

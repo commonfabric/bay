@@ -18,6 +18,8 @@ type StartFacts struct {
 	// Last is, for each item whose primary bay was closed, the one last
 	// used. Its keys can be old names of items.
 	Last map[string]ClosedBay
+	// Roles is the role of each bay that has one, by dock/bay.
+	Roles map[string]string
 }
 
 // ClosedBay is a bay that was closed, and the branch it had, if any.
@@ -51,7 +53,9 @@ type StartAsk struct {
 }
 
 // StartRequest is a session to start. Branch is "" for the default branch.
-type StartRequest struct{ Item, Dock, Branch string }
+// Role is "" for the item's first session; a second session has one, and
+// Opening is the file with its first instruction, or "" for the default.
+type StartRequest struct{ Item, Dock, Branch, Role, Opening string }
 
 // NewStartAsk returns what is asked to start a session for the named item.
 func NewStartAsk(items map[string]Item, name string, f StartFacts) StartAsk {
@@ -66,11 +70,16 @@ func NewStartAsk(items map[string]Item, name string, f StartFacts) StartAsk {
 // StartFactsFrom reads the docks from bay's manifest, and the closed bays
 // from its archive.
 func StartFactsFrom(m, archive *manifest.Manifest) StartFacts {
-	f := StartFacts{Last: map[string]ClosedBay{}}
+	f := StartFacts{Last: map[string]ClosedBay{}, Roles: map[string]string{}}
 	if m != nil {
 		for _, d := range m.Docks {
 			if d.Path != "" {
 				f.Docks = append(f.Docks, d.Name)
+			}
+			for _, b := range d.Bays {
+				if b.Role != "" {
+					f.Roles[d.Name+"/"+b.ID] = b.Role
+				}
 			}
 		}
 	}
@@ -161,7 +170,7 @@ func StartRefusal(items map[string]Item, name string, f StartFacts) string {
 		return name + " is closed; reopen it first: docket reopen " + name
 	}
 	for _, s := range item.Sites {
-		if s.Kind == "bay" && !item.Helpers[s.Ref] {
+		if s.Kind == "bay" && item.Roles[s.Ref] == "" {
 			return name + " already has a bay, " + s.Ref
 		}
 	}

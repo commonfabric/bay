@@ -238,3 +238,53 @@ func TestReviewReadErrorLeavesTheRestOfTheListAsBefore(t *testing.T) {
 		t.Error("a second read error reported a change")
 	}
 }
+
+func TestReviewRowsFollowBayRowsThatShowTheirRole(t *testing.T) {
+	items := tree()
+	sidebar := items["sidebar"]
+	sidebar.Roles = map[string]string{"bay/b8": "", "loom/b19": "review"}
+	items[sidebar.Name] = sidebar
+	s := NewSidebar(items)
+	now := time.Now()
+	s.setReviews([]headless.Record{
+		{Number: 3, Dock: "loom", BayID: "b19", State: headless.Waiting, Created: now},
+	}, now)
+	lines, _ := s.RenderLines(60, 15)
+	at := s.rowNamed("sidebar")
+	if at < 0 {
+		t.Fatal("sidebar is missing")
+	}
+	var got []string
+	for _, line := range lines[at+1 : at+4] {
+		got = append(got, strings.TrimSpace(line.String()))
+	}
+	want := []string{"↳ primary", "↳ review", "r3 review waiting 0s"}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows below sidebar = %q, want %q", got, want)
+	}
+}
+
+func TestFoldedAreaCountLeavesOutReviews(t *testing.T) {
+	s := NewSidebar(tree())
+	if !s.ReturnTo("tooling") {
+		t.Fatal("tooling is missing")
+	}
+	s.Key(" ")
+	inside := func() int {
+		for _, r := range s.Rows() {
+			if r.Name == "tooling" && r.Area {
+				return r.Inside
+			}
+		}
+		t.Fatal("tooling row is missing")
+		return 0
+	}
+	before := inside()
+	now := time.Now()
+	s.setReviews([]headless.Record{
+		{Number: 1, Dock: "bay", BayID: "b8", State: headless.Waiting, Created: now},
+	}, now)
+	if got := inside(); got != before {
+		t.Errorf("folded count with a review = %d, without = %d", got, before)
+	}
+}
