@@ -1,7 +1,6 @@
 # Bay — Agent Guide
 
-Bay manages concurrent bays with surfaces across tmux and GUI
-applications. This guide is for AI agents (Claude Code, Codex, etc.)
+Bay manages concurrent bays with surfaces in tmux. This guide is for AI agents (Claude Code, Codex, etc.)
 that create, monitor, and manage bays — either from an
 orchestrating session or from within a bay.
 
@@ -42,11 +41,11 @@ PR, dirty/merged flags). Each bay has three identity concepts:
   shown only in the `M-?` popup and JSON output. Does not affect tmux
   tab names.
 
-  Descriptions are **auto-populated** in the background (opt-in; the
-  auto-description backstop summarizes the bay's conversation), so you
-  don't need to maintain them. If you do want to set one explicitly,
-  `bay describe` overrides — a description set that way is owned and the
-  backstop won't touch it.
+  When auto-descriptions are on (they are off by default), bay fills an
+  empty description in the background by summarizing the bay's
+  conversation. A description set with `bay describe` is owned, and the
+  background summary does not change it. `bay describe` below says what
+  an agent should keep current.
 
 A bay can record the docket item it works on (`bay item`) and a
 **lifecycle state**: one mark, such as 🦚 for looking after an open PR,
@@ -105,6 +104,7 @@ deletes the canonical checkout.
 
 - `dirty` — computed from git (uncommitted changes); shown in `bay ls`, `bay tree`, statusline
 - `merged` — persisted; auto-detected when branch is merged into default
+- `pending` — computed; the bay has a branch that is not merged. Shown as `st=pending` in `bay ls` and `bay tree`, and as `pending` in JSON
 
 ### Surface types and backends
 
@@ -224,9 +224,7 @@ Use `bay tree --json` for the global hierarchy:
 ```json
 {
   "focus": {
-    "kind": "bay",
-    "dock": "labs",
-    "bay_id": "b1"
+    "kind": "all"
   },
   "recursive": true,
   "docks": [
@@ -242,7 +240,7 @@ Use `bay tree --json` for the global hierarchy:
           "path": "~/projects/labs-worktrees/b1",
           "branch": "feature/auth-fix",
           "dirty": false,
-          "merged": false,
+          "pending": true,
           "sync_status": "ok",
           "surface_count": 2,
           "surfaces": [
@@ -285,9 +283,11 @@ Field semantics:
   Name is empty, or `home`), compose it from `id` + `name`, or use
   the human `bay ls`/`tree` output where the unified label appears
   in the `bay` column.
-- `focus` — the scope bay inferred from CWD and tmux.
-  `focus.bay_id` is the same ID surfaced by the per-bay
-  `id` field; consumers can match on either.
+- `focus` — the scope of the listing. `bay tree` lists every dock, so
+  its `kind` is `all`.
+- `dirty` — true if the worktree has uncommitted changes or untracked
+  files.
+- `pending` — true if the bay has a branch that is not merged.
 - `recursive` — whether surfaces are expanded in the output.
 - `sync_status` — `ok`, `stale` (tmux window missing), or `missing`
   (worktree directory gone).
@@ -307,8 +307,7 @@ Use `bay tree --json --rows` for denormalized rows across the hierarchy
     "dock": "labs",
     "bay_name": "auth-fix",
     "bay_branch": "feature/auth-fix",
-    "bay_dirty": false,
-    "bay_merged": false,
+    "bay_pending": true,
     "bay_sync_status": "ok",
     "surface_id": 3678569247576864,
     "surface_name": "agent",
@@ -319,6 +318,9 @@ Use `bay tree --json --rows` for denormalized rows across the hierarchy
 ]
 ```
 
+A row leaves out a field that is empty or false, so `bay_dirty`,
+`bay_pending` and `bay_waiting` appear only when true.
+
 Use `bay tree` to show surfaces. `bay ls` is the bay list for the
 current dock.
 
@@ -326,7 +328,6 @@ current dock.
 
 ```json
 {
-  "id": "b1",
   "name": "auth-fix",
   "description": "Login flow fixes",
   "item": "docket",
@@ -338,7 +339,7 @@ current dock.
   "branch": "feature/auth-fix",
   "pr": "347",
   "dirty": false,
-  "merged": false,
+  "pending": true,
   "sync_status": "ok",
   "default_agent": "claude",
   "surfaces": [
@@ -373,7 +374,11 @@ Surface fields:
 - `command` — shell command (present when type is `cmd`).
 - `status` — `ok` or `stale`.
 
-Fields are omitted when empty.
+The bay's own fields are always present: `name`, `description`, `item`,
+`role`, `state`, `branch` and `pr` are empty strings when unset. The
+output has no `id` field; the ID is the one the command was given, and
+`bay pwd --json` gives the current bay's as `bay_id`. A surface leaves
+out a field that is empty.
 
 ## Default target rules
 
@@ -575,11 +580,13 @@ done with it entirely.
 
 #### `bay show [id] [--json|--short|--flash|--popup] [--plain]`
 
-Show bay details: path, branch, PR, dirty/merged, surfaces. Defaults
+Show bay details: path, branch, PR, dirty and pending status, surfaces. Defaults
 to the current bay; pass `self` explicitly for the same effect.
 
-`--short` produces a one-line summary: `name — description — branch — #PR`,
-skipping empty fields. Only the first line of the description is included.
+`--short` produces a one-line summary: `label — description — branch — PR#347`,
+skipping empty fields. The label is the bay's canonical label
+(`b1.auth-fix`). Only the first line of the description is included, and
+the branch is left out when it equals the bay's Name.
 Pair with `--plain` for ANSI-free output.
 
 `--flash` sends the short summary to tmux `display-message` for 5 seconds.
@@ -615,7 +622,7 @@ bay rename mem-refactor                 # rename current bay
 bay rename b1 mem-refactor              # rename by ID
 ```
 
-#### `bay describe [id] [<description>]` (also: `bay describe`)
+#### `bay describe [id] [<description>]`
 
 Read or set a free-form description for a bay. The description
 has two parts:
@@ -655,7 +662,6 @@ tests green except auth_test.go"             # set with body (actual newlines)
 bay describe --edit                       # open $EDITOR
 bay describe b1 "Login fixes"             # set by ID
 bay describe --clear                      # clear current bay's description
-bay describe "Login flow fixes"              # top-level shortcut
 ```
 
 #### `bay item [id] [<name>]`, `bay role [id] [<role>]`
@@ -859,8 +865,9 @@ bay agent <type> --bay home
 ```
 
 The human `Option+o h` submenu maps to `Enter` for `bay home`, `s` for
-`bay shell --bay home`, `e` for `bay edit --bay home`, and `c`/`x`/`g`
-for Claude/Codex/Antigravity agents in home.
+`bay shell --bay home`, `e` for `bay edit --bay home`, and
+`c`/`x`/`g`/`f`/`o` for Claude, Codex, Antigravity, Fable and Opus
+agents in home.
 
 #### `bay next` / `bay prev`
 
@@ -971,8 +978,10 @@ separate `docket` tool on the left, and on the right the bay window of the
 item chosen in the list. It is a view for the person at the terminal. An
 agent has no reason to run it, and must not type into the windows it shows.
 It reads docket's files and bay's manifest. It changes an item's level
-when the person presses `>` or `<`, closes an item or a bay when the
-person presses `x` or `X`. It keeps its marks and hotlist in
+when the person presses `>` or `<`, moves an item among its siblings
+when the person presses `[` or `]`, closes an item or a bay when the
+person presses `x` or `X`, and starts a session for an item, as
+`bay start` does, when the person presses `S`. It keeps its marks and hotlist in
 docket's root item folder (`items/_root/marks.json` and `hotlist.json`),
 and the list's width in bay's data folder. The root of docket's tree is the
 item `_root`; the list's first row, the desk, stands for it. An item that
@@ -1082,7 +1091,7 @@ surface. Two protections may apply (both skipped by `--force`):
   a second close attempt for the same bay while a tmux status
   message is still displayed (~1.5 seconds; the message duration *is*
   the deadline). The first attempt flashes the message and exits 0
-  without closing. Designed to keep a stray `Option+W` from collapsing
+  without closing. Designed to keep a stray `Option+w` from collapsing
   a bay's only pane. Interactive command-line closes proceed on
   the first command. Agents invoking close programmatically should pass
   `--force`.
@@ -1116,7 +1125,7 @@ bay sf restore --list     # show the queue without restoring
 bay restore               # alias
 ```
 
-Bound to `Option+Z` in tmux (mirror of `Option+W`).
+Bound to `Option+z` in tmux (mirror of `Option+w`, which closes a surface).
 
 #### `bay surface show [name] [--bay BAY] [--dock DOCK]`
 
@@ -1336,6 +1345,27 @@ with the last error. It also warns when bay cannot tell whether a dock's
 session is its own, or cannot read tmux's panes, and so leaves the records of
 closed panes in place. If bay descriptions stop appearing, run this first.
 
+#### `bay prepare [id] [--wait] [--timeout DURATION] [--log] [--follow] [--retry] [--kill]`
+
+Inspect or control a bay's prepare steps: the setup commands, such as
+installing dependencies, that bay runs in the background when it creates
+a bay. With no flag it prints the steps and their status, or that the bay
+has none. Defaults to the current bay.
+
+```
+bay prepare                   # steps and their status
+bay prepare --wait --timeout 5m   # wait until the steps finish
+bay prepare --log             # print today's prepare log for the bay
+bay prepare --follow          # follow the log of a running prepare
+bay prepare --retry           # retry failed, stale or pending steps
+bay prepare --kill            # stop running steps
+```
+
+Steps are defined in `[[bay_prepare]]` blocks in `.bay.toml` at the
+repository root, which bay reads only when `trust_repo_bay_toml = true`
+is set in bay's config, or under `[[docks.<name>.bay_prepare]]` in bay's
+config.
+
 #### `bay monitor start|stop|status`
 
 Manage the background pane monitor. Detects when agents are waiting
@@ -1411,8 +1441,9 @@ bay new auth-fix --dock labs
 ```
 
 Creates a worktree bay. Opens a shell by default. Use `--agent`
-to launch the dock's default agent instead. Drop `--dock` to target
-the current dock from your tmux session.
+to launch the dock's default agent instead. Without `--dock`, the bay
+goes in the dock of the checkout your CWD is in, or else the dock of
+the current tmux session.
 
 ### Track progress from inside
 
@@ -1440,7 +1471,7 @@ bay shell --window
 bay edit
 ```
 
-Terminal editors appear as surfaces in `bay go`. GUI editors launch
+Terminal editors appear as surfaces in `bay surface go`. GUI editors launch
 and return — manage them with your OS window manager.
 
 ### Check on all active work
@@ -1449,7 +1480,9 @@ and return — manage them with your OS window manager.
 bay ls
 ```
 
-Shows every bay, dirty/merged flags, branch, PR, and waiting indicators.
+Shows each bay in the current dock with its description, branch, dirty
+or pending status, surface count and waiting indicator. `bay tree` shows
+every dock.
 
 ### Message the agent in another bay
 
@@ -1487,7 +1520,7 @@ bay surface go --next-waiting
 Across bays in the dock:
 
 ```
-bay surface go --next-waiting
+bay go --next-waiting
 ```
 
 ### Use an existing directory
