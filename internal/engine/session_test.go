@@ -87,7 +87,7 @@ func TestRecover_DropsSessionsOfRecreatedPanes(t *testing.T) {
 	}
 	m, _ := eng.LoadManifest()
 	read := recordedPanesOf(m.FindDock("labs"))
-	outcome := eng.recoverDockBays(m.FindDock("labs"), m)
+	outcome := eng.recoverDockBays(m.FindDock("labs"), m, recordedPanesOf(m.FindDock("labs")))
 	if got := len(outcome.created); got != 2 {
 		t.Errorf("%d panes are marked as made, want 2", got)
 	}
@@ -106,7 +106,7 @@ func TestRecover_DropsSessionsOfRecreatedPanes(t *testing.T) {
 	}
 	m, _ = eng.LoadManifest()
 	read = recordedPanesOf(m.FindDock("labs"))
-	outcome = eng.recoverDockBays(m.FindDock("labs"), m)
+	outcome = eng.recoverDockBays(m.FindDock("labs"), m, recordedPanesOf(m.FindDock("labs")))
 	if got := len(outcome.created); got != 1 {
 		t.Errorf("%d panes are marked as made, want 1", got)
 	}
@@ -264,7 +264,7 @@ func TestRecover_TakesPanesInOrder(t *testing.T) {
 	surfaces := m.FindDock("labs").FindBayByID(bay.ID).Surfaces
 	one, two := surfaces[0].Tmux.PaneID, surfaces[1].Tmux.PaneID
 	surfaces[0].Tmux.PaneID, surfaces[1].Tmux.PaneID = "%x", "%y"
-	outcome := eng.recoverDockBays(m.FindDock("labs"), m)
+	outcome := eng.recoverDockBays(m.FindDock("labs"), m, recordedPanesOf(m.FindDock("labs")))
 	if surfaces[0].Tmux.PaneID != one || surfaces[1].Tmux.PaneID != two || len(outcome.created) != 0 || !outcome.changed {
 		t.Errorf("panes %s, %s, want %s, %s; %d made", surfaces[0].Tmux.PaneID, surfaces[1].Tmux.PaneID, one, two, len(outcome.created))
 	}
