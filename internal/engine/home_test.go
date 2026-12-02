@@ -613,13 +613,9 @@ func TestApplyBaySyncUpdate_RemovesMalformedReservedHomeInsteadOfPendingClose(t 
 		},
 	})
 
-	changed, _ := eng.applyBaySyncUpdate(m, baySyncUpdate{
-		dockName:       "labs",
-		originalID:     manifest.HomeBayID,
-		deadSurfaceIDs: map[int]bool{1: true},
-	}, true)
+	changed, _ := removeGoneSurfaces(dock, dock.FindBayByID(manifest.HomeBayID), map[string]bool{"%99": true}, true)
 	if !changed {
-		t.Fatal("applyBaySyncUpdate changed=false, want malformed reserved home removed")
+		t.Fatal("removeGoneSurfaces changed=false, want malformed reserved home removed")
 	}
 	if home := dock.FindBayByID(manifest.HomeBayID); home != nil {
 		t.Fatalf("malformed empty home after dead-surface strip = %+v, want removed", home)

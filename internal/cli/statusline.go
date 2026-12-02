@@ -343,6 +343,9 @@ func abbreviateStatus(status string) string {
 // resolveWindowID finds the dock and bay that own a tmux window ID.
 // Returns ("", nil) if no match is found.
 func resolveWindowID(m *manifest.Manifest, windowID string) (string, *manifest.Bay) {
+	if windowID == "" { // a surface with no window has this ID
+		return "", nil
+	}
 	for i := range m.Docks {
 		dock := &m.Docks[i]
 		for j := range dock.Bays {
