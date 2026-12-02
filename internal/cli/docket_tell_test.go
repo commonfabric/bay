@@ -92,6 +92,20 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 	if got := tellSession("", line, find, nil); !strings.Contains(got, "records no bay") {
 		t.Errorf("an entry with no bay: %q", got)
 	}
+	for _, c := range []struct {
+		bay  string
+		bays []string
+		want string
+	}{
+		{"loom/b7", []string{"loom/b8"}, "loom/b7"},
+		{"", []string{"loom/b8"}, "loom/b8"},
+		{"", []string{"loom/b8", "loom/b9"}, ""},
+		{"", nil, ""},
+	} {
+		if got := tellBay(docket.PageEntry{Bay: c.bay, ItemBays: c.bays}); got != c.want {
+			t.Errorf("tellBay(%q, %v) = %q, want %q", c.bay, c.bays, got, c.want)
+		}
+	}
 	failing := func(args ...string) (string, error) { return "", errors.New("no such pane") }
 	if got := tellSession("loom/b7", line, find, failing); !strings.Contains(got, "no such pane") {
 		t.Errorf("tmux fails: %q", got)

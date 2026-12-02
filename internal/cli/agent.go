@@ -3,9 +3,9 @@ package cli
 import "github.com/spf13/cobra"
 
 func newAgentCmd() *cobra.Command {
-	return newTopNewSurfaceCmd(topNewCmdSpec{
+	cmd := newTopNewSurfaceCmd(topNewCmdSpec{
 		use:   "agent [type] [name]",
-		short: "Open an agent surface in a bay",
+		short: "Open an agent surface or start a headless review",
 		long: `Launch an agent in a bay. The agent type is optional — if
 omitted, uses the dock's default agent.
 
@@ -13,8 +13,17 @@ omitted, uses the dock's default agent.
   bay agent claude             specific agent
   bay agent codex my-codex     specific agent with custom name
   bay agent --window           as a new tmux window
-  bay agent --bay b1           target a different bay`,
-		args:      cobra.MaximumNArgs(2),
+  bay agent --bay b1           target a different bay
+  bay agent codex --headless --brief review.txt
+                               start a numbered read-only review`,
+		args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 && reservedReviewProgram(args[0]) {
+				return reservedReviewProgramError(args[0])
+			}
+			return cobra.MaximumNArgs(2)(cmd, args)
+		},
 		buildOpts: agentSurfaceOpts,
 	})
+	addHeadlessCommands(cmd)
+	return cmd
 }

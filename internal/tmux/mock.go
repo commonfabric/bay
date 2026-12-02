@@ -232,6 +232,8 @@ type Mock struct {
 	// code. method is "KillPane" / "KillWindow" / "KillSession".
 	OnKill func(method, target string)
 
+	// PaneSnapshotUnclear is the sessions PaneSnapshot cannot tell the marker of.
+	PaneSnapshotUnclear map[string]string
 	// PaneSnapshotErr, when set, is what PaneSnapshot returns.
 	PaneSnapshotErr error
 	// OnPaneSnapshot is an optional test hook run after PaneSnapshot has
@@ -729,6 +731,10 @@ func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
 	snap := &PaneSnapshot{Markers: map[string]string{}, Live: map[string]bool{}}
 	for name := range m.sessions {
 		snap.Markers[name] = m.sessionOptions[name][SessionIDOption]
+	}
+	snap.Unclear = m.PaneSnapshotUnclear
+	for name := range snap.Unclear {
+		snap.Markers[name] = ""
 	}
 	for id, p := range m.panes {
 		if !p.dead {

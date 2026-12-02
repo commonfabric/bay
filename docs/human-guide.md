@@ -318,10 +318,14 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 `bay start <item>` creates a bay for an open item or area that has no
 primary bay, and starts an agent that begins from the item's record. The
 window you are in stays. It also works for an item whose last bay was
-closed; the new bay begins at the default branch as last fetched, and not
-at a branch the closed bay left. `bay start --show <item>` prints what the
+closed; the new bay begins at the default branch as last fetched, or with
+`--branch <branch>` at a branch the closed bay left. `bay start --show <item>` prints what the
 agent would be given: its first instruction and the item's record,
-including the Handoff. An agent opened in the bay in any other way is given
+including the Handoff. Without `--dock`, the bay goes in the dock of the
+item's last closed bay, or the first dock recommended for the item
+(`docket site <item> dock <dock>`, which `bay spinoff --dock` runs for a
+new item), or the dock all bays of its area are in, or else the current
+dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
 #### Lifecycle state
@@ -368,6 +372,30 @@ surfaces — they manage their own windows.
 Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
+
+### Headless reviews
+
+A headless review runs one Codex round with read-only access to a bay's
+worktree. It runs outside tmux and continues after the command or
+conversation that started it exits. A review takes a number such as
+`r12` that is unique within one Bay state directory, selected by
+`XDG_DATA_HOME`. Bay keeps its brief, Codex's event stream, error log,
+and result in that directory.
+
+A waiting or running review blocks removal of its worktree or any
+ancestor worktree for bays sharing the same state, including with
+`--force`. Batch close skips blocked bays and continues with the
+others. Automatic close retries later. Only a running review refuses a
+close. Two closes of the same folder wait for each other for up to 30
+seconds; after that the later close fails and says another close is in
+progress. A close whose bay another close removed while it waited says
+so and exits 0.
+`bay agent ls --all` shows reviews started from other bays, including
+ones registered against the same folder or a folder beneath it.
+
+The read-only sandbox covers the commands Codex runs for the review.
+Your own Codex configuration, its MCP server commands and its hooks run
+outside that sandbox, as they do in any Codex session.
 
 ### Dirty and merged flags
 
@@ -868,6 +896,52 @@ bay restore                     # alias for bay surface restore (undo-close)
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
 
+### Headless review commands
+
+```sh
+bay agent codex --headless --brief review.txt
+bay agent wait r12 --timeout 10m
+bay agent wait r12 --print
+bay agent show r12 --json
+bay agent ls --all
+bay agent stop r12
+```
+
+The start command prints the review number and returns once the runner
+has written its record. If the start times out, Bay requests a stop.
+Use `--brief -` to read the prompt from stdin.
+Pass `--bay ID` and, if needed, `--dock DOCK` to select another bay.
+The bay needs an absolute worktree path. External bays can run reviews
+outside a Git repository.
+`--role review` is the only supported role and is the default.
+`--model MODEL` selects the Codex model. If `load-gate` is on PATH, the
+review shows as `waiting` until the gate admits it, then as `running`
+once Codex starts.
+
+- `wait` prints the result path when one exists. `--print` prints the
+  contents, including any partial result. It exits 0 for `done` and
+  1 for `failed`, `stopped`, `broken-off`, or a timeout. Without
+  `--timeout`, it waits indefinitely.
+- `show` displays the review and its file paths. `--json` prints the
+  record, including its timestamps, exit code, and conversation ID
+  when available. You can use a review number after its bay closes.
+- `ls` shows reviews for the current bay. `--all` includes every saved
+  review in the current Bay state, and `--json` returns an array of records.
+- `stop` requests a stop and waits up to 15 seconds for the review to
+  end. A review at the gate stops before it starts Codex. A running
+  review sends Codex SIGINT and gives it up to 10 seconds to exit
+  before sending SIGKILL. A review whose Codex finished with a result
+  before the stop reached it ends as `done`.
+
+`wait`, `show`, `ls`, and `stop` are reserved program names for
+`bay agent`. Profiles with those names must be renamed before they
+can be launched with `bay agent`.
+
+A stop ends Codex. Any program Codex started and left running may
+continue, with read-only access to the worktree. If the runner is killed
+outright, bay shows the unfinished review as `broken-off`. Codex may
+run on, and bay allows the worktree to close.
+
 ### Config
 
 ```
@@ -1098,12 +1172,13 @@ Keys on a status page:
 
 After an answer, a trial's acceptance or change, or a reversal, the page
 tells the session that has to act on it. It finds the Claude session in
-the bay the entry came from, as `bay who` does, and types one line into
+the bay the entry came from, or in the item's bay when the entry records
+none and the item has exactly one, as `bay who` does, and types one line into
 it, such as `docket: restart q1 was answered on the status page. Run
 docket show restart and act on it.` The line never carries the answer;
 the session reads that from docket. A busy session queues the line. The
 page types nothing, and says so at its foot, when the entry records no
-bay, when the bay has no Claude session, when the session waits on a
+bay and its item has no single bay, when the bay has no Claude session, when the session waits on a
 prompt such as a permission question, or when its input box holds text
 you typed. A dim suggestion in the input box is not typed text; typing
 replaces it. In those cases the answer waits in docket for the session
@@ -1153,6 +1228,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
 | `x` | Close the item or area under the cursor: then `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it. Esc gives up. An item or area with open items under it is not closed, including items at levels not shown, and neither is an item that lists more than one bay. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
+| `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on an item that has a bay of its own, on a closed item and on the desk. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row |
 | `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. `y` confirms |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
@@ -1215,7 +1291,8 @@ running `docket set`, `[` and `]` move it among its siblings the same way,
 `x` closes it by running `docket close`, and the keys of a status page
 dismiss or reverse a decision, answer a trial and clear an alert by running
 `docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. On a bay's row, `x` and `X`
-close the bay with `bay close`. It keeps the marks and the hotlist in
+close the bay with `bay close`. `S` starts a session by running
+`bay start`, which records the new bay on the item. It keeps the marks and the hotlist in
 the root item's folder, as `items/_root/marks.json` and
 `items/_root/hotlist.json` in docket's folder. It reads the older
 `view-marks.json` and `view-hotlist.json` when those are missing, and
@@ -1325,6 +1402,11 @@ to whatever is running in the pane, exactly as if the key were
 unbound. So a tmux session of your own — including one that *links in*
 bay windows as views — keeps its keys to itself, and `Option+W` can't
 force-close a bay from a terminal that has nothing to do with bay.
+
+Do not set that option yourself. Bay also reads it to know its own sessions,
+and while it is set on a window, a pane, the server or for all sessions or
+windows, bay can be unable to tell. It then leaves the records of closed panes
+in place. `bay doctor` and the monitor's log say so.
 
 The navigation keys are the deliberate exception. `Option+h/l`,
 `Option+j/k` and `Option+Shift+H/J/K/L` are plain tmux window and pane
