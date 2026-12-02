@@ -1059,6 +1059,13 @@ session:
   its tab in the dock does; while the agent's prompt is still on screen,
   bay marks it again.
 
+  Under an item and its bay rows, the list shows up to five headless reviews
+  from its bays, newest first, and `and N more` when more qualify. It shows
+  waiting or running reviews and reviews that ended less than an hour ago.
+  For a broken-off review with no end time, it uses the last recorded start
+  or creation time. Folding an area hides its review rows. The cursor skips
+  review rows, and they leave the item's mark and the area's tally unchanged.
+
   The other marks and colors of a row:
 
   | Mark | Meaning |

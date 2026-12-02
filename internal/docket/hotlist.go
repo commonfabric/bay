@@ -67,7 +67,7 @@ func (s *Sidebar) hotRows() []Row {
 	}
 	levels, filter, folded := s.levels, s.filter, s.folded
 	s.levels, s.filter, s.folded = len(levelNames)-1, "", map[string]bool{}
-	all, _ := s.tree()
+	all, _ := s.tree(false)
 	s.levels, s.filter, s.folded = levels, filter, folded
 	var out []Row
 	for _, name := range s.hotlist {
@@ -205,6 +205,9 @@ func (s *Sidebar) reorder(down bool) Action {
 	}
 	for k := s.cursor + step; k >= 0 && k < len(s.rows); k += step {
 		r := s.rows[k]
+		if !r.selectable() {
+			continue
+		}
 		if r.Desk || r.HotRow || r.Depth < row.Depth {
 			break
 		}
