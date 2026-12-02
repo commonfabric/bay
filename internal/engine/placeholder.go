@@ -236,9 +236,42 @@ func (e *Engine) ensurePlaceholderIfLastWindow(session, windowID string) {
 		return // other real windows exist
 	}
 	// This is the last real window — create a placeholder to keep the session alive
+	e.addPlaceholder(session)
+}
+
+// keepSessionWithout adds a placeholder to the session when windowID, which
+// is about to be killed, is its only window.
+func (e *Engine) keepSessionWithout(session, windowID string) {
+	windows, err := e.Tmux.ListWindows(session)
+	if err != nil {
+		return
+	}
+	for _, win := range windows {
+		if win.ID != windowID {
+			return
+		}
+	}
+	e.addPlaceholder(session)
+}
+
+// addPlaceholder adds a placeholder window to the session.
+func (e *Engine) addPlaceholder(session string) {
 	phID, err := e.Tmux.NewWindow(session, placeholderName, "")
 	if err != nil {
 		return
 	}
 	_ = e.Tmux.SetWindowOption(phID, "@bay-placeholder", "1")
+}
+
+// firstPane returns the first pane of a window. A window with no pane is an
+// error, because tmux takes an empty pane ID to mean the current pane.
+func (e *Engine) firstPane(windowID string) (string, error) {
+	panes, err := e.Tmux.ListPanes(windowID)
+	if err != nil {
+		return "", fmt.Errorf("listing the panes of the new window: %w", err)
+	}
+	if len(panes) == 0 || panes[0].ID == "" {
+		return "", fmt.Errorf("the new window %s has no pane", windowID)
+	}
+	return panes[0].ID, nil
 }

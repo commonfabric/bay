@@ -160,9 +160,6 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 
 	// Resolve agent args.
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agentName, m)
-	if opts.Prompt != "" {
-		launchArgs = append(append([]string{}, launchArgs...), opts.Prompt)
-	}
 
 	// rollbackWorktree cleans up a worktree on failure.
 	rollbackWorktree := func() {
@@ -202,11 +199,22 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	e.cleanPlaceholders(dockName)
 	e.positionNewWindow(dockName, windowID, "", opts.Background, m)
 
+	// rollbackWindow removes the window and the worktree on failure. A
+	// session that was there before the bay keeps a window; a session made
+	// for the bay ends with it.
+	rollbackWindow := func() {
+		if !sessionCreated {
+			e.keepSessionWithout(dockName, windowID)
+		}
+		_ = e.Tmux.KillWindow(windowID)
+		rollbackWorktree()
+	}
+
 	// Get the first pane in the new window.
-	panes, _ := e.Tmux.ListPanes(windowID)
-	var tmuxPaneID string
-	if len(panes) > 0 {
-		tmuxPaneID = panes[0].ID
+	tmuxPaneID, err := e.firstPane(windowID)
+	if err != nil {
+		rollbackWindow()
+		return nil, err
 	}
 
 	// Launch the initial surface.
@@ -224,10 +232,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		surfaceName = "shell"
 	}
 
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, "", bayPath, agentArgs, launchArgs, false)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, "", bayPath, agentArgs, launchArgs, opts.Prompt, false)
 	if err != nil {
-		_ = e.Tmux.KillWindow(windowID)
-		rollbackWorktree()
+		rollbackWindow()
 		return nil, err
 	}
 	surface.Name = surfaceName
@@ -303,8 +310,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		}
 		return nil
 	}); err != nil {
-		_ = e.Tmux.KillWindow(windowID)
-		rollbackWorktree()
+		rollbackWindow()
 		return nil, err
 	}
 	if finalName != displayName {

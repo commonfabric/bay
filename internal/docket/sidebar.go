@@ -82,6 +82,7 @@ type Sidebar struct {
 	outcome     string            // "finished" or "dropped", once chosen
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
 	starting    *startPrompt      // what S asks; nil when it asks nothing
+	second      *secondPrompt     // what S asks for a second session; nil when it asks nothing
 	startFacts  StartFacts
 	startAsk    StartAsk     // what S asks once the branch has been checked
 	start       StartRequest // what StartSession asks for
@@ -798,6 +799,9 @@ const (
 	// CheckBranch asks the caller to find out whether the branch of
 	// StartAsk holds work that is not merged, and to call BranchChecked.
 	CheckBranch
+	// EditOpening asks the caller to have the person edit the opening of the
+	// second session that EditRequest names, and to call OpeningEdited.
+	EditOpening
 )
 
 // SiblingMove is a move of an item to just before or just after a sibling.
@@ -1046,7 +1050,7 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	if s.command && key == "@" {
-		s.command, s.pending, s.target = false, "@", ""
+		s.command, s.pending, s.target, s.second = false, "@", "", nil
 		return None
 	}
 	sent := map[string]string{"f5": "j", "f6": "k", "f7": " ", "f8": "s", "f9": "n", "f10": "p", "f11": "b"}[key]
@@ -1086,6 +1090,20 @@ func (s *Sidebar) key(key string) Action {
 		} else if sent == "" {
 			return s.mark(pending, key)
 		}
+	}
+	if p := s.second; p != nil {
+		if sent == "" {
+			open, action := p.key(key)
+			if action == StartSession {
+				s.start = p.request()
+			}
+			if !open {
+				s.second = nil
+			}
+			return action
+		}
+		// A key sent from the right side gives the question up.
+		s.second = nil
 	}
 	if s.dropping {
 		if sent == "" {
@@ -1231,6 +1249,9 @@ func (s *Sidebar) askStart() Action {
 	if row.Desk {
 		name = RootItem
 	}
+	if s.second = newSecondPrompt(s.items, name, s.startFacts); s.second != nil {
+		return None
+	}
 	if s.notice = StartRefusal(s.items, name, s.startFacts); s.notice != "" {
 		return None
 	}
@@ -1270,7 +1291,7 @@ func (s *Sidebar) StartRequest() StartRequest { return s.start }
 // prompt or typing waits.
 func (s *Sidebar) CanShowStarted(item string) bool {
 	name, _, _ := strings.Cut(s.Current().Name, " ")
-	return name == item && s.pending == "" && !s.dropping && !s.typing && !s.searching
+	return name == item && s.pending == "" && s.second == nil && !s.dropping && !s.typing && !s.searching
 }
 
 // ShowCurrent records that the caller shows the cursor's row.
@@ -1959,6 +1980,8 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 		return keyQuestion{"mark this row:", "mark:", []string{"a-z", "marks", "esc", "cancels"}}, true
 	case s.pending == "'":
 		return keyQuestion{"go to a mark:", "go to:", []string{"a-z", "goes", "'", "back", "esc", "cancels"}}, true
+	case s.second != nil:
+		return s.second.question(), true
 	case s.pending == "S" && s.starting != nil:
 		return s.starting.question(), true
 	case s.pending == "x" && s.bayClose.Gone:

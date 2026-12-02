@@ -40,7 +40,7 @@ func startTree() (map[string]Item, StartFacts) {
 	shut.Status = "closed"
 	items["shut"] = shut
 	helped := items["helped"]
-	helped.Helpers = map[string]bool{"loom/b2": true}
+	helped.Roles = map[string]string{"loom/b2": "helper"}
 	items["helped"] = helped
 	again := items["again"]
 	again.Aliases = []string{"before"}
@@ -127,7 +127,7 @@ func TestSAsksInWhichDockToStart(t *testing.T) {
 		t.Fatalf("prompt = %+v, %v", q, ok)
 	}
 	s.Key("tab")
-	if a := s.Key("y"); a != StartSession || s.StartRequest() != (StartRequest{"cache", "labs", ""}) {
+	if a := s.Key("y"); a != StartSession || s.StartRequest() != (StartRequest{Item: "cache", Dock: "labs", Branch: ""}) {
 		t.Errorf("y: %v, %+v", a, s.StartRequest())
 	}
 	// With no dock to offer, y waits until Tab chooses one.
@@ -159,9 +159,6 @@ func TestSAsksInWhichDockToStart(t *testing.T) {
 
 func TestSSaysWhyNothingCanBeStarted(t *testing.T) {
 	s := startList(t, "rules")
-	if a := s.Key("S"); a != None || !strings.Contains(s.Notice(), "already has a bay") || s.pending != "" {
-		t.Errorf("%v, %q", a, s.Notice())
-	}
 	s.cursor = 0
 	s.Key("S")
 	if !strings.Contains(s.Notice(), "for an item") {
@@ -186,19 +183,19 @@ func TestAClosedBaysBranchIsOfferedInItsDock(t *testing.T) {
 	if a := s.Key("y"); a != None || s.pending != "S" {
 		t.Errorf("y: %v", a)
 	}
-	if a := s.Key("b"); a != StartSession || s.StartRequest() != (StartRequest{"again", "bay", "left"}) {
+	if a := s.Key("b"); a != StartSession || s.StartRequest() != (StartRequest{Item: "again", Dock: "bay", Branch: "left"}) {
 		t.Errorf("b: %v, %+v", a, s.StartRequest())
 	}
 	s = ask()
 	s.BranchChecked(s.StartAsk(), true)
-	if a := s.Key("m"); a != StartSession || s.StartRequest() != (StartRequest{"again", "bay", ""}) {
+	if a := s.Key("m"); a != StartSession || s.StartRequest() != (StartRequest{Item: "again", Dock: "bay", Branch: ""}) {
 		t.Errorf("m: %v, %+v", a, s.StartRequest())
 	}
 	// In another dock the branch cannot be chosen.
 	s = ask()
 	s.BranchChecked(s.StartAsk(), true)
 	s.Key("tab")
-	if a := s.Key("y"); a != StartSession || s.StartRequest() != (StartRequest{"again", "labs", ""}) {
+	if a := s.Key("y"); a != StartSession || s.StartRequest() != (StartRequest{Item: "again", Dock: "labs", Branch: ""}) {
 		t.Errorf("y in another dock: %v, %+v", a, s.StartRequest())
 	}
 	// A merged branch is not offered.

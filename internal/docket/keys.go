@@ -84,11 +84,17 @@ const KeysHelp = `In the list:
                   names the next dock. With no dock to offer, Tab
                   chooses one first. When the last closed bay left a
                   branch that is not merged, m starts on main and b on
-                  the branch, in place of y. Refused, with the reason, on an
-                  item that has a bay of its own, on a closed item and
-                  on the desk. The list goes on working while the bay
-                  is made; its window is shown on the right if the
-                  cursor is still on the row. An item whose last bay was
+                  the branch, in place of y. Refused, with the reason, on a
+                  closed item and on the desk. On an item that has a
+                  primary bay, S asks for a second session: type its
+                  role (Tab offers one) and press Enter. Then y starts
+                  it, e edits its opening in a popup, Tab names
+                  the next dock and any other key cancels. The list goes
+                  on working while the bay is made. Its window is then
+                  shown on the right if the cursor is still on the row;
+                  after a second session the cursor goes to the new
+                  bay's row, which an area has only while B shows all
+                  bays. An item whose last bay was
                   closed can be started again
   a               show more levels: front, then front + back, then
                   front + back + shelved; the line at the foot shows

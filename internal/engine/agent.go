@@ -59,8 +59,10 @@ func (e *Engine) resolveBayAgent(dockName string, m *manifest.Manifest, requeste
 // used by recovery and undo-close. launchArgs are dropped on resume:
 // they carry session-start flags like --model, and replaying those
 // would override state the resumed session restores itself (Claude
-// keeps a resumed session on its own last-selected model).
-func (e *Engine) buildAgentCommand(agentName string, agentArgs, launchArgs []string, resume bool) (string, error) {
+// keeps a resumed session on its own last-selected model). prompt, when
+// given, is the last argument and is always quoted, so the shell expands
+// nothing in it.
+func (e *Engine) buildAgentCommand(agentName string, agentArgs, launchArgs []string, prompt string, resume bool) (string, error) {
 	if err := e.validateAgentName(agentName); err != nil {
 		return "", err
 	}
@@ -72,6 +74,9 @@ func (e *Engine) buildAgentCommand(agentName string, agentArgs, launchArgs []str
 	parts = append(parts, quoteArgs(agentArgs)...)
 	if !resume {
 		parts = append(parts, quoteArgs(launchArgs)...)
+	}
+	if prompt != "" {
+		parts = append(parts, shellQuoteAlways(prompt))
 	}
 	return strings.Join(parts, " "), nil
 }
@@ -93,9 +98,14 @@ func quoteArgs(args []string) []string {
 			quoted[i] = a
 			continue
 		}
-		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		quoted[i] = shellQuoteAlways(a)
 	}
 	return quoted
+}
+
+// shellQuoteAlways quotes s as one word in which the shell expands nothing.
+func shellQuoteAlways(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // takesPrompt reports whether the agent's command accepts a first

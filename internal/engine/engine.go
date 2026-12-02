@@ -331,7 +331,7 @@ const LaunchedPaneOption = "@bay-launched"
 // Used by bay creation and surface add operations. When resume is
 // true and the surface is an agent, the agent is launched with its
 // configured resume_args so the prior session is picked up.
-func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType manifest.SurfaceType, agent, cmd, cwd string, agentArgs, launchArgs []string, resume bool) (manifest.Surface, error) {
+func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType manifest.SurfaceType, agent, cmd, cwd string, agentArgs, launchArgs []string, prompt string, resume bool) (manifest.Surface, error) {
 	s := manifest.Surface{
 		Type:    surfaceType,
 		Backend: manifest.SurfaceBackendTmux,
@@ -344,14 +344,18 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 	switch surfaceType {
 	case manifest.SurfaceTypeAgent:
 		s.Agent = &agent
-		agentCmd, err := e.buildAgentCommand(agent, agentArgs, launchArgs, resume)
+		agentCmd, err := e.buildAgentCommand(agent, agentArgs, launchArgs, prompt, resume)
 		if err != nil {
 			return manifest.Surface{}, err
 		}
-		_ = e.Tmux.RespawnPane(tmuxPaneID, cwd, agentCmd)
+		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, agentCmd); err != nil {
+			return manifest.Surface{}, fmt.Errorf("starting the agent: %w", err)
+		}
 	case manifest.SurfaceTypeCmd:
 		s.Command = &cmd
-		_ = e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd)
+		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd); err != nil {
+			return manifest.Surface{}, fmt.Errorf("starting the command: %w", err)
+		}
 	case manifest.SurfaceTypeShell:
 		// Shell — no command to send.
 	case manifest.SurfaceTypeEditor:
@@ -359,7 +363,9 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 			s.Command = &cmd
 			// Use RespawnPane so the pane dies when the editor exits,
 			// rather than falling back to a shell.
-			_ = e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd)
+			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd); err != nil {
+				return manifest.Surface{}, fmt.Errorf("starting the editor: %w", err)
+			}
 		}
 	}
 
