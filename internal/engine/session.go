@@ -8,8 +8,14 @@ import (
 )
 
 // sessionLockWait limits how long an agent's hook waits for the manifest.
-// The agent waits for the hook.
-const sessionLockWait = 500 * time.Millisecond
+// The agent waits for the hook. Hooks that arrive together take the lock in
+// turn, and one in a pane that recovery has not saved holds it for a tmux
+// call.
+const sessionLockWait = 3 * time.Second
+
+// paneRecoveryWait limits the tmux call that a hook makes while it holds the
+// manifest's lock.
+const paneRecoveryWait = 250 * time.Millisecond
 
 // startSlack is the seconds by which two readings of one process's start
 // time can differ. Some versions of ps work it out from the time the machine

@@ -494,8 +494,10 @@ type Surface struct {
 	Agent   *string `json:"agent,omitempty"`   // type=agent: agent config key
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
-	// Session is the agent conversation running in the pane, whatever the
-	// surface's type. Nil when none has reported itself.
+	// Session is the agent conversation that last reported itself for the
+	// surface, whatever its type. Nil when none has. While recovery runs, or
+	// after one that was interrupted, it can run in a pane that Tmux does
+	// not have yet.
 	Session *AgentSession `json:"session,omitempty"`
 
 	// Backend-specific. Exactly one non-nil, matching Backend.
@@ -505,7 +507,9 @@ type Surface struct {
 
 // AgentSession is what an agent program reports about the conversation it
 // starts in a pane. The program's process can end without reporting that, so
-// a reader that needs a live one checks PID and Start.
+// a reader that needs a live one checks PID and Start. One that acts on the
+// pane also checks that the dock's session is the live one, as the pane IDs
+// beside the record can be those of an earlier tmux server.
 type AgentSession struct {
 	Program    string `json:"program"`              // "claude"
 	Login      string `json:"login"`                // the login's configuration directory
@@ -1045,11 +1049,25 @@ var SurfaceDraw = func(n int) int { return rand.IntN(n) }
 // doubles reads it exactly until the year 2109.
 const surfaceDraws = 2048
 
+// SurfaceWait returns once SurfaceClock reads a millisecond after ms, or
+// after surfaceWaitLimit when the clock does not get there.
+var SurfaceWait = func(ms int) {
+	limit := time.Now().Add(surfaceWaitLimit)
+	for SurfaceClock() <= ms && time.Now().Before(limit) {
+		time.Sleep(100 * time.Microsecond)
+	}
+}
+
+// surfaceWaitLimit bounds SurfaceWait for a clock that has been set back.
+const surfaceWaitLimit = 10 * time.Millisecond
+
 // nextSurfaceID returns the millisecond now times surfaceDraws, plus a
 // drawn number below surfaceDraws; when the surfaces have that ID, the next
-// free one after it. The ID of a closed surface comes back only if the clock
-// reads its millisecond again and the draw lands on it, or on a taken ID
-// just before it.
+// free one after it. It returns after the clock has passed the millisecond
+// of the ID, so the caller, which holds the manifest lock, releases it only
+// then, and every later ID is made from a later millisecond. The ID of a
+// closed surface comes back only when the clock is set back to its
+// millisecond and the draw lands on it, or on a taken ID just before it.
 func nextSurfaceID(surfaces []Surface) int {
 	taken := make(map[int]bool, len(surfaces))
 	for _, s := range surfaces {
@@ -1058,6 +1076,7 @@ func nextSurfaceID(surfaces []Surface) int {
 	base, draw := SurfaceClock()*surfaceDraws, SurfaceDraw(surfaceDraws)
 	for i := 0; ; i++ {
 		if id := base + i/surfaceDraws*surfaceDraws + (draw+i)%surfaceDraws; !taken[id] {
+			SurfaceWait(id / surfaceDraws)
 			return id
 		}
 	}

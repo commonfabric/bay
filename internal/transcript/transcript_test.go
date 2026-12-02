@@ -202,3 +202,36 @@ func TestGatherMergesLatestReply(t *testing.T) {
 		t.Errorf("last reply = %q, want the later (codex) one", got.LastReply.Text)
 	}
 }
+
+func TestGatherReadsTheNewestSessionAcrossClaudeRoots(t *testing.T) {
+	older, newer := t.TempDir(), t.TempDir()
+	line := func(text string) []string {
+		return []string{`{"type":"user","timestamp":"2026-06-02T10:00:00Z","message":{"content":"` + text + `"}}`}
+	}
+	now := time.Now()
+	writeLines(t, filepath.Join(older, "-work-proj", "a.jsonl"), line("from the first login"), now.Add(-time.Hour))
+	writeLines(t, filepath.Join(newer, "-work-proj", "b.jsonl"), line("from the second login"), now)
+
+	r := Reader{ClaudeRoots: []string{older, "", newer}, CodexRoot: t.TempDir()}
+	if got := r.Gather("/work/proj"); len(got.Prompts) != 1 || got.Prompts[0].Text != "from the second login" {
+		t.Errorf("prompts = %+v, want the newest session across the roots", got.Prompts)
+	}
+	if got := (Reader{ClaudeRoots: []string{older, newer}, CodexRoot: t.TempDir()}).Gather("/elsewhere"); !got.IsEmpty() {
+		t.Errorf("a directory with no session gave %+v", got)
+	}
+}
+
+func TestClaudeLoginRootsFindsEveryClaudeProjectsDirectory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, d := range []string{".claude/projects", ".claude2/projects", ".claude3", ".config/projects"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := strings.Join(ClaudeLoginRoots(), " ")
+	want := filepath.Join(home, ".claude", "projects") + " " + filepath.Join(home, ".claude2", "projects")
+	if got != want {
+		t.Errorf("roots = %q, want %q", got, want)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // LayoutNode is the Mock's model of a tmux window's layout tree. A leaf
@@ -761,6 +762,19 @@ func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
 	return snap, nil
 }
 
+func (m *Mock) CurrentPane() (CurrentPane, error) {
+	m.record("CurrentPane")
+	if !m.currentPaneIDSet {
+		return CurrentPane{}, ErrNotInTmux
+	}
+	p, ok := m.panes[m.currentPaneID]
+	if !ok {
+		return CurrentPane{}, fmt.Errorf("pane %q not found", m.currentPaneID)
+	}
+	c := CurrentPane{ID: p.id, PID: p.pid, Address: p.options[PaneAddressOption]}
+	return c, nil
+}
+
 func (m *Mock) GetPaneCursorY(paneID string) (int, error) {
 	m.record("GetPaneCursorY", paneID)
 	p, ok := m.panes[paneID]
@@ -793,6 +807,18 @@ func (m *Mock) CurrentWindowID() (string, error) {
 		return "", fmt.Errorf("not in a tmux window")
 	}
 	return m.currentWindowID, nil
+}
+
+func (m *Mock) PaneRecovery(paneID string, limit time.Duration) (string, error) {
+	m.record("PaneRecovery", paneID)
+	p, ok := m.panes[paneID]
+	if !ok {
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	if w, ok := m.windows[p.windowID]; ok {
+		return m.sessionOptions[w.session][RecoveryOption], nil
+	}
+	return "", nil
 }
 
 func (m *Mock) CurrentPaneID() (string, error) {

@@ -71,9 +71,10 @@ jump to. Surfaces replace the old window/pane hierarchy. Each surface
 has:
 - An **ID** — integer, unique within its bay. A new surface's ID is the time
   it was made, in milliseconds, times 2048 plus a random number below 2048
-  (16 digits), so a closed surface's ID is not given to a later one unless
-  the clock reads its millisecond again and the draw lands on that number, or
-  on a taken one just before it.
+  (16 digits). bay gives out at most one surface ID per millisecond, so a
+  closed surface's ID is not given to a later one unless the clock is set
+  back to its millisecond and the draw lands on that number, or on a taken
+  one just before it.
   Surfaces made by an older bay have small IDs.
 - A **name** — unique within its bay (e.g., `agent`, `shell`,
   `editor`).
@@ -1017,6 +1018,27 @@ it as on an answer given in the session. An answer that accepts a
 recommendation reads `Accepted the recommendation: <its words>`. An entry
 records the bay it came from when it is asked with `docket ask`; for an
 older entry, `docket claim <item> <id>` run from the bay records it.
+
+#### `bay docket check [dock/bay...] [--show] [--force]`
+
+Compare what each bay's agent session says with the docket entries for the
+bay, and report the differences. It reads the session's transcript, as the
+description worker does, and asks the configured describe command's model.
+It never changes docket. The kinds of difference:
+
+- `not in docket`: the session's latest reply asks the person for a decision,
+  a review or a go-ahead that no open entry records. Record it with
+  `docket ask`.
+- `answered in the session`: a message from the person answers an entry that
+  docket still holds open. Record it with `docket answer`.
+- `no longer needs an answer`: the session shows an open entry needs no answer.
+  Close it with `docket withdraw`.
+
+Each finding quotes the session, and a model makes the comparison, so check
+the quotation before acting. A bay is checked when it has entries, or works on
+an open item. Reports are kept under bay's data directory in `docket-check/`,
+and a bay whose session and entries are unchanged is not asked again.
+`--show` prints the kept reports; `--force` checks again.
 
 ### Surface commands
 
