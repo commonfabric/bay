@@ -242,7 +242,11 @@ func runRound(dir string, r *Record) error {
 			r.BringBackError = err.Error()
 		}
 	}
-	return roundOutcome(r.Program, waitErr, exitCode, resultErr)
+	outcome := roundOutcome(r.Program, waitErr, exitCode, resultErr)
+	if outcome == nil && r.Implementation != nil && r.BringBackError != "" {
+		return fmt.Errorf("the commits were not brought back: %s", r.BringBackError)
+	}
+	return outcome
 }
 
 // roundOutcome reads a Codex that exited 0 with a result as done, even

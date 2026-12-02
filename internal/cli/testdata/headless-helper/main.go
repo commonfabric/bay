@@ -232,6 +232,22 @@ func fixtureImplement(mode, clone string) error {
 		return git("checkout", "--detach")
 	case "implement-reset":
 		return git("reset", "--hard", "HEAD^")
+	case "implement-stray":
+		// A commit made at a detached HEAD, which the round's branch does
+		// not hold once HEAD is back on it.
+		if err := git("checkout", "--quiet", "--detach"); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(clone, "stray"), []byte("stray\n"), 0o600); err != nil {
+			return err
+		}
+		if err := git("add", "stray"); err != nil {
+			return err
+		}
+		if err := git("commit", "-m", "stray commit"); err != nil {
+			return err
+		}
+		return git("checkout", "--quiet", "-")
 	}
 	return nil
 }

@@ -89,7 +89,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		return err
 	}
 
-	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd())
+	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newBringBackCmd())
 }
 
 func headlessTarget(cmd *cobra.Command) (*engine.Engine, string, *manifest.Bay, error) {
@@ -175,7 +175,7 @@ func reviewStore() headless.Store { return headless.NewStore(bayPaths().Manifest
 
 func reservedReviewProgram(name string) bool {
 	switch name {
-	case "wait", "show", "ls", "stop":
+	case "wait", "show", "ls", "stop", "bring-back":
 		return true
 	}
 	return false
@@ -238,8 +238,8 @@ func newReviewWaitCmd() *cobra.Command {
 			return err
 		}
 		resultErr := printRoundResult(cmd.OutOrStdout(), r, printResult)
-		if r.Implementation != nil && r.BringBackError != "" {
-			_, err = fmt.Fprintln(cmd.ErrOrStderr(), "Bring-back error:", r.BringBackError)
+		if r.Implementation != nil && r.Stray != "" {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Commits in the clone that were not brought back:\n%s\n", r.Stray)
 		}
 		return errors.Join(resultErr, err)
 	})
@@ -309,7 +309,10 @@ func printImplementation(out io.Writer, r headless.Record) error {
 		fmt.Fprintln(&report, "uncommitted changes left in", r.Clone)
 	}
 	if r.HeadOnBranch != nil && !*r.HeadOnBranch {
-		fmt.Fprintln(&report, "HEAD left", r.ImplementBranch())
+		fmt.Fprintf(&report, "HEAD left %s and ended on %s\n", r.ImplementBranch(), r.HeadAfter)
+	}
+	if r.Stray != "" {
+		fmt.Fprintf(&report, "Commits in the clone that were not brought back:\n%s\n", r.Stray)
 	}
 	fmt.Fprintln(&report, "Clone:", r.Clone)
 	_, err = io.WriteString(out, report.String())
@@ -317,7 +320,7 @@ func printImplementation(out io.Writer, r headless.Record) error {
 }
 
 func newReviewListCmd() *cobra.Command {
-	var all, asJSON bool
+	var all, asJSON, clones bool
 	cmd := newReviewCommand("ls", "List headless rounds", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
 		var id, path string
 		if !all {
@@ -332,8 +335,25 @@ func newReviewListCmd() *cobra.Command {
 			return err
 		}
 		out := cmd.OutOrStdout()
+		if clones {
+			records = slices.DeleteFunc(records, func(r headless.Record) bool {
+				if r.Implementation == nil {
+					return true
+				}
+				_, err := os.Stat(r.Clone)
+				return err != nil
+			})
+		}
 		if asJSON {
 			return json.NewEncoder(out).Encode(records)
+		}
+		if clones {
+			for _, r := range records {
+				if _, err := fmt.Fprintf(out, "%s\t%s/%s\t%s\t%s\n", r.ID(), r.Dock, r.BayID, cloneState(r), r.Clone); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 		for _, r := range records {
 			if _, err := fmt.Fprintf(out, "%s\t%s\t%s/%s\t%s\n", r.ID(), r.State, r.Dock, r.BayID, r.RoundRole()); err != nil {
@@ -344,7 +364,48 @@ func newReviewListCmd() *cobra.Command {
 	})
 	cmd.Flags().BoolVar(&all, "all", false, "list rounds across all bays")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print round records as JSON")
+	cmd.Flags().BoolVar(&clones, "clones", false, "list implement rounds whose clone is kept, and what each clone holds")
 	return cmd
+}
+
+func newBringBackCmd() *cobra.Command {
+	return newReviewCommand("bring-back <number>", "Bring a finished implement round's commits back as a new branch", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+		r, err := reviewStore().BringBack(args[0])
+		if err != nil {
+			return err
+		}
+		if r.ResultBranch == "" {
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), "no commits")
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), r.ResultBranch)
+		return err
+	})
+}
+
+// cloneState says what an implement round's kept clone holds that the
+// repository may not.
+func cloneState(r headless.Record) string {
+	var words []string
+	switch {
+	case r.State == headless.Waiting || r.State == headless.Running:
+		words = append(words, "running")
+	case r.ResultBranch != "":
+		words = append(words, "brought back as "+r.ResultBranch)
+	case r.ResultCommit == "":
+		words = append(words, "not checked, see bay agent bring-back "+r.ID())
+	case r.ResultCommit != r.BaseCommit:
+		words = append(words, "not brought back")
+	default:
+		words = append(words, "no commits")
+	}
+	if r.Stray != "" {
+		words = append(words, "commits off its branch")
+	}
+	if r.DirtyAfter != nil && *r.DirtyAfter {
+		words = append(words, "uncommitted changes")
+	}
+	return strings.Join(words, ", ")
 }
 
 func newReviewStopCmd() *cobra.Command {

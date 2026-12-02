@@ -146,8 +146,17 @@ system's temporary folders are not writable; Codex's `TMPDIR` is a
 folder of the round's own. Local changes in the bay stay in the bay.
 Bay brings back a changed branch tip as a new branch named
 `implement/<round>`, also after a failed or stopped round, and only if
-no branch of that name exists. You can close or tidy the bay
+no branch of that name exists. A round whose commits could not be
+brought back ends as `failed`. You can close or tidy the bay
 while the round runs.
+
+In the clone, `origin/*` are the repository's remote-tracking branches
+as of the round's start, and `source/*` are the repository's local
+branches. There is no network: the round cannot fetch or push. Pushing
+into the repository from the clone is refused only by Codex's sandbox.
+The clone gets the repository's settings for author, line endings and
+commit encoding, but not its hooks, signing or filters (Git LFS files
+appear as pointers).
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest.
 Treat it as the round's and inspect it before running Git there. Hooks
@@ -1345,18 +1354,25 @@ Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
 An implement round requires a commit at HEAD and creates its clone
 after the load gate admits it. The start command prints the round
 number when the runner publishes its record.
-`wait`, `show`, `ls`, and `stop` are reserved program names under
+`wait`, `show`, `ls`, `stop`, and `bring-back` are reserved program names under
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 
 `wait` prints the result path if a result file exists. With `--print`,
 it prints the file, including a partial result if one exists.
 The exit code is 0 for `done` and 1 for `failed`, `stopped`,
-`broken-off`, or a timeout. A branch import error appears on stderr
-with the exit status determined by the round's outcome. `show`, `wait`,
+`broken-off`, or a timeout. For an implement round, `wait` also lists
+commits in the clone that were not brought back. `show`, `wait`,
 and `stop` use the round number across the current Bay state. `ls` lists
 rounds for the current bay, with the role in the last column. Pass
-`--all` to list the entire state directory. A round awaiting its first
+`--all` to list the entire state directory. `ls --clones` lists implement
+rounds whose clone is kept, one per line: number, dock/bay, what the
+clone holds (`brought back as <branch>`, `not brought back`,
+`commits off its branch`, `uncommitted changes`, `no commits`, or
+`not checked`), and the clone's path. `bring-back <number>` brings a
+finished round's commits back as `implement/<round>` when the runner
+could not; it refuses while the round runs and once its branch was
+brought back. Bay does not remove clones. A round awaiting its first
 record reads as `waiting` while its runner
 holds its lock or its folder is under 15 seconds old. After that it
 reads as `broken-off` if the runner still has not published a record.
@@ -1386,8 +1402,9 @@ worktree to close. Work from an implement round remains in its clone.
 For implement rounds, `show` reports the starting commit and branch,
 whether the starting bay was dirty, the commits made, and whether the
 round's branch still contains its starting commit. It also gives the clone
-path, any uncommitted changes, any departure from the round's branch, and
-the branch brought back or the import error. Bay leaves any existing
+path, any uncommitted changes, where HEAD ended if it left the round's
+branch, commits in the clone that were not brought back, and the branch
+brought back or the import error. Bay leaves any existing
 branch of the same name in place.
 
 `show --json` returns one record. `ls --json` returns an array of these
@@ -1431,10 +1448,12 @@ records. States are `waiting`, `running`, `done`, `failed`, and
 
 The fields from `base_commit` through `clone` are present in implement
 records. A detached starting HEAD gives an empty `base_branch`. Bay
-adds `result_commit`, `head_on_branch`, and `dirty_after` when it reads
-those values from the finished clone. `result_branch` names the branch
-if Bay created it. `bring_back_error` records an inspection or import
-error when one occurs.
+adds `result_commit`, `head_on_branch`, `head_after`, `stray_commits`
+and `dirty_after` when it reads those values from the finished clone.
+`settings` lists the repository settings copied into the clone, as key
+and value pairs. `result_branch` names the branch if Bay created it.
+`bring_back_error` records an inspection or import error when one
+occurs. After `bay agent bring-back`, these fields show what it found.
 
 ### Global commands
 

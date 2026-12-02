@@ -57,16 +57,19 @@ type Record struct {
 }
 
 type Implementation struct {
-	BaseCommit     string `json:"base_commit"`
-	BaseBranch     string `json:"base_branch"`
-	BaseDirty      bool   `json:"base_dirty"`
-	Repository     string `json:"repository"`
-	Clone          string `json:"clone"`
-	ResultCommit   string `json:"result_commit,omitempty"`
-	HeadOnBranch   *bool  `json:"head_on_branch,omitempty"`
-	DirtyAfter     *bool  `json:"dirty_after,omitempty"`
-	ResultBranch   string `json:"result_branch,omitempty"`
-	BringBackError string `json:"bring_back_error,omitempty"`
+	BaseCommit     string      `json:"base_commit"`
+	BaseBranch     string      `json:"base_branch"`
+	BaseDirty      bool        `json:"base_dirty"`
+	Repository     string      `json:"repository"`
+	Settings       [][2]string `json:"settings,omitempty"`
+	Clone          string      `json:"clone"`
+	ResultCommit   string      `json:"result_commit,omitempty"`
+	HeadOnBranch   *bool       `json:"head_on_branch,omitempty"`
+	DirtyAfter     *bool       `json:"dirty_after,omitempty"`
+	ResultBranch   string      `json:"result_branch,omitempty"`
+	HeadAfter      string      `json:"head_after,omitempty"`
+	Stray          string      `json:"stray_commits,omitempty"`
+	BringBackError string      `json:"bring_back_error,omitempty"`
 }
 
 func (r Record) ID() string   { return "r" + strconv.Itoa(r.Number) }
@@ -233,6 +236,9 @@ func refresh(dir string, r Record) (Record, error) {
 func readReview(dir string, number int) (Record, error) {
 	r, err := loadRecord(dir)
 	if err == nil {
+		if later, err := readReviewRecord(laterPath(dir)); err == nil && later.Implementation != nil && r.Implementation != nil {
+			r.Implementation = later.Implementation
+		}
 		return refresh(dir, r)
 	}
 	if !errors.Is(err, os.ErrNotExist) {

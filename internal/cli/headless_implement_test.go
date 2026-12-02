@@ -223,9 +223,9 @@ func TestHeadlessImplementLeavesExistingResultBranchAlone(t *testing.T) {
 	refs := f.git(f.repo, "show-ref")
 	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
 	f.write("release", "")
-	f.run(f.command("agent", "wait", "r1", "--print"), "Bring-back error:", true)
+	f.run(f.command("agent", "wait", "r1", "--print"), "the commits were not brought back: branch implement/r1 already exists", false)
 	r := f.show("r1")
-	if r.Implementation == nil || r.State != headless.Done || r.ResultBranch != "" || r.BringBackError == "" ||
+	if r.Implementation == nil || r.State != headless.Failed || r.ResultBranch != "" || r.BringBackError == "" ||
 		r.ResultCommit != f.git(r.Clone, "rev-parse", "refs/heads/implement/r1") || r.ResultCommit == parent ||
 		!strings.Contains(r.BringBackError, "branch implement/r1 already exists") {
 		t.Fatalf("implement round = %+v, implementation = %+v", r, r.Implementation)
@@ -319,8 +319,73 @@ func TestHeadlessImplementStartsWhenTheDefaultBranchHasTheRoundsName(t *testing.
 	f.git(f.repo, "branch", "-m", "implement/r1")
 	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
 	f.write("release", "")
-	f.run(f.command("agent", "wait", "r1"), "result.md", true)
-	if r := f.show("r1"); r.State != headless.Done || !strings.Contains(r.BringBackError, "already exists") {
+	f.run(f.command("agent", "wait", "r1"), "already exists", false)
+	if r := f.show("r1"); r.State != headless.Failed || !strings.Contains(r.BringBackError, "already exists") {
 		t.Fatalf("implement round = %+v, implementation = %+v", r, r.Implementation)
 	}
+}
+
+func TestHeadlessImplementCloneSeesTheRepositorysRemotesAndSettings(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	parent, _ := f.initRepository()
+	f.git(f.repo, "update-ref", "refs/remotes/origin/main", parent)
+	f.git(f.repo, "config", "user.name", "Repository Name")
+	f.git(f.repo, "config", "core.hooksPath", "/nowhere")
+	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "result.md", true)
+	r := f.show("r1")
+	if got := f.git(r.Clone, "rev-parse", "refs/remotes/origin/main"); got != parent {
+		t.Errorf("origin/main in the clone = %s, want the repository's %s", got, parent)
+	}
+	if got := f.git(r.Clone, "rev-parse", "refs/remotes/source/main"); got != parent {
+		t.Errorf("source/main in the clone = %s, want %s", got, parent)
+	}
+	if got := f.git(r.Clone, "config", "--local", "user.name"); got != "Repository Name" {
+		t.Errorf("user.name in the clone = %q", got)
+	}
+	cmd := exec.Command(f.gitPath, "-C", r.Clone, "config", "--local", "core.hooksPath")
+	cmd.Env = f.env
+	if out, err := cmd.Output(); err == nil {
+		t.Errorf("the clone has the repository's hooks path %q", out)
+	}
+}
+
+func TestHeadlessImplementReportsCommitsOffItsBranch(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-stray")
+	f.initRepository()
+	refs := f.git(f.repo, "show-ref")
+	f.run(f.startImplement(), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "Commits in the clone that were not brought back:", true)
+	r := f.show("r1")
+	if !strings.Contains(r.Stray, "stray commit") || r.ResultBranch != "" {
+		t.Fatalf("implementation = %+v", r.Implementation)
+	}
+	if got := f.git(f.repo, "show-ref"); got != refs {
+		t.Fatalf("repository refs changed:\n%s", got)
+	}
+	f.run(f.command("agent", "show", "r1"), "stray commit", true)
+	f.run(f.command("agent", "ls", "--all", "--clones"), "commits off its branch", true)
+}
+
+func TestHeadlessImplementBringsBackLater(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	parent, _ := f.initRepository()
+	f.git(f.repo, "branch", "implement/r1", parent)
+	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "already exists", false)
+	f.run(f.command("agent", "ls", "--all", "--clones"), "not brought back", true)
+	f.git(f.repo, "branch", "-D", "implement/r1")
+	f.run(f.command("agent", "bring-back", "r1"), "implement/r1\n", true)
+	r := f.show("r1")
+	if got := f.git(f.repo, "rev-parse", "refs/heads/implement/r1"); r.ResultBranch != "implement/r1" || got != r.ResultCommit {
+		t.Fatalf("after bring-back: branch at %s, implementation = %+v", got, r.Implementation)
+	}
+	f.run(f.command("agent", "ls", "--all", "--clones"), "brought back as implement/r1", true)
+	f.run(f.command("agent", "bring-back", "r1"), "was brought back as implement/r1", false)
 }

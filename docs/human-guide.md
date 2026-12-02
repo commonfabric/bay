@@ -441,6 +441,16 @@ while an implement round runs. When the round ends, Bay brings its
 branch back as a new branch such as `implement/r12` if the tip changed,
 also when the round failed or was stopped, so that its commits are not
 lost. Bay creates the branch only if no branch of that name exists.
+A round whose commits could not be brought back ends as `failed`.
+
+In the clone, `origin/*` are the repository's remote-tracking branches
+as they were when the round started, as the bay sees them, and
+`source/*` are the repository's own local branches. The round has no
+network, so it cannot fetch or push. Pushing back into the repository
+from the clone is refused only by Codex's sandbox. The clone gets the
+repository's settings for the commit author, line endings and commit
+encoding. It does not get the repository's hooks, commit signing or
+filters, so files kept in Git LFS appear as pointer files.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the
 manifest and leaves it there after the round. Treat the clone as the
@@ -1125,25 +1135,36 @@ their clone after the gate admits them.
   contents, including any partial result. It exits 0 for `done` and
   1 for `failed`, `stopped`, `broken-off`, or a timeout. Without
   `--timeout`, it waits indefinitely.
-  A branch import error appears on stderr and leaves the exit status
-  determined by the round's outcome.
+  For an implement round, it also lists commits made in the clone that
+  were not brought back, such as ones made at a detached HEAD or on
+  another branch.
 - `show` displays the round and its file paths. For implement rounds, it
   also gives the starting commit and branch, the clone path, the commits
-  made, any uncommitted changes left in the clone, and the branch brought
-  back or the error that prevented it. Bay leaves any existing branch with
+  made, commits in the clone that were not brought back, where HEAD ended
+  when it left the round's branch, any uncommitted changes left in the
+  clone, and the branch brought back or the error that prevented it. Bay leaves any existing branch with
   the same name in place. `--json` prints the
   record, including its timestamps, exit code, and conversation ID
   when available. You can use a round number after its bay closes.
 - `ls` shows rounds for the current bay, with the role in the last column.
   `--all` includes every saved round in the current Bay state, and
-  `--json` returns an array of records.
+  `--json` returns an array of records. `--clones` lists the implement
+  rounds whose clone is kept, with what each clone holds: brought back,
+  not brought back, commits off its branch, uncommitted changes, or not
+  checked when the runner ended before it could look.
+- `bring-back` brings a finished implement round's commits back as the
+  new branch `implement/<round>`, as the runner does when the round
+  ends. Use it when that failed, for example because a branch of that
+  name existed, or when the runner was killed. Bay does not remove
+  clones; remove one yourself once `ls --clones` shows nothing in it
+  that you need.
 - `stop` requests a stop and waits up to 15 seconds for the round to
   end. A round at the gate stops before it starts Codex. For a running
   round, Bay sends Codex SIGINT and gives it up to 10 seconds to exit
   before sending SIGKILL. A round whose Codex finished with a result
   before the stop reached it ends as `done`.
 
-`wait`, `show`, `ls`, and `stop` are reserved program names for
+`wait`, `show`, `ls`, `stop`, and `bring-back` are reserved program names for
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 

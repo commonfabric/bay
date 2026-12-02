@@ -387,7 +387,7 @@ func TestHeadlessRefusals(t *testing.T) {
 	f.run(f.start("codex", "review"), "headless rounds take numbers in this version", false)
 
 	cfg := filepath.Join(f.dir, "reserved.toml")
-	for _, verb := range []string{"wait", "show", "ls", "stop"} {
+	for _, verb := range []string{"wait", "show", "ls", "stop", "bring-back"} {
 		f.write("reserved.toml", fmt.Sprintf("[agents.%s]\ncommand = 'codex'\n", verb))
 		f.run(f.command("--config", cfg, "agent", verb), "uses a reserved name", false)
 	}
