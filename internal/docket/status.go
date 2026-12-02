@@ -339,7 +339,9 @@ func levelNote(item Item) string {
 // picture (the State section of the item's record), what needs the
 // person, what is in progress, what is left, and what finished recently.
 // An area's page gathers the same from the area and the open items
-// beneath it at every level.
+// beneath it at every level. It begins with the area's purpose (the
+// Purpose section of its record) and a list, in order, of the items that
+// need the person, with one line for each saying what is needed.
 func StatusPage(src PageSource, name string, width int) (Page, error) {
 	item, ok := src.Items[name]
 	if !ok {
@@ -352,7 +354,11 @@ func StatusPage(src PageSource, name string, width int) (Page, error) {
 		return Page{}, err
 	}
 	if item.Kind == "area" {
-		b.area(item, state)
+		purpose, err := recordSection(record, "Purpose")
+		if err != nil {
+			return Page{}, err
+		}
+		b.area(item, purpose, state)
 	} else {
 		history, err := recordSection(record, "History")
 		if err != nil {
@@ -444,7 +450,108 @@ func (b *pageBuilder) item(item Item, state, history string) {
 	}
 }
 
-func (b *pageBuilder) area(area Item, state string) {
+// needing is an item that needs the person, or has a decision to dismiss.
+type needing struct {
+	item  Item
+	stand Standing
+	open  []Question // its open questions, trials and decisions
+}
+
+// need says in one line what the item needs from the person. It names one
+// entry and gives its text: the first question or trial that stops all
+// work, or else the first question, or else the first trial. An item that
+// needs the person for its session alone gives what its mark was worked
+// out from, and what is left when that is recorded. An item that only has
+// decisions to dismiss names the first. The other open entries are counted
+// before the text.
+func (n needing) need() string {
+	rank := func(q Question) int {
+		switch {
+		case q.KindOf() == KindDecision:
+			return 3
+		case q.BlocksAll:
+			return 0
+		case q.KindOf() == KindQuestion:
+			return 1
+		}
+		return 2
+	}
+	var lead *Question
+	left := map[string]int{}
+	for k, q := range n.open {
+		left[q.KindOf()]++
+		if lead == nil || rank(q) < rank(*lead) {
+			lead = &n.open[k]
+		}
+	}
+	// A decision does not wait for the person, so the session comes first.
+	session := n.stand.Mark == MarkNeedsYou && (lead == nil || lead.KindOf() == KindDecision)
+	if session {
+		lead = nil
+	}
+	if lead != nil {
+		left[lead.KindOf()]--
+	}
+	var also []string
+	for _, kind := range []string{KindQuestion, KindTrial, KindDecision} {
+		if left[kind] > 0 {
+			also = append(also, count(left[kind], kind))
+		}
+	}
+	more := ""
+	if len(also) > 0 {
+		more = " (also " + list(also) + ")"
+	}
+	if lead == nil {
+		text := n.stand.Why + more
+		if n.item.Remaining != nil && *n.item.Remaining != "" {
+			text += ". Left: " + *n.item.Remaining
+		}
+		return text
+	}
+	text := "answer " + lead.ID
+	switch lead.KindOf() {
+	case KindTrial:
+		text = "try " + lead.ID
+	case KindDecision:
+		text = "dismiss or reverse " + lead.ID
+	}
+	if rank(*lead) == 0 {
+		text += ", which stops all work"
+	}
+	return text + more + ": " + lead.FullText()
+}
+
+// needing lists the area and the items beneath it that need the person or
+// have a decision to dismiss, in the order the page shows them: the items
+// on which all work is stopped, then the others that need the person, then
+// the items with decisions only. Within each group the items keep the
+// order they are given in.
+func (b *pageBuilder) needing(all []Item, stands map[string]Standing) []needing {
+	var out []needing
+	for rank := range 3 {
+		for _, item := range all {
+			stand := stands[item.Name]
+			open := item.OpenEntries(KindQuestion, KindTrial, KindDecision)
+			if len(open) == 0 && stand.Mark != MarkNeedsYou {
+				continue
+			}
+			is := 2
+			switch {
+			case stand.Blocking:
+				is = 0
+			case stand.Mark == MarkNeedsYou:
+				is = 1
+			}
+			if is == rank {
+				out = append(out, needing{item, stand, open})
+			}
+		}
+	}
+	return out
+}
+
+func (b *pageBuilder) area(area Item, purpose, state string) {
 	b.title(area)
 	parent := area.Name
 	if parent == RootItem {
@@ -493,54 +600,55 @@ func (b *pageBuilder) area(area Item, state string) {
 		b.text("dim", "docket doctor lists them and says what would repair each.")
 	}
 
+	if purpose != "" {
+		b.heading("Purpose")
+		b.text("", purpose)
+	} else if area.Name != RootItem {
+		b.heading("Purpose")
+		b.text("dim", "The record has no Purpose section.")
+	}
+
+	// The area's own standing is looked up with the others from here on.
+	stands[area.Name] = own
+	needs := b.needing(append([]Item{area}, items...), stands)
+	name := func(item Item) string {
+		if item.Name == area.Name {
+			return "this area"
+		}
+		return item.Name + levelNote(item)
+	}
+	none := func() {
+		if len(needs) == 0 {
+			b.text("dim", "Nothing waits for you.")
+		}
+	}
+
+	// One line for each item, cut to the width of the page.
+	b.heading("Needs you, in order")
+	for k, n := range needs {
+		symbol, style := n.stand.Mark.Symbol()
+		text := fmt.Sprintf("%d. %s %s: %s", k+1, symbol, name(n.item), n.need())
+		b.line(style, "  "+short(text, max(20, b.width-4)))
+	}
+	none()
+
 	b.heading("Picture")
 	b.text("", tally.Counts()+", counting every level. The list counts the levels it shows.")
 	if state != "" {
 		b.text("", state)
 	}
 
-	// Each item that needs the person, or has a decision to dismiss, gets
-	// a line with its mark and its state in words, then its entries. The
-	// items on which all work is stopped come first, then the others that
-	// need the person, then the items with decisions only.
-	b.heading("Needs you")
-	all := append([]Item{area}, items...)
-	shown := 0
-	for rank := range 3 {
-		for _, item := range all {
-			stand := stands[item.Name]
-			if item.Name == area.Name {
-				stand = own
-			}
-			open := item.OpenEntries(KindQuestion, KindTrial, KindDecision)
-			if len(open) == 0 && stand.Mark != MarkNeedsYou {
-				continue
-			}
-			is := 2
-			switch {
-			case stand.Blocking:
-				is = 0
-			case stand.Mark == MarkNeedsYou:
-				is = 1
-			}
-			if is != rank {
-				continue
-			}
-			shown++
-			symbol, style := stand.Mark.Symbol()
-			name := item.Name
-			if name == area.Name {
-				name = "this area"
-			}
-			b.text(style, symbol+" "+name+levelNote(item)+": "+stand.Words())
-			for _, q := range open {
-				b.entry(item, q)
-			}
+	// Each of the same items, in the same order, gets a line with its mark
+	// and its state in words, then its entries.
+	b.heading("Needs you, in full")
+	for _, n := range needs {
+		symbol, style := n.stand.Mark.Symbol()
+		b.text(style, symbol+" "+name(n.item)+": "+n.stand.Words())
+		for _, q := range n.open {
+			b.entry(n.item, q)
 		}
 	}
-	if shown == 0 {
-		b.text("dim", "Nothing waits for you.")
-	}
+	none()
 
 	section := func(title string, mark Mark, none string) {
 		b.heading(title)

@@ -1185,3 +1185,100 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 		t.Errorf("message with no prompt: %q", got)
 	}
 }
+
+func TestAnAreasStatusPageBeginsWithItsPurposeAndOneLineForEachItemThatNeedsThePerson(t *testing.T) {
+	src := statusState(t)
+	left := "the trial"
+	goal := func(name string, item Item) {
+		item.Name, item.Title, item.Kind, item.Parent = name, "Title of "+name, "goal", ptr("people")
+		item.Status, item.Level = "open", "front"
+		src.Items[name] = item
+	}
+	// In the area's order: decisions only, a stopped session, questions,
+	// then restart, on which all work is stopped.
+	goal("decided", Item{Questions: []Question{
+		{ID: "d1", Kind: KindDecision, Text: "Kept the flag", Because: "a script reads it"},
+		{ID: "d2", Kind: KindDecision, Text: "Dropped the cache"}}})
+	goal("stopped", Item{Sites: []Site{{"bay", "loom/b19"}}, Remaining: &left, Questions: []Question{
+		{ID: "d1", Kind: KindDecision, Text: "Chose a name"}}})
+	goal("asked", Item{Questions: []Question{
+		{ID: "d1", Kind: KindDecision, Text: "Used a lock"},
+		{ID: "t2", Kind: KindTrial, Text: "Open the list."},
+		{ID: "q3", Text: "Which   port?\nContext: two are free."},
+		{ID: "q4", Text: "Which host?"}}})
+	people := src.Items["people"]
+	people.Order = []string{"decided", "stopped", "asked", "restart", "images"}
+	src.Items["people"] = people
+	path := filepath.Join(src.StateDir, "items", "people")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	record := "# People\n\n## Purpose\n\nThe people list is correct.\n\n## State\n\nTwo goals open.\n"
+	if err := os.WriteFile(filepath.Join(path, "record.md"), []byte(record), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	page, err := StatusPage(src, "people", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := pageText(page)
+	want := ` people: People
+ area, front
+ ▶ 3 items in this area need you; all work is stopped on one
+
+ Purpose
+   The people list is correct.
+
+ Needs you, in order
+   1. ▶ restart: answer q1, which stops all work (also a trial and a decision): Merge it?
+   2. ▶ stopped: the session in loom/b19 stopped and waits for input (also a decision). Left: the trial
+   3. ▶ asked: answer q3 (also a question, a trial and a decision): Which port? Context: two are free.
+   4. · decided: dismiss or reverse d1 (also a decision): Kept the flag, because a script reads it
+
+ Picture
+`
+	if !strings.HasPrefix(text, want) {
+		t.Errorf("page:\n%s\nwant it to begin:\n%s", text, want)
+	}
+	// The entries follow in full, in the same order, and the keys act on
+	// them.
+	var got []string
+	for _, e := range page.Entries {
+		got = append(got, e.Item+" "+e.ID)
+	}
+	if s := strings.Join(got, ","); s != "restart q1,restart t2,restart d3,stopped d1,asked d1,asked t2,asked q3,asked q4,decided d1,decided d2" {
+		t.Errorf("entries = %s", s)
+	}
+	if full := strings.Index(text, " Needs you, in full"); full < strings.Index(text, " Picture") {
+		t.Errorf("the entries in full do not follow the picture:\n%s", text)
+	}
+	// A line is cut to the width of the page.
+	page, err = StatusPage(src, "people", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range page.Lines {
+		if s := line.String(); strings.Contains(s, "3. ") && (TextWidth(s) > 60 || !strings.HasSuffix(s, "…")) {
+			t.Errorf("line %q is not cut to 60 columns", s)
+		}
+	}
+	// An area with no purpose says so, and the whole tree's page leaves
+	// the section out. An area in which nothing waits says so.
+	page, _ = StatusPage(src, "tooling", 200)
+	if text := pageText(page); !strings.Contains(text, "The record has no Purpose section.") ||
+		!strings.Contains(text, "1. ▶ sidebar: answer") {
+		t.Errorf("the page of tooling:\n%s", text)
+	}
+	page, _ = StatusPage(src, RootItem, 200)
+	if text := pageText(page); strings.Contains(text, " Purpose") ||
+		strings.Index(text, " Alerts") > strings.Index(text, " Needs you, in order") {
+		t.Errorf("the whole tree's page:\n%s", text)
+	}
+	for _, name := range []string{"restart", "decided", "stopped", "asked"} {
+		delete(src.Items, name)
+	}
+	page, _ = StatusPage(src, "people", 200)
+	if text := pageText(page); strings.Count(text, "Nothing waits for you.") != 2 {
+		t.Errorf("the page of an area in which nothing waits:\n%s", text)
+	}
+}

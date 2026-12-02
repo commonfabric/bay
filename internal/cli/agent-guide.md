@@ -1008,8 +1008,10 @@ Print the status page of a docket item or area: its mark beside its state
 in words, the State section of its record, the open questions, trials and
 decisions made without the person, each bay with its lifecycle state, what
 is left (`docket set <item> --remaining`), and what finished in the last
-seven days. An area's page gathers the same from the items beneath it, and
-the page of `_root` is the page for the whole tree, which begins with the
+seven days. An area's page gathers the same from the items beneath it. It
+begins with the Purpose section of the area's record and, under "Needs
+you, in order", one numbered line for each item that needs the person,
+saying what is needed. The page of `_root` is the page for the whole tree, which begins with the
 alerts (`docket alert`). In a terminal the page stays open and takes keys;
 with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on

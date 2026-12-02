@@ -1181,11 +1181,25 @@ The status page of an item says where the item stands, on one page:
 - **Finished recently**: the entries closed and the history lines of the
   last seven days.
 
-An area's page gathers the same from the area and the open items beneath
-it at every level: counts, the entries that need you under each item's
-mark, the items in progress, waiting outside and landing, the items that
-are idle or record what is left, and the items closed in the last seven
-days. The page for the whole tree begins with the alerts and with the
+An area's page begins with what the area is for and what needs you in
+it, in order:
+
+- **Purpose**: the Purpose section of the area's record;
+- **Needs you, in order**: one numbered line for each item that needs you
+  or has a decision to dismiss, such as `1. ▶ restart: answer q1, which
+  stops all work (also a trial): Merge it?`. The line names one entry, the
+  first that stops all work or else the first question, and counts the
+  others. An item whose session waits for you with no question or trial
+  open gives that and what is left. The items on which all work is stopped come
+  first, then the others that need you, then the items with decisions
+  only. Within each group the items are in the order of the list.
+
+It then gathers the same as an item's page from the area and the open
+items beneath it at every level: counts, the entries that need you under
+each item's mark ("Needs you, in full", in the same order), the items in
+progress, waiting outside and landing, the items that are idle or record
+what is left, and the items closed in the last seven days. The page for
+the whole tree begins with the alerts and with the
 problems `docket doctor` finds in docket's files. A page follows
 docket's changes while it is shown.
 
