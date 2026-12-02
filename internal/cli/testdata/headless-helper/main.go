@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -80,9 +81,14 @@ func fixtureWait(dir, file string) error {
 }
 
 func fixtureCodex(dir string, args []string) error {
+	mode := os.Getenv("BAY_HEADLESS_TEST_MODE")
+	implement := strings.HasPrefix(mode, "implement-")
 	want := []string{"exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C"}
+	if implement {
+		want[4] = "workspace-write"
+	}
 	if len(args) < 12 || !slices.Equal(args[:len(want)], want) ||
-		!slices.Equal(args[7:10], []string{"-c", "approval_policy=never", "-o"}) {
+		!slices.Equal(args[7:9], []string{"-c", "approval_policy=never"}) {
 		return fmt.Errorf("unexpected Codex args %q", args)
 	}
 	worktree, err := os.Stat(args[6])
@@ -98,11 +104,21 @@ func fixtureCodex(dir string, args []string) error {
 		return err
 	}
 	suffix := []string{"-"}
-	if os.Getenv("BAY_HEADLESS_TEST_MODE") == "done" {
+	if mode == "done" || mode == "implement-two" {
 		suffix = append([]string{"-m", "model-test"}, suffix...)
 	}
-	if !slices.Equal(args[11:], suffix) {
-		return fmt.Errorf("unexpected model or prompt %q", args[11:])
+	resultIndex := 10
+	if implement {
+		roots := "sandbox_workspace_write.writable_roots=[" + strconv.Quote(filepath.Join(args[6], ".git")) + "]"
+		if len(args) < 14 || !slices.Equal(args[9:12], []string{"-c", roots, "-o"}) {
+			return fmt.Errorf("unexpected implement args %q", args)
+		}
+		resultIndex = 12
+	} else if args[9] != "-o" {
+		return fmt.Errorf("unexpected review args %q", args)
+	}
+	if !slices.Equal(args[resultIndex+1:], suffix) {
+		return fmt.Errorf("unexpected model or prompt %q", args)
 	}
 	for _, key := range []string{"TMUX", "TMUX_PANE"} {
 		if _, ok := os.LookupEnv(key); ok {
@@ -112,8 +128,15 @@ func fixtureCodex(dir string, args []string) error {
 	if input, err := io.ReadAll(os.Stdin); err != nil || !slices.Equal(input, brief) {
 		return fmt.Errorf("stdin did not match the brief (%d bytes, want %d): %v", len(input), len(brief), err)
 	}
+	if want := os.Getenv("BAY_HEADLESS_TEST_GIT_ENV"); want != "" && os.Getenv("GIT_DIR") != want {
+		return fmt.Errorf("review did not inherit GIT_DIR")
+	}
+	if implement {
+		if err := fixtureImplement(mode, args[6]); err != nil {
+			return err
+		}
+	}
 
-	mode := os.Getenv("BAY_HEADLESS_TEST_MODE")
 	intr := make(chan os.Signal, 1)
 	if mode == "stop" || mode == "ignore" {
 		signal.Notify(intr, syscall.SIGINT)
@@ -121,7 +144,7 @@ func fixtureCodex(dir string, args []string) error {
 	}
 	fmt.Println(`{"type":"thread.started","thread_id":"review-thread"}`)
 	fmt.Fprint(os.Stderr, "codex stderr\n")
-	result := args[10]
+	result := args[resultIndex]
 	switch mode {
 	case "empty":
 		return os.WriteFile(result, nil, 0o600)
@@ -161,6 +184,47 @@ func fixtureCodex(dir string, args []string) error {
 		resultText = "review result"
 	}
 	return os.WriteFile(result, []byte(resultText), 0o600)
+}
+
+func fixtureImplement(mode, clone string) error {
+	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"} {
+		if _, ok := os.LookupEnv(key); ok {
+			return fmt.Errorf("%s was inherited", key)
+		}
+	}
+	git := func(args ...string) error {
+		cmd := exec.Command("git", append([]string{"-C", clone}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("git %v: %w\n%s", args, err, out)
+		}
+		return nil
+	}
+	switch mode {
+	case "implement-two":
+		if os.Getenv("GIT_CONFIG_GLOBAL") != os.DevNull {
+			return fmt.Errorf("GIT_CONFIG_GLOBAL was lost")
+		}
+		for _, name := range []string{"first", "second"} {
+			if err := os.WriteFile(filepath.Join(clone, name), []byte(name+"\n"), 0o600); err != nil {
+				return err
+			}
+			if err := git("add", name); err != nil {
+				return err
+			}
+			if err := git("commit", "-m", name+" implementation commit"); err != nil {
+				return err
+			}
+		}
+	case "implement-dirty":
+		if err := os.WriteFile(filepath.Join(clone, "leftover"), []byte("unfinished\n"), 0o600); err != nil {
+			return err
+		}
+		return git("checkout", "--detach")
+	case "implement-reset":
+		return git("reset", "--hard", "HEAD^")
+	}
+	return nil
 }
 
 func fixtureChild(dir string) error {

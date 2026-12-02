@@ -241,6 +241,28 @@ outright, the review shows as broken off. Codex may run on, and bay
 allows you to close the worktree. Folder protection applies to bays
 that share your Bay state directory (`XDG_DATA_HOME`).
 
+To ask Codex to implement a change, put your instructions in
+`implement.txt` and ask it to commit its work.
+
+```sh
+round=$(bay agent codex --headless --role implement --brief implement.txt)
+bay agent wait "$round" --print
+bay agent show "$round"
+```
+
+This round starts from your bay's committed HEAD. Codex can write to its
+clone, including the clone's `.git` folder. Its repository writes are
+limited to that clone, and uncommitted files in your bay stay in the bay.
+You can close or tidy the bay while the round runs. If the round changes
+the tip of its branch, Bay brings it back as a new branch such as
+`implement/r12`.
+
+`show` gives you the commit list, the branch name or import error, and the
+clone path. Bay keeps clones at `headless/reviews/<round>/clone` beside
+the manifest in its state directory. Treat the clone as the round's and
+inspect it before running Git there. Hooks and configuration written
+during the round can run code on later Git commands.
+
 ## 6. Inspect
 
 To see every bay and surface at once, use `bay tree`:
