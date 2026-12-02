@@ -342,8 +342,43 @@ func startedBay(output string) string {
 func startPrompt(item string) string {
 	return fmt.Sprintf("Take over the docket item %s. Run `docket show %s` and start from its record: "+
 		"State says where the work stands, History how it got there, and Handoff what an earlier session or conversation left for you, if there was one. "+
-		"Begin by saying in a few lines where it stands and what you would ask first. "+
-		"Unless the record says the work is approved, this is a design discussion: do not build anything yet.", item, item)
+		"Say in a few lines where it stands, then continue the work. "+
+		"Make ordinary decisions yourself and record the questionable ones with `docket decided`. "+
+		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item)
+}
+
+// areaRoleFile is the role every area's session follows.
+const areaRoleFile = "~/.config/agent-instructions/area-session.md"
+
+// areaPrompt is the first instruction of the agent started on an area. A
+// message is what Mike wrote to the area's session, or "" when he wrote
+// nothing.
+func areaPrompt(area, message string) string {
+	text := fmt.Sprintf("You are the session of the docket area %s. Read %s and follow it. "+
+		"Run `docket show %s` and `docket reports %s`, and start from the area's record. ", area, areaRoleFile, area, area)
+	if message == "" {
+		return text + "Then say in a few lines where the area stands and what waits on Mike."
+	}
+	return text + "Then answer Mike's message: " + message
+}
+
+// hasAreaRole reports whether the role file for an area's session exists.
+func hasAreaRole() bool {
+	_, err := os.Stat(config.ExpandPath(areaRoleFile))
+	return err == nil
+}
+
+// firstPrompt is the first instruction of the agent started on item, and
+// a note to print when the instruction is not the one item's kind calls
+// for.
+func firstPrompt(item docket.Item, hasRole bool) (prompt, note string) {
+	if item.Kind != "area" {
+		return startPrompt(item.Name), ""
+	}
+	if !hasRole {
+		return startPrompt(item.Name), fmt.Sprintf("%s is missing, so the session on the area %s is given an item's first instruction.", areaRoleFile, item.Name)
+	}
+	return areaPrompt(item.Name, ""), ""
 }
 
 // item returns the item with the given name or old name.
@@ -370,8 +405,12 @@ func (s starter) show(name string) error {
 	if err != nil {
 		return err
 	}
+	prompt, note := firstPrompt(item, hasAreaRole())
+	if note != "" {
+		fmt.Fprintln(s.out, note)
+	}
 	fmt.Fprintf(s.out, "An agent started with `bay start %s` is given this instruction:\n\n%s\n\nThe record it reads:\n\n%s\n",
-		item.Name, startPrompt(item.Name), strings.TrimSpace(string(record)))
+		item.Name, prompt, strings.TrimSpace(string(record)))
 	return nil
 }
 
@@ -395,7 +434,10 @@ func (s starter) start(name, dock, agent, branch string) error {
 			return fmt.Errorf("item %s already has a bay, %s; open an agent there, or start a second session with --role", item.Name, b.Ref)
 		}
 	}
-	prompt := startPrompt(item.Name)
+	prompt, note := firstPrompt(item, hasAreaRole())
+	if note != "" {
+		fmt.Fprintln(s.out, note)
+	}
 	if branch != "" {
 		d := m.FindDock(dock)
 		if d == nil {

@@ -452,3 +452,45 @@ func TestAFailedStartAndTheDocksSession(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstPromptByKind(t *testing.T) {
+	goal := docket.Item{Name: "search", Kind: "goal"}
+	area := docket.Item{Name: "tooling", Kind: "area"}
+
+	prompt, note := firstPrompt(goal, true)
+	if prompt != startPrompt("search") || note != "" {
+		t.Errorf("goal: %q, %q", prompt, note)
+	}
+	for _, unwanted := range []string{"design discussion", "do not build"} {
+		if strings.Contains(prompt, unwanted) {
+			t.Errorf("an item's first instruction still says %q", unwanted)
+		}
+	}
+	for _, want := range []string{"continue the work", "docket decided", "a design decision the record does not settle, a trial, or a problem that blocks the work"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("an item's first instruction lacks %q", want)
+		}
+	}
+
+	prompt, note = firstPrompt(area, true)
+	if prompt != areaPrompt("tooling", "") || note != "" {
+		t.Errorf("area with role: %q, %q", prompt, note)
+	}
+	for _, want := range []string{areaRoleFile, "docket show tooling", "docket reports tooling", "what waits on Mike"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("an area's first instruction lacks %q", want)
+		}
+	}
+
+	prompt, note = firstPrompt(area, false)
+	if prompt != startPrompt("tooling") || !strings.Contains(note, areaRoleFile) {
+		t.Errorf("area without role: %q, %q", prompt, note)
+	}
+}
+
+func TestAreaPromptCarriesTheMessage(t *testing.T) {
+	prompt := areaPrompt("tooling", "what is stalled?")
+	if !strings.HasSuffix(prompt, "Then answer Mike's message: what is stalled?") {
+		t.Errorf("prompt = %q", prompt)
+	}
+}

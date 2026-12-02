@@ -317,6 +317,11 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 
 `bay start <item>` creates a bay for an open item or area that has no
 primary bay, and starts an agent that begins from the item's record. The
+agent is told to say where the work stands, continue it, and ask you only
+for a design decision the record does not settle, a trial, or a problem
+that blocks it. An agent started on an area is told to follow the role in
+`~/.config/agent-instructions/area-session.md`; while that file is missing,
+it gets an item's first instruction and `bay start` says so. The
 window you are in stays. It also works for an item whose last bay was
 closed; the new bay begins at the default branch as last fetched, or with
 `--branch <branch>` at a branch the closed bay left. `bay start --show <item>` prints what the
