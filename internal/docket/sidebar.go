@@ -48,6 +48,7 @@ type Row struct {
 	Gone      bool   // none of the row's bays exists
 	Waiting   bool   // on a bay's row, the bay waits for the person
 	Empty     bool   // an area with no open items at any level
+	Age       int    // the item's level of age, 0 to 4
 	Inside    int    // a folded area: the items its fold hides, areas not counted
 	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
 	Half      bool   // the item is closed and a bay of it is left
@@ -56,7 +57,10 @@ type Row struct {
 	Left      string // on an open item, why its emptied bay could not be closed
 	HotRow    bool   // the row is the one in the hotlist, not the one in its area
 	Label     string // a bay's row: the name it shows for the bay
+	review    reviewLine
 }
+
+func (r Row) selectable() bool { return r.review.label.Text == "" }
 
 // Sidebar is the state of the list: which items are shown, and where the
 // cursor is. It has no terminal or tmux dependency.
@@ -109,6 +113,8 @@ type Sidebar struct {
 	missing    map[string]bool                 // the bays, as dock/bay, that do not exist
 	waiting    map[string]bool                 // the bays, as dock/bay, whose agent waits for the person
 	states     map[string]string               // for each bay, as dock/bay, that has one, its lifecycle state word
+	reviews    map[string][]reviewLine         // the review lines for each bay, as dock/bay
+	ages       map[string]int                  // for each item that shows an age, its level
 	blocks     map[string]*manifest.CloseBlock // why bay could not close a bay, as dock/bay
 	closedToo  bool                            // items closed lately are listed
 	now        func() time.Time                // the time, in a test
@@ -386,6 +392,17 @@ func (s *Sidebar) SetProblems(n int) bool {
 	return true
 }
 
+// SetAges tells the list the level of age of each item that shows one. It
+// reports whether that changed what the list shows.
+func (s *Sidebar) SetAges(ages map[string]int) bool {
+	if maps.Equal(s.ages, ages) {
+		return false
+	}
+	s.ages = ages
+	s.rebuild()
+	return true
+}
+
 // Facts returns what the list knows about the bays.
 func (s *Sidebar) Facts() Facts {
 	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing, Blocks: s.blocks}
@@ -490,7 +507,7 @@ func (s *Sidebar) rebuild() {
 		current = renamedRowKey(rowKey(s.rows[s.cursor]), s.renames)
 	}
 	hot := s.hotRows()
-	tree, tally := s.tree()
+	tree, tally := s.tree(true)
 	// The desk row stands for the root item: its own entries, the alerts
 	// about the whole tree, and where every shown item stands.
 	root := s.items[RootItem]
@@ -509,7 +526,9 @@ func (s *Sidebar) rebuild() {
 	for k := range tree {
 		tree[k].Hot = place[tree[k].Name]
 	}
-	s.rows = append(append(rows, hot...), tree...)
+	rows = append(rows, hot...)
+	rows = append(rows, s.reviewRows(root.BayRefs(), 0)...)
+	s.rows = append(rows, tree...)
 	// The cursor stays on its row. When that row has left the list the
 	// cursor goes to the row the right side shows. When that has left
 	// too, the cursor goes to the first item a filter lists, or else to
@@ -531,13 +550,18 @@ func (s *Sidebar) rebuild() {
 	if s.filter != "" {
 		s.moveToItem(1)
 	} else if current != "" {
-		s.cursor = max(0, min(at, len(s.rows)-1))
+		at = min(at, len(s.rows)-1)
+		if k := s.selectableFrom(at, 1); k >= 0 {
+			s.cursor = k
+		} else {
+			s.cursor = s.selectableFrom(at, -1)
+		}
 	}
 }
 
 // tree returns the rows of the items under their areas, as the filter,
 // the levels and the folds show them.
-func (s *Sidebar) tree() ([]Row, Tally) {
+func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 	facts := s.Facts()
 	var walk func(parent string, depth int, inArea bool) ([]Row, Tally)
 	walk = func(parent string, depth int, inArea bool) ([]Row, Tally) {
@@ -569,17 +593,15 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 						continue
 					}
 					row.Empty = item.Status == "open" && len(openBeneath(s.items, s.rootOrder, item.Name)) == 0
-					out = append(out, row)
-					if s.allBays || (row.Half && len(bays) > 1) {
-						out = append(out, s.bayRows(item, depth)...)
-					}
-					tally.Merge(areaTally)
-					continue
+				}
+				var reviews []Row
+				if withReviews {
+					reviews = s.reviewRows(bays, depth)
 				}
 				row.Folded = s.folded[item.Name] && s.filter == ""
 				if row.Folded {
 					for _, r := range below {
-						if !r.Area && r.Bay == "" {
+						if !r.Area && r.Bay == "" && r.selectable() {
 							row.Inside++
 						}
 					}
@@ -589,6 +611,7 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 					out = append(out, s.bayRows(item, depth)...)
 				}
 				if !row.Folded {
+					out = append(out, reviews...)
 					out = append(out, below...)
 				}
 				tally.Merge(areaTally)
@@ -604,15 +627,19 @@ func (s *Sidebar) tree() ([]Row, Tally) {
 				row := Row{Name: item.Name, Title: item.Title, Depth: depth,
 					Level: item.Level, Mark: stand.Mark, Open: stand.Questions,
 					Trials: stand.Trials, Decisions: stand.Decisions, Blocking: stand.Blocking,
-					Bays: bays, Gone: gone}
+					Bays: bays, Gone: gone, Age: s.ages[item.Name]}
 				s.markClosed(&row, item)
 				out = append(out, row)
 				if len(bays) > 1 || s.allBays {
 					out = append(out, s.bayRows(item, depth)...)
 				}
+				if withReviews {
+					out = append(out, s.reviewRows(bays, depth)...)
+				}
 				if item.Status == "open" || stand.Mark == MarkNeedsYou {
 					tally.Add(stand)
 				}
+				tally.AddAge(s.ages[item.Name])
 			}
 			out = append(out, below...)
 			tally.Merge(belowTally)
@@ -651,7 +678,7 @@ func (s *Sidebar) LevelChange(action Action) (item, level string, ok bool) {
 // in its area.
 func (s *Sidebar) rowNamed(name string) int {
 	for k, r := range s.rows {
-		if r.Name == name && !r.HotRow {
+		if r.Name == name && !r.HotRow && r.selectable() {
 			return k
 		}
 	}
@@ -684,7 +711,7 @@ func rowKey(r Row) string {
 // rowKeyed returns the index of the row with the given key, or -1.
 func (s *Sidebar) rowKeyed(key string) int {
 	for k, r := range s.rows {
-		if rowKey(r) == key {
+		if r.selectable() && rowKey(r) == key {
 			return k
 		}
 	}
@@ -865,14 +892,23 @@ type BayClose struct {
 	Snapshot string
 }
 
-// move steps the cursor by delta rows and reports whether it moved.
+// move steps the cursor to the next selectable row in the given direction.
 func (s *Sidebar) move(delta int) bool {
-	k := s.cursor + delta
-	if k < 0 || k >= len(s.rows) {
+	k := s.selectableFrom(s.cursor+delta, delta)
+	if k < 0 {
 		return false
 	}
 	s.cursor = k
 	return true
+}
+
+func (s *Sidebar) selectableFrom(at, dir int) int {
+	for k := at; k >= 0 && k < len(s.rows); k += dir {
+		if s.rows[k].selectable() {
+			return k
+		}
+	}
+	return -1
 }
 
 // bayRows returns a row for each of item's bays, one level deeper.
@@ -898,7 +934,7 @@ func (s *Sidebar) listsBays(k int) bool {
 // bays, and reports whether there was one.
 func (s *Sidebar) moveToItem(delta int) bool {
 	for k := s.cursor + delta; k >= 0 && k < len(s.rows); k += delta {
-		if !s.rows[k].Area && !s.listsBays(k) {
+		if s.rows[k].selectable() && !s.rows[k].Area && !s.listsBays(k) {
 			s.cursor = k
 			return true
 		}
@@ -919,6 +955,25 @@ func (s *Sidebar) moveToWaiting() bool {
 		// its own account, not for what is beneath it.
 		item := r.Bay == "" && r.Mark == MarkNeedsYou && !s.bayRowWaits(k)
 		if item || (r.Bay != "" && r.Waiting) {
+			s.cursor = k
+			return true
+		}
+	}
+	return false
+}
+
+// moveToAged moves the cursor to the next item, after the cursor's and
+// wrapping to the first, that shows an age. An item in the hotlist is a
+// stop only in its area. An area that is folded over such an item is a
+// stop. It reports whether there is a stop.
+func (s *Sidebar) moveToAged() bool {
+	for i := 1; i <= len(s.rows); i++ {
+		k := (s.cursor + i) % len(s.rows)
+		r := s.rows[k]
+		if r.HotRow || r.Bay != "" {
+			continue
+		}
+		if r.Age > 0 || (r.Area && r.Folded && r.Tally.Aged > 0) {
 			s.cursor = k
 			return true
 		}
@@ -1210,12 +1265,19 @@ func (s *Sidebar) key(key string) Action {
 			return Show
 		}
 		s.notice = "no row is waiting"
+	case "Z":
+		if from := rowKey(s.Current()); s.moveToAged() {
+			s.leave(from)
+			return Show
+		}
+		s.notice = "no item shows an age"
 	case "J", "K":
 		was := s.cursor
-		if key == "J" {
-			s.cursor = min(s.cursor+JumpRows, len(s.rows)-1)
-		} else {
-			s.cursor = max(s.cursor-JumpRows, 0)
+		dir := map[string]int{"J": 1, "K": -1}[key]
+		for range JumpRows {
+			if !s.move(dir) {
+				break
+			}
 		}
 		if s.cursor != was {
 			return Show
@@ -1224,7 +1286,7 @@ func (s *Sidebar) key(key string) Action {
 		was := s.cursor
 		s.cursor = 0
 		if key == "G" {
-			s.cursor = len(s.rows) - 1
+			s.cursor = s.selectableFrom(len(s.rows)-1, -1)
 		}
 		if s.cursor != was {
 			return Show
@@ -1575,7 +1637,7 @@ func matchRows(rows []Row, text string) []int {
 func (s *Sidebar) unfoldedTree(levels int) []Row {
 	shown, folded := s.levels, s.folded
 	s.levels, s.folded = levels, map[string]bool{}
-	rows, _ := s.tree()
+	rows, _ := s.tree(false)
 	s.levels, s.folded = shown, folded
 	return rows
 }
@@ -1758,6 +1820,9 @@ func (s *Sidebar) stepSibling(dir int) Action {
 	}
 	for k := s.cursor + dir; k >= 0 && k < len(s.rows); k += dir {
 		r := s.rows[k]
+		if !r.selectable() {
+			continue
+		}
 		if r.Desk || r.HotRow != row.HotRow || r.Depth < row.Depth {
 			break
 		}
@@ -1783,7 +1848,7 @@ func (s *Sidebar) parentLabel() string {
 		if r.Desk || r.HotRow {
 			break
 		}
-		if r.Depth < row.Depth && r.Bay == "" {
+		if r.selectable() && r.Depth < row.Depth && r.Bay == "" {
 			return "under " + r.Name
 		}
 	}
@@ -1905,7 +1970,7 @@ func (s *Sidebar) click(line, column int) Action {
 		return None
 	}
 	k := s.top + line
-	if line < 0 || line >= s.body || k >= len(s.rows) {
+	if line < 0 || line >= s.body || k >= len(s.rows) || !s.rows[k].selectable() {
 		return None
 	}
 	// A click on an area folds or unfolds it only when the cursor was
@@ -2045,9 +2110,14 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	var lines []Line
 	shown, twin := s.shownRow(), s.twinRow()
 	for k := s.top; k < len(s.rows) && k < s.top+body; k++ {
+		row := s.rows[k]
+		if !row.selectable() {
+			lines = append(lines, Line{Spans: clipSpans(rowSpans(row), width)})
+			continue
+		}
 		// A row's marks are drawn at its end, and the rest of the row is
 		// shortened to leave room for them.
-		spans, marks := highlight(rowSpans(s.rows[k]), s.found()), s.marksOf(s.rows[k].Name)
+		spans, marks := highlight(rowSpans(row), s.found()), s.marksOf(row.Name)
 		if marks != "" {
 			spans = append(clipSpans(spans, width-TextWidth(marks)-1), Span{" " + marks, "key"})
 		}
@@ -2345,6 +2415,9 @@ func rowSpans(r Row) []Span {
 
 func baseSpans(r Row) []Span {
 	indent := strings.Repeat("  ", r.Depth)
+	if !r.selectable() {
+		return []Span{{indent + r.review.label.Text, r.review.label.Style}, {r.review.age, "dim"}}
+	}
 	var marks []Span
 	if r.Alerts > 0 {
 		marks = append(marks, Span{fmt.Sprintf(" %s%d", AlertMark, r.Alerts), "blocking"})
@@ -2372,6 +2445,16 @@ func baseSpans(r Row) []Span {
 	}
 	if r.Decisions > 0 {
 		marks = append(marks, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
+	}
+	switch {
+	case r.Bay != "":
+		// A bay's row shows no age; its item's row does.
+	case r.Age > 0:
+		mark, style := AgeMark(r.Age)
+		marks = append(marks, Span{" " + mark, style})
+	case (r.Desk || (r.Area && r.Folded)) && r.Tally.Aged > 0:
+		mark, style := AgeMark(r.Tally.Oldest)
+		marks = append(marks, Span{fmt.Sprintf(" %s%d", mark, r.Tally.Aged), style})
 	}
 	switch {
 	case r.Desk:
@@ -2498,6 +2581,10 @@ func OtherLegend() []Line {
 		entry(Span{TrialMark, "question"}, "a trial waits for you to try it"),
 		entry(Span{"!", "blocking"}, "all work is stopped until you answer"),
 		entry(Span{"+3", "dim"}, "three decisions made without you; see s"),
+		entry(Span{"▁ ▃ ▅", "age"}, "you could advance it, and it has gone"),
+		entry(Span{"▇", "oldest"}, "2, 4, 8 or 16 weekdays with no work on it"),
+		entry(Span{"▾ area ▅3", "age"}, "on the desk or a folded area: three items"),
+		entry(Span{"", ""}, "show an age, and the oldest is this old"),
 		entry(Span{"(back)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{HalfMark + " item  3 files", "dim"}, "closed, and a bay is left; why"),
 		entry(Span{WaitingMark + HalfMark + " item", "waiting"}, "the same, and it needs you"),

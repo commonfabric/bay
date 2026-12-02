@@ -71,9 +71,10 @@ jump to. Surfaces replace the old window/pane hierarchy. Each surface
 has:
 - An **ID** — integer, unique within its bay. A new surface's ID is the time
   it was made, in milliseconds, times 2048 plus a random number below 2048
-  (16 digits), so a closed surface's ID is not given to a later one unless
-  the clock reads its millisecond again and the draw lands on that number, or
-  on a taken one just before it.
+  (16 digits). bay gives out at most one surface ID per millisecond, so a
+  closed surface's ID is not given to a later one unless the clock is set
+  back to its millisecond and the draw lands on that number, or on a taken
+  one just before it.
   Surfaces made by an older bay have small IDs.
 - A **name** — unique within its bay (e.g., `agent`, `shell`,
   `editor`).
@@ -1044,6 +1045,17 @@ mark out from docket's questions, trials, holds and work state, from each
 bay's lifecycle state (`bay state`), and from bay's waiting mark on the
 bay's window. Keeping `bay state` current is what makes a row read `✓`
 once its PR is open.
+
+An open goal in front shows an age (`▁` `▃` `▅` `▇`) once nobody has worked
+on it for 2, 4, 8 or 16 weekdays. The count starts at the last of: a prompt
+the person typed in one of the item's bays, an answer, a trial's verdict or
+a decision dismissed or reversed, the item's creation or move to front, and
+an agent's turn in one of its bays that lasted two minutes or more. While
+the view runs, a prompt sent with tmux send-keys is not counted as the
+person's. A hold pauses the age only when it names another open goal in
+front (`docket hold --item`) or a date (`docket hold --until`); the count
+starts again when it ends. The view reads the agents' transcripts for this
+and keeps what it found in `docket-activity.json` in bay's data folder.
 
 #### `bay docket status <item> [--closing]`
 

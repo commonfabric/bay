@@ -1176,6 +1176,13 @@ session:
   its tab in the dock does; while the agent's prompt is still on screen,
   bay marks it again.
 
+  Under an item and its bay rows, the list shows up to five headless reviews
+  from its bays, newest first, and `and N more` when more qualify. It shows
+  waiting or running reviews and reviews that ended less than an hour ago.
+  For a broken-off review with no end time, it uses the last recorded start
+  or creation time. Folding an area hides its review rows. The cursor skips
+  review rows, and they leave the item's mark and the area's tally unchanged.
+
   The other marks and colors of a row:
 
   | Mark | Meaning |
@@ -1192,6 +1199,8 @@ session:
   | dim `+3` | Three decisions were made without you. They do not change the item's mark. Dismiss or reverse them on the status page |
   | red `▲1` on the desk's row | An alert concerns the whole tree, such as a failing main branch (`docket alert`) |
   | red `✗2` on the desk's row | `docket doctor` finds two problems in docket's files; the status page for the whole tree lists them |
+  | amber `▁` `▃` `▅`, red `▇` | You could advance the item, and nobody has worked on it for 2, 4, 8 or 16 weekdays |
+  | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
   | dim `(back)` | The item's level, when it is not front |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
@@ -1380,6 +1389,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `n` / `p` | With no search set: move to the next / previous row with the same parent, passing over everything inside the rows skipped, folded or not. Areas are siblings of each other, and so are the bay rows of one item and the rows of the hotlist. At the first or last sibling the cursor stays and a notice says so, as `last under docket`; there is no wrap. With a search set: go to the next / previous match |
 | `J` / `K` | Move down / up ten rows |
 | `r` | Move to the next row that needs you (`▶`), from the last row to the first. On an item that lists its bays, the stop is the row of the bay that waits. An area or the desk is a stop when it needs you on its own account, as with a question of its own |
+| `Z` | Move to the next item that shows an age (`▁` `▃` `▅` `▇`), or folded area with one in it, from the last row to the first |
 | `g` / `G` | Go to the first / last row |
 | `Enter` | Move to the right side. On an area, the right side shows the area's own bay, or else its status page |
 | `Space` | Fold or unfold the area under the cursor |
@@ -1407,7 +1417,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | Click | Go to the row; a click on an area row the cursor is already on folds or unfolds it; on `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
 | Drag | On the line between the panes, change the list's width. Expanding a collapsed list gives it the width it had. A double click on that line gives the first width again. The width is saved, and the list starts at it the next time the view starts |
 | Wheel | Scroll the list. The cursor stays on its row, which can go out of sight; the next key brings it back |
-| `,` / `.` | Go back / forward through the rows that jumps left, as `Ctrl+o` and `Ctrl+i` do in vim. A jump is a move by `-`, `!`, `'`, a digit, `o`, `r`, or a search (`/`, `n`, `p`). The list keeps the last thirty such rows, each once, at the place of the last jump that left it. The first step back adds the row you are on, so `.` returns to it. A row whose item has been closed is passed over. `''` still switches between the last two rows |
+| `,` / `.` | Go back / forward through the rows that jumps left, as `Ctrl+o` and `Ctrl+i` do in vim. A jump is a move by `-`, `!`, `'`, a digit, `o`, `r`, `Z`, or a search (`/`, `n`, `p`). The list keeps the last thirty such rows, each once, at the place of the last jump that left it. The first step back adds the row you are on, so `.` returns to it. A row whose item has been closed is passed over. `''` still switches between the last two rows |
 | `-` | Go to the row's parent: from a bay's row to its item, from an item or an area to the item or area it is under, and from a row at the top of the tree to the desk. A row of the hotlist goes to what holds its item in the tree. A parent that is not in the list is brought in as a jump to a mark brings a row in. `''` goes back to the row you left |
 | `!` | Go to the desk's row and show the status page for the whole tree, whatever the right side was showing. `!` again returns the cursor to the row it left and the right side to what it showed, a window or a page. `''` returns too. Moving the cursor off the desk's row ends it |
 | `?` | Show the help |

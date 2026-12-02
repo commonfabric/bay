@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -50,6 +52,8 @@ type PageSource struct {
 	// Found is what was found just now in the bays of a half-closed item,
 	// by dock/bay. A nil entry found nothing that closing would lose.
 	Found map[string]*manifest.CloseBlock
+	// Ages are the ages of the goals in front, by name.
+	Ages map[string]Age
 	// Start is what decides whether a session can be started for an item.
 	Start StartFacts
 }
@@ -201,6 +205,43 @@ func (b *pageBuilder) closedEntries(item Item) bool {
 func (b *pageBuilder) standingLine(stand Standing) {
 	symbol, style := stand.Mark.Symbol()
 	b.indented(style, "", symbol+" "+stand.Words())
+}
+
+// sinceWhen says how long ago a time was, or "never" when none is known.
+func (b *pageBuilder) sinceWhen(at time.Time) string {
+	if at.IsZero() {
+		return "never, as far as is recorded"
+	}
+	return b.ago(at.Format(time.RFC3339))
+}
+
+// ageText says when the item was last worked on.
+func (b *pageBuilder) ageText(age Age) string {
+	return fmt.Sprintf("you: %s; an agent: %s; %.0f weekdays counted",
+		b.sinceWhen(age.Person), b.sinceWhen(age.Agent), math.Floor(Weekdays(age.Since, b.src.Now)))
+}
+
+// ages lists the items that show an age, the longest untouched first.
+func (b *pageBuilder) ages(items []Item) {
+	var aged []Item
+	for _, item := range items {
+		if b.src.Ages[item.Name].Level > 0 {
+			aged = append(aged, item)
+		}
+	}
+	if len(aged) == 0 {
+		return
+	}
+	sort.SliceStable(aged, func(i, j int) bool {
+		return b.src.Ages[aged[i].Name].Since.Before(b.src.Ages[aged[j].Name].Since)
+	})
+	b.heading("Untouched, the longest first")
+	for _, item := range aged {
+		age := b.src.Ages[item.Name]
+		mark, style := AgeMark(age.Level)
+		b.text(style, mark+" "+item.Name+": "+b.ageText(age))
+	}
+	b.text("dim", "Work on an item, or > to move it to back. docket hold --until puts it aside to a date.")
 }
 
 // bays adds a line for each of the item's bays: its lifecycle mark, word
@@ -371,6 +412,13 @@ func (b *pageBuilder) item(item Item, state, history string) {
 		b.halfClosed(item)
 	} else {
 		b.standingLine(Stand(item, b.src.Facts))
+		if age, ok := b.src.Ages[item.Name]; ok {
+			mark, style := AgeMark(age.Level)
+			if style == "" {
+				style = "dim"
+			}
+			b.indented(style, "", strings.TrimSpace(mark+" Last worked on: "+b.ageText(age)))
+		}
 		b.notClosed(item)
 	}
 
@@ -545,6 +593,8 @@ func (b *pageBuilder) area(area Item, state string) {
 			b.text("dim", none)
 		}
 	}
+	b.ages(items)
+
 	section("In progress", MarkWorking, "No agent is working.")
 	if StartRefusal(b.src.Items, area.Name, b.src.Start) == "" {
 		b.text("dim", "This area has no session of its own. S in the list starts one.")

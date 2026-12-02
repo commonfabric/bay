@@ -226,6 +226,8 @@ var styles = map[string]string{
 	"match":    "\x1b[1;7m",
 	"heading":  "\x1b[1m",
 	"closed":   "\x1b[2m",
+	"age":      "\x1b[38;5;214m",
+	"oldest":   "\x1b[1;31m",
 }
 
 // bayWindows maps each bay, as dock/bay, to the ids of its windows, and
@@ -1091,11 +1093,13 @@ func runSidebar(view *docket.View, stateDir string) error {
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?1004h")
 	defer fmt.Print("\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
-	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
+	manifestPath := bayPaths().ManifestFile
+	items, err := docket.LoadItemsWithBays(stateDir, manifestPath)
 	if err != nil {
 		return err
 	}
 	sidebar := docket.NewSidebar(items)
+	sidebar.RefreshReviews(manifestPath)
 	if order, err := docket.LoadRootOrder(stateDir); err == nil {
 		sidebar.SetRootOrder(order)
 	}
@@ -1141,6 +1145,15 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}()
 	}
 	check()
+	// When each bay was last worked in is read from the transcripts in the
+	// background, and the ages are worked out after each scan and load.
+	watch := newAgeWatch(stateDir)
+	watch.follow(items, missingBays(items))
+	go watch.run()
+	showAges := func() bool {
+		return sidebar.SetAges(docket.Levels(watch.ages(time.Now())))
+	}
+	showAges()
 	// The list starts with the areas folded that were folded before, on
 	// the row the right side still shows from before.
 	state := loadViewState(bayPaths().DocketViewRow)
@@ -1234,19 +1247,23 @@ func runSidebar(view *docket.View, stateDir string) error {
 		fmt.Print(b.String())
 	}
 	// docket rewrites the stamp whenever it changes an item.
-	watch := newItemsWatch(bayPaths().ManifestFile, filepath.Join(stateDir, "changed"))
+	itemsChanged := newItemsWatch(manifestPath, filepath.Join(stateDir, "changed"))
 	reload := func() {
-		items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
+		sidebar.RefreshReviews(manifestPath)
+		items, err := docket.LoadItemsWithBays(stateDir, manifestPath)
 		if err != nil {
 			flash(err.Error())
 			return
 		}
-		watch.read()
+		itemsChanged.read()
 		sidebar.SetItems(items)
 		if order, err := docket.LoadRootOrder(stateDir); err == nil {
 			sidebar.SetRootOrder(order)
 		}
-		sidebar.SetMissing(missingBays(items))
+		missing := missingBays(items)
+		sidebar.SetMissing(missing)
+		watch.follow(items, missing)
+		showAges()
 		forgetMarks()
 		forgetHotlist()
 		check()
@@ -1496,6 +1513,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 		case done := <-jobs.done:
 			flash(jobs.finish(done))
 			showPrompt()
+		case <-watch.scanned:
+			if !showAges() {
+				continue
+			}
 		case <-resized:
 		case n := <-checked:
 			checking = false
@@ -1510,9 +1531,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
-			if watch.stale() {
+			if itemsChanged.stale() {
 				reload()
 				changed = true
+			} else {
+				changed = sidebar.RefreshReviews(manifestPath) || changed
 			}
 			if !changed {
 				continue
