@@ -602,7 +602,7 @@ func (r *Real) PaneRecovery(paneID string, limit time.Duration) (string, error) 
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "tmux", "display-message", "-t", paneID, "-p", "#{pane_id}\t#{"+RecoveryOption+"}")
-	cmd.WaitDelay = limit
+	cmd.WaitDelay = 50 * time.Millisecond
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("reading %s of %s: %w", RecoveryOption, paneID, err)

@@ -54,7 +54,10 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 			errs = append(errs, fmt.Sprintf("dock %s: %v", dock.Name, err))
 			continue
 		}
-		e.beginRecovery(dock, &read)
+		if err := e.beginRecovery(dock, &read); err != nil {
+			errs = append(errs, fmt.Sprintf("dock %s: %v", dock.Name, err))
+			continue
+		}
 		if sessionIDChanged {
 			// Server restart or session takeover — recorded pane/window
 			// IDs may collide with foreign panes/windows in the new
@@ -114,7 +117,9 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 	if err != nil {
 		return RecoverResult{}, err
 	}
-	e.beginRecovery(dock, &read)
+	if err := e.beginRecovery(dock, &read); err != nil {
+		return RecoverResult{}, err
+	}
 	if sessionIDChanged {
 		// See Recover() for why we drop recorded IDs on a session
 		// takeover.
@@ -709,9 +714,9 @@ func findBayForRecoveryMerge(dock *manifest.Dock, src *manifest.Bay) *manifest.B
 
 func findSurfaceForRecoveryMerge(bay *manifest.Bay, src *manifest.Surface) *manifest.Surface {
 	if src.ID != 0 {
-		if surface := bay.FindSurfaceByID(src.ID); surface != nil {
-			return surface
-		}
+		// A surface with this name and another ID was made after this one
+		// closed.
+		return bay.FindSurfaceByID(src.ID)
 	}
 	if src.Name == "" {
 		return nil

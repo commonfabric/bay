@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -140,8 +142,8 @@ func TestRecover_RecordsByAddressInAKeptWindow(t *testing.T) {
 	}
 }
 
-// An address holds only while the surface has the session and the pane that
-// recovery read, also when it could not be cleared.
+// After the save an address that could not be cleared records only on the
+// surface that the manifest gives the pane, as a hook without an address does.
 func TestPaneAddress_EndsWithTheSave(t *testing.T) {
 	eng, mock, bayID := addressFixture(t)
 	address := map[string]string{}
@@ -155,13 +157,29 @@ func TestPaneAddress_EndsWithTheSave(t *testing.T) {
 		if err := mock.SetPaneOption(pane, tmux.PaneAddressOption, value); err != nil {
 			t.Fatal(err)
 		}
-		if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "late"}); !errors.Is(err, ErrNoPaneAddress) {
-			t.Errorf("%s: err = %v, want ErrNoPaneAddress", pane, err)
+		if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "late " + pane}); err != nil {
+			t.Errorf("%s: %v", pane, err)
 		}
 	}
 	for _, s := range addressSurfaces(t, eng, bayID) {
-		if s.Session != nil {
-			t.Errorf("%s has the conversation %+v", s.Name, s.Session)
+		if s.Type == manifest.SurfaceTypeShell {
+			continue
+		}
+		if s.Session == nil || s.Session.ID != "late "+s.Tmux.PaneID {
+			t.Errorf("%s with pane %s has the conversation %+v", s.Name, s.Tmux.PaneID, s.Session)
+		}
+	}
+	// An address whose pane the save gave to no surface does not hold.
+	for pane, value := range address {
+		other, err := mock.SplitWindow(pane, "v", "/", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mock.SetPaneOption(other, tmux.PaneAddressOption, value); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.RecordSessionByAddress(paneAt(t, mock, other), manifest.AgentSession{ID: "wrong"}); !errors.Is(err, ErrNoPaneAddress) {
+			t.Errorf("address of %s on %s: err = %v, want ErrNoPaneAddress", pane, other, err)
 		}
 	}
 }
@@ -562,13 +580,13 @@ func TestBeginRecovery_ReadsAfterTheHookWrites(t *testing.T) {
 	}
 }
 
-// A tmux that does not answer leaves the pane without an address.
+// A tmux that does not answer is an error, and nothing is recorded.
 func TestRecordSessionByAddress_TmuxSilent(t *testing.T) {
 	eng, mock, bayID, pane, _, _ := interrupted(t)
 	p := paneAt(t, mock, pane)
 	eng.Tmux = silentTmux{mock}
-	if err := eng.RecordSessionByAddress(p, manifest.AgentSession{ID: "x"}); !errors.Is(err, ErrNoPaneAddress) {
-		t.Errorf("err = %v, want ErrNoPaneAddress", err)
+	if err := eng.RecordSessionByAddress(p, manifest.AgentSession{ID: "x"}); err == nil || errors.Is(err, ErrNoPaneAddress) {
+		t.Errorf("err = %v, want an error that is not ErrNoPaneAddress", err)
 	}
 	if got := addressSurfaces(t, eng, bayID)[0].Session; got != nil && got.ID == "x" {
 		t.Errorf("recorded %+v", got)
@@ -579,8 +597,107 @@ type silentTmux struct{ *tmux.Mock }
 
 func (t silentTmux) PaneRecovery(pane string, limit time.Duration) (string, error) {
 	recovery, _ := t.Mock.PaneRecovery(pane, limit)
-	if limit != sessionLockWait {
+	if limit != paneRecoveryWait {
 		return recovery, nil
 	}
 	return recovery, errors.New("no answer")
+}
+
+// noNameTmux cannot set the recovery's name.
+type noNameTmux struct{ *tmux.Mock }
+
+func (h noNameTmux) SetSessionOption(session, option, value string) error {
+	if option == tmux.RecoveryOption {
+		return errors.New("tmux failed")
+	}
+	return h.Mock.SetSessionOption(session, option, value)
+}
+
+// A recovery that cannot name itself makes no pane and saves nothing, since
+// an earlier recovery's addresses would still hold beside its panes.
+func TestRecover_StopsWithoutItsName(t *testing.T) {
+	for name, run := range map[string]func(*Engine) error{
+		"all docks": func(e *Engine) error { _, err := e.Recover(); return err },
+		"one dock":  func(e *Engine) error { _, err := e.DockRecover("labs"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, mock, bayID, pane, _, _ := interrupted(t)
+			before := addressSurfaces(t, eng, bayID)
+			calls := len(mock.Calls)
+			eng.Tmux = noNameTmux{mock}
+			if err := run(eng); err == nil || !strings.Contains(err.Error(), "naming the recovery") {
+				t.Errorf("err = %v, want one about naming the recovery", err)
+			}
+			eng.Tmux = mock
+			for _, c := range mock.Calls[calls:] {
+				switch c.Method {
+				case "NewWindow", "NewWindowInBackground", "SplitWindow", "RespawnPane", "SendKeys":
+					t.Errorf("recovery went on: %s %v", c.Method, c.Args)
+				}
+			}
+			after := addressSurfaces(t, eng, bayID)
+			for i := range after {
+				if *after[i].Tmux != *before[i].Tmux {
+					t.Errorf("%s saved: %+v, was %+v", after[i].Name, after[i].Tmux, before[i].Tmux)
+				}
+			}
+			// The killed recovery's address still holds, as it did before.
+			if err := eng.RecordSessionByAddress(paneAt(t, mock, pane), manifest.AgentSession{ID: "a"}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// slowRecoveryTmux answers the read of a recovery's name after a delay.
+type slowRecoveryTmux struct {
+	*tmux.Mock
+	delay time.Duration
+}
+
+func (h slowRecoveryTmux) PaneRecovery(pane string, limit time.Duration) (string, error) {
+	time.Sleep(h.delay)
+	return h.Mock.PaneRecovery(pane, limit)
+}
+
+// Hooks that arrive together wait for the lock in turn, while each holds it
+// for its tmux call, and none is lost.
+func TestRecordSessionByAddress_HooksAtOnce(t *testing.T) {
+	eng, mock, _, pane, _, _ := interrupted(t)
+	p := paneAt(t, mock, pane)
+	eng.Tmux = slowRecoveryTmux{mock, 80 * time.Millisecond}
+	const n = 20
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = eng.RecordSessionByAddress(p, manifest.AgentSession{ID: "x", PID: i + 1})
+		}()
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("hook %d: %v", i, err)
+		}
+	}
+}
+
+// The save does not give a closed surface's pane to a later surface with its
+// name, also when the later one has the IDs the closed one had.
+func TestMergeRecoveredDockState_ClosedSurfaceNotFoundByName(t *testing.T) {
+	dock := func(id int, window, pane string) *manifest.Dock {
+		return &manifest.Dock{Name: "d", SessionID: "S0", Bays: []manifest.Bay{{ID: "b1", Path: "/p", Surfaces: []manifest.Surface{
+			{ID: id, Name: "agent", Type: manifest.SurfaceTypeAgent, Tmux: &manifest.TmuxAttrs{WindowID: window, PaneID: pane}},
+		}}}}
+	}
+	dst := dock(3678000000000999, "@3", "%6")
+	src := dock(3678000000000005, "@8", "%20")
+	closed := &src.Bays[0].Surfaces[0]
+	read := recordedPanes{sessionID: "S0", run: "B", ids: map[*manifest.Surface]paneIDs{closed: {"@3", "%6"}}}
+	mergeRecoveredDockRuntimeState(dst, src, read, map[*manifest.Surface]bool{closed: true})
+	if got := dst.Bays[0].Surfaces[0].Tmux; got.WindowID != "@3" || got.PaneID != "%6" {
+		t.Errorf("the later surface has window %s pane %s, want @3 %%6", got.WindowID, got.PaneID)
+	}
 }

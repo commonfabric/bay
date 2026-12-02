@@ -52,12 +52,14 @@ func (e *Engine) clearPaneAddresses(created map[*manifest.Surface]bool) {
 // beginRecovery names the recovery that starts in the dock's session, which
 // ends the addresses of those before it, and then reads the conversations in
 // the dock again. What was reported by an earlier recovery's address is then
-// known before this one makes panes, and its save drops it. Without a name the
-// recovery writes no addresses.
-func (e *Engine) beginRecovery(dock *manifest.Dock, read *recordedPanes) {
+// known before this one makes panes, and its save drops it. It returns an
+// error when it cannot name the recovery, because an earlier one's addresses
+// would still hold; recovery of the dock stops there. When it cannot read the
+// conversations, the recovery writes no addresses.
+func (e *Engine) beginRecovery(dock *manifest.Dock, read *recordedPanes) error {
 	run := newSessionID()
-	if e.Tmux.SetSessionOption(dock.Name, tmux.RecoveryOption, run) != nil {
-		return
+	if err := e.Tmux.SetSessionOption(dock.Name, tmux.RecoveryOption, run); err != nil {
+		return fmt.Errorf("naming the recovery on session %s: %w", dock.Name, err)
 	}
 	err := e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
 		now := m.FindDock(dock.Name)
@@ -67,10 +69,10 @@ func (e *Engine) beginRecovery(dock *manifest.Dock, read *recordedPanes) {
 		readConversations(dock, now, read)
 		return false, nil
 	})
-	if err != nil {
-		return
+	if err == nil {
+		read.run = run
 	}
-	read.run = run
+	return nil
 }
 
 // readConversations takes the conversations of now into dock, for the
@@ -91,8 +93,8 @@ func readConversations(dock, now *manifest.Dock, read *recordedPanes) {
 }
 
 // RecordSessionByAddress is RecordSession for a pane that recovery made and
-// has not saved yet. It returns ErrNoPaneAddress when the pane has no address
-// that holds.
+// has not saved yet, or has saved since the hook looked. It returns
+// ErrNoPaneAddress when the pane has no address that holds.
 func (e *Engine) RecordSessionByAddress(pane tmux.CurrentPane, session manifest.AgentSession) error {
 	return e.updateSessionByAddress(pane, func(s *manifest.Surface) bool {
 		s.Session = &session
@@ -120,24 +122,35 @@ func (e *Engine) updateSessionByAddress(pane tmux.CurrentPane, fn func(*manifest
 		return fmt.Errorf("%w: %q: %v", ErrNoPaneAddress, pane.Address, err)
 	}
 	return manifest.LockedUpdateMaybeWithin(e.manifestPath, sessionLockWait, func(m *manifest.Manifest) (bool, error) {
+		var s *manifest.Surface
+		dock := m.FindDock(a.Dock)
+		if dock != nil {
+			if bay := dock.FindBayByID(a.Bay); bay != nil {
+				s = bay.FindSurfaceByID(a.Surface)
+			}
+		}
+		if s == nil || s.Tmux == nil || a.Run == "" {
+			return false, ErrNoPaneAddress
+		}
+		if dock.SessionID != a.Session {
+			// The recovery has saved since the hook looked: the pane is
+			// the surface's if the manifest says so.
+			if s.Tmux.PaneID != pane.ID {
+				return false, ErrNoPaneAddress
+			}
+			return fn(s), nil
+		}
+		if s.Tmux.PaneID != a.Pane {
+			return false, ErrNoPaneAddress
+		}
 		// beginRecovery reads the conversations under this lock after it
 		// names its recovery, so one that names itself after this read
-		// finds what is written here. A tmux that does not answer in time
-		// is no address that holds.
-		now, err := e.Tmux.PaneRecovery(pane.ID, sessionLockWait)
-		if err != nil || a.Run == "" || now != a.Run {
-			return false, ErrNoPaneAddress
+		// finds what is written here.
+		now, err := e.Tmux.PaneRecovery(pane.ID, paneRecoveryWait)
+		if err != nil {
+			return false, fmt.Errorf("reading the recovery of pane %s: %w", pane.ID, err)
 		}
-		dock := m.FindDock(a.Dock)
-		if dock == nil || dock.SessionID != a.Session {
-			return false, ErrNoPaneAddress
-		}
-		bay := dock.FindBayByID(a.Bay)
-		if bay == nil {
-			return false, ErrNoPaneAddress
-		}
-		s := bay.FindSurfaceByID(a.Surface)
-		if s == nil || s.Tmux == nil || s.Tmux.PaneID != a.Pane {
+		if now != a.Run {
 			return false, ErrNoPaneAddress
 		}
 		return fn(s), nil
