@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -374,6 +375,92 @@ func TestCheckLoop_LeavesWindowsOfAnotherSession(t *testing.T) {
 		case "ListPanes", "CapturePane", "SetWindowOption", "UnsetWindowOption":
 			t.Errorf("%s%v was called for a window of another session", c.Method, c.Args)
 		}
+	}
+	if len(mon.tracked) != 0 {
+		t.Errorf("tracked windows: %v", mon.tracked)
+	}
+}
+
+// waitingWindow is a monitor that has marked a window of the dev dock as
+// waiting.
+func waitingWindow(t *testing.T) (mon *Monitor, mock *tmux.Mock, dir, winID string) {
+	t.Helper()
+	dir = t.TempDir()
+	mock = tmux.NewMock()
+	newDevSession(mock)
+	winID, _ = mock.NewWindow("dev", "test-bay", "/tmp")
+	panes, _ := mock.ListPanes(winID)
+	mock.SetCaptureContent(panes[0].ID, "some output\nWaiting for input\n$")
+	manifestPath := createTestManifest(t, dir, winID)
+	patternsPath := filepath.Join(dir, "waiting-patterns.txt")
+	if err := os.WriteFile(patternsPath, []byte("(?i)waiting for input\n"), 0o644); err != nil {
+		t.Fatalf("writing patterns: %v", err)
+	}
+	mon = New(mock, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	if err := mon.CheckOnce(); err != nil {
+		t.Fatalf("CheckOnce: %v", err)
+	}
+	if val, _ := mock.GetWindowOption(winID, "@bay-waiting"); val != "1" || !mon.tracked[winID] {
+		t.Fatalf("@bay-waiting = %q, tracked = %v; want a marked window", val, mon.tracked)
+	}
+	return mon, mock, dir, winID
+}
+
+func windowOptionsSet(mock *tmux.Mock) []string {
+	var out []string
+	for _, c := range mock.Calls {
+		if c.Method == "SetWindowOption" || c.Method == "UnsetWindowOption" {
+			out = append(out, fmt.Sprint(c.Method, c.Args))
+		}
+	}
+	return out
+}
+
+// A marked window leaves the record, and its ID is then that of a window of
+// another session. The monitor forgets the window and does not clear a mark
+// on it.
+func TestCheckLoop_DoesNotClearAWindowOfAnotherSession(t *testing.T) {
+	mon, mock, dir, _ := waitingWindow(t)
+	createTestManifest(t, dir, "@99")
+	_ = mock.SetSessionOption("dev", tmux.SessionIDOption, "a-recovery-began")
+	mock.Calls = nil
+	if err := mon.CheckOnce(); err != nil {
+		t.Fatalf("CheckOnce: %v", err)
+	}
+	if set := windowOptionsSet(mock); len(set) > 0 {
+		t.Errorf("options were changed on a window of another session: %v", set)
+	}
+	if len(mon.tracked) != 0 || len(mon.owners) != 0 {
+		t.Errorf("tracked windows: %v, %v", mon.tracked, mon.owners)
+	}
+}
+
+// In the recorded session, the mark of a window that left the record is
+// cleared.
+func TestCheckLoop_ClearsAWindowThatLeftTheRecord(t *testing.T) {
+	mon, mock, dir, winID := waitingWindow(t)
+	createTestManifest(t, dir, "@99")
+	if err := mon.CheckOnce(); err != nil {
+		t.Fatalf("CheckOnce: %v", err)
+	}
+	if val, _ := mock.GetWindowOption(winID, "@bay-waiting"); val != "0" || len(mon.tracked) != 0 {
+		t.Errorf("@bay-waiting = %q, tracked = %v", val, mon.tracked)
+	}
+}
+
+// The session stops being the recorded one after the monitor has read it and
+// before it marks the window: the mark is not set.
+func TestCheckLoop_SessionChangesBeforeTheMark(t *testing.T) {
+	mon, mock, _, _ := waitingWindow(t)
+	mock.OnOwned = func(string, tmux.Owner) {
+		_ = mock.SetSessionOption("dev", tmux.SessionIDOption, "a-recovery-began")
+	}
+	mock.Calls = nil
+	if err := mon.CheckOnce(); err != nil {
+		t.Fatalf("CheckOnce: %v", err)
+	}
+	if set := windowOptionsSet(mock); len(set) > 0 {
+		t.Errorf("options were changed on a window of another session: %v", set)
 	}
 	if len(mon.tracked) != 0 {
 		t.Errorf("tracked windows: %v", mon.tracked)

@@ -263,7 +263,7 @@ func runBayClose(eng *engine.Engine, dockName, bayID string, force, tap bool) er
 			closeForce = true
 		}
 	}
-	err := eng.BayClose(dockName, bayID, closeForce)
+	err := showNotOwner(eng, eng.BayClose(dockName, bayID, closeForce))
 	if errors.Is(err, engine.ErrBayClosedMeanwhile) {
 		fmt.Fprintf(os.Stderr, "bay %s: %v\n", bayID, engine.ErrBayClosedMeanwhile)
 		return nil

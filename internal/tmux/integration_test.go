@@ -832,11 +832,11 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 		run  func(Interface, Owner, ids) (bool, error)
 		want error
 	}{
-		{"another ID", Owner{"dock", "id-2"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
-		{"no ID", Owner{"dock", ""}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
-		{"an ID that is not plain text", Owner{"dock", "id-1}"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
-		{"a session with no ID", Owner{"other", ""}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, x.foreign) }, ErrNotOwner},
-		{"no such session", Owner{"gone", "id-1"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, x.win) }, ErrNotOwner},
+		{"another ID", Owner{Session: "dock", ID: "id-2"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
+		{"no ID", Owner{Session: "dock", ID: ""}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
+		{"an ID that is not plain text", Owner{Session: "dock", ID: "id-1}"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
+		{"a session with no ID", Owner{Session: "other", ID: ""}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, x.foreign) }, ErrNotOwner},
+		{"no such session", Owner{Session: "gone", ID: "id-1"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, x.win) }, ErrNotOwner},
 		{"a window of another session", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, x.foreign) }, nil},
 		{"a pane of another session", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.foreign, x.foreignPane) }, nil},
 		{"a pane of another session, with a window of this one", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.foreignPane) }, nil},
@@ -845,7 +845,7 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 		{"no pane ID", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, "") }, nil},
 		{"a window that is gone", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, "@9999") }, nil},
 		{"renaming a window of another session", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.RenameWindowOf(o, x.foreign, "taken") }, nil},
-		{"renaming with another ID", Owner{"dock", "id-2"}, func(i Interface, o Owner, x ids) (bool, error) { return i.RenameWindowOf(o, x.win, "taken") }, ErrNotOwner},
+		{"renaming with another ID", Owner{Session: "dock", ID: "id-2"}, func(i Interface, o Owner, x ids) (bool, error) { return i.RenameWindowOf(o, x.win, "taken") }, ErrNotOwner},
 	}
 	for _, c := range refused {
 		for name, impl := range map[string]struct {
@@ -871,7 +871,7 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 		if id, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.foreignPane, "v", "/tmp", false); err == nil || err == ErrNotOwner {
 			t.Errorf("split of another session's pane, %s: %q, %v", name, id, err)
 		}
-		if id, err := impl.i.SplitWindowOf(Owner{"dock", "id-2"}, impl.x.win, impl.x.root, "v", "/tmp", false); err != ErrNotOwner {
+		if id, err := impl.i.SplitWindowOf(Owner{Session: "dock", ID: "id-2"}, impl.x.win, impl.x.root, "v", "/tmp", false); err != ErrNotOwner {
 			t.Errorf("split with another ID, %s: %q, %v", name, id, err)
 		}
 	}
@@ -934,7 +934,7 @@ func TestIntegration_KillSessionOf(t *testing.T) {
 	s.mustCmd("set-option", "-t", "=dock:", SessionIDOption, "id-1")
 	r := s.realImplementation(t)
 
-	for _, o := range []Owner{{"dock", "id-2"}, {"dock", ""}, {"other", "id-1"}, {"gone", "id-1"}} {
+	for _, o := range []Owner{{Session: "dock", ID: "id-2"}, {Session: "dock"}, {Session: "other", ID: "id-1"}, {Session: "gone", ID: "id-1"}} {
 		if err := r.KillSessionOf(o); err != ErrNotOwner {
 			t.Errorf("%v: %v, want ErrNotOwner", o, err)
 		}
@@ -942,8 +942,177 @@ func TestIntegration_KillSessionOf(t *testing.T) {
 	if got := s.mustCmd("list-windows", "-a", "-F", "#{session_name}"); got != "dock\ndock\ndock\nother" {
 		t.Fatalf("windows after refused kills: %q", got)
 	}
-	if err := r.KillSessionOf(Owner{"dock", "id-1"}); err != nil {
+	if err := r.KillSessionOf(Owner{Session: "dock", ID: "id-1"}); err != nil {
 		t.Fatalf("KillSessionOf: %v", err)
+	}
+	if got := s.mustCmd("list-windows", "-a", "-F", "#{session_name}"); got != "other" {
+		t.Errorf("windows after the kill: %q", got)
+	}
+}
+
+// A pane that has its surface's stamp shows itself, and its window, to be the
+// owner's when the session does not have the owner's ID. Real tmux and the
+// mock give the same answers.
+func TestIntegration_OwnerByStamp(t *testing.T) {
+	s := startTmux(t)
+	s.newDetachedSession("dock")
+	s.newDetachedSession("other")
+	s.mustCmd("set-option", "-t", "=dock:", SessionIDOption, "id-1")
+	first := s.firstWindowID("dock")
+	win := s.mustCmd("new-window", "-d", "-t", "=dock:", "-P", "-F", "#{window_id}")
+	root := s.listPaneIDs(win)[0]
+	second := s.split(root, "v", false)
+	foreign := s.firstWindowID("other")
+	foreignPane := s.listPaneIDs(foreign)[0]
+	s.mustCmd("set-option", "-p", "-t", root, PaneSurfaceOption, "b1/5")
+	s.mustCmd("set-option", "-p", "-t", foreignPane, PaneSurfaceOption, "b1/5")
+	r := s.realImplementation(t)
+
+	m := NewMock()
+	_ = m.NewSession("dock")
+	_ = m.NewSession("other")
+	_ = m.SetSessionOption("dock", SessionIDOption, "id-1")
+	mFirst, _ := m.FindWindowByName("dock", "")
+	mWin, _ := m.NewWindow("dock", "w", "/tmp")
+	mPanes, _ := m.ListPanes(mWin)
+	mRoot := mPanes[0].ID
+	mSecond, _ := m.SplitWindow(mRoot, "v", "/tmp", false)
+	mForeign, _ := m.FindWindowByName("other", "")
+	mForeignPanes, _ := m.ListPanes(mForeign)
+	mForeignPane := mForeignPanes[0].ID
+	_ = m.SetPaneOption(mRoot, PaneSurfaceOption, "b1/5")
+	_ = m.SetPaneOption(mForeignPane, PaneSurfaceOption, "b1/5")
+
+	state := func() string {
+		return s.mustCmd("list-panes", "-a", "-F", "#{session_name} #{window_id} #{pane_id} #{window_name} #{@mark}")
+	}
+	before := state()
+	type ids struct{ first, win, root, second, foreign, foreignPane string }
+	real, mock := ids{first, win, root, second, foreign, foreignPane}, ids{mFirst, mWin, mRoot, mSecond, mForeign, mForeignPane}
+	owner := func(session, id string, panes ...RecordedPane) Owner {
+		return Owner{Session: session, ID: id, Panes: panes}
+	}
+	refused := []struct {
+		name string
+		run  func(Interface, ids) (bool, error)
+	}{
+		{"a pane without a stamp", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.win, x.second, "b1/7"}), x.win, x.second)
+		}},
+		{"a pane with another stamp", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "", RecordedPane{x.win, x.root, "b1/6"}), x.win, x.root)
+		}},
+		{"a pane recorded in another window", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.first, x.root, "b1/5"}), x.first, x.root)
+		}},
+		{"a pane of another session", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.foreign, x.foreignPane, "b1/5"}), x.foreign, x.foreignPane)
+		}},
+		{"a stamped pane, asked for another pane", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.win, x.second)
+		}},
+		{"a window whose recorded pane has no stamp", func(i Interface, x ids) (bool, error) {
+			return i.KillWindowOf(owner("dock", "id-2", RecordedPane{x.win, x.second, "b1/5"}), x.win)
+		}},
+		{"a window whose recorded pane is gone", func(i Interface, x ids) (bool, error) {
+			return i.KillWindowOf(owner("dock", "id-2", RecordedPane{x.win, "%99", "b1/5"}), x.win)
+		}},
+		{"a window with no recorded pane", func(i Interface, x ids) (bool, error) {
+			return i.RenameWindowOf(owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.first, "renamed")
+		}},
+		{"an option on such a window", func(i Interface, x ids) (bool, error) {
+			return i.SetWindowOptionOf(owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.first, "@mark", "1")
+		}},
+		{"a stamp that is not plain", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5}"}), x.win, x.root)
+		}},
+		{"no stamp", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.win, x.second, ""}), x.win, x.second)
+		}},
+		{"a session that is gone", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("gone", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.win, x.root)
+		}},
+		{"another session with the pane's window ID", func(i Interface, x ids) (bool, error) {
+			return i.KillWindowOf(owner("other", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.win)
+		}},
+	}
+	for _, c := range refused {
+		for name, impl := range map[string]struct {
+			i Interface
+			x ids
+		}{"real": {r, real}, "mock": {m, mock}} {
+			if ran, err := c.run(impl.i, impl.x); ran || err != ErrNotOwner {
+				t.Errorf("%s, %s: ran = %v, err = %v, want ErrNotOwner", c.name, name, ran, err)
+			}
+		}
+		if now := state(); now != before {
+			t.Fatalf("%s: tmux has %q, had %q", c.name, now, before)
+		}
+	}
+
+	for name, impl := range map[string]struct {
+		i Interface
+		x ids
+	}{"real": {r, real}, "mock": {m, mock}} {
+		x := impl.x
+		// The session has another ID for the first owner and the record
+		// has none for the second.
+		o := owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5"})
+		none := owner("dock", "", RecordedPane{x.win, x.root, "b1/5"})
+		if ran, err := impl.i.RenameWindowOf(o, x.win, "it's; %1 \"q\""); !ran || err != nil {
+			t.Errorf("%s: rename: %v, %v", name, ran, err)
+		}
+		if ran, err := impl.i.SetWindowOptionOf(none, x.win, "@mark", "1"); !ran || err != nil {
+			t.Errorf("%s: set option: %v, %v", name, ran, err)
+		}
+		if got, _ := impl.i.GetWindowOption(x.win, "@mark"); got != "1" {
+			t.Errorf("%s: @mark = %q", name, got)
+		}
+		if ran, err := impl.i.UnsetWindowOptionOf(o, x.win, "@mark"); !ran || err != nil {
+			t.Errorf("%s: unset option: %v, %v", name, ran, err)
+		}
+		if got, _ := impl.i.GetWindowOption(x.win, "@mark"); got != "" {
+			t.Errorf("%s: @mark after unset = %q", name, got)
+		}
+		made, err := impl.i.SplitWindowOf(none, x.win, x.root, "h", "/tmp", false)
+		if err != nil || made == "" {
+			t.Fatalf("%s: split: %q, %v", name, made, err)
+		}
+		if ran, err := impl.i.KillPaneOf(o, x.win, made); ran || err != ErrNotOwner {
+			t.Errorf("%s: kill of the new pane before it has a stamp: %v, %v", name, ran, err)
+		}
+		_ = impl.i.SetPaneOption(made, PaneSurfaceOption, "b1/8")
+		o.Panes = append(o.Panes, RecordedPane{x.win, made, "b1/8"})
+		if ran, err := impl.i.KillPaneOf(o, x.win, made); !ran || err != nil {
+			t.Errorf("%s: kill of the new pane: %v, %v", name, ran, err)
+		}
+		if ok, _ := impl.i.PaneExists(made); ok {
+			t.Errorf("%s: the new pane still runs", name)
+		}
+		if ran, err := impl.i.KillWindowOf(none, x.win); !ran || err != nil {
+			t.Errorf("%s: kill window: %v, %v", name, ran, err)
+		}
+		if ok, _ := impl.i.WindowExists(x.win); ok {
+			t.Errorf("%s: the window is still there", name)
+		}
+		if ok, _ := impl.i.PaneExists(x.foreignPane); !ok {
+			t.Errorf("%s: the other session's pane with the same stamp is gone", name)
+		}
+	}
+	if got := s.mustCmd("list-windows", "-t", "=dock:", "-F", "#{window_id}"); got != first {
+		t.Errorf("the session's windows after the kill: %q, want %q", got, first)
+	}
+
+	// A session is killed on the word of one stamped pane.
+	s.mustCmd("new-window", "-d", "-t", "=dock:")
+	last := s.mustCmd("new-window", "-d", "-t", "=dock:", "-P", "-F", "#{window_id} #{pane_id}")
+	w, p, _ := strings.Cut(last, " ")
+	if err := r.KillSessionOf(owner("dock", "id-2", RecordedPane{w, p, "b1/9"})); err != ErrNotOwner {
+		t.Errorf("KillSessionOf before the pane has a stamp: %v", err)
+	}
+	s.mustCmd("set-option", "-p", "-t", p, PaneSurfaceOption, "b1/9")
+	if err := r.KillSessionOf(owner("dock", "id-2", RecordedPane{w, p, "b1/9"})); err != nil {
+		t.Errorf("KillSessionOf: %v", err)
 	}
 	if got := s.mustCmd("list-windows", "-a", "-F", "#{session_name}"); got != "other" {
 		t.Errorf("windows after the kill: %q", got)

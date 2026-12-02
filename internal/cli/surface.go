@@ -198,7 +198,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 		if err != nil {
 			return fmt.Errorf("not in a tmux session")
 		}
-		return eng.DockSurfaceClose(session, sfName)
+		return showNotOwner(eng, eng.DockSurfaceClose(session, sfName))
 	}
 
 	dockName, bayName, sName, err := resolveSurfaceArgOrSelf(eng, args[0], bayFlag, dockFlag)
@@ -208,7 +208,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 
 	// bayName == "" means this resolved to a dock surface (via self).
 	if bayName == "" {
-		return eng.DockSurfaceClose(dockName, sName)
+		return showNotOwner(eng, eng.DockSurfaceClose(dockName, sName))
 	}
 
 	// Two protections, neither of which fires with --force:
@@ -264,7 +264,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 		}
 	}
 
-	return eng.SurfaceClose(dockName, bayName, sName, closeForce)
+	return showNotOwner(eng, eng.SurfaceClose(dockName, bayName, sName, closeForce))
 }
 
 func lastSurfaceCloseRefusal(eng *engine.Engine, bay *manifest.Bay) (string, error) {
@@ -386,6 +386,16 @@ func runSurfaceRestore(eng *engine.Engine, list bool) error {
 // the freshly-created pane. Advisory toasts must never block visible work.
 func notify(eng *engine.Engine, msg string) {
 	notifyFor(eng, msg, 2500)
+}
+
+// showNotOwner puts a close that was refused on the tmux message line, where
+// a close made from a key is seen. It returns err.
+func showNotOwner(eng *engine.Engine, err error) error {
+	var refused *engine.NotOwnerError
+	if errors.As(err, &refused) {
+		_ = eng.Tmux.DisplayMessageAsync(refused.Short(), 5000)
+	}
+	return err
 }
 
 func notifyFor(eng *engine.Engine, msg string, durationMs int) {

@@ -194,10 +194,8 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	splitBefore := false
 	splitAxis := splitDir
 
-	// A split is made in a window of the bay only while the dock's session
-	// is the one the bay's panes are recorded in.
 	owner := ownerOf(dock)
-	canSplit := len(bay.Surfaces) > 0 && (opts.RestoreLayoutGroup > 0 || splitDir != "") && e.sessionHolds(dock)
+	canSplit := len(bay.Surfaces) > 0 && (opts.RestoreLayoutGroup > 0 || splitDir != "")
 
 	if opts.RestoreLayoutGroup > 0 && canSplit {
 		if sibling := lastSurfaceInLayoutGroup(bay, opts.RestoreLayoutGroup); sibling != nil && sibling.Tmux != nil {
@@ -230,16 +228,22 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	rollbackSurface := func() {}
 
 	if tmuxWindowID != "" && (splitDir != "" || splitBefore) {
-		// Split an existing window.
+		// Split an existing window. The surface gets a window of its own
+		// when nothing shows the pane to split to be the bay's.
 		newPaneID, splitErr := e.Tmux.SplitWindowOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore)
-		if splitErr != nil {
+		switch {
+		case errors.Is(splitErr, tmux.ErrNotOwner):
+			tmuxWindowID, splitFromSurface = "", 0
+		case splitErr != nil:
 			return fmt.Errorf("splitting window: %w", splitErr)
+		default:
+			tmuxPaneID = newPaneID
+			rollbackSurface = func() {
+				_ = e.Tmux.KillPane(newPaneID)
+			}
 		}
-		tmuxPaneID = newPaneID
-		rollbackSurface = func() {
-			_ = e.Tmux.KillPane(newPaneID)
-		}
-	} else {
+	}
+	if tmuxPaneID == "" {
 		// Create a new tmux window. Secondary windows get a ":surfacename"
 		// tab name; the first window keeps the bay compact label.
 		windowName := bayWindowLabel(bay)
@@ -322,10 +326,12 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		}
 
 		surface.Name = uniqueSurfaceName(bay, name)
-		if _, err := bay.AddSurface(surface); err != nil {
+		id, err := bay.AddSurface(surface)
+		if err != nil {
 			rollbackSurface()
 			return err
 		}
+		surface.ID = id
 		bay.LastActive = time.Now().Unix()
 		// Adding a surface cancels any scheduled auto-close — the user
 		// clearly wants this bay to live.
@@ -338,8 +344,10 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 
 	// If this is a secondary window and the name was uniquified (e.g.,
 	// "shell" → "shell-2"), update the tmux window name to match.
+	e.stampPane(bayID, &surface)
 	if layoutGroup > 1 && surface.Name != name {
-		_ = e.Tmux.RenameWindow(tmuxWindowID, ":"+surface.Name)
+		made := tmux.Owner{Session: dockName, Panes: surfacePanes(bayID, []manifest.Surface{surface})}
+		_, _ = e.Tmux.RenameWindowOf(made, tmuxWindowID, ":"+surface.Name)
 	}
 	return nil
 }
@@ -348,6 +356,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 	var windowIDToKill string
 	var owner tmux.Owner
+	what := fmt.Sprintf("the surface %q of dock %s", surfaceName, dockName)
 
 	err := e.withManifest(func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
@@ -359,8 +368,11 @@ func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 			return fmt.Errorf("dock surface %q not found in dock %q", surfaceName, dockName)
 		}
 		owner = ownerOf(dock)
-		if s.Tmux != nil {
+		if s.Tmux != nil && s.Tmux.WindowID != "" {
 			windowIDToKill = s.Tmux.WindowID
+			if e.standing(owner, surfacePanes("", []manifest.Surface{*s})) == idsOfAnotherSession {
+				return &NotOwnerError{What: what, Dock: dockName}
+			}
 		}
 		return dock.RemoveDockSurface(surfaceName)
 	})
@@ -369,7 +381,7 @@ func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 	}
 
 	if windowIDToKill != "" && e.killWindowsOf(owner, []string{windowIDToKill}, nil) {
-		e.warnLeftOpen(fmt.Sprintf("the surface %q of dock %s", surfaceName, dockName), dockName)
+		e.warnLeftOpen(what, dockName)
 	}
 	return nil
 }
@@ -388,6 +400,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 	// stays.
 	var windowIDToKill, paneIDToKill string
 	var owner tmux.Owner
+	what := fmt.Sprintf("the surface %q of %s:%s", surfaceName, dockName, bayID)
 	leftOpen := false
 	bayEmpty := false
 	homeSurface := false
@@ -414,14 +427,14 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 		}
 
 		// Capture what we'll kill before the surface is removed from
-		// the in-memory manifest (RemoveSurface invalidates s). The
-		// recorded IDs are of the surface only while the dock's session
-		// is the one they were recorded in.
+		// the in-memory manifest (RemoveSurface invalidates s). Nothing
+		// is changed when the recorded pane cannot be shown to be the
+		// surface's.
 		owner = ownerOf(dock)
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
-			switch sessionState(e.Tmux, owner) {
+			switch e.standing(owner, surfacePanes(bayID, []manifest.Surface{*s})) {
 			case idsOfAnotherSession:
-				leftOpen = true
+				return &NotOwnerError{What: what, Dock: dockName}
 			case idsHold:
 				if countSurfacesInLayoutGroup(bay, s.Tmux.LayoutGroup) <= 1 {
 					windowIDToKill = s.Tmux.WindowID
@@ -478,7 +491,6 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 	// Manifest is saved. Now do the destructive tmux work — bay may die
 	// mid-call if it's running in the pane being killed, but the
 	// user-visible state is already correct.
-	what := fmt.Sprintf("the surface %q of %s:%s", surfaceName, dockName, bayID)
 	if dismissDock {
 		if e.killSessionOf(owner) {
 			e.warnLeftOpen(what, dockName)

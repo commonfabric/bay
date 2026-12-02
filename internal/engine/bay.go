@@ -331,6 +331,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	if addedBay == nil {
 		return nil, fmt.Errorf("bay at %q not found after creation", bayPath)
 	}
+	for i := range addedBay.Surfaces {
+		e.stampPane(addedBay.ID, &addedBay.Surfaces[i])
+	}
 
 	// Set up git branch if requested. For existing branches the worktree
 	// was already created on the branch; for new branches we create it now.
@@ -515,6 +518,11 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if err := validateHomeBayLifecycleShape(dock, bay); err != nil {
 			return closeBayResult{}, err
 		}
+	}
+	// The bay's panes are closed by their recorded IDs, so nothing is
+	// changed when they cannot be shown to be the bay's.
+	if panes := surfacePanes(bay.ID, bay.Surfaces); len(panes) > 0 && e.standing(ownerOf(dock), panes) == idsOfAnotherSession {
+		return closeBayResult{}, &NotOwnerError{What: "the bay " + dockName + ":" + bayID, Dock: dockName}
 	}
 
 	// Safety checks for worktree bays + determine if the branch

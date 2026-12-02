@@ -1328,11 +1328,13 @@ until that dock is recovered or `bay edit --dock` runs in it.
 
 After tmux has restarted and before recovery has saved, the pane and window
 IDs in the record can name panes of other bays. In that time `bay close`
-and `bay surface close` change the record, close nothing in tmux, and print
-a warning on stderr that begins `bay: closed`. `bay surface new --split`
+and `bay surface close` are refused for a bay or surface whose panes bay
+cannot show to be its own: they exit non-zero with an error that begins
+`not closing`, and change neither tmux nor the record. `bay close --all`,
+`--done` and `--clean` list such a bay as skipped. `bay surface new --split`
 opens a window of its own, and a rename leaves tmux window names alone.
-Wait for recovery to finish before closing a bay or surface when you need
-its pane gone.
+Run `bay recover`, or wait for it to finish, and close again. A bay made
+after the restart can be closed as usual.
 
 #### `bay doctor`
 
@@ -1342,7 +1344,8 @@ in dock checkouts, and (when `[describe]` is enabled) auto-description
 summarizer health: it warns after three consecutive summarizer failures,
 with the last error. It also warns when bay cannot tell whether a dock's
 session is its own, or cannot read tmux's panes, and so leaves the records of
-closed panes in place. If bay descriptions stop appearing, run this first.
+closed panes in place, and when a dock's tmux session is not the one bay
+recorded. If bay descriptions stop appearing, run this first.
 
 #### `bay monitor start|stop|status`
 

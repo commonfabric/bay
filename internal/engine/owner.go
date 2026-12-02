@@ -5,28 +5,71 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
-// ownerOf returns the owner of the pane and window IDs recorded for dock.
-func ownerOf(dock *manifest.Dock) tmux.Owner {
-	return tmux.Owner{Session: dock.Name, ID: dock.SessionID}
+// dockStampBay stands for the bay in the stamp of a dock-level surface.
+const dockStampBay = "-"
+
+// stampOf returns the value of tmux.PaneSurfaceOption for the pane of a
+// surface of the bay, or "" for a surface that has no ID. bayID is "" for a
+// dock-level surface. The stamp does not name the dock, so it holds when the
+// dock is renamed.
+func stampOf(bayID string, s *manifest.Surface) string {
+	if s == nil || s.ID == 0 {
+		return ""
+	}
+	if bayID == "" {
+		bayID = dockStampBay
+	}
+	return bayID + "/" + strconv.Itoa(s.ID)
 }
 
-// recordedIDs says whether the pane and window IDs recorded for a dock name
+// stampPane writes the surface's stamp on the pane that was made for it.
+func (e *Engine) stampPane(bayID string, s *manifest.Surface) {
+	if stamp := stampOf(bayID, s); stamp != "" && s.Tmux != nil && s.Tmux.PaneID != "" {
+		_ = e.Tmux.SetPaneOption(s.Tmux.PaneID, tmux.PaneSurfaceOption, stamp)
+	}
+}
+
+// surfacePanes returns the panes recorded for the surfaces of a bay, or of
+// the dock when bayID is "".
+func surfacePanes(bayID string, surfaces []manifest.Surface) []tmux.RecordedPane {
+	var panes []tmux.RecordedPane
+	for i := range surfaces {
+		if t := surfaces[i].Tmux; t != nil && t.WindowID != "" {
+			panes = append(panes, tmux.RecordedPane{WindowID: t.WindowID, PaneID: t.PaneID, Stamp: stampOf(bayID, &surfaces[i])})
+		}
+	}
+	return panes
+}
+
+// ownerOf returns the owner of the pane and window IDs recorded for dock.
+func ownerOf(dock *manifest.Dock) tmux.Owner {
+	o := tmux.Owner{Session: dock.Name, ID: dock.SessionID, Panes: surfacePanes("", dock.Surfaces)}
+	for i := range dock.Bays {
+		o.Panes = append(o.Panes, surfacePanes(dock.Bays[i].ID, dock.Bays[i].Surfaces)...)
+	}
+	return o
+}
+
+// recordedIDs says whether pane and window IDs recorded for a dock name
 // panes and windows of the dock's tmux session.
 type recordedIDs int
 
 const (
-	// idsHold: the session has the ID the dock's record has.
+	// idsHold: the session has the ID the dock's record has, or each
+	// pane asked about is in its window of the session with its stamp.
 	idsHold recordedIDs = iota
 	// idsOfNoSession: the dock has no session, or tmux did not answer.
 	idsOfNoSession
-	// idsOfAnotherSession: the session has another ID or none. tmux was
-	// restarted, or a recovery has made panes and not saved them. A
-	// recorded ID may name a pane or window of another bay.
+	// idsOfAnotherSession: the session has another ID or none, and a pane
+	// asked about does not have its stamp. tmux was restarted, or a
+	// recovery has made panes and not saved them. A recorded ID may name
+	// a pane or window of another bay.
 	idsOfAnotherSession
 )
 
@@ -47,13 +90,66 @@ func sessionState(t tmux.Interface, o tmux.Owner) recordedIDs {
 	return idsHold
 }
 
+// standing is sessionState for the recorded panes of what a command is about
+// to close: they also hold when the session has another ID and every one of
+// them is shown to be the owner's by its stamp.
+func (e *Engine) standing(o tmux.Owner, panes []tmux.RecordedPane) recordedIDs {
+	state := sessionState(e.Tmux, o)
+	if state != idsOfAnotherSession {
+		return state
+	}
+	inSession := map[string]bool{}
+	windows, err := e.Tmux.ListWindows(o.Session)
+	if err != nil {
+		return idsOfAnotherSession
+	}
+	for _, w := range windows {
+		inSession[w.ID] = true
+	}
+	for _, p := range panes {
+		if p.Stamp == "" || p.PaneID == "" || !inSession[p.WindowID] {
+			return idsOfAnotherSession
+		}
+		inWindow, err := e.Tmux.ListPanes(p.WindowID)
+		if err != nil {
+			return idsOfAnotherSession
+		}
+		found := false
+		for _, live := range inWindow {
+			found = found || live.ID == p.PaneID
+		}
+		if stamp, err := e.Tmux.GetPaneOption(p.PaneID, tmux.PaneSurfaceOption); !found || err != nil || stamp != p.Stamp {
+			return idsOfAnotherSession
+		}
+	}
+	return idsHold
+}
+
+// NotOwnerError is returned by a close that changed nothing, because the
+// dock's tmux session is not the one the panes were recorded in and the
+// panes are not marked as those of what is being closed.
+type NotOwnerError struct {
+	What string // what was to be closed
+	Dock string
+}
+
+func (err *NotOwnerError) Error() string {
+	return fmt.Sprintf("not closing %s, and nothing was changed: bay cannot tell which tmux panes are its own. The tmux session %q is not the one they were recorded in (tmux was restarted, or a recovery has not finished). Run `bay recover`, or wait for the recovery to finish, and close it then", err.What, err.Dock)
+}
+
+// Short is the error in one line, for the tmux message line.
+func (err *NotOwnerError) Short() string {
+	return fmt.Sprintf("bay: not closed: the tmux session %q is not the one bay recorded. Run `bay recover` first.", err.Dock)
+}
+
 // SessionHolds reports whether the IDs recorded for dock are of its session.
 func SessionHolds(t tmux.Interface, dock *manifest.Dock) bool {
 	return sessionState(t, ownerOf(dock)) == idsHold
 }
 
-func (e *Engine) sessionHolds(dock *manifest.Dock) bool {
-	return SessionHolds(e.Tmux, dock)
+// OwnerOf returns the owner of the pane and window IDs recorded for dock.
+func OwnerOf(dock *manifest.Dock) tmux.Owner {
+	return ownerOf(dock)
 }
 
 // sessionIsAnother reports whether the dock has a session that is not the
@@ -63,49 +159,55 @@ func (e *Engine) sessionIsAnother(dock *manifest.Dock) bool {
 }
 
 // killSessionOf kills the owner's session, and reports whether the dock has
-// another session, which was left.
+// a session that nothing shows to be the owner's, which was left.
 func (e *Engine) killSessionOf(o tmux.Owner) (leftOpen bool) {
-	switch sessionState(e.Tmux, o) {
-	case idsOfNoSession:
+	if ok, err := e.Tmux.HasSession(o.Session); err != nil || !ok {
 		return false
-	case idsOfAnotherSession:
-		return true
 	}
 	return errors.Is(e.Tmux.KillSessionOf(o), tmux.ErrNotOwner)
 }
 
-// warnLeftOpen says that what was closed in the record had its recorded panes
-// in another session than the dock has now, so that no pane was closed.
+// warnLeftOpen says that what was closed in the record kept its panes,
+// because the dock's session stopped being the owner's between the check
+// that a close makes before it changes the record and the tmux command.
 func (e *Engine) warnLeftOpen(what, dockName string) {
 	var w io.Writer = os.Stderr
 	if e.Stderr != nil {
 		w = e.Stderr
 	}
-	fmt.Fprintf(w, "bay: closed %s in the record, but closed no tmux pane for it. The tmux session %q is not the one its panes were recorded in: tmux was restarted, or a recovery has not finished. If a recovery makes a pane for it, close that pane by hand.\n", what, dockName)
+	fmt.Fprintf(w, "bay: closed %s in the record, but closed no tmux pane for it. The tmux session %q changed while the command ran: tmux was restarted, or a recovery started. If a pane for it is open, close that pane by hand.\n", what, dockName)
 }
 
 // killWindowsOf kills the windows recorded for something that was closed in
-// the record, when the owner's session has them. keep, when set, is called
-// with the session and each window before the window is killed, to keep the
-// session open without it. killWindowsOf reports whether the windows are of
-// another session and were left.
+// the record, when they are the owner's. keep, when set, is called with the
+// session and each window before the window is killed, to keep the session
+// open without it. killWindowsOf reports whether a window was left because
+// nothing shows it to be the owner's.
 func (e *Engine) killWindowsOf(o tmux.Owner, windowIDs []string, keep func(session, windowID string)) (leftOpen bool) {
 	if len(windowIDs) == 0 {
 		return false
 	}
-	switch sessionState(e.Tmux, o) {
-	case idsOfNoSession:
+	if ok, err := e.Tmux.HasSession(o.Session); err != nil || !ok {
 		return false
-	case idsOfAnotherSession:
-		return true
 	}
 	for _, id := range windowIDs {
-		if keep != nil {
+		if keep != nil && e.standing(o, panesInWindow(o, id)) == idsHold {
 			keep(o.Session, id)
 		}
 		if _, err := e.Tmux.KillWindowOf(o, id); errors.Is(err, tmux.ErrNotOwner) {
-			return true
+			leftOpen = true
 		}
 	}
-	return false
+	return leftOpen
+}
+
+// panesInWindow returns the owner's panes recorded in the window.
+func panesInWindow(o tmux.Owner, windowID string) []tmux.RecordedPane {
+	var panes []tmux.RecordedPane
+	for _, p := range o.Panes {
+		if p.WindowID == windowID {
+			panes = append(panes, p)
+		}
+	}
+	return panes
 }

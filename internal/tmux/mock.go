@@ -635,14 +635,26 @@ func (m *Mock) KillPane(paneID string) error {
 	return nil
 }
 
-// owned records an owner-checked command and reports whether the owner's
-// session exists with the owner's ID.
-func (m *Mock) owned(method string, o Owner, args ...string) bool {
+// owned records an owner-checked command and reports whether the session
+// has the owner's ID, or a pane recorded for the window (and for the pane,
+// when paneID is set) is there with its stamp.
+func (m *Mock) owned(method string, o Owner, windowID, paneID string, args ...string) bool {
 	m.record(method, append([]string{o.Session, o.ID}, args...)...)
 	if m.OnOwned != nil {
 		m.OnOwned(method, o)
 	}
-	return o.ID != "" && m.sessions[o.Session] && m.sessionOptions[o.Session][SessionIDOption] == o.ID
+	if !m.sessions[o.Session] {
+		return false
+	}
+	if o.ID != "" && m.sessionOptions[o.Session][SessionIDOption] == o.ID {
+		return true
+	}
+	for _, w := range o.witnesses(windowID, paneID) {
+		if p := m.panes[w.PaneID]; m.paneOf(o, w.WindowID, w.PaneID) && p.options[PaneSurfaceOption] == w.Stamp {
+			return true
+		}
+	}
+	return false
 }
 
 // windowOf returns the window when the owner's session has it.
@@ -661,14 +673,14 @@ func (m *Mock) paneOf(o Owner, windowID, paneID string) bool {
 }
 
 func (m *Mock) KillSessionOf(o Owner) error {
-	if !m.owned("KillSessionOf", o) {
+	if !m.owned("KillSessionOf", o, "", "") {
 		return ErrNotOwner
 	}
 	return m.KillSession(o.Session)
 }
 
 func (m *Mock) KillWindowOf(o Owner, windowID string) (bool, error) {
-	if !m.owned("KillWindowOf", o, windowID) {
+	if !m.owned("KillWindowOf", o, windowID, "", windowID) {
 		return false, ErrNotOwner
 	}
 	if m.windowOf(o, windowID) == nil {
@@ -678,7 +690,7 @@ func (m *Mock) KillWindowOf(o Owner, windowID string) (bool, error) {
 }
 
 func (m *Mock) RenameWindowOf(o Owner, windowID string, name string) (bool, error) {
-	if !m.owned("RenameWindowOf", o, windowID, name) {
+	if !m.owned("RenameWindowOf", o, windowID, "", windowID, name) {
 		return false, ErrNotOwner
 	}
 	if m.windowOf(o, windowID) == nil {
@@ -687,8 +699,28 @@ func (m *Mock) RenameWindowOf(o Owner, windowID string, name string) (bool, erro
 	return true, m.RenameWindow(windowID, name)
 }
 
+func (m *Mock) SetWindowOptionOf(o Owner, windowID string, option string, value string) (bool, error) {
+	if !m.owned("SetWindowOptionOf", o, windowID, "", windowID, option, value) {
+		return false, ErrNotOwner
+	}
+	if m.windowOf(o, windowID) == nil {
+		return false, nil
+	}
+	return true, m.SetWindowOption(windowID, option, value)
+}
+
+func (m *Mock) UnsetWindowOptionOf(o Owner, windowID string, option string) (bool, error) {
+	if !m.owned("UnsetWindowOptionOf", o, windowID, "", windowID, option) {
+		return false, ErrNotOwner
+	}
+	if m.windowOf(o, windowID) == nil {
+		return false, nil
+	}
+	return true, m.UnsetWindowOption(windowID, option)
+}
+
 func (m *Mock) KillPaneOf(o Owner, windowID string, paneID string) (bool, error) {
-	if !m.owned("KillPaneOf", o, windowID, paneID) {
+	if !m.owned("KillPaneOf", o, windowID, paneID, windowID, paneID) {
 		return false, ErrNotOwner
 	}
 	if !m.paneOf(o, windowID, paneID) {
@@ -698,7 +730,7 @@ func (m *Mock) KillPaneOf(o Owner, windowID string, paneID string) (bool, error)
 }
 
 func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error) {
-	if !m.owned("SplitWindowOf", o, windowID, paneID) {
+	if !m.owned("SplitWindowOf", o, windowID, paneID, windowID, paneID) {
 		return "", ErrNotOwner
 	}
 	if paneID == "" && m.windowOf(o, windowID) != nil {

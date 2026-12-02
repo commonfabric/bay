@@ -1881,20 +1881,35 @@ session it doesn't recognize. Run `bay recover` to rebuild and re-tag.
 Bay records each pane and window by the ID that tmux gave it. tmux gives
 the same IDs out again after it restarts, so a recorded ID can then name a
 pane or window of another bay, or of a session that is not bay's. Bay
-uses a recorded ID to change tmux only while the dock's session has the
-identity marker that the record has. This is not the case after tmux has
-restarted and before `bay recover` has run, and while a recovery has made
-its panes and has not saved them yet. In that time:
+changes tmux by a recorded ID only when one of two things shows the pane
+to be its own:
 
-- `bay close`, `bay surface close` and closing a dock-level surface change
-  the record and close nothing in tmux. Bay prints a warning that says
-  so. A pane that a running recovery makes for what you closed stays
-  open and is not in the record; close it by hand.
+- the dock's session has the identity marker that the record has; or
+- the pane has the mark of the surface it was made for. Bay puts this
+  mark (the pane option `@bay-surface`) on every pane it makes. Panes
+  made by a version of bay before this one do not have it.
+
+Neither holds after tmux has restarted and before `bay recover` has run,
+nor for a surface whose pane a running recovery has not yet saved. In
+that time:
+
+- `bay close`, `bay surface close` and closing a dock-level surface are
+  refused, and change neither tmux nor the record. The error says so; a
+  close made from a key shows it on the tmux message line. Run
+  `bay recover`, or wait for the recovery to finish, and close again.
+  `bay close --all`, `--done` and `--clean` skip such a bay and list it.
 - `bay surface new --split` and `bay surface restore` open the surface
   in a window of its own.
-- A rename does not rename a tmux window. The names are set again by the
-  next recovery.
+- A rename changes the name in the record and does not rename a tmux
+  window.
 - The monitor does not mark the dock's windows as waiting.
+
+A bay made after a tmux restart and before `bay recover` has panes with
+the mark, so it can be split, renamed and closed as usual.
+
+`bay doctor` reports a dock whose session does not have the record's
+marker. `bay dock close` closes a dock's whole session by name in any of
+these states.
 
 The check and the change are one tmux command, so a recovery that starts
 between them cannot make the change land on its panes.
