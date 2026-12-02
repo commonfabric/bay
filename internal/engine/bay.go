@@ -519,6 +519,32 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
+	// The close lock is taken before the checks: it can wait, and nothing
+	// that waits comes between what the checks and confirm find and the
+	// removal. It refuses the close only when a review is running there.
+	store := headless.NewStore(e.manifestPath)
+	removes := removesWorktree(bay, dock) && !how.gone
+	if removes {
+		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
+			release, err := store.BeginClose(lockPath)
+			if err != nil {
+				return closeBayResult{}, err
+			}
+			defer release()
+			// Another close of this bay may have finished while this
+			// one waited for it. What is checked is the bay as it is now.
+			current, err := e.LoadManifest()
+			if err != nil {
+				return closeBayResult{}, err
+			}
+			d := current.FindDock(dockName)
+			if d == nil || d.FindBayByID(bayID) == nil {
+				return closeBayResult{}, fmt.Errorf("bay %q in dock %q: %w", bayID, dockName, ErrBayClosedMeanwhile)
+			}
+			dock, bay = d, d.FindBayByID(bayID)
+		}
+	}
+
 	// What decides about a removal is not an answer of some seconds ago.
 	e.Git.ForgetRemote()
 
@@ -596,24 +622,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
-	if removesWorktree(bay, dock) && !how.gone {
-		// The close lock is taken here, after the slow safety checks. It
-		// refuses the close only when a review is running there.
-		store := headless.NewStore(e.manifestPath)
-		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
-			release, err := store.BeginClose(lockPath)
-			if err != nil {
-				return closeBayResult{}, err
-			}
-			defer release()
-			// Another close of this bay may have finished while this
-			// one waited for it.
-			if current, err := e.LoadManifest(); err == nil {
-				if d := current.FindDock(dockName); d == nil || d.FindBayByID(bayID) == nil {
-					return closeBayResult{}, fmt.Errorf("bay %q in dock %q: %w", bayID, dockName, ErrBayClosedMeanwhile)
-				}
-			}
-		}
+	if removes {
 		repoPath := config.ExpandPath(dock.Path)
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
 			if !force {
