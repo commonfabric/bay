@@ -565,6 +565,14 @@ func TestIntegration_PaneOption(t *testing.T) {
 	}
 }
 
+func TestIntegration_RespawnPaneReportsACommandTooLong(t *testing.T) {
+	s, _, pane := setupSession(t)
+	err := s.realImplementation(t).RespawnPane(pane, t.TempDir(), "sleep 60 "+strings.Repeat("#", 17000))
+	if err == nil || !strings.Contains(err.Error(), "too long") || len(err.Error()) > 200 {
+		t.Errorf("err = %.300v", err)
+	}
+}
+
 // TestMain lets the test binary play a process inside a tmux window:
 // with BAY_TEST_KILL_SESSION set, it kills that session from inside it.
 func TestMain(m *testing.M) {

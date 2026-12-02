@@ -113,11 +113,12 @@ func registerCompletions(root *cobra.Command) {
 		}
 	}
 
-	// bay surface new agent / bay agent — first positional is the agent type.
-	for _, path := range []string{"surface new agent", "agent"} {
-		if cmd := findCmd(root, path); cmd != nil {
-			cmd.ValidArgsFunction = agentArgCompletions
-		}
+	// The first positional for either agent command is the agent type.
+	if cmd := findCmd(root, "surface new agent"); cmd != nil {
+		cmd.ValidArgsFunction = agentArgCompletions
+	}
+	if cmd := findCmd(root, "agent"); cmd != nil {
+		cmd.ValidArgsFunction = completeAgentProgram
 	}
 
 	// Dock commands: dock close, dock init, dock recover, dock sync, dock tree, dock show, dock rename.

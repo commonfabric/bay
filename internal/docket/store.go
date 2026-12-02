@@ -38,9 +38,11 @@ type Item struct {
 	Updated   string     `json:"updated"`
 	Links     []string   `json:"links"`
 	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
-	// Helpers are the bays, as dock/bay, that bay records with a role in
-	// the item. A bay that is not among them is the item's primary bay.
-	Helpers map[string]bool `json:"-"`
+
+	// Roles gives the role bay records for each of the item's bays, by
+	// dock/bay. The primary bay is in it with an empty role. It is nil when
+	// the bays were not read from bay's manifest.
+	Roles map[string]string `json:"-"`
 }
 
 // Renames maps each old name of an item to the item's name now. Docket
@@ -171,6 +173,33 @@ func (i Item) OpenQuestions() (count int, blocking bool) {
 }
 
 // BayRefs lists the refs of the item's bay sites.
+// PrimaryRole names the bay that has no role in its item.
+const PrimaryRole = "primary"
+
+// BayLabel is the name a bay's row shows: the bay's role in the item, or
+// PrimaryRole for the item's primary bay. The dock and bay follow the role
+// when another bay of the item has the same one. A bay whose role is not
+// known is named by its dock and bay.
+func (i Item) BayLabel(ref string) string {
+	role, ok := i.Roles[ref]
+	if !ok {
+		return ref
+	}
+	for other, r := range i.Roles {
+		if other != ref && r == role {
+			return roleName(role) + " " + ref
+		}
+	}
+	return roleName(role)
+}
+
+func roleName(role string) string {
+	if role == "" {
+		return PrimaryRole
+	}
+	return role
+}
+
 func (i Item) BayRefs() []string {
 	var refs []string
 	for _, s := range i.Sites {
