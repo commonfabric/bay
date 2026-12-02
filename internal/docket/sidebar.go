@@ -835,11 +835,9 @@ type BayClose struct {
 	Item  string // the item that lists the bay
 	Ref   string // the bay, as dock/bay
 	Gone  bool   // the bay no longer exists: take it off the item
-	Force bool   // close it even with uncommitted changes
+	Force bool   // asked with X
 	// Snapshot names the content the bay had when the person was asked.
 	Snapshot string
-	// Failed says that what it would lose could not be checked.
-	Failed bool
 }
 
 // move steps the cursor by delta rows and reports whether it moved.

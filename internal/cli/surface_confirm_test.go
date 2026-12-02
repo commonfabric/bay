@@ -20,15 +20,16 @@ func noFlash(string, int) error { return nil }
 func TestCloseConfirm_RoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "close-confirm")
 	now := time.Now()
-	if err := writeCloseConfirm(path, "labs", "b1001", now); err != nil {
+	agreed := "abc \t def\nghi \"x\""
+	if err := writeCloseConfirm(path, "labs", "b1001", now, agreed); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	d, w, when, ok := readCloseConfirm(path)
+	d, w, when, got, ok := readCloseConfirm(path)
 	if !ok {
 		t.Fatalf("read: !ok")
 	}
-	if d != "labs" || w != "b1001" {
-		t.Errorf("got dock=%q bay=%q, want labs/b1001", d, w)
+	if d != "labs" || w != "b1001" || got != agreed {
+		t.Errorf("got dock=%q bay=%q agreed=%q, want labs/b1001 %q", d, w, got, agreed)
 	}
 	if !when.Equal(now) {
 		t.Errorf("timestamp mismatch: got %v, want %v", when, now)
@@ -38,7 +39,7 @@ func TestCloseConfirm_RoundTrip(t *testing.T) {
 func TestRecordedRecently(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "close-confirm")
 	now := time.Now()
-	_ = writeCloseConfirm(path, "labs", "b1001", now)
+	_ = writeCloseConfirm(path, "labs", "b1001", now, "")
 
 	cases := []struct {
 		name string
@@ -55,7 +56,7 @@ func TestRecordedRecently(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := recordedRecently(path, c.dock, c.bay, c.when); got != c.want {
+			if _, got := recordedRecently(path, c.dock, c.bay, c.when); got != c.want {
 				t.Errorf("recordedRecently = %v, want %v", got, c.want)
 			}
 		})
@@ -64,7 +65,7 @@ func TestRecordedRecently(t *testing.T) {
 
 func TestRecordedRecently_MissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "does-not-exist")
-	if recordedRecently(path, "labs", "b1001", time.Now()) {
+	if _, ok := recordedRecently(path, "labs", "b1001", time.Now()); ok {
 		t.Error("recordedRecently should be false for missing file")
 	}
 }
@@ -724,8 +725,12 @@ func TestRunBayClose_TapClean_GenericMessage(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	eng, mockTmux, _, _ := testNavEngine(t)
-	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
 		t.Fatalf("BayNew: %v", err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
 	}
 
 	if err := runBayClose(eng, "labs", "b1001", true, true); err != nil {
@@ -773,18 +778,18 @@ func TestConfirmBayCloseTap_IndependentOfSurfaceCloseRecord(t *testing.T) {
 	// the two records live in separate files.
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
-	msg := func() string { return "msg" }
+	msg := func() tapPrompt { return tapPrompt{text: "msg", agreed: "shown"} }
 	if confirmLastSurfaceClose(noFlash, "labs", "b1001") {
 		t.Fatal("first surface tap should require a second tap")
 	}
-	if confirmBayCloseTap(noFlash, "labs", "b1001", msg) {
+	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); ok {
 		t.Error("pending surface tap must not authorize a force-close")
 	}
 	// The force tap above recorded its own first attempt, so a second
 	// force tap within the window confirms — independently of the
 	// surface-close record.
-	if !confirmBayCloseTap(noFlash, "labs", "b1001", msg) {
-		t.Error("second force tap within the window should confirm")
+	if ok, agreed := confirmBayCloseTap(noFlash, "labs", "b1001", msg); !ok || agreed != "shown" {
+		t.Errorf("second force tap within the window should confirm what was shown: %v %q", ok, agreed)
 	}
 }
 
@@ -858,14 +863,52 @@ func TestAPressBeforeTheMessageCanBeReadDoesNothing(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	defer func(d time.Duration) { forceCloseReading = d }(forceCloseReading)
 	forceCloseReading = time.Hour
-	msg := func() string { return "msg" }
+	msg := func() tapPrompt { return tapPrompt{text: "msg"} }
 	for range 3 {
-		if confirmBayCloseTap(noFlash, "labs", "b1001", msg) {
+		if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); ok {
 			t.Fatal("closed")
 		}
 	}
 	forceCloseReading = 0
-	if !confirmBayCloseTap(noFlash, "labs", "b1001", msg) {
+	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); !ok {
 		t.Error("the press after it does not close")
+	}
+}
+
+// A first press that could not show all that is lost is refused, and no
+// press after it closes.
+func TestARefusedFirstPressIsNeverConfirmed(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	var shown []string
+	flash := func(msg string, _ int) error { shown = append(shown, msg); return nil }
+	refused := func() tapPrompt { return tapPrompt{text: "not closed", refused: true} }
+	for range 3 {
+		if ok, _ := confirmBayCloseTap(flash, "labs", "b1001", refused); ok {
+			t.Fatal("closed")
+		}
+	}
+	if len(shown) != 3 || shown[2] != "not closed" {
+		t.Errorf("%q", shown)
+	}
+	// A press that is shown all after a refused one is a first press.
+	if ok, _ := confirmBayCloseTap(flash, "labs", "b1001", func() tapPrompt { return tapPrompt{text: "msg"} }); ok {
+		t.Error("the press after a refusal closes")
+	}
+}
+
+// Without a record of the first press, no press closes.
+func TestAFirstPressThatCannotBeRecordedRefuses(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	// A folder that is not empty where the file goes.
+	_ = os.MkdirAll(filepath.Join(bayPaths().ForceCloseConfirm, "x"), 0o755)
+	var shown []string
+	flash := func(msg string, _ int) error { shown = append(shown, msg); return nil }
+	for range 2 {
+		if ok, _ := confirmBayCloseTap(flash, "labs", "b1001", func() tapPrompt { return tapPrompt{text: "msg"} }); ok {
+			t.Fatal("closed")
+		}
+	}
+	if len(shown) != 2 || !strings.Contains(shown[1], "is not closed: a second press could not be recorded") {
+		t.Errorf("%q", shown)
 	}
 }

@@ -213,12 +213,10 @@ func (s *Sidebar) AskBayClose(b BayClose, found FinishBay) {
 	b.Snapshot = found.Snapshot
 	text, _ := Loss(b.Ref, found.Found)
 	if found.Found != nil && found.Found.Kind == manifest.BlockError {
-		b.Snapshot, b.Failed = "", true
-		text = b.Ref + ": what it would lose could not be checked (" + found.Found.Detail + ")"
-		if !b.Force {
-			s.notice = text + "; X closes it anyway"
-			return
-		}
+		dock, id, _ := strings.Cut(b.Ref, "/")
+		s.notice = b.Ref + ": what it would lose could not be checked (" + found.Found.Detail +
+			"); in a terminal, run: bay close " + id + " --dock " + dock
+		return
 	}
 	s.bayClose, s.pending, s.details, s.loses = b, "x", []string{text}, found.Found != nil
 }

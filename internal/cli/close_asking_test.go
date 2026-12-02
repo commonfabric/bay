@@ -98,20 +98,83 @@ func TestCloseAskingComparesWhatWasShown(t *testing.T) {
 
 func TestTheFirstPressNamesWhatIsLost(t *testing.T) {
 	eng, g, bay := askingEngine(t)
-	if text := bayCloseTapMessage(eng, "labs", bay.ID, true); strings.Contains(text, "and lose") {
-		t.Error(text)
+	if p := bayCloseTapPrompt(eng, "labs", bay.ID, true); strings.Contains(p.text, "and lose") || p.refused || p.agreed == "" {
+		t.Errorf("%+v", p)
 	}
 	g.SetLeftBehind(bay.Path, []string{"abc1234"}, nil)
 	g.SetDirtyFiles(bay.Path, 1)
-	if text := bayCloseTapMessage(eng, "labs", bay.ID, true); !strings.Contains(text, "1 uncommitted file (file1)") || !strings.Contains(text, "1 old commit (abc1234)") {
-		t.Error(text)
+	p := bayCloseTapPrompt(eng, "labs", bay.ID, true)
+	if !strings.Contains(p.text, "1 uncommitted file (file1)") || !strings.Contains(p.text, "1 old commit (abc1234)") || p.refused {
+		t.Errorf("%+v", p)
+	}
+	if p.agreed != inspectBay(eng, "labs/"+bay.ID).Snapshot {
+		t.Errorf("agrees to %q", p.agreed)
+	}
+	terminal := "In a terminal, run: bay close " + bay.ID + " --dock labs"
+	// All of it must fit on the line.
+	eng.Tmux.(*tmux.Mock).SetMessageRoom(len(p.text)-1, nil)
+	if p := bayCloseTapPrompt(eng, "labs", bay.ID, true); !p.refused || p.agreed != "" ||
+		!strings.Contains(p.text, "does not fit on this line") || !strings.Contains(p.text, terminal) {
+		t.Errorf("%+v", p)
+	}
+	eng.Tmux.(*tmux.Mock).SetMessageRoom(0, errors.New("no client"))
+	if p := bayCloseTapPrompt(eng, "labs", bay.ID, true); !p.refused {
+		t.Errorf("%+v", p)
+	}
+	eng.Tmux.(*tmux.Mock).SetMessageRoom(len(p.text), nil)
+	if p := bayCloseTapPrompt(eng, "labs", bay.ID, true); p.refused {
+		t.Errorf("%+v", p)
 	}
 	defer func(d time.Duration) { tapProbe = d }(tapProbe)
 	tapProbe = 0
 	eng.Git = slowLeft{g}
 	began := time.Now()
-	if text := bayCloseTapMessage(eng, "labs", bay.ID, true); !strings.HasPrefix(text, "NOT CHECKED in time") || time.Since(began) > time.Second {
-		t.Error(text, time.Since(began))
+	p = bayCloseTapPrompt(eng, "labs", bay.ID, true)
+	if !p.refused || !strings.Contains(p.text, "NOT CHECKED (not in 0s)") || !strings.Contains(p.text, terminal) || time.Since(began) > time.Second {
+		t.Error(p, time.Since(began))
+	}
+}
+
+// A second press closes only what the first press showed.
+func TestASecondPressClosesOnlyWhatWasShown(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	eng, g, bay := askingEngine(t)
+	g.SetDirtyFiles(bay.Path, 1)
+	press := func() error { return runBayClose(eng, "labs", bay.ID, true, true) }
+	if err := press(); err != nil {
+		t.Fatal(err)
+	}
+	g.SetDirtyFiles(bay.Path, 2)
+	if err := press(); err == nil || len(g.RemovedWorktrees()) != 0 {
+		t.Fatalf("closed what was not shown: %v", err)
+	}
+	said := eng.Tmux.(*tmux.Mock).DisplayMessages()
+	if last := said[len(said)-1]; !strings.Contains(last, "is not closed: it has changed since you were asked") {
+		t.Errorf("%q", said)
+	}
+	for range 2 {
+		if err := press(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(g.RemovedWorktrees()) != 1 {
+		t.Error("not closed")
+	}
+}
+
+// A first press that cannot show all of the loss never leads to a close.
+func TestARefusedPressNeverCloses(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	eng, g, bay := askingEngine(t)
+	g.SetDirtyFiles(bay.Path, 1)
+	eng.Tmux.(*tmux.Mock).SetMessageRoom(10, nil)
+	for range 3 {
+		if err := runBayClose(eng, "labs", bay.ID, true, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(g.RemovedWorktrees()) != 0 {
+		t.Error("closed")
 	}
 }
 
@@ -163,7 +226,7 @@ func TestEveryQuestionNamesEverything(t *testing.T) {
 	var out bytes.Buffer
 	_ = closeAsking(eng, "labs", bay.ID, strings.NewReader("n\n"), &out)
 	view, _ := docket.Loss(ref, inspectBay(eng, ref).Found)
-	for what, text := range map[string]string{"bay close": out.String(), "the first press": bayCloseTapMessage(eng, "labs", bay.ID, true), "x": view} {
+	for what, text := range map[string]string{"bay close": out.String(), "the first press": bayCloseTapPrompt(eng, "labs", bay.ID, true).text, "x": view} {
 		for _, want := range []string{"1 uncommitted file (file1)", "2 commits that nothing else has", "a rebase that was begun",
 			"1 ignored file (.env)", "1 old commit (abc1234)", "no full log"} {
 			if !strings.Contains(text, want) {
@@ -193,7 +256,8 @@ func (f failing) Doing(p string) (string, error)        { return "", f.fail("doi
 func (f failing) LogState(p string) (string, error)     { return "", f.fail("logs") }
 func (f failing) LeftBehind(p string) ([]string, error) { return nil, f.fail("left") }
 
-// What cannot be checked is never asked about, and only force closes it.
+// What cannot be checked is never asked about, and only force at a terminal
+// closes it.
 func TestAFailedCheckIsNotAskedAbout(t *testing.T) {
 	for _, what := range []string{"unmerged", "held", "doing", "logs", "left"} {
 		eng, g, bay := askingEngine(t)
@@ -215,18 +279,14 @@ func TestAFailedCheckIsNotAskedAbout(t *testing.T) {
 			t.Errorf("%s: x asks; notice %q", what, s.Notice())
 		}
 		s.AskBayClose(docket.BayClose{Item: "a", Ref: ref, Force: true}, found)
-		if s.Idle() {
-			t.Errorf("%s: X does not ask", what)
-		}
-		if _, err := closeBay(docket.BayClose{Ref: ref, Failed: true}); err == nil {
-			t.Errorf("%s: closed", what)
+		if !s.Idle() || !strings.Contains(s.Notice(), "in a terminal, run: bay close "+bay.ID+" --dock labs") {
+			t.Errorf("%s: X asks; notice %q", what, s.Notice())
 		}
 		if err := eng.BayCloseApproved("labs", bay.ID, found.Snapshot); err == nil {
 			t.Errorf("%s: an empty agreement closes", what)
 		}
-		// The content is compared only when the person is asked.
-		if what != "logs" && !strings.Contains(bayCloseTapMessage(eng, "labs", bay.ID, true), "NOT CHECKED") {
-			t.Errorf("%s: the first press does not say that nothing was checked", what)
+		if p := bayCloseTapPrompt(eng, "labs", bay.ID, true); !p.refused || !strings.Contains(p.text, "NOT CHECKED") {
+			t.Errorf("%s: the first press does not refuse: %+v", what, p)
 		}
 		if len(g.RemovedWorktrees()) != 0 {
 			t.Fatalf("%s: removed", what)
@@ -271,28 +331,27 @@ func TestNoTerminalIsNotAsked(t *testing.T) {
 }
 
 // The view says which folder a forced close left.
-func TestXSaysWhichFolderWasLeft(t *testing.T) {
+// X on a bay whose content was not named closes it as x does, unforced.
+func TestXWithoutWhatWasShownIsNotForced(t *testing.T) {
 	old := selfProgram
 	t.Cleanup(func() { selfProgram = old })
-	line := folderLeftText("labs/b1001", "/w/b1001", errors.New("git worktree remove:\npermission denied"))
-	program := filepath.Join(t.TempDir(), "bay")
-	for text, want := range map[string]string{
-		"":   "labs/b1001 is closed",
-		line: "labs/b1001 is closed. Not removed: /w/b1001, the folder of labs/b1001 (git worktree remove: permission denied)",
-	} {
-		script := "#!/bin/sh\necho 'Closing labs:b1001 loses: NOT CHECKED' >&2\necho '" + text + "' >&2\n"
-		if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		selfProgram = func() (string, error) { return program, nil }
-		if note, err := closeBay(docket.BayClose{Ref: "labs/b1001", Force: true}); err != nil || note != want {
-			t.Errorf("%q %v, want %q", note, err, want)
-		}
+	dir := t.TempDir()
+	program, args := filepath.Join(dir, "bay"), filepath.Join(dir, "args")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho \"$@\" > '"+args+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfProgram = func() (string, error) { return program, nil }
+	if note, err := closeBay(docket.BayClose{Ref: "labs/b1001", Force: true}); err != nil || note != "labs/b1001 is closed" {
+		t.Errorf("%q %v", note, err)
+	}
+	if got, _ := os.ReadFile(args); string(got) != "close b1001 --dock labs\n" {
+		t.Errorf("%q", got)
 	}
 }
 
-// A second press says which folder it left, where the person sees it.
-func TestASecondPressSaysWhichFolderWasLeft(t *testing.T) {
+// A second press whose folder cannot be removed keeps the bay, and says why
+// where the person sees it.
+func TestASecondPressThatCannotRemoveTheFolderKeepsTheBay(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	eng, mockTmux, mockGit, _ := testNavEngine(t)
 	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
@@ -301,12 +360,16 @@ func TestASecondPressSaysWhichFolderWasLeft(t *testing.T) {
 	}
 	_ = os.MkdirAll(bay.Path, 0o755)
 	eng.Git = keepsFolder{mockGit}
-	for range 2 {
-		if err := runBayClose(eng, "labs", bay.ID, true, true); err != nil {
-			t.Fatal(err)
-		}
+	if err := runBayClose(eng, "labs", bay.ID, true, true); err != nil {
+		t.Fatal(err)
 	}
-	if said := strings.Join(mockTmux.DisplayMessages(), "\n"); !strings.Contains(said, "Not removed: "+bay.Path+", the folder of labs/"+bay.ID) {
+	if err := runBayClose(eng, "labs", bay.ID, true, true); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := eng.BayShow("labs", bay.ID); err != nil {
+		t.Errorf("the bay is gone: %v", err)
+	}
+	if said := strings.Join(mockTmux.DisplayMessages(), "\n"); !strings.Contains(said, "labs:"+bay.ID+" is not closed: removing worktree: permission denied") {
 		t.Errorf("%q", said)
 	}
 }
@@ -342,5 +405,25 @@ func TestACommandPrintsWhatForceLosesAndLeaves(t *testing.T) {
 	want := "Closing labs:b1001 loses: 1 uncommitted file (a)\nNot removed: /w/b1001, the folder of labs/b1001 (denied)\n"
 	if string(said) != want {
 		t.Errorf("%q, want %q", said, want)
+	}
+}
+
+// A bay whose folder is missing has no content to show, so the key refuses
+// and names the command that tells about it at a terminal.
+func TestTheKeyRefusesABayWithoutAFolder(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	eng, g, bay := askingEngine(t)
+	_ = os.RemoveAll(bay.Path)
+	for range 2 {
+		if err := runBayClose(eng, "labs", bay.ID, true, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	said := eng.Tmux.(*tmux.Mock).DisplayMessages()
+	if len(g.RemovedWorktrees()) != 0 || len(said) != 2 || !strings.Contains(said[1], "its folder is missing). In a terminal, run: bay close "+bay.ID+" --dock labs") {
+		t.Errorf("%d removed, %q", len(g.RemovedWorktrees()), said)
+	}
+	if _, err := eng.BayShow("labs", bay.ID); err != nil {
+		t.Error(err)
 	}
 }

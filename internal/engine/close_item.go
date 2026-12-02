@@ -725,6 +725,36 @@ func (e *Engine) Losses(dockName, bayID string, limit time.Duration) string {
 	}
 }
 
+// LookWithin is LookAt for the bay that dockName and bayID name, within a
+// time limit. What cannot be checked, or not within the limit, is an error.
+func (e *Engine) LookWithin(dockName, bayID string, limit time.Duration) (Look, error) {
+	type result struct {
+		look Look
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		m, err := e.LoadManifest()
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		dock := m.FindDock(dockName)
+		if dock == nil || dock.FindBayByID(bayID) == nil {
+			done <- result{err: errors.New("the bay is not recorded")}
+			return
+		}
+		look, err := e.LookAt(dock, dock.FindBayByID(bayID))
+		done <- result{look, err}
+	}()
+	select {
+	case r := <-done:
+		return r.look, r.err
+	case <-time.After(limit):
+		return Look{}, fmt.Errorf("not in %s", limit)
+	}
+}
+
 // LossRefusal stops a close that would lose something.
 type LossRefusal struct{ Block *manifest.CloseBlock }
 

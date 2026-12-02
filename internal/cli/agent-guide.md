@@ -503,8 +503,9 @@ git still has a record of it, and `--force` closes it. If the folder was moved, 
 `git worktree repair <new path>` there.
 
 `--tap` holds the close until a second identical invocation within
-1.5 s — it backs the Option+Shift+W force-close keybinding for human
-users. Agents should pass `--force` alone, never `--tap`.
+1.5 s — it backs the Option+Shift+W keybinding for human users. The
+second invocation closes only while the bay holds what the first one
+named, and the first refuses when it could not name all of it. Agents should pass `--force` alone, never `--tap`.
 
 Batch flags (without an ID):
 - `--done`: close bays that are not dirty and not pending (have

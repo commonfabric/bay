@@ -991,8 +991,9 @@ func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) 
 	return b.Ref + " is closed", nil
 }
 
-// closeBay closes a bay with 'bay close', which refuses a bay with
-// uncommitted changes unless it is forced. A bay that no longer exists is
+// closeBay closes a bay that x or X asked about. One whose loss was shown
+// closes only while it holds what was shown; any other closes with 'bay
+// close', which refuses to lose anything. A bay that no longer exists is
 // taken off its item instead.
 func closeBay(b docket.BayClose) (note string, err error) {
 	if b.Gone {
@@ -1006,10 +1007,8 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	if !ok {
 		return "", fmt.Errorf("%s does not name a dock and a bay", b.Ref)
 	}
-	if !b.Force && b.Failed {
-		return "", fmt.Errorf("%s is left: what closing it would lose could not be checked; X closes it anyway", b.Ref)
-	}
-	if b.Snapshot != "" && !b.Force {
+	// X closes, as x does, only what the person was shown.
+	if b.Snapshot != "" {
 		eng, err := newEngine()
 		if err != nil {
 			return "", err
@@ -1020,25 +1019,11 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	if err != nil {
 		return "", err
 	}
-	args := []string{"close", bayID, "--dock", dock}
-	if b.Force {
-		args = append(args, "--force")
-	}
-	out, err := boundedCommand(closeTimeout, self, args...)
+	out, err := boundedCommand(closeTimeout, self, "close", bayID, "--dock", dock)
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if !b.Force {
-			msg += "; X closes it anyway"
-		}
-		return "", fmt.Errorf("bay close %s: %s", b.Ref, msg)
+		return "", fmt.Errorf("bay close %s: %s", b.Ref, strings.TrimSpace(string(out)))
 	}
-	note = b.Ref + " is closed"
-	for line := range strings.Lines(string(out)) {
-		if strings.HasPrefix(line, folderLeft) {
-			note += ". " + strings.TrimSpace(line)
-		}
-	}
-	return note, nil
+	return b.Ref + " is closed", nil
 }
 
 // listWidth follows the width of the list's pane, to keep the width the

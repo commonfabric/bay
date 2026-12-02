@@ -570,15 +570,19 @@ func TestClosingABayAloneSaysWhatIsLost(t *testing.T) {
 				t.Fatal(a, s.pending)
 			}
 			s.AskBayClose(s.BayAsked(), FinishBay{Found: b, Snapshot: "x"})
-			// What could not be checked is asked about only with X.
+			// What could not be checked is not asked about, with x or X; the
+			// notice names the command that asks at a terminal.
 			failed := b.Kind == manifest.BlockError
-			if asks := !s.Idle(); asks != (!failed || force) {
+			if asks := !s.Idle(); asks == failed {
 				t.Errorf("force %v, %s: asks %v", force, want, asks)
 			}
 			if text := strings.Join(s.details, " ") + s.notice; !strings.Contains(text, want) {
 				t.Errorf("force %v: %q", force, text)
 			}
-			if got := s.BayCloseRequest(); !s.Idle() && (got.Force != force || got.Failed != failed || (got.Snapshot == "x") == failed) {
+			if failed && !strings.Contains(s.notice, "in a terminal, run: bay close b5 --dock bay") {
+				t.Errorf("force %v: %q", force, s.notice)
+			}
+			if got := s.BayCloseRequest(); !s.Idle() && (got.Force != force || got.Snapshot != "x") {
 				t.Errorf("%+v", got)
 			}
 		}

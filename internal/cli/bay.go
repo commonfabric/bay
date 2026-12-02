@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/nav"
@@ -153,7 +154,10 @@ bay, or use --done/--clean/--all to batch-close bays.
 
 The Option+Shift+W tmux keybinding runs 'bay close self --force --tap':
 --tap holds the close until a quick second invocation, so the keybinding
-needs a deliberate double-tap before uncommitted changes are discarded.`,
+needs a deliberate double-tap before work is discarded. The first press names
+all that is lost; the second closes only while the bay holds that. When the
+first press cannot name all of it in time or on one line, it refuses and names
+the command to run in a terminal.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			batchFlags := 0
@@ -251,18 +255,26 @@ func runBayClose(eng *engine.Engine, dockName, bayID string, force, tap bool) er
 }
 
 func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask bool) error {
-	if tap && !confirmBayCloseTap(homeCloseFlash(eng), dockName, bayID, func() string {
-		return bayCloseTapMessage(eng, dockName, bayID, force)
-	}) {
-		return nil
-	}
+	agreed := ""
 	if tap {
-		// The message named what is lost. The close may take a while.
-		eng.Losing = nil
-		eng.FolderLeft = func(dock, id, path string, err error) {
-			_ = eng.Tmux.DisplayMessage(folderLeftText(dock+"/"+id, path, err), 10000)
+		ok, shown := confirmBayCloseTap(homeCloseFlash(eng), dockName, bayID, func() tapPrompt {
+			return bayCloseTapPrompt(eng, dockName, bayID, force)
+		})
+		if !ok {
+			return nil
 		}
+		agreed = shown
+		// The close may take a while.
 		_ = eng.Tmux.DisplayMessage(fmt.Sprintf("closing %s:%s", dockName, bayID), 5000)
+	}
+	if agreed != "" {
+		// The second press closes what the first press showed, and nothing
+		// that the bay holds since.
+		if err := eng.BayCloseApproved(dockName, bayID, agreed); err != nil {
+			_ = eng.Tmux.DisplayMessage(fmt.Sprintf("%s:%s is not closed: %v", dockName, bayID, err), int(refusalShown/time.Millisecond))
+			return err
+		}
+		return nil
 	}
 	closeForce := force
 	if !force {
@@ -316,27 +328,39 @@ func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out i
 // tapProbe is how long the first press waits to learn what would be lost.
 var tapProbe = 3 * time.Second
 
-// bayCloseTapMessage names what a confirmed close will do, so the
-// first tap of Option+Shift+W states the blast radius before anything
-// is destroyed. Probes are best-effort: on error it falls back to
-// generic wording — the tap gate itself still applies.
-func bayCloseTapMessage(eng *engine.Engine, dockName, bayID string, force bool) string {
+// bayCloseTapPrompt names what a confirmed close will do, so the first
+// press of Option+Shift+W states all that is lost before anything is. When
+// that was not checked in time, or does not fit on the line, the press
+// refuses and names the command that asks at a terminal.
+func bayCloseTapPrompt(eng *engine.Engine, dockName, bayID string, force bool) tapPrompt {
 	bay, err := eng.BayShow(dockName, bayID)
 	if err != nil {
-		return fmt.Sprintf("press again to close %q", bayID)
+		return tapPrompt{text: fmt.Sprintf("press again to close %q", bayID)}
 	}
 	if manifest.IsHomeBay(bay) {
-		return homeCloseConfirmMessage(dockName)
+		return tapPrompt{text: homeCloseConfirmMessage(dockName)}
 	}
 	label := engine.BayCompactLabel(bay)
-	if force && bay.Type == manifest.BayTypeWorktree {
-		if losses := eng.Losses(dockName, bayID, tapProbe); strings.HasPrefix(losses, "NOT CHECKED") {
-			return fmt.Sprintf("%s; press again to close %q anyway", losses, label)
-		} else if losses != "" {
-			return fmt.Sprintf("press again to close %q and lose %s", label, losses)
+	text := fmt.Sprintf("press again to close %q", label)
+	if !force || bay.Type != manifest.BayTypeWorktree {
+		return tapPrompt{text: text}
+	}
+	refuse := func(why string) tapPrompt {
+		return tapPrompt{refused: true, text: fmt.Sprintf("%q is not closed: %s. In a terminal, run: bay close %s --dock %s", label, why, bayID, dockName)}
+	}
+	look, err := eng.LookWithin(dockName, bayID, tapProbe)
+	if err != nil {
+		return refuse(fmt.Sprintf("what it would lose was NOT CHECKED (%v)", err))
+	}
+	if look.Block != nil {
+		if losses := look.Block.Losses(); len(losses) > 0 {
+			text += " and lose " + strings.Join(losses, "; ")
 		}
 	}
-	return fmt.Sprintf("press again to close %q", label)
+	if room, err := eng.Tmux.MessageRoom(); err != nil || docket.TextWidth(text) > room {
+		return refuse("all it would lose does not fit on this line")
+	}
+	return tapPrompt{text: text, agreed: look.Content}
 }
 
 func runBayCloseAll(eng *engine.Engine, dockName string, force, dryRun bool) ([]string, []string, error) {

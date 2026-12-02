@@ -38,32 +38,68 @@ type flashFunc func(msg string, durationMs int) error
 // flashes msg asking for a second tap, and returns false. msg is a func so
 // callers whose message needs git probes only pay for them on the first tap.
 func tapConfirmed(path string, flash flashFunc, dockName, bayName string, msg func() string) bool {
-	return tapConfirmedAfter(0, path, flash, dockName, bayName, msg)
-}
-
-// forceCloseReading is the least time between the message of a forced close
-// and the press that agrees to it. A press before that does nothing.
-var forceCloseReading = 700 * time.Millisecond
-
-func tapConfirmedAfter(reading time.Duration, path string, flash flashFunc, dockName, bayName string, msg func() string) bool {
-	if d, b, shown, ok := readCloseConfirm(path); ok && d == dockName && b == bayName && time.Since(shown) < reading {
-		return false
-	}
-	if recordedRecently(path, dockName, bayName, time.Now()) {
+	if _, ok := recordedRecently(path, dockName, bayName, time.Now()); ok {
 		_ = os.Remove(path)
 		return true
 	}
-	// The time counts from when the message is shown.
-	text := msg()
-	if err := writeCloseConfirm(path, dockName, bayName, time.Now()); err != nil {
+	if err := writeCloseConfirm(path, dockName, bayName, time.Now(), ""); err != nil {
 		// Fail open: without state we can't enforce a second tap. Better
 		// to let the close go through than wedge the user with no recovery.
 		return true
 	}
 	// Message duration matches the confirm window so the message vanishing
 	// is itself the deadline — no need to say "2s" and risk a stale number.
-	_ = flash(text, int(closeConfirmWindow/time.Millisecond))
+	_ = flash(msg(), int(closeConfirmWindow/time.Millisecond))
 	return false
+}
+
+// forceCloseReading is the least time between the message of a forced close
+// and the press that agrees to it. A press before that does nothing.
+var forceCloseReading = 700 * time.Millisecond
+
+// refusalShown is how long a key shows why it does not close a bay.
+const refusalShown = 10 * time.Second
+
+// tapPrompt is what the first press of the key that force-closes a bay
+// shows.
+type tapPrompt struct {
+	text string
+	// agreed names the content whose loss a second press agrees to, as
+	// engine.LookAt names it; empty when nothing is compared.
+	agreed string
+	// refused says that the text could not show all that the close loses,
+	// so no second press closes the bay. The text says why.
+	refused bool
+}
+
+// forceTapConfirmed is tapConfirmed for the key that force-closes a bay. A
+// second press counts only when the first press showed all that the close
+// loses, and only from reading after the message. It returns what the
+// first press named.
+func forceTapConfirmed(reading time.Duration, path string, flash flashFunc, dockName, bayName string, msg func() tapPrompt) (bool, string) {
+	if d, b, shown, _, ok := readCloseConfirm(path); ok && d == dockName && b == bayName && time.Since(shown) < reading {
+		return false, ""
+	}
+	if agreed, ok := recordedRecently(path, dockName, bayName, time.Now()); ok {
+		_ = os.Remove(path)
+		return true, agreed
+	}
+	// A first press that is refused leaves no record, so a press after it
+	// is a first press again.
+	_ = os.Remove(path)
+	// The time counts from when the message is shown.
+	p := msg()
+	if p.refused {
+		_ = flash(p.text, int(refusalShown/time.Millisecond))
+		return false, ""
+	}
+	if err := writeCloseConfirm(path, dockName, bayName, time.Now(), p.agreed); err != nil {
+		_ = flash(fmt.Sprintf("%s:%s is not closed: a second press could not be recorded (%v)", dockName, bayName, err),
+			int(refusalShown/time.Millisecond))
+		return false, ""
+	}
+	_ = flash(p.text, int(closeConfirmWindow/time.Millisecond))
+	return false, ""
 }
 
 // confirmLastSurfaceClose decides whether to proceed with closing the last
@@ -90,11 +126,12 @@ var confirmLastHomeClose = func(flash flashFunc, dockName string) bool {
 // file so a pending Option+w last-surface tap can never be consumed as
 // authorization to force-close a dirty bay; the two keys always require
 // their own second press. The caller supplies msg naming what a confirmed
-// close will discard; it runs only when the first tap flashes.
+// close will discard; it runs only when the first tap flashes. It returns
+// whether the press confirms, and what the first press agreed to lose.
 //
 // Package-level var so tests can substitute a deterministic implementation.
-var confirmBayCloseTap = func(flash flashFunc, dockName, bayID string, msg func() string) bool {
-	return tapConfirmedAfter(forceCloseReading, bayPaths().ForceCloseConfirm, flash, dockName, bayID, msg)
+var confirmBayCloseTap = func(flash flashFunc, dockName, bayID string, msg func() tapPrompt) (bool, string) {
+	return forceTapConfirmed(forceCloseReading, bayPaths().ForceCloseConfirm, flash, dockName, bayID, msg)
 }
 
 func homeCloseConfirmMessage(dockName string) string {
@@ -102,42 +139,48 @@ func homeCloseConfirmMessage(dockName string) string {
 }
 
 // recordedRecently reports whether a close-confirm record exists for
-// (dock, bay) within closeConfirmWindow of now. Missing or unreadable file,
-// mismatched target, or an expired record all return false.
-func recordedRecently(path, dockName, bayName string, now time.Time) bool {
-	d, w, t, ok := readCloseConfirm(path)
+// (dock, bay) within closeConfirmWindow of now, and returns what it names as
+// agreed. Missing or unreadable file, mismatched target, or an expired
+// record all return false.
+func recordedRecently(path, dockName, bayName string, now time.Time) (agreed string, ok bool) {
+	d, w, t, agreed, ok := readCloseConfirm(path)
 	if !ok {
-		return false
+		return "", false
 	}
 	if d != dockName || w != bayName {
-		return false
+		return "", false
 	}
-	return now.Sub(t) <= closeConfirmWindow
+	return agreed, now.Sub(t) <= closeConfirmWindow
 }
 
-// File format: a single line "<dock>\t<bay>\t<unix-nanos>\n". Tabs are
-// disallowed in dock/bay names by ValidateName, so the split is unambiguous.
-func readCloseConfirm(path string) (dock, bay string, when time.Time, ok bool) {
+// File format: a single line "<dock>\t<bay>\t<unix-nanos>\t<agreed>\n",
+// where agreed is quoted as a Go string. Tabs are disallowed in dock/bay
+// names by ValidateName, so the split is unambiguous.
+func readCloseConfirm(path string) (dock, bay string, when time.Time, agreed string, ok bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", "", time.Time{}, false
+		return "", "", time.Time{}, "", false
 	}
 	line := strings.TrimRight(string(data), "\n")
 	parts := strings.Split(line, "\t")
-	if len(parts) != 3 {
-		return "", "", time.Time{}, false
+	if len(parts) != 4 {
+		return "", "", time.Time{}, "", false
 	}
 	ns, err := strconv.ParseInt(parts[2], 10, 64)
 	if err != nil {
-		return "", "", time.Time{}, false
+		return "", "", time.Time{}, "", false
 	}
-	return parts[0], parts[1], time.Unix(0, ns), true
+	agreed, err = strconv.Unquote(parts[3])
+	if err != nil {
+		return "", "", time.Time{}, "", false
+	}
+	return parts[0], parts[1], time.Unix(0, ns), agreed, true
 }
 
-func writeCloseConfirm(path, dock, bay string, when time.Time) error {
+func writeCloseConfirm(path, dock, bay string, when time.Time, agreed string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	line := fmt.Sprintf("%s\t%s\t%d\n", dock, bay, when.UnixNano())
+	line := fmt.Sprintf("%s\t%s\t%d\t%s\n", dock, bay, when.UnixNano(), strconv.Quote(agreed))
 	return os.WriteFile(path, []byte(line), 0o644)
 }

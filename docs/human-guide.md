@@ -455,7 +455,9 @@ was given the item, for each bay that:
   depth, and those named as below. One that is a symlink, that git tracks
   a file in, or that holds a git repository counts all the same.
   `CLAUDE.local.md` at the root does not count while it holds only what
-  bay wrote. A submodule that is checked out counts. A file that the
+  bay wrote. A submodule that is checked out counts, and is named with
+  "a submodule: its own commits and files were not checked": bay does
+  not look at whether its commits and files are anywhere else. A file that the
   `.worktreeinclude` of the dock's checkout matches does not count while
   it is the same, byte for byte, as the checkout's file is now. One that
   was edited in the bay counts, and so does one whose file in the
@@ -892,7 +894,7 @@ bay new [name] -q                        # suppress output (scripting)
 bay close <id>                           # close + delete pushed branch ('self' for current)
 bay close home                           # close home surfaces if other surfaces remain; keeps checkout
 bay close <id> --force                   # close anyway; says what is lost (keeps unlanded branches)
-bay close self --force --tap             # Option+Shift+W form: force-close after a quick second press
+bay close self --force --tap             # Option+Shift+W form: close after a second press, losing what the first showed
 bay close --done                         # close bays not dirty or pending
 bay close --clean                        # close all non-dirty bays
 bay close --done --dry-run               # preview what --done would close
@@ -1276,7 +1278,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
-| `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. The prompt names what is lost, and `y` confirms. `y` does nothing while the list is too small, or too narrow, to show all of it; the same holds for `x` on a bay's row |
+| `X` | On a bay's row, the same as `x`: the prompt names all that closing the bay loses, and `y` closes it only while the bay holds what was shown. `y` does nothing while the list is too small, or too narrow, to show all of it. When what it would lose cannot be checked, neither key closes the bay; the notice names the `bay close` command to run in a terminal, where `--force` closes it anyway |
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on an item that has a bay of its own, on a closed item and on the desk. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
@@ -1395,7 +1397,7 @@ prefix required — just press the key combo directly.
 | Key | Action |
 |-----|--------|
 | `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
-| `Option+W` | Force-close current bay even if dirty (press twice; the first press says what will be lost, and a press within 0.7 seconds of that message does nothing) |
+| `Option+W` | Close the current bay even if it holds work (press twice; the first press says all that will be lost, and a press within 0.7 seconds of that message does nothing). When that was not checked within 3 seconds, or does not fit on the line, the key does not close the bay and names the `bay close` command to run in a terminal. The second press closes the bay only while it holds what the first press showed |
 | `Option+z` | Restore most recently closed surface (undo-close) |
 | `Option+/` | Flash current bay (name — first-line description — branch — #PR) |
 | `Option+?` | Popup with full bay description (including body) |
@@ -1937,10 +1939,9 @@ default branch. For review bays where PR code was applied as dirty files,
 bay also closes when it can verify the whole dirty tree exactly matches a
 recoverable git ref. If a close keybinding refuses, bay could not verify
 the local changes as review changes it can recreate. If you're sure
-despite a refusal, press `Option+Shift+W` twice to force-close the bay
-from the keyboard (uncommitted changes are discarded; unlanded commits
-stay on the local branch), or use `bay close <id> --force` from a
-terminal. Or use `bay close --done` to batch-close all finished bays, or
+despite a refusal, press `Option+Shift+W` twice to close the bay from the
+keyboard and lose what the first press names (unlanded commits stay on the
+local branch), or use `bay close <id> --force` from a terminal. Or use `bay close --done` to batch-close all finished bays, or
 `--clean` for anything non-dirty. Add `--dry-run` to preview first.
 
 A close also refuses when it would lose files that git ignores, commits that
@@ -1948,9 +1949,13 @@ were in the worktree and are nowhere else, or when git's log of the worktree
 is not whole, with the exceptions listed under
 [Closing a docket item](#closing-a-docket-item). At a terminal, `bay close`
 names all that would be lost and asks. The first press of `Option+Shift+W`
-names it too. It waits up to 3 seconds for the check, and begins with
-`NOT CHECKED` when the check failed or took longer. A second press closes
-the bay all the same, but not within 0.7 seconds of the message.
+names it too, and waits up to 3 seconds for the check. When the check failed
+or took longer, or the message does not fit on the line, the key says so,
+does not close the bay, and names the `bay close` command to run in a
+terminal. Otherwise a second press closes the bay, but not within 0.7 seconds
+of the message, and only while the bay holds what the first press showed. If
+it holds something else, or its folder cannot be removed, the bay is kept and
+the message says why.
 `bay close --force` prints what it loses, or `NOT CHECKED`, and then closes
 the bay without asking. When the folder cannot be removed, because a folder in
 it cannot be read for example, the bay is closed and a line beginning

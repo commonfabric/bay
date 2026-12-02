@@ -136,3 +136,23 @@ func TestNoMessageIsMadeElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The room for a message is the client's width less the spaces that put it
+// beneath the docket view's right pane.
+func TestMessageRoom(t *testing.T) {
+	for out, want := range map[string]int{
+		"120":                                 120,
+		"120||\n":                             120,
+		"120|" + "      " + "|":               114,
+		"10|" + strings.Repeat(" ", 30) + "|": 0,
+	} {
+		if got, err := messageRoom(out); err != nil || got != want {
+			t.Errorf("%q: %d, %v, want %d", out, got, err, want)
+		}
+	}
+	for _, out := range []string{"", "|  |", "0", "x|"} {
+		if _, err := messageRoom(out); err == nil {
+			t.Errorf("%q: no error", out)
+		}
+	}
+}

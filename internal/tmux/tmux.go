@@ -93,6 +93,9 @@ type Interface interface {
 	DisplayMessageAsync(msg string, durationMs int) error
 	DisplayPopup(cmd string) error
 	ClientWidth() (int, error)
+	// MessageRoom returns how many cells of a message DisplayMessage shows
+	// on the client's line before the rest is cut.
+	MessageRoom() (int, error)
 	// StatusReservedCells returns status-left-length + status-right-length —
 	// the maximum cells reserved for status-left and status-right sections.
 	// Used to compute how much width is actually available for window tabs.
