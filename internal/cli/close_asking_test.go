@@ -349,6 +349,17 @@ func TestXWithoutWhatWasShownIsNotForced(t *testing.T) {
 	}
 }
 
+// X on a bay whose loss was shown compares it again, as x does.
+func TestXClosesOnlyWhatWasShown(t *testing.T) {
+	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(name, t.TempDir())
+	}
+	_, err := closeBay(docket.BayClose{Ref: "labs/b1001", Force: true, Snapshot: "shown"})
+	if err == nil || !strings.Contains(err.Error(), "labs/b1001 is left: ") {
+		t.Errorf("%v", err)
+	}
+}
+
 // A second press whose folder cannot be removed keeps the bay, and says why
 // where the person sees it.
 func TestASecondPressThatCannotRemoveTheFolderKeepsTheBay(t *testing.T) {

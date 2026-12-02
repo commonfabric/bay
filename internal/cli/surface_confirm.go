@@ -84,11 +84,9 @@ func forceTapConfirmed(reading time.Duration, path string, flash flashFunc, dock
 		_ = os.Remove(path)
 		return true, agreed
 	}
-	// A first press that is refused leaves no record, so a press after it
-	// is a first press again.
-	_ = os.Remove(path)
 	// The time counts from when the message is shown.
 	p := msg()
+	// A first press that is refused leaves no record.
 	if p.refused {
 		_ = flash(p.text, int(refusalShown/time.Millisecond))
 		return false, ""

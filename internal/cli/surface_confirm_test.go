@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,11 @@ func TestCloseConfirm_RoundTrip(t *testing.T) {
 	}
 	if !when.Equal(now) {
 		t.Errorf("timestamp mismatch: got %v, want %v", when, now)
+	}
+	// A record that an older bay wrote names nothing that was agreed.
+	_ = os.WriteFile(path, []byte("labs\tb1001\t"+strconv.FormatInt(now.UnixNano(), 10)+"\n"), 0o644)
+	if _, _, _, _, ok := readCloseConfirm(path); ok {
+		t.Error("an older record is read")
 	}
 }
 
