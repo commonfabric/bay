@@ -470,25 +470,6 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
-	var closeLocks []*os.File
-	store := headless.NewStore(e.manifestPath)
-	removeWorktree := removesWorktree(bay, dock)
-	if removeWorktree {
-		lockPath, err := worktreeLockPath(bay, dock)
-		if err != nil {
-			return closeBayResult{}, err
-		}
-		lock, err := store.BeginClose(lockPath)
-		if err != nil {
-			return closeBayResult{}, err
-		}
-		if lock != nil {
-			// Closing the descriptor leaves any inherited descriptor locked.
-			defer lock.Close()
-			closeLocks = append(closeLocks, lock)
-		}
-	}
-
 	// Safety checks for worktree bays + determine if the branch
 	// is safe to delete after the worktree is removed. The gate is
 	// HasUnpushedCommits, not git's merge-into-default check: a
@@ -575,7 +556,24 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
-	if removeWorktree {
+	if removesWorktree(bay, dock) {
+		// The close lock is taken here, after the slow safety checks, so
+		// that a close held up by them never refuses another close.
+		store := headless.NewStore(e.manifestPath)
+		lockPath, err := worktreeLockPath(bay, dock)
+		if err != nil {
+			return closeBayResult{}, err
+		}
+		lock, err := store.BeginClose(lockPath)
+		if err != nil {
+			return closeBayResult{}, err
+		}
+		var closeLocks []*os.File
+		if lock != nil {
+			// Closing the descriptor leaves any inherited descriptor locked.
+			defer lock.Close()
+			closeLocks = append(closeLocks, lock)
+		}
 		repoPath := config.ExpandPath(dock.Path)
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree, closeLocks...); err != nil {
 			if !force {

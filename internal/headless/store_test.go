@@ -31,11 +31,16 @@ func TestUnpublishedReviewUsesAgeAndRunnerLock(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].State != Waiting || rows[0].Number != n {
 		t.Fatalf("recent unpublished review in scoped list = %+v, %v", rows, err)
 	}
-	if err := s.Stop(t.Context(), start.ID()); err == nil {
-		t.Fatal("stop reported a runner for a newly allocated review")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := s.Stop(ctx, start.ID()); err == nil {
+		t.Fatal("stop reported an unpublished review as stopped")
 	}
-	if _, err := os.Stat(stopPath(dir)); !os.IsNotExist(err) {
-		t.Fatalf("stop left a request for a review with no runner: %v", err)
+	if _, err := os.Stat(stopPath(dir)); err != nil {
+		t.Fatalf("stop left no request for a review whose runner has yet to start: %v", err)
+	}
+	if err := os.Remove(stopPath(dir)); err != nil {
+		t.Fatal(err)
 	}
 
 	start.Created = time.Now().Add(-time.Minute)

@@ -90,9 +90,14 @@ func (s Store) allocate() (int, string, error) {
 	for highest < math.MaxInt {
 		highest++
 		dir := s.reviewDir("r" + strconv.Itoa(highest))
-		if err := os.Mkdir(dir, 0o700); !errors.Is(err, os.ErrExist) {
-			return highest, dir, err
+		err := os.Mkdir(dir, 0o700)
+		if errors.Is(err, os.ErrExist) {
+			continue
 		}
+		if err == nil {
+			err = syncFolder(parent)
+		}
+		return highest, dir, err
 	}
 	return 0, "", fmt.Errorf("out of review numbers")
 }
@@ -131,6 +136,10 @@ func writeReviewRecord(path string, r *Record) error {
 	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
+	return syncFolder(dir)
+}
+
+func syncFolder(dir string) error {
 	folder, err := os.Open(dir)
 	if err != nil {
 		return err
@@ -330,7 +339,11 @@ func (s Store) Stop(ctx context.Context, id string) error {
 		return err
 	}
 	if !alive {
-		return fmt.Errorf("review %s is not running", id)
+		// A review whose runner has yet to publish a record still
+		// reads the stop request before it starts Codex.
+		if _, err := os.Stat(recordPath(dir)); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("review %s is not running", id)
+		}
 	}
 	if err := requestStop(dir); err != nil {
 		return err

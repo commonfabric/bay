@@ -111,7 +111,7 @@ func launchRunner(executable, dir, stderrPath string) error {
 // Run owns the record and locks for a single review.
 func Run(dir string) error {
 	runErr := checkStop(dir)
-	lock, err := openLock(runnerLock(dir), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, 0)
+	lock, err := openLock(runnerLock(dir), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
 	if err != nil {
 		return err
 	}
@@ -170,6 +170,9 @@ func runReview(dir string, r *Record) error {
 	if err := waitForGate(dir, r.Dock+"/"+r.BayID+": "+r.ID(), poller.C); err != nil {
 		return err
 	}
+	if key, err := folderKey(r.Worktree); err != nil || key != r.Folder {
+		return errBayClosing
+	}
 	adapter, err := programAdapter(r.Program)
 	if err != nil {
 		return err
@@ -210,11 +213,20 @@ func runReview(dir string, r *Record) error {
 	r.ExitCode = &exitCode
 
 	resultErr := syncResult(r.ResultPath)
+	return roundOutcome(r.Program, waitErr, exitCode, resultErr)
+}
+
+// roundOutcome reads a Codex that exited 0 with a result as done, even
+// after a stop request, since it finished before the interrupt reached it.
+func roundOutcome(program string, waitErr error, exitCode int, resultErr error) error {
 	if errors.Is(waitErr, errStop) {
+		if exitCode == 0 && resultErr == nil {
+			return nil
+		}
 		return errStop
 	}
 	if waitErr != nil {
-		return fmt.Errorf("running %s: %w", r.Program, waitErr)
+		return fmt.Errorf("running %s: %w", program, waitErr)
 	}
 	return resultErr
 }
@@ -285,8 +297,9 @@ func superviseCodex(dir string, cmd *exec.Cmd, tick <-chan time.Time, publishRun
 	var eventErr, stopErr error
 	var signalled bool
 	checkStopRequest := func() {
-		stopErr = checkStop(dir)
-		if errors.Is(stopErr, errStop) {
+		// Only a stop request ends the checks; a failed read is retried.
+		if err := checkStop(dir); errors.Is(err, errStop) {
+			stopErr = err
 			signalled = cmd.Process.Signal(os.Interrupt) == nil
 			stopTimer = time.NewTimer(stopGrace)
 			kill = stopTimer.C

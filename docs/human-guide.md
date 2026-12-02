@@ -922,7 +922,8 @@ once Codex starts.
 - `stop` requests a stop and waits up to 15 seconds for the review to
   end. A review at the gate stops before it starts Codex. A running
   review sends Codex SIGINT and gives it up to 10 seconds to exit
-  before sending SIGKILL.
+  before sending SIGKILL. A review whose Codex finished with a result
+  before the stop reached it ends as `done`.
 
 `wait`, `show`, `ls`, and `stop` are reserved program names for
 `bay agent`. Profiles with those names must be renamed before they
