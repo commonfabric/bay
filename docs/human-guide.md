@@ -1068,8 +1068,14 @@ session:
   empty on the desk's row, and left out of a pane of one or two lines. A
   search that matches a title only is highlighted there.
 
-  The dim line at the foot of the list is not a row. It reads `? help`,
-  and it says the list's mode only when that is not the default: `(fb)`
+  The dim line at the foot of the list is not a row. It reads `? help`
+  while the keyboard is in the list. While the keyboard is in another
+  pane, or the terminal is not the window in front, it reads
+  `Option-h to type here` in place of `? help`. A status page does the same
+  with its line of keys, which reads `Option-l to type here` while the
+  keyboard is elsewhere. So only the pane that takes what you type shows
+  its keys. This needs tmux's `focus-events` option to be on; with it
+  off, both panes always show their keys. The line also says the list's mode only when that is not the default: `(fb)`
   when the front and back levels are shown and `(fbs)` when shelved items
   are shown too, a filter, a search (`/text 2 of 5`), or that every area
   is unfolded. At its right end it repeats what the desk's row says, so

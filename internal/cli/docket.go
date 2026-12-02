@@ -765,9 +765,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 		return fmt.Errorf("the sidebar needs a terminal: %w", err)
 	}
 	defer term.Restore(fd, old)
-	// Use the alternate screen, hide the cursor, and ask for mouse presses.
-	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h")
-	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
+	// Use the alternate screen, hide the cursor, and ask for mouse presses
+	// and for reports of the pane gaining and losing the keyboard.
+	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?1004h")
+	defer fmt.Print("\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
@@ -828,6 +829,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// zoomed pane gives it. When the terminal changes size, tmux changes
 	// the list's width too; the saved width is then given back to it.
 	view.ListPane = os.Getenv("TMUX_PANE")
+	sidebar.SetFocused(view.HasKeyboard(false))
 	if view.Width >= docket.CollapsedBelow {
 		_ = view.SetWidth(view.Width)
 	}
@@ -948,6 +950,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 		case key, ok := <-keys:
 			if !ok {
 				return nil
+			}
+			if key == "focus-in" || key == "focus-out" {
+				sidebar.SetFocused(key == "focus-in")
+				draw()
+				continue
 			}
 			if key == "ctrl-c" {
 				// The view's tmux keys send keys to this pane, so the list
