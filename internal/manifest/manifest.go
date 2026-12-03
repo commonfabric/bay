@@ -196,7 +196,7 @@ type Bay struct {
 	Description string  `json:"description,omitempty"` // short free-form label shown in picker/ls/tree
 	Item        string  `json:"item,omitempty"`        // name of the docket item this bay works on; empty = none
 	Role        string  `json:"role,omitempty"`        // role within the item; empty = the item's primary bay. Only meaningful when Item is set.
-	State       string  `json:"state,omitempty"`       // lifecycle state the bay's session sets, one of the words in StateMarks; empty = none
+	State       string  `json:"state,omitempty"`       // lifecycle state set on the bay, one of the words in StateMarks; empty = none. Read through WorkState: a surface's state takes its place.
 	// Auto-description backstop state (docs/design/auto-descriptions.md).
 	// Source distinguishes user-set from auto-generated descriptions so
 	// the backstop never clobbers human intent; SummarizedAt + InputHash
@@ -499,6 +499,11 @@ type Surface struct {
 	// after one that was interrupted, it can run in a pane that Tmux does
 	// not have yet.
 	Session *AgentSession `json:"session,omitempty"`
+
+	// State is the lifecycle state the agent in this pane set, one of the
+	// words in StateMarks; empty = none. The bay's state is worked out
+	// from its surfaces' states by Bay.WorkState.
+	State string `json:"state,omitempty"`
 
 	// Backend-specific. Exactly one non-nil, matching Backend.
 	Tmux *TmuxAttrs `json:"tmux,omitempty"` // backend=tmux-pane

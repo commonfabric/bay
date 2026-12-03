@@ -56,7 +56,7 @@ func runItemAll(eng *engine.Engine, out io.Writer, asJSON bool) error {
 	for _, d := range m.Docks {
 		for _, b := range d.Bays {
 			if b.Item != "" {
-				rows = append(rows, itemRow{Dock: d.Name, Bay: b.ID, Item: b.Item, Role: b.Role, State: b.State})
+				rows = append(rows, itemRow{Dock: d.Name, Bay: b.ID, Item: b.Item, Role: b.Role, State: workState(&b)})
 			}
 		}
 	}
