@@ -224,7 +224,7 @@ needs a deliberate double-tap before uncommitted changes are discarded.`,
 				return fmt.Errorf("specify a bay to close (bay close <id>), or use --done / --clean / --all")
 			}
 
-			dockName, bayID, err := resolveBayArg(eng, args[0], dockFlag)
+			dockName, bayID, err := resolveBayToRemove(eng, args[0], dockFlag, force)
 			if err != nil {
 				return err
 			}
@@ -341,7 +341,7 @@ whole worktree exactly matches a recoverable git ref.
 			if len(args) == 0 {
 				dockName, bayID, err = eng.ResolveSelf()
 			} else {
-				dockName, bayID, err = resolveBayArg(eng, args[0], dockFlag)
+				dockName, bayID, err = resolveBayToRemove(eng, args[0], dockFlag, false)
 			}
 			if err != nil {
 				return err
@@ -392,7 +392,7 @@ merged, so no work is lost.`,
 			if len(args) == 0 {
 				dockName, bayID, err = eng.ResolveSelf()
 			} else {
-				dockName, bayID, err = resolveBayArg(eng, args[0], dockFlag)
+				dockName, bayID, err = resolveBayToRemove(eng, args[0], dockFlag, false)
 			}
 			if err != nil {
 				return err
@@ -1069,10 +1069,7 @@ func resolveTarget(eng *engine.Engine, target string) (string, string, error) {
 	if target == "self" {
 		return eng.ResolveSelf()
 	}
-	if dock, bay, err := parseBayArg(target); err == nil && dock == "" {
-		return resolveBareBay(eng, bay)
-	}
-	return eng.ResolveBay(target)
+	return resolveBareBayOrItem(eng, target)
 }
 
 func newBayLsCmd() *cobra.Command {

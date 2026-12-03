@@ -96,6 +96,13 @@ func TestParseBayArg(t *testing.T) {
 // surface, so we can test bare/qualified resolution and conflicts.
 func surfaceArgFixture(t *testing.T) *engine.Engine {
 	t.Helper()
+	eng, _ := surfaceArgFixtureAt(t)
+	return eng
+}
+
+// surfaceArgFixtureAt is surfaceArgFixture, also giving the manifest's path.
+func surfaceArgFixtureAt(t *testing.T) (*engine.Engine, string) {
+	t.Helper()
 	eng, manifestPath := twoDockFixture(t)
 
 	// labs:b1001 with default shell + extra agent surface
@@ -126,7 +133,7 @@ func surfaceArgFixture(t *testing.T) *engine.Engine {
 		t.Fatalf("SurfaceAdd labs:b1002:agent: %v", err)
 	}
 
-	return eng
+	return eng, manifestPath
 }
 
 func TestResolveSurfaceArg_FullyQualified(t *testing.T) {

@@ -494,6 +494,35 @@ A bare ID resolves to the current dock first; if absent there, falls
 through to a cross-dock search (which errors on ambiguity). Pass
 `--dock <name>` to target a different dock without changing context.
 
+A bay that records a docket item (`bay item`) can also be named by its
+**item address**:
+
+| Address | Names |
+|---------|-------|
+| `collection-naming` | the item's primary bay (the one with no role) |
+| `collection-naming:review` | the item's bay with the role `review` |
+| `collection-naming/agent` | the surface `agent` in the item's primary bay |
+| `collection-naming:review/agent` | the surface `agent` in its `review` bay |
+
+A command that takes a bay accepts the first two forms, and one that
+takes a surface accepts the last two; `--bay` accepts the first two as
+well. An address with a `/` is always an item address. Without one, an
+argument is read as an ID or `dock:id` first, and as an item address only
+when it names no bay that way. With `--dock`, the argument is always an
+ID. When an item has two bays with the same role, bay lists them and asks
+for `dock:id`. Nothing is stored for an item address: it is looked up in
+the bays' item links each time.
+
+Commands that remove something are stricter with item addresses:
+`bay close`, `bay sf close`, `bay tidy` and `bay clean-review`.
+
+- With `--force`, they refuse an item address. Name the bay as `dock:id`,
+  or the surface as `dock:id:surface`.
+- Without `--force`, they first print on stderr which bay or surface the
+  address resolved to, such as `collection-naming is bay labs:b1002`.
+- They refuse an argument that names a bay by its ID and is also an item
+  address, since the two may be different bays. Give `--dock` with the ID.
+
 Bay **Names** must match `[a-zA-Z0-9_-]+`, cannot match the
 reserved generated ID patterns `^b[1-9]\d*$` or legacy
 `^w[1-9]\d*$`, and cannot equal the reserved `home` handle — those
@@ -1026,6 +1055,7 @@ bay pwd --json                              # machine-readable context
 bay who [[dock:]bay[:surface]]              # Claude session in a surface + its
                                             # SendMessage address (any login)
 bay who loom:b100 --json                    # machine-readable
+bay who collection-naming:review/agent      # by item, role and surface
 bay peers                                   # every Claude session in a bay surface,
                                             # across logins (--json, --dock)
 bay status-line <field>                     # output for tmux status bar
