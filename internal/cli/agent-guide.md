@@ -65,6 +65,13 @@ and `bay who`, accept the `/surface` forms. A form with `/` is always an
 item address; otherwise an ID or `dock:id` that names a bay wins, and
 `--dock` turns item addresses off.
 
+Commands that remove a bay, a surface or a bay's work (`bay close`,
+`bay sf close`, `bay tidy`, `bay clean-review`) are stricter. They refuse
+an item address with `--force`; name the bay as `dock:id` instead.
+Without `--force`, they print on stderr the bay or surface the address
+resolved to, before their own checks. They refuse an argument that names
+one bay by its ID and is also an item address; give `--dock` with the ID.
+
 A bay also has a **path** — the on-disk working directory. For
 worktree bays it is a subdir named by the bay's ID (`b1001`, `b1002`,
 ...) under the dock's worktree dir. A closed bay's folder name is not

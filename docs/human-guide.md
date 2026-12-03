@@ -513,6 +513,16 @@ ID. When an item has two bays with the same role, bay lists them and asks
 for `dock:id`. Nothing is stored for an item address: it is looked up in
 the bays' item links each time.
 
+Commands that remove something are stricter with item addresses:
+`bay close`, `bay sf close`, `bay tidy` and `bay clean-review`.
+
+- With `--force`, they refuse an item address. Name the bay as `dock:id`,
+  or the surface as `dock:id:surface`.
+- Without `--force`, they first print on stderr which bay or surface the
+  address resolved to, such as `collection-naming is bay labs:b1002`.
+- They refuse an argument that names a bay by its ID and is also an item
+  address, since the two may be different bays. Give `--dock` with the ID.
+
 Bay **Names** must match `[a-zA-Z0-9_-]+`, cannot match the
 reserved generated ID patterns `^b[1-9]\d*$` or legacy
 `^w[1-9]\d*$`, and cannot equal the reserved `home` handle — those

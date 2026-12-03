@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"sort"
 	"strings"
 
@@ -113,6 +115,91 @@ func refusePane(arg string) error {
 		return fmt.Errorf("%q names a pane; give a bay (item or item:role)", arg)
 	}
 	return nil
+}
+
+// A command that removes a bay, a pane or a bay's work holds an item address
+// to stricter rules. With --force an item address is refused. Without it,
+// the bay or pane the address resolved to is printed on stderr before the
+// command's own checks run. An argument that names a bay as a bay ID or
+// dock:id and is also the address of an item's bay is refused.
+
+// removalNotice receives the line naming what an item address resolved to.
+var removalNotice io.Writer = os.Stderr
+
+// namesBayByID reports whether arg names a bay as a bay ID or dock:id.
+func namesBayByID(eng *engine.Engine, arg string) bool {
+	var err error
+	if strings.Contains(arg, ":") {
+		_, _, err = eng.ResolveBay(arg)
+	} else {
+		_, _, err = resolveBareBay(eng, arg)
+	}
+	return err == nil
+}
+
+// checkItemRemoval applies the rules for removing commands to arg, the
+// argument that named the bay, which resolved to dock:bay and, for a pane,
+// to pane in it.
+func checkItemRemoval(eng *engine.Engine, arg, dock, bay, pane string, force bool) error {
+	if !strings.Contains(arg, "/") {
+		item, role, _, err := splitItemAddress(arg)
+		if err != nil {
+			return nil
+		}
+		if _, _, found, _ := findItemBay(eng, item, role); !found {
+			return nil
+		}
+		if namesBayByID(eng, arg) {
+			return fmt.Errorf("%q names bay %s:%s and is also an address of item %s; to remove bay %s:%s, give --dock %s and the bay ID %s",
+				arg, dock, bay, item, dock, bay, dock, bay)
+		}
+	}
+	what := "bay " + dock + ":" + bay
+	name := dock + ":" + bay
+	if pane != "" {
+		what = "pane " + pane + " in bay " + dock + ":" + bay
+		name += ":" + pane
+	}
+	if force {
+		return fmt.Errorf("%q is an item address, which --force does not take; name it as %s", arg, name)
+	}
+	fmt.Fprintf(removalNotice, "%s is %s\n", arg, what)
+	return nil
+}
+
+// resolveBayToRemove is resolveBayArg for a command that removes the bay or
+// its work.
+func resolveBayToRemove(eng *engine.Engine, posArg, dockFlag string, force bool) (string, string, error) {
+	dock, bay, err := resolveBayArg(eng, posArg, dockFlag)
+	if err != nil || posArg == "self" || dockFlag != "" {
+		return dock, bay, err
+	}
+	if err := checkItemRemoval(eng, posArg, dock, bay, "", force); err != nil {
+		return "", "", err
+	}
+	return dock, bay, nil
+}
+
+// resolveSurfaceToRemove is resolveSurfaceArgOrSelf for a command that
+// removes the pane.
+func resolveSurfaceToRemove(eng *engine.Engine, posArg, bayFlag, dockFlag string, force bool) (string, string, string, error) {
+	dock, bay, pane, err := resolveSurfaceArgOrSelf(eng, posArg, bayFlag, dockFlag)
+	if err != nil || dockFlag != "" || bay == "" {
+		return dock, bay, pane, err
+	}
+	arg := ""
+	switch {
+	case strings.Contains(posArg, "/"):
+		arg = posArg
+	case bayFlag != "":
+		arg = bayFlag
+	default:
+		return dock, bay, pane, nil
+	}
+	if err := checkItemRemoval(eng, arg, dock, bay, pane, force); err != nil {
+		return "", "", "", err
+	}
+	return dock, bay, pane, nil
 }
 
 // parseBayArg parses a bay positional argument like "b1" or "labs:b1".

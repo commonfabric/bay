@@ -158,3 +158,101 @@ func TestItemAddress_NotWithDockFlag(t *testing.T) {
 		t.Error("naming with --dock labs resolved")
 	}
 }
+
+func captureRemovalNotice(t *testing.T) *strings.Builder {
+	t.Helper()
+	var b strings.Builder
+	old := removalNotice
+	removalNotice = &b
+	t.Cleanup(func() { removalNotice = old })
+	return &b
+}
+
+// A removing command prints what an item address resolved to, refuses an
+// item address with --force, and leaves bay IDs and --dock alone.
+func TestItemAddress_Removal(t *testing.T) {
+	eng, _ := itemAddressFixture(t)
+	notice := captureRemovalNotice(t)
+
+	if dock, bay, err := resolveBayToRemove(eng, "naming:review", "", false); err != nil || dock != "labs2" || bay != "b1001" {
+		t.Errorf("naming:review = (%q,%q,%v), want labs2:b1001", dock, bay, err)
+	}
+	if got := notice.String(); got != "naming:review is bay labs2:b1001\n" {
+		t.Errorf("notice = %q", got)
+	}
+
+	notice.Reset()
+	_, _, err := resolveBayToRemove(eng, "naming", "", true)
+	if err == nil || !strings.Contains(err.Error(), `"naming" is an item address, which --force does not take; name it as labs:b1002`) {
+		t.Errorf("naming --force: %v", err)
+	}
+	for _, c := range []struct{ arg, dockFlag string }{
+		{"b1002", ""},
+		{"labs2:b1001", ""},
+		{"b1002", "labs"},
+	} {
+		if _, _, err := resolveBayToRemove(eng, c.arg, c.dockFlag, true); err != nil {
+			t.Errorf("%q --dock %q: %v", c.arg, c.dockFlag, err)
+		}
+	}
+	if got := notice.String(); got != "" {
+		t.Errorf("notice for a refusal or a bay ID: %q", got)
+	}
+}
+
+func TestItemAddress_RemovalOfPanes(t *testing.T) {
+	eng, _ := itemAddressFixture(t)
+	notice := captureRemovalNotice(t)
+
+	if dock, bay, pane, err := resolveSurfaceToRemove(eng, "naming:review/agent", "", "", false); err != nil || dock != "labs2" || bay != "b1001" || pane != "agent" {
+		t.Errorf("naming:review/agent = (%q,%q,%q,%v)", dock, bay, pane, err)
+	}
+	if dock, bay, pane, err := resolveSurfaceToRemove(eng, "agent", "naming", "", false); err != nil || dock != "labs" || bay != "b1002" || pane != "agent" {
+		t.Errorf("agent --bay naming = (%q,%q,%q,%v)", dock, bay, pane, err)
+	}
+	want := "naming:review/agent is pane agent in bay labs2:b1001\nnaming is pane agent in bay labs:b1002\n"
+	if got := notice.String(); got != want {
+		t.Errorf("notice = %q, want %q", got, want)
+	}
+
+	notice.Reset()
+	for _, c := range []struct{ arg, bayFlag, want string }{
+		{"naming/agent", "", `"naming/agent" is an item address, which --force does not take; name it as labs:b1002:agent`},
+		{"agent", "naming:review", `"naming:review" is an item address, which --force does not take; name it as labs2:b1001:agent`},
+	} {
+		if _, _, _, err := resolveSurfaceToRemove(eng, c.arg, c.bayFlag, "", true); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q --bay %q --force: %v, want %q", c.arg, c.bayFlag, err, c.want)
+		}
+	}
+	if _, _, _, err := resolveSurfaceToRemove(eng, "labs:b1002:agent", "", "", true); err != nil {
+		t.Errorf("labs:b1002:agent --force: %v", err)
+	}
+	if got := notice.String(); got != "" {
+		t.Errorf("notice = %q", got)
+	}
+}
+
+// Where an argument names one bay by its ID and is also an item's address,
+// a removing command refuses it, while other commands take the bay ID.
+func TestItemAddress_RemovalRefusesAmbiguity(t *testing.T) {
+	eng, path := itemAddressFixture(t)
+	setItem(t, path, "labs", "b1001", "b1002", "")
+	notice := captureRemovalNotice(t)
+
+	if _, _, err := resolveBayToRemove(eng, "b1002", "", false); err == nil ||
+		!strings.Contains(err.Error(), `"b1002" names bay labs:b1002 and is also an address of item b1002; to remove bay labs:b1002, give --dock labs and the bay ID b1002`) {
+		t.Errorf("b1002: %v", err)
+	}
+	if _, _, _, err := resolveSurfaceToRemove(eng, "agent", "b1002", "", false); err == nil || !strings.Contains(err.Error(), "is also an address of item b1002") {
+		t.Errorf("agent --bay b1002: %v", err)
+	}
+	if dock, bay, err := resolveBayToRemove(eng, "b1002", "labs", true); err != nil || dock != "labs" || bay != "b1002" {
+		t.Errorf("b1002 --dock labs = (%q,%q,%v)", dock, bay, err)
+	}
+	if dock, bay, err := resolveBayArg(eng, "b1002", ""); err != nil || dock != "labs" || bay != "b1002" {
+		t.Errorf("resolveBayArg(b1002) = (%q,%q,%v)", dock, bay, err)
+	}
+	if got := notice.String(); got != "" {
+		t.Errorf("notice = %q", got)
+	}
+}
