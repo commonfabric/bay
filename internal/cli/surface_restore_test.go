@@ -153,7 +153,7 @@ func TestRunSurfaceRestore_KeepsQueuedCloseBlockAheadOfDiscoveredDeadSurface(t *
 func TestMessagesAreShownInTmuxAsWritten(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	const text = "b#1 is 100% done\x1b[31m"
-	const want = `b##1 is 100%% done\u{1b}[31m`
+	const want = `b####1 is 100%% done\u{1b}[31m`
 	notify(eng, text)
 	_ = tmuxFlash(eng)(text, 1)
 	_ = homeCloseFlash(eng)(text, 1)

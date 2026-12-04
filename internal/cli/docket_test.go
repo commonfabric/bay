@@ -88,7 +88,7 @@ func TestAMessageIsGivenToTmuxSoThatItShowsAsItIs(t *testing.T) {
 		calls = append(calls, args)
 		return "", nil
 	}, 3000, "bay#355 is 100% done\x1b[31m #{session_name}")
-	want := []string{"display-message", "-C", "-d", "3000", tmux.PastList + `bay##355 is 100%% done\u{1b}[31m ##{session_name}`}
+	want := []string{"display-message", "-C", "-d", "3000", tmux.PastList + `bay####355 is 100%% done\u{1b}[31m ####{session_name}`}
 	if len(calls) != 1 || !slices.Equal(calls[0], want) {
 		t.Errorf("tmux was given %q, want %q", calls, want)
 	}
