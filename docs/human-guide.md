@@ -1658,17 +1658,28 @@ permission.
 want to know — not because it's blocked, but so you can review and move
 on. `bay setup` installs hooks for any agent it finds on your PATH:
 
-- Claude Code: `Stop` hook in `~/.claude/settings.json`.
+- Claude Code: `Stop` hook in `~/.claude/settings.json`, and a
+  `UserPromptSubmit` hook that removes the mark when Claude receives a
+  prompt.
 - Antigravity: `Stop` hook in `~/.gemini/config/hooks.json`.
 - Codex: `notify` entry in `~/.codex/config.toml`.
 
-The hooks set `@bay-waiting=1` on the agent's tmux window without
-emitting a terminal bell, so they're silent on the focused window and
-visible only as a tab highlight on inactive windows. The flag clears
-automatically when you navigate to the window — `bay setup` also
-installs an `after-select-window` tmux hook in `~/.tmux.conf` that
-mirrors how `window_bell_flag` self-clears on focus. Both pieces are
-bundled behind a single setup prompt because they only work as a unit.
+The hooks set `@bay-waiting=1` on the agent's tmux pane, without emitting
+a terminal bell. Each agent pane has its own mark, so in a bay with two
+agents, `bay sf go --next-waiting` goes to the one that finished. A bay
+counts as waiting when any of its panes is. The mark is removed when you
+select the pane, or the window while that pane is its current one —
+`bay setup` also installs `after-select-window` and `after-select-pane`
+tmux hooks in `~/.tmux.conf`, and adds them to the running tmux server.
+The hooks and the tmux hooks are bundled behind a single setup prompt
+because they only work as a unit.
+
+Setups before this one marked the agent's window. Running `bay setup`
+again replaces those hooks: bay's commands in the Claude and Antigravity
+hooks and in the Codex `notify` entry, and the `after-select-window` line
+in `~/.tmux.conf`. A Codex `notify` entry of your own is left as it is.
+Until then the old hooks keep working, because a pane without a mark of
+its own reads its window's.
 
 **Pattern-based (fallback).** The monitor watches agent panes by
 capturing the last few lines of output, stripping ANSI codes, and

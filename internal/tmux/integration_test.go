@@ -785,3 +785,77 @@ func TestIntegration_PaneRecovery(t *testing.T) {
 		t.Errorf("took %s", took)
 	}
 }
+
+// TestIntegration_WaitingMarkOfAPane pins how a pane's waiting mark is
+// read and removed: a pane's own mark hides its window's, a pane without
+// one reads its window's, and the select hooks remove the marks of what
+// is selected.
+func TestIntegration_WaitingMarkOfAPane(t *testing.T) {
+	s, win, p := setupSession(t)
+	r := s.realImplementation(t)
+	q := s.split(p, "h", false)
+	waiting := func() (map[string]bool, map[string]bool) {
+		t.Helper()
+		windows, err := r.WaitingOrBellWindowIDs("test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		panes, err := r.WaitingOrBellPaneIDs("test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return windows, panes
+	}
+
+	if windows, panes := waiting(); len(windows) != 0 || len(panes) != 0 {
+		t.Fatalf("with no mark: windows %v, panes %v", windows, panes)
+	}
+
+	// A mark on one pane: that pane and its window wait.
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "1")
+	if windows, panes := waiting(); !windows[win] || !panes[q] || panes[p] {
+		t.Errorf("a mark on %s: windows %v, panes %v", q, windows, panes)
+	}
+
+	// A mark on the window: each pane without its own reads it.
+	s.mustCmd("set-option", "-pu", "-t", q, "@bay-waiting")
+	s.mustCmd("set-option", "-w", "-t", win, "@bay-waiting", "1")
+	if windows, panes := waiting(); !windows[win] || !panes[p] || !panes[q] {
+		t.Errorf("a mark on %s: windows %v, panes %v", win, windows, panes)
+	}
+
+	// A pane's own value hides its window's.
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "0")
+	if _, panes := waiting(); !panes[p] || panes[q] {
+		t.Errorf("%s set to 0 under a marked window: panes %v", q, panes)
+	}
+	s.mustCmd("set-option", "-wu", "-t", win, "@bay-waiting")
+	s.mustCmd("set-option", "-pu", "-t", q, "@bay-waiting")
+
+	// The select hooks.
+	cmd := exec.Command("tmux", "-S", s.socketPath, "source-file", "-")
+	cmd.Stdin = strings.NewReader(strings.Join(ClearWaitingHooks, "\n") + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("source-file: %v: %s", err, out)
+	}
+	s.mustCmd("select-pane", "-t", p)
+	s.mustCmd("set-option", "-p", "-t", p, "@bay-waiting", "1")
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "1")
+	s.mustCmd("select-pane", "-t", q)
+	if _, panes := waiting(); !panes[p] || panes[q] {
+		t.Errorf("after selecting %s: panes %v; want only %s", q, panes, p)
+	}
+
+	other := s.mustCmd("new-window", "-d", "-t", "test", "-P", "-F", "#{window_id}")
+	s.mustCmd("set-option", "-w", "-t", win, "@bay-waiting", "1")
+	s.mustCmd("select-window", "-t", other)
+	s.mustCmd("select-window", "-t", win)
+	// The window's mark and the current pane's are removed; the other pane
+	// keeps its own.
+	if windows, panes := waiting(); !windows[win] || !panes[p] || panes[q] {
+		t.Errorf("after selecting %s: windows %v, panes %v; want only %s", win, windows, panes, p)
+	}
+	if v := s.mustCmd("show-options", "-wqv", "-t", win, "@bay-waiting"); v != "" {
+		t.Errorf("the window's mark after selecting it: %q", v)
+	}
+}

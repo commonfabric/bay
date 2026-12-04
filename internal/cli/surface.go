@@ -687,8 +687,8 @@ func surfaceGo(eng *engine.Engine, args []string, nextWaiting bool) error {
 	}
 
 	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingWindows, _ := eng.Tmux.WaitingOrBellWindowIDs(dockName)
-	entries := nav.CollectSurfaces(bay, currentPaneID, waitingWindows)
+	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) == 0 {
 		return nil
@@ -738,8 +738,8 @@ func surfaceCycle(eng *engine.Engine, forward bool) error {
 	}
 
 	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingWindows, _ := eng.Tmux.WaitingOrBellWindowIDs(dockName)
-	entries := nav.CollectSurfaces(bay, currentPaneID, waitingWindows)
+	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) < 2 {
 		return nil

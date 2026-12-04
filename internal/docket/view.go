@@ -717,17 +717,19 @@ func (v *View) viewerClient() (string, error) {
 // focus set it also moves the keyboard to the right pane. The returned
 // note says what was shown when that is not the bay window itself.
 // markSeen clears what selecting a window in its dock clears: bay's
-// waiting mark, and the bell flag on the dock's tab. tmux clears a tab's
+// waiting marks of the window and of its current pane, and the bell flag
+// on the dock's tab. tmux clears a tab's
 // bell flag only when the tab becomes current, so when the flag is set the
 // window is made current in the dock's session and the window that was
 // current there is made current again. When the window is already
 // current, another window is made current first. A window that is
-// selected only to restore the dock keeps its waiting mark, which bay's
-// select hook would otherwise clear. The monitor sets the waiting mark
+// selected only to restore the dock keeps its waiting marks, which bay's
+// select hooks would otherwise clear. The monitor sets the window's mark
 // again while the agent's prompt is still on screen.
 func (v *View) markSeen(dock, window string) {
 	target := "=" + dock + ":" + window
-	_, _ = v.Tmux("set-window-option", "-t", target, "@bay-waiting", "0")
+	_, _ = v.Tmux("set-option", "-wu", "-t", target, "@bay-waiting")
+	_, _ = v.Tmux("set-option", "-pu", "-t", target, "@bay-waiting")
 	bell, err := v.Tmux("display-message", "-p", "-t", target, "#{window_bell_flag}")
 	if err != nil || strings.TrimSpace(bell) != "1" {
 		return
@@ -756,17 +758,22 @@ func (v *View) markSeen(dock, window string) {
 	}
 }
 
-// selectKeepingMark makes a window current in its dock and keeps its
-// waiting mark as it was.
+// selectKeepingMark makes a window current in its dock and keeps the
+// waiting marks of the window and of its current pane as they were.
 func (v *View) selectKeepingMark(dock, window string) {
 	target := "=" + dock + ":" + window
-	mark, err := v.Tmux("display-message", "-p", "-t", target, "#{@bay-waiting}")
-	mark = strings.TrimSpace(mark)
+	var marks []string
+	for _, scope := range []string{"-w", "-p"} {
+		mark, err := v.Tmux("show-options", scope+"qv", "-t", target, "@bay-waiting")
+		if mark = strings.TrimSpace(mark); err == nil && mark != "" && mark != "0" {
+			marks = append(marks, scope, mark)
+		}
+	}
 	if _, err := v.Tmux("select-window", "-t", target); err != nil {
 		return
 	}
-	if err == nil && mark != "" && mark != "0" {
-		_, _ = v.Tmux("set-window-option", "-t", target, "@bay-waiting", mark)
+	for i := 0; i < len(marks); i += 2 {
+		_, _ = v.Tmux("set-option", marks[i], "-t", target, "@bay-waiting", marks[i+1])
 	}
 }
 

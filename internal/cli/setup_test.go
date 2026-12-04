@@ -1170,13 +1170,17 @@ func TestKeybindingScopePolicy(t *testing.T) {
 // Stubbing is what makes it impossible, and it lets a test assert on
 // whether a reload was offered instead of depending on prompt order to
 // keep from reaching one.
+// appliedTmuxLines records the lines setupTestHome's stub applied to the
+// running tmux server.
+var appliedTmuxLines []string
+
 func setupTestHome(t *testing.T, conf string) (string, *int) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
 	reloads := 0
-	origRunning, origSource := tmuxServerRunningFn, tmuxSourceFileFn
+	origRunning, origSource, origApply := tmuxServerRunningFn, tmuxSourceFileFn, tmuxApplyLinesFn
 	tmuxServerRunningFn = func() bool { return true }
 	tmuxSourceFileFn = func(path string) error {
 		if path != filepath.Join(home, ".tmux.conf") {
@@ -1185,7 +1189,14 @@ func setupTestHome(t *testing.T, conf string) (string, *int) {
 		reloads++
 		return nil
 	}
-	t.Cleanup(func() { tmuxServerRunningFn, tmuxSourceFileFn = origRunning, origSource })
+	tmuxApplyLinesFn = func(lines []string) error {
+		appliedTmuxLines = append(appliedTmuxLines, lines...)
+		return nil
+	}
+	appliedTmuxLines = nil
+	t.Cleanup(func() {
+		tmuxServerRunningFn, tmuxSourceFileFn, tmuxApplyLinesFn = origRunning, origSource, origApply
+	})
 
 	path := filepath.Join(home, ".tmux.conf")
 	if err := os.WriteFile(path, []byte(conf), 0o644); err != nil {
@@ -1291,5 +1302,154 @@ func TestInstallKeybindings_BayKeepPreservesGlobalBinding(t *testing.T) {
 	}
 	if !strings.Contains(string(after), "# bay-keep: M-g") {
 		t.Errorf("bay-keep marker lost:\n%s", after)
+	}
+}
+
+// The select hooks of earlier setups are replaced in tmux.conf, the new
+// ones go after the block's marker, and the ones written are added to the
+// running server. A second run changes nothing.
+func TestWriteTmuxClearHook_ReplacesTheWindowOnlyHook(t *testing.T) {
+	conf := "set -g mouse on\n\n" + bayHooksMarker + "\n" + legacyClearWaitingHook + "\nset -g status on\n"
+	path, _ := setupTestHome(t, conf)
+	_, content := loadTmuxConf()
+	if tmuxClearHooksInstalled(content) {
+		t.Fatal("a conf with the old hook counts as installed")
+	}
+	if err := writeTmuxClearHook(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	want := "set -g mouse on\n\n" + bayHooksMarker + "\n" + strings.Join(bayClearWaitingHooks, "\n") + "\nset -g status on\n"
+	if string(data) != want {
+		t.Errorf("tmux.conf:\n%s\nwant:\n%s", data, want)
+	}
+	if !reflect.DeepEqual(appliedTmuxLines, bayClearWaitingHooks) {
+		t.Errorf("applied to the server: %q", appliedTmuxLines)
+	}
+	if !tmuxClearHooksInstalled(string(data)) {
+		t.Error("not installed after writing")
+	}
+	appliedTmuxLines = nil
+	if err := writeTmuxClearHook(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(path); string(again) != want || len(appliedTmuxLines) != 0 {
+		t.Errorf("a second run changed tmux.conf or the server: %q, %q", again, appliedTmuxLines)
+	}
+}
+
+func TestWriteTmuxClearHook_AddsTheBlock(t *testing.T) {
+	path, _ := setupTestHome(t, "set -g mouse on\n")
+	if err := writeTmuxClearHook(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	want := "set -g mouse on\n\n" + bayHooksMarker + "\n" + strings.Join(bayClearWaitingHooks, "\n") + "\n"
+	if string(data) != want {
+		t.Errorf("tmux.conf:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+// The Stop hook of earlier setups is replaced where it stands, and no
+// other byte of settings.json changes.
+func TestWriteClaudeReadyHook_ReplacesTheWindowCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	old, _ := encodeJSON(legacyAgentReadyCommand)
+	escaped := strings.ReplaceAll(string(old), "&", `&`)
+	seed := `{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "notify.sh"}]},
+      {"matcher": "", "hooks": [{"type": "command", "command": ` + escaped + `}]}
+    ]
+  }
+}
+`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if claudeReadyHookConfigured(path) {
+		t.Fatal("settings with the old command count as configured")
+	}
+	if err := writeClaudeReadyHook(path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	updated, _ := encodeJSON(agentReadyCommand)
+	if want := strings.Replace(seed, escaped, string(updated), 1); string(data) != want {
+		t.Errorf("settings.json:\n%s\nwant:\n%s", data, want)
+	}
+	if !claudeReadyHookConfigured(path) || !claudeHookHasCommand(path, "Stop", agentReadyCommand) {
+		t.Error("the new command is not configured")
+	}
+}
+
+// The new-prompt hook is added beside the user's own.
+func TestClaudePromptHook(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	seed := `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := agentHookSpecs["claude"][1]
+	if spec.configured(path) {
+		t.Fatal("configured before it is written")
+	}
+	if err := spec.write(path); err != nil {
+		t.Fatal(err)
+	}
+	if !spec.configured(path) || !claudeHookHasCommand(path, "UserPromptSubmit", "mine.sh") {
+		data, _ := os.ReadFile(path)
+		t.Errorf("settings.json: %s", data)
+	}
+}
+
+// The notify entry of earlier setups is replaced; a notify entry of the
+// user's own is left as it is.
+func TestWriteCodexNotify_ReplacesTheWindowCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	seed := codexNotifyLine(legacyAgentReadyCommand) + "\n\n[profiles.x]\nmodel = \"o\"\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if codexNotifyConfigured(path) {
+		t.Fatal("the old notify entry counts as configured")
+	}
+	if err := writeCodexNotify(path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := codexNotifyLine(agentReadyCommand) + "\n\n[profiles.x]\nmodel = \"o\"\n"; string(data) != want {
+		t.Errorf("config.toml:\n%s\nwant:\n%s", data, want)
+	}
+	if !codexNotifyConfigured(path) {
+		t.Error("not configured after writing")
+	}
+
+	own := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(own, []byte(`notify = ["my-notifier"]`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !codexNotifyConfigured(own) {
+		t.Error("a notify entry of the user's own should count as configured")
+	}
+}
+
+// Antigravity's hook with the old command is not configured, and writing
+// replaces it.
+func TestAntigravityHook_ReplacesTheWindowCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	if err := writeAntigravityHook(path, legacyAgentReadyCommand); err != nil {
+		t.Fatal(err)
+	}
+	if antigravityHookConfigured(path) {
+		t.Fatal("the old command counts as configured")
+	}
+	if err := writeAntigravityHook(path, agentReadyCommand); err != nil {
+		t.Fatal(err)
+	}
+	if !antigravityHookConfigured(path) {
+		t.Error("not configured after writing")
 	}
 }

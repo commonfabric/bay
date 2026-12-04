@@ -509,7 +509,7 @@ type fakeTmux struct {
 	stuck   map[string]bool   // ids unlink-window refuses to remove
 	bell    map[string]bool   // "=session:window" targets whose tab has the bell flag
 	oldAux  bool              // the right pane's client was started for the session's old name
-	waiting map[string]string // "=session:window" targets and their @bay-waiting value
+	waiting map[string]string // "-w =session:window" or "-p =session:window" and the window's or its current pane's own @bay-waiting
 	dead    map[string]bool   // ids of panes in the view window whose program has ended
 }
 
@@ -527,10 +527,12 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 			return "0\n", nil
 		case "#{window_id}":
 			return "@3\n", nil
-		case "#{@bay-waiting}":
-			return f.waiting[args[3]] + "\n", nil
 		}
 		return "/dev/ttys9\n", nil
+	case "show-options":
+		if args[len(args)-1] == "@bay-waiting" {
+			return f.waiting[strings.TrimSuffix(args[1], "qv")+" "+args[3]] + "\n", nil
+		}
 	case "has-session":
 		for target := range f.exists {
 			if strings.HasPrefix(target, args[2]+":") {
@@ -924,9 +926,9 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 	// While the view shows status pages, a row with a window shows its
 	// page, and the window is not marked as seen.
 	v.Page = true
-	seen := f.ran("set-window-option -t =loom:@7 @bay-waiting 0")
+	seen := f.ran("set-option -wu -t =loom:@7 @bay-waiting")
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil ||
-		f.ran("respawn-window -k -t =_docket-aux:record bay docket status restart") != 1 || f.ran("set-window-option -t =loom:@7 @bay-waiting 0") != seen {
+		f.ran("respawn-window -k -t =_docket-aux:record bay docket status restart") != 1 || f.ran("set-option -wu -t =loom:@7 @bay-waiting") != seen {
 		t.Errorf("the page of a row with a window: %v", f.calls)
 	}
 	if _, err := v.Show(Row{Name: DeskRow, Desk: true}, false); err != nil ||
@@ -945,7 +947,7 @@ func TestShowClearsTheWaitingMarkAndTheDocksBellFlag(t *testing.T) {
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if f.ran("set-window-option -t =loom:@7 @bay-waiting 0") != 1 || f.ran("select-window") != 0 {
+	if f.ran("set-option -wu -t =loom:@7 @bay-waiting") != 1 || f.ran("set-option -pu -t =loom:@7 @bay-waiting") != 1 || f.ran("select-window") != 0 {
 		t.Errorf("calls: %v", f.calls)
 	}
 
@@ -1890,7 +1892,7 @@ func TestSetupKeepsARightPaneStartedForTheOldSessionName(t *testing.T) {
 func selectsIn(calls []string) string {
 	var selects []string
 	for _, c := range calls {
-		if strings.HasPrefix(c, "select-window") || strings.HasPrefix(c, "set-window-option") {
+		if strings.HasPrefix(c, "select-window") || (strings.HasPrefix(c, "set-option") && strings.Contains(c, "@bay-waiting")) {
 			selects = append(selects, c)
 		}
 	}
@@ -1899,12 +1901,13 @@ func selectsIn(calls []string) string {
 
 func TestShowKeepsTheWaitingMarkOfTheWindowItSelectsAgain(t *testing.T) {
 	f := &fakeTmux{exists: map[string]bool{"@9": true, recordTarget: true}, panes: 2, clients: "/dev/ttys9\n",
-		bell: map[string]bool{"=loom:@9": true}, waiting: map[string]string{"=loom:@3": "1"}}
+		bell: map[string]bool{"=loom:@9": true}, waiting: map[string]string{"-w =loom:@3": "1", "-p =loom:@3": "1"}}
 	v := newFakeView(f)
 	if _, err := v.Show(Row{Name: "other", Bays: []string{"loom/b9"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "set-window-option -t =loom:@9 @bay-waiting 0|select-window -t =loom:@9|select-window -t =loom:@3|set-window-option -t =loom:@3 @bay-waiting 1"
+	want := "set-option -wu -t =loom:@9 @bay-waiting|set-option -pu -t =loom:@9 @bay-waiting|select-window -t =loom:@9|select-window -t =loom:@3|" +
+		"set-option -w -t =loom:@3 @bay-waiting 1|set-option -p -t =loom:@3 @bay-waiting 1"
 	if got := selectsIn(f.calls); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -1918,7 +1921,7 @@ func TestShowClearsTheBellOfTheDocksCurrentWindow(t *testing.T) {
 	if _, err := v.Show(Row{Name: "current", Bays: []string{"loom/b3"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "set-window-option -t =loom:@3 @bay-waiting 0|select-window -t =loom:@9|select-window -t =loom:@3"
+	want := "set-option -wu -t =loom:@3 @bay-waiting|set-option -pu -t =loom:@3 @bay-waiting|select-window -t =loom:@9|select-window -t =loom:@3"
 	if got := selectsIn(f.calls); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

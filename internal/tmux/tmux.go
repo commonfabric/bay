@@ -74,12 +74,22 @@ type Interface interface {
 	PaneRecovery(paneID string, limit time.Duration) (string, error)
 
 	// WaitingOrBellWindowIDs returns windows in the session that are waiting
-	// for user attention. Two signals are merged because different agents
-	// surface readiness differently: Codex rings the terminal bell natively;
-	// Claude can bell via Bay's PermissionRequest hook and is also covered
-	// by regex prompt patterns; other prompt-driven agents rely on
-	// @bay-waiting from the generic regex monitor.
+	// for user attention: a window that rang the bell, or that has a pane
+	// whose @bay-waiting is 1. Two signals are merged because different
+	// agents surface readiness differently: Codex rings the terminal bell
+	// natively; Claude can bell via Bay's PermissionRequest hook and is
+	// also covered by regex prompt patterns; other prompt-driven agents
+	// rely on @bay-waiting from the generic regex monitor.
+	//
+	// The agents' turn-complete hooks set @bay-waiting on their pane, and
+	// the monitor sets it on the window. A pane that has no value of its
+	// own reads its window's, as tmux does.
 	WaitingOrBellWindowIDs(session string) (map[string]bool, error)
+	// WaitingOrBellPaneIDs returns the panes in the session that are
+	// waiting for user attention: a pane whose @bay-waiting is 1, read as
+	// for WaitingOrBellWindowIDs, and each pane of a window that rang the
+	// bell.
+	WaitingOrBellPaneIDs(session string) (map[string]bool, error)
 
 	MoveWindow(session, windowID string, targetIndex int) error
 	MoveWindowAfter(session, windowID, afterWindowID string) error
@@ -134,6 +144,18 @@ type CurrentPane struct {
 	PID int
 	// Address is the PaneAddressOption of the pane, or "".
 	Address string
+}
+
+// ClearWaitingHooks are the lines of tmux configuration that remove
+// @bay-waiting from what the person selects. Selecting a window removes
+// the window's mark and the mark of the pane that becomes current;
+// selecting a pane removes that pane's. A mark is removed rather than set
+// to 0, because a pane's value hides its window's. The -a flag appends,
+// so hooks of the user's own for the same events stay.
+var ClearWaitingHooks = []string{
+	`set-hook -ag after-select-window 'set-option -wu @bay-waiting'`,
+	`set-hook -ag after-select-window 'set-option -pu @bay-waiting'`,
+	`set-hook -ag after-select-pane 'set-option -pu @bay-waiting'`,
 }
 
 // PaneAddressOption is the tmux option on a pane that recovery made and has

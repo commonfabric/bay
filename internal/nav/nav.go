@@ -185,9 +185,9 @@ type SurfaceEntry struct {
 }
 
 // CollectSurfaces builds a list of surface entries for a bay.
-// waitingWindows is a pre-computed set of window IDs waiting by either
-// @bay-waiting or tmux's native bell flag.
-func CollectSurfaces(bay *manifest.Bay, currentPaneID string, waitingWindows map[string]bool) []SurfaceEntry {
+// waitingPanes is a pre-computed set of pane IDs waiting by either
+// @bay-waiting or tmux's native bell flag (tmux.WaitingOrBellPaneIDs).
+func CollectSurfaces(bay *manifest.Bay, currentPaneID string, waitingPanes map[string]bool) []SurfaceEntry {
 	var entries []SurfaceEntry
 	for _, s := range bay.Surfaces {
 		e := SurfaceEntry{
@@ -201,7 +201,7 @@ func CollectSurfaces(bay *manifest.Bay, currentPaneID string, waitingWindows map
 			if e.PaneID == currentPaneID && currentPaneID != "" {
 				e.Current = true
 			}
-			if waitingWindows[e.WindowID] {
+			if waitingPanes[e.PaneID] {
 				e.Waiting = true
 			}
 		}
