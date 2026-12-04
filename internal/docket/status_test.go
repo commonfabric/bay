@@ -951,6 +951,15 @@ func TestRecommendationFindsTheWordsOfAQuestionsRecommendation(t *testing.T) {
 		"How? Context: y accepts the recommendation, or a takes a typed answer. Options: (a) ask; (b) skip. " +
 			"I recommend (a), with medium confidence. In either case it lands first.": "(a)",
 		"Keep it? The recommended way is unclear.": "",
+		// "My", "our" or "we", or an option's label, may come first.
+		"Which? Not yet measured. My recommendation: (d), built as its own PR.":           "(d), built as its own PR",
+		"Which? Our recommendation: (b).":                                                 "(b)",
+		"Which? We recommend (a), low confidence.":                                        "(a)",
+		"Where? The folder is wrong for most items. (1) Recommended: infer it from bays.": "infer it from bays",
+		// "My" or "our" needs a colon after the word.
+		"Which? It is stricter; my recommendation (A, accept) is firmer for it.": "",
+		// One after a colon inside a sentence is not.
+		"Settle each. (a) both can stand: recommend fixing the writer. (b) keep it.": "",
 	}
 	for text, want := range cases {
 		if got := Recommendation(text); got != want {

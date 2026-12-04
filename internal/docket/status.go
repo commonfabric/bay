@@ -1161,18 +1161,32 @@ var (
 	recommendRe    = regexp.MustCompile(`(?i)\b(?:i recommend|recommend(?:ed|ation)?(?: now| unchanged| updated)?)\s*[:,]?\s*([^.\n]+)`)
 	confidenceRe   = regexp.MustCompile(`(?i)[,;]?\s*(?:with\s+)?(?:low|medium|high|medium-high)(?:\s+confidence)?\s*$`)
 	markedOptionRe = regexp.MustCompile(`(?i)\(recommended\b`)
+	// recommendLeadRe finds what may come between the start of a
+	// sentence and a recommendation: "my", "our" or "we", or an option's
+	// label, as in "(1) Recommended:". The first group is "my" or "our".
+	recommendLeadRe = regexp.MustCompile(`(?i)(?:\b(my|our)|\bwe|\((?:[a-z]|[1-9][0-9]?)\))\s*$`)
 )
 
 // Recommendation returns the words of a question's recommendation, such as
 // "(a)" from "Recommended: (a), medium confidence", or "" when it gives
 // none. A recommendation begins a sentence, as a question's
-// recommendation part does in QuestionParts; the word inside a sentence,
-// as in "y accepts the recommendation", is not one. A recommendation
+// recommendation part does in QuestionParts, after "we" or an option's
+// label at most, or after "my" or "our" when a colon follows it, as in "My
+// recommendation: (d)". The word inside a sentence, as in "y accepts the
+// recommendation" or "the second is stale: recommend fixing it", is not
+// one. A recommendation
 // still pending is none. An option marked "(recommended)" gives "the
 // option marked recommended".
 func Recommendation(text string) string {
 	for _, m := range recommendRe.FindAllStringSubmatchIndex(text, -1) {
-		if before := strings.TrimRight(text[:m[0]], " \t"); before != "" && !strings.ContainsRune(".?!;\n", rune(before[len(before)-1])) {
+		before := strings.TrimRight(text[:m[0]], " \t")
+		possessive := false
+		for lead := recommendLeadRe.FindStringSubmatchIndex(before); lead != nil; lead = recommendLeadRe.FindStringSubmatchIndex(before) {
+			possessive = possessive || lead[2] >= 0
+			before = strings.TrimRight(before[:lead[0]], " \t")
+		}
+		if before != "" && !strings.ContainsRune(".?!;\n", rune(before[len(before)-1])) ||
+			possessive && !strings.Contains(text[m[0]:m[2]], ":") {
 			continue
 		}
 		words := strings.TrimSpace(text[m[2]:m[3]])
