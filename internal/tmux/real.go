@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,8 +21,28 @@ func NewReal() *Real {
 	return &Real{}
 }
 
+// timeout bounds each question to tmux. A var so that tests can set it.
+var timeout = 20 * time.Second
+
+// command is exec.Command for tmux. A question to tmux is stopped when it
+// takes longer than timeout. A command that may wait for the person, such
+// as a popup, is not bounded.
+func command(args ...string) *exec.Cmd {
+	asks := strings.HasPrefix(args[0], "list-") || strings.HasPrefix(args[0], "show") ||
+		args[0] == "has-session" || args[0] == "kill-window" ||
+		(args[0] == "display-message" && slices.Contains(args, "-p"))
+	if !asks {
+		return exec.Command("tmux", args...)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	context.AfterFunc(ctx, cancel)
+	cmd := exec.CommandContext(ctx, "tmux", args...)
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
 func run(args ...string) (string, error) {
-	cmd := exec.Command("tmux", args...)
+	cmd := command(args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("tmux %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -44,7 +65,7 @@ func exactSession(name string) string {
 }
 
 func (r *Real) HasSession(name string) (bool, error) {
-	cmd := exec.Command("tmux", "has-session", "-t", exactSession(name))
+	cmd := command("has-session", "-t", exactSession(name))
 	err := cmd.Run()
 	if err != nil {
 		// tmux returns exit code 1 if the session does not exist; that is not an error for us.
@@ -264,7 +285,7 @@ func (r *Real) ListWindows(session string) ([]Window, error) {
 }
 
 func (r *Real) WindowExists(windowID string) (bool, error) {
-	cmd := exec.Command("tmux", "list-windows", "-t", windowID, "-F", "#{window_id}")
+	cmd := command("list-windows", "-t", windowID, "-F", "#{window_id}")
 	err := cmd.Run()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
@@ -371,7 +392,7 @@ func (r *Real) GetPaneOption(paneID string, option string) (string, error) {
 }
 
 func (r *Real) ListPanes(windowID string) ([]Pane, error) {
-	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}")
+	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}\t#{pane_start_path}")
 	if err != nil {
 		return nil, err
 	}
@@ -380,12 +401,17 @@ func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 	}
 	var panes []Pane
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 4)
-		if len(parts) != 4 {
+		// The last pane's path is missing with its tab when it is empty,
+		// because run trims its output.
+		parts := strings.SplitN(line, "\t", 5)
+		if len(parts) == 4 {
+			parts = append(parts, "")
+		}
+		if len(parts) != 5 {
 			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
 		}
 		pid, err := strconv.Atoi(parts[1])
@@ -393,11 +419,28 @@ func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 			return nil, fmt.Errorf("parsing pane PID %q: %w", parts[1], err)
 		}
 		panes = append(panes, Pane{
-			ID:     parts[0],
-			PID:    pid,
-			Active: parts[2] == "1",
-			Dead:   parts[3] == "1",
+			ID:        parts[0],
+			PID:       pid,
+			Active:    parts[2] == "1",
+			Dead:      parts[3] == "1",
+			StartPath: parts[4],
 		})
+	}
+	return panes, nil
+}
+
+func (r *Real) ListAllPanes() ([]Pane, error) {
+	out, err := run("list-panes", "-a", "-F", "#{pane_id} #{window_id}")
+	if err != nil {
+		return nil, err
+	}
+	var panes []Pane
+	for line := range strings.SplitSeq(out, "\n") {
+		id, win, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok {
+			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
+		}
+		panes = append(panes, Pane{ID: id, WindowID: win})
 	}
 	return panes, nil
 }
@@ -680,6 +723,10 @@ func (r *Real) MoveWindowAfterInBackground(session, windowID, afterWindowID stri
 // DisplayPopup opens a tmux popup running the given command.
 func (r *Real) DisplayPopup(cmd string) error {
 	return runSilent("display-popup", "-E", cmd)
+}
+
+func (r *Real) Popup(title, cmd string) error {
+	return runSilent("display-popup", "-E", "-T", title, "-w", "90%", "-h", "90%", cmd)
 }
 
 // ClientWidth returns the width in cells of the attached tmux client.

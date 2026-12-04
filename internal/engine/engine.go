@@ -44,10 +44,28 @@ type Engine struct {
 	// processes returns the processes of the machine.
 	processes func() ([]occupant.Process, error)
 
+	// Losing, when set, is told what a forced close of a bay loses, before
+	// anything is removed.
+	Losing func(dockName, bayID, losses string)
+
+	// FolderLeft, when set, is told of the folder of a worktree that a forced
+	// close of a bay could not remove. The bay is closed all the same.
+	FolderLeft func(dockName, bayID, path string, err error)
+
 	// BaysClosed, when set, is called with the bays other than home that
 	// have been closed, as dock/bay, before their windows are killed. A
 	// command that closes several bays calls it once for all of them.
 	BaysClosed func(refs []string)
+
+	// ItemCleanup, when set, says what docket has of a bay's item: whether
+	// docket marked the item, when it was closed, for cleanup to decide
+	// about its bays. An error says that docket could not be read.
+	ItemCleanup func(item string) (marked bool, err error)
+
+	// ItemOpen, when set, returns an error when a bay that names the item
+	// current is not to be given item, because docket has it as closed. A
+	// bay may be given again the item it has, by any of its names.
+	ItemOpen func(item, current string) error
 
 	// closedBatch holds closed bays for BaysClosed while a command that
 	// closes several bays runs; see batchClosed.

@@ -36,6 +36,8 @@ type Item struct {
 	Outcome   *string    `json:"outcome"`   // of a closed item: "finished" or "dropped"
 	Note      string     `json:"outcome_note"`
 	Updated   string     `json:"updated"`
+	Cleanup   string     `json:"cleanup"`   // of a closed item: "wanted" when bay is to close its bays, "kept" when not, "" when it was closed before either
+	ClosedAt  string     `json:"closed_at"` // when it was closed
 	Links     []string   `json:"links"`
 	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
 

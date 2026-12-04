@@ -20,7 +20,7 @@ bay recover        # rebuild docks/bays/surfaces after a reboot
 
 - **Worktree lifecycle** — create, close, rename, and **tidy** (reset a merged worktree back to a clean base for reuse) bays backed by git worktrees or external directories. Safety checks on close (dirty files, unlanded commits). Each bay is an isolated checkout.
 - **Prepare steps** — repo-defined setup commands (install deps, build, warm caches) run in the background the moment a bay is created, so a fresh worktree is ready without blocking creation.
-- **Surface model** — each bay contains one or more **surfaces** (agent panes, shell panes, command panes, GUI editors). Bay tracks them all and recovers them after reboot.
+- **Surface model** — each bay contains one or more **surfaces** (agent panes, shell panes, command panes, terminal editors). Bay tracks them all and recovers them after reboot. GUI editors open with `bay edit` but are not tracked as surfaces.
 - **Home checkout surfaces** — `bay home` and `--bay home` open shells, agents, editors, or command panes in the dock's canonical checkout without giving it worktree cleanup behavior.
 - **Editor integration** — `bay edit` opens your bay in cursor, VS Code, zed, nvim, or vim. `bay edit --dock` for multi-root.
 - **Agent support** — optionally launch AI agents (Claude Code, Codex, Antigravity). Agent surfaces resume on restart and on undo-close via configured `resume_args`. Closing an agent surface prompts for confirmation. Built-in model profiles (`fable`, `opus` (1M context), `sonnet`, `haiku`) launch Claude pinned to a model — `bay agent opus` or `Option+o o` just works — and config can add, adjust, or disable profiles, all without affecting how resumed sessions pick their model.

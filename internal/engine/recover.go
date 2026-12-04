@@ -275,6 +275,10 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 				continue
 			}
 		}
+		if beingClosed(bay) {
+			outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: %v", BayCompactLabel(bay), manifest.ErrBayClosing))
+			continue
+		}
 		cwd, ok := recoverBayCWD(dock, bay)
 		if !ok {
 			continue
