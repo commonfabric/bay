@@ -43,6 +43,8 @@ type itemRow struct {
 	Item  string `json:"item"`
 	Role  string `json:"role,omitempty"`
 	State string `json:"state,omitempty"`
+	// CloseBlocked is why bay could not close the bay, in a few words.
+	CloseBlocked string `json:"close_blocked,omitempty"`
 }
 
 // runItemAll backs `bay item --all`: every bay that names an item, read from
@@ -56,7 +58,11 @@ func runItemAll(eng *engine.Engine, out io.Writer, asJSON bool) error {
 	for _, d := range m.Docks {
 		for _, b := range d.Bays {
 			if b.Item != "" {
-				rows = append(rows, itemRow{Dock: d.Name, Bay: b.ID, Item: b.Item, Role: b.Role, State: workState(&b)})
+				row := itemRow{Dock: d.Name, Bay: b.ID, Item: b.Item, Role: b.Role, State: workState(&b)}
+				if b.CloseBlocked != nil {
+					row.CloseBlocked = b.CloseBlocked.Short()
+				}
+				rows = append(rows, row)
 			}
 		}
 	}
@@ -155,7 +161,7 @@ func newBayItemCmd() *cobra.Command {
 		Short: "Read or set the docket item a bay works on",
 		Long: `Read or set the name of the docket item a bay works on. The name uses
 lower-case letters, digits and hyphens. Bay does not check that docket has
-such an item.
+such an item, but refuses one that docket has as closed.
 
 An item has at most one primary bay: a bay with the item and no role.
 Another bay of the item needs a role (--role).

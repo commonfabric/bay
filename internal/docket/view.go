@@ -771,6 +771,17 @@ func (v *View) selectKeepingMark(dock, window string) {
 }
 
 func (v *View) Show(row Row, focus bool) (note string, err error) {
+	return v.show(row, focus, "")
+}
+
+// ShowPage shows, on the right side, what a shell command draws in the
+// record window.
+func (v *View) ShowPage(row Row, command string) error {
+	_, err := v.show(row, false, command)
+	return err
+}
+
+func (v *View) show(row Row, focus bool, command string) (note string, err error) {
 	if started, err := v.ensureAux(); err != nil {
 		return "", err
 	} else if started {
@@ -787,7 +798,7 @@ func (v *View) Show(row Row, focus bool) (note string, err error) {
 	}
 	window, dock, dir := "", "", ""
 	switch {
-	case v.Page || row.Area:
+	case v.Page || row.Area || command != "":
 		// The status page is shown below, in the record window.
 	case row.Desk:
 		if !v.has(deskTarget) {
@@ -810,8 +821,10 @@ func (v *View) Show(row Row, focus bool) (note string, err error) {
 	}
 	record := v.windowID(recordTarget)
 	if window == "" {
-		item := strings.Fields(row.Name)[0]
-		if _, err := v.Tmux("respawn-window", "-k", "-t", recordTarget, v.StatusCommand(item)); err != nil {
+		if command == "" {
+			command = v.StatusCommand(strings.Fields(row.Name)[0])
+		}
+		if _, err := v.Tmux("respawn-window", "-k", "-t", recordTarget, command); err != nil {
 			return "", fmt.Errorf("show the status page: %w", err)
 		}
 		window = record

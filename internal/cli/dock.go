@@ -429,7 +429,7 @@ func newDockCloseFinishCmd() *cobra.Command {
 // The helper's output goes to a temporary file and is copied to
 // standard error once the helper exits.
 func finishDockClose(eng *engine.Engine, name string) error {
-	exe, err := os.Executable()
+	exe, err := selfProgram()
 	if err != nil {
 		eng.DockCloseFinish(name)
 		return nil
