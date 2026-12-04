@@ -348,8 +348,8 @@ func (m *Mock) Head(path string) (string, error) {
 	return m.repo(path).head, nil
 }
 
-func (m *Mock) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error) {
-	m.record("IgnoredFiles", append([]string{path}, rebuildable.Dirs...)...)
+func (m *Mock) IgnoredFiles(path string, except Except) (Ignored, error) {
+	m.record("IgnoredFiles", append([]string{path}, except.Patterns...)...)
 	return m.repo(path).ignoredFiles, m.repo(path).ignoredErr
 }
 

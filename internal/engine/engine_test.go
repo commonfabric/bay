@@ -4621,12 +4621,12 @@ func TestSyncAll_IgnoredFilesKeepAnEmptiedBay(t *testing.T) {
 }
 
 // Every way an emptied bay is checked passes the dock's checkout.
-type seesRebuildable struct {
+type seesExcept struct {
 	*git.Mock
-	got *git.Rebuildable
+	got *git.Except
 }
 
-func (s seesRebuildable) IgnoredFiles(path string, r git.Rebuildable) (git.Ignored, error) {
+func (s seesExcept) IgnoredFiles(path string, r git.Except) (git.Ignored, error) {
 	*s.got = r
 	return s.Mock.IgnoredFiles(path, r)
 }
@@ -4637,8 +4637,8 @@ func TestIgnored_ComparesWithTheDocksCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got git.Rebuildable
-	eng.Git = seesRebuildable{eng.Git.(*git.Mock), &got}
+	var got git.Except
+	eng.Git = seesExcept{eng.Git.(*git.Mock), &got}
 	m, _ := eng.LoadManifest()
 	dock := m.FindDock("labs")
 	if _, err := eng.Ignored(dock, bay, false); err != nil {

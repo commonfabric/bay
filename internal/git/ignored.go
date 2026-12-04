@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -24,11 +25,11 @@ type Ignored struct {
 	Hash  string   // of the files' names and content
 }
 
-// Rebuildable says which ignored things can be made again.
-type Rebuildable struct {
-	// Dirs are the names of folders that a build or an install makes, at
-	// any depth.
-	Dirs []string
+// Except says which ignored things may be deleted with a worktree.
+type Except struct {
+	// Patterns, in gitignore's syntax and relative to the worktree's root,
+	// name what may be deleted.
+	Patterns []string
 	// Files are the whole content of files at the worktree's root.
 	Files map[string]string
 	// Checkout is the checkout that files are copied from into a new
@@ -45,21 +46,25 @@ type Rebuildable struct {
 // content.
 const maxHashed = 64 << 20
 
-// IgnoredFiles finds what git ignores in a worktree, apart from what can be
-// made again. A folder with a rebuildable name counts as one only when it
-// is a folder, not a symlink, git tracks nothing in it, and it holds no git
-// repository. A nested repository, and a submodule that is checked out, are
-// counted, because their commits may be nowhere else.
-func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error) {
+// IgnoredFiles finds what git ignores in a worktree, apart from what may be
+// deleted. A pattern that matches a folder excepts it only when git tracks
+// nothing in it, and when each git repository in it would lose nothing: it
+// has no uncommitted file that no pattern matches, no operation begun, no
+// commit on its HEAD, a local branch or its stash that its remote does not
+// hold, and no commit that only its logs name, and its log is whole. A
+// submodule that is checked out is counted, because its commits may be
+// nowhere else.
+func (r *Real) IgnoredFiles(path string, except Except) (Ignored, error) {
+	ps, err := CompilePatterns(except.Patterns)
+	if err != nil {
+		return Ignored{}, err
+	}
 	tracked, err := gitOutput(path, "ls-files", "-z", "--stage")
 	if err != nil {
 		return Ignored{}, err
 	}
-	s := scan{root: path, dirs: map[string]bool{}, tracked: map[string]bool{}, hash: sha256.New(), noHash: rebuildable.NoHash,
-		checkout: rebuildable.Checkout, include: rebuildable.Include}
-	for _, name := range rebuildable.Dirs {
-		s.dirs[name] = true
-	}
+	s := scan{r: r, root: path, ps: ps, tracked: map[string]bool{}, checked: map[string]string{}, hash: sha256.New(), noHash: except.NoHash,
+		checkout: except.Checkout, include: except.Include}
 	var submodules []string
 	for entry := range strings.SplitSeq(tracked, "\x00") {
 		info, name, ok := strings.Cut(entry, "\t")
@@ -87,7 +92,7 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 	sort.Strings(names)
 	var found Ignored
 	for _, name := range names {
-		if want, ok := rebuildable.Files[name]; ok {
+		if want, ok := except.Files[name]; ok {
 			same, err := s.holds(name, want)
 			if err != nil {
 				return Ignored{}, err
@@ -96,7 +101,8 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 				continue
 			}
 		}
-		in, err := s.inRebuildable(name)
+		s.why = nil
+		in, err := s.inExcepted(name)
 		if err != nil {
 			return Ignored{}, err
 		}
@@ -113,6 +119,9 @@ func (r *Real) IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, erro
 		found.Count += n
 		if dir {
 			name = fmt.Sprintf("%s/ (%d)", name, n)
+		}
+		if len(s.why) > 0 {
+			name += ": " + strings.Join(s.why, "; ")
 		}
 		found.Names = append(found.Names, name)
 	}
@@ -138,9 +147,12 @@ func ignoredNames(path string) ([]string, error) {
 }
 
 type scan struct {
+	r       *Real
 	root    string
-	dirs    map[string]bool // rebuildable names
-	tracked map[string]bool // folders git tracks something in
+	ps      *Patterns
+	tracked map[string]bool   // folders git tracks something in
+	checked map[string]string // matched folders: why one may not be deleted, or ""
+	why     []string          // why matched folders of the name being counted were counted
 	hash    hash.Hash
 	noHash  bool
 
@@ -237,40 +249,167 @@ func (s *scan) holds(name, want string) (bool, error) {
 	return string(data) == want, err
 }
 
-// inRebuildable reports whether name is, or is in, a rebuildable folder.
-func (s *scan) inRebuildable(name string) (bool, error) {
-	for dir := name; dir != "." && dir != ""; dir = filepath.Dir(dir) {
-		if ok, err := s.rebuildable(dir); ok || err != nil {
+// inExcepted reports whether a path that git lists as ignored may be
+// deleted, by itself or by a folder it is in.
+func (s *scan) inExcepted(name string) (bool, error) {
+	for i := 0; i <= len(name); i++ {
+		if i < len(name) && name[i] != '/' {
+			continue
+		}
+		rel := name[:i]
+		info, err := os.Lstat(filepath.Join(s.root, rel))
+		if err != nil {
+			return false, err
+		}
+		ok, err := s.excepted(rel, info.IsDir())
+		if ok || err != nil {
 			return ok, err
 		}
 	}
 	return false, nil
 }
 
-// rebuildable reports whether name is a folder that can be made again.
-func (s *scan) rebuildable(name string) (bool, error) {
-	if !s.dirs[filepath.Base(name)] || s.tracked[name] {
+// excepted reports whether the patterns let a path be deleted, apart from
+// the folders it is in.
+func (s *scan) excepted(rel string, isDir bool) (bool, error) {
+	if !s.ps.MatchHere(filepath.ToSlash(rel), isDir) {
 		return false, nil
 	}
-	info, err := os.Lstat(filepath.Join(s.root, name))
-	if err != nil {
-		return false, err
+	if !isDir {
+		return true, nil
 	}
-	if !info.IsDir() {
+	if s.tracked[rel] {
 		return false, nil
 	}
-	found := false
-	err = filepath.WalkDir(filepath.Join(s.root, name), func(p string, d fs.DirEntry, err error) error {
+	why, err := s.losesRepository(rel)
+	if why != "" {
+		s.why = append(s.why, why)
+	}
+	return why == "" && err == nil, err
+}
+
+// losesRepository says why deleting a folder would lose what a git
+// repository in it holds, or "" when it would lose nothing.
+func (s *scan) losesRepository(dir string) (string, error) {
+	if why, ok := s.checked[dir]; ok {
+		return why, nil
+	}
+	why := ""
+	err := filepath.WalkDir(filepath.Join(s.root, dir), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if isRepository(p, d) {
-			found = true
+		if !isRepository(p, d) {
+			return nil
+		}
+		repo, err := filepath.Rel(s.root, filepath.Dir(p))
+		if err != nil {
+			return err
+		}
+		if lost := s.loses(repo, d); lost != "" {
+			why = "the repository " + filepath.ToSlash(repo) + " " + lost
 			return fs.SkipAll
+		}
+		if d.IsDir() {
+			return fs.SkipDir
 		}
 		return nil
 	})
-	return !found, err
+	if err != nil {
+		return "", err
+	}
+	s.checked[dir] = why
+	return why, nil
+}
+
+// loses says what removing a repository would lose, or "" when it would
+// lose nothing. A file in it that a pattern matches, apart from the folders
+// the repository is in, may be lost.
+func (s *scan) loses(repo string, mark fs.DirEntry) string {
+	if mark.Name() != ".git" {
+		return "cannot be checked"
+	}
+	path := filepath.Join(s.root, repo)
+	failed := func(err error) string { return "cannot be checked: " + firstLine(err.Error()) }
+	// git looks in the folders above one that is not a repository.
+	top, err := gitOutput(path, "rev-parse", "--path-format=absolute", "--show-toplevel")
+	if err != nil {
+		return "cannot be checked"
+	}
+	if same, err := sameFolder(top, path); err != nil || !same {
+		return "cannot be checked"
+	}
+	changes, err := s.r.Changes(path, "HEAD")
+	if err != nil {
+		return failed(err)
+	}
+	prefix := filepath.ToSlash(repo) + "/"
+	for _, name := range changes.Names {
+		if !s.matchBelow(prefix, name) {
+			return "has uncommitted files"
+		}
+	}
+	doing, err := s.r.Doing(path)
+	if err != nil {
+		return failed(err)
+	}
+	if doing != "" {
+		return "has a " + doing + " begun"
+	}
+	left, err := s.r.LeftBehind(path)
+	if err != nil {
+		return failed(err)
+	}
+	if slices.Contains(left, NoLog) {
+		return "has no whole log"
+	}
+	if len(left) > 0 {
+		return "has commits that only its log names"
+	}
+	refs, err := gitOutput(path, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/stash")
+	if err != nil {
+		return failed(err)
+	}
+	for _, rev := range append([]string{"HEAD"}, strings.Fields(refs)...) {
+		held, err := s.r.Held(path, rev)
+		if err != nil {
+			return failed(err)
+		}
+		if !held {
+			return "has commits its remote does not hold"
+		}
+	}
+	return ""
+}
+
+// matchBelow reports whether the patterns match a path in a repository,
+// leaving out the folders that hold the repository.
+func (s *scan) matchBelow(prefix, name string) bool {
+	for i := 0; i < len(name); i++ {
+		if name[i] == '/' && s.ps.MatchHere(prefix+name[:i], true) {
+			return true
+		}
+	}
+	return s.ps.MatchHere(prefix+name, false)
+}
+
+// sameFolder reports whether two paths name the same folder.
+func sameFolder(a, b string) (bool, error) {
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	ib, err := os.Stat(b)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(ia, ib), nil
+}
+
+// firstLine is the first line of a message.
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return line
 }
 
 // isRepository reports whether an entry marks its folder as a repository,
@@ -304,7 +443,7 @@ func (s *scan) count(name string) (n int, dir bool, err error) {
 		if d.IsDir() {
 			dir = dir || p == top
 			if p != top {
-				ok, err := s.rebuildable(rel)
+				ok, err := s.excepted(rel, true)
 				if err != nil {
 					return err
 				}
@@ -313,6 +452,15 @@ func (s *scan) count(name string) (n int, dir bool, err error) {
 				}
 			}
 			return nil
+		}
+		if p != top {
+			ok, err := s.excepted(rel, false)
+			if err != nil {
+				return err
+			}
+			if ok {
+				return nil
+			}
 		}
 		same, err := s.isCopy(rel, d)
 		if err != nil {

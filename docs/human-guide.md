@@ -509,31 +509,44 @@ was given the item, for each bay that:
 - has its windows in tmux, if it has any recorded. A bay whose windows
   tmux does not have, as after a reboot, is kept as `session unknown`
   until `bay recover` brings them back or the bay is closed by hand;
-- holds no file that git ignores, such as `.env` or a folder of results.
-  Folders that are made again do not count: `.venv`, `node_modules`,
-  `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`, at any
-  depth, and those named as below. One that is a symlink, that git tracks
-  a file in, or that holds a git repository counts all the same.
-  `CLAUDE.local.md` at the root does not count while it holds only what
-  bay wrote. A file that the
-  `.worktreeinclude` of the dock's checkout matches does not count while
-  it is the same, byte for byte, as the checkout's file is now. One that
-  was edited in the bay counts, and so does one whose file in the
-  checkout has changed or is gone since.
+- holds no file that git ignores, such as `.env` or a folder of results,
+  apart from what may be deleted with the bay:
+  - what the bayignore patterns below match. Folders that are made again
+    are matched without any setting: `.venv`, `node_modules`,
+    `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`, at
+    any depth. A matched folder still counts when it is a symlink, or git
+    tracks a file in it. A matched folder that holds a git repository
+    counts unless that repository would lose nothing: it has no
+    uncommitted file that no pattern matches, no rebase or merge begun,
+    no commit on its HEAD, a local branch or its stash that its remote
+    does not hold, and no commit that only its log names, and its log is
+    whole. When it counts, the reason is named, as in
+    `vendor/labs/ (2140): the repository vendor/labs has uncommitted files`;
+  - `CLAUDE.local.md` at the root, while it holds only what bay wrote;
+  - a file that the `.worktreeinclude` of the dock's checkout matches,
+    while it is the same, byte for byte, as the checkout's file is now.
+    One that was edited in the bay counts, and so does one whose file in
+    the checkout has changed or is gone since.
 
-To name more folders that are made again, list them for the dock in
-bay's config:
+What else may be deleted is written as patterns in the syntax of
+`.gitignore`. A pattern can name a single file (`/bay` at the root), a
+folder at any depth (`target/`), a path (`vendor/labs/`) or a glob
+(`*.log`), and a line that begins with `!` takes a match back. A pattern
+only ever lets go of a file that git already ignores. List the patterns
+for a dock in bay's config:
 
 ```toml
 [docks.loom]
-rebuildable = ["target", ".tox"]
+bayignore = [".python-runtime/", "vendor/labs/", "vendor/labs/deno.json"]
 ```
 
-A repository can name them in its `.bay.toml`, as
-`rebuildable = ["target"]`. That file is used only when the dock trusts
-it (`trust_repo_bay_toml = true`), and is read from the dock's checkout,
-not from the bay. A name is one folder's name, with no `/` and no `*`.
-A name that is not valid keeps the bay, shown as `check failed`.
+A repository can list them, one to a line, in a `.bayignore` file at its
+root. That file is used only when the dock trusts the repository's files
+(`trust_repo_bay_toml = true`). It is read from the dock's checkout, not
+from the bay, so a bay's branch cannot add to it, and a bay made from an
+old commit without the file is treated by the checkout's file as it is
+now. A pattern that cannot be read keeps the bay, shown as
+`check failed`.
 
 A bay that fails is kept with the reason, and is tried again within a
 minute, and less often, up to every 15 minutes, while nothing in it
@@ -780,6 +793,10 @@ codex = ["--full-auto"]                        # per-dock agent args override
 [docks.dev.launch_agent_args]
 codex = ["--model", "o3"]                      # per-dock launch-only args
 ```
+
+`bayignore = [...]` under `[docks.<name>]` lists patterns of git-ignored
+files that may be deleted with a bay when its item closes; see
+[Closing a docket item](#closing-a-docket-item).
 
 ### Auto-descriptions (optional)
 

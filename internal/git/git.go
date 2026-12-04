@@ -78,8 +78,8 @@ type Interface interface {
 	// Head returns the commit HEAD names.
 	Head(path string) (string, error)
 	// IgnoredFiles finds what git ignores in a worktree, apart from what
-	// can be made again.
-	IgnoredFiles(path string, rebuildable Rebuildable) (Ignored, error)
+	// may be deleted.
+	IgnoredFiles(path string, except Except) (Ignored, error)
 	// LeftBehind names the commits and local branches that were checked out
 	// at path, that HEAD is no longer on, and whose work is nowhere else.
 	// It names NoLog when git has no log to tell from.

@@ -57,15 +57,15 @@ func shown(names []string) []string {
 }
 
 // Ignored finds what git ignores in the bay's worktree, apart from what
-// can be made again. Without hash the files' content is not read.
+// may be deleted. Without hash the files' content is not read.
 func (e *Engine) Ignored(dock *manifest.Dock, bay *manifest.Bay, hash bool) (git.Ignored, error) {
-	dirs, err := config.Rebuildable(e.Config, dock.Name, config.ExpandPath(dock.Path))
+	patterns, err := config.Bayignore(e.Config, dock.Name, config.ExpandPath(dock.Path))
 	if err != nil {
 		return git.Ignored{}, err
 	}
-	return e.Git.IgnoredFiles(bay.Path, git.Rebuildable{
-		Dirs:   dirs,
-		NoHash: !hash,
+	return e.Git.IgnoredFiles(bay.Path, git.Except{
+		Patterns: patterns,
+		NoHash:   !hash,
 		// What bay new and dock sync copy.
 		Checkout: config.ExpandPath(dock.Path),
 		Include:  worktreeIncludeName,
