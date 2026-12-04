@@ -151,8 +151,9 @@ func (m *Monitor) SetEngine(e *engine.Engine) {
 }
 
 // CleanupInterval is the least time from the start of one cleanup of closed
-// items' bays to the start of the next.
-const CleanupInterval = 60 * time.Second
+// items' bays to the start of the next. It is less than the monitor's tick
+// of 3 seconds, so that with that tick a cleanup can start at every tick.
+const CleanupInterval = 2 * time.Second
 
 // SetCleanup sets what closes the bays of closed items. Nothing does when
 // it is not set.

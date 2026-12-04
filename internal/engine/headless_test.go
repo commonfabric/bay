@@ -233,7 +233,7 @@ func TestACloseThatWaitsForTheLockChecksAfterIt(t *testing.T) {
 				}
 			}()
 			time.Sleep(500 * time.Millisecond)
-			appear(g, bay.Path)
+			g.Change(func() { appear(g, bay.Path) })
 			release()
 			if err := <-done; err == nil || len(g.RemovedWorktrees()) != 0 {
 				t.Errorf("closed what appeared while it waited: %v, %d removed", err, len(g.RemovedWorktrees()))

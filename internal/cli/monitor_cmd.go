@@ -76,11 +76,13 @@ func itemCleanup(manifestFile string) func() {
 	if err != nil {
 		return nil
 	}
+	cache := &docket.ItemCache{}
 	c := &cleanup.Cleaner{
-		Engine: eng,
-		System: occupant.RealSystem{},
-		Items:  func() (map[string]docket.Item, error) { return docket.LoadItems(stateDir) },
-		Now:    time.Now,
+		Engine:    eng,
+		System:    occupant.RealSystem{},
+		Items:     func() (map[string]docket.Item, error) { return docket.LoadItems(stateDir) },
+		PassItems: func() (map[string]docket.Item, error) { return cache.Load(stateDir) },
+		Now:       time.Now,
 	}
 	return c.Run
 }

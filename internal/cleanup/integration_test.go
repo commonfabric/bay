@@ -465,6 +465,8 @@ func TestIntegration_ARemovalThatWasNotFinishedIsFinished(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 	w.edit(w.bay.ID, func(b *manifest.Bay) { b.RemovingSince = time.Now().Unix() - 1000 })
+	// A kept bay is looked at again a minute later; a new cleaner looks now.
+	w.c = w.cleaner()
 	w.gone()
 }
 
