@@ -16,6 +16,7 @@ import (
 	"time"
 
 	baygit "github.com/commonfabric/bay/internal/git"
+	"github.com/commonfabric/bay/internal/headless"
 )
 
 func main() {
@@ -37,6 +38,10 @@ func main() {
 		}
 	case "codex":
 		err = fixtureCodex(dir, os.Args[1:])
+	case "claude":
+		// A Claude round gets only listed variables. The fixture's
+		// folder holds PATH's one folder.
+		err = fixtureClaude(filepath.Dir(os.Getenv("PATH")), os.Args[1:])
 	case "load-gate":
 		err = fixtureGate(dir, os.Args[1:])
 	default:
@@ -209,6 +214,43 @@ func appendGitLog(dir, line string) {
 	}
 	defer file.Close()
 	fmt.Fprintln(file, line)
+}
+
+func fixtureClaude(dir string, args []string) error {
+	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--restricted", "--safe-mode",
+		"--no-session-persistence",
+		"--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk",
+		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
+		"--settings", `{"disableAllHooks":true}`, "--disallowedTools", "mcp__*", "--model", "model-test"}
+	if !slices.Equal(args, want) {
+		return fmt.Errorf("unexpected Claude args %q", args)
+	}
+	for _, item := range os.Environ() {
+		if name, _, _ := strings.Cut(item, "="); !headless.ClaudeEnvAllowed(name) {
+			return fmt.Errorf("%s was inherited", name)
+		}
+	}
+	if os.Getenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") != "1" {
+		return fmt.Errorf("nonessential traffic was not turned off")
+	}
+	brief, err := os.ReadFile(filepath.Join(dir, "brief"))
+	if err != nil {
+		return err
+	}
+	if input, err := io.ReadAll(os.Stdin); err != nil || !slices.Equal(input, brief) {
+		return fmt.Errorf("stdin did not match the brief: %v", err)
+	}
+	fmt.Println(`{"type":"system","subtype":"init","session_id":"claude-session","tools":["Glob","Grep","Read"]}`)
+	if err := fixtureWait(dir, "release"); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "claude-error")); err == nil {
+		fmt.Println(`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"partial claude result","session_id":"claude-session"}`)
+		os.Exit(1)
+	}
+	fmt.Println(`{"type":"assistant","session_id":"claude-session"}`)
+	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"result":"claude result\n","session_id":"claude-session"}`)
+	return nil
 }
 
 func fixtureImplement(dir, mode, clone string) error {
