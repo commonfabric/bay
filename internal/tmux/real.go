@@ -128,7 +128,8 @@ func (r *Real) RenameSession(oldName string, newName string) error {
 // noServer reports whether err is tmux finding no server to ask.
 func noServer(err error) bool {
 	msg := err.Error()
-	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") || strings.Contains(msg, "no sessions")
+	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") ||
+		strings.Contains(msg, "server exited unexpectedly") || strings.Contains(msg, "no sessions")
 }
 
 func resolveSessionTarget(name string) (string, error) {
@@ -175,7 +176,7 @@ func (r *Real) GetSessionOption(session string, option string) (string, error) {
 	// tmux not answering, or the session going while it was read.
 	out, err := run("show-options", "-q", "-t", target, "-v", option)
 	if err != nil {
-		if strings.Contains(err.Error(), "can't find session") || strings.Contains(err.Error(), "no server running") {
+		if strings.Contains(err.Error(), "can't find session") || noServer(err) {
 			return "", nil
 		}
 		return "", err
