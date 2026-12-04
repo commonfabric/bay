@@ -6,6 +6,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // openingResult is how editing the opening of a second session ended. file
@@ -116,7 +117,7 @@ func openingInPopup(req docket.StartRequest) openingResult {
 	}
 	return editOpening(req, secondPrompt(item.Name, req.Role, primary), func(file string) error {
 		title := " opening of the " + req.Role + " session on " + item.Name + " "
-		_, err := realTmux("display-popup", "-E", "-T", title, "-w", "80%", "-h", "60%", editor+" "+shellQuote(file))
+		_, err := realTmux("display-popup", "-E", "-T", tmux.FormatText(title), "-w", "80%", "-h", "60%", editor+" "+shellQuote(file))
 		return err
 	})
 }

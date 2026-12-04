@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const messageCommand = "display-message"
@@ -49,6 +50,49 @@ const ViewSession = "_docket"
 const PastList = "#{?#{==:#{client_session}," + ViewSession + "}," +
 	"#{S:#{?#{==:#{session_name}," + ViewSession + "}," +
 	"#{W:#{P:#{?#{&&:#{pane_at_left},#{!=:#{window_zoomed_flag},1}},#{R: ,#{pane_width}} ,}}},}},}"
+
+// FormatText returns text that tmux draws as it is where it reads a
+// format, such as a popup's title. tmux reads # there as the start of a
+// format. Where it draws the text, it halves a run of # twice, rounding
+// up, except a run directly before [, which it halves once. A run of #
+// is written four times as long, or twice as long before [. tmux shows
+// nothing for a control character, and a format character such as U+202E
+// changes how the text around it is shown; each is written \u{hex}. The
+// zero-width joiner and non-joiner, which emoji and some scripts need, are
+// left as they are.
+func FormatText(text string) string {
+	var b strings.Builder
+	runes := []rune(text)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case r == '#':
+			n := 1
+			for i+n < len(runes) && runes[i+n] == '#' {
+				n++
+			}
+			i += n - 1
+			if i+1 < len(runes) && runes[i+1] == '[' {
+				n *= 2
+			} else {
+				n *= 4
+			}
+			b.WriteString(strings.Repeat("#", n))
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d':
+			fmt.Fprintf(&b, `\u{%x}`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// MessageText returns text that display-message draws as it is. A message
+// is a format in which tmux also reads % as the start of a time, as
+// strftime does. The text is as FormatText gives it, with a % doubled.
+func MessageText(text string) string {
+	return strings.ReplaceAll(FormatText(text), "%", "%%")
+}
 
 // MessageArgs returns the tmux command that shows a person a message,
 // given its text, which tmux reads as a format, and display-message's
