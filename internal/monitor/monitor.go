@@ -984,18 +984,31 @@ func StatusPathFor(pidPath string) string {
 	return filepath.Join(filepath.Dir(pidPath), "monitor-status.json")
 }
 
+// startSlack is how much later than the status file's start time a
+// monitor's process may be found to have started. It covers the rounding
+// of the process start time.
+const startSlack = time.Second
+
 // unlockedMonitor reports whether the PID file and the runtime status file
-// beside it name the same live process.
+// beside it name the same live process, and that process started no later
+// than the monitor the status file describes. A process given the PID of a
+// monitor that died without removing its files started later. Where the
+// start of a process cannot be read, the process is not taken for a
+// monitor.
 func unlockedMonitor(pidPath string) bool {
 	pid, err := ReadPIDFile(pidPath)
 	if err != nil {
 		return false
 	}
 	status, err := ReadRuntimeStatus(StatusPathFor(pidPath))
-	if err != nil || status.PID != pid {
+	if err != nil || status.PID != pid || status.StartedAt.IsZero() {
 		return false
 	}
-	return syscall.Kill(pid, syscall.Signal(0)) == nil
+	if syscall.Kill(pid, syscall.Signal(0)) != nil {
+		return false
+	}
+	started, err := processStart(pid)
+	return err == nil && !started.After(status.StartedAt.Add(startSlack))
 }
 
 // pidAlive reports whether the process the PID file names is alive.
@@ -1090,11 +1103,12 @@ func RemovePIDFile(path string) error {
 // exit ends the process.
 var exit = os.Exit
 
-// CancelOnSignal calls cancel at the first SIGINT or SIGTERM, and ends the
-// process at once with status 1 at a second one. A removal that a second
+// CancelOnSignal calls cancel at the first SIGINT or SIGTERM. At a second
+// one it removes the runtime status file if the file names this process,
+// and ends the process at once with status 1. A removal that a second
 // signal cuts short was marked before it began, and a later cleanup pass
 // finishes it. The returned function stops listening for the signals.
-func CancelOnSignal(cancel context.CancelFunc, log io.Writer) (stop func()) {
+func (m *Monitor) CancelOnSignal(cancel context.CancelFunc, log io.Writer) (stop func()) {
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
 	done := make(chan struct{})
@@ -1108,6 +1122,9 @@ func CancelOnSignal(cancel context.CancelFunc, log io.Writer) (stop func()) {
 		select {
 		case sig := <-ch:
 			fmt.Fprintf(log, "%s %v while stopping: exiting at once\n", time.Now().Format(time.RFC3339), sig)
+			if m.runtimeStatusPath != "" {
+				m.removeOwnRuntimeStatus()
+			}
 			exit(1)
 		case <-done:
 		}

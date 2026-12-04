@@ -39,7 +39,7 @@ func TestMonitorStandIn(t *testing.T) {
 	pidPath := filepath.Join(dir, "monitor.pid")
 	m := New(nil, "", "", pidPath, 3600)
 	if mode == "unlocked" {
-		status := RuntimeStatus{Schema: runtimeStatusSchema, PID: os.Getpid(), Version: "main"}
+		status := RuntimeStatus{Schema: runtimeStatusSchema, PID: os.Getpid(), Version: "main", StartedAt: time.Now()}
 		if err := WriteRuntimeStatusAtomic(StatusPathFor(pidPath), status); err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestMonitorStandIn(t *testing.T) {
 		m.SetCleanup(func() { time.Sleep(time.Hour) })
 		m.dispatchCleanup(time.Now())
 		ctx, cancel := context.WithCancel(context.Background())
-		defer CancelOnSignal(cancel, os.Stderr)()
+		defer m.CancelOnSignal(cancel, os.Stderr)()
 		ready()
 		_ = m.Run(ctx)
 	}
@@ -231,17 +231,23 @@ func TestRunning_CountsALiveProcessThatBothFilesName(t *testing.T) {
 	if Running(pidPath) {
 		t.Error("running with no status file")
 	}
-	write := func(statusPID int) {
-		status := RuntimeStatus{Schema: runtimeStatusSchema, PID: statusPID}
+	// The monitor the status file describes started after the process.
+	startedAt := time.Now()
+	write := func(statusPID int, startedAt time.Time) {
+		status := RuntimeStatus{Schema: runtimeStatusSchema, PID: statusPID, StartedAt: startedAt}
 		if err := WriteRuntimeStatusAtomic(StatusPathFor(pidPath), status); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write(pid + 1)
+	write(pid+1, startedAt)
 	if Running(pidPath) {
 		t.Error("running with a status file that names another process")
 	}
-	write(pid)
+	write(pid, time.Time{})
+	if Running(pidPath) {
+		t.Error("running with a status file that gives no start")
+	}
+	write(pid, startedAt)
 	if !Running(pidPath) {
 		t.Error("not running with both files naming a live process and no lock file")
 	}
@@ -253,6 +259,62 @@ func TestRunning_CountsALiveProcessThatBothFilesName(t *testing.T) {
 	m.lock.Close()
 	if !Running(pidPath) {
 		t.Error("not running with both files naming a live process and a free lock")
+	}
+}
+
+// A monitor that died without removing its files leaves them naming its
+// PID. A process given that PID later started after the monitor did, and
+// is not taken for it: nothing counts it as running, and stop does not
+// signal it.
+func TestStop_LeavesAProcessThatWasGivenADeadMonitorsPID(t *testing.T) {
+	dir := t.TempDir()
+	pidPath := filepath.Join(dir, "monitor.pid")
+	monitorStarted := time.Now().Add(-time.Hour)
+	other := exec.Command("sleep", "30")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	pid := other.Process.Pid
+	if err := WritePIDFile(pidPath, pid); err != nil {
+		t.Fatal(err)
+	}
+	status := RuntimeStatus{Schema: runtimeStatusSchema, PID: pid, StartedAt: monitorStarted}
+	if err := WriteRuntimeStatusAtomic(StatusPathFor(pidPath), status); err != nil {
+		t.Fatal(err)
+	}
+	if Running(pidPath) {
+		t.Error("a process that started after the monitor is taken for it")
+	}
+	m := New(nil, "", "", pidPath, 1)
+	if err := m.Stop(); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("Stop: %v, want ErrNotRunning", err)
+	}
+	if err := other.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Errorf("the process was signalled: %v", err)
+	}
+}
+
+func TestProcessStart_IsWhenThisProcessStarted(t *testing.T) {
+	started, err := processStart(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now := time.Now(); started.After(now) || started.Before(now.Add(-time.Hour)) {
+		t.Errorf("processStart = %v, now %v", started, now)
+	}
+	child := exec.Command("sleep", "30")
+	before := time.Now()
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	got, err := processStart(child.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Before(before.Add(-startSlack)) || got.After(time.Now().Add(startSlack)) {
+		t.Errorf("child started %v, want between %v and now", got, before)
 	}
 }
 
@@ -365,9 +427,16 @@ func TestCancelOnSignal_CancelsAtTheFirstAndExitsAtTheSecond(t *testing.T) {
 	exited := make(chan int, 1)
 	exit = func(code int) { exited <- code }
 	t.Cleanup(func() { exit = os.Exit })
+	statusPath := filepath.Join(t.TempDir(), "monitor-status.json")
+	own := RuntimeStatus{Schema: runtimeStatusSchema, PID: os.Getpid()}
+	if err := WriteRuntimeStatusAtomic(statusPath, own); err != nil {
+		t.Fatal(err)
+	}
+	m := New(nil, "", "", "", 1)
+	m.SetRuntimeStatus(statusPath, "v1")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stop := CancelOnSignal(cancel, io.Discard)
+	stop := m.CancelOnSignal(cancel, io.Discard)
 	defer stop()
 	_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
 	select {
@@ -385,6 +454,9 @@ func TestCancelOnSignal_CancelsAtTheFirstAndExitsAtTheSecond(t *testing.T) {
 	case code := <-exited:
 		if code != 1 {
 			t.Errorf("exit status %d, want 1", code)
+		}
+		if _, err := os.Stat(statusPath); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("status file at the exit: %v, want it removed", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the second signal did not exit")

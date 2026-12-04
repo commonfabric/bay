@@ -129,7 +129,7 @@ func newMonitorRunCmd() *cobra.Command {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			defer monitor.CancelOnSignal(cancel, os.Stderr)()
+			defer mon.CancelOnSignal(cancel, os.Stderr)()
 
 			err = mon.Run(ctx)
 			// context.Canceled is the normal shutdown path (SIGINT/

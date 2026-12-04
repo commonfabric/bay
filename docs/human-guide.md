@@ -2042,10 +2042,14 @@ running and starts no other. A monitor started while another is exiting
 waits up to 10 seconds for it, then exits if it is still there. A
 monitor started by an earlier bay, which takes no lock, is seen as
 running while `monitor.pid` and `monitor-status.json` name the same live
-process, so `bay monitor stop` stops it and nothing starts a second
-monitor beside it. On a file system that cannot lock files, the monitor
-runs without the lock, says so once in `monitor.log`, and bay reads
-those two files instead. One monitor at a time is then not assured: two
+process, and that process started no later than the status file says the
+monitor did. A process that was later given the PID of a monitor that
+died is therefore not taken for it. `bay monitor stop` stops a monitor
+from an earlier bay, and nothing starts a second monitor beside it.
+
+On a file system that cannot lock files, the monitor runs without the
+lock, says so once in `monitor.log`, and bay reads those two files
+instead. One monitor at a time is then not assured: two
 bay commands started at the same moment can each start one.
 
 The background monitor does not hold the terminal or the output of the

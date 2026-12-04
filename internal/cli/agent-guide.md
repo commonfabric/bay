@@ -1623,7 +1623,8 @@ directory, and `status`, `start` and the automatic start before other
 commands decide by that lock whether a monitor runs. A monitor that
 holds no lock (one from an earlier bay, or on a file system that cannot
 lock files) counts as running while `monitor.pid` and
-`monitor-status.json` name the same live process; without file locks,
+`monitor-status.json` name the same live process and that process
+started no later than the status file's `started_at`; without file locks,
 one monitor at a time is not assured. `bay monitor start`
 prints `Monitor already running (pid N)` and starts nothing when one
 runs. `bay monitor stop` with no monitor running exits non-zero with
