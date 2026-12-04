@@ -1079,7 +1079,7 @@ func TestBayignoreComesFromConfig(t *testing.T) {
 		f.wantClosed()
 		args := strings.Join(f.git.Calls("IgnoredFiles")[0].Args, " ")
 		if !strings.Contains(args, "fromdock/") || !strings.Contains(args, "node_modules/") ||
-			strings.Contains(args, "/fromrepo") != trusted || strings.Contains(args, "frombay") {
+			!strings.Contains(args, "/fromrepo") || strings.Contains(args, "frombay") {
 			t.Errorf("trusted %v: %s", trusted, args)
 		}
 	}
