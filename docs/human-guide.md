@@ -2025,11 +2025,21 @@ heartbeat is old but the version and binary match, status still reports
 
 `bay monitor stop` waits up to 10 seconds for the monitor to exit, so a
 `bay monitor start` that follows it starts a new monitor. A monitor that
-is closing a bay finishes that first. If the monitor has not exited by
-then, `stop` says so and leaves `monitor.pid` in place. Only one monitor
-runs at a time: `bay monitor start` reports a monitor that is already
-running and starts no other, and a monitor started while another is
-exiting waits up to 10 seconds for it, then exits if it is still there.
+is stopping begins no further bay in a cleanup pass, and starts no
+removal. It finishes the check of the bay in hand, which can ask the
+remote and GitHub, and a removal it has already started. When that takes
+more than 10 seconds, `stop` reports that the monitor has not exited, and
+the monitor keeps `monitor.pid` until it does exit. Running
+`bay monitor stop` again ends it at once. A later cleanup pass finishes
+a removal cut short this way.
+
+Only one monitor runs at a time. A running monitor holds a lock on
+`monitor.lock`, next to `monitor.pid`, and bay decides whether a monitor
+runs by that lock. `bay monitor start` reports a monitor that is already
+running and starts no other. A monitor started while another is exiting
+waits up to 10 seconds for it, then exits if it is still there. On a
+file system that cannot lock files, the monitor runs without the lock,
+says so once in `monitor.log`, and bay reads `monitor.pid` instead.
 
 The background monitor does not hold the terminal or the output of the
 command that started it. Its error output goes to `monitor.log` in bay's

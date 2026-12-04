@@ -3,55 +3,151 @@ package monitor
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
-// startMonitorStandIn starts sh running script in place of a monitor,
-// writes its PID file, and returns a channel that is closed once the
-// process has exited and been reaped.
-func startMonitorStandIn(t *testing.T, pidPath, script string) (*exec.Cmd, <-chan struct{}) {
+const standInEnv = "BAY_TEST_MONITOR_STAND_IN" // the mode, then the directory
+
+// TestMonitorStandIn runs only as a child process of the tests below. It
+// stands in for a monitor: it holds the lock beside dir/monitor.pid, writes
+// its PID there, and writes dir/ready-<mode> once it holds the lock. Then:
+//
+//   - exits: at SIGINT, waits 300 ms and exits.
+//   - ignores: ignores SIGINT.
+//   - replaces: at SIGINT, writes another PID to the PID file, as a monitor
+//     started meanwhile would, and exits.
+//   - execs: execs itself in mode after-exec, which takes the lock again,
+//     and exits at SIGINT.
+//   - cleans: runs Run with a cleanup that never ends, and the signal
+//     handling of bay monitor run.
+func TestMonitorStandIn(t *testing.T) {
+	mode, dir, ok := strings.Cut(os.Getenv(standInEnv), ",")
+	if !ok {
+		t.Skip("child process only")
+	}
+	pidPath := filepath.Join(dir, "monitor.pid")
+	m := New(nil, "", "", pidPath, 3600)
+	if err := m.Lock(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePIDFile(pidPath, os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	ints := make(chan os.Signal, 1)
+	if mode == "ignores" {
+		signal.Ignore(syscall.SIGINT)
+	} else if mode != "cleans" {
+		signal.Notify(ints, syscall.SIGINT)
+	}
+	ready := func() {
+		if err := os.WriteFile(filepath.Join(dir, "ready-"+mode), []byte("ready"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch mode {
+	case "exits":
+		ready()
+		<-ints
+		time.Sleep(300 * time.Millisecond)
+	case "ignores":
+		ready()
+		time.Sleep(time.Hour)
+	case "replaces":
+		ready()
+		<-ints
+		_ = WritePIDFile(pidPath, 424242)
+	case "execs":
+		ready()
+		var env []string
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, standInEnv+"=") {
+				env = append(env, kv)
+			}
+		}
+		env = append(env, standInEnv+"=after-exec,"+dir)
+		t.Fatal(syscall.Exec(os.Args[0], os.Args, env))
+	case "after-exec":
+		ready()
+		<-ints
+	case "cleans":
+		m.SetCleanup(func() { time.Sleep(time.Hour) })
+		m.dispatchCleanup(time.Now())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer CancelOnSignal(cancel, os.Stderr)()
+		ready()
+		_ = m.Run(ctx)
+	}
+	os.Exit(0)
+}
+
+// standIn is a child process running TestMonitorStandIn.
+type standIn struct {
+	cmd     *exec.Cmd
+	dir     string
+	pidPath string
+}
+
+// startStandIn starts TestMonitorStandIn in mode and waits until it holds
+// the lock. The test does not reap it until reap is called, or the test
+// ends.
+func startStandIn(t *testing.T, mode string) *standIn {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", script)
-	cmd.Env = append(os.Environ(), "PIDFILE="+pidPath)
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMonitorStandIn$")
+	cmd.Env = append(os.Environ(), standInEnv+"="+mode+","+dir)
+	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
-		<-exited
+		_ = cmd.Wait()
 	})
-	if err := WritePIDFile(pidPath, cmd.Process.Pid); err != nil {
-		t.Fatal(err)
-	}
-	// The shell sets its trap before the test signals it.
-	time.Sleep(100 * time.Millisecond)
-	return cmd, exited
+	waitForFile(t, filepath.Join(dir, "ready-"+mode))
+	return &standIn{cmd: cmd, dir: dir, pidPath: filepath.Join(dir, "monitor.pid")}
 }
 
-func TestStop_WaitsForTheMonitorToExit(t *testing.T) {
-	pidPath := filepath.Join(t.TempDir(), "monitor.pid")
-	_, exited := startMonitorStandIn(t, pidPath,
-		`trap 'sleep 0.3; exit 0' INT; while :; do sleep 0.05; done`)
-	m := New(nil, "", "", pidPath, 1)
+// exited reports whether the stand-in has exited. A process that has
+// exited and is not reaped still answers signal 0, so this waits on it.
+func (s *standIn) exited(within time.Duration) bool {
+	done := make(chan struct{})
+	go func() { _ = s.cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(within):
+		return false
+	}
+}
+
+// The stand-in is not reaped: it stays a zombie of the test after it
+// exits, as a monitor does whose starter is still running.
+func TestStop_WaitsForTheMonitorToExitAndNotForItsReaping(t *testing.T) {
+	s := startStandIn(t, "exits")
+	m := New(nil, "", "", s.pidPath, 1)
+	start := time.Now()
 	if err := m.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	select {
-	case <-exited:
-	default:
-		t.Fatal("Stop returned while the monitor was still running")
+	if took := time.Since(start); took < 250*time.Millisecond {
+		t.Errorf("Stop returned after %s, before the monitor exited", took)
 	}
-	if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(s.pidPath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("PID file after Stop: %v, want it removed", err)
+	}
+	if running, _, _ := m.Status(); running {
+		t.Error("Status reports a monitor that has exited as running")
+	}
+	if !s.exited(5 * time.Second) {
+		t.Error("the stand-in is still running")
 	}
 }
 
@@ -59,29 +155,162 @@ func TestStop_KeepsThePIDFileOfAMonitorThatDoesNotExit(t *testing.T) {
 	old := StopWait
 	StopWait = 200 * time.Millisecond
 	t.Cleanup(func() { StopWait = old })
-	pidPath := filepath.Join(t.TempDir(), "monitor.pid")
-	cmd, _ := startMonitorStandIn(t, pidPath, `trap '' INT; while :; do sleep 0.05; done`)
-	m := New(nil, "", "", pidPath, 1)
-	err := m.Stop()
-	if err == nil {
+	s := startStandIn(t, "ignores")
+	m := New(nil, "", "", s.pidPath, 1)
+	if err := m.Stop(); err == nil {
 		t.Fatal("Stop returned no error for a monitor that kept running")
 	}
-	if pid, _ := ReadPIDFile(pidPath); pid != cmd.Process.Pid {
-		t.Errorf("PID file names %d, want %d, the monitor still running", pid, cmd.Process.Pid)
+	if pid, _ := ReadPIDFile(s.pidPath); pid != s.cmd.Process.Pid {
+		t.Errorf("PID file names %d, want %d, the monitor still running", pid, s.cmd.Process.Pid)
+	}
+	if running, _, _ := m.Status(); !running {
+		t.Error("Status reports the monitor still running as stopped")
 	}
 }
 
 func TestStop_LeavesThePIDFileOfAMonitorStartedMeanwhile(t *testing.T) {
-	pidPath := filepath.Join(t.TempDir(), "monitor.pid")
-	// The stand-in writes another PID, as a new monitor would, as it exits.
-	startMonitorStandIn(t, pidPath,
-		`trap 'echo 424242 >"$PIDFILE"; exit 0' INT; while :; do sleep 0.05; done`)
-	m := New(nil, "", "", pidPath, 1)
+	s := startStandIn(t, "replaces")
+	m := New(nil, "", "", s.pidPath, 1)
 	if err := m.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if pid, err := ReadPIDFile(pidPath); err != nil || pid != 424242 {
+	if pid, err := ReadPIDFile(s.pidPath); err != nil || pid != 424242 {
 		t.Errorf("PID file = %d, %v; want the new monitor's 424242", pid, err)
+	}
+}
+
+// A PID file whose process holds no lock names no monitor; the process
+// may be another program that was given the PID.
+func TestStop_SignalsNothingWhenNoMonitorHoldsTheLock(t *testing.T) {
+	dir := t.TempDir()
+	pidPath := filepath.Join(dir, "monitor.pid")
+	other := exec.Command("sleep", "30")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	if err := WritePIDFile(pidPath, other.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	m := New(nil, "", "", pidPath, 1)
+	if err := m.Stop(); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("Stop: %v, want ErrNotRunning", err)
+	}
+	if err := other.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Errorf("the other process was signalled: %v", err)
+	}
+	if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("PID file left behind: %v, want it removed", err)
+	}
+}
+
+// A second stop ends a monitor at once whose cleanup does not finish.
+func TestStop_ASecondStopEndsAMonitorThatIsStillCleaning(t *testing.T) {
+	old := StopWait
+	StopWait = 300 * time.Millisecond
+	t.Cleanup(func() { StopWait = old })
+	s := startStandIn(t, "cleans")
+	m := New(nil, "", "", s.pidPath, 1)
+	if err := m.Stop(); err == nil {
+		t.Fatal("the first Stop returned no error for a monitor still cleaning")
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatalf("the second Stop: %v", err)
+	}
+	if !s.exited(5 * time.Second) {
+		t.Error("the stand-in is still running")
+	}
+}
+
+// The lock is let go at an exec, and the new program takes it again.
+func TestLock_IsTakenAgainAfterAnExec(t *testing.T) {
+	s := startStandIn(t, "execs")
+	waitForFile(t, filepath.Join(s.dir, "ready-after-exec"))
+	if !Running(s.pidPath) {
+		t.Fatal("no monitor holds the lock after the exec")
+	}
+	if pid, _ := ReadPIDFile(s.pidPath); pid != s.cmd.Process.Pid {
+		t.Errorf("PID file names %d, want %d", pid, s.cmd.Process.Pid)
+	}
+	m := New(nil, "", "", s.pidPath, 1)
+	if err := m.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestStartDetached_ReapsTheChildWhenItExits(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "fake-bay")
+	script := "#!/bin/sh\necho \"$$\" >\"$(dirname \"$0\")/child.pid\"\n"
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := startDetached(exe, []string{exe}, filepath.Join(dir, "monitor.log")); err != nil {
+		t.Fatal(err)
+	}
+	pidFile := filepath.Join(dir, "child.pid")
+	waitForFile(t, pidFile)
+	pid, err := ReadPIDFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for syscall.Kill(pid, syscall.Signal(0)) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the child exited and is not reaped")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestRunning_IsWhetherTheLockIsHeld(t *testing.T) {
+	pidPath := filepath.Join(t.TempDir(), "monitor.pid")
+	if Running(pidPath) {
+		t.Error("running with no lock file")
+	}
+	m := New(nil, "", "", pidPath, 1)
+	if err := m.Lock(0); err != nil {
+		t.Fatal(err)
+	}
+	// A check does not hold back the next one.
+	for range 2 {
+		if !Running(pidPath) {
+			t.Error("not running while the lock is held")
+		}
+	}
+	m.lock.Close()
+	if Running(pidPath) {
+		t.Error("running after the lock was let go")
+	}
+}
+
+func TestCancelOnSignal_CancelsAtTheFirstAndExitsAtTheSecond(t *testing.T) {
+	exited := make(chan int, 1)
+	exit = func(code int) { exited <- code }
+	t.Cleanup(func() { exit = os.Exit })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := CancelOnSignal(cancel, io.Discard)
+	defer stop()
+	_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first signal did not cancel")
+	}
+	select {
+	case <-exited:
+		t.Fatal("exited at the first signal")
+	default:
+	}
+	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	select {
+	case code := <-exited:
+		if code != 1 {
+			t.Errorf("exit status %d, want 1", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second signal did not exit")
 	}
 }
 
@@ -149,7 +378,8 @@ func TestRun_LeavesAnotherMonitorsRuntimeStatus(t *testing.T) {
 func TestRun_FinishesARunningCleanupBeforeItReturns(t *testing.T) {
 	m := New(nil, "", "", "", 3600)
 	release := make(chan struct{})
-	m.SetCleanup(func() { <-release })
+	sawStop := false
+	m.SetCleanup(func() { <-release; sawStop = m.Stopping() })
 	m.dispatchCleanup(time.Now())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -165,6 +395,9 @@ func TestRun_FinishesARunningCleanupBeforeItReturns(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after the cleanup finished")
+	}
+	if !sawStop {
+		t.Error("the cleanup was not told that the monitor is stopping")
 	}
 }
 

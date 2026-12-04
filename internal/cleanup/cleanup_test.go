@@ -167,6 +167,29 @@ func (f *fixture) wantKept(kind string) *manifest.CloseBlock {
 
 func TestClosesACleanMergedBay(t *testing.T) { setup(t).wantClosed() }
 
+func TestAStoppingMonitorBeginsNoBay(t *testing.T) {
+	f := setup(t)
+	stopping := true
+	f.c.Stopping = func() bool { return stopping }
+	f.wantKept("")
+	if n := len(f.git.Calls("Fetch")); n > 0 {
+		t.Errorf("%d fetches after the stop", n)
+	}
+	stopping = false
+	f.wantClosed()
+}
+
+// A stop asked for while a bay is checked starts no removal of it.
+func TestAStopDuringTheChecksStartsNoRemoval(t *testing.T) {
+	f := setup(t)
+	asked := 0
+	f.c.Stopping = func() bool { asked++; return asked > 1 }
+	f.wantKept("")
+	if asked < 2 {
+		t.Fatalf("stopping asked %d times, want once before the bay and once before its removal", asked)
+	}
+}
+
 func TestLeavesItemsThatAreNotToBeCleanedUp(t *testing.T) {
 	for name, change := range map[string]func(*docket.Item){
 		"open":           func(i *docket.Item) { i.Status = "open" },

@@ -15,7 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -106,6 +108,7 @@ type Monitor struct {
 	cleanup   func()
 	cleaning  atomic.Bool
 	cleanups  sync.WaitGroup // the cleanup that runs, if one does
+	stopping  atomic.Bool    // set once Run's context is cancelled
 	cleanupAt time.Time
 
 	// lock is the file Lock locked. Holding it here keeps the file from
@@ -171,6 +174,10 @@ const CleanupInterval = 2 * time.Second
 // it is not set.
 func (m *Monitor) SetCleanup(run func()) { m.cleanup = run }
 
+// Stopping reports whether the monitor was asked to stop. A cleanup that
+// runs then begins no further bay.
+func (m *Monitor) Stopping() bool { return m.stopping.Load() }
+
 // dispatchCleanup starts the cleanup unless one runs or ran lately.
 func (m *Monitor) dispatchCleanup(now time.Time) {
 	if m.cleanup == nil || now.Sub(m.cleanupAt) < CleanupInterval || !m.cleaning.CompareAndSwap(false, true) {
@@ -207,7 +214,8 @@ func (m *Monitor) SetRuntimeStatus(path, version string) {
 }
 
 // Run is the main loop. It periodically checks all windows and exits when
-// ctx is cancelled. A cleanup that runs then is finished first, and the
+// ctx is cancelled. A cleanup that runs then begins no further bay, and
+// Run returns once it has finished. The
 // runtime status file is removed only while it names this process.
 func (m *Monitor) Run(ctx context.Context) error {
 	if m.runtimeStatusPath != "" {
@@ -229,6 +237,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			m.stopping.Store(true)
 			return ctx.Err()
 		case <-ticker.C:
 			// If the bay binary has been replaced, exec the new one
@@ -787,8 +796,8 @@ func (m *Monitor) LogPath() string {
 }
 
 // startDetached starts argv[0]=exe with stdin and stdout on /dev/null
-// and stderr on openLog(logPath), then releases it so it outlives the
-// caller.
+// and stderr on openLog(logPath). The child outlives the caller. While the
+// caller runs, it reaps the child when the child exits.
 func startDetached(exe string, argv []string, logPath string) error {
 	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
@@ -810,9 +819,7 @@ func startDetached(exe string, argv []string, logPath string) error {
 	if err != nil {
 		return fmt.Errorf("starting monitor process: %w", err)
 	}
-	if err := proc.Release(); err != nil {
-		return fmt.Errorf("releasing monitor process: %w", err)
-	}
+	go func() { _, _ = proc.Wait() }()
 	return nil
 }
 
@@ -837,28 +844,34 @@ func openLog(path string) *os.File {
 // StopWait is the longest time Stop waits for the monitor to exit.
 var StopWait = 10 * time.Second
 
-// Stop reads the PID file, sends SIGINT, and waits up to StopWait for the
-// process to exit. It then removes the PID file if the file still names
-// that process. A monitor that has not exited by then keeps its PID file,
-// and Stop returns an error that says so.
+// ErrNotRunning is returned by Stop when no monitor runs.
+var ErrNotRunning = errors.New("the monitor is not running")
+
+// Stop sends SIGINT to the running monitor and waits up to StopWait for it
+// to exit, that is, for its lock to be let go. It then removes the PID file
+// if the file still names that process. A monitor that has not exited by
+// then keeps its PID file, and Stop returns an error that says so. When no
+// monitor runs, Stop signals nothing, removes a PID file left behind, and
+// returns ErrNotRunning.
 func (m *Monitor) Stop() error {
-	pid, err := ReadPIDFile(m.pidPath)
-	if err != nil {
-		return fmt.Errorf("reading PID file: %w", err)
+	pid, pidErr := ReadPIDFile(m.pidPath)
+	if !Running(m.pidPath) {
+		if pidErr == nil {
+			_ = m.removePIDFileOf(pid)
+		}
+		return ErrNotRunning
 	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return fmt.Errorf("finding process %d: %w", pid, err)
+	if pidErr != nil {
+		return fmt.Errorf("a monitor runs, but its PID file cannot be read: %w", pidErr)
 	}
-	if err := proc.Signal(os.Interrupt); err != nil {
-		// Process may have already exited; try to clean up anyway.
-		_ = m.removePIDFileOf(pid)
+	if err := syscall.Kill(pid, syscall.SIGINT); err != nil {
 		return fmt.Errorf("sending signal to process %d: %w", pid, err)
 	}
 	deadline := time.Now().Add(StopWait)
-	for proc.Signal(syscall.Signal(0)) == nil {
+	for Running(m.pidPath) {
 		if time.Now().After(deadline) {
-			return fmt.Errorf("monitor (pid %d) was asked to stop and has not exited after %s", pid, StopWait)
+			return fmt.Errorf("monitor (pid %d) was asked to stop and has not exited after %s; "+
+				"run 'bay monitor stop' again to end it at once", pid, StopWait)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -876,18 +889,28 @@ func (m *Monitor) removePIDFileOf(pid int) error {
 
 // LockPath is the file a running monitor holds locked, in the same
 // directory as the PID file.
-func (m *Monitor) LockPath() string {
-	return filepath.Join(filepath.Dir(m.pidPath), "monitor.lock")
+func (m *Monitor) LockPath() string { return lockPathFor(m.pidPath) }
+
+func lockPathFor(pidPath string) string {
+	return filepath.Join(filepath.Dir(pidPath), "monitor.lock")
 }
 
 // ErrAnotherMonitor is returned by Lock when another monitor holds the
 // lock.
 var ErrAnotherMonitor = errors.New("another monitor is running")
 
+// lockUnsupported reports whether err says the file system cannot lock
+// files.
+func lockUnsupported(err error) bool {
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOLCK)
+}
+
 // Lock takes the lock that only one running monitor holds, waiting up to
 // wait for a monitor that is exiting to let it go. The lock is held until
 // the process exits or execs. Lock returns ErrAnotherMonitor if the lock
-// is still held after wait.
+// is still held after wait. Where the file system cannot lock files, Lock
+// writes a line saying so to the monitor's error output and returns nil,
+// and whether a monitor runs is then read from the PID file.
 func (m *Monitor) Lock(wait time.Duration) error {
 	path := m.LockPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -900,15 +923,23 @@ func (m *Monitor) Lock(wait time.Duration) error {
 	deadline := time.Now().Add(wait)
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
+		switch {
+		case err == nil:
 			m.lock = f
 			return nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+		case lockUnsupported(err):
+			f.Close()
+			w := m.log
+			if w == nil {
+				w = os.Stderr
+			}
+			fmt.Fprintf(w, "%s %s cannot be locked (%v); running without the lock, and the PID file says whether a monitor runs\n",
+				time.Now().Format(time.RFC3339), path, err)
+			return nil
+		case !errors.Is(err, syscall.EWOULDBLOCK):
 			f.Close()
 			return fmt.Errorf("locking %s: %w", path, err)
-		}
-		if time.Now().After(deadline) {
+		case time.Now().After(deadline):
 			f.Close()
 			return fmt.Errorf("%w: %s is locked", ErrAnotherMonitor, path)
 		}
@@ -916,23 +947,46 @@ func (m *Monitor) Lock(wait time.Duration) error {
 	}
 }
 
-// Status checks whether the monitor is running.
+// Running reports whether a monitor runs: whether a process holds the lock
+// beside pidPath. The kernel lets the lock go when its holder exits, so a
+// monitor that has exited and not yet been reaped does not count. Where the
+// lock cannot be read, Running reports whether the process the PID file
+// names is alive.
+func Running(pidPath string) bool {
+	f, err := os.Open(lockPathFor(pidPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return pidAlive(pidPath)
+	}
+	defer f.Close()
+	// A shared lock does not hold back another check, only a monitor
+	// taking its lock, which retries.
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return true
+	default:
+		return pidAlive(pidPath)
+	}
+}
+
+// pidAlive reports whether the process the PID file names is alive.
+func pidAlive(pidPath string) bool {
+	pid, err := ReadPIDFile(pidPath)
+	if err != nil {
+		return false
+	}
+	return syscall.Kill(pid, syscall.Signal(0)) == nil
+}
+
+// Status reports whether a monitor runs, and the PID its PID file names.
 func (m *Monitor) Status() (running bool, pid int, err error) {
-	pid, err = ReadPIDFile(m.pidPath)
-	if err != nil {
-		// No PID file means not running.
-		return false, 0, nil
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false, pid, nil
-	}
-	// On Unix, FindProcess always succeeds. Send signal 0 to check if alive.
-	err = proc.Signal(syscall.Signal(0))
-	if err != nil {
-		return false, pid, nil
-	}
-	return true, pid, nil
+	pid, _ = ReadPIDFile(m.pidPath)
+	return Running(m.pidPath), pid, nil
 }
 
 // StripANSI removes ANSI escape sequences from a string.
@@ -1007,4 +1061,35 @@ func ReadPIDFile(path string) (int, error) {
 // RemovePIDFile removes the PID file.
 func RemovePIDFile(path string) error {
 	return os.Remove(path)
+}
+
+// exit ends the process.
+var exit = os.Exit
+
+// CancelOnSignal calls cancel at the first SIGINT or SIGTERM, and ends the
+// process at once with status 1 at a second one. A removal that a second
+// signal cuts short was marked before it began, and a later cleanup pass
+// finishes it. The returned function stops listening for the signals.
+func CancelOnSignal(cancel context.CancelFunc, log io.Writer) (stop func()) {
+	ch := make(chan os.Signal, 2)
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+		case <-done:
+			return
+		}
+		cancel()
+		select {
+		case sig := <-ch:
+			fmt.Fprintf(log, "%s %v while stopping: exiting at once\n", time.Now().Format(time.RFC3339), sig)
+			exit(1)
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
 }

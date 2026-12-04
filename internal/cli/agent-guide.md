@@ -1612,11 +1612,17 @@ output with `running`, `pid`, `freshness`, `reason`, `monitor`, and
 `stale`, `unknown`, or `different_executable`.
 
 `bay monitor stop` returns once the monitor has exited, waiting up to 10
-seconds; a monitor that is closing a bay finishes it first. If the monitor
-is still running after that, `stop` exits non-zero and `monitor.pid` stays.
-Only one monitor runs at a time: `bay monitor start` prints
-`Monitor already running (pid N)` and starts nothing when one runs, and a
-running monitor holds `monitor.lock` in bay's data directory.
+seconds. A stopping monitor begins no further bay in a cleanup pass and
+starts no removal; it finishes the check of the bay in hand and a removal
+it has already started. If the monitor is still running after
+10 seconds, `stop` exits non-zero and `monitor.pid` stays; a second
+`bay monitor stop` ends the monitor at once. Only one monitor runs at a
+time. A running monitor holds a lock on `monitor.lock` in bay's data
+directory, and `status`, `start` and the automatic start before other
+commands decide by that lock whether a monitor runs. `bay monitor start`
+prints `Monitor already running (pid N)` and starts nothing when one
+runs. `bay monitor stop` with no monitor running exits non-zero with
+`the monitor is not running`.
 
 The monitor started in the background never holds the caller's stdout,
 so capturing a bay command's output (`x=$(bay ls --json)`) returns when
