@@ -1181,7 +1181,15 @@ var (
 	tmuxServerRunningFn = tmuxServerRunning
 	tmuxSourceFileFn    = tmuxSourceFile
 	tmuxApplyLinesFn    = tmuxApplyLines
+	tmuxServerHooksFn   = tmuxServerHooks
 )
+
+// tmuxServerHooks is the running tmux server's global hooks, as show-hooks
+// prints them.
+func tmuxServerHooks() (string, error) {
+	out, err := exec.Command("tmux", "show-hooks", "-g").Output()
+	return string(out), err
+}
 
 // tmuxServerRunning reports whether a tmux server is reachable. We use
 // this to gate the reload prompt — there's nothing to reload if no
@@ -1502,13 +1510,20 @@ const (
 	paneMark         = `tmux set-option -p -t "$TMUX_PANE" @bay-waiting 1`
 )
 
+// legacyWindowMarkRE and paneMarkRE match the calls as whole calls: a
+// value such as 10 after them does not match.
+var (
+	legacyWindowMarkRE = regexp.MustCompile(regexp.QuoteMeta(legacyWindowMark) + `\b`)
+	paneMarkRE         = regexp.MustCompile(regexp.QuoteMeta(paneMark) + `\b`)
+)
+
 // upgradeReadyCommand is a hook command with each call that marks the
 // window made a call that marks the pane, and whether it had one.
 func upgradeReadyCommand(command string) (string, bool) {
-	if !strings.Contains(command, legacyWindowMark) {
+	if !legacyWindowMarkRE.MatchString(command) {
 		return command, false
 	}
-	return strings.ReplaceAll(command, legacyWindowMark, paneMark), true
+	return legacyWindowMarkRE.ReplaceAllLiteralString(command, paneMark), true
 }
 
 // agentPromptCommand is the hook for Claude's UserPromptSubmit. It removes
@@ -1566,7 +1581,7 @@ var agentHookSpecs = map[string][]agentHookSpec{
 		label:      "Antigravity Stop hook",
 		relPath:    ".gemini/config/hooks.json",
 		configured: antigravityHookConfigured,
-		write:      func(p string) error { return writeAntigravityHook(p, agentReadyCommand) },
+		write:      writeAntigravityReadyHook,
 	}},
 	"codex": {{
 		label:      "Codex notify entry",
@@ -1616,10 +1631,18 @@ func installReadySignaling(reader *bufio.Reader) {
 	}
 
 	tmuxPath, tmuxContent := loadTmuxConf()
-	if !tmuxClearHooksInstalled(tmuxContent) {
+	switch {
+	case tmuxClearHooksTurnedOff(tmuxContent):
+		fmt.Printf("bay's select hook is commented out in %s, so setup leaves the select hooks off. A waiting mark then stays until the docket view shows its window or, for Claude, a prompt arrives.\n", tmuxPath)
+	case !tmuxClearHooksInstalled(tmuxContent):
 		pending = append(pending, item{
 			label: "tmux auto-clear hooks → " + tmuxPath,
 			write: writeTmuxClearHook,
+		})
+	case len(missingServerHooks()) > 0:
+		pending = append(pending, item{
+			label: "tmux auto-clear hooks → the running tmux server",
+			write: applyMissingServerHooks,
 		})
 	}
 
@@ -2094,16 +2117,24 @@ func claudeReadyHookConfigured(settingsPath string) bool {
 }
 
 // writeClaudeReadyHook makes each Stop hook that marks the window mark the
-// pane instead, or adds agentReadyCommand when there is none.
+// pane instead, or adds agentReadyCommand when no Stop hook marks the pane.
 func writeClaudeReadyHook(settingsPath string) error {
 	data, err := os.ReadFile(settingsPath)
 	if err == nil {
-		updated, changed, err := rewriteHookCommands(data, "Stop", upgradeReadyCommand)
+		marksPane := false
+		updated, changed, err := rewriteHookCommands(data, "Stop", func(command string) (string, bool) {
+			command, changed := upgradeReadyCommand(command)
+			marksPane = marksPane || paneMarkRE.MatchString(command)
+			return command, changed
+		})
 		if err != nil {
 			return fmt.Errorf("%s: %w", settingsPath, err)
 		}
 		if changed {
 			return replaceFile(settingsPath, updated)
+		}
+		if marksPane {
+			return nil
 		}
 	}
 	return writeClaudeStyleHook(settingsPath, "Stop", agentReadyCommand)
@@ -2117,24 +2148,12 @@ func rewriteHookCommands(data []byte, event string, rewrite func(string) (string
 	if err != nil {
 		return nil, false, err
 	}
-	type edit struct {
-		from, to int
-		text     string
-	}
-	var edits []edit // in order
-	inner := func(span jsonSpan, key string, bracket json.Delim) (jsonSpan, bool) {
-		part, ok := span.find(key)
-		if !ok || part.isNull(data) {
-			return jsonSpan{}, false
-		}
-		s, err := scanJSON(data, part.value, part.end, bracket)
-		return s, err == nil
-	}
-	hooks, ok := inner(settings, "hooks", '{')
+	var edits []jsonEdit
+	hooks, ok := innerJSON(data, settings, "hooks", '{')
 	if !ok {
 		return data, false, nil
 	}
-	groups, ok := inner(hooks, event, '[')
+	groups, ok := innerJSON(data, hooks, event, '[')
 	if !ok {
 		return data, false, nil
 	}
@@ -2143,31 +2162,63 @@ func rewriteHookCommands(data []byte, event string, rewrite func(string) (string
 		if err != nil {
 			continue
 		}
-		list, ok := inner(group, "hooks", '[')
-		if !ok {
-			continue
-		}
-		for _, h := range list.parts {
-			hook, err := scanJSON(data, h.value, h.end, '{')
-			if err != nil {
-				continue
-			}
-			part, ok := hook.find("command")
-			var command string
-			if !ok || json.Unmarshal(data[part.value:part.end], &command) != nil {
-				continue
-			}
-			updated, changed := rewrite(command)
-			if !changed {
-				continue
-			}
-			text, err := encodeJSON(updated)
+		if list, ok := innerJSON(data, group, "hooks", '['); ok {
+			more, err := commandEdits(data, list, rewrite)
 			if err != nil {
 				return nil, false, err
 			}
-			edits = append(edits, edit{part.value, part.end, string(text)})
+			edits = append(edits, more...)
 		}
 	}
+	return applyJSONEdits(data, edits)
+}
+
+// jsonEdit replaces data[from:to] with text.
+type jsonEdit struct {
+	from, to int
+	text     string
+}
+
+// innerJSON is the object or list, as bracket says, under key in span.
+func innerJSON(data []byte, span jsonSpan, key string, bracket json.Delim) (jsonSpan, bool) {
+	part, ok := span.find(key)
+	if !ok || part.isNull(data) {
+		return jsonSpan{}, false
+	}
+	s, err := scanJSON(data, part.value, part.end, bracket)
+	return s, err == nil
+}
+
+// commandEdits are the edits that give each "command" of the handler
+// objects in list the command rewrite returns for it, where it changes.
+func commandEdits(data []byte, list jsonSpan, rewrite func(string) (string, bool)) ([]jsonEdit, error) {
+	var edits []jsonEdit
+	for _, h := range list.parts {
+		hook, err := scanJSON(data, h.value, h.end, '{')
+		if err != nil {
+			continue
+		}
+		part, ok := hook.find("command")
+		var command string
+		if !ok || json.Unmarshal(data[part.value:part.end], &command) != nil {
+			continue
+		}
+		updated, changed := rewrite(command)
+		if !changed {
+			continue
+		}
+		text, err := encodeJSON(updated)
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, jsonEdit{part.value, part.end, string(text)})
+	}
+	return edits, nil
+}
+
+// applyJSONEdits applies edits, given in order of position, and reports
+// whether there were any.
+func applyJSONEdits(data []byte, edits []jsonEdit) ([]byte, bool, error) {
 	for i := len(edits) - 1; i >= 0; i-- {
 		data = splice(data, edits[i].from, edits[i].to, edits[i].text)
 	}
@@ -2178,7 +2229,8 @@ func rewriteHookCommands(data []byte, event string, rewrite func(string) (string
 }
 
 // antigravityHookConfigured reports whether Antigravity's hooks.json
-// already carries bay's named Stop hook, running agentReadyCommand. Antigravity loads hooks from
+// carries bay's named Stop hook marking the pane, and no Stop hook that
+// marks the window, as earlier setups' did. Antigravity loads hooks from
 // hooks.json files (not settings.json) as a top-level map of named
 // hooks, each keyed by event — there is no "hooks" wrapper object.
 func antigravityHookConfigured(hooksPath string) bool {
@@ -2186,21 +2238,58 @@ func antigravityHookConfigured(hooksPath string) bool {
 	if err != nil {
 		return false
 	}
-	var hooks map[string]any
-	if err := json.Unmarshal(data, &hooks); err != nil {
-		return false
+	marksPane := false
+	_, legacy, err := rewriteAntigravityStop(data, func(name, command string) (string, bool) {
+		marksPane = marksPane || (name == antigravityBayHookName && paneMarkRE.MatchString(command))
+		return upgradeReadyCommand(command)
+	})
+	return err == nil && marksPane && !legacy
+}
+
+// rewriteAntigravityStop is hooks.json with each command of each named
+// hook's Stop handlers given the command rewrite returns for it, and
+// whether any changed. No other byte changes.
+func rewriteAntigravityStop(data []byte, rewrite func(name, command string) (string, bool)) ([]byte, bool, error) {
+	root, err := scanJSON(data, 0, len(data), '{')
+	if err != nil {
+		return nil, false, err
 	}
-	hook, ok := hooks[antigravityBayHookName].(map[string]any)
-	if !ok {
-		return false
-	}
-	stop, _ := hook["Stop"].([]any)
-	for _, h := range stop {
-		if handler, _ := h.(map[string]any); handler["command"] == agentReadyCommand {
-			return true
+	var edits []jsonEdit
+	for _, named := range root.parts {
+		hook, err := scanJSON(data, named.value, named.end, '{')
+		if err != nil {
+			continue
+		}
+		if stop, ok := innerJSON(data, hook, "Stop", '['); ok {
+			more, err := commandEdits(data, stop, func(command string) (string, bool) { return rewrite(named.key, command) })
+			if err != nil {
+				return nil, false, err
+			}
+			edits = append(edits, more...)
 		}
 	}
-	return false
+	return applyJSONEdits(data, edits)
+}
+
+// writeAntigravityReadyHook makes each Stop hook in hooks.json that marks
+// the window mark the pane instead, changing no other byte. When there is
+// none to change, it adds bay's named Stop hook.
+func writeAntigravityReadyHook(hooksPath string) error {
+	if data, err := os.ReadFile(hooksPath); err == nil && len(bytes.TrimSpace(data)) > 0 {
+		updated, changed, err := rewriteAntigravityStop(data, func(_, command string) (string, bool) {
+			return upgradeReadyCommand(command)
+		})
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", hooksPath, err)
+		}
+		if changed {
+			return replaceFile(hooksPath, updated)
+		}
+		if antigravityHookConfigured(hooksPath) {
+			return nil
+		}
+	}
+	return writeAntigravityHook(hooksPath, agentReadyCommand)
 }
 
 // writeAntigravityHook merges bay's named Stop hook into Antigravity's
@@ -2256,10 +2345,7 @@ func codexNotifyConfigured(configPath string) bool {
 		return false
 	}
 	notify, ok := parsed["notify"]
-	return ok && !slices.ContainsFunc(tomlStrings(notify), func(arg string) bool {
-		_, legacy := upgradeReadyCommand(arg)
-		return legacy
-	})
+	return ok && !slices.ContainsFunc(tomlStrings(notify), legacyWindowMarkRE.MatchString)
 }
 
 // tomlStrings is a decoded TOML list of strings, or nil.
@@ -2285,12 +2371,16 @@ func writeCodexNotify(configPath string) error {
 	existing, _ := os.ReadFile(configPath)
 	notifyLine := codexNotifyLine(agentReadyCommand)
 	var parsed map[string]any
-	if _, err := toml.Decode(string(existing), &parsed); err == nil && parsed["notify"] != nil {
+	if _, err := toml.Decode(string(existing), &parsed); err != nil && len(bytes.TrimSpace(existing)) > 0 {
+		return fmt.Errorf("%s cannot be read as TOML (%v); add %s to it by hand", configPath, err, notifyLine)
+	}
+	if parsed["notify"] != nil {
 		quoted := func(s string) string { q := strconv.Quote(s); return q[1 : len(q)-1] }
+		legacy := regexp.MustCompile(regexp.QuoteMeta(quoted(legacyWindowMark)) + `\b`)
 		lines := strings.Split(string(existing), "\n")
 		for i, line := range lines {
-			if strings.HasPrefix(strings.TrimSpace(line), "notify") && strings.Contains(line, quoted(legacyWindowMark)) {
-				lines[i] = strings.ReplaceAll(line, quoted(legacyWindowMark), quoted(paneMark))
+			if strings.HasPrefix(strings.TrimSpace(line), "notify") && legacy.MatchString(line) {
+				lines[i] = legacy.ReplaceAllLiteralString(line, quoted(paneMark))
 				updated := strings.Join(lines, "\n")
 				if _, err := toml.Decode(updated, &parsed); err != nil {
 					break
@@ -2330,22 +2420,44 @@ func tmuxClearHooksInstalled(content string) bool {
 	return true
 }
 
+// tmuxClearHooksTurnedOff reports whether the tmux.conf text has bay's
+// select hook, of this setup or an earlier one, commented out. Setup then
+// leaves the select hooks off.
+func tmuxClearHooksTurnedOff(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		text, commented := strings.CutPrefix(strings.TrimSpace(line), "#")
+		if !commented {
+			continue
+		}
+		text = strings.TrimSpace(text)
+		if text == legacyClearWaitingHook || slices.Contains(bayClearWaitingHooks, text) {
+			return true
+		}
+	}
+	return false
+}
+
 // withTmuxClearHooks is the tmux.conf text with bay's hooks block holding
 // bayClearWaitingHooks. The hook of earlier setups is removed, the missing
 // hooks go after the block's marker, and a text without the block gets it
-// at the end. It also returns the hooks it added.
-func withTmuxClearHooks(content string) (string, []string) {
+// at the end. Lines end as the text's lines do.
+func withTmuxClearHooks(content string) string {
+	cr := ""
+	if strings.Contains(content, "\r\n") {
+		cr = "\r"
+	}
 	var missing []string
 	for _, hook := range bayClearWaitingHooks {
 		if !hasMarkerLine(content, hook) {
-			missing = append(missing, hook)
+			missing = append(missing, hook+cr)
 		}
 	}
 	if !hasMarkerLine(content, bayHooksMarker) {
 		// Blank line ahead of the marker so extractBayBlock (keybindings)
 		// won't slurp these lines if hooks land adjacent to the keybindings
 		// block.
-		return content + "\n" + bayHooksMarker + "\n" + strings.Join(missing, "\n") + "\n", missing
+		block := append([]string{"", bayHooksMarker + cr}, missing...)
+		return content + strings.Join(block, "\n") + "\n"
 	}
 	var out []string
 	placed := false
@@ -2360,23 +2472,52 @@ func withTmuxClearHooks(content string) (string, []string) {
 			placed = true
 		}
 	}
-	return strings.Join(out, "\n"), missing
+	return strings.Join(out, "\n")
 }
 
-// writeTmuxClearHook writes bay's select hooks into tmux.conf and adds
-// the ones it wrote to the running tmux server, so that the marks the
-// agents' new hooks set on panes are removed before tmux.conf is next
-// read.
+// writeTmuxClearHook writes bay's select hooks into tmux.conf, then adds
+// those the running tmux server lacks.
 func writeTmuxClearHook() error {
 	path, content := loadTmuxConf()
-	updated, added := withTmuxClearHooks(content)
-	if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTmuxClearHooks(content)), 0o644); err != nil {
 		return err
 	}
-	if len(added) == 0 || !tmuxServerRunningFn() {
+	return applyMissingServerHooks()
+}
+
+// missingServerHooks are the lines of bayClearWaitingHooks whose hook the
+// running tmux server does not have. It is none when no server runs or
+// its hooks cannot be read.
+func missingServerHooks() []string {
+	if !tmuxServerRunningFn() {
 		return nil
 	}
-	return tmuxApplyLinesFn(added)
+	hooks, err := tmuxServerHooksFn()
+	if err != nil {
+		return nil
+	}
+	var missing []string
+	for i, event := range tmux.ClearWaitingHookEvents {
+		found := false
+		for _, line := range strings.Split(hooks, "\n") {
+			if strings.HasPrefix(line, event+"[") && strings.Contains(line, "window_active_clients") && strings.Contains(line, "@bay-waiting") {
+				found = true
+			}
+		}
+		if !found {
+			missing = append(missing, bayClearWaitingHooks[i])
+		}
+	}
+	return missing
+}
+
+// applyMissingServerHooks adds to the running tmux server the select hooks
+// it lacks.
+func applyMissingServerHooks() error {
+	if missing := missingServerHooks(); len(missing) > 0 {
+		return tmuxApplyLinesFn(missing)
+	}
+	return nil
 }
 
 func installBaySkill() {

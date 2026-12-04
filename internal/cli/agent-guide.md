@@ -1503,11 +1503,13 @@ Waiting detection uses three mechanisms, all feeding into
   pane when it finishes a turn. `bay setup` installs Claude's `Stop`
   hook in `~/.claude/settings.json`, Antigravity's `Stop` hook in
   `~/.gemini/config/hooks.json`, and Codex's `notify` entry in
-  `~/.codex/config.toml`. The mark is removed when the pane is selected,
-  or its window while it is the window's current pane, through the
-  `after-select-pane` and `after-select-window` tmux hooks (also
-  installed by `bay setup`), and when Claude receives a prompt, through
-  its `UserPromptSubmit` hook. A pane without a mark of its own reads its
+  `~/.codex/config.toml`. The mark is removed when the pane comes into a
+  window a client shows (it is selected, its window becomes current while
+  it is the current pane, or the current pane is killed), through the
+  `session-window-changed`, `after-select-pane` and `after-kill-pane`
+  tmux hooks (also installed by `bay setup`); when the docket view shows
+  its window; and when Claude receives a prompt, through its
+  `UserPromptSubmit` hook. A pane without a mark of its own reads its
   window's mark, which the pattern-based monitor sets. A bay waits when
   any of its panes does, and `bay sf go --next-waiting` goes to the pane
   that waits.

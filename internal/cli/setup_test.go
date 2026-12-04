@@ -1180,7 +1180,7 @@ func setupTestHome(t *testing.T, conf string) (string, *int) {
 	t.Setenv("HOME", home)
 
 	reloads := 0
-	origRunning, origSource, origApply := tmuxServerRunningFn, tmuxSourceFileFn, tmuxApplyLinesFn
+	origRunning, origSource, origApply, origHooks := tmuxServerRunningFn, tmuxSourceFileFn, tmuxApplyLinesFn, tmuxServerHooksFn
 	tmuxServerRunningFn = func() bool { return true }
 	tmuxSourceFileFn = func(path string) error {
 		if path != filepath.Join(home, ".tmux.conf") {
@@ -1193,9 +1193,18 @@ func setupTestHome(t *testing.T, conf string) (string, *int) {
 		appliedTmuxLines = append(appliedTmuxLines, lines...)
 		return nil
 	}
+	// The stub server has the hooks applied to it, printed as show-hooks
+	// prints them.
+	tmuxServerHooksFn = func() (string, error) {
+		var out string
+		for _, line := range appliedTmuxLines {
+			out += strings.Fields(line)[2] + "[0] " + strings.Join(strings.Fields(line)[3:], " ") + "\n"
+		}
+		return out, nil
+	}
 	appliedTmuxLines = nil
 	t.Cleanup(func() {
-		tmuxServerRunningFn, tmuxSourceFileFn, tmuxApplyLinesFn = origRunning, origSource, origApply
+		tmuxServerRunningFn, tmuxSourceFileFn, tmuxApplyLinesFn, tmuxServerHooksFn = origRunning, origSource, origApply, origHooks
 	})
 
 	path := filepath.Join(home, ".tmux.conf")
@@ -1329,11 +1338,11 @@ func TestWriteTmuxClearHook_ReplacesTheWindowOnlyHook(t *testing.T) {
 	if !tmuxClearHooksInstalled(string(data)) {
 		t.Error("not installed after writing")
 	}
-	appliedTmuxLines = nil
+	applied := len(appliedTmuxLines)
 	if err := writeTmuxClearHook(); err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := os.ReadFile(path); string(again) != want || len(appliedTmuxLines) != 0 {
+	if again, _ := os.ReadFile(path); string(again) != want || len(appliedTmuxLines) != applied {
 		t.Errorf("a second run changed tmux.conf or the server: %q, %q", again, appliedTmuxLines)
 	}
 }
@@ -1497,5 +1506,127 @@ func TestWriteCodexNotify_UpgradesAnEditedEntry(t *testing.T) {
 	data, _ := os.ReadFile(path)
 	if want := codexNotifyLine(agentReadyCommand+"; my-notifier") + "\nmodel = \"o\"\n"; string(data) != want {
 		t.Errorf("config.toml:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+// A select hook the user commented out is left off.
+func TestTmuxClearHooksTurnedOff(t *testing.T) {
+	if !tmuxClearHooksTurnedOff("x\n# " + legacyClearWaitingHook + "\n") {
+		t.Error("a commented-out hook of an earlier setup is not seen")
+	}
+	if !tmuxClearHooksTurnedOff("#" + bayClearWaitingHooks[1] + "\n") {
+		t.Error("a commented-out hook of this setup is not seen")
+	}
+	if tmuxClearHooksTurnedOff(legacyClearWaitingHook + "\n") {
+		t.Error("a hook that is on counts as turned off")
+	}
+}
+
+// A tmux.conf with CRLF line ends gets CRLF lines.
+func TestWithTmuxClearHooks_KeepsCRLF(t *testing.T) {
+	conf := "set -g mouse on\r\n\r\n" + bayHooksMarker + "\r\n" + legacyClearWaitingHook + "\r\n"
+	got := withTmuxClearHooks(conf)
+	want := "set -g mouse on\r\n\r\n" + bayHooksMarker + "\r\n" + strings.Join(bayClearWaitingHooks, "\r\n") + "\r\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if got := withTmuxClearHooks("a\r\n"); got != "a\r\n\n"+bayHooksMarker+"\r\n"+strings.Join(bayClearWaitingHooks, "\r\n")+"\r\n" {
+		t.Errorf("a new block: %q", got)
+	}
+}
+
+// With tmux.conf up to date, setup still adds the select hooks the
+// running server lacks.
+func TestMissingServerHooks(t *testing.T) {
+	setupTestHome(t, "")
+	if got := missingServerHooks(); !reflect.DeepEqual(got, bayClearWaitingHooks) {
+		t.Errorf("a server without the hooks lacks %q", got)
+	}
+	if err := applyMissingServerHooks(); err != nil {
+		t.Fatal(err)
+	}
+	if got := missingServerHooks(); len(got) != 0 {
+		t.Errorf("after applying, the server lacks %q", got)
+	}
+}
+
+// A value after bay's call is part of the call: @bay-waiting 10 is not
+// bay's call.
+func TestUpgradeReadyCommand_MatchesTheWholeCall(t *testing.T) {
+	if _, changed := upgradeReadyCommand(`tmux set-window-option -t "$TMUX_PANE" @bay-waiting 10`); changed {
+		t.Error("@bay-waiting 10 was taken for bay's call")
+	}
+	if got, changed := upgradeReadyCommand(legacyAgentReadyCommand); !changed || got != agentReadyCommand {
+		t.Errorf("bay's command: %q, %v", got, changed)
+	}
+}
+
+// A second run after upgrading an edited Stop command adds nothing.
+func TestWriteClaudeReadyHook_TwiceAddsNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	old, _ := encodeJSON(legacyAgentReadyCommand + " || true")
+	if err := os.WriteFile(path, []byte(`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": `+string(old)+`}]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := writeClaudeReadyHook(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	if n := strings.Count(string(data), "@bay-waiting"); n != 1 {
+		t.Errorf("%d commands mark the pane after two runs: %s", n, data)
+	}
+}
+
+// An edited Antigravity hook is upgraded in place: the rest of its command,
+// other handlers and the file's layout stay, and a second run changes
+// nothing.
+func TestWriteAntigravityReadyHook_UpgradesInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	old, _ := encodeJSON(legacyAgentReadyCommand + " || true")
+	seed := `{
+    "zeta": {"Stop": [{"type": "command", "command": "mine.sh"}]},
+    "` + antigravityBayHookName + `": {"Stop": [{"type": "command", "command": ` + string(old) + `}, {"type": "command", "command": "extra.sh"}]}
+}
+`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if antigravityHookConfigured(path) {
+		t.Fatal("an edited window-marking hook counts as configured")
+	}
+	if err := writeAntigravityReadyHook(path); err != nil {
+		t.Fatal(err)
+	}
+	updated, _ := encodeJSON(agentReadyCommand + " || true")
+	want := strings.Replace(seed, string(old), string(updated), 1)
+	data, _ := os.ReadFile(path)
+	if string(data) != want {
+		t.Errorf("hooks.json:\n%s\nwant:\n%s", data, want)
+	}
+	if !antigravityHookConfigured(path) {
+		t.Error("not configured after writing")
+	}
+	if err := writeAntigravityReadyHook(path); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(path); string(again) != want {
+		t.Errorf("a second run changed hooks.json: %s", again)
+	}
+}
+
+// A config.toml that cannot be read is refused and stays as it is.
+func TestWriteCodexNotify_RefusesAFileItCannotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	seed := "model = \n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCodexNotify(path); err == nil {
+		t.Error("a file that does not parse was accepted")
+	}
+	if data, _ := os.ReadFile(path); string(data) != seed {
+		t.Errorf("config.toml changed: %q", data)
 	}
 }

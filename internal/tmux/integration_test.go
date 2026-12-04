@@ -857,12 +857,39 @@ func TestIntegration_WaitingMarkOfAPane(t *testing.T) {
 	s.mustCmd("set-option", "-wu", "-t", win, "@bay-waiting")
 	s.mustCmd("set-option", "-pu", "-t", q, "@bay-waiting")
 
-	// The select hooks.
+	// The select hooks remove marks only in a window that a client shows.
 	cmd := exec.Command("tmux", "-S", s.socketPath, "source-file", "-")
 	cmd.Stdin = strings.NewReader(strings.Join(ClearWaitingHooks, "\n") + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("source-file: %v: %s", err, out)
 	}
+	other := s.mustCmd("new-window", "-d", "-t", "test", "-P", "-F", "#{window_id}")
+	x := s.mustCmd("list-panes", "-t", other, "-F", "#{pane_id}")
+	y := s.split(x, "h", false) // the other window's current pane is now y
+	s.mustCmd("set-option", "-p", "-t", x, "@bay-waiting", "1")
+	s.mustCmd("select-pane", "-t", x)
+	if _, panes := waiting(); !panes[x] {
+		t.Errorf("selecting %s with no client removed its mark: %v", x, panes)
+	}
+	s.mustCmd("select-pane", "-t", y)
+
+	client := exec.Command("tmux", "-S", s.socketPath, "-C", "attach", "-t", "test")
+	stdin, err := client.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = client.Wait() })
+	for i := 0; s.mustCmd("display-message", "-p", "-t", win, "#{window_active_clients}") == "0"; i++ {
+		if i == 50 {
+			t.Fatal("the control client did not attach")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Selecting a pane, in the window the client shows.
 	s.mustCmd("select-pane", "-t", p)
 	s.mustCmd("set-option", "-p", "-t", p, "@bay-waiting", "1")
 	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "1")
@@ -871,16 +898,31 @@ func TestIntegration_WaitingMarkOfAPane(t *testing.T) {
 		t.Errorf("after selecting %s: panes %v; want only %s", q, panes, p)
 	}
 
-	other := s.mustCmd("new-window", "-d", "-t", "test", "-P", "-F", "#{window_id}")
-	s.mustCmd("set-option", "-w", "-t", win, "@bay-waiting", "1")
-	s.mustCmd("select-window", "-t", other)
-	s.mustCmd("select-window", "-t", win)
-	// The window's mark and the current pane's are removed; the other pane
-	// keeps its own.
-	if windows, panes := waiting(); !windows[win] || !panes[p] || panes[q] {
-		t.Errorf("after selecting %s: windows %v, panes %v; want only %s", win, windows, panes, p)
+	// Selecting a pane of a window the client does not show keeps its mark;
+	// the pane is then current there.
+	if _, panes := waiting(); !panes[x] {
+		t.Fatalf("%s lost its mark: %v", x, panes)
 	}
-	if v := s.mustCmd("show-options", "-wqv", "-t", win, "@bay-waiting"); v != "" {
-		t.Errorf("the window's mark after selecting it: %q", v)
+	s.mustCmd("select-pane", "-t", x)
+	if _, panes := waiting(); !panes[x] {
+		t.Errorf("selecting %s in a window nobody shows removed its mark", x)
+	}
+
+	// Changing to that window removes its mark and its current pane's.
+	s.mustCmd("set-option", "-w", "-t", other, "@bay-waiting", "1")
+	s.mustCmd("next-window", "-t", "test")
+	if windows, panes := waiting(); panes[x] || panes[y] || windows[other] {
+		t.Errorf("after next-window to %s: windows %v, panes %v", other, windows, panes)
+	}
+	if v := s.mustCmd("show-options", "-wqv", "-t", other, "@bay-waiting"); v != "" {
+		t.Errorf("the window's mark after changing to it: %q", v)
+	}
+
+	// Killing the current pane removes the mark of the pane that is then
+	// current.
+	s.mustCmd("set-option", "-p", "-t", y, "@bay-waiting", "1")
+	s.mustCmd("kill-pane", "-t", x)
+	if _, panes := waiting(); panes[y] {
+		t.Errorf("after killing the current pane, %s keeps its mark", y)
 	}
 }

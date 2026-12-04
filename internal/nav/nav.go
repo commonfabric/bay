@@ -22,7 +22,11 @@ type Entry struct {
 	Waiting     bool
 	// TmuxWindowID of any surface in this bay (for focusing).
 	TmuxWindowID string
-	SurfaceCount int
+	// WaitingPaneID is the pane of the bay's first surface, in the order
+	// the bay lists them, that waits; it is in TmuxWindowID. It is empty
+	// when no pane of the bay waits.
+	WaitingPaneID string
+	SurfaceCount  int
 }
 
 // DisplayLabel returns the compact target label shown in bay navigation.
@@ -60,6 +64,7 @@ func CollectEntries(m *manifest.Manifest, tc tmux.Interface) []Entry {
 		}
 
 		waitingWindows, _ := tc.WaitingOrBellWindowIDs(dockName)
+		waitingPanes, _ := tc.WaitingOrBellPaneIDs(dockName)
 
 		for i := range dock.Bays {
 			bay := &dock.Bays[i]
@@ -74,34 +79,40 @@ func CollectEntries(m *manifest.Manifest, tc tmux.Interface) []Entry {
 				pr = bay.Worktree.PR
 			}
 
-			var tmuxWindowID string
+			var tmuxWindowID, waitingPaneID string
 			waiting := false
 			for _, s := range bay.Surfaces {
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
 					if tmuxWindowID == "" {
 						tmuxWindowID = s.Tmux.WindowID
 					}
-					if waitingWindows[s.Tmux.WindowID] {
+					if waitingWindows[s.Tmux.WindowID] && !waiting {
 						waiting = true
 						// Prefer the waiting window so next-waiting
 						// jumps directly to it, not a sibling.
 						tmuxWindowID = s.Tmux.WindowID
 					}
+					if waitingPanes[s.Tmux.PaneID] && waitingPaneID == "" {
+						waitingPaneID = s.Tmux.PaneID
+						tmuxWindowID = s.Tmux.WindowID
+						waiting = true
+					}
 				}
 			}
 
 			entries = append(entries, Entry{
-				DockName:     dockName,
-				BayID:        bay.ID,
-				BayName:      bay.Name,
-				Description:  bay.Description,
-				Branch:       branch,
-				PR:           pr,
-				Pending:      !manifest.IsHomeBay(bay) && bay.Worktree != nil && bay.Worktree.Branch != "" && !bay.IsMerged(),
-				Setup:        manifest.PrepareSetupSummary(bay.Prepare),
-				TmuxWindowID: tmuxWindowID,
-				Waiting:      waiting,
-				SurfaceCount: len(bay.Surfaces),
+				DockName:      dockName,
+				BayID:         bay.ID,
+				BayName:       bay.Name,
+				Description:   bay.Description,
+				Branch:        branch,
+				PR:            pr,
+				Pending:       !manifest.IsHomeBay(bay) && bay.Worktree != nil && bay.Worktree.Branch != "" && !bay.IsMerged(),
+				Setup:         manifest.PrepareSetupSummary(bay.Prepare),
+				TmuxWindowID:  tmuxWindowID,
+				WaitingPaneID: waitingPaneID,
+				Waiting:       waiting,
+				SurfaceCount:  len(bay.Surfaces),
 			})
 		}
 	}

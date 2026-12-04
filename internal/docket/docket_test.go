@@ -570,6 +570,11 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 		}
 		return out, nil
 	case "list-panes":
+		if len(args) > 2 && strings.HasPrefix(args[2], "=loom:@") {
+			// A dock window's panes: two, named after the window.
+			w := strings.TrimPrefix(args[2], "=loom:@")
+			return "%" + w + "1\n%" + w + "2\n", nil
+		}
 		// The sidebar's pane may have been started by another copy of bay.
 		started := []string{"%1\t\"/other/bay docket sidebar\"", "%2\t\"env -u TMUX tmux -S \"${TMUX%%,*}\" attach-session -t '=_docket-aux'\""}
 		if f.oldAux {
@@ -947,7 +952,8 @@ func TestShowClearsTheWaitingMarkAndTheDocksBellFlag(t *testing.T) {
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if f.ran("set-option -wu -t =loom:@7 @bay-waiting") != 1 || f.ran("set-option -pu -t =loom:@7 @bay-waiting") != 1 || f.ran("select-window") != 0 {
+	if f.ran("set-option -wu -t =loom:@7 @bay-waiting") != 1 || f.ran("set-option -pu -t %71 @bay-waiting") != 1 ||
+		f.ran("set-option -pu -t %72 @bay-waiting") != 1 || f.ran("select-window") != 0 {
 		t.Errorf("calls: %v", f.calls)
 	}
 
@@ -1922,7 +1928,7 @@ func TestShowKeepsTheWaitingMarkOfTheWindowItSelectsAgain(t *testing.T) {
 	if _, err := v.Show(Row{Name: "other", Bays: []string{"loom/b9"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "set-option -wu -t =loom:@9 @bay-waiting|set-option -pu -t =loom:@9 @bay-waiting|select-window -t =loom:@9|select-window -t =loom:@3|" +
+	want := "set-option -wu -t =loom:@9 @bay-waiting|set-option -pu -t %91 @bay-waiting|set-option -pu -t %92 @bay-waiting|select-window -t =loom:@9|select-window -t =loom:@3|" +
 		"set-option -w -t =loom:@3 @bay-waiting 1|set-option -p -t =loom:@3 @bay-waiting 1"
 	if got := selectsIn(f.calls); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
@@ -1937,7 +1943,7 @@ func TestShowClearsTheBellOfTheDocksCurrentWindow(t *testing.T) {
 	if _, err := v.Show(Row{Name: "current", Bays: []string{"loom/b3"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "set-option -wu -t =loom:@3 @bay-waiting|set-option -pu -t =loom:@3 @bay-waiting|select-window -t =loom:@9|select-window -t =loom:@3"
+	want := "set-option -wu -t =loom:@3 @bay-waiting|set-option -pu -t %31 @bay-waiting|set-option -pu -t %32 @bay-waiting|select-window -t =loom:@9|select-window -t =loom:@3"
 	if got := selectsIn(f.calls); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

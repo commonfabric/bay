@@ -716,8 +716,8 @@ func (v *View) viewerClient() (string, error) {
 // row's bay window, or the item's record when it has no bay window. With
 // focus set it also moves the keyboard to the right pane. The returned
 // note says what was shown when that is not the bay window itself.
-// markSeen clears what selecting a window in its dock clears: bay's
-// waiting marks of the window and of its current pane, and the bell flag
+// markSeen clears what the person sees when the view shows a window: bay's
+// waiting marks of the window and of each of its panes, and the bell flag
 // on the dock's tab. tmux clears a tab's
 // bell flag only when the tab becomes current, so when the flag is set the
 // window is made current in the dock's session and the window that was
@@ -729,7 +729,11 @@ func (v *View) viewerClient() (string, error) {
 func (v *View) markSeen(dock, window string) {
 	target := "=" + dock + ":" + window
 	_, _ = v.Tmux("set-option", "-wu", "-t", target, "@bay-waiting")
-	_, _ = v.Tmux("set-option", "-pu", "-t", target, "@bay-waiting")
+	if panes, err := v.Tmux("list-panes", "-t", target, "-F", "#{pane_id}"); err == nil {
+		for _, pane := range strings.Fields(panes) {
+			_, _ = v.Tmux("set-option", "-pu", "-t", pane, "@bay-waiting")
+		}
+	}
 	bell, err := v.Tmux("display-message", "-p", "-t", target, "#{window_bell_flag}")
 	if err != nil || strings.TrimSpace(bell) != "1" {
 		return

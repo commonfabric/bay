@@ -154,16 +154,23 @@ type CurrentPane struct {
 }
 
 // ClearWaitingHooks are the lines of tmux configuration that remove
-// @bay-waiting from what the person selects. Selecting a window removes
-// the window's mark and the mark of the pane that becomes current;
-// selecting a pane removes that pane's. A mark is removed rather than set
-// to 0, because a pane's value hides its window's. The -a flag appends,
-// so hooks of the user's own for the same events stay.
+// @bay-waiting from what the person comes to see. When a session's current
+// window changes (select-window, next-window, a click on its tab), the
+// window's mark and the mark of its current pane are removed. When a pane
+// is selected, or the current pane is killed, the pane that is then
+// current loses its mark. Each removes a mark only when a client shows the
+// window, so a change in a window nobody looks at keeps its marks. A mark
+// is removed rather than set to 0, because a pane's value hides its
+// window's. The -a flag appends, so hooks of the user's own for the same
+// events stay. tmux has no hook for last-pane.
 var ClearWaitingHooks = []string{
-	`set-hook -ag after-select-window 'set-option -wu @bay-waiting'`,
-	`set-hook -ag after-select-window 'set-option -pu @bay-waiting'`,
-	`set-hook -ag after-select-pane 'set-option -pu @bay-waiting'`,
+	`set-hook -ag session-window-changed 'if-shell -F "#{window_active_clients}" "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"'`,
+	`set-hook -ag after-select-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`,
+	`set-hook -ag after-kill-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`,
 }
+
+// ClearWaitingHookEvents are the hooks of ClearWaitingHooks, in order.
+var ClearWaitingHookEvents = []string{"session-window-changed", "after-select-pane", "after-kill-pane"}
 
 // PaneAddressOption is the tmux option on a pane that recovery made and has
 // not saved yet. It says which surface the pane is for.

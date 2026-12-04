@@ -1388,10 +1388,7 @@ func bayGo(eng *engine.Engine, args []string, waiting, nextWaiting bool) error {
 		if entry == nil {
 			return nil
 		}
-		if err := eng.Tmux.SelectWindow(currentSession, entry.TmuxWindowID); err != nil {
-			return err
-		}
-		return nil
+		return selectWindowAndPane(eng, currentSession, entry.TmuxWindowID, entry.WaitingPaneID)
 	}
 
 	if waiting {

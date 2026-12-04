@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -799,5 +800,43 @@ func TestAutoBootstrap_ReusesExistingDockByCheckoutPath(t *testing.T) {
 		if call.Method == "NewSession" {
 			t.Error("should not create new session when checkout already belongs to a dock")
 		}
+	}
+}
+
+// bay go --next-waiting goes to the pane that waits: it selects that pane,
+// then its window, so that selecting the window does not take the window's
+// current pane for seen.
+func TestBayGoNextWaitingSelectsTheWaitingPane(t *testing.T) {
+	eng, mockTmux, _, _ := testNavEngine(t)
+	mockTmux.SetCurrentSession("labs")
+	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SurfaceAdd(engine.SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "second"}); err != nil {
+		t.Fatalf("SurfaceAdd: %v", err)
+	}
+	bay, err := eng.BayShow("labs", "b1001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := bay.FindSurface("second").Tmux
+	if err := mockTmux.SetPaneOption(second.PaneID, "@bay-waiting", "1"); err != nil {
+		t.Fatal(err)
+	}
+	mockTmux.SetCurrentWindowID("@elsewhere")
+
+	mockTmux.Calls = nil
+	if err := bayGo(eng, nil, false, true); err != nil {
+		t.Fatalf("bayGo --next-waiting: %v", err)
+	}
+	var selects []string
+	for _, call := range mockTmux.Calls {
+		if call.Method == "SelectPane" || call.Method == "SelectWindow" {
+			selects = append(selects, call.Method+" "+call.Args[0])
+		}
+	}
+	want := []string{"SelectPane " + second.PaneID, "SelectWindow " + second.WindowID}
+	if !reflect.DeepEqual(selects, want) {
+		t.Errorf("selects %v, want %v", selects, want)
 	}
 }

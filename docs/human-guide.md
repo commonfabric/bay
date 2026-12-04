@@ -1846,20 +1846,26 @@ on. `bay setup` installs hooks for any agent it finds on your PATH:
 
 The hooks set `@bay-waiting=1` on the agent's tmux pane, without emitting
 a terminal bell. Each agent pane has its own mark, so in a bay with two
-agents, `bay sf go --next-waiting` goes to the one that finished. A bay
-counts as waiting when any of its panes is. The mark is removed when you
-select the pane, or the window while that pane is its current one —
-`bay setup` also installs `after-select-window` and `after-select-pane`
-tmux hooks in `~/.tmux.conf`, and adds them to the running tmux server.
-The hooks and the tmux hooks are bundled behind a single setup prompt
-because they only work as a unit.
+agents, `bay sf go --next-waiting` and `Option+r` go to the one that
+finished. A bay counts as waiting when any of its panes is. The mark is
+removed when the pane comes into view: when you select the pane, change
+to its window while it is the window's current pane, or kill the pane
+that was current, and when the docket view shows its window. A change in
+a window that no client shows keeps the marks; tmux's `last-pane` has no
+hook, so it does not remove one. `bay setup` installs tmux hooks for this
+in `~/.tmux.conf` (`session-window-changed`, `after-select-pane` and
+`after-kill-pane`), and adds them to the running tmux server. The hooks
+and the tmux hooks are bundled behind a single setup prompt because they
+only work as a unit.
 
 Setups before this one marked the agent's window. Running `bay setup`
-again replaces those hooks: bay's commands in the Claude and Antigravity
-hooks and in the Codex `notify` entry, and the `after-select-window` line
-in `~/.tmux.conf`. A Codex `notify` entry of your own is left as it is.
-Until then the old hooks keep working, because a pane without a mark of
-its own reads its window's.
+again replaces those hooks. In bay's commands in the Claude and
+Antigravity hooks and in the Codex `notify` entry, only the tmux call
+changes, and anything you added around it stays. The `after-select-window`
+line in `~/.tmux.conf` is replaced. If you commented that line out, setup
+leaves the select hooks off and says so. A Codex `notify` entry of your own
+is left as it is. Until setup runs again the old hooks keep working,
+because a pane without a mark of its own reads its window's.
 
 **Pattern-based (fallback).** The monitor watches agent panes by
 capturing the last few lines of output, stripping ANSI codes, and
