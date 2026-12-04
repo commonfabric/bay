@@ -259,8 +259,8 @@ func (b *bayWindows) load() map[string][]string {
 			if bay.CloseBlocked != nil {
 				b.blocks[dock.Name+"/"+bay.ID] = bay.CloseBlocked
 			}
-			if bay.State != "" {
-				b.states[dock.Name+"/"+bay.ID] = bay.State
+			if state := workState(&bay); state != "" {
+				b.states[dock.Name+"/"+bay.ID] = state
 			}
 			for _, s := range bay.Surfaces {
 				if s.Tmux != nil && s.Tmux.WindowID != "" {

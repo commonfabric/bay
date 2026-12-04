@@ -49,8 +49,9 @@ PR, dirty/merged flags). Each bay has three identity concepts:
 
 A bay can record the docket item it works on (`bay item`) and a
 **lifecycle state**: one mark, such as 🦚 for looking after an open PR,
-that says where its work is. The bay's session sets it with `bay state`
-at each change of state.
+that says where its work is. Each agent sets it with `bay state` at each
+change of state. Run in an agent's pane, `bay state` sets that pane's
+state, and the bay's state is worked out from its panes.
 
 A **full reference** is `dock:id` (e.g., `labs:b1`). A bare ID
 (`b1`) resolves to the current dock first; if absent there, falls
@@ -252,6 +253,7 @@ Use `bay tree --json` for the global hierarchy:
         {
           "id": "b1",
           "name": "auth-fix",
+          "state": "building",
           "type": "worktree",
           "path": "~/projects/labs-worktrees/b1",
           "branch": "feature/auth-fix",
@@ -275,7 +277,8 @@ Use `bay tree --json` for the global hierarchy:
                 "pid": 4242,
                 "start": 1764489600,
                 "reported_at": 1764489602
-              }
+              },
+              "state": "building"
             },
             {
               "id": 3678569247579011,
@@ -860,20 +863,37 @@ at each change of state. Give the word or the mark:
 🫖 done       nothing left to do; the bay can be closed
 ```
 
-`bay state` prints the mark and word (nothing if unset); `bay state --clear`
-removes it; any other value is refused. The docket view works out the mark
+Run in a bay's pane with no ID, `bay state <state>` sets the state of that
+pane, and `bay state --clear` removes it. Either one removes any state set
+on the bay itself. A bay with several agents
+keeps one state per agent pane. The bay's state is then the strongest of
+them: first a state that waits for the person (judging, trying), then one
+where an agent works (building, answering, main), then stacked, then the
+landing states (pr, ci, merged, done). Of two equally strong, the pane with
+the lower surface number decides. An item address with a pane, such as
+`collection-naming/agent`, names a pane's state. A bay ID or an item
+address without a pane names the bay: setting the bay's own state is
+refused while a pane has one, and `--clear` on the bay removes the bay's
+state and every pane's.
+
+`bay state` prints the bay's mark and word (nothing if unset), followed by
+one line per pane when more than one pane has a state; `bay state --clear`
+removes the state it would set; any other value is refused. The docket view works out the mark
 on the item's row from it, and shows the mark and word on the item's status
 page. The state stays when the session
 ends, so set the state that remains true after you stop: `judging` while
-the person is to look at the result, `done` when nothing is left. It is
-`state` in `bay show --json`, `bay ls --json`, `bay tree --json` and
-`bay item --all --json` (omitted when unset), and `bay_state` in `--rows`
-output.
+the person is to look at the result, `done` when nothing is left. The bay's
+worked-out state is `state` in `bay show --json`, `bay ls --json`,
+`bay tree --json` and `bay item --all --json` (omitted when unset), and
+`bay_state` in `--rows` output. A pane's own state is `state` on its
+surface in the `--json` output of `bay show`, `bay ls` and `bay tree`, and
+`st` in `bay show`.
 
 ```
 bay state building                        # set current bay's state
 bay state 🦚                              # same as: bay state pr
 bay state b3 judging                      # set by ID
+bay state collection-naming/agent ci      # set a pane's state
 bay state                                 # print: 🦚 pr
 ```
 
@@ -1092,13 +1112,23 @@ and keeps what it found in `docket-activity.json` in bay's data folder.
 With `--closing`, print what closing the item would ignore: its open
 questions and trials in full, and the decisions not yet dismissed.
 
-Print the status page of a docket item or area: its mark beside its state
-in words, the State section of its record, the open questions, trials and
-decisions made without the person, each bay with its lifecycle state, what
-is left (`docket set <item> --remaining`), and what finished in the last
-seven days. An area's page gathers the same from the items beneath it, and
-the page of `_root` is the page for the whole tree, which begins with the
-alerts (`docket alert`). In a terminal the page stays open and takes keys;
+Print the status page of a docket item or area. The page begins with the
+item's mark beside its state in words, then "Where this stands" (the first
+lines of the State section of its record), "Decide" (each open question,
+whole and in its parts: what is asked, context, options, recommendation),
+"Acknowledge" (each major decision made without the person, and a count of
+the others) and "Try" (each open trial). Each bay with its lifecycle state,
+what is left (`docket set <item> --remaining`) and what finished in the
+last seven days follow. An area's page takes into those sections what each
+child raises: the open questions and trials and the major decisions of the
+child and of the items beneath it, at most five for a child. Under "From
+below" it has one line for each child. A decision is major when it was
+recorded with `docket decided --weight major`, or its text begins
+"EXCEPTION TO A STATED RULE"; one recorded with `--weight minor` is never
+shown on a page. A question is laid out in parts when its text names them
+("Context:", "Options:" with "(a)", "(b)", "Recommendation:"), so write
+questions that way. The page of `_root` is the page for the whole tree,
+which begins with the alerts (`docket alert`). In a terminal the page stays open and takes keys;
 with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on
 the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or

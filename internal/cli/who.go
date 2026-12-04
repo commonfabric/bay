@@ -161,9 +161,16 @@ func surfaceOfCurrentPane(eng *engine.Engine) (string, string, string, error) {
 
 // surfaceOfPane returns the dock, bay ID and surface name that hold the pane.
 func surfaceOfPane(eng *engine.Engine, paneID string) (string, string, string, error) {
+	dock, bay, s, err := paneSurface(eng, paneID)
+	return dock, bay, s.Name, err
+}
+
+// paneSurface returns the dock, bay ID and surface that hold the pane.
+func paneSurface(eng *engine.Engine, paneID string) (string, string, manifest.Surface, error) {
+	var none manifest.Surface
 	m, err := eng.LoadManifest()
 	if err != nil {
-		return "", "", "", err
+		return "", "", none, err
 	}
 	// A pane ID alone can match a stale record (IDs are reused after a
 	// tmux restart), so a match counts only when the pane is verifiably
@@ -178,15 +185,15 @@ func surfaceOfPane(eng *engine.Engine, paneID string) (string, string, string, e
 				}
 				live, err := eng.LiveSurfacePanePIDs(d, b, s.Name)
 				if err != nil {
-					return "", "", "", err
+					return "", "", none, err
 				}
 				if _, ok := live[s.Name]; ok {
-					return d.Name, b.ID, s.Name, nil
+					return d.Name, b.ID, s, nil
 				}
 			}
 		}
 	}
-	return "", "", "", fmt.Errorf("current pane %s %w", paneID, errNotBayPane)
+	return "", "", none, fmt.Errorf("current pane %s %w", paneID, errNotBayPane)
 }
 
 func runWho(eng *engine.Engine, sys occupant.System, target string) (*whoResult, error) {
