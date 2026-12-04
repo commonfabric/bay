@@ -427,8 +427,10 @@ with no MCP servers and no user or project settings, and without saving
 the conversation, so a Claude review cannot be resumed. Claude gets only
 the environment variables that locate its login and reach the API:
 `HOME`, `PATH`, the user and locale variables, `TMPDIR`,
-`CLAUDE_CONFIG_DIR`, `ANTHROPIC_*`, proxy and certificate settings, and
-`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. Claude uses its default
+`CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_*`, the
+Bedrock and Vertex login variables, proxy and certificate settings, and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. A `--model` value that
+starts with `-` is refused. Claude uses its default
 login. Bay keeps Claude's event stream and
 writes the text of its final result as the round's result. Headless
 Claude runs reviews only: Claude Code's sandbox lets shell commands

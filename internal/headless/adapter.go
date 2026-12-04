@@ -134,18 +134,28 @@ type claudeAdapter struct{}
 func (claudeAdapter) roles() []string { return []string{Review} }
 
 // claudeEnv lists the variables a Claude review gets: those that locate
-// the person's login and settings, and those that select the API and
-// how to reach it.
+// the person's login and settings, those of the logins Claude Code
+// supports, and those that say how to reach the API.
 var claudeEnv = []string{
-	"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TERM", "TZ", "LANG", "TMPDIR",
-	"CLAUDE_CONFIG_DIR", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+	"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TERM", "TZ", "TMPDIR",
+	"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_MESSAGES", "LC_MONETARY", "LC_NUMERIC", "LC_TIME",
+	"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
+	"CLAUDE_CODE_USE_BEDROCK", "AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID",
+	"AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+	"CLAUDE_CODE_USE_VERTEX", "CLOUD_ML_REGION", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
+	"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
 	"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "no_proxy", "all_proxy",
+}
+
+// ClaudeEnvAllowed reports whether a Claude round may get the variable.
+func ClaudeEnvAllowed(name string) bool {
+	return slices.Contains(claudeEnv, name) || strings.HasPrefix(name, "ANTHROPIC_") || name == "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
 }
 
 func (claudeAdapter) env(base []string) []string {
 	env := slices.DeleteFunc(slices.Clone(base), func(item string) bool {
 		name, _, _ := strings.Cut(item, "=")
-		return !slices.Contains(claudeEnv, name) && !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "ANTHROPIC_")
+		return !ClaudeEnvAllowed(name) || name == "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
 	})
 	return append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 }

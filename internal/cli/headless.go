@@ -50,6 +50,9 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		if err := headless.ValidateRound(program, role); err != nil {
 			return err
 		}
+		if strings.HasPrefix(model, "-") {
+			return fmt.Errorf("--model %q starts with -; give a model name", model)
+		}
 		var name string
 		if len(args) > 1 {
 			name = args[1]

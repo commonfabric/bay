@@ -16,6 +16,7 @@ import (
 	"time"
 
 	baygit "github.com/commonfabric/bay/internal/git"
+	"github.com/commonfabric/bay/internal/headless"
 )
 
 func main() {
@@ -224,10 +225,9 @@ func fixtureClaude(dir string, args []string) error {
 	if !slices.Equal(args, want) {
 		return fmt.Errorf("unexpected Claude args %q", args)
 	}
-	for _, key := range []string{"TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET",
-		"CLAUDE_CODE_MESSAGING_TOKEN", "BAY_HEADLESS_TEST_MODE", "XDG_DATA_HOME"} {
-		if _, ok := os.LookupEnv(key); ok {
-			return fmt.Errorf("%s was inherited", key)
+	for _, item := range os.Environ() {
+		if name, _, _ := strings.Cut(item, "="); !headless.ClaudeEnvAllowed(name) {
+			return fmt.Errorf("%s was inherited", name)
 		}
 	}
 	if os.Getenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") != "1" {

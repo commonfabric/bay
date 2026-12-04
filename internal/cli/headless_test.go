@@ -384,6 +384,7 @@ func TestHeadlessRefusals(t *testing.T) {
 	f := newReviewFixture(t, "empty", false)
 	f.run(f.start("antigravity"), "--headless supports Codex and Claude only", false)
 	f.run(f.start("claude", "--role", "implement"), "headless claude supports --role review only", false)
+	f.run(f.start("claude", "--model", "--dangerously-skip-permissions"), "starts with -", false)
 	f.run(f.start("--role", "other"), "supports --role review or implement", false)
 	f.run(f.command("agent", "--headless"), "requires --brief", false)
 	f.run(f.start("codex", "r5"), "looks like a round number", false)
