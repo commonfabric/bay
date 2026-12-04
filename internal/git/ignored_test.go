@@ -389,12 +389,12 @@ func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
 			gitRun(t, "-C", labs, "checkout", "-q", "-b", "side")
 			writeFile(t, filepath.Join(labs, "a"), "x")
 			commitIn(t, labs, "a")
-			gitRun(t, "-C", labs, "checkout", "-q", "--detach", "origin/main")
+			gitRun(t, "-C", labs, "checkout", "-q", "--detach", "origin/HEAD")
 		}, "has commits that only its log names"},
 		"a dropped commit": {func(t *testing.T, labs string) {
 			writeFile(t, filepath.Join(labs, "a"), "x")
 			commitIn(t, labs, "a")
-			gitRun(t, "-C", labs, "reset", "-q", "--hard", "origin/main")
+			gitRun(t, "-C", labs, "reset", "-q", "--hard", "origin/HEAD")
 		}, "has commits that only its log names"},
 		"a stash": {func(t *testing.T, labs string) {
 			writeFile(t, filepath.Join(labs, "a"), "x")
@@ -443,7 +443,7 @@ func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
 			writeFile(t, filepath.Join(labs, "a"), "x")
 			commitIn(t, labs, "a")
 			gitRun(t, "-C", labs, "tag", "keep")
-			gitRun(t, "-C", labs, "reset", "-q", "--hard", "origin/main")
+			gitRun(t, "-C", labs, "reset", "-q", "--hard", "origin/HEAD")
 		}, "has commits its remote does not hold (tags/keep)"},
 		"a tag its remote has": {func(t *testing.T, labs string) {
 			other := filepath.Join(t.TempDir(), "other")
