@@ -104,6 +104,10 @@ type Question struct {
 	// Weight says, on a decision, how much the person needs to see it:
 	// "major", "minor", or "" or "normal".
 	Weight string `json:"weight"`
+	// Options are, on a question, the options it was asked with, and
+	// OptionsChanged the date a restate changed them, or "".
+	Options        []Option `json:"options"`
+	OptionsChanged string   `json:"options_changed"`
 }
 
 // majorPrefix begins the text of a decision that a session marked as an

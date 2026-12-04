@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -586,7 +585,7 @@ func TestAQuestionIsShownWholeInItsPartsAndOnlyTheFirstThreeAreWhole(t *testing.
 		"   restart q2  question · 1d ago\n       Keep the cache across a restart?\n       Context: The list is rebuilt",
 		"       Options:\n         (a) keep it: faster, but stale after a crash.\n         (b) drop it: slower, always right.\n" +
 			"       Recommendation: (b). Confidence: high, because a stale list is the bug this item fixes.\n" +
-			"       Keys: a types an answer. y accepts the recommendation: (b). Then a key names the option\n       chosen. Enter goes to its item.",
+			"       Keys: a types an answer. y accepts the recommendation: (b). Enter goes to its item.",
 		"       Which port?\n       This question does not give context, options, a recommendation and a confidence. It is shown\n" +
 			"       as it was asked.\n       Keys: a types an answer. Enter goes to its item.",
 		"   a question more, each whole further down under \"The other questions, whole\":\n   restart q4  question · 2h ago\n       Rename the file?\n\n Acknowledge",
@@ -1413,54 +1412,35 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 	}
 }
 
-func TestQuestionOptionsFollowsDocketsRule(t *testing.T) {
-	// The same cases as docket's test of question_options, which must
-	// agree with this one.
-	cases := []struct {
-		text string
-		want []Option
-	}{
-		{"Where should the list of people go? Context: it has no place in the tree. Options: (a) no " +
-			"placement; (b) place in Personal. I recommend (a), medium confidence.",
-			[]Option{{"a", "no placement"}, {"b", "place in Personal"}}},
-		{"Which? (1) merge now, (2) wait for CI, or (3) drop it.",
-			[]Option{{"1", "merge now"}, {"2", "wait for CI"}, {"3", "drop it"}}},
-		{"Offered (a) one and (b) two", []Option{{"a", "one"}, {"b", "two"}}},
-		// A mark inside a word is no option.
-		{"Should f(a) call g(b)? Context: it is slow.", nil},
-		{"See https://x/wiki/Foo_(1) and Foo_(2). Merge?", nil},
-		// Labels must follow one another.
-		{"(a) x. Then (c) y, (b) z.", nil},
-		{"(1) one (3) three", nil},
-		{"Only (a) here.", nil},
-		// With an "Options:" part, only that part offers options: not the
-		// background before it, and not the recommendation after it.
-		{"Background: Mike answered (a) 'no placement' and (b) 'place'. Options: (a) refuse; (b) warn. " +
-			"I recommend (a), see note (c) of the RFC, medium confidence.",
-			[]Option{{"a", "refuse"}, {"b", "warn"}}},
-		// Without one, the longest run counts, the first when two are as long.
-		{"He answered (a) x and (b) y. The options are (a) refuse, checked. The advantage of (a) is that " +
-			"(b) warn; (c) rule text only.",
-			[]Option{{"a", "is that"}, {"b", "warn"}, {"c", "rule text only"}}},
-		// Control characters in a question's text do not reach an option's words.
-		{"Options: (a) keep\x07 it (b) drop", []Option{{"a", "keep it"}, {"b", "drop"}}},
-		{"Which? (a) (b). Recommended: (b), low confidence.", []Option{{"a", ""}, {"b", ""}}},
-		// An option's words may mention another option: the last mark
-		// before the next label counts.
-		{"Options: (a) keep it, as (b) said; (b) drop it.", []Option{{"a", "keep it, as (b) said"}, {"b", "drop it"}}},
-		// A mark of the other kind inside an option does not end the run.
-		{"Options: (a) keep, see (1) in the doc; (b) drop.", []Option{{"a", "keep, see (1) in the doc"}, {"b", "drop"}}},
-		// Without an "Options:" part, the recommendation offers no option.
-		{"Keep or drop? (a) keep, (b) drop. I recommend (b), low confidence.", []Option{{"a", "keep"}, {"b", "drop"}}},
-		// A mark may follow a dash or a quotation mark.
-		{"Which? \"(a) keep\" or \u2014(b) drop", []Option{{"a", "keep"}, {"b", "drop"}}},
-		// An abbreviation's full stop does not end an option's words.
-		{"Options: (a) use e.g. the cache; (b) use i.e. nothing.",
-			[]Option{{"a", "use e.g. the cache"}, {"b", "use i.e. nothing"}}},
+func TestAQuestionAskedWithOptionsShowsTheStoredOptions(t *testing.T) {
+	src := statusState(t)
+	restart := src.Items["restart"]
+	restart.Questions = []Question{
+		{ID: "q1", Added: "2026-11-28T09:00:00Z", Text: "Keep the cache? Context: the list is slow. " +
+			"Options: (a) keep, as (b) said; (b) drop. Recommendation: (b), high confidence.",
+			Options: []Option{{"a", "keep the cache"}, {"b", "drop the cache"}}, OptionsChanged: "2026-11-28T10:00:00Z"},
+		{ID: "q2", Added: "2026-11-28T08:00:00Z", Text: "Merge it? Options: (a) now; (b) later."},
 	}
-	for _, c := range cases {
-		if got := QuestionOptions(c.text); !slices.Equal(got, c.want) {
-			t.Errorf("QuestionOptions(%q) = %+v, want %+v", c.text, got, c.want)
+	src.Items["restart"] = restart
+	page, err := StatusPage(src, "restart", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := pageText(page)
+	for _, want := range []string{
+		"       Options:\n         (a) keep the cache\n         (b) drop the cache\n       Its options were changed 2h ago.\n",
+		"       Keys: a types an answer. y accepts the recommendation: (b). Then a key names the option\n       chosen.",
+		// A question asked without options shows the options of its text
+		// and has no option step.
+		"       Options:\n         (a) now;\n         (b) later.\n       This question does not give context",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the page lacks %q:\n%s", want, text)
+		}
+	}
+	for _, e := range page.Entries {
+		if want := map[string]int{"q1": 2, "q2": 0}[e.ID]; len(e.Options) != want {
+			t.Errorf("%s has %d options, want %d", e.ID, len(e.Options), want)
 		}
 	}
 }
@@ -1469,7 +1449,8 @@ func optionsView() *PageView {
 	v := NewPageView("restart")
 	text := "Where? Options: (a) no placement; (b) place in Personal. Recommended: (a), medium confidence."
 	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
-		Kind: KindQuestion, Bay: "loom/b7", Recommended: Recommendation(text), Options: QuestionOptions(text)}}})
+		Kind: KindQuestion, Bay: "loom/b7", Recommended: Recommendation(text),
+		Options: []Option{{"a", "no placement"}, {"b", "place in Personal"}}}}})
 	return v
 }
 
@@ -1533,24 +1514,13 @@ func TestYOnAQuestionWithOptionsAsksWhichOptionTheRecommendationIs(t *testing.T)
 	}
 }
 
-func TestAnOptionWithNoWordsIsChosenByItsLabel(t *testing.T) {
-	v := NewPageView("restart")
-	text := "Which? (a) (b). Recommended: (b), low confidence."
-	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
-		Kind: KindQuestion, Recommended: Recommendation(text), Options: QuestionOptions(text)}}})
-	v.Key("y")
-	if a := v.Key("b"); a != PageRun ||
-		strings.Join(v.Request().Args, "|") != "answer|--option|b|--|restart|q2|Accepted the recommendation: (b)" {
-		t.Errorf("b: %v %+v", a, v.Request())
-	}
-}
-
 func TestAQuestionRewordedWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
 	v := optionsView()
 	v.Key("y")
 	text := "Where? Options: (a) place in Personal; (b) no placement. Recommended: (b), medium confidence."
 	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
-		Kind: KindQuestion, Recommended: Recommendation(text), Options: QuestionOptions(text)}}})
+		Kind: KindQuestion, Recommended: Recommendation(text),
+		Options: []Option{{"a", "place in Personal"}, {"b", "no placement"}}}}})
 	lines, _ := v.Render(200, 6)
 	if bar := lines[len(lines)-1].String(); !strings.Contains(bar,
 		"restart q2 was reworded and its options changed; read it again. Nothing was recorded; the answer was: "+
