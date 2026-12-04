@@ -1633,16 +1633,16 @@ func installReadySignaling(reader *bufio.Reader) {
 	tmuxPath, tmuxContent := loadTmuxConf()
 	switch {
 	case tmuxClearHooksTurnedOff(tmuxContent):
-		fmt.Printf("bay's select hook is commented out in %s, so setup leaves the select hooks off. A waiting mark then stays until the docket view shows its window or, for Claude, a prompt arrives.\n", tmuxPath)
+		fmt.Printf("A hook of bay's that removes waiting marks is commented out in %s, so setup leaves those hooks off. A waiting mark then stays until the docket view shows its window or, for Claude, a prompt arrives.\n", tmuxPath)
 	case !tmuxClearHooksInstalled(tmuxContent):
 		pending = append(pending, item{
 			label: "tmux auto-clear hooks → " + tmuxPath,
 			write: writeTmuxClearHook,
 		})
-	case len(missingServerHooks()) > 0:
+	case len(serverHookChanges()) > 0:
 		pending = append(pending, item{
 			label: "tmux auto-clear hooks → the running tmux server",
-			write: applyMissingServerHooks,
+			write: applyServerHookChanges,
 		})
 	}
 
@@ -2372,7 +2372,7 @@ func writeCodexNotify(configPath string) error {
 	notifyLine := codexNotifyLine(agentReadyCommand)
 	var parsed map[string]any
 	if _, err := toml.Decode(string(existing), &parsed); err != nil && len(bytes.TrimSpace(existing)) > 0 {
-		return fmt.Errorf("%s cannot be read as TOML (%v); add %s to it by hand", configPath, err, notifyLine)
+		return fmt.Errorf("%s cannot be read as TOML (%v); correct it, then run setup again", configPath, err)
 	}
 	if parsed["notify"] != nil {
 		quoted := func(s string) string { q := strconv.Quote(s); return q[1 : len(q)-1] }
@@ -2388,7 +2388,7 @@ func writeCodexNotify(configPath string) error {
 				return os.WriteFile(configPath, []byte(updated), 0o644)
 			}
 		}
-		return fmt.Errorf("%s: in its notify entry, change %s to %s by hand", configPath, legacyWindowMark, paneMark)
+		return fmt.Errorf("%s: edit its notify entry by hand, changing %s to %s", configPath, legacyWindowMark, paneMark)
 	}
 
 	// Top-level TOML keys must precede any [section] header, so prepending
@@ -2405,11 +2405,25 @@ func writeCodexNotify(configPath string) error {
 	return os.WriteFile(configPath, []byte(newContent), 0o644)
 }
 
+// isBayWaitingHookLine reports whether a line of tmux.conf, without a
+// comment sign, sets a hook that changes @bay-waiting: one of
+// bayClearWaitingHooks, or a line an earlier setup wrote.
+func isBayWaitingHookLine(text string) bool {
+	return strings.HasPrefix(text, "set-hook") && strings.Contains(text, "@bay-waiting")
+}
+
+// staleTmuxClearHook reports whether a line of tmux.conf sets a hook that
+// changes @bay-waiting and is not one of bayClearWaitingHooks.
+func staleTmuxClearHook(line string) bool {
+	text := strings.TrimSpace(line)
+	return isBayWaitingHookLine(text) && !slices.Contains(bayClearWaitingHooks, text)
+}
+
 // tmuxClearHooksInstalled reports whether the tmux.conf text has bay's
-// hooks block with each of bayClearWaitingHooks and without the hook of
-// earlier setups.
+// hooks block with each of bayClearWaitingHooks, and no other line that
+// sets a hook changing @bay-waiting.
 func tmuxClearHooksInstalled(content string) bool {
-	if !hasMarkerLine(content, bayHooksMarker) || hasMarkerLine(content, legacyClearWaitingHook) {
+	if !hasMarkerLine(content, bayHooksMarker) {
 		return false
 	}
 	for _, hook := range bayClearWaitingHooks {
@@ -2417,20 +2431,16 @@ func tmuxClearHooksInstalled(content string) bool {
 			return false
 		}
 	}
-	return true
+	return !slices.ContainsFunc(strings.Split(content, "\n"), staleTmuxClearHook)
 }
 
-// tmuxClearHooksTurnedOff reports whether the tmux.conf text has bay's
-// select hook, of this setup or an earlier one, commented out. Setup then
-// leaves the select hooks off.
+// tmuxClearHooksTurnedOff reports whether the tmux.conf text has a hook
+// that changes @bay-waiting commented out. Setup then leaves the select
+// hooks off.
 func tmuxClearHooksTurnedOff(content string) bool {
 	for _, line := range strings.Split(content, "\n") {
 		text, commented := strings.CutPrefix(strings.TrimSpace(line), "#")
-		if !commented {
-			continue
-		}
-		text = strings.TrimSpace(text)
-		if text == legacyClearWaitingHook || slices.Contains(bayClearWaitingHooks, text) {
+		if commented && isBayWaitingHookLine(strings.TrimSpace(text)) {
 			return true
 		}
 	}
@@ -2438,9 +2448,9 @@ func tmuxClearHooksTurnedOff(content string) bool {
 }
 
 // withTmuxClearHooks is the tmux.conf text with bay's hooks block holding
-// bayClearWaitingHooks. The hook of earlier setups is removed, the missing
-// hooks go after the block's marker, and a text without the block gets it
-// at the end. Lines end as the text's lines do.
+// bayClearWaitingHooks. Other lines that set a hook changing @bay-waiting
+// are removed, the missing hooks go after the block's marker, and a text
+// without the block gets it at the end. Lines end as the text's lines do.
 func withTmuxClearHooks(content string) string {
 	cr := ""
 	if strings.Contains(content, "\r\n") {
@@ -2452,43 +2462,46 @@ func withTmuxClearHooks(content string) string {
 			missing = append(missing, hook+cr)
 		}
 	}
-	if !hasMarkerLine(content, bayHooksMarker) {
-		// Blank line ahead of the marker so extractBayBlock (keybindings)
-		// won't slurp these lines if hooks land adjacent to the keybindings
-		// block.
-		block := append([]string{"", bayHooksMarker + cr}, missing...)
-		return content + strings.Join(block, "\n") + "\n"
-	}
 	var out []string
 	placed := false
 	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == legacyClearWaitingHook {
+		if staleTmuxClearHook(line) {
 			continue
 		}
 		out = append(out, line)
-		if trimmed == bayHooksMarker && !placed {
+		if strings.TrimSpace(line) == bayHooksMarker && !placed {
 			out = append(out, missing...)
 			placed = true
 		}
 	}
-	return strings.Join(out, "\n")
+	content = strings.Join(out, "\n")
+	if !placed {
+		// Blank line ahead of the marker so extractBayBlock (keybindings)
+		// won't slurp these lines if hooks land adjacent to the keybindings
+		// block.
+		block := append([]string{"", bayHooksMarker + cr}, missing...)
+		content += strings.Join(block, "\n") + "\n"
+	}
+	return content
 }
 
-// writeTmuxClearHook writes bay's select hooks into tmux.conf, then adds
-// those the running tmux server lacks.
+// writeTmuxClearHook writes bay's select hooks into tmux.conf, then brings
+// the running tmux server's hooks up to date.
 func writeTmuxClearHook() error {
 	path, content := loadTmuxConf()
 	if err := os.WriteFile(path, []byte(withTmuxClearHooks(content)), 0o644); err != nil {
 		return err
 	}
-	return applyMissingServerHooks()
+	return applyServerHookChanges()
 }
 
-// missingServerHooks are the lines of bayClearWaitingHooks whose hook the
-// running tmux server does not have. It is none when no server runs or
-// its hooks cannot be read.
-func missingServerHooks() []string {
+// serverHookChanges are the lines of tmux configuration that bring the
+// running tmux server's hooks up to date: each hook that changes
+// @bay-waiting and is not one of bayClearWaitingHooks is removed, such as
+// the hook of earlier setups, and each of bayClearWaitingHooks the server
+// lacks is set. They are none when no server runs or its hooks cannot be
+// read.
+func serverHookChanges() []string {
 	if !tmuxServerRunningFn() {
 		return nil
 	}
@@ -2496,26 +2509,38 @@ func missingServerHooks() []string {
 	if err != nil {
 		return nil
 	}
-	var missing []string
-	for i, event := range tmux.ClearWaitingHookEvents {
-		found := false
-		for _, line := range strings.Split(hooks, "\n") {
-			if strings.HasPrefix(line, event+"[") && strings.Contains(line, "window_active_clients") && strings.Contains(line, "@bay-waiting") {
-				found = true
-			}
+	want := map[string]bool{}
+	for _, line := range bayClearWaitingHooks {
+		want[tmux.ClearWaitingHookShown(line)] = true
+	}
+	have := map[string]bool{}
+	var changes []string
+	for _, shown := range strings.Split(hooks, "\n") {
+		shown = strings.TrimSpace(shown)
+		if !strings.Contains(shown, "@bay-waiting") {
+			continue
 		}
-		if !found {
-			missing = append(missing, bayClearWaitingHooks[i])
+		if want[shown] {
+			have[shown] = true
+			continue
+		}
+		if name, _, ok := strings.Cut(shown, " "); ok && strings.Contains(name, "[") {
+			changes = append(changes, "set-hook -gu "+name)
 		}
 	}
-	return missing
+	for _, line := range bayClearWaitingHooks {
+		if !have[tmux.ClearWaitingHookShown(line)] {
+			changes = append(changes, line)
+		}
+	}
+	return changes
 }
 
-// applyMissingServerHooks adds to the running tmux server the select hooks
-// it lacks.
-func applyMissingServerHooks() error {
-	if missing := missingServerHooks(); len(missing) > 0 {
-		return tmuxApplyLinesFn(missing)
+// applyServerHookChanges applies serverHookChanges to the running tmux
+// server.
+func applyServerHookChanges() error {
+	if changes := serverHookChanges(); len(changes) > 0 {
+		return tmuxApplyLinesFn(changes)
 	}
 	return nil
 }

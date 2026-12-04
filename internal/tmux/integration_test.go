@@ -925,4 +925,23 @@ func TestIntegration_WaitingMarkOfAPane(t *testing.T) {
 	if _, panes := waiting(); panes[y] {
 		t.Errorf("after killing the current pane, %s keeps its mark", y)
 	}
+
+	// Changing the client to another session removes the marks of the
+	// window it then shows and of that window's current pane.
+	s.newDetachedSession("second")
+	sw := s.firstWindowID("second")
+	sp := s.listPaneIDs(sw)[0]
+	s.mustCmd("set-option", "-p", "-t", sp, "@bay-waiting", "1")
+	s.mustCmd("set-option", "-w", "-t", sw, "@bay-waiting", "1")
+	name := s.mustCmd("list-clients", "-F", "#{client_name}")
+	s.mustCmd("switch-client", "-c", name, "-t", "second")
+	for i := 0; s.mustCmd("show-options", "-pqv", "-t", sp, "@bay-waiting") != ""; i++ {
+		if i == 50 {
+			t.Fatalf("after switching the client to %s, its pane keeps its mark", "second")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if v := s.mustCmd("show-options", "-wqv", "-t", sw, "@bay-waiting"); v != "" {
+		t.Errorf("after switching the client, the window's mark is %q", v)
+	}
 }

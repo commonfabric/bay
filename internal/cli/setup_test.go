@@ -1171,8 +1171,12 @@ func TestKeybindingScopePolicy(t *testing.T) {
 // whether a reload was offered instead of depending on prompt order to
 // keep from reaching one.
 // appliedTmuxLines records the lines setupTestHome's stub applied to the
-// running tmux server.
-var appliedTmuxLines []string
+// running tmux server, and serverHooks is that server's hooks: each hook's
+// name with its index, and its command.
+var (
+	appliedTmuxLines []string
+	serverHooks      map[string]string
+)
 
 func setupTestHome(t *testing.T, conf string) (string, *int) {
 	t.Helper()
@@ -1189,16 +1193,25 @@ func setupTestHome(t *testing.T, conf string) (string, *int) {
 		reloads++
 		return nil
 	}
+	serverHooks = map[string]string{}
 	tmuxApplyLinesFn = func(lines []string) error {
 		appliedTmuxLines = append(appliedTmuxLines, lines...)
+		for _, line := range lines {
+			if name, ok := strings.CutPrefix(line, "set-hook -gu "); ok {
+				delete(serverHooks, name)
+				continue
+			}
+			shown := tmux.ClearWaitingHookShown(line)
+			name, command, _ := strings.Cut(shown, " ")
+			serverHooks[name] = command
+		}
 		return nil
 	}
-	// The stub server has the hooks applied to it, printed as show-hooks
-	// prints them.
+	// The stub server has serverHooks, printed as show-hooks prints them.
 	tmuxServerHooksFn = func() (string, error) {
 		var out string
-		for _, line := range appliedTmuxLines {
-			out += strings.Fields(line)[2] + "[0] " + strings.Join(strings.Fields(line)[3:], " ") + "\n"
+		for name, command := range serverHooks {
+			out += name + " " + command + "\n"
 		}
 		return out, nil
 	}
@@ -1535,18 +1548,39 @@ func TestWithTmuxClearHooks_KeepsCRLF(t *testing.T) {
 	}
 }
 
-// With tmux.conf up to date, setup still adds the select hooks the
-// running server lacks.
-func TestMissingServerHooks(t *testing.T) {
+// With tmux.conf up to date, setup still brings the running server's hooks
+// up to date: it removes the hook of earlier setups, keeps a hook of the
+// user's own, and sets the hooks the server lacks. A second run changes
+// nothing.
+func TestServerHookChanges(t *testing.T) {
 	setupTestHome(t, "")
-	if got := missingServerHooks(); !reflect.DeepEqual(got, bayClearWaitingHooks) {
-		t.Errorf("a server without the hooks lacks %q", got)
+	serverHooks["after-select-window[0]"] = "set-window-option @bay-waiting 0"
+	serverHooks["after-select-window[1]"] = "display-message mine"
+	want := append([]string{"set-hook -gu after-select-window[0]"}, bayClearWaitingHooks...)
+	if got := serverHookChanges(); !reflect.DeepEqual(got, want) {
+		t.Errorf("changes %q\nwant %q", got, want)
 	}
-	if err := applyMissingServerHooks(); err != nil {
+	if err := applyServerHookChanges(); err != nil {
 		t.Fatal(err)
 	}
-	if got := missingServerHooks(); len(got) != 0 {
-		t.Errorf("after applying, the server lacks %q", got)
+	if got := serverHookChanges(); len(got) != 0 {
+		t.Errorf("after applying, changes remain: %q", got)
+	}
+	if serverHooks["after-select-window[1]"] != "display-message mine" || len(serverHooks) != 1+len(bayClearWaitingHooks) {
+		t.Errorf("server hooks: %v", serverHooks)
+	}
+}
+
+// A hook line a test build of this change wrote, at no index, is replaced.
+func TestWithTmuxClearHooks_ReplacesOtherBayHooks(t *testing.T) {
+	trial := `set-hook -ag after-select-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`
+	conf := bayHooksMarker + "\n" + trial + "\n"
+	if tmuxClearHooksInstalled(conf) {
+		t.Fatal("a conf with another bay hook counts as installed")
+	}
+	want := bayHooksMarker + "\n" + strings.Join(bayClearWaitingHooks, "\n") + "\n"
+	if got := withTmuxClearHooks(conf); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
 

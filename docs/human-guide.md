@@ -1849,21 +1849,26 @@ a terminal bell. Each agent pane has its own mark, so in a bay with two
 agents, `bay sf go --next-waiting` and `Option+r` go to the one that
 finished. A bay counts as waiting when any of its panes is. The mark is
 removed when the pane comes into view: when you select the pane, change
-to its window while it is the window's current pane, or kill the pane
-that was current, and when the docket view shows its window. A change in
-a window that no client shows keeps the marks; tmux's `last-pane` has no
-hook, so it does not remove one. `bay setup` installs tmux hooks for this
-in `~/.tmux.conf` (`session-window-changed`, `after-select-pane` and
-`after-kill-pane`), and adds them to the running tmux server. The hooks
-and the tmux hooks are bundled behind a single setup prompt because they
-only work as a unit.
+to its window or its session while it is the window's current pane, or
+kill the pane that was current, and when the docket view shows its
+window. A change in a window that no client shows keeps the marks; a
+control-mode client counts as showing its window. Selecting the pane that
+is already current removes nothing, and tmux's `last-pane` has no hook,
+so it does not remove a mark either. `bay setup` installs tmux hooks for
+this in `~/.tmux.conf` (`session-window-changed`,
+`client-session-changed`, `after-select-pane` and `after-kill-pane`, each
+at index 90, so reloading the file replaces them), and brings the running
+tmux server's hooks up to date. The hooks and the tmux hooks are bundled
+behind a single setup prompt because they only work as a unit.
 
 Setups before this one marked the agent's window. Running `bay setup`
 again replaces those hooks. In bay's commands in the Claude and
 Antigravity hooks and in the Codex `notify` entry, only the tmux call
 changes, and anything you added around it stays. The `after-select-window`
-line in `~/.tmux.conf` is replaced. If you commented that line out, setup
-leaves the select hooks off and says so. A Codex `notify` entry of your own
+line in `~/.tmux.conf`, and any other hook line of bay's that changes
+`@bay-waiting`, is replaced, and the running tmux server loses those
+hooks too. If you commented such a line out, setup leaves the hooks off
+and says so. A Codex `notify` entry of your own
 is left as it is. Until setup runs again the old hooks keep working,
 because a pane without a mark of its own reads its window's.
 
