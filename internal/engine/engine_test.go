@@ -4870,6 +4870,66 @@ func TestEachLossOfAWorktreeIsAReason(t *testing.T) {
 	}
 }
 
+// Commits in a PR merged into the default branch, as by squashing, are not
+// what a closed item's bay holds. Any other answer about the PR, or none,
+// leaves them counted.
+func TestCommitsInAMergedPRAreMerged(t *testing.T) {
+	for name, c := range map[string]struct {
+		do      func(m *git.Mock, p string, b *manifest.Bay)
+		commits int
+		kind    string
+	}{
+		"merged by squashing": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", true)
+		}, 0, ""},
+		"merged, and a file changed since": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetDirtyFiles(p, 1)
+		}, 0, manifest.BlockFiles},
+		// HEAD is then neither the PR's head nor one of its commits.
+		"merged, and committed to since": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", false)
+		}, 2, manifest.BlockCommits},
+		"closed without merging": {func(m *git.Mock, p string, b *manifest.Bay) {}, 2, manifest.BlockCommits},
+		"merged into another branch": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetPRBaseOther(p)
+		}, 2, manifest.BlockCommits},
+		"GitHub cannot be asked": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetLocalHeadInMergedPRErr(p, errors.New("gh not installed"))
+		}, 2, manifest.BlockCommits},
+		"no PR": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.PR = ""
+			m.SetLocalHeadInMergedPR(p, "", true)
+		}, 2, manifest.BlockCommits},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(bay.Path, 0o755)
+			m, _ := eng.LoadManifest()
+			dock := m.FindDock("labs")
+			b := dock.FindBayByID(bay.ID)
+			b.Worktree = &manifest.WorktreeAttrs{Branch: "work", PR: "7"}
+			mock := eng.Git.(*git.Mock)
+			mock.SetUnmerged(b.Path, 2)
+			c.do(mock, b.Path, b)
+			block := eng.InspectClose(dock, b)
+			commits, kind := 0, ""
+			if block != nil {
+				commits, kind = block.Commits, block.Kind
+			}
+			if commits != c.commits || kind != c.kind {
+				t.Errorf("%d commits, %q; want %d, %q", commits, kind, c.commits, c.kind)
+			}
+		})
+	}
+}
+
 // A branch in a PR that was merged into another branch is not deleted.
 func TestBranchSafeToDelete_AsksWhatThePRWasMergedInto(t *testing.T) {
 	for _, other := range []bool{false, true} {
