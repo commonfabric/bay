@@ -55,6 +55,9 @@ type Interface interface {
 	// PaneExists reports whether the pane exists and its process runs. An
 	// error means tmux did not answer, so nothing is known about the pane.
 	PaneExists(paneID string) (bool, error)
+	// ListAllPanes lists every pane of the server. A server that cannot be
+	// asked, or is not running, is an error.
+	ListAllPanes() ([]Pane, error)
 	// PaneSnapshot reads every pane and every session's identity marker
 	// in one tmux command, so that all of it comes from one server at one
 	// moment. It returns an error, and no snapshot, when tmux did not
@@ -107,6 +110,10 @@ type Interface interface {
 	// delay other UI updates tmux is holding back until run-shell exits.
 	DisplayMessageAsync(msg string, durationMs int) error
 	DisplayPopup(cmd string) error
+	// Popup opens a popup with a title that runs a shell command, at nine
+	// tenths of the client's width and height. It closes when the command
+	// ends.
+	Popup(title, cmd string) error
 	ClientWidth() (int, error)
 	// StatusReservedCells returns status-left-length + status-right-length —
 	// the maximum cells reserved for status-left and status-right sections.
@@ -175,4 +182,9 @@ type Pane struct {
 	// keeps open (remain-on-exit). Its PID is stale and may since have
 	// been given to an unrelated process.
 	Dead bool
+	// StartPath is the folder the pane was started in. It does not change
+	// when a program in the pane changes folder.
+	StartPath string
+	// WindowID is set by ListAllPanes only.
+	WindowID string
 }

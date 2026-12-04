@@ -180,7 +180,7 @@ func TestTheCursorReturnsToTheShownRowWhenItsOwnRowLeavesTheList(t *testing.T) {
 	s.Key("j")          // restart again
 	items := tree()
 	gone := items["restart"]
-	gone.Status = "closed"
+	gone.Status, gone.Sites = "closed", nil
 	items["restart"] = gone
 	s.SetItems(items)
 	if s.Current().Name == "restart" {
@@ -1536,7 +1536,11 @@ func TestBookmarkKeysFromTheRightSideActWhileAFilterIsTyped(t *testing.T) {
 }
 
 func TestXClosesAnItemOnlyWithNothingListedUnderIt(t *testing.T) {
-	s := NewSidebar(tree())
+	items := tree()
+	restart := items["restart"]
+	restart.Questions = nil
+	items["restart"] = restart
+	s := NewSidebar(items)
 	press := func(keys ...string) (a Action) {
 		for _, k := range keys {
 			a = s.Key(k)
@@ -1577,10 +1581,10 @@ func TestXClosesAnItemOnlyWithNothingListedUnderIt(t *testing.T) {
 	}
 	// sidebar lists two bays, shown as rows under it.
 	press("j")
-	if press("x"); s.Notice() != "sidebar lists 2 bays; take all but one off it first" {
-		t.Errorf("sidebar: %q", s.Notice())
+	if a := press("x"); a != None || s.Notice() != "" || s.pending != "x" {
+		t.Errorf("sidebar: %v %q", a, s.Notice())
 	}
-	press("g")
+	press("esc", "g")
 	if press("x"); s.Notice() != "the desk cannot be closed" {
 		t.Errorf("desk: %q", s.Notice())
 	}
@@ -1608,19 +1612,30 @@ func TestXAndShiftXCloseTheBayOnABayRow(t *testing.T) {
 		t.Errorf("X on an item: %q", s.Notice())
 	}
 	at("sidebar bay/b8")
-	if a := press("x", "y"); a != CloseBay {
+	ask := func(key string) Action {
+		t.Helper()
+		if a := press(key); a != InspectBay {
+			t.Fatalf("%s: %v", key, a)
+		}
+		s.AskBayClose(s.BayAsked(), FinishBay{Ref: s.BayAsked().Ref})
+		return None
+	}
+	ask("x")
+	if a := press("y"); a != CloseBay {
 		t.Fatalf("x y: %v", a)
 	}
 	if b := s.BayCloseRequest(); b != (BayClose{Item: "sidebar", Ref: "bay/b8"}) {
 		t.Errorf("x: %+v", b)
 	}
-	if a := press("X", "y"); a != CloseBay {
+	ask("X")
+	if a := press("y"); a != CloseBay {
 		t.Fatalf("X y: %v", a)
 	}
 	if b := s.BayCloseRequest(); b != (BayClose{Item: "sidebar", Ref: "bay/b8", Force: true}) {
 		t.Errorf("X: %+v", b)
 	}
-	if a := press("x", "n"); a != None || s.BayCloseRequest().Ref != "" {
+	ask("x")
+	if a := press("n"); a != None || s.BayCloseRequest().Ref != "" {
 		t.Errorf("x n: %v", a)
 	}
 	// A bay that no longer exists is taken off its item, never forced.
@@ -1803,9 +1818,10 @@ func TestShiftBShowsARowForEveryBayWhereXClosesIt(t *testing.T) {
 	}
 
 	toRow(s, "restart loom/b7")
-	if a := s.Key("x"); a != None {
+	if a := s.Key("x"); a != InspectBay {
 		t.Fatalf("x: %v", a)
 	}
+	s.AskBayClose(s.BayAsked(), FinishBay{Ref: "loom/b7"})
 	if a := s.Key("y"); a != CloseBay || s.BayCloseRequest() != (BayClose{Item: "restart", Ref: "loom/b7"}) {
 		t.Errorf("x y on a single bay's row: %v %+v", a, s.BayCloseRequest())
 	}

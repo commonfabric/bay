@@ -288,7 +288,7 @@ the default branch as an equivalent patch, bay also deletes the local
 git branch — no stale branches left behind. For review bays where PR
 code was applied as dirty files, bay can still close when the whole
 worktree exactly matches a recoverable git ref. Use `--force`
-to skip the safety checks.
+to close it anyway; bay then says what is lost.
 
 Closing an *individual* agent surface (`bay sf close agent`) prompts for
 confirmation, since agents carry valuable conversation context. Use

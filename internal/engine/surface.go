@@ -174,6 +174,11 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 		}
 	}
+	// Nothing is started in a bay that cleanup is removing. AddSurface
+	// refuses it too, for a claim made since.
+	if beingClosed(bay) {
+		return manifest.ErrBayClosing
+	}
 	if manifest.IsReservedBayID(bayID) {
 		if err := validateResolvableHome(dock); err != nil {
 			return err

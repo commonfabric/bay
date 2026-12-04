@@ -49,6 +49,7 @@ type mockPane struct {
 	pid      int
 	active   bool
 	dead     bool   // set by SetPaneDead
+	start    string // the folder it was started in
 	capture  string // content returned by CapturePane
 	cursorY  int
 	options  map[string]string
@@ -413,6 +414,7 @@ func (m *Mock) NewWindow(session string, name string, cwd string) (string, error
 		windowID: id,
 		pid:      m.nextPID(),
 		active:   true,
+		start:    cwd,
 	}
 	w.layout = newLeaf(paneID)
 	m.windows[id] = w
@@ -611,6 +613,7 @@ func (m *Mock) SplitWindow(targetID string, dir string, cwd string, before bool)
 		windowID: w.id,
 		pid:      m.nextPID(),
 		active:   false,
+		start:    cwd,
 	}
 	if before {
 		// -fb wraps the entire window's tree in a new split, with the
@@ -733,10 +736,11 @@ func (m *Mock) ListPanes(windowID string) ([]Pane, error) {
 	for _, pid := range panesInOrder(w.layout) {
 		p := m.panes[pid]
 		result = append(result, Pane{
-			ID:     p.id,
-			PID:    p.pid,
-			Active: p.active,
-			Dead:   p.dead,
+			ID:        p.id,
+			PID:       p.pid,
+			Active:    p.active,
+			Dead:      p.dead,
+			StartPath: p.start,
 		})
 	}
 	return result, nil
@@ -763,6 +767,20 @@ func (m *Mock) PaneExists(paneID string) (bool, error) {
 	m.record("PaneExists", paneID)
 	_, ok := m.panes[paneID]
 	return ok, nil
+}
+
+func (m *Mock) ListAllPanes() ([]Pane, error) {
+	m.record("ListAllPanes")
+	if len(m.sessions) == 0 {
+		return nil, fmt.Errorf("no server running")
+	}
+	var all []Pane
+	for id, w := range m.windows {
+		for _, pid := range panesInOrder(w.layout) {
+			all = append(all, Pane{ID: pid, WindowID: id})
+		}
+	}
+	return all, nil
 }
 
 func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
@@ -901,6 +919,11 @@ func (m *Mock) MoveWindowAfterInBackground(session, windowID, afterWindowID stri
 
 func (m *Mock) DisplayPopup(cmd string) error {
 	m.record("DisplayPopup", cmd)
+	return nil
+}
+
+func (m *Mock) Popup(title, cmd string) error {
+	m.record("Popup", title, cmd)
 	return nil
 }
 

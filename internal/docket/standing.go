@@ -80,9 +80,11 @@ func (m Mark) Meaning() string {
 // Facts is what the marks are worked out from besides the items: what bay
 // and tmux know about each bay, keyed by dock/bay.
 type Facts struct {
-	States  map[string]string // the lifecycle state word the bay's session set
-	Waiting map[string]bool   // the bay's session has stopped and waits for input
-	Missing map[string]bool   // the bay no longer exists
+	States  map[string]string               // the lifecycle state word the bay's session set
+	Waiting map[string]bool                 // the bay's session has stopped and waits for input
+	Missing map[string]bool                 // the bay no longer exists
+	Blocks  map[string]*manifest.CloseBlock // why bay could not close the bay
+	Windows map[string]bool                 // bays that have a window
 }
 
 // Standing is where one item stands: its mark, and what the mark was
@@ -93,6 +95,7 @@ type Standing struct {
 	Trials    int  // open trials
 	Decisions int  // decisions made without the person, not yet dismissed
 	Blocking  bool // an open question or trial holds up all work
+	Half      bool // the item is closed and a bay of it is left; Why is the reason
 	// Why says in words what set the mark, after the mark's meaning: the
 	// part after the colon in "needs you: 2 questions and a trial".
 	Why string
@@ -102,6 +105,9 @@ type Standing struct {
 // the decisions that wait to be dismissed.
 func (s Standing) Words() string {
 	text := s.Mark.Meaning()
+	if s.Half {
+		text = "half-closed"
+	}
 	if s.Why != "" {
 		text += ": " + s.Why
 	}
@@ -142,13 +148,21 @@ func stateMeaning(word string) string {
 	return word
 }
 
-// lifecycle groups the lifecycle states by whose move they say it is.
-var lifecycle = map[string]Mark{
-	"judging": MarkNeedsYou, "trying": MarkNeedsYou,
-	"building": MarkWorking, "answering": MarkWorking, "main": MarkWorking,
-	"stacked": MarkOutside,
-	"pr":      MarkLanding, "ci": MarkLanding, "merged": MarkLanding, "done": MarkLanding,
-}
+// lifecycle groups the lifecycle states by whose move they say it is,
+// from each state's rank.
+var lifecycle = func() map[string]Mark {
+	marks := map[manifest.StateRank]Mark{
+		manifest.RankNeedsYou: MarkNeedsYou,
+		manifest.RankWorking:  MarkWorking,
+		manifest.RankOutside:  MarkOutside,
+		manifest.RankLanding:  MarkLanding,
+	}
+	groups := map[string]Mark{}
+	for _, m := range manifest.StateMarks {
+		groups[m.Word] = marks[m.Rank]
+	}
+	return groups
+}()
 
 // Stand works out where an item stands. The first rule that matches
 // decides the mark:
@@ -171,7 +185,23 @@ var lifecycle = map[string]Mark{
 // A decision made without the person is counted and does not change the
 // mark. The primary bay is the first of the item's bays.
 func Stand(item Item, f Facts) Standing {
-	s := Standing{Decisions: len(item.OpenEntries(KindDecision))}
+	var s Standing
+	for _, q := range item.OpenEntries(KindDecision) {
+		if !q.Minor() {
+			s.Decisions++
+		}
+	}
+	if item.Status == "closed" {
+		// A closed item asks nothing. It has a standing only while it is
+		// half-closed.
+		if reason, needs, half := HalfClosed(item, f); half {
+			s.Half, s.Why = true, reason
+			if needs {
+				s.Mark = MarkNeedsYou
+			}
+		}
+		return s
+	}
 	for _, q := range item.OpenEntries(KindQuestion, KindTrial) {
 		if q.KindOf() == KindTrial {
 			s.Trials++
@@ -204,12 +234,17 @@ func Stand(item Item, f Facts) Standing {
 	if len(needs) == 0 && len(item.Holds) > 0 {
 		return held()
 	}
+	// A bay is named only when the item has several.
+	session := "its session"
 	for _, ref := range bays {
+		if len(bays) > 1 {
+			session = "the session in " + ref
+		}
 		switch state := f.States[ref]; {
 		case lifecycle[state] == MarkNeedsYou:
-			needs = append(needs, ref+" is "+stateMeaning(state))
+			needs = append(needs, session+" is "+stateMeaning(state))
 		case f.Waiting[ref]:
-			needs = append(needs, "the session in "+ref+" stopped and waits for input")
+			needs = append(needs, session+" stopped and waits for input")
 		}
 	}
 	if len(needs) > 0 {

@@ -8,9 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // RecentDays is how many days something finished stays on a status page.
@@ -47,10 +50,16 @@ type PageSource struct {
 	// Problems are what docket doctor finds in docket's files. The page
 	// for the whole tree lists them.
 	Problems []DoctorFinding
+	// Found is what was found just now in the bays of a half-closed item,
+	// by dock/bay. A nil entry found nothing that closing would lose.
+	Found map[string]*manifest.CloseBlock
 	// Ages are the ages of the goals in front, by name.
 	Ages map[string]Age
 	// Start is what decides whether a session can be started for an item.
 	Start StartFacts
+	// Session holds lines about the session of the item or area the page
+	// is for. The page shows them under the line with the item's mark.
+	Session []string
 }
 
 // pageBuilder collects the lines of a page.
@@ -135,51 +144,12 @@ func kindLabel(kind string) string {
 	return "question"
 }
 
-// entry adds one open entry: a line with its id and what it is, then its
-// text.
-func (b *pageBuilder) entry(item Item, q Question) {
-	id := q.ID
-	parts := []string{kindLabel(q.KindOf())}
-	if ago := b.ago(q.Added); ago != "" {
-		parts = append(parts, ago)
-	}
-	if q.Bay != "" {
-		parts = append(parts, "from "+q.Bay)
-	}
-	if q.BlocksAll {
-		parts = append(parts, "stops all work")
-	}
-	if q.Item != "" {
-		fix := "fix: " + q.Item
-		if owner, ok := b.src.Items[q.Item]; ok {
-			stand := Stand(owner, b.src.Facts)
-			symbol, _ := stand.Mark.Symbol()
-			fix += " " + symbol + " " + stand.Words()
-		}
-		parts = append(parts, fix)
-	}
-	style := "question"
-	switch q.KindOf() {
-	case KindDecision:
-		style = "ready"
-	case KindAlert:
-		style = "blocking"
-	}
-	b.page.Entries = append(b.page.Entries, PageEntry{Line: len(b.page.Lines), Item: item.Name,
-		ID: q.ID, Kind: q.KindOf(), Bay: q.Bay, Fix: q.Item, ItemBays: item.BayRefs()})
-	if q.KindOf() == KindQuestion {
-		b.page.Entries[len(b.page.Entries)-1].Recommended = Recommendation(q.Text)
-	}
-	b.line(style, "  "+id+"  "+strings.Join(parts, " · "))
-	b.indented("", "      ", q.FullText())
-}
-
 // closedEntries adds the item's entries closed within RecentDays, and
 // reports whether there were any.
 func (b *pageBuilder) closedEntries(item Item) bool {
 	any := false
 	for _, q := range item.Questions {
-		if q.Open() || !b.recent(*q.Answered) {
+		if q.Open() || q.Minor() || !b.recent(*q.Answered) {
 			continue
 		}
 		any = true
@@ -200,6 +170,14 @@ func (b *pageBuilder) closedEntries(item Item) bool {
 func (b *pageBuilder) standingLine(stand Standing) {
 	symbol, style := stand.Mark.Symbol()
 	b.indented(style, "", symbol+" "+stand.Words())
+	b.sessionLines()
+}
+
+// sessionLines adds the lines about the session of the page's item.
+func (b *pageBuilder) sessionLines() {
+	for _, text := range b.src.Session {
+		b.indented("dim", "", text)
+	}
 }
 
 // sinceWhen says how long ago a time was, or "never" when none is known.
@@ -256,6 +234,12 @@ func (b *pageBuilder) bays(item Item) bool {
 		}
 		if b.src.Facts.Waiting[ref] {
 			text += "; its session stopped and waits for input"
+		}
+		if block := b.src.Facts.Blocks[ref]; block != nil && item.Status != "closed" {
+			text += "; bay could not close it: " + block.Short()
+			if block.Detail != "" {
+				text += " (" + block.Detail + ")"
+			}
 		}
 		b.text("bay", text)
 	}
@@ -335,11 +319,26 @@ func levelNote(item Item) string {
 // to width columns. The page of the root item is the page for the whole
 // tree, and begins with the alerts.
 //
-// The page shows the item's mark beside its state in words, then: the
-// picture (the State section of the item's record), what needs the
-// person, what is in progress, what is left, and what finished recently.
-// An area's page gathers the same from the area and the open items
-// beneath it at every level.
+// A page begins with the item's mark beside its state in words, and then
+// what the person needs in order to act:
+//
+//   - "Where this stands": the first lines of the State section of the
+//     item's record, with its date.
+//   - "Decide": the open questions, whole: what is asked, the context, the
+//     options, the recommendation, and the keys that answer it.
+//   - "Acknowledge": the major decisions made without the person, whole,
+//     and a count of the others.
+//   - "Try": the open trials, whole.
+//   - On an area's page, "From below": one line for each of the area's
+//     children, saying what it raises and where it stands.
+//
+// An area's page takes entries from the area and from each child: the
+// open questions and trials and the major decisions of the child and of
+// every open item beneath it, at most RaisedPerChild for a child. A key
+// on such an entry acts on the item the entry is on.
+//
+// The rest follows: the entries the first sections left out, what is in
+// progress, what is left, and what finished recently.
 func StatusPage(src PageSource, name string, width int) (Page, error) {
 	item, ok := src.Items[name]
 	if !ok {
@@ -352,7 +351,11 @@ func StatusPage(src PageSource, name string, width int) (Page, error) {
 		return Page{}, err
 	}
 	if item.Kind == "area" {
-		b.area(item, state)
+		purpose, err := recordSection(record, "Purpose")
+		if err != nil {
+			return Page{}, err
+		}
+		b.area(item, purpose, state)
 	} else {
 		history, err := recordSection(record, "History")
 		if err != nil {
@@ -378,37 +381,420 @@ func (b *pageBuilder) title(item Item) {
 		}
 	}
 	if item.Status == "closed" {
-		facts = append(facts, "closed")
+		closed := "closed"
+		if item.Outcome != nil {
+			closed += " as " + *item.Outcome
+		}
+		if item.ClosedAt != "" {
+			closed += " " + item.ClosedAt[:min(10, len(item.ClosedAt))]
+		}
+		if item.Note != "" {
+			closed += ": " + item.Note
+		}
+		facts = append(facts, closed)
 	}
 	if item.Name != RootItem {
 		b.line("dim", strings.Join(facts, ", "))
 	}
 }
 
+// WholeQuestions is how many questions a page shows whole under
+// "Decide". It lists the others by what they ask and shows them whole
+// further down.
+const WholeQuestions = 3
+
+// RaisedPerChild is the most entries an area's page takes from one of its
+// children and the items beneath that child.
+const RaisedPerChild = 5
+
+// raised is an open entry with the item it is on.
+type raised struct {
+	item Item
+	q    Question
+}
+
+// addedAt is when an entry was added, or the zero time when that is not
+// recorded.
+func addedAt(q Question) time.Time {
+	at, _ := time.Parse(time.RFC3339, q.Added)
+	return at
+}
+
+// urgency orders entries by how much they hold up: a question or trial
+// that stops all work, a trial, a question, then a decision.
+func urgency(q Question) int {
+	switch {
+	case q.KindOf() == KindDecision:
+		return 3
+	case q.BlocksAll:
+		return 0
+	case q.KindOf() == KindTrial:
+		return 1
+	}
+	return 2
+}
+
+// inOrder sorts entries by urgency, then the oldest first. Entries that
+// tie keep the order they are given in, which is the order of the tree.
+func inOrder(list []raised) {
+	sort.SliceStable(list, func(i, j int) bool {
+		if a, b := urgency(list[i].q), urgency(list[j].q); a != b {
+			return a < b
+		}
+		return addedAt(list[i].q).Before(addedAt(list[j].q))
+	})
+}
+
+// shown lists an item's open entries that a page shows: its questions and
+// trials, and its decisions that are not minor.
+func shown(item Item) []raised {
+	var out []raised
+	for _, q := range item.OpenEntries(KindQuestion, KindTrial, KindDecision) {
+		if !q.Minor() {
+			out = append(out, raised{item, q})
+		}
+	}
+	return out
+}
+
+// only returns the entries for which keep is true.
+func only(list []raised, keep func(Question) bool) []raised {
+	var out []raised
+	for _, r := range list {
+		if keep(r.q) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func isKind(kind string) func(Question) bool {
+	return func(q Question) bool { return q.KindOf() == kind }
+}
+
+// from says where an entry came from when that is not the entry's own
+// item: the item whose bay it was added from. An entry added from one of
+// several bays of its own item names the bay.
+func (b *pageBuilder) from(item Item, q Question) string {
+	if q.Bay == "" {
+		return ""
+	}
+	refs := item.BayRefs()
+	if slices.Contains(refs, q.Bay) {
+		if len(refs) > 1 {
+			return "from " + q.Bay
+		}
+		return ""
+	}
+	var owners []string
+	for name, other := range b.src.Items {
+		if other.Status != "closed" && slices.Contains(other.BayRefs(), q.Bay) {
+			owners = append(owners, name)
+		}
+	}
+	if len(owners) == 1 {
+		return "from " + owners[0]
+	}
+	return ""
+}
+
+// header adds the first line of an entry and makes the entry one the keys
+// act on. With named set, the line says which item the entry is on.
+func (b *pageBuilder) header(r raised, named bool) {
+	item, q := r.item, r.q
+	label := q.ID
+	if named {
+		label = item.Name + " " + q.ID
+	}
+	kind := kindLabel(q.KindOf())
+	if q.Major() {
+		kind += ", major"
+	}
+	parts := []string{kind}
+	if ago := b.ago(q.Added); ago != "" {
+		parts = append(parts, ago)
+	}
+	if from := b.from(item, q); from != "" {
+		parts = append(parts, from)
+	}
+	if q.BlocksAll {
+		parts = append(parts, "stops all work")
+	}
+	if q.Item != "" {
+		fix := "fix: " + q.Item
+		if owner, ok := b.src.Items[q.Item]; ok {
+			stand := Stand(owner, b.src.Facts)
+			symbol, _ := stand.Mark.Symbol()
+			fix += " " + symbol + " " + stand.Mark.Meaning()
+		}
+		parts = append(parts, fix)
+	}
+	style := "question"
+	switch q.KindOf() {
+	case KindDecision:
+		style = "ready"
+	case KindAlert:
+		style = "blocking"
+	}
+	entry := PageEntry{Line: len(b.page.Lines), Item: item.Name, ID: q.ID, Kind: q.KindOf(),
+		Bay: q.Bay, Fix: q.Item, ItemBays: item.BayRefs()}
+	if q.KindOf() == KindQuestion {
+		entry.Recommended = Recommendation(q.Text)
+	}
+	b.page.Entries = append(b.page.Entries, entry)
+	b.line(style, "  "+label+"  "+strings.Join(parts, " · "))
+}
+
+// entryIndent is the indent of an entry's text under its first line.
+const entryIndent = "      "
+
+// entry adds one open entry: a line with its id and what it is, then its
+// text in full, without the keys.
+func (b *pageBuilder) entry(item Item, q Question) {
+	b.header(raised{item, q}, false)
+	b.body(q)
+}
+
+// whole adds an entry's text in full, part by part, and the keys that act
+// on it. No part is cut.
+func (b *pageBuilder) whole(q Question) {
+	b.body(q)
+	b.keys(q)
+}
+
+// keys adds the line that says which keys act on an entry.
+func (b *pageBuilder) keys(q Question) {
+	text := "Keys: a types an answer."
+	switch q.KindOf() {
+	case KindDecision:
+		text = "Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead."
+	case KindTrial:
+		text = "Keys: y accepts it. r says what to change."
+	case KindAlert:
+		text = "Keys: c clears it: you type what fixed it. Enter goes to the item that owns the fix."
+	default:
+		if rec := Recommendation(q.Text); rec != "" {
+			text += " y accepts the recommendation: " + rec + "."
+		}
+		text += " Enter goes to its item."
+	}
+	b.indented("dim", entryIndent, text)
+}
+
+// body adds an entry's text in full, part by part. No part is cut.
+func (b *pageBuilder) body(q Question) {
+	const in = entryIndent
+	switch q.KindOf() {
+	case KindDecision:
+		b.indented("", in, "What: "+q.Text)
+		if q.Because != "" {
+			b.indented("", in, "Why: "+q.Because)
+		}
+	case KindTrial, KindAlert:
+		b.indented("", in, q.Text)
+	default:
+		parts := QuestionParts(q.Text)
+		if parts.Ask != "" {
+			b.indented("", in, parts.Ask)
+		}
+		if parts.Context != "" {
+			b.indented("", in, "Context: "+parts.Context)
+		}
+		if len(parts.Options) > 0 {
+			b.indented("", in, "Options:")
+			for _, option := range parts.Options {
+				b.indented("", in+"  ", option)
+			}
+		}
+		if parts.Recommendation != "" {
+			b.indented("", in, "Recommendation: "+parts.Recommendation)
+		}
+		if len(parts.Lacks) > 0 {
+			b.indented("held", in, "This question does not give "+list(parts.Lacks)+". It is shown as it was asked.")
+		}
+	}
+}
+
+// decide adds the "Decide" section: the open questions, those that stop
+// all work first and then the oldest first. The first WholeQuestions are
+// shown whole, and the others by what they ask. It returns the others.
+func (b *pageBuilder) decide(questions []raised, named bool) []raised {
+	b.heading("Decide")
+	if len(questions) == 0 {
+		b.text("dim", "No question waits for you.")
+		return nil
+	}
+	rest := questions
+	if len(rest) > WholeQuestions {
+		questions, rest = rest[:WholeQuestions], rest[WholeQuestions:]
+	} else {
+		rest = nil
+	}
+	for _, r := range questions {
+		b.header(r, named)
+		b.whole(r.q)
+	}
+	if len(rest) > 0 {
+		b.text("dim", fmt.Sprintf("%s more, each whole further down under \"The other questions, whole\":",
+			count(len(rest), "question")))
+		for _, r := range rest {
+			b.header(r, named)
+			b.indented("", entryIndent, QuestionParts(r.q.Text).Ask)
+		}
+	}
+	return rest
+}
+
+// acknowledge adds the "Acknowledge" section: the major decisions made
+// without the person, whole, then a line that counts the others, and a
+// count of the minor decisions recorded on owner, the page's item. below
+// is how many more wait on the pages of the items beneath an area.
+func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int, named bool) {
+	b.heading("Acknowledge")
+	for _, r := range major {
+		b.header(r, named)
+		b.whole(r.q)
+	}
+	total := len(major) + normal
+	var text string
+	switch {
+	case total == 0:
+		text = "Nothing decided without you waits here."
+	case len(major) == 0:
+		text = fmt.Sprintf("%s not yet acknowledged, none major. Each is further down under \"Decided without you\".",
+			count(normal, "decision"))
+	case normal == 0:
+		text = fmt.Sprintf("%s not yet acknowledged, shown above.", count(total, "major decision"))
+	default:
+		text = fmt.Sprintf("%s not yet acknowledged: %d major, shown above; %d further down under \"Decided without you\".",
+			count(total, "decision"), len(major), normal)
+	}
+	b.text("dim", text)
+	minor := 0
+	for _, q := range owner.Questions {
+		if q.Minor() {
+			minor++
+		}
+	}
+	if minor > 0 {
+		b.text("dim", fmt.Sprintf("%d minor, recorded and not shown here: docket show %s", minor, owner.Name))
+	}
+	if below > 0 {
+		b.text("dim", fmt.Sprintf("Not counted here: %d not yet acknowledged and not major, on the pages of items beneath this area. \"From below\" says which items.", below))
+	}
+}
+
+// try adds the "Try" section: the open trials, whole.
+func (b *pageBuilder) try(trials []raised, named bool) {
+	b.heading("Try")
+	for _, r := range trials {
+		b.header(r, named)
+		b.whole(r.q)
+	}
+	if len(trials) == 0 {
+		b.text("dim", "Nothing waits for you to try.")
+	}
+}
+
+// later adds, further down the page, the questions the "Decide" section
+// listed by what they ask, whole, and the decisions that are not major.
+func (b *pageBuilder) later(rest, normal []raised, named bool) {
+	if len(rest) > 0 {
+		b.heading("The other questions, whole")
+		for _, r := range rest {
+			label := r.q.ID
+			if named {
+				label = r.item.Name + " " + r.q.ID
+			}
+			b.line("question", "  "+label)
+			b.whole(r.q)
+		}
+	}
+	if len(normal) > 0 {
+		b.heading("Decided without you")
+		for _, r := range normal {
+			b.header(r, named)
+			b.whole(r.q)
+		}
+	}
+}
+
+var datedRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+
+// StandsLines is how many lines of the State section a page shows under
+// "Where this stands".
+const StandsLines = 6
+
+// stands adds the "Where this stands" section: the first lines of the
+// State section of the item's record, with its date. The date is the one
+// the State begins with, or else the day the record was last written. It
+// reports whether the State is longer than what it shows.
+func (b *pageBuilder) stands(name, state string) bool {
+	title := "Where this stands"
+	if !datedRe.MatchString(state) {
+		if info, err := os.Stat(filepath.Join(b.src.StateDir, "items", name, "record.md")); err == nil && state != "" {
+			title += " (record last written " + info.ModTime().In(b.src.Now.Location()).Format("2006-01-02") + ")"
+		}
+	}
+	b.heading(title)
+	if state == "" {
+		b.text("dim", "The record has no State section.")
+		return false
+	}
+	lines := Wrap(state, max(20, b.width-4))
+	// A State a little longer than that is shown whole.
+	cut := len(lines) > StandsLines+2
+	if cut {
+		lines = lines[:StandsLines]
+	}
+	for _, l := range lines {
+		b.line("", "  "+l)
+	}
+	if cut {
+		b.text("dim", "The State goes on further down, under \"State, whole\".")
+	}
+	return cut
+}
+
+// firstLine returns the first line of the State section of an item's
+// record, or "".
+func (b *pageBuilder) firstLine(name string) string {
+	state, err := recordSection(filepath.Join(b.src.StateDir, "items", name, "record.md"), "State")
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(state, "\n")
+	return strings.TrimSpace(line)
+}
+
 func (b *pageBuilder) item(item Item, state, history string) {
 	b.title(item)
-	b.standingLine(Stand(item, b.src.Facts))
-	if age, ok := b.src.Ages[item.Name]; ok {
-		mark, style := AgeMark(age.Level)
-		if style == "" {
-			style = "dim"
+	if item.Status == "closed" {
+		b.halfClosed(item)
+	} else {
+		b.standingLine(Stand(item, b.src.Facts))
+		if age, ok := b.src.Ages[item.Name]; ok {
+			mark, style := AgeMark(age.Level)
+			if style == "" {
+				style = "dim"
+			}
+			b.indented(style, "", strings.TrimSpace(mark+" Last worked on: "+b.ageText(age)))
 		}
-		b.indented(style, "", strings.TrimSpace(mark+" Last worked on: "+b.ageText(age)))
+		b.notClosed(item)
 	}
 
-	b.heading("Picture")
-	if state == "" {
-		state = "The record has no State section."
-	}
-	b.text("", state)
-
-	b.heading("Needs you")
-	open := item.OpenEntries(KindQuestion, KindTrial, KindDecision)
-	for _, q := range open {
-		b.entry(item, q)
-	}
-	if len(open) == 0 {
-		b.text("dim", "Nothing waits for you.")
+	cut := b.stands(item.Name, state)
+	open := shown(item)
+	inOrder(open)
+	major := only(open, Question.Major)
+	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
+	rest := b.decide(only(open, isKind(KindQuestion)), false)
+	b.acknowledge(item, major, len(normal), 0, false)
+	b.try(only(open, isKind(KindTrial)), false)
+	b.later(rest, normal, false)
+	if cut {
+		b.heading("State, whole")
+		b.text("", state)
 	}
 
 	b.heading("In progress")
@@ -444,7 +830,108 @@ func (b *pageBuilder) item(item Item, state, history string) {
 	}
 }
 
-func (b *pageBuilder) area(area Item, state string) {
+// child is what an area's page says about one of the area's children.
+type child struct {
+	item   Item
+	mark   Mark
+	raises []raised // the entries the area's page takes from it
+	more   int      // the entries it could not take, over RaisedPerChild
+	normal int      // the decisions that are not major, on it and beneath it
+	// waits says, for each of its bays whose lifecycle state waits for the
+	// person, what that state means.
+	waits []string
+	// stopped is true when it needs the person only because a session
+	// stopped and waits for input: nothing is asked.
+	stopped bool
+}
+
+// childOf works out what an area's page says about one child: the
+// entries it raises, from the child and every open item beneath it, and
+// where the child stands. It raises the open questions and trials and
+// the major decisions, the most urgent first, and at most RaisedPerChild.
+func (b *pageBuilder) childOf(item Item) child {
+	c := child{item: item}
+	group := append([]Item{item}, beneath(b.src.Items, b.src.RootOrder, item.Name)...)
+	var tally Tally
+	for _, one := range group {
+		for _, r := range shown(one) {
+			if r.q.KindOf() == KindDecision && !r.q.Major() {
+				c.normal++
+				continue
+			}
+			c.raises = append(c.raises, r)
+		}
+		if stand := Stand(one, b.src.Facts); one.Kind != "area" || stand.Mark != MarkNoBay {
+			tally.Add(stand)
+		}
+	}
+	c.mark = tally.Strongest
+	inOrder(c.raises)
+	if len(c.raises) > RaisedPerChild {
+		c.more = len(c.raises) - RaisedPerChild
+		c.raises = c.raises[:RaisedPerChild]
+	}
+	if item.Kind == "area" {
+		return c
+	}
+	refs := item.BayRefs()
+	for _, ref := range refs {
+		if state := b.src.Facts.States[ref]; !b.src.Facts.Missing[ref] && lifecycle[state] == MarkNeedsYou {
+			_, meaning, _ := strings.Cut(stateMeaning(state), " ")
+			// The bay is named only when the item has several.
+			if len(refs) > 1 {
+				meaning += " in " + ref
+			}
+			c.waits = append(c.waits, meaning)
+		}
+	}
+	stand := Stand(item, b.src.Facts)
+	c.stopped = stand.Mark == MarkNeedsYou && stand.Questions+stand.Trials == 0 && len(c.waits) == 0 && len(c.raises) == 0
+	return c
+}
+
+// line says in one line what a child raises and where it stands: what
+// the area's page took from it, what it left, the decisions that wait on
+// its own page, and the first line of the State section of its record.
+func (b *pageBuilder) childLine(c child) {
+	var raises []string
+	for _, kind := range []struct {
+		keep  func(Question) bool
+		thing string
+	}{{isKind(KindQuestion), "question"}, {isKind(KindTrial), "trial"}, {Question.Major, "major decision"}} {
+		if n := len(only(c.raises, kind.keep)); n > 0 {
+			raises = append(raises, count(n, kind.thing))
+		}
+	}
+	var parts []string
+	if len(raises) > 0 {
+		parts = append(parts, "raises "+list(raises))
+	}
+	if c.more > 0 {
+		parts = append(parts, fmt.Sprintf("%d more in %s", c.more, c.item.Name))
+	}
+	if len(c.waits) > 0 {
+		parts = append(parts, "its session is "+list(c.waits))
+	}
+	if c.normal > 0 {
+		parts = append(parts, count(c.normal, "decision")+" to acknowledge on its page")
+	}
+	text := strings.Join(parts, "; ")
+	stands := b.firstLine(c.item.Name)
+	switch {
+	case c.stopped && c.item.Remaining != nil && *c.item.Remaining != "":
+		stands = "Left: " + *c.item.Remaining
+	case stands == "":
+		stands = c.item.Title
+	}
+	if text != "" {
+		text += ". "
+	}
+	symbol, style := c.mark.Symbol()
+	b.line(style, "  "+short(symbol+" "+c.item.Name+levelNote(c.item)+": "+text+stands, max(20, b.width-4)))
+}
+
+func (b *pageBuilder) area(area Item, purpose, state string) {
 	b.title(area)
 	parent := area.Name
 	if parent == RootItem {
@@ -475,12 +962,14 @@ func (b *pageBuilder) area(area Item, state string) {
 		where = " in the whole tree"
 	}
 	b.indented(style, "", symbol+" "+strings.Replace(tally.Words(), " here", where, 1))
+	b.sessionLines()
 
 	if area.Name == RootItem {
 		if alerts := area.OpenEntries(KindAlert); len(alerts) > 0 {
 			b.heading("Alerts")
 			for _, q := range alerts {
-				b.entry(area, q)
+				b.header(raised{area, q}, false)
+				b.whole(q)
 			}
 		}
 	}
@@ -493,53 +982,73 @@ func (b *pageBuilder) area(area Item, state string) {
 		b.text("dim", "docket doctor lists them and says what would repair each.")
 	}
 
-	b.heading("Picture")
-	b.text("", tally.Counts()+", counting every level. The list counts the levels it shows.")
-	if state != "" {
+	cut := false
+	if state != "" || area.Name != RootItem {
+		cut = b.stands(area.Name, state)
+	}
+	if area.Status == "closed" {
+		b.halfClosed(area)
+	}
+	b.halfBeneath(area)
+
+	// The page takes the area's own entries, and from each child the
+	// entries that child raises.
+	var children []child
+	open := shown(area)
+	below := 0
+	for _, kid := range Children(b.src.Items, b.src.RootOrder, parent) {
+		if kid.Name == RootItem || kid.Status == "closed" {
+			continue
+		}
+		c := b.childOf(kid)
+		children = append(children, c)
+		open = append(open, c.raises...)
+		below += c.normal
+	}
+	inOrder(open)
+	major := only(open, Question.Major)
+	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
+	rest := b.decide(only(open, isKind(KindQuestion)), true)
+	b.acknowledge(area, major, len(normal), below, true)
+	b.try(only(open, isKind(KindTrial)), true)
+
+	b.heading("From below")
+	// The children that raise something come first, then the others. Each
+	// group keeps the order of the tree.
+	var stopped, quiet []child
+	for _, c := range children {
+		switch {
+		case c.stopped:
+			stopped = append(stopped, c)
+		case len(c.raises) == 0 && len(c.waits) == 0:
+			quiet = append(quiet, c)
+		default:
+			b.childLine(c)
+		}
+	}
+	if len(children) == len(stopped)+len(quiet) {
+		b.text("dim", "Nothing is raised from below.")
+	}
+	for _, c := range quiet {
+		b.childLine(c)
+	}
+	if len(stopped) > 0 {
+		b.heading("A session stopped, with nothing asked of you")
+		for _, c := range stopped {
+			b.childLine(c)
+		}
+	}
+
+	b.later(rest, normal, true)
+	if cut {
+		b.heading("State, whole")
 		b.text("", state)
 	}
 
-	// Each item that needs the person, or has a decision to dismiss, gets
-	// a line with its mark and its state in words, then its entries. The
-	// items on which all work is stopped come first, then the others that
-	// need the person, then the items with decisions only.
-	b.heading("Needs you")
-	all := append([]Item{area}, items...)
-	shown := 0
-	for rank := range 3 {
-		for _, item := range all {
-			stand := stands[item.Name]
-			if item.Name == area.Name {
-				stand = own
-			}
-			open := item.OpenEntries(KindQuestion, KindTrial, KindDecision)
-			if len(open) == 0 && stand.Mark != MarkNeedsYou {
-				continue
-			}
-			is := 2
-			switch {
-			case stand.Blocking:
-				is = 0
-			case stand.Mark == MarkNeedsYou:
-				is = 1
-			}
-			if is != rank {
-				continue
-			}
-			shown++
-			symbol, style := stand.Mark.Symbol()
-			name := item.Name
-			if name == area.Name {
-				name = "this area"
-			}
-			b.text(style, symbol+" "+name+levelNote(item)+": "+stand.Words())
-			for _, q := range open {
-				b.entry(item, q)
-			}
-		}
-	}
-	if shown == 0 {
-		b.text("dim", "Nothing waits for you.")
+	b.heading("In this area")
+	b.text("", tally.Counts()+", counting every level. The list counts the levels it shows.")
+	if purpose != "" {
+		b.text("", "Purpose: "+purpose)
 	}
 
 	section := func(title string, mark Mark, none string) {

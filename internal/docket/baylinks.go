@@ -66,6 +66,7 @@ func LoadItemsWithBays(stateDir, manifestPath string) (map[string]Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	fillClosedAt(stateDir, items)
 	m, err := manifest.Load(manifestPath)
 	if err != nil {
 		return items, nil
