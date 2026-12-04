@@ -365,11 +365,25 @@ lifecycle state. `bay state pr` sets it, `bay state` prints it, and
 | 🚨 | `main` | Fixing a broken main branch |
 | 🫖 | `done` | Nothing left to do; the bay can be closed |
 
+When `bay state` runs in a bay's pane, it sets that pane's state. A bay
+with several agents therefore has one state per agent pane, and its own
+state is worked out from them. The strongest state decides. A state that
+waits for you (judging, trying) comes first. Next is a state where an agent
+works (building, answering, main), then stacked, then the landing states
+(pr, ci, merged, done). Of two equally strong, the pane with the lower
+surface number decides. `bay state collection-naming/agent` reads or sets
+one pane's state. A bay whose panes have no state shows the state set on
+the bay itself. Setting or clearing a pane's state removes the bay's own
+state.
+
 The state is kept in bay's own record, so it stays when the session ends
-and when tmux restarts. It goes when the bay is closed. `bay show` shows
-it, and `bay show --json`, `bay ls --json`, `bay tree --json` and
-`bay item --all --json` carry it as `state` (`bay_state` in `--rows`
-output).
+and when tmux restarts. A pane's state goes when the pane is closed, and
+all of them go when the bay is closed. `bay show` shows the bay's state,
+and each pane's own state in that pane's `st` column. `bay show --json`,
+`bay ls --json`, `bay tree --json` and `bay item --all --json` carry the
+bay's state as `state` (`bay_state` in `--rows` output). The `--json`
+output of `bay show`, `bay ls` and `bay tree` carries each pane's state as
+`state` on its surface.
 
 ### Surfaces
 
@@ -1324,34 +1338,74 @@ session:
   how many items need you. `s` on it shows the status page for the whole
   tree.
 
-The status page of an item says where the item stands, on one page:
+A status page gives you what you need to act on an item or an area. It
+begins with what waits for you, and no question, trial or decision in
+those first sections is cut short. The page of an item has, from the top:
 
 - its mark beside its state in words, such as `▶ needs you: 2 questions
-  and a trial`;
-- **Picture**: the State section of the item's record, as its session wrote
-  it;
-- **Needs you**: each open question, each trial with its steps, and each
-  decision made without you, with its item and id (such as `restart q1`,
-  which names it in any session), its age and the bay it came from;
+  and a trial`. A bay is named only when the item has several;
+- **Where this stands**: the first lines of the State section of the
+  item's record, as its session wrote it, with its date. The date is the
+  one the State begins with, or else the day the record was last written.
+  A long State is whole further down, under "State, whole";
+- **Decide**: each open question, whole and in its parts: what is asked,
+  the context, each option on its own lines, the recommendation, and the
+  keys that answer it. A question that leaves out a part `docket ask`
+  wants is shown as it was asked, with a line that says what it lacks. The
+  questions that stop all work come first, then the oldest first. The
+  first three are whole. The others are listed by what they ask, and are
+  whole further down under "The other questions, whole";
+- **Acknowledge**: each major decision made without you, with what was
+  decided, why, and the keys that let it stand or reverse it; then a line
+  that counts the others. A decision is major when its session recorded
+  it with `docket decided --weight major`, or began its text with
+  "EXCEPTION TO A STATED RULE". The other decisions are further down,
+  under "Decided without you". A minor decision
+  (`--weight minor`) is recorded and never shown on a page; `docket show`
+  prints it, and the page counts them (`3 minor, recorded and not shown
+  here`);
+- **Try**: each open trial, with its steps and its keys;
 - **In progress**: each of the item's bays with its lifecycle mark, the
   word and its meaning, and what the item waits on;
 - **Left**: what is left, in a line (`docket set <item> --remaining`);
 - **Finished recently**: the entries closed and the history lines of the
   last seven days.
 
-An area's page gathers the same from the area and the open items beneath
-it at every level: counts, the entries that need you under each item's
-mark, the items in progress, waiting outside and landing, the items that
-are idle or record what is left, and the items closed in the last seven
-days. The page for the whole tree begins with the alerts and with the
-problems `docket doctor` finds in docket's files. A page follows
-docket's changes while it is shown.
+Each open entry is headed by its item and id, such as `restart q1`, which
+names the entry in any session.
+
+An area's page has the same first sections, and takes into them what the
+items beneath the area raise. From each child of the area it takes the
+open questions, the open trials and the major decisions of that child and
+of every open item beneath it: at most five for a child, the most urgent
+first. Each entry is headed by the name of its item, and a key on it acts
+on that item, so you answer on the area's page without going to the item.
+After "Try" the page has:
+
+- **From below**: one line for each child, the children that raise
+  something first: what the page took from it, how many entries it left
+  (`3 more in closing`), how many decisions wait on its own page, and the
+  first line of the State section of its record;
+- **A session stopped, with nothing asked of you**: one line for each
+  child that is marked `▶` only because its session stopped and waits for
+  input, with what its record says is left;
+- **In this area**: counts of the items at every level, and the Purpose
+  section of the area's record;
+- the items in progress, waiting outside and landing, the items that are
+  idle or record what is left, and the items closed in the last seven
+  days.
+
+The page of a closed item says after its title what is left to close, or
+that nothing is. An area's page lists the half-closed items beneath it
+after "Where this stands". The page for the whole tree begins with the
+alerts and with the problems `docket doctor` finds in docket's files. A page follows docket's changes
+while it is shown.
 
 Keys on a status page:
 
 | Key | Action |
 |-----|--------|
-| `j` / `k` | Choose the next / previous entry under "Needs you". With no entry to move to, scroll one line |
+| `j` / `k` | Choose the next / previous question, trial or decision. With no entry to move to, scroll one line |
 | `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
 | `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
 | `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
