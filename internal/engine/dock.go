@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -320,6 +321,13 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	flush := e.batchClosed()
 	for _, bayID := range bayIDs {
 		result, err := e.closeBayState(name, bayID, force)
+		var refused *NotOwnerError
+		if force && errors.As(err, &refused) {
+			// The session is killed by name below. The bay's worktree
+			// and branch are kept.
+			e.keepRefused(dock, bayID)
+			continue
+		}
 		if err != nil {
 			if !force || errors.Is(err, headless.ErrCloseBlocked) {
 				flush()
@@ -354,6 +362,29 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	_ = os.RemoveAll(filepath.Join(filepath.Dir(e.manifestPath), "logs", name))
 
 	return nil
+}
+
+// keepRefused archives a bay that a forced dock close could not close, and
+// says where its worktree and branch are kept. The dock's removal from the
+// record removes the bay.
+func (e *Engine) keepRefused(dock *manifest.Dock, bayID string) {
+	bay := dock.FindBayByID(bayID)
+	if bay == nil {
+		return
+	}
+	e.archive(dock.Name, bay)
+	var w io.Writer = os.Stderr
+	if e.Stderr != nil {
+		w = e.Stderr
+	}
+	kept := "is archived"
+	if bay.Type == manifest.BayTypeWorktree && bay.Path != "" {
+		kept = "is archived, and its worktree " + bay.Path + " is kept"
+		if bay.Worktree != nil && bay.Worktree.Branch != "" {
+			kept += " with the branch " + bay.Worktree.Branch
+		}
+	}
+	fmt.Fprintf(w, "bay: %s:%s %s: bay could not tell which tmux panes are its own, so it did not close it as it closes a bay.\n", dock.Name, bayID, kept)
 }
 
 // DockCloseFinish kills the dock's tmux session and its windows. Errors

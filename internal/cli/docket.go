@@ -737,6 +737,9 @@ func inspectBay(eng *engine.Engine, ref string) docket.FinishBay {
 	}
 	bay := d.FindBayByID(id)
 	found.Named, found.Path = bay.Item, bay.Path
+	if err := eng.CloseRefused(dock, id); err != nil {
+		return failed(err)
+	}
 	look, err := eng.LookAt(d, bay)
 	if err != nil {
 		return failed(err)

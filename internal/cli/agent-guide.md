@@ -1452,7 +1452,14 @@ cannot show to be its own: they exit non-zero with an error that begins
 `--done` and `--clean` list such a bay as skipped. `bay surface new --split`
 opens a window of its own, and a rename leaves tmux window names alone.
 Run `bay recover`, or wait for it to finish, and close again. A bay made
-after the restart can be closed as usual.
+after the restart can be closed as usual. When tmux does not answer the
+check, the close is refused in the same way and the error says that tmux
+did not answer; try again.
+
+`bay dock close` is refused in the same way. `bay dock close --force` kills
+the dock's session by name; a bay whose panes bay cannot show to be its own
+is archived with its worktree and branch kept, and a line on stderr names
+it and its worktree path.
 
 #### `bay doctor`
 

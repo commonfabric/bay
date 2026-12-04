@@ -2150,8 +2150,21 @@ its panes run: recovery does not take over running panes, and makes a
 second pane for each surface.
 
 `bay doctor` reports a dock whose session does not have the record's
-marker. `bay dock close` closes a dock's whole session by name in any of
-these states.
+marker. `bay dock close --force` closes a dock's whole session by name in
+any of these states. Without `--force`, `bay dock close` is refused as
+`bay close` is. With it, a bay whose panes bay cannot show to be its own
+is not closed as `bay close` closes a bay: its worktree and branch stay on
+disk, the bay is put in the archive, and a line on stderr names it and
+where its worktree is.
+
+When tmux does not answer the check, `bay close`, `bay surface close` and
+closing a dock-level surface are refused in the same way, and say that
+tmux did not answer; try again. When tmux does not answer as a close kills
+a pane, bay warns that the pane may still be open.
+
+A refused close asks nothing first: at a terminal, in the popup and in the
+docket list, a close that would be refused does not ask about what it would
+lose.
 
 The check and the change are one tmux command, so a recovery that starts
 between them cannot make the change land on its panes.

@@ -375,8 +375,8 @@ func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 		owner = dockSurfaceOwner(dock, s)
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
 			windowIDToKill = s.Tmux.WindowID
-			if e.standing(owner, owner.Panes) == idsOfAnotherSession {
-				return notOwner(what, dock)
+			if state := e.standing(owner, owner.Panes); state.refused() {
+				return refusal(what, dock, state)
 			}
 		}
 		return dock.RemoveDockSurface(surfaceName)
@@ -385,8 +385,8 @@ func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 		return err
 	}
 
-	if windowIDToKill != "" && e.killWindowsOf(owner, []string{windowIDToKill}, nil) {
-		e.warnLeftOpen(what, dockName)
+	if windowIDToKill != "" {
+		e.warnLeftOpen(what, dockName, e.killWindowsOf(owner, []string{windowIDToKill}, nil))
 	}
 	return nil
 }
@@ -428,7 +428,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 	var windowIDToKill, paneIDToKill string
 	var owner tmux.Owner
 	what := fmt.Sprintf("the surface %q of %s:%s", surfaceName, dockName, bayID)
-	leftOpen := false
+	why := leftNone
 	bayEmpty := false
 	homeSurface := false
 	dismissDock := false
@@ -459,9 +459,9 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 		// surface's.
 		owner = bayOwner(dock, bay)
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
-			switch e.standing(owner, surfacePanes(bayID, []manifest.Surface{*s})) {
-			case idsOfAnotherSession:
-				return notOwner(what, dock)
+			switch state := e.standing(owner, surfacePanes(bayID, []manifest.Surface{*s})); state {
+			case idsOfAnotherSession, idsUnanswered:
+				return refusal(what, dock, state)
 			case idsHold:
 				var err error
 				if windowIDToKill, paneIDToKill, err = e.surfaceKill(bay, s); err != nil {
@@ -509,27 +509,20 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 	// mid-call if it's running in the pane being killed, but the
 	// user-visible state is already correct.
 	if dismissDock {
-		if e.killSessionOf(owner) {
-			e.warnLeftOpen(what, dockName)
-		}
+		e.warnLeftOpen(what, dockName, e.killSessionOf(owner))
 		return nil
 	}
 	if paneIDToKill != "" {
-		if _, err := e.Tmux.KillPaneOf(owner, windowIDToKill, paneIDToKill); errors.Is(err, tmux.ErrNotOwner) {
-			leftOpen = true
-		}
+		_, err := e.Tmux.KillPaneOf(owner, windowIDToKill, paneIDToKill)
+		why = leftBy(err)
 	} else if windowIDToKill != "" {
 		keep := e.ensureHomeIfLastWindow
 		if homeSurface {
 			keep = nil
 		}
-		if e.killWindowsOf(owner, []string{windowIDToKill}, keep) {
-			leftOpen = true
-		}
+		why = e.killWindowsOf(owner, []string{windowIDToKill}, keep)
 	}
-	if leftOpen {
-		e.warnLeftOpen(what, dockName)
-	}
+	e.warnLeftOpen(what, dockName, why)
 
 	// Bay became empty. With force, close immediately; without,
 	// schedule the grace-windowed auto-close (see orphan-hygiene.md).

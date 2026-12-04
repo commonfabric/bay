@@ -415,19 +415,17 @@ type closeBayResult struct {
 // the close dismisses the dock, and the bay's windows otherwise. It warns
 // when they are of another session than the bay was recorded in.
 func (e *Engine) killClosed(dockName, bayID string, result closeBayResult) {
-	leftOpen := false
+	why := leftNone
 	if result.dismissDock {
-		leftOpen = e.killSessionOf(result.owner)
+		why = e.killSessionOf(result.owner)
 	} else {
 		keep := e.ensureHomeIfLastWindow
 		if manifest.IsReservedBayID(bayID) {
 			keep = nil
 		}
-		leftOpen = e.killWindowsOf(result.owner, result.windowIDs, keep)
+		why = e.killWindowsOf(result.owner, result.windowIDs, keep)
 	}
-	if leftOpen {
-		e.warnLeftOpen("the bay "+dockName+":"+bayID, dockName)
-	}
+	e.warnLeftOpen("the bay "+dockName+":"+bayID, dockName, why)
 }
 
 // closeBayState does the safety checks, worktree removal, archive,
@@ -578,8 +576,8 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 
 	// The bay's panes are closed by their recorded IDs, so nothing is
 	// changed when they cannot be shown to be the bay's.
-	if panes := surfacePanes(bay.ID, bay.Surfaces); len(panes) > 0 && e.standing(ownerOf(dock), panes) == idsOfAnotherSession {
-		return closeBayResult{}, notOwner("the bay "+dockName+":"+bayID, dock)
+	if err := e.closeRefusal(dock, bay); err != nil {
+		return closeBayResult{}, err
 	}
 
 	// What decides about a removal is not an answer of some seconds ago.
@@ -685,28 +683,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		_ = store.RemoveEmptyFolder(dock.EffectiveWorktreeDir())
 	}
 
-	// Archive the bay. Disambiguate name if it already exists
-	// in the archive (same bay closed and recreated before).
-	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
-		archiveDock := archive.FindDock(dockName)
-		if archiveDock == nil {
-			_ = archive.AddDock(manifest.Dock{Name: dockName})
-			archiveDock = archive.FindDock(dockName)
-		}
-		archived := *bay
-		archived.Surfaces = slices.Clone(bay.Surfaces)
-		for i := range archived.Surfaces {
-			if s := &archived.Surfaces[i]; s.Session != nil {
-				s.Session = endedSession(s.Session)
-			}
-		}
-		for i := 2; archiveDock.FindBay(archived.Name) != nil; i++ {
-			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)
-		}
-		return archiveDock.AddBay(archived)
-	}); err != nil {
-		fmt.Fprintf(os.Stderr, "bay: %s:%s closed, but not recorded in the archive: %v\n", dockName, bayID, err)
-	}
+	e.archive(dockName, bay)
 
 	// Remove from manifest atomically in case another command updated the dock.
 	if err := e.withManifest(func(m *manifest.Manifest) error {
@@ -725,6 +702,31 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		return closeBayResult{}, err
 	}
 	return closeBayResult{windowIDs: windowIDs, owner: owner}, nil
+}
+
+// archive records a closed bay in the archive. A bay whose name the
+// archive already has, from an earlier bay of that name, gets a number.
+func (e *Engine) archive(dockName string, bay *manifest.Bay) {
+	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
+		archiveDock := archive.FindDock(dockName)
+		if archiveDock == nil {
+			_ = archive.AddDock(manifest.Dock{Name: dockName})
+			archiveDock = archive.FindDock(dockName)
+		}
+		archived := *bay
+		archived.Surfaces = slices.Clone(bay.Surfaces)
+		for i := range archived.Surfaces {
+			if s := &archived.Surfaces[i]; s.Session != nil {
+				s.Session = endedSession(s.Session)
+			}
+		}
+		for i := 2; archiveDock.FindBay(archived.Name) != nil; i++ {
+			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)
+		}
+		return archiveDock.AddBay(archived)
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "bay: %s:%s closed, but not recorded in the archive: %v\n", dockName, bay.ID, err)
+	}
 }
 
 // HasUnlandedCommits reports whether committed work in bay is not safely
@@ -1072,19 +1074,15 @@ func (e *Engine) bayClose(dockName, bayID string, force bool, how removal, own f
 		if manifest.IsReservedBayID(bayID) {
 			keep = nil
 		}
-		leftOpen := false
+		why := leftNone
 		for _, id := range result.windowIDs {
 			if !own(id) {
 				continue
 			}
 			// The tmux command checks the window again as it kills.
-			if e.killWindowsOf(result.owner, []string{id}, keep) {
-				leftOpen = true
-			}
+			why = why.or(e.killWindowsOf(result.owner, []string{id}, keep))
 		}
-		if leftOpen {
-			e.warnLeftOpen("the bay "+dockName+":"+bayID, dockName)
-		}
+		e.warnLeftOpen("the bay "+dockName+":"+bayID, dockName, why)
 	}
 
 	if own != nil {
@@ -1253,9 +1251,7 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 	// Second pass: kill tmux windows. Safe to die at any point — every
 	// closed-bay's manifest entry is already persisted.
 	for _, p := range pending {
-		if e.killWindowsOf(p.result.owner, p.result.windowIDs, e.ensureHomeIfLastWindow) {
-			e.warnLeftOpen("the bay "+p.dock+":"+p.id, p.dock)
-		}
+		e.warnLeftOpen("the bay "+p.dock+":"+p.id, p.dock, e.killWindowsOf(p.result.owner, p.result.windowIDs, e.ensureHomeIfLastWindow))
 	}
 	return closed, skipped, nil
 }
@@ -1367,10 +1363,10 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 		}
 	}
 	warned := map[string]bool{}
-	warn := func(what, dock string) {
-		if !warned[what] {
+	warn := func(what, dock string, why left) {
+		if why != leftNone && !warned[what] {
 			warned[what] = true
-			e.warnLeftOpen(what, dock)
+			e.warnLeftOpen(what, dock, why)
 		}
 	}
 	killedSessions := map[string]bool{}
@@ -1381,9 +1377,7 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 		if o, dismiss := dismissOwner[p.dock]; dismiss {
 			if !killedSessions[p.dock] {
 				killedSessions[p.dock] = true
-				if e.killSessionOf(o) {
-					warn("the dock "+p.dock, p.dock)
-				}
+				warn("the dock "+p.dock, p.dock, e.killSessionOf(o))
 			}
 			continue
 		}
@@ -1391,14 +1385,10 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 		if len(others) != len(p.result.windowIDs) {
 			currentKills = append(currentKills, p)
 		}
-		if e.killWindowsOf(p.result.owner, others, nil) {
-			warn("the bay "+p.dock+":"+p.id, p.dock)
-		}
+		warn("the bay "+p.dock+":"+p.id, p.dock, e.killWindowsOf(p.result.owner, others, nil))
 	}
 	for _, p := range currentKills {
-		if e.killWindowsOf(p.result.owner, []string{currentWindowID}, nil) {
-			warn("the bay "+p.dock+":"+p.id, p.dock)
-		}
+		warn("the bay "+p.dock+":"+p.id, p.dock, e.killWindowsOf(p.result.owner, []string{currentWindowID}, nil))
 	}
 	return closed, skipped, nil
 }

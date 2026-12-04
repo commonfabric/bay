@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/tmux"
 )
@@ -790,6 +791,213 @@ func TestClose_BayWithNoRecordedPane(t *testing.T) {
 	}
 	if warnings.Len() > 0 {
 		t.Errorf("warnings: %q", warnings.String())
+	}
+}
+
+// unanswering is the tmux stand-in with a tmux that does not answer: its
+// session check fails, or its owner-checked kills do.
+type unanswering struct {
+	*tmux.Mock
+	check, kill bool
+}
+
+var errNoAnswer = errors.New("tmux has-session: signal: killed")
+
+func (u unanswering) HasSession(name string) (bool, error) {
+	if u.check {
+		return false, errNoAnswer
+	}
+	return u.Mock.HasSession(name)
+}
+
+func (u unanswering) GetSessionOption(session, option string) (string, error) {
+	if u.check {
+		return "", errNoAnswer
+	}
+	return u.Mock.GetSessionOption(session, option)
+}
+
+func (u unanswering) KillWindowOf(o tmux.Owner, windowID string) (bool, error) {
+	if u.kill {
+		return false, errNoAnswer
+	}
+	return u.Mock.KillWindowOf(o, windowID)
+}
+
+func (u unanswering) KillPaneOf(o tmux.Owner, windowID, paneID string) (bool, error) {
+	if u.kill {
+		return false, errNoAnswer
+	}
+	return u.Mock.KillPaneOf(o, windowID, paneID)
+}
+
+// When tmux does not answer the check that a close makes, the close is
+// refused, says so, and changes nothing. When it does not answer the kill,
+// the close warns that the panes may be open.
+func TestClose_TmuxDoesNotAnswer(t *testing.T) {
+	t.Run("at the check", func(t *testing.T) {
+		eng, mock, a, _, _ := staleFixture(t)
+		_ = mock.SetSessionOption("labs", tmux.SessionIDOption, recordOfSession(t, eng))
+		record, before := recordOf(t, eng), tmuxState(t, mock, "labs")
+		eng.Tmux = unanswering{Mock: mock, check: true}
+		for name, act := range map[string]func() error{
+			"bay close":     func() error { return eng.BayClose("labs", a, true) },
+			"surface close": func() error { return eng.SurfaceClose("labs", a, "sh", false) },
+		} {
+			err := act()
+			var no *NotOwnerError
+			if !errors.As(err, &no) || !no.Unanswered || !strings.Contains(err.Error(), "tmux did not answer") {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if now := recordOf(t, eng); now != record {
+			t.Errorf("the record was %s, and after the closes %s", record, now)
+		}
+		if after := tmuxState(t, mock, "labs"); !slices.Equal(before, after) {
+			t.Errorf("tmux had %v, and after the closes %v", before, after)
+		}
+	})
+	t.Run("at the kill", func(t *testing.T) {
+		eng, _ := testEngine(t)
+		mock := eng.Tmux.(*tmux.Mock)
+		warnings := &bytes.Buffer{}
+		eng.Stderr = warnings
+		made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: made.ID, Type: manifest.SurfaceTypeShell, Name: "sh", SplitDir: "v"}); err != nil {
+			t.Fatal(err)
+		}
+		eng.Tmux = unanswering{Mock: mock, kill: true}
+		if err := eng.SurfaceClose("labs", made.ID, "sh", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.BayClose("labs", made.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(warnings.String(), "tmux did not answer"); got != 2 {
+			t.Errorf("warnings: %q", warnings.String())
+		}
+	})
+}
+
+// recordOfSession is the session ID the record has for labs.
+func recordOfSession(t *testing.T, eng *Engine) string {
+	t.Helper()
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.FindDock("labs").SessionID
+}
+
+// A forced dock close of a dock whose panes bay cannot show to be its own
+// kills the session by name. Each bay it cannot close as it closes a bay is
+// archived with its worktree and branch kept, and is named. Without force
+// the refusal names the forced dock close.
+func TestDockClose_PanesNotItsOwn(t *testing.T) {
+	unmarked := func(t *testing.T) (*Engine, *tmux.Mock, string, string, *bytes.Buffer) {
+		eng, mock, a, b, warnings := staleFixture(t)
+		if err := eng.withManifest(func(m *manifest.Manifest) error {
+			m.FindDock("labs").SessionID = ""
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = mock.SetSessionOption("labs", tmux.SessionIDOption, "")
+		for _, id := range []string{a, b} {
+			m, _ := eng.LoadManifest()
+			for _, s := range m.FindDock("labs").FindBayByID(id).Surfaces {
+				_ = mock.SetPaneOption(s.Tmux.PaneID, tmux.PaneSurfaceOption, "")
+			}
+		}
+		return eng, mock, a, b, warnings
+	}
+	t.Run("without force", func(t *testing.T) {
+		eng, _, _, _, _ := unmarked(t)
+		record := recordOf(t, eng)
+		err := eng.DockClose("labs", false)
+		if !refused(err) || !strings.Contains(err.Error(), "`bay dock close labs --force`") {
+			t.Errorf("DockClose: %v", err)
+		}
+		if now := recordOf(t, eng); now != record {
+			t.Errorf("the record was %s, and after the close %s", record, now)
+		}
+	})
+	t.Run("with force", func(t *testing.T) {
+		eng, mock, a, b, warnings := unmarked(t)
+		m, _ := eng.LoadManifest()
+		paths := map[string]string{}
+		branches := map[string]string{}
+		for _, id := range []string{a, b} {
+			bay := m.FindDock("labs").FindBayByID(id)
+			paths[id], branches[id] = bay.Path, bay.Worktree.Branch
+		}
+		g := eng.Git.(*git.Mock)
+		removedBefore := len(g.RemovedWorktrees())
+		if err := eng.DockClose("labs", true); err != nil {
+			t.Fatal(err)
+		}
+		if removed := g.RemovedWorktrees()[removedBefore:]; len(removed) != 0 {
+			t.Errorf("worktrees removed: %v", removed)
+		}
+		if mock.HasSessionCalled("labs") {
+			t.Errorf("the session is still there")
+		}
+		if now, _ := eng.LoadManifest(); now.FindDock("labs") != nil {
+			t.Errorf("the dock is still recorded")
+		}
+		archive, err := manifest.Load(eng.archivePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{a, b} {
+			if archive.FindDock("labs") == nil || archive.FindDock("labs").FindBayByID(id) == nil {
+				t.Errorf("%s is not in the archive", id)
+			}
+			want := "labs:" + id + " is archived, and its worktree " + paths[id] + " is kept"
+			if branches[id] != "" {
+				want += " with the branch " + branches[id]
+			}
+			if !strings.Contains(warnings.String(), want) {
+				t.Errorf("warnings %q do not say %q", warnings.String(), want)
+			}
+		}
+	})
+}
+
+// A close of a closed item's bay that would be refused takes no claim, so
+// the record is not written.
+func TestCloseForItem_RefusedTakesNoClaim(t *testing.T) {
+	eng, mock, a, _, _ := staleFixture(t)
+	_ = mock.SetSessionOption("labs", tmux.SessionIDOption, "another")
+	for _, name := range []string{"agent", "sh"} {
+		_ = mock.SetPaneOption(surfaceOf(t, eng, a, name).Tmux.PaneID, tmux.PaneSurfaceOption, "")
+	}
+	var path string
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		bay := m.FindDock("labs").FindBayByID(a)
+		bay.Item, path = "the-item", bay.Path
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(eng.manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = eng.CloseForItem(ItemClose{Dock: "labs", Bay: a, Item: "the-item", Path: path,
+		Still: func(*manifest.Dock, *manifest.Bay) error { return nil }})
+	if !refused(err) {
+		t.Errorf("CloseForItem: %v", err)
+	}
+	after, err := os.Stat(eng.manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the record was written")
 	}
 }
 

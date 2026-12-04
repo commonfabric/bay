@@ -216,7 +216,21 @@ func (c *Cleaner) close(it engine.ItemClose, item docket.Item, block func(*manif
 		block(kept.block)
 		return
 	}
+	if refused := (*engine.NotOwnerError)(nil); errors.As(err, &refused) {
+		block(refusedBlock(refused))
+		return
+	}
 	block(&manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()})
+}
+
+// refusedBlock is the reason recorded for a bay whose close was refused
+// because its panes are not shown to be its own. It is the same on each
+// pass while that lasts, so the record is not written again.
+func refusedBlock(refused *engine.NotOwnerError) *manifest.CloseBlock {
+	if refused.Unanswered {
+		return session("tmux did not answer")
+	}
+	return session("tmux session changed")
 }
 
 // finishRemoval closes a bay whose worktree an earlier pass removed after

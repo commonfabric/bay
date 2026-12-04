@@ -485,6 +485,10 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 	if err != nil {
 		return err
 	}
+	// A close that would be refused takes no claim.
+	if err := e.CloseRefused(c.Dock, c.Bay); err != nil {
+		return err
+	}
 	added := fmt.Errorf("a window of bay %s/%s changed while it was being closed", c.Dock, c.Bay)
 	if err := e.withManifest(func(m *manifest.Manifest) error {
 		bay, err := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)

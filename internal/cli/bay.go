@@ -302,6 +302,9 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 		_ = eng.Tmux.DisplayMessage(keyText(err.Error()), int(refusalShown/time.Millisecond))
 		return err
 	}
+	if err := eng.CloseRefused(dockName, bayID); err != nil {
+		return showNotOwner(eng, err)
+	}
 	confirmed, asks := confirmBayCloseTap(homeCloseFlash(eng), dockName, bayID, func() tapPrompt {
 		return bayCloseTapPrompt(eng, dockName, bayID, bay)
 	})
@@ -316,6 +319,10 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	if bay.Type == manifest.BayTypeWorktree {
 		// What the bay holds now, if anything, is asked about.
 		if err := eng.BayClose(dockName, bayID, false); err != nil {
+			var refused *engine.NotOwnerError
+			if errors.As(err, &refused) {
+				return showNotOwner(eng, err)
+			}
 			return askInPopup(eng, dockName, bayID)
 		}
 		return nil
@@ -357,6 +364,9 @@ var (
 // that many rows of cols columns, because a popup cannot scroll back; one
 // that does not is not asked.
 func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out io.Writer, rows, cols int) error {
+	if err := eng.CloseRefused(dockName, bayID); err != nil {
+		return err
+	}
 	var err error
 	if rows == 0 {
 		if err = eng.BayClose(dockName, bayID, false); err == nil {
