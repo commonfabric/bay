@@ -530,10 +530,14 @@ was given the item, for each bay that:
     transport but https and ssh, whatever its configuration allows. A
     nested repository whose remote is on this machine, as a path or a
     `file://` URL, therefore keeps the bay, as `cannot be checked`: that
-    remote may be inside the folder that is deleted. A remote reached by
-    ssh to this machine is taken at its word; one that ssh reaches inside
-    the bay is a case this check does not see. An annotated tag counts as
-    held only when the remote has the same tag object. When it counts, the reason
+    remote may be inside the folder that is deleted. A commit counts as
+    held only when the remote's branches or tags hold it when it is asked,
+    not by the repository's own copy of them; a repository with no remote
+    keeps the bay. An annotated tag counts as held only when the remote
+    has the same tag object. This check does not see two cases: a
+    remote reached by ssh or https on this machine that serves a
+    repository inside the bay, and a repository elsewhere that borrows
+    objects from one inside the bay through its `objects/info/alternates`. When it counts, the reason
     is named, as in
     `vendor/labs/ (2140): the repository vendor/labs has uncommitted files`;
   - `CLAUDE.local.md` at the root, while it holds only what bay wrote;

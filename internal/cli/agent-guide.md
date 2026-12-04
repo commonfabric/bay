@@ -600,7 +600,8 @@ folder that holds a git repository is excepted only when that repository has
 no other worktree, no operation begun, a whole log, no uncommitted file that a
 pattern naming a path inside it does not match, no ignored file the patterns
 do not let go, and no commit on its log or any ref but its remote branches
-that its remote's branches or tags do not hold. Its remote is asked over
+that its remote's branches or tags, as the remote reports them when asked,
+do not hold; one with no remote keeps the bay. Its remote is asked over
 https or ssh only, so a nested repository with a remote on this machine (a
 path or `file://`) keeps the bay as `cannot be checked`. A `!` line cannot take back a
 file in a folder an earlier line matched, as in git.

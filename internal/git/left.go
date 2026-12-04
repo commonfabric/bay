@@ -253,6 +253,9 @@ func (r *Real) Held(path, rev string) (bool, error) {
 // fetched holds nothing that can be told.
 func (r *Real) remoteHeads(path string) func() ([]string, error) {
 	return sync.OnceValues(func() ([]string, error) {
+		if isGuardedPath(path) {
+			return remoteTips(path)
+		}
 		defaultBranch, err := r.DefaultBranch(path)
 		if err != nil {
 			return nil, fmt.Errorf("cannot determine default branch: %w", err)
@@ -279,6 +282,52 @@ func (r *Real) remoteHeads(path string) func() ([]string, error) {
 		}
 		return slices.Sorted(maps.Keys(on)), nil
 	})
+}
+
+// remoteTips gives, as revisions to leave out, the commits that the
+// remotes' branches and tags are at now and that the repository has. It is
+// remoteHeads for a repository that guard marked, which is deleted whole: a
+// copy of a remote branch it holds may name a commit the remote no longer
+// has. A repository with no remote holds nothing.
+func remoteTips(path string) ([]string, error) {
+	remotes, err := gitOutput(path, "remote")
+	if err != nil {
+		return nil, err
+	}
+	if remotes == "" {
+		return nil, errors.New("it has no remote")
+	}
+	var tips []string
+	for remote := range strings.FieldsSeq(remotes) {
+		for _, kind := range []string{"--heads", "--tags"} {
+			out, err := lsRemote(path, remote, kind)
+			if err != nil {
+				return nil, err
+			}
+			for line := range strings.SplitSeq(out, "\n") {
+				if sha, _, ok := strings.Cut(line, "\t"); ok && hashRe.MatchString(sha) {
+					tips = append(tips, sha)
+				}
+			}
+		}
+	}
+	cmd := localCmd("git", "-C", path, "cat-file", "--batch-check=%(objectname)")
+	var in strings.Builder
+	for _, sha := range tips {
+		in.WriteString(sha + "^{commit}\n")
+	}
+	cmd.Stdin = strings.NewReader(in.String())
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file: %w", err)
+	}
+	on := map[string]bool{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if hashRe.MatchString(line) {
+			on["^"+line] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(on)), nil
 }
 
 // remoteTimeout bounds one question to a remote, and RemoteAnswerFor is how long
@@ -426,10 +475,13 @@ func (r *Real) landed(path, rev string, heads func() ([]string, error)) (bool, e
 		return false, err
 	}
 	ok = len(lost) == 0
-	if !ok {
+	// A repository that guard marked is deleted whole, with the copy of the
+	// default branch these compare with.
+	guarded := isGuardedPath(path)
+	if !ok && !guarded {
 		ok, err = r.equalPatches(path, commit)
 	}
-	if !ok && err == nil {
+	if !ok && !guarded && err == nil {
 		ok, err = r.squashed(path, commit)
 	}
 	if err != nil {

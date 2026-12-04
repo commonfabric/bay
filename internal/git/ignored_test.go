@@ -462,6 +462,23 @@ func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
 			gitRun(t, "-C", labs, "push", "-q", "origin", "v1")
 			gitRun(t, "-C", labs, "tag", "-f", "-a", "-m", "second", "v1")
 		}, "has a tag its remote does not have (tags/v1)"},
+		"a commit the remote no longer has": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "push", "-q")
+			// Elsewhere, the remote's branch is moved back; labs does not
+			// fetch, so its copy of the branch still names the commit.
+			other := filepath.Join(t.TempDir(), "other")
+			gitRun(t, "clone", "-q", gitOut(t, labs, "remote", "get-url", "origin"), other)
+			gitRun(t, "-C", other, "reset", "-q", "--hard", "HEAD~1")
+			gitRun(t, "-C", other, "push", "-q", "--force")
+		}, "has commits its remote does not hold"},
+		"no remote, and a copy of a remote branch": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "remote", "remove", "origin")
+			gitRun(t, "-C", labs, "update-ref", "refs/remotes/origin/main", "HEAD")
+		}, "cannot be checked"},
 		"a remote that cannot be reached": {func(t *testing.T, labs string) {
 			gitRun(t, "-C", labs, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
 		}, "cannot be checked"},

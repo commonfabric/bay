@@ -86,7 +86,6 @@ var guardConfig = [][2]string{
 	{"protocol.allow", "never"},
 	{"protocol.https.allow", "always"},
 	{"protocol.ssh.allow", "always"},
-	{"protocol.file.allow", "always"},
 }
 
 // guardProtocols are the transports git may use in a repository that guard
