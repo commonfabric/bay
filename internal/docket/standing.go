@@ -185,7 +185,12 @@ var lifecycle = func() map[string]Mark {
 // A decision made without the person is counted and does not change the
 // mark. The primary bay is the first of the item's bays.
 func Stand(item Item, f Facts) Standing {
-	s := Standing{Decisions: len(item.OpenEntries(KindDecision))}
+	var s Standing
+	for _, q := range item.OpenEntries(KindDecision) {
+		if !q.Minor() {
+			s.Decisions++
+		}
+	}
 	if item.Status == "closed" {
 		// A closed item asks nothing. It has a standing only while it is
 		// half-closed.
@@ -229,12 +234,17 @@ func Stand(item Item, f Facts) Standing {
 	if len(needs) == 0 && len(item.Holds) > 0 {
 		return held()
 	}
+	// A bay is named only when the item has several.
+	session := "its session"
 	for _, ref := range bays {
+		if len(bays) > 1 {
+			session = "the session in " + ref
+		}
 		switch state := f.States[ref]; {
 		case lifecycle[state] == MarkNeedsYou:
-			needs = append(needs, ref+" is "+stateMeaning(state))
+			needs = append(needs, session+" is "+stateMeaning(state))
 		case f.Waiting[ref]:
-			needs = append(needs, "the session in "+ref+" stopped and waits for input")
+			needs = append(needs, session+" stopped and waits for input")
 		}
 	}
 	if len(needs) > 0 {
