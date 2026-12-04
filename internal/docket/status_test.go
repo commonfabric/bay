@@ -947,6 +947,9 @@ func TestRecommendationFindsTheWordsOfAQuestionsRecommendation(t *testing.T) {
 		"Which? Recommendation pending b21's answers.":                                "",
 		"Which port?": "",
 		"Go on?\n\nRecommendation: B.\nConfidence: high.": "B",
+		// A word that ends in a confidence's letters keeps them.
+		"Which? Recommendation: keep it slow.": "keep it slow",
+		"Which? Recommendation: (a), high.":    "(a)",
 		// The word inside a sentence is not the recommendation.
 		"How? Context: y accepts the recommendation, or a takes a typed answer. Options: (a) ask; (b) skip. " +
 			"I recommend (a), with medium confidence. In either case it lands first.": "(a)",
