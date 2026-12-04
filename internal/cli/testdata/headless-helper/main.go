@@ -37,6 +37,8 @@ func main() {
 		}
 	case "codex":
 		err = fixtureCodex(dir, os.Args[1:])
+	case "claude":
+		err = fixtureClaude(dir, os.Args[1:])
 	case "load-gate":
 		err = fixtureGate(dir, os.Args[1:])
 	default:
@@ -209,6 +211,39 @@ func appendGitLog(dir, line string) {
 	}
 	defer file.Close()
 	fmt.Fprintln(file, line)
+}
+
+func fixtureClaude(dir string, args []string) error {
+	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--restricted",
+		"--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk",
+		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
+		"--settings", `{"disableAllHooks":true}`, "--disallowedTools", "mcp__*", "--model", "model-test"}
+	if !slices.Equal(args, want) {
+		return fmt.Errorf("unexpected Claude args %q", args)
+	}
+	for _, key := range []string{"TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"} {
+		if _, ok := os.LookupEnv(key); ok {
+			return fmt.Errorf("%s was inherited", key)
+		}
+	}
+	brief, err := os.ReadFile(filepath.Join(dir, "brief"))
+	if err != nil {
+		return err
+	}
+	if input, err := io.ReadAll(os.Stdin); err != nil || !slices.Equal(input, brief) {
+		return fmt.Errorf("stdin did not match the brief: %v", err)
+	}
+	fmt.Println(`{"type":"system","subtype":"init","session_id":"claude-session","tools":["Glob","Grep","Read"]}`)
+	if err := fixtureWait(dir, "release"); err != nil {
+		return err
+	}
+	if os.Getenv("BAY_HEADLESS_TEST_MODE") == "claude-error" {
+		fmt.Println(`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"partial claude result","session_id":"claude-session"}`)
+		os.Exit(1)
+	}
+	fmt.Println(`{"type":"assistant","session_id":"claude-session"}`)
+	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"result":"claude result\n","session_id":"claude-session"}`)
+	return nil
 }
 
 func fixtureImplement(dir, mode, clone string) error {

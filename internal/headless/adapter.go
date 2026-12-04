@@ -1,10 +1,12 @@
 package headless
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -13,22 +15,33 @@ import (
 type adapter interface {
 	startArgs(r *Record) ([]string, error)
 	conversationID(event []byte) string
+	// finish writes the round's result file from its events, for a
+	// program that does not write it itself.
+	finish(r *Record) error
+	roles() []string
 }
 
 func programAdapter(program string) (adapter, error) {
-	if program == "codex" {
+	switch program {
+	case "codex":
 		return codexAdapter{}, nil
+	case "claude":
+		return claudeAdapter{}, nil
 	}
-	return nil, fmt.Errorf("--headless supports Codex only (got %q)", program)
+	return nil, fmt.Errorf("--headless supports Codex and Claude only (got %q)", program)
 }
 
 // ValidateRound checks the program and role supported for headless rounds.
 func ValidateRound(program, role string) error {
-	if _, err := programAdapter(program); err != nil {
+	adapter, err := programAdapter(program)
+	if err != nil {
 		return err
 	}
 	if role != Review && role != Implement {
 		return fmt.Errorf("--headless supports --role review or implement (got %q)", role)
+	}
+	if !slices.Contains(adapter.roles(), role) {
+		return fmt.Errorf("headless %s supports --role %s only", program, strings.Join(adapter.roles(), " or "))
 	}
 	return nil
 }
@@ -72,6 +85,11 @@ func (r Record) programDir() string {
 	return r.Worktree
 }
 
+func (codexAdapter) roles() []string { return []string{Review, Implement} }
+
+// finish has nothing to do: Codex writes the result file itself.
+func (codexAdapter) finish(*Record) error { return nil }
+
 func (codexAdapter) conversationID(line []byte) string {
 	var event struct {
 		Type     string `json:"type"`
@@ -83,17 +101,91 @@ func (codexAdapter) conversationID(line []byte) string {
 	return ""
 }
 
+// sessionEnv lists the variables by which a pane or a Claude Code
+// session tells its child processes about itself. A round is neither's.
+var sessionEnv = []string{
+	"TMUX", "TMUX_PANE",
+	"CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+	"CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_CHILD_SESSION",
+	"CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_EXECPATH",
+}
+
 func programEnv(role string) []string {
 	base := os.Environ()
 	if role == Implement {
 		base = withoutRepositoryEnv(base)
 	}
-	var env []string
-	for _, item := range base {
-		if strings.HasPrefix(item, "TMUX=") || strings.HasPrefix(item, "TMUX_PANE=") {
-			continue
-		}
-		env = append(env, item)
+	return slices.DeleteFunc(base, func(item string) bool {
+		name, _, _ := strings.Cut(item, "=")
+		return slices.Contains(sessionEnv, name)
+	})
+}
+
+// claudeAdapter runs Claude Code in print mode. It supports reviews
+// only: Claude's sandbox lets shell commands write its own temporary
+// folder, which other sessions share, so an implement round could not be
+// kept to its clone.
+type claudeAdapter struct{}
+
+func (claudeAdapter) roles() []string { return []string{Review} }
+
+func (claudeAdapter) startArgs(r *Record) ([]string, error) {
+	// --restricted confines the file tools to the working folder and
+	// loads no user or project settings; --tools leaves the tools that
+	// only read. Hooks and MCP servers are off.
+	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--restricted",
+		"--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk",
+		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
+		"--settings", `{"disableAllHooks":true}`, "--disallowedTools", "mcp__*"}
+	if r.Model != "" {
+		args = append(args, "--model", r.Model)
 	}
-	return env
+	return args, nil
+}
+
+type claudeEvent struct {
+	Type      string `json:"type"`
+	Subtype   string `json:"subtype"`
+	SessionID string `json:"session_id"`
+	IsError   bool   `json:"is_error"`
+	Result    string `json:"result"`
+}
+
+func (claudeAdapter) conversationID(line []byte) string {
+	var event claudeEvent
+	if json.Unmarshal(line, &event) == nil && event.Type == "system" && event.Subtype == "init" {
+		return event.SessionID
+	}
+	return ""
+}
+
+// finish writes the text of the last result event as the round's result.
+func (claudeAdapter) finish(r *Record) error {
+	events, err := os.Open(r.EventsPath)
+	if err != nil {
+		return err
+	}
+	defer events.Close()
+	var last *claudeEvent
+	scanner := bufio.NewScanner(events)
+	scanner.Buffer(nil, 64<<20)
+	for scanner.Scan() {
+		var event claudeEvent
+		if json.Unmarshal(scanner.Bytes(), &event) == nil && event.Type == "result" {
+			last = &event
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if last == nil {
+		return nil
+	}
+	if err := os.WriteFile(r.ResultPath, []byte(last.Result), 0o600); err != nil {
+		return err
+	}
+	if last.IsError {
+		return fmt.Errorf("claude ended with %s", last.Subtype)
+	}
+	return nil
 }

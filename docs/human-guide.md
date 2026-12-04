@@ -410,13 +410,24 @@ Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
 
-### Headless Codex rounds
+### Headless rounds
 
 A headless round runs outside tmux and continues after the command or
 conversation that started it exits. Each round takes a number such as
 `r12` that is unique within one Bay state directory, selected by
-`XDG_DATA_HOME`. Bay keeps its brief, Codex's event stream, error log,
-and result in that directory.
+`XDG_DATA_HOME`. Bay keeps its brief, the program's event stream, error
+log, and result in that directory.
+
+Headless rounds run Codex unless another program is named. Name `claude`
+to run a review with Claude Code instead:
+`bay agent claude --headless --brief review.txt`. Bay runs Claude Code in
+print mode with only its Read, Grep and Glob tools, confined to the bay's
+folder, with no hooks, no MCP servers and no user or project settings.
+Claude uses its default login. Bay keeps Claude's event stream and
+writes the text of its final result as the round's result. Headless
+Claude runs reviews only: Claude Code's sandbox lets shell commands
+write Claude's own temporary folder, which other sessions share, so an
+implement round could not be kept to its clone.
 
 A round can also have a name, given after the program:
 `bay agent codex reviewer --headless --brief review.txt`. The name uses
@@ -1154,6 +1165,7 @@ bay rename [id] <new-name>      # rename bay (defaults to current)
 ```sh
 bay agent codex --headless --brief review.txt
 bay agent codex --headless --role implement --brief implement.txt
+bay agent claude --headless --brief review.txt
 bay agent wait r12 --timeout 10m
 bay agent wait r12 --print
 bay agent show r12 --json

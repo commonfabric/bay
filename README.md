@@ -25,7 +25,7 @@ bay recover        # rebuild docks/bays/surfaces after a reboot
 - **Editor integration** — `bay edit` opens your bay in cursor, VS Code, zed, nvim, or vim. `bay edit --dock` for multi-root.
 - **Agent support** — optionally launch AI agents (Claude Code, Codex, Antigravity). Agent surfaces resume on restart and on undo-close via configured `resume_args`. Closing an agent surface prompts for confirmation. Built-in model profiles (`fable`, `opus` (1M context), `sonnet`, `haiku`) launch Claude pinned to a model — `bay agent opus` or `Option+o o` just works — and config can add, adjust, or disable profiles, all without affecting how resumed sessions pick their model.
 - **Cross-login agent messaging** — `bay who loom:b100` prints the `SendMessage` address of the Claude session in a bay, whichever Claude login it runs under, so agents address bays rather than sessions; `bay peers` lists every Claude session in a bay across logins.
-- **Headless Codex rounds** — run a read-only review outside tmux with
+- **Headless rounds** — run a read-only Codex review outside tmux with
   `review=$(bay agent codex --headless --brief review.txt)`, then use
   `bay agent wait "$review" --print` to read the result. Round numbers
   such as `r12` and review folder protection are scoped to one Bay
@@ -41,6 +41,9 @@ bay recover        # rebuild docks/bays/surfaces after a reboot
   at `headless/reviews/<round>/clone` beside its manifest. Treat the clone
   as the round's and inspect it before running Git there. Hooks and
   configuration written during a round can run code on later Git commands.
+
+  Name `claude` in place of `codex` to run a read-only review with Claude
+  Code, which gets only its Read, Grep and Glob tools.
 - **Attention signaling** — bay highlights a bay's tmux tab when its agent needs permission or finishes a turn; `Option+r` jumps to the next one waiting.
 - **Scoped navigation** — `bay surface go` picks surfaces within the current bay; `bay go` picks bays within the current dock. Cycling flashes a brief position indicator.
 - **Command palette** — `Option+p` opens a VS Code-style palette in a tmux popup: fuzzy-search every bay command, see its hotkey if it has one, and launch without leaving the keyboard.

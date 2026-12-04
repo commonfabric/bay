@@ -132,12 +132,25 @@ deletes the canonical checkout.
 | `cmd` | `tmux-pane` | One-off command |
 | `editor` | `tmux-pane` | Terminal editor (nvim, vim) |
 
-### Headless Codex rounds
+### Headless rounds
 
-A headless Codex round runs outside tmux and can finish after the
+A headless round runs outside tmux and can finish after the
 conversation that started it has exited. Bay assigns a number such as
 `r12`, unique within one Bay state directory selected by `XDG_DATA_HOME`.
 Bay records the owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
+The round's program does not get that variable, the parent session's
+messaging variables, or `TMUX`.
+
+Headless rounds run Codex unless another program is named. Name `claude`
+to run a review with Claude Code instead:
+`bay agent claude --headless --brief review.txt`. Bay runs Claude Code in
+print mode with only its Read, Grep and Glob tools, confined to the bay's
+folder, with no hooks, no MCP servers and no user or project settings.
+Claude uses its default login. Bay keeps Claude's event stream and
+writes the text of its final result as the round's result. Headless
+Claude runs reviews only: Claude Code's sandbox lets shell commands
+write Claude's own temporary folder, which other sessions share, so an
+implement round could not be kept to its clone.
 
 A round can also have a name, given after the program:
 `bay agent codex reviewer --headless --brief review.txt`. The name uses
@@ -1373,6 +1386,7 @@ bay agent codex --bay home  # agent in dock checkout
 ```sh
 review=$(bay agent codex --headless --brief review.txt)
 round=$(bay agent codex --headless --role implement --brief implement.txt)
+claude_review=$(bay agent claude --headless --brief review.txt)
 bay agent wait "$review" --timeout 10m --print
 bay agent show "$round" --json
 bay agent ls --all --json

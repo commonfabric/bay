@@ -252,7 +252,7 @@ func runRound(dir string, r *Record) error {
 	exitCode := cmd.ProcessState.ExitCode()
 	r.ExitCode = &exitCode
 
-	resultErr := syncResult(r.ResultPath)
+	resultErr := errors.Join(adapter.finish(r), syncResult(r.ResultPath))
 	if r.Role == Implement {
 		r.recordCollection(r.collectImplementation(dir))
 	}
