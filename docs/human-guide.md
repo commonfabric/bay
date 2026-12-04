@@ -365,11 +365,25 @@ lifecycle state. `bay state pr` sets it, `bay state` prints it, and
 | 🚨 | `main` | Fixing a broken main branch |
 | 🫖 | `done` | Nothing left to do; the bay can be closed |
 
+When `bay state` runs in a bay's pane, it sets that pane's state. A bay
+with several agents therefore has one state per agent pane, and its own
+state is worked out from them. The strongest state decides. A state that
+waits for you (judging, trying) comes first. Next is a state where an agent
+works (building, answering, main), then stacked, then the landing states
+(pr, ci, merged, done). Of two equally strong, the pane with the lower
+surface number decides. `bay state collection-naming/agent` reads or sets
+one pane's state. A bay whose panes have no state shows the state set on
+the bay itself. Setting or clearing a pane's state removes the bay's own
+state.
+
 The state is kept in bay's own record, so it stays when the session ends
-and when tmux restarts. It goes when the bay is closed. `bay show` shows
-it, and `bay show --json`, `bay ls --json`, `bay tree --json` and
-`bay item --all --json` carry it as `state` (`bay_state` in `--rows`
-output).
+and when tmux restarts. A pane's state goes when the pane is closed, and
+all of them go when the bay is closed. `bay show` shows the bay's state,
+and each pane's own state in that pane's `st` column. `bay show --json`,
+`bay ls --json`, `bay tree --json` and `bay item --all --json` carry the
+bay's state as `state` (`bay_state` in `--rows` output). The `--json`
+output of `bay show`, `bay ls` and `bay tree` carries each pane's state as
+`state` on its surface.
 
 ### Surfaces
 

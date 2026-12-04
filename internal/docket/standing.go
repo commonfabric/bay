@@ -148,13 +148,21 @@ func stateMeaning(word string) string {
 	return word
 }
 
-// lifecycle groups the lifecycle states by whose move they say it is.
-var lifecycle = map[string]Mark{
-	"judging": MarkNeedsYou, "trying": MarkNeedsYou,
-	"building": MarkWorking, "answering": MarkWorking, "main": MarkWorking,
-	"stacked": MarkOutside,
-	"pr":      MarkLanding, "ci": MarkLanding, "merged": MarkLanding, "done": MarkLanding,
-}
+// lifecycle groups the lifecycle states by whose move they say it is,
+// from each state's rank.
+var lifecycle = func() map[string]Mark {
+	marks := map[manifest.StateRank]Mark{
+		manifest.RankNeedsYou: MarkNeedsYou,
+		manifest.RankWorking:  MarkWorking,
+		manifest.RankOutside:  MarkOutside,
+		manifest.RankLanding:  MarkLanding,
+	}
+	groups := map[string]Mark{}
+	for _, m := range manifest.StateMarks {
+		groups[m.Word] = marks[m.Rank]
+	}
+	return groups
+}()
 
 // Stand works out where an item stands. The first rule that matches
 // decides the mark:
