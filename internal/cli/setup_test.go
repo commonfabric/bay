@@ -1453,3 +1453,49 @@ func TestAntigravityHook_ReplacesTheWindowCommand(t *testing.T) {
 		t.Error("not configured after writing")
 	}
 }
+
+// A Stop hook that runs the window-marking call with more around it is
+// upgraded in place, and the rest of its command is kept.
+func TestWriteClaudeReadyHook_UpgradesAnEditedCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	edited := legacyAgentReadyCommand + " || true"
+	old, _ := encodeJSON(edited)
+	seed := `{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ` + string(old) + `}]}]}}` + "\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if claudeReadyHookConfigured(path) {
+		t.Fatal("an edited window-marking command counts as configured")
+	}
+	if err := writeClaudeReadyHook(path); err != nil {
+		t.Fatal(err)
+	}
+	want := agentReadyCommand + " || true"
+	if !claudeHookHasCommand(path, "Stop", want) || claudeHookHasCommand(path, "Stop", agentReadyCommand) {
+		data, _ := os.ReadFile(path)
+		t.Errorf("settings.json: %s; want the command %q alone", data, want)
+	}
+	if !claudeReadyHookConfigured(path) {
+		t.Error("not configured after writing")
+	}
+}
+
+// A notify entry that runs the window-marking call with more around it is
+// upgraded in place.
+func TestWriteCodexNotify_UpgradesAnEditedEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	seed := codexNotifyLine(legacyAgentReadyCommand+"; my-notifier") + "\nmodel = \"o\"\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if codexNotifyConfigured(path) {
+		t.Fatal("an edited window-marking entry counts as configured")
+	}
+	if err := writeCodexNotify(path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := codexNotifyLine(agentReadyCommand+"; my-notifier") + "\nmodel = \"o\"\n"; string(data) != want {
+		t.Errorf("config.toml:\n%s\nwant:\n%s", data, want)
+	}
+}

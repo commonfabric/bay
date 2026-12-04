@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -1492,6 +1493,24 @@ const agentReadyCommand = `[ -n "$TMUX" ] && tmux set-option -p -t "$TMUX_PANE" 
 // wrote. It marks the agent's window, and setup replaces it.
 const legacyAgentReadyCommand = `[ -n "$TMUX" ] && tmux set-window-option -t "$TMUX_PANE" @bay-waiting 1 2>/dev/null`
 
+// legacyWindowMark is the tmux call in legacyAgentReadyCommand that marks
+// the window, and paneMark the call in agentReadyCommand that marks the
+// pane. A hook command that contains legacyWindowMark, whatever else it
+// runs, is an earlier setup's, and setup replaces the call in it.
+const (
+	legacyWindowMark = `tmux set-window-option -t "$TMUX_PANE" @bay-waiting 1`
+	paneMark         = `tmux set-option -p -t "$TMUX_PANE" @bay-waiting 1`
+)
+
+// upgradeReadyCommand is a hook command with each call that marks the
+// window made a call that marks the pane, and whether it had one.
+func upgradeReadyCommand(command string) (string, bool) {
+	if !strings.Contains(command, legacyWindowMark) {
+		return command, false
+	}
+	return strings.ReplaceAll(command, legacyWindowMark, paneMark), true
+}
+
 // agentPromptCommand is the hook for Claude's UserPromptSubmit. It removes
 // the waiting mark of the agent's pane when the agent receives a prompt,
 // which can happen without the pane being selected again. It prints
@@ -2061,35 +2080,48 @@ func writeClaudeStyleHook(settingsPath, eventName, command string) error {
 }
 
 // claudeReadyHookConfigured reports whether settings.json has a Stop hook
-// and none of its Stop hooks is the turn-complete command of earlier setups.
+// and none of its Stop hooks marks the window, as earlier setups' did.
 func claudeReadyHookConfigured(settingsPath string) bool {
-	return claudeStyleHookConfigured(settingsPath, "Stop") &&
-		!claudeHookHasCommand(settingsPath, "Stop", legacyAgentReadyCommand)
+	if !claudeStyleHookConfigured(settingsPath, "Stop") {
+		return false
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return false
+	}
+	_, changed, err := rewriteHookCommands(data, "Stop", upgradeReadyCommand)
+	return err == nil && !changed
 }
 
-// writeClaudeReadyHook replaces the turn-complete command of earlier setups
-// in the Stop hooks with agentReadyCommand, or adds agentReadyCommand when
-// there is none to replace.
+// writeClaudeReadyHook makes each Stop hook that marks the window mark the
+// pane instead, or adds agentReadyCommand when there is none.
 func writeClaudeReadyHook(settingsPath string) error {
 	data, err := os.ReadFile(settingsPath)
-	if err == nil && settingsHaveHook(data, "Stop", legacyAgentReadyCommand) {
-		updated, err := replaceHookCommand(data, "Stop", legacyAgentReadyCommand, agentReadyCommand)
+	if err == nil {
+		updated, changed, err := rewriteHookCommands(data, "Stop", upgradeReadyCommand)
 		if err != nil {
 			return fmt.Errorf("%s: %w", settingsPath, err)
 		}
-		return replaceFile(settingsPath, updated)
+		if changed {
+			return replaceFile(settingsPath, updated)
+		}
 	}
 	return writeClaudeStyleHook(settingsPath, "Stop", agentReadyCommand)
 }
 
-// replaceHookCommand is settings.json with each of the event's hooks whose
-// command is old given new as its command. No other byte changes.
-func replaceHookCommand(data []byte, event, old, new string) ([]byte, error) {
+// rewriteHookCommands is settings.json with each command of the event's
+// hooks given the command rewrite returns for it, and whether any changed.
+// No other byte changes.
+func rewriteHookCommands(data []byte, event string, rewrite func(string) (string, bool)) ([]byte, bool, error) {
 	settings, err := scanJSON(data, 0, len(data), '{')
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var spans [][2]int // the command values to replace, in order
+	type edit struct {
+		from, to int
+		text     string
+	}
+	var edits []edit // in order
 	inner := func(span jsonSpan, key string, bracket json.Delim) (jsonSpan, bool) {
 		part, ok := span.find(key)
 		if !ok || part.isNull(data) {
@@ -2100,11 +2132,11 @@ func replaceHookCommand(data []byte, event, old, new string) ([]byte, error) {
 	}
 	hooks, ok := inner(settings, "hooks", '{')
 	if !ok {
-		return data, nil
+		return data, false, nil
 	}
 	groups, ok := inner(hooks, event, '[')
 	if !ok {
-		return data, nil
+		return data, false, nil
 	}
 	for _, g := range groups.parts {
 		group, err := scanJSON(data, g.value, g.end, '{')
@@ -2122,23 +2154,27 @@ func replaceHookCommand(data []byte, event, old, new string) ([]byte, error) {
 			}
 			part, ok := hook.find("command")
 			var command string
-			if !ok || json.Unmarshal(data[part.value:part.end], &command) != nil || command != old {
+			if !ok || json.Unmarshal(data[part.value:part.end], &command) != nil {
 				continue
 			}
-			spans = append(spans, [2]int{part.value, part.end})
+			updated, changed := rewrite(command)
+			if !changed {
+				continue
+			}
+			text, err := encodeJSON(updated)
+			if err != nil {
+				return nil, false, err
+			}
+			edits = append(edits, edit{part.value, part.end, string(text)})
 		}
 	}
-	text, err := encodeJSON(new)
-	if err != nil {
-		return nil, err
-	}
-	for i := len(spans) - 1; i >= 0; i-- {
-		data = splice(data, spans[i][0], spans[i][1], string(text))
+	for i := len(edits) - 1; i >= 0; i-- {
+		data = splice(data, edits[i].from, edits[i].to, edits[i].text)
 	}
 	if !json.Valid(data) {
-		return nil, fmt.Errorf("replacing the hook would break it")
+		return nil, false, fmt.Errorf("replacing the hook would break it")
 	}
-	return data, nil
+	return data, len(edits) > 0, nil
 }
 
 // antigravityHookConfigured reports whether Antigravity's hooks.json
@@ -2208,8 +2244,8 @@ func codexNotifyLine(command string) string {
 }
 
 // codexNotifyConfigured reports whether config.toml has a notify entry
-// other than the one earlier setups wrote. A notify entry of the user's
-// own is left as it is.
+// that does not mark the window, as earlier setups' did. A notify entry of
+// the user's own is left as it is.
 func codexNotifyConfigured(configPath string) bool {
 	data, err := os.ReadFile(configPath)
 	if err != nil || len(data) == 0 {
@@ -2220,7 +2256,10 @@ func codexNotifyConfigured(configPath string) bool {
 		return false
 	}
 	notify, ok := parsed["notify"]
-	return ok && !slices.Equal(tomlStrings(notify), []string{"sh", "-c", legacyAgentReadyCommand})
+	return ok && !slices.ContainsFunc(tomlStrings(notify), func(arg string) bool {
+		_, legacy := upgradeReadyCommand(arg)
+		return legacy
+	})
 }
 
 // tomlStrings is a decoded TOML list of strings, or nil.
@@ -2237,24 +2276,29 @@ func tomlStrings(v any) []string {
 	return out
 }
 
-// writeCodexNotify adds bay's notify entry to config.toml. It replaces the
-// entry of earlier setups when the line is as setup wrote it. An entry of
-// earlier setups written in another form is an error, and the file stays
-// unchanged.
+// writeCodexNotify adds bay's notify entry to config.toml. In a notify
+// entry that marks the window, as earlier setups' did, it makes the call
+// mark the pane instead, when the entry is on one line in a basic string
+// as setup wrote it. An entry in another form is an error, and the file
+// stays unchanged.
 func writeCodexNotify(configPath string) error {
 	existing, _ := os.ReadFile(configPath)
 	notifyLine := codexNotifyLine(agentReadyCommand)
 	var parsed map[string]any
 	if _, err := toml.Decode(string(existing), &parsed); err == nil && parsed["notify"] != nil {
-		legacy := codexNotifyLine(legacyAgentReadyCommand)
+		quoted := func(s string) string { q := strconv.Quote(s); return q[1 : len(q)-1] }
 		lines := strings.Split(string(existing), "\n")
 		for i, line := range lines {
-			if strings.TrimSpace(line) == legacy {
-				lines[i] = notifyLine
-				return os.WriteFile(configPath, []byte(strings.Join(lines, "\n")), 0o644)
+			if strings.HasPrefix(strings.TrimSpace(line), "notify") && strings.Contains(line, quoted(legacyWindowMark)) {
+				lines[i] = strings.ReplaceAll(line, quoted(legacyWindowMark), quoted(paneMark))
+				updated := strings.Join(lines, "\n")
+				if _, err := toml.Decode(updated, &parsed); err != nil {
+					break
+				}
+				return os.WriteFile(configPath, []byte(updated), 0o644)
 			}
 		}
-		return fmt.Errorf("%s: change its notify entry to %s by hand", configPath, notifyLine)
+		return fmt.Errorf("%s: in its notify entry, change %s to %s by hand", configPath, legacyWindowMark, paneMark)
 	}
 
 	// Top-level TOML keys must precede any [section] header, so prepending
