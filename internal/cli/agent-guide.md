@@ -597,8 +597,11 @@ checkout's `.bayignore`; built in: `.venv/`, `node_modules/`, `__pycache__/`,
 `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`), and files that
 `.worktreeinclude` matches and that equal the dock checkout's. A matched
 folder that holds a git repository is excepted only when that repository has
-no uncommitted file, no commit its remote does not hold, no commit only its
-log names, and a whole log.
+no other worktree, no operation begun, a whole log, no uncommitted file that a
+pattern naming a path inside it does not match, no ignored file the patterns
+do not let go, and no commit on its log or any ref but its remote branches
+that its remote's branches or tags do not hold. A `!` line cannot take back a
+file in a folder an earlier line matched, as in git.
 
 **Closing a docket item closes its bays.** `docket close` marks the item,
 and the monitor then closes each of its bays, at least a minute after the

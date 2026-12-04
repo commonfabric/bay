@@ -42,6 +42,8 @@ func TestPatterns_MatchAsGitDoes(t *testing.T) {
 		"a whole tree":         {"**"},
 		"lines in one string":  {"/bay\n*.log\n"},
 		"a folder, not a file": {"bay/"},
+		"named classes":        {"[[:alpha:]][[:digit:]]", "[![:lower:]]b"},
+		"another case":         {"BAY.GO", "A.LOG"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -74,7 +76,7 @@ func TestPatterns_MatchAsGitDoes(t *testing.T) {
 					want = append(want, f)
 				}
 			}
-			ps, err := CompilePatterns(lines)
+			ps, err := CompilePatterns(lines, run("config", "--type=bool", "--default=false", "core.ignorecase") == "true\n")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,5 +99,26 @@ func TestPatterns_NilMatchesNothing(t *testing.T) {
 	var ps *Patterns
 	if ps.Match("a", false) {
 		t.Error("matched")
+	}
+}
+
+func TestPatterns_MatchInside(t *testing.T) {
+	ps, err := CompilePatterns([]string{"*.md", "target/", "vendor/labs/deno.json", "/vendor/labs/gen/", "vendor/lab?/x", "!vendor/labs/gen/keep"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{
+		"README.md":      false, // a pattern for the whole worktree
+		"target/a":       false,
+		"deno.json":      true,
+		"src/deno.json":  false,
+		"gen/a":          true,
+		"gen/keep":       true,  // its folder is matched
+		"x":              false, // the pattern's folder is a glob
+		"deno.json/more": true,
+	} {
+		if got := ps.MatchInside("vendor/labs", name); got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
 	}
 }

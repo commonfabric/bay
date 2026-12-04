@@ -374,6 +374,8 @@ type DockConfig struct {
 	// may be deleted with a bay, so that they do not keep a bay whose item
 	// was closed.
 	Bayignore []string `toml:"bayignore,omitempty"`
+	// Rebuildable is the key that bayignore replaced; Bayignore refuses it.
+	Rebuildable []string `toml:"rebuildable,omitempty"`
 }
 
 // BayPrepareConfig describes one configured prepare step.

@@ -2,10 +2,12 @@ package git
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // repositoryVars are what git rev-parse --local-env-vars prints: the
@@ -49,8 +51,62 @@ func Command(ctx context.Context, args ...string) *exec.Cmd {
 func program(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = environ()
+	if name == "git" && isGuarded(args) {
+		cmd.Env = append(cmd.Env, guardEnv()...)
+	}
 	return cmd
 }
 
 // unbounded is Command for what must not be stopped half done.
 func unbounded(args ...string) *exec.Cmd { return Command(context.Background(), args...) }
+
+// guarded holds the folders of repositories that bay checks and did not
+// make. git runs in them with guardConfig, so that no program their own
+// configuration names is started.
+var guarded sync.Map
+
+// guardConfig turns off what a repository's configuration can start in
+// the commands bay runs: a file system monitor, hooks, an ssh command, a
+// credential helper or password prompt, and any transport but https, ssh
+// and local files, which leaves out git's proxy command and remote helpers.
+// guardedCmd also names the upload program, and asCheckedOut runs no
+// filter.
+var guardConfig = [][2]string{
+	{"core.fsmonitor", "false"},
+	{"core.hooksPath", os.DevNull},
+	{"core.sshCommand", "ssh"},
+	{"core.askPass", ""},
+	{"credential.helper", ""},
+	{"protocol.allow", "never"},
+	{"protocol.https.allow", "always"},
+	{"protocol.ssh.allow", "always"},
+	{"protocol.file.allow", "always"},
+}
+
+// guard marks a repository's folder as one that bay did not make, until
+// release is called.
+func guard(path string) (release func()) {
+	guarded.Store(path, true)
+	return func() { guarded.Delete(path) }
+}
+
+// isGuarded reports whether git's arguments name, with -C, a folder that
+// guard marked.
+func isGuarded(args []string) bool {
+	for i, a := range args {
+		if a == "-C" && i+1 < len(args) {
+			_, ok := guarded.Load(args[i+1])
+			return ok
+		}
+	}
+	return false
+}
+
+// guardEnv is the environment that applies guardConfig.
+func guardEnv() []string {
+	env := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(guardConfig)), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS="}
+	for i, kv := range guardConfig {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv[1]))
+	}
+	return env
+}

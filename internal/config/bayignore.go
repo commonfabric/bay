@@ -26,8 +26,19 @@ func Bayignore(cfg *Config, dockName, checkout string) ([]string, error) {
 	if cfg == nil {
 		return patterns, nil
 	}
-	patterns = append(patterns, cfg.Docks[dockName].Bayignore...)
+	dock := cfg.Docks[dockName]
+	if len(dock.Rebuildable) > 0 {
+		return nil, replaced("rebuildable in bay's config", "bayignore")
+	}
+	patterns = append(patterns, dock.Bayignore...)
 	if checkout != "" && ResolveTrust(cfg, dockName) {
+		repo, err := LoadRepoLocal(checkout)
+		if err != nil {
+			return nil, err
+		}
+		if repo != nil && len(repo.Rebuildable) > 0 {
+			return nil, replaced("rebuildable in "+RepoLocalFilename, BayignoreFilename)
+		}
 		data, err := os.ReadFile(filepath.Join(checkout, BayignoreFilename))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("reading %s: %w", BayignoreFilename, err)
@@ -35,4 +46,10 @@ func Bayignore(cfg *Config, dockName, checkout string) ([]string, error) {
 		patterns = append(patterns, strings.Split(string(data), "\n")...)
 	}
 	return patterns, nil
+}
+
+// replaced is the error for a list of folder names in a key that patterns
+// replaced.
+func replaced(key, by string) error {
+	return fmt.Errorf("%s is replaced by patterns in %s: write each folder name as name/", key, by)
 }

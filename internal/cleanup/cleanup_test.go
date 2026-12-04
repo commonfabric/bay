@@ -1040,6 +1040,20 @@ func TestBayignoreComesFromConfig(t *testing.T) {
 	}
 }
 
+func TestTheRebuildableKeyKeepsTheBay(t *testing.T) {
+	f := setup(t)
+	f.eng.Config.Docks["labs"] = config.DockConfig{Rebuildable: []string{"target"}}
+	f.wantKept(manifest.BlockError)
+	yes := true
+	f = setup(t)
+	m, _ := f.eng.LoadManifest()
+	if err := os.WriteFile(filepath.Join(m.FindDock("labs").Path, config.RepoLocalFilename), []byte(`rebuildable = ["target"]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.eng.Config.Docks["labs"] = config.DockConfig{TrustRepoBayToml: &yes}
+	f.wantKept(manifest.BlockError)
+}
+
 func TestTheWaitCountsFromWhenTheBayGotTheItem(t *testing.T) {
 	f := setup(t)
 	f.change(func(b *manifest.Bay) { b.ItemSince = now.Add(-59 * time.Second).Unix() })

@@ -13,18 +13,21 @@ type Patterns struct {
 }
 
 type pattern struct {
-	re      *regexp.Regexp
-	negate  bool
-	dirOnly bool
+	re       *regexp.Regexp
+	negate   bool
+	dirOnly  bool
+	anchored bool   // names a path from the root
+	body     string // the line without !, the leading slash and the trailing slashes
 }
 
 // CompilePatterns reads lines in gitignore's syntax. Blank lines and lines
-// that begin with # are skipped.
-func CompilePatterns(lines []string) (*Patterns, error) {
+// that begin with # are skipped. With fold, letters match either case, as
+// git matches them when core.ignorecase is set.
+func CompilePatterns(lines []string, fold bool) (*Patterns, error) {
 	ps := &Patterns{}
 	for _, line := range lines {
 		for l := range strings.SplitSeq(line, "\n") {
-			p, ok, err := compileLine(l)
+			p, ok, err := compileLine(l, fold)
 			if err != nil {
 				return nil, fmt.Errorf("pattern %q: %w", l, err)
 			}
@@ -36,7 +39,7 @@ func CompilePatterns(lines []string) (*Patterns, error) {
 	return ps, nil
 }
 
-func compileLine(line string) (pattern, bool, error) {
+func compileLine(line string, fold bool) (pattern, bool, error) {
 	line = strings.TrimSuffix(line, "\r")
 	// Trailing spaces are dropped unless a backslash escapes one.
 	for strings.HasSuffix(line, " ") && !strings.HasSuffix(line, `\ `) {
@@ -61,8 +64,12 @@ func compileLine(line string) (pattern, bool, error) {
 	}
 	anchored := strings.Contains(line, "/")
 	line = strings.TrimPrefix(line, "/")
+	p.anchored, p.body = anchored, line
 	var b strings.Builder
 	b.WriteString("^")
+	if fold {
+		b.WriteString("(?i)")
+	}
 	if !anchored {
 		b.WriteString("(?:.*/)?")
 	}
@@ -137,6 +144,12 @@ func bracket(s string) (string, int, bool) {
 	first := true
 	for ; i < len(s); i++ {
 		c := s[i]
+		if class, ok := posixClass(s[i:]); ok {
+			b.WriteString(class)
+			i += len(class) - 1
+			first = false
+			continue
+		}
 		switch {
 		case c == ']' && !first:
 			b.WriteString("]")
@@ -152,6 +165,20 @@ func bracket(s string) (string, int, bool) {
 		first = false
 	}
 	return "", 0, false
+}
+
+// posixClasses are the classes that git and Go's regular expressions both
+// know by name inside brackets.
+var posixClasses = []string{"alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit"}
+
+// posixClass returns a named class, such as [:alpha:], at the start of s.
+func posixClass(s string) (string, bool) {
+	for _, name := range posixClasses {
+		if class := "[:" + name + ":]"; strings.HasPrefix(s, class) {
+			return class, true
+		}
+	}
+	return "", false
 }
 
 // Match reports whether a path, with slashes, is matched: the last pattern
@@ -181,4 +208,25 @@ func (ps *Patterns) MatchHere(name string, isDir bool) bool {
 		}
 	}
 	return matched
+}
+
+// MatchInside is Match for a path in the repository at dir, a path with
+// slashes and without a trailing one. Only patterns that name a path from
+// the root that begins with dir count, and only the folders below dir.
+func (ps *Patterns) MatchInside(dir, name string) bool {
+	if ps == nil {
+		return false
+	}
+	inside := &Patterns{}
+	for _, p := range ps.list {
+		if p.anchored && strings.HasPrefix(p.body, dir+"/") {
+			inside.list = append(inside.list, p)
+		}
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] == '/' && inside.MatchHere(dir+"/"+name[:i], true) {
+			return true
+		}
+	}
+	return inside.MatchHere(dir+"/"+name, false)
 }

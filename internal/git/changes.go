@@ -411,8 +411,12 @@ func folderHash(p string) (string, error) {
 }
 
 // asCheckedOut reports whether a file is, to the byte, what git writes when
-// it checks the file out of rev.
+// it checks the file out of rev. In a repository that guard marked, whose
+// filters must not run, it reports false.
 func asCheckedOut(path, rev, name string) (bool, error) {
+	if _, ok := guarded.Load(path); ok {
+		return false, nil
+	}
 	cmd := localCmd("git", "-C", path, "cat-file", "--filters", rev+":"+name)
 	want, err := cmd.Output()
 	if err != nil {

@@ -366,7 +366,7 @@ func TestReal_IgnoredFilesHashOfACopy(t *testing.T) {
 // A folder that patterns name, and that holds a git repository, may be
 // deleted only when the repository would lose nothing.
 func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
-	patterns := []string{"vendor/labs/", "vendor/labs/deno.json"}
+	patterns := []string{"vendor/labs/", "vendor/labs/deno.json", "node_modules/", "*.md"}
 	for name, c := range map[string]struct {
 		make func(t *testing.T, labs string)
 		why  string // "" when it may be deleted
@@ -414,6 +414,48 @@ func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
 			}
 			writeFile(t, filepath.Join(labs, ".git", "HEAD"), "x")
 		}, "cannot be checked"},
+		"a file it ignores": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, ".gitignore"), ".env\nnode_modules/\n")
+			commitIn(t, labs, ".gitignore")
+			gitRun(t, "-C", labs, "push", "-q")
+			writeFile(t, filepath.Join(labs, ".env"), "SECRET=1")
+		}, "has ignored files that no pattern names: .env"},
+		"a file it ignores that a pattern names": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, ".gitignore"), "node_modules/\n")
+			commitIn(t, labs, ".gitignore")
+			gitRun(t, "-C", labs, "push", "-q")
+			writeFile(t, filepath.Join(labs, "node_modules", "a"), "x")
+		}, ""},
+		"another worktree": {func(t *testing.T, labs string) {
+			gitRun(t, "-C", labs, "worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "w"))
+		}, "has other worktrees"},
+		"a tracked file a broad pattern names": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "README.md"), "x")
+			commitIn(t, labs, "README.md")
+			gitRun(t, "-C", labs, "push", "-q")
+			writeFile(t, filepath.Join(labs, "README.md"), "y")
+		}, "has uncommitted files"},
+		"an untracked file a broad pattern names": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "notes.md"), "x")
+		}, "has uncommitted files"},
+		"a commit only a local tag holds": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "tag", "keep")
+			gitRun(t, "-C", labs, "reset", "-q", "--hard", "origin/main")
+		}, "has commits its remote does not hold (tags/keep)"},
+		"a tag its remote has": {func(t *testing.T, labs string) {
+			other := filepath.Join(t.TempDir(), "other")
+			gitRun(t, "clone", "-q", gitOut(t, labs, "remote", "get-url", "origin"), other)
+			gitRun(t, "-C", other, "config", "user.email", "test@test.com")
+			gitRun(t, "-C", other, "config", "user.name", "Test")
+			gitRun(t, "-C", other, "checkout", "-q", "--detach")
+			writeFile(t, filepath.Join(other, "a"), "x")
+			commitIn(t, other, "a")
+			gitRun(t, "-C", other, "tag", "-a", "-m", "v", "v1")
+			gitRun(t, "-C", other, "push", "-q", "origin", "v1")
+			gitRun(t, "-C", labs, "fetch", "-q", "--tags")
+		}, ""},
 		"a remote that cannot be reached": {func(t *testing.T, labs string) {
 			gitRun(t, "-C", labs, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
 		}, "cannot be checked"},
@@ -467,4 +509,65 @@ func commitIn(t *testing.T, repo string, names ...string) {
 	t.Helper()
 	gitRun(t, append([]string{"-C", repo, "add", "-f"}, names...)...)
 	gitRun(t, "-C", repo, "commit", "-q", "-m", "c")
+}
+
+// No program that a nested repository's configuration names runs while it
+// is checked.
+func TestReal_IgnoredFilesRunsNothingANestedRepositoryNames(t *testing.T) {
+	for name, set := range map[string]func(t *testing.T, labs, marker string){
+		"a filter": func(t *testing.T, labs, marker string) {
+			writeFile(t, filepath.Join(labs, ".gitattributes"), "*.txt filter=f\n")
+			writeFile(t, filepath.Join(labs, "a.txt"), "x")
+			commitIn(t, labs, ".gitattributes", "a.txt")
+			gitRun(t, "-C", labs, "push", "-q")
+			gitRun(t, "-C", labs, "config", "filter.f.smudge", "touch "+marker+"; cat")
+			gitRun(t, "-C", labs, "config", "filter.f.clean", "touch "+marker+"; cat")
+			writeFile(t, filepath.Join(labs, "a.txt"), "y")
+		},
+		"an ssh command": func(t *testing.T, labs, marker string) {
+			gitRun(t, "-C", labs, "config", "core.sshCommand", "touch "+marker+"; false")
+			gitRun(t, "-C", labs, "remote", "set-url", "origin", "ssh://example.invalid/x.git")
+		},
+		"an upload program": func(t *testing.T, labs, marker string) {
+			gitRun(t, "-C", labs, "config", "remote.origin.uploadpack", "touch "+marker+"; git-upload-pack")
+		},
+		"a remote helper": func(t *testing.T, labs, marker string) {
+			gitRun(t, "-C", labs, "remote", "set-url", "origin", "ext::sh -c touch% "+marker)
+		},
+		"a monitor": func(t *testing.T, labs, marker string) {
+			hook := filepath.Join(t.TempDir(), "monitor")
+			writeFile(t, hook, "#!/bin/sh\ntouch "+marker+"\n")
+			if err := os.Chmod(hook, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, "-C", labs, "config", "core.fsmonitor", hook)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := setupRemoteAndClone(t)
+			writeFile(t, filepath.Join(root, ".gitignore"), "vendor/\n")
+			commitIn(t, root, ".gitignore")
+			labs := filepath.Join(root, "vendor", "labs")
+			gitRun(t, "clone", "-q", filepath.Join(filepath.Dir(root), "remote.git"), labs)
+			gitRun(t, "-C", labs, "config", "user.email", "test@test.com")
+			gitRun(t, "-C", labs, "config", "user.name", "Test")
+			marker := filepath.Join(t.TempDir(), "ran")
+			set(t, labs, marker)
+			if _, err := (&Real{}).IgnoredFiles(root, Except{Patterns: []string{"vendor/labs/"}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(marker); err == nil {
+				t.Error("a program the repository names ran")
+			}
+		})
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := gitOutput(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

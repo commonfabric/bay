@@ -516,11 +516,19 @@ was given the item, for each bay that:
     `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`, at
     any depth. A matched folder still counts when it is a symlink, or git
     tracks a file in it. A matched folder that holds a git repository
-    counts unless that repository would lose nothing: it has no
-    uncommitted file that no pattern matches, no rebase or merge begun,
-    no commit on its HEAD, a local branch or its stash that its remote
-    does not hold, and no commit that only its log names, and its log is
-    whole. When it counts, the reason is named, as in
+    counts unless that repository would lose nothing. It must have no
+    other worktree, no rebase or merge begun, and a whole log. Every
+    uncommitted file in it must be matched by a pattern that names a
+    path inside it from the root, such as `vendor/labs/deno.json`; a
+    broader pattern such as `*.json` does not reach them. Every file it
+    ignores must be one that the patterns let go, as for the bay's own
+    files. And every commit that its log, HEAD, branches, tags, stash or
+    other refs hold, apart from its copies of the remote's branches,
+    must be on a branch or tag of its remote. bay runs git in it with
+    what its configuration could start turned off: filters, hooks, the
+    file system monitor, an ssh command, credential helpers, and every
+    transport but https, ssh and local files. When it counts, the reason
+    is named, as in
     `vendor/labs/ (2140): the repository vendor/labs has uncommitted files`;
   - `CLAUDE.local.md` at the root, while it holds only what bay wrote;
   - a file that the `.worktreeinclude` of the dock's checkout matches,
@@ -531,8 +539,11 @@ was given the item, for each bay that:
 What else may be deleted is written as patterns in the syntax of
 `.gitignore`. A pattern can name a single file (`/bay` at the root), a
 folder at any depth (`target/`), a path (`vendor/labs/`) or a glob
-(`*.log`), and a line that begins with `!` takes a match back. A pattern
-only ever lets go of a file that git already ignores. List the patterns
+(`*.log`), and a line that begins with `!` takes a match back. As in git,
+a `!` line cannot take back a file in a folder that an earlier line
+matched: `node_modules/` with `!node_modules/keep/` still lets go of all
+of `node_modules`. Outside a nested repository, a pattern only ever lets
+go of a file that git already ignores. List the patterns
 for a dock in bay's config:
 
 ```toml
