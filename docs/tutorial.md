@@ -58,7 +58,7 @@ you do from here — creating more bays, adding shells,
 navigating — happens inside this session.
 
 > **What just happened?** Bay detected your git repo, created a
-> worktree at `/tmp/bay-tutorial-worktrees/<name>`, and started
+> worktree at `/tmp/bay-tutorial-worktrees/b1001`, and started
 > a tmux session called `bay-tutorial` with a window for your
 > bay. The worktree starts on detached HEAD — it has the
 > default branch's content but isn't on any named branch yet. Bay
@@ -76,11 +76,13 @@ bay new --branch fix/login-bug
 
 That creates a second bay on the `fix/login-bug` branch (or
 checks it out if it already exists on the remote).
-Within a few seconds the tmux tab name updates to `b1002.login-bug` — bay
-watches your branch in the background and keeps the name in sync.
+The bay takes its name from the branch, so its tmux tab reads
+`b1002.login-bug`.
 
 You can also create a branch manually in an existing bay with
-`git checkout -b`, and bay picks up the change the same way.
+`git checkout -b`. Bay detects the branch within a few seconds, and a
+bay that has no name yet takes one from it. A name stays once it is
+set; change it with `bay rename`.
 
 Now you realize the auth refactor should be its own PR. Create a third
 bay:
@@ -109,15 +111,16 @@ bay ls
 
 ```
 dk bay-tutorial *
-  bay b1001          n=1
-  bay login-bug      br=fix/login-bug  n=1
-  bay auth-refactor  br=fix/auth-refactor  n=1
-  bay review *       n=1
+  bay b1001                                        n=1
+  bay b1002.login-bug      br=fix/login-bug        st=pending  n=1
+  bay b1003.auth-refactor  br=fix/auth-refactor    st=pending  n=1
+  bay b1004.review *                               n=1
 ```
 
-Four bays in creation order. The two with `--branch` show their
-branch; `review` and `b1001` have no branch. The `*` marks where you
-are now.
+Four bays in creation order. Each is listed by its ID, followed by its
+name when it has one. The two with `--branch` show their branch, and
+`st=pending` because the branch is not merged; `b1004.review` and `b1001`
+have no branch. The `*` marks where you are now.
 
 Switch between them with `Option+g` (bay picker, requires
 `bay setup`) or `bay go`.
@@ -153,7 +156,7 @@ editor's file browser to navigate within the project. Terminal editors
 VS Code, Zed) launch and return — run `bay edit` (or `Option+e`)
 again to switch back to the editor window.
 
-Run `bay tree` to see the current bay's surfaces:
+Run `bay tree` to see every bay with its surfaces:
 
 ```
 bay tree
@@ -161,21 +164,25 @@ bay tree
 
 ```
 dk bay-tutorial *
-  bay login-bug *  br=fix/login-bug  dir=b1002
+  bay b1001
+    sf shell      ty=shell
+  bay b1002.login-bug      br=fix/login-bug        st=pending
+    sf shell      ty=shell
+  bay b1003.auth-refactor  br=fix/auth-refactor    st=pending
+    sf shell      ty=shell
+  bay b1004.review *
     sf shell *    ty=shell
     sf shell-2    ty=shell
     sf monitor    ty=cmd
 ```
 
-The `dir=b1002` column shows the on-disk worktree directory basename,
-which doubles as the bay's stable handle for worktree bays. It only
-appears when the dir basename and Name differ; auto-numbered bays
-(no Name yet) display the handle directly in the `bay` column. For
-external bays (`bay new --dir`), an `id=...` column appears alongside
-when the directory basename doesn't match the bay's stable handle.
+The ID at the start of each bay's label is also the name of its
+worktree directory. For an external bay (`bay new --dir`), whose
+directory has a name of its own, an `id=...` column gives the ID.
 
-Three surfaces, all navigable. `bay ls` lists bays in the current dock;
-`bay tree` shows bays and their surfaces.
+The current bay has three surfaces, all navigable. `bay ls` lists bays
+in the current dock; `bay tree` shows every dock's bays and their
+surfaces.
 
 ## 4. Navigate
 
@@ -186,9 +193,10 @@ Three surfaces, all navigable. `bay ls` lists bays in the current dock;
 
 With only a handful of tabs, `Option+h/l` cycles fine. Once you have
 more than a few bays, the picker is usually faster — especially
-with descriptions. Bay fills those in for you: it summarizes each bay's
-agent conversation in the background, so the picker is meaningful even
-if you never run `bay describe` yourself.
+with descriptions. Set one with `bay describe`. If you turn on
+auto-descriptions, which `bay setup` offers and which are off by
+default, bay fills empty descriptions in for you: it summarizes each
+bay's agent conversation in the background.
 
 All of these work without the Option-key shortcuts too:
 
@@ -243,12 +251,17 @@ bay tree
 
 ```
 dk bay-tutorial *
-  bay login-bug *  br=fix/login-bug
-    sf shell    ty=shell
-    sf monitor  ty=cmd
-  bay review
-    sf agent    ty=agent ag=claude
-    sf shell    ty=shell
+  bay b1001
+    sf shell      ty=shell
+  bay b1002.login-bug      br=fix/login-bug        st=pending
+    sf shell      ty=shell
+  bay b1003.auth-refactor  br=fix/auth-refactor    st=pending
+    sf shell      ty=shell
+  bay b1004.review *
+    sf shell      ty=shell
+    sf shell-2    ty=shell
+    sf monitor    ty=cmd
+    sf agent *    ty=agent ag=claude
 ```
 
 Other useful commands:
@@ -275,7 +288,7 @@ the default branch as an equivalent patch, bay also deletes the local
 git branch — no stale branches left behind. For review bays where PR
 code was applied as dirty files, bay can still close when the whole
 worktree exactly matches a recoverable git ref. Use `--force`
-to skip the safety checks.
+to close it anyway; bay then says what is lost.
 
 Closing an *individual* agent surface (`bay sf close agent`) prompts for
 confirmation, since agents carry valuable conversation context. Use
@@ -297,8 +310,9 @@ Reboot? Tmux sessions are gone, but bay remembers everything:
 bay recover
 ```
 
-Recreates all tmux sessions and surfaces. Agents resume with
-`--continue`. Terminal editor surfaces relaunch. GUI editors are
+Recreates all tmux sessions and surfaces. Agents resume their last
+conversation (Claude Code with `--continue`, Codex with `resume --last`).
+Terminal editor surfaces relaunch. GUI editors are
 not tracked — reopen them with `bay edit`.
 
 ---

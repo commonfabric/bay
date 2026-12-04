@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,10 +67,73 @@ func newEngine() (*engine.Engine, error) {
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
+	eng.Losing = func(dockName, bayID, losses string) {
+		fmt.Fprintf(os.Stderr, "Closing %s:%s loses: %s\n", dockName, bayID, losses)
+	}
+	eng.FolderLeft = func(dockName, bayID, path string, err error) {
+		fmt.Fprintln(os.Stderr, folderLeftText(dockName+"/"+bayID, path, err))
+	}
+	if !testing.Testing() {
+		eng.ItemCleanup = func(item string) (bool, error) {
+			if !ownData(p.ManifestFile) {
+				return false, errors.New("bay or docket uses other data than the user's own")
+			}
+			return itemMarkedInDocket(item)
+		}
+		eng.ItemOpen = itemOpenInDocket
+	}
 	if usesOwnState() || (!testing.Testing() && os.Getenv("DOCKET_STATE") != "") {
 		eng.DocketState, _ = docket.StateDir()
 	}
 	return eng, nil
+}
+
+// folderLeft begins the line about a folder that a forced close left.
+const folderLeft = "Not removed: "
+
+// folderLeftText says where the folder of a closed bay still is, in one line.
+func folderLeftText(ref, path string, err error) string {
+	return fmt.Sprintf("%s%s, the folder of %s (%s)", folderLeft, path, ref, strings.Join(strings.Fields(err.Error()), " "))
+}
+
+// itemMarkedInDocket reports whether docket marked an item for cleanup when
+// it was closed, to close its bays or to keep them. A docket with no items
+// folder cannot be read. An item that docket does not have may be another
+// docket's, and counts as marked.
+func itemMarkedInDocket(item string) (bool, error) {
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "items")); err != nil {
+		return false, err
+	}
+	items, err := docket.LoadItems(stateDir)
+	if err != nil {
+		return false, err
+	}
+	i, ok := items[docket.Renamed(item, docket.Renames(items))]
+	return !ok || i.Status == "closed" && i.Cleanup != "", nil
+}
+
+// itemOpenInDocket returns an error when docket has the item as closed and
+// the bay's present item is another one. A docket that cannot be read
+// refuses nothing.
+func itemOpenInDocket(item, current string) error {
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return nil
+	}
+	items, err := docket.LoadItems(stateDir)
+	if err != nil {
+		return nil
+	}
+	renames := docket.Renames(items)
+	name := docket.Renamed(item, renames)
+	if items[name].Status != "closed" || docket.Renamed(current, renames) == name {
+		return nil
+	}
+	return fmt.Errorf("docket item %s is closed; reopen it first: docket reopen %s", name, name)
 }
 
 // tellDocketBaysClosed takes closed bays off the docket items that name
@@ -84,13 +148,13 @@ func tellDocketBaysClosed(refs []string) {
 	if !usesOwnState() {
 		return
 	}
-	docket, err := exec.LookPath("docket")
+	program, err := exec.LookPath("docket")
 	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), docketTimeout)
 	defer cancel()
-	_ = exec.CommandContext(ctx, docket, append([]string{"gone", "bay"}, refs...)...).Run()
+	_ = exec.CommandContext(ctx, program, append([]string{"gone", "bay"}, refs...)...).Run()
 }
 
 // usesOwnState reports whether bay runs on the user's own state, which is

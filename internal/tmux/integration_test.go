@@ -607,6 +607,31 @@ func TestIntegration_KillSessionFromInsideKillsEveryWindow(t *testing.T) {
 	t.Fatalf("the session survived: %s", s.mustCmd("list-windows", "-a", "-F", "#{session_name}:#{window_index} #{pane_current_command}"))
 }
 
+// TestIntegration_ListPanesReportsStartPath pins Pane.StartPath to the
+// folder a pane was started in, which stays when its shell changes folder.
+func TestIntegration_ListPanesReportsStartPath(t *testing.T) {
+	s, winID, rootPaneID := setupSession(t)
+	dir := t.TempDir() // holds no tab
+	pane := s.mustCmd("split-window", "-t", rootPaneID, "-c", dir, "-P", "-F", "#{pane_id}", "cd / && exec sleep 60")
+	r := s.realImplementation(t)
+	panes, err := r.ListPanes(winID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range panes {
+		if p.ID == pane {
+			found = true
+			if p.StartPath != dir {
+				t.Errorf("StartPath = %q, want %q", p.StartPath, dir)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("pane %s is not in %+v", pane, panes)
+	}
+}
+
 // TestIntegration_PaneStateWhenServerIsGone pins the difference between a
 // pane that is gone and a server that does not answer.
 func TestIntegration_PaneStateWhenServerIsGone(t *testing.T) {

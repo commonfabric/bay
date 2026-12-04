@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +16,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/commonfabric/bay/internal/cleanup"
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -88,7 +92,7 @@ func shownOnTheRight() bool {
 }
 
 func newDocketView() (*docket.View, error) {
-	self, err := os.Executable()
+	self, err := selfProgram()
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +224,7 @@ var styles = map[string]string{
 	"twin":     twinStyle,
 	"match":    "\x1b[1;7m",
 	"heading":  "\x1b[1m",
+	"closed":   "\x1b[2m",
 	"age":      "\x1b[38;5;214m",
 	"oldest":   "\x1b[1;31m",
 }
@@ -230,7 +235,8 @@ var styles = map[string]string{
 type bayWindows struct {
 	read    time.Time
 	windows map[string][]string
-	states  map[string]string // for each bay with a lifecycle state, the state word
+	states  map[string]string               // for each bay with a lifecycle state, the state word
+	blocks  map[string]*manifest.CloseBlock // for each bay that could not be closed, why
 }
 
 func (b *bayWindows) load() map[string][]string {
@@ -247,8 +253,12 @@ func (b *bayWindows) load() map[string][]string {
 		return b.windows
 	}
 	b.read, b.windows, b.states = info.ModTime(), map[string][]string{}, map[string]string{}
+	b.blocks = map[string]*manifest.CloseBlock{}
 	for _, dock := range m.Docks {
 		for _, bay := range dock.Bays {
+			if bay.CloseBlocked != nil {
+				b.blocks[dock.Name+"/"+bay.ID] = bay.CloseBlocked
+			}
 			if bay.State != "" {
 				b.states[dock.Name+"/"+bay.ID] = bay.State
 			}
@@ -634,7 +644,7 @@ func page(lines []docket.Line) error {
 // popup opens a tmux popup that runs one of this program's docket
 // commands. The title is shown as it is.
 func popup(title, width, height, command string) error {
-	self, err := os.Executable()
+	self, err := selfProgram()
 	if err != nil {
 		return err
 	}
@@ -679,12 +689,323 @@ func showMessageWith(run func(...string) (string, error), millis int, text strin
 
 // readKeys sends the name of each key and mouse press read from the
 // terminal, as docket.ParseKeys names them.
-// closeBay closes a bay with 'bay close', which refuses a bay with
-// uncommitted changes unless it is forced. A bay that no longer exists is
+// closeArgs are docket's arguments for closing an item.
+func closeArgs(item, outcome, reason string, keep bool, ignored []string) []string {
+	args := []string{"close", item, outcome}
+	if reason != "" {
+		args = append(args, reason)
+	}
+	if keep {
+		args = append(args, "--keep-bays")
+	}
+	if len(ignored) > 0 {
+		args = append(args, "--ignore-questions", strings.Join(ignored, ","))
+	}
+	return args
+}
+
+// closedNotice says that an item was closed, and what becomes of its bays.
+func closedNotice(item, outcome string, keep bool, bays int) string {
+	note := item + " is closed as " + outcome
+	switch {
+	case bays > 0 && keep:
+		note += "; what it had open in bay is kept"
+	case bays > 0:
+		note += "; cleanup follows in a minute"
+	}
+	return note
+}
+
+// inspectBay says what closing a bay now would lose,
+// and names the content it was found in. The content is read before and
+// after the check, and a bay that changed in between is not checked.
+func inspectBay(eng *engine.Engine, ref string) docket.FinishBay {
+	found := docket.FinishBay{Ref: ref}
+	failed := func(err error) docket.FinishBay {
+		found.Found = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
+		return found
+	}
+	dock, id, _ := strings.Cut(ref, "/")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return failed(err)
+	}
+	d := m.FindDock(dock)
+	if d == nil || d.FindBayByID(id) == nil {
+		return failed(fmt.Errorf("bay %s is not found", ref))
+	}
+	bay := d.FindBayByID(id)
+	found.Named, found.Path = bay.Item, bay.Path
+	look, err := eng.LookAt(d, bay)
+	if err != nil {
+		return failed(err)
+	}
+	found.Found, found.Snapshot = look.Block, look.Content
+	return found
+}
+
+// foreignWindow names a window or pane that the bay records and that is
+// not shown to be its own, or "" when there is none. tmux gives its ids out
+// again after its server restarts.
+func foreignWindow(eng *engine.Engine, ref string) string {
+	dockName, id, _ := strings.Cut(ref, "/")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return err.Error()
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil || dock.FindBayByID(id) == nil {
+		return "its record"
+	}
+	panes, err := eng.BayPanes(dock, dock.FindBayByID(id))
+	if err != nil {
+		return err.Error()
+	}
+	return panes.Foreign
+}
+
+// stillClosed returns an error unless docket has the row's item as closed
+// and the item a bay names is that item, by its name or an old name.
+func stillClosed(row, named string) error {
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return err
+	}
+	items, err := docket.LoadItems(stateDir)
+	if err != nil {
+		return err
+	}
+	renames := docket.Renames(items)
+	item := docket.Renamed(row, renames)
+	if docket.Renamed(named, renames) != item {
+		return errors.New("it no longer works on " + row)
+	}
+	if items[item].Status != "closed" {
+		return errors.New(row + " is open again")
+	}
+	return nil
+}
+
+// baySession says what runs in a bay's windows, or "" when nothing does.
+func baySession(eng *engine.Engine, ref string) string {
+	dockName, id, _ := strings.Cut(ref, "/")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return err.Error()
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return ""
+	}
+	bay := dock.FindBayByID(id)
+	if bay == nil {
+		return ""
+	}
+	c := &cleanup.Cleaner{Engine: eng, System: occupant.RealSystem{}}
+	return sessionText(c.Sessions(dock, bay))
+}
+
+func sessionText(b *manifest.CloseBlock) string {
+	switch {
+	case b == nil:
+		return ""
+	case b.Detail != "":
+		return b.Detail
+	}
+	return b.Short()
+}
+
+// inspectFinish finds what is left in the bays of the half-closed item the
+// row stands for.
+func inspectFinish(row docket.Row, baysOf func(string) []string) docket.Finish {
+	name, _, _ := strings.Cut(row.Name, " ")
+	f := docket.Finish{Item: name}
+	eng, err := newEngine()
+	for _, ref := range baysOf(name) {
+		found := docket.FinishBay{Ref: ref}
+		if err != nil {
+			found.Found = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
+		} else {
+			found = inspectBay(eng, ref)
+			found.Session = baySession(eng, ref)
+			found.Foreign = foreignWindow(eng, ref)
+		}
+		f.Bays = append(f.Bays, found)
+	}
+	return f
+}
+
+// itemsWatch says when the list has to read the items. Once it has said so
+// it goes on until they have been read.
+type itemsWatch struct {
+	links bayLinkWatch
+	stamp string
+	seen  time.Time
+	due   bool
+}
+
+func newItemsWatch(manifestFile, stamp string) *itemsWatch {
+	return &itemsWatch{links: bayLinkWatch{path: manifestFile}, stamp: stamp, due: true}
+}
+
+func (w *itemsWatch) stale() bool {
+	if w.links.changed() {
+		w.due = true
+	}
+	if info, err := os.Stat(w.stamp); err == nil && info.ModTime().After(w.seen) {
+		w.seen, w.due = info.ModTime(), true
+	}
+	return w.due
+}
+
+// read says that the items have been read.
+func (w *itemsWatch) read() { w.due = false }
+
+// listJobs runs, one at a time, work that takes too long for the list's key
+// loop. What a job returns is run by the loop.
+type listJobs struct {
+	done  chan func() string
+	doing string
+}
+
+func newListJobs() *listJobs { return &listJobs{done: make(chan func() string, 1)} }
+
+// start runs work, unless other work runs, and returns a note that says so.
+func (j *listJobs) start(what string, work func() func() string) (note string) {
+	if j.doing != "" {
+		return "still " + j.doing + "; press the key again when that is done"
+	}
+	j.doing = what
+	go func() { j.done <- work() }()
+	return what + " …"
+}
+
+// finish runs what a job returned, and returns its note.
+func (j *listJobs) finish(done func() string) (note string) {
+	j.doing = ""
+	return done()
+}
+
+// askIfThere asks when the cursor is still on the row the key was pressed
+// on, and no other prompt waits.
+func askIfThere(s *docket.Sidebar, row string, ask func()) (note string) {
+	if s.Current().Name != row || !s.Idle() {
+		return "checked; press x on the row again to be asked"
+	}
+	ask()
+	return s.Notice()
+}
+
+// lookForClose finds what closing one bay now would lose.
+func lookForClose(ref string) docket.FinishBay {
+	eng, err := newEngine()
+	if err != nil {
+		return docket.FinishBay{Ref: ref, Found: &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}}
+	}
+	return inspectBay(eng, ref)
+}
+
+func noteOf(note string, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return note
+}
+
+// finishClose closes the bays the person agreed to close. Each is closed
+// as cleanup closes one, under a claim, with what the person was shown
+// compared immediately before the removal.
+func finishClose(f docket.Finish) (note string, err error) {
+	eng, err := newEngine()
+	if err != nil {
+		return "", err
+	}
+	return finishWith(f, finisher(eng, occupant.RealSystem{}, stillClosed))
+}
+
+// finisher closes one bay of a half-closed item.
+func finisher(eng *engine.Engine, sys occupant.System, closed func(row, named string) error) func(item string, b docket.FinishBay) error {
+	return func(item string, b docket.FinishBay) error {
+		dock, id, _ := strings.Cut(b.Ref, "/")
+		c := &cleanup.Cleaner{Engine: eng, System: sys}
+		return eng.CloseForItem(engine.ItemClose{
+			Dock: dock, Bay: id, Item: b.Named, Path: b.Path,
+			Approved: &engine.Approved{Content: b.Snapshot, LosesFiles: b.Found != nil && b.Found.Files > 0},
+			Still: func(d *manifest.Dock, bay *manifest.Bay) error {
+				if err := closed(item, bay.Item); err != nil {
+					return err
+				}
+				if runs := sessionText(c.Sessions(d, bay)); runs != "" && runs != b.Session {
+					return errors.New("what runs there has changed since you were asked; press x again")
+				}
+				return nil
+			},
+		})
+	}
+}
+
+func finishWith(f docket.Finish, closeOne func(item string, b docket.FinishBay) error) (note string, err error) {
+	var left []string
+	for _, b := range f.Bays {
+		if b.Found != nil && b.Found.Kind == manifest.BlockError {
+			left = append(left, b.Ref+" could not be checked, so it is left")
+			continue
+		}
+		if err := closeOne(f.Item, b); err != nil {
+			left = append(left, b.Ref+" is left: "+err.Error())
+		}
+	}
+	if len(left) > 0 {
+		return "", errors.New(strings.Join(left, "; "))
+	}
+	return f.Item + " is closed whole", nil
+}
+
+// followUp makes an item beside a closed one, and links each to the other.
+func followUp(of, parent, text string) (name string, err error) {
+	out, err := runDocket("capture", "--parent", parent, text)
+	if err != nil {
+		return "", fmt.Errorf("docket capture: %s", out)
+	}
+	name = strings.TrimSpace(out)
+	for _, args := range [][]string{
+		{"link", name, of}, {"link", of, name},
+		{"log", name, "A follow-up of " + of + "."},
+		{"log", of, "A follow-up was made: " + name + "."},
+	} {
+		if out, err := runDocket(args...); err != nil {
+			return name, fmt.Errorf("%s is made; docket %s: %s", name, args[0], out)
+		}
+	}
+	return name, nil
+}
+
+// closeTimeout bounds a 'bay close' that the list runs. A worktree can take
+// minutes to remove.
+const closeTimeout = 10 * time.Minute
+
+func boundedCommand(limit time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+// closeShown closes a bay whose loss the person was shown.
+func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) {
+	dock, bayID, _ := strings.Cut(b.Ref, "/")
+	if err := eng.BayCloseApproved(dock, bayID, b.Snapshot); err != nil {
+		return "", fmt.Errorf("%s is left: %w", b.Ref, err)
+	}
+	return b.Ref + " is closed", nil
+}
+
+// closeBay closes a bay that x or X asked about. One whose loss was shown
+// closes only while it holds what was shown; any other closes with 'bay
+// close', which refuses to lose anything. A bay that no longer exists is
 // taken off its item instead.
 func closeBay(b docket.BayClose) (note string, err error) {
 	if b.Gone {
-		out, err := exec.Command("docket", "site", b.Item, "bay", b.Ref, "--remove").CombinedOutput()
+		out, err := boundedCommand(docketTimeout, "docket", "site", b.Item, "bay", b.Ref, "--remove")
 		if err != nil {
 			return "", fmt.Errorf("docket site --remove: %s", strings.TrimSpace(string(out)))
 		}
@@ -694,21 +1015,21 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	if !ok {
 		return "", fmt.Errorf("%s does not name a dock and a bay", b.Ref)
 	}
-	self, err := os.Executable()
+	// X closes, as x does, only what the person was shown.
+	if b.Snapshot != "" {
+		eng, err := newEngine()
+		if err != nil {
+			return "", err
+		}
+		return closeShown(eng, b)
+	}
+	self, err := selfProgram()
 	if err != nil {
 		return "", err
 	}
-	args := []string{"close", bayID, "--dock", dock}
-	if b.Force {
-		args = append(args, "--force")
-	}
-	out, err := exec.Command(self, args...).CombinedOutput()
+	out, err := boundedCommand(closeTimeout, self, "close", bayID, "--dock", dock)
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if !b.Force {
-			msg += "; X closes it anyway"
-		}
-		return "", fmt.Errorf("bay close %s: %s", b.Ref, msg)
+		return "", fmt.Errorf("bay close %s: %s", b.Ref, strings.TrimSpace(string(out)))
 	}
 	return b.Ref + " is closed", nil
 }
@@ -785,6 +1106,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	var windows bayWindows
 	sidebar.SetWaiting(waitingBays(windows.load()))
 	sidebar.SetStates(windows.states)
+	sidebar.SetBlocks(windows.blocks)
 	// The marks are kept in a file so that they outlast the list. A mark
 	// whose item is closed or gone is forgotten.
 	sidebar.SetMarks(loadMarks(stateDir))
@@ -923,6 +1245,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}
 		fmt.Print(b.String())
 	}
+	// docket rewrites the stamp whenever it changes an item.
+	itemsChanged := newItemsWatch(manifestPath, filepath.Join(stateDir, "changed"))
 	reload := func() {
 		sidebar.RefreshReviews(manifestPath)
 		items, err := docket.LoadItemsWithBays(stateDir, manifestPath)
@@ -930,6 +1254,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			flash(err.Error())
 			return
 		}
+		itemsChanged.read()
 		sidebar.SetItems(items)
 		if order, err := docket.LoadRootOrder(stateDir); err == nil {
 			sidebar.SetRootOrder(order)
@@ -947,19 +1272,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
-	// docket rewrites this file whenever it changes an item.
-	stamp := filepath.Join(stateDir, "changed")
-	var seen time.Time
-	if info, err := os.Stat(stamp); err == nil {
-		seen = info.ModTime()
-	}
-	// Bay's manifest holds which bay works on which item. linksSeen is the
-	// set of those links the list was last loaded with.
-	links := bayLinkWatch{path: manifestPath}
-	links.changed()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 
+	jobs := newListJobs()
 	owed := false // the cursor moved and its row has not been shown
 	draw()
 	for {
@@ -1041,18 +1357,49 @@ func runSidebar(view *docket.View, stateDir string) error {
 					reload()
 				}
 			case docket.CloseItem:
+				keep, ignored := sidebar.CloseOptions()
 				item, outcome, reason := sidebar.CloseRequest()
-				args := []string{"close", item, outcome}
-				if reason != "" {
-					args = append(args, reason)
-				}
+				args := closeArgs(item, outcome, reason, keep, ignored)
 				out, runErr := exec.Command("docket", args...).CombinedOutput()
 				if runErr != nil {
 					err = fmt.Errorf("docket close %s: %s", item, strings.TrimSpace(string(out)))
 				} else {
-					note = item + " is closed as " + outcome
+					note = closedNotice(item, outcome, keep, len(sidebar.BaysOf(item)))
 					reload()
 				}
+				if len(ignored) > 0 {
+					// The right side leaves the page of open entries.
+					action = docket.Show
+				}
+			case docket.ShowOpenEntries:
+				err = view.ShowPage(sidebar.Shown(), view.StatusCommand(sidebar.Asked())+" --closing")
+			case docket.InspectFinish:
+				row := sidebar.Current()
+				name, _, _ := strings.Cut(row.Name, " ")
+				bays := sidebar.BaysOf(name)
+				note = jobs.start("checking "+name, func() func() string {
+					f := inspectFinish(row, func(string) []string { return bays })
+					return func() string {
+						return askIfThere(sidebar, row.Name, func() { sidebar.AskFinish(f) })
+					}
+				})
+			case docket.InspectBay:
+				row, b := sidebar.Current(), sidebar.BayAsked()
+				note = jobs.start("checking "+b.Ref, func() func() string {
+					found := lookForClose(b.Ref)
+					return func() string {
+						return askIfThere(sidebar, row.Name, func() { sidebar.AskBayClose(b, found) })
+					}
+				})
+			case docket.FinishClose:
+				f := sidebar.FinishRequest()
+				note = jobs.start("closing "+f.Item, func() func() string {
+					done, err := finishClose(f)
+					return func() string {
+						reload()
+						return noteOf(done, err)
+					}
+				})
 			case docket.StartSession:
 				r := sidebar.StartRequest()
 				var begin bool
@@ -1065,9 +1412,33 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case docket.CheckBranch:
 				ask := sidebar.StartAsk()
 				go func() { branches <- checkBranch(ask) }()
-			case docket.CloseBay:
-				note, err = closeBay(sidebar.BayCloseRequest())
+			case docket.Reopen:
+				item, level := sidebar.ReopenRequest()
+				out, runErr := runDocket("reopen", item, "--level", level)
+				if runErr != nil {
+					err = fmt.Errorf("docket reopen %s: %s", item, out)
+				} else {
+					note = item + " is open again, at " + level
+					reload()
+					action = sidebar.GoTo(item)
+				}
+			case docket.FollowUp:
+				var name string
+				name, err = followUp(sidebar.FollowUpRequest())
 				reload()
+				if name != "" {
+					note = name + " is made"
+					action = sidebar.GoTo(name)
+				}
+			case docket.CloseBay:
+				b := sidebar.BayCloseRequest()
+				note = jobs.start("closing "+b.Ref, func() func() string {
+					done, err := closeBay(b)
+					return func() string {
+						reload()
+						return noteOf(done, err)
+					}
+				})
 			case docket.Deeper, docket.Nearer:
 				item, level, ok := sidebar.LevelChange(action)
 				switch {
@@ -1138,6 +1509,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 			flash(note)
 			note = ""
 			showPrompt()
+		case done := <-jobs.done:
+			flash(jobs.finish(done))
+			showPrompt()
 		case <-watch.scanned:
 			if !showAges() {
 				continue
@@ -1155,12 +1529,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 		case <-tick.C:
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
 			changed = sidebar.SetStates(windows.states) || changed
-			stale := links.changed()
-			if info, err := os.Stat(stamp); err == nil && info.ModTime().After(seen) {
-				seen = info.ModTime()
-				stale = true
-			}
-			if stale {
+			changed = sidebar.SetBlocks(windows.blocks) || changed
+			if itemsChanged.stale() {
 				reload()
 				changed = true
 			} else {

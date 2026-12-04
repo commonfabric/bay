@@ -244,7 +244,7 @@ Bays can also carry a **description** — commit-message-style
 text with two parts:
 
 - **First line**: a short (~40 character, cap 80) label shown in the
-  bay picker (Option-Shift-G), `bay ls` / `bay tree`, and the
+  bay picker (`Option+g`), `bay ls` / `bay tree`, and the
   `Option+/` flash.
 - **Body** (optional): trailing lines separated from the first line by
   a blank line. Shown only in the `Option+?` popup — useful for longer
@@ -273,7 +273,8 @@ current bay's item, `bay item` prints it, and `bay item --clear` removes
 it. A bay with a different item already set needs `--replace`, because a
 reused bay becomes a new item. An item name uses lower-case letters,
 digits and hyphens. Bay does not check that docket has such an item, so
-bay works without docket.
+bay works without docket, but a bay is not given an item that docket has
+as closed: reopen it first.
 
 A bay also has an optional role within its item, such as `review` or
 `helper`. The bay with the item and no role is the item's primary bay. An
@@ -288,7 +289,9 @@ bay's git state; `--json` prints the same as a list of objects. Docket uses
 it, and bay's docket view takes each item's bays from the same state.
 
 The item and role appear in `bay show`, `bay show --json`, `bay ls --json`
-and `bay tree --json`. A bay with no item has neither field. A single
+and `bay tree --json`. `bay ls --json` and `bay tree --json` leave both
+fields out for a bay with no item; `bay show --json` always has `item`,
+`role` and `state`, as empty strings when unset. A single
 argument that looks like a bay ID (such as `b3`) names the bay to read;
 to set an item or role that looks like a bay ID, name the bay too:
 `bay item self b3`.
@@ -384,6 +387,11 @@ All surfaces live in tmux (panes within windows). GUI editors (Cursor,
 VS Code, Zed) are launched via `bay edit` but are not tracked as
 surfaces — they manage their own windows.
 
+Each surface has a name, unique within its bay, and a numeric ID. A new
+surface's ID has 16 digits: it is made from the time the surface was
+created, in milliseconds, and a random number. Surfaces made by an older
+bay have small IDs. JSON output gives the ID.
+
 Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
@@ -431,14 +439,130 @@ preview what would be closed.
 ### Orphan cleanup
 
 If a bay's last pane disappears — via tmux-native kill
-(`Ctrl-B x`, process exit), or via `Option+W`/`bay sf close` (no
+(`Ctrl-B x`, process exit), or via `Option+w`/`bay sf close` (no
 `--force`) — bay schedules the bay for auto-close after a
 60-second grace window. You can rescue it during that window by
 adding a surface back (`bay sf new --bay <id>`); the pending close
 cancels. If you don't act, bay runs `bay close` with the normal
 safety gates: clean bays whose commits are pushed or already
 landed on the default branch get cleaned up; dirty bays or
-bays with unlanded commits stay in place.
+bays with unlanded commits stay in place, and so do bays with files
+that git ignores, such as `.env`, with the exceptions listed under
+[Closing a docket item](#closing-a-docket-item). Bay records why, and the
+docket view shows it on the item's row, as `(not closed: 3 files)`.
+
+### Closing a docket item
+
+Closing a docket item, with `x` in the docket view or with
+`docket close`, also closes the item's bays. Bay's background monitor
+does it, at least a minute after the item was closed and after the bay
+was given the item, for each bay that:
+
+- has no uncommitted files. Bay compares the files themselves with the
+  commit, so a file that `git status` does not list, because of
+  `skip-worktree`, `assume-unchanged` or `status.showUntrackedFiles`, counts.
+  A file with a conflict counts too, and so does anything in a folder named
+  `.git` that is not a repository, which git never lists. Bay ignores git's
+  own variables (`GIT_DIR` and the like), so a close that a git hook runs
+  looks at the bay it names;
+- has its folder. A bay whose folder is missing is kept, since the folder
+  may have been moved or be on a disk that is not mounted. The exception is
+  a removal that bay began and that was cut off: the bay is closed once git
+  has no record of the worktree either. Otherwise only `--force` closes it;
+- has every commit on the default branch, by history or as equal
+  patches, or in a PR merged into the default branch. For an item
+  closed as dropped it is enough that the remote has the commits on
+  the bay's branch now. `bay close` is looser in this one thing: it accepts
+  pushed commits always;
+- has no commit or local branch that was in it before and whose commits
+  are on no remote branch and not on the default branch, as equal patches
+  or as one squashed patch. Git's logs of the worktree's HEAD and of its
+  branch name those, up to 5, as `2 old commits`. A branch that is checked
+  out in any worktree does not count. Commits that an amend, a rebase or a
+  reset replaced count, unless a local branch or a tag still has them. The
+  log of HEAD must also be there and begin with the worktree's creation.
+  Otherwise dropped commits cannot be told, and the bay is kept as
+  `no log`;
+- has no rebase, merge, cherry-pick, revert or bisect that was begun and
+  not ended. Every other way of closing a bay without force refuses or
+  asks about one too;
+- has nothing running in any pane of its windows but idle shells and
+  idle agents. A Claude session is idle when it says so and runs no
+  program but a language server: an MCP server that Claude runs as a
+  program keeps the bay, shown as `running node`. A Codex session is
+  idle when every turn begun in the bay's folder has ended. What cannot
+  be told keeps the bay;
+- has its windows in tmux, if it has any recorded. A bay whose windows
+  tmux does not have, as after a reboot, is kept as `session unknown`
+  until `bay recover` brings them back or the bay is closed by hand;
+- holds no file that git ignores, such as `.env` or a folder of results.
+  Folders that are made again do not count: `.venv`, `node_modules`,
+  `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`, at any
+  depth, and those named as below. One that is a symlink, that git tracks
+  a file in, or that holds a git repository counts all the same.
+  `CLAUDE.local.md` at the root does not count while it holds only what
+  bay wrote. A file that the
+  `.worktreeinclude` of the dock's checkout matches does not count while
+  it is the same, byte for byte, as the checkout's file is now. One that
+  was edited in the bay counts, and so does one whose file in the
+  checkout has changed or is gone since.
+
+To name more folders that are made again, list them for the dock in
+bay's config:
+
+```toml
+[docks.loom]
+rebuildable = ["target", ".tox"]
+```
+
+A repository can name them in its `.bay.toml`, as
+`rebuildable = ["target"]`. That file is used only when the dock trusts
+it (`trust_repo_bay_toml = true`), and is read from the dock's checkout,
+not from the bay. A name is one folder's name, with no `/` and no `*`.
+A name that is not valid keeps the bay, shown as `check failed`.
+
+A bay that fails is kept with the reason, and is tried again within a
+minute, and less often, up to every 15 minutes, while nothing in it
+changes. That ignored files are gone is noticed at the next try. While a
+bay is being removed, nothing can be started in it. The
+close is never forced. `F` and `D` in the view, or
+`docket close --keep-bays`, close the item and keep its bays.
+
+A closed item with a bay left is half-closed. Its row stays in its place
+at any level, as `◐ name  41 commits`. The reasons are uncommitted files,
+commits not merged, ignored files, old commits, `no log`, `PR open`, `session working`, `kept by you`,
+`closing`, `check failed`, and `not cleaned up` for an item closed before
+bay closed items' bays. Uncommitted files, ignored files, unmerged commits and old commits need you:
+the row starts with `▶` and `r` stops there. The item's page
+(`bay docket status <item>`) names each uncommitted file, ignored file and
+old commit on a line of its own. `docket reopen` stops the cleanup. `x` on such a row closes the
+bay as it was shown: a change since then, or a window that is not shown to
+be the bay's, stops it.
+
+The bays of an item that `docket close` marked are left to this. When
+their last window goes away they are not closed a minute later, as other
+bays are. While docket cannot be read, no bay that names an item is.
+
+Closing can lose work unseen in four cases:
+
+- A file written, or an item reopened, between the last check and the
+  removal. As it removes the worktree, git refuses when it shows a new or
+  changed file, but not for a file that it ignores or hides, and not when
+  you agreed to lose files.
+- An item was closed, its docket store was backed up, and it was reopened.
+  Restoring that backup makes the item closed again, and its bay goes if it
+  passes the checks above.
+- You agreed to lose an ignored file over 64 MB, and before the removal it
+  changed without changing its size or modification time.
+- Someone deletes a branch on the remote in the moment between bay's last
+  question to the remote and what bay does on its answer: deleting the local
+  branch whose commits that remote branch held, or removing a worktree whose
+  HEAD is detached at a commit that only that remote branch held. bay asks the
+  remote again immediately before each, so the moment is short.
+
+Nothing is closed this way when bay or docket uses other data than the
+default (`HOME`, `XDG_DATA_HOME`, `DOCKET_STATE`), or when the monitor does not
+run.
 
 `bay sf close --force` and direct `bay close` are unaffected —
 those are explicit user actions and close immediately.
@@ -446,12 +570,12 @@ those are explicit user actions and close immediately.
 ### Last-surface close confirmation
 
 Closing the only surface in a bay from a non-interactive
-invocation, such as the `Option+W` keybinding, requires a second close
+invocation, such as the `Option+w` keybinding, requires a second close
 attempt to keep a stray keypress from tearing down the visible pane.
 The first attempt flashes a status-line message ("press again to close
 last surface in …") and leaves the surface intact; the message stays
 on screen for exactly as long as the second tap is accepted, so when it
-disappears the confirmation window has expired. A second `Option+W`
+disappears the confirmation window has expired. A second `Option+w`
 while the message is still up proceeds normally. Interactive
 command-line invocations close the last surface on the first command.
 
@@ -463,7 +587,7 @@ Closes that aren't the last surface in a bay are unaffected, and
 `Option+z` (or `bay sf restore`) restores the most recently closed
 surface in the current dock. Bay keeps a per-dock LRU queue of the
 last 10 bay-initiated closes or sync-discovered pane exits, retained
-for 1 hour. `bay sf close`, `Option+W`, last-surface closes, and
+for 1 hour. `bay sf close`, `Option+w`, last-surface closes, and
 closed tmux panes discovered by sync all push an entry; `bay sf
 restore --list` shows the queue without restoring. Restore/list run a
 sync first, so an agent pane exited with `Ctrl-D` can be undone
@@ -488,6 +612,35 @@ bay at your current tmux pane and working directory.
 A bare ID resolves to the current dock first; if absent there, falls
 through to a cross-dock search (which errors on ambiguity). Pass
 `--dock <name>` to target a different dock without changing context.
+
+A bay that records a docket item (`bay item`) can also be named by its
+**item address**:
+
+| Address | Names |
+|---------|-------|
+| `collection-naming` | the item's primary bay (the one with no role) |
+| `collection-naming:review` | the item's bay with the role `review` |
+| `collection-naming/agent` | the surface `agent` in the item's primary bay |
+| `collection-naming:review/agent` | the surface `agent` in its `review` bay |
+
+A command that takes a bay accepts the first two forms, and one that
+takes a surface accepts the last two; `--bay` accepts the first two as
+well. An address with a `/` is always an item address. Without one, an
+argument is read as an ID or `dock:id` first, and as an item address only
+when it names no bay that way. With `--dock`, the argument is always an
+ID. When an item has two bays with the same role, bay lists them and asks
+for `dock:id`. Nothing is stored for an item address: it is looked up in
+the bays' item links each time.
+
+Commands that remove something are stricter with item addresses:
+`bay close`, `bay sf close`, `bay tidy` and `bay clean-review`.
+
+- With `--force`, they refuse an item address. Name the bay as `dock:id`,
+  or the surface as `dock:id:surface`.
+- Without `--force`, they first print on stderr which bay or surface the
+  address resolved to, such as `collection-naming is bay labs:b1002`.
+- They refuse an argument that names a bay by its ID and is also an item
+  address, since the two may be different bays. Give `--dock` with the ID.
 
 Bay **Names** must match `[a-zA-Z0-9_-]+`, cannot match the
 reserved generated ID patterns `^b[1-9]\d*$` or legacy
@@ -818,15 +971,16 @@ bay new [name] --description "<text>"    # set description at creation time
 bay new [name] -q                        # suppress output (scripting)
 bay close <id>                           # close + delete pushed branch ('self' for current)
 bay close home                           # close home surfaces if other surfaces remain; keeps checkout
-bay close <id> --force                   # skip safety checks (keeps unlanded branches)
-bay close self --force --tap             # Option+Shift+W form: force-close after a quick second press
+bay close <id> --force                   # close anyway; says what is lost (keeps unlanded branches)
+bay close self --force --tap             # Option+Shift+W form: close an empty bay after a second press, or ask in a popup
 bay close --done                         # close bays not dirty or pending
 bay close --clean                        # close all non-dirty bays
+bay close --all                          # close all bays, then home after confirmation if final
 bay close --done --dry-run               # preview what --done would close
 bay tidy [id]                            # post-merge: detach to clean base + delete branch, keep the bay
 bay show [id]                            # detailed view (default: current)
 bay show [id] --json                     # machine-readable
-bay show [id] --short                    # one-line summary (id — name — branch — #PR)
+bay show [id] --short                    # one-line summary (label — first line of description — branch — PR#N)
 bay show [id] --short --plain            # same, no ANSI (for tmux display-message etc.)
 bay show [id] --flash                    # first-line flash in status bar (Option+/)
 bay show [id] --popup                    # full description in popup (Option+?)
@@ -1021,6 +1175,7 @@ bay pwd --json                              # machine-readable context
 bay who [[dock:]bay[:surface]]              # Claude session in a surface + its
                                             # SendMessage address (any login)
 bay who loom:b100 --json                    # machine-readable
+bay who collection-naming:review/agent      # by item, role and surface
 bay peers                                   # every Claude session in a bay surface,
                                             # across logins (--json, --dock)
 bay status-line <field>                     # output for tmux status bar
@@ -1030,6 +1185,8 @@ bay status-line <field>                     # output for tmux status bar
 
 ```
 bay docket view                             # open the item list beside bay windows
+bay docket status <item>                    # show an item's status page in any terminal
+bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 ```
 
 docket is a separate tool that keeps a tree of work items. Each item names the
@@ -1205,6 +1362,9 @@ Keys on a status page:
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
 
+`bay docket status <item> --closing` shows what closing an item would
+ignore: its open questions and trials in full.
+
 After an answer, a trial's acceptance or change, or a reversal, the page
 tells the session that has to act on it. It finds the Claude session in
 the bay the entry came from, or in the item's bay when the entry records
@@ -1277,9 +1437,12 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `/` | Search the names and titles of items and areas, and the bay on a bay's own row, in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted, a match in a title on the title line. `Esc` clears the search |
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
-| `x` | Close the item or area under the cursor: then `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it. Esc gives up. An item or area with open items under it is not closed, including items at levels not shown, and neither is an item that lists more than one bay. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
+| `x` | Close the item or area under the cursor: the lines above the foot name its bays and what goes. `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it; its bays are closed afterwards (see [Closing a docket item](#closing-a-docket-item)). `F` and `D` do the same and keep the bays. Esc gives up. When questions or trials are open, the right side lists each in full and `y` closes the item and withdraws them as ignored. On a half-closed item (`◐`), `x` names what closing its bays now would lose, and `y` closes them. An item or area with open items under it is not closed, at any depth and including items at levels not shown. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
+| `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
+| `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
+| `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
+| `X` | On a bay's row, the same as `x`: the prompt names all that closing the bay loses, and `y` closes it only while the bay holds what was shown. `y` does nothing while the list is too small, or too narrow, to show all of it. When what it would lose cannot be checked, neither key closes the bay; the notice names the `bay close` command to run in a terminal, where `--force` closes it anyway |
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the cursor goes to the new bay's row, which an area has only while `B` shows all bays |
-| `X` | On a bay's row, close the bay even with uncommitted changes, which are lost: `bay close --force`. `y` confirms |
 | `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
 | `o` | On a row of the hotlist, go to the same row in its area. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On a row in an area that is in the hotlist, go to its row in the hotlist. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
@@ -1336,9 +1499,11 @@ session's keys or options are changed.
 
 The command reads docket's files (`$DOCKET_STATE`, default
 `~/.local/share/docket`) and bay's manifest. It changes docket's items in
-four cases: `>` and `<` change the level of the item under the cursor by
+these cases: `>` and `<` change the level of the item under the cursor by
 running `docket set`, `[` and `]` move it among its siblings the same way,
-`x` closes it by running `docket close`, and the keys of a status page
+`x` closes it by running `docket close`, `R` reopens it with
+`docket reopen`, `N` makes a follow-up with `docket capture`,
+`docket link` and `docket log`, and the keys of a status page
 dismiss or reverse a decision, answer a trial and clear an alert by running
 `docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. On a bay's row, `x` and `X`
 close the bay with `bay close`. `S` starts a session by running
@@ -1363,9 +1528,21 @@ bay recover                                 # reconstruct all state after reboot
                                             # (inside a dock: that dock only)
 bay doctor                                  # health checks
 bay monitor start|stop|status               # manage background monitor
+bay prepare [id]                            # show a bay's prepare steps and their status
+bay prepare [id] --wait [--timeout 5m]      # wait until the steps finish
+bay prepare [id] --log | --follow           # print today's prepare log / follow a running one
+bay prepare [id] --retry | --kill           # retry failed steps / stop running ones
 bay completion bash|zsh|fish                # generate completion script
 bay version                                 # show version + commit
 ```
+
+Prepare steps are setup commands, such as installing dependencies, that
+bay runs in the background when it creates a bay. A repository defines
+them in `[[bay_prepare]]` blocks in a `.bay.toml` file at its root. Bay
+reads that file only when `trust_repo_bay_toml = true` is set in bay's
+config, at the top level or under `[docks.<name>]`. A dock can define
+its own steps under `[[docks.<name>.bay_prepare]]` in bay's config.
+`docs/design/prepare.md` describes the fields.
 
 ## Keybindings
 
@@ -1397,9 +1574,9 @@ prefix required — just press the key combo directly.
 | Key | Action |
 |-----|--------|
 | `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
-| `Option+W` | Force-close current bay even if dirty (press twice; the first press warns what will be discarded) |
+| `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
 | `Option+z` | Restore most recently closed surface (undo-close) |
-| `Option+/` | Flash current bay (name — first-line description — branch — #PR) |
+| `Option+/` | Flash current bay (label — first line of description — branch — PR#N) |
 | `Option+?` | Popup with full bay description (including body) |
 | `Option+p` | Command palette (Tab inside to flip window/pane mode) |
 
@@ -1529,9 +1706,9 @@ server is running and the run actually changed active bindings.
 ## Command palette
 
 `Option+p` opens the command palette in a tmux popup: a
-fuzzy-searchable list of every bay command that doesn't have a
-dedicated hotkey. Commands that *do* have a hotkey show it in the
-right-hand column, so the palette doubles as a cheat-sheet.
+fuzzy-searchable list of bay's commands. A command that has a hotkey
+shows it in the right-hand column, so the palette doubles as a
+cheat-sheet.
 
 - **Filtering**: type to narrow the list (substring match on titles).
   The section grouping collapses to a single flat list while a filter
@@ -1598,7 +1775,7 @@ Bay runs a background monitor that provides two services:
 ### Waiting detection
 
 Bay detects agents that need your attention through three mechanisms,
-all unified into the `Option+R` ("next waiting") navigation:
+all unified into the `Option+r` ("next waiting") navigation:
 
 **Bell-based.** Agents that send a terminal bell (`\a`) are detected via
 tmux's `window_bell_flag`. For Claude Code, `bay setup` installs a
@@ -1757,21 +1934,29 @@ the canonical label (`<id>.<name>` for named bays, bare `<id>` for
 unnamed ones), so unnamed bays never render blank:
 
 ```
-dk dev
-  bay b1.auth-fix  br=feature/auth  n=3
-  bay b2.perf-fix  br=fix/perf      n=1
-  bay b3                            n=1
+dk dev *
+  bay b1.auth-fix *  br=feature/auth  st=pending  n=3
+  bay b2.perf-fix    br=fix/perf      st=pending  n=1
+  bay b3                                          n=1
 ```
 
 `bay tree` shows the full hierarchy:
 
 ```
-dk dev
-  bay b1.auth-fix  br=feature/auth  n=3
-  bay b2                            n=1
+dk dev *
+  bay b1.auth-fix *  br=feature/auth  st=pending
+    sf agent *  ty=agent ag=claude
+    sf shell    ty=shell
+    sf tests    ty=cmd
+  bay b2
+    sf shell    ty=shell
 dk staging
-  bay b1.deploy    br=release/v2    merged  n=1
+  bay b1.deploy      br=release/v2    st=pending
+    sf shell    ty=shell
 ```
+
+`*` marks the dock, bay and surface you are in. `st=` is `dirty` for
+uncommitted changes, or `pending` for a branch that is not merged.
 
 Use `bay tree -l` for tmux IDs. Use `bay ls -s` for compact bay-list
 output without labels or key names. Human `ls`/`tree` output truncates
@@ -1946,11 +2131,45 @@ default branch. For review bays where PR code was applied as dirty files,
 bay also closes when it can verify the whole dirty tree exactly matches a
 recoverable git ref. If a close keybinding refuses, bay could not verify
 the local changes as review changes it can recreate. If you're sure
-despite a refusal, press `Option+Shift+W` twice to force-close the bay
-from the keyboard (uncommitted changes are discarded; unlanded commits
-stay on the local branch), or use `bay close <id> --force` from a
-terminal. Or use `bay close --done` to batch-close all finished bays, or
+despite a refusal, press `Option+Shift+W` to be asked in a popup, and answer
+`y` to lose what it names (unlanded commits stay on the local branch), or use
+`bay close <id> --force` from a terminal. Or use `bay close --done` to batch-close all finished bays, or
 `--clean` for anything non-dirty. Add `--dry-run` to preview first.
+
+A close also refuses when it would lose files that git ignores, commits that
+were in the worktree and are nowhere else, or when git's log of the worktree
+is not whole, with the exceptions listed under
+[Closing a docket item](#closing-a-docket-item). At a terminal, `bay close`
+names all that would be lost and asks. `Option+Shift+W` waits up to 3
+seconds to learn whether the bay would lose anything. When it would lose
+nothing, a second press closes it, but not within 0.7 seconds of the message;
+the close refuses whatever the bay holds by then. Otherwise the key opens a
+popup that runs that question, and the popup always asks, also when the bay
+would lose nothing that is kept elsewhere: one press never closes a bay. A
+question taller than the popup is not asked: the popup names the command to
+run in a terminal instead.
+
+What a loss names is shown in printable ASCII: any other character in a name
+is written as `\u{hex}`, and a backslash as `\\`, so that a name cannot change
+what a terminal or tmux shows. A repository that removing the worktree
+deletes keeps a bay: a submodule's, checked out or not, one inside another
+submodule, or any other in the worktree's git folder. It is named first, as
+`the submodule <name>: its own commits and files were not checked`, and is
+never among the names that `and N more` stands for. bay does not look inside
+it, but a commit made in it after the question changes what `y` agrees to.
+`bay close --force` prints what it loses, or `NOT CHECKED`, and then closes
+the bay without asking. When the folder cannot be removed, because a folder in
+it cannot be read for example, the bay is closed and a line beginning
+`Not removed:` says where the folder is.
+
+**"A git command works, but bay says that it fails, or keeps a bay because something could not be checked."**
+Bay removes git's own variables (the list `git rev-parse --local-env-vars`
+prints, and `GIT_ATTR_SOURCE`) from the environment of the git commands it starts, so that a git
+hook cannot point them at another repository. That list includes
+any configuration given by `git -c` or `GIT_CONFIG_COUNT`: `safe.directory`
+in a container, for example, or a login to the remote. If git needs such
+configuration, put it in a git configuration file. Until then the checks
+fail, and the bays are kept.
 
 **"The waiting indicator isn't working."**
 For bell-based detection: ensure `monitor-bell` is on in tmux (it is by
@@ -2040,4 +2259,4 @@ use Cmd+Tab or your OS window manager to switch to them.
 | `rm` | `close` |
 | `cat` | `show` |
 
-These work everywhere: `bay sf ls`, `bay rename`, `bay dock rm`, etc.
+These work everywhere: `bay sf list`, `bay mv`, `bay dock rm`, etc.
