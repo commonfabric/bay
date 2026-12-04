@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,7 +27,7 @@ var errStop = errors.New("stop requested")
 
 // Start saves the brief, then waits for the detached runner to publish a record.
 func (s Store) Start(record Record, brief []byte, executable string) (string, error) {
-	if err := ValidateReview(record.Program, record.Role); err != nil {
+	if err := ValidateRound(record.Program, record.Role); err != nil {
 		return "", err
 	}
 	if _, err := exec.LookPath(record.Program); err != nil {
@@ -35,11 +37,17 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 		return "", fmt.Errorf("the bay has no working folder")
 	}
 	if !filepath.IsAbs(record.Worktree) {
-		return "", fmt.Errorf("headless reviews require an absolute worktree path (got %q)", record.Worktree)
+		return "", fmt.Errorf("headless %s rounds require an absolute worktree path (got %q)", record.RoundRole(), record.Worktree)
 	}
 	key, err := folderKey(record.Worktree)
 	if err != nil {
 		return "", fmt.Errorf("checking bay folder: %w", err)
+	}
+	if record.Role == Implement {
+		record.Implementation, err = inspectBase(record.Worktree)
+		if err != nil {
+			return "", err
+		}
 	}
 	number, dir, err := s.allocate()
 	if err != nil {
@@ -53,13 +61,13 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	record.Created = time.Now().UTC()
 	reviewFiles(dir, &record)
 	if err := os.WriteFile(record.BriefPath, brief, 0o600); err != nil {
-		return "", fmt.Errorf("saving review brief: %w", err)
+		return "", fmt.Errorf("saving round brief: %w", err)
 	}
 	if err := writeReviewRecord(startupPath(dir), &record); err != nil {
-		return "", fmt.Errorf("saving review launch metadata: %w", err)
+		return "", fmt.Errorf("saving round launch metadata: %w", err)
 	}
 	if err := launchRunner(executable, dir, record.StderrPath); err != nil {
-		return "", fmt.Errorf("starting review %s: %w (see %s)", record.ID(), err, record.StderrPath)
+		return "", fmt.Errorf("starting %s %s: %w (see %s)", record.RoundRole(), record.ID(), err, record.StderrPath)
 	}
 
 	tick := time.NewTicker(checkInterval)
@@ -79,7 +87,7 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 			return "", err
 		}
 		if timedOut {
-			timeoutErr := fmt.Errorf("review %s did not start within %s (see %s)", record.ID(), startTimeout, record.StderrPath)
+			timeoutErr := fmt.Errorf("%s %s did not start within %s (see %s)", record.RoundRole(), record.ID(), startTimeout, record.StderrPath)
 			if err := requestStop(dir); err != nil {
 				return "", errors.Join(timeoutErr, fmt.Errorf("requesting a stop: %w", err))
 			}
@@ -108,7 +116,7 @@ func launchRunner(executable, dir, stderrPath string) error {
 	return nil
 }
 
-// Run owns the record and locks for a single review.
+// Run owns the record and locks for a single round.
 func Run(dir string) error {
 	runErr := checkStop(dir)
 	lock, err := openLock(runnerLock(dir), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
@@ -130,7 +138,7 @@ func Run(dir string) error {
 		runErr = checkStop(dir)
 	}
 	var locks []*os.File
-	if runErr == nil {
+	if runErr == nil && r.Role != Implement {
 		s := Store{root: filepath.Dir(filepath.Dir(dir))}
 		var physical string
 		physical, locks, runErr = s.lockWorktree(r.Worktree, r.Folder)
@@ -145,7 +153,7 @@ func Run(dir string) error {
 		r.State = Waiting
 		runErr = saveRecord(dir, &r)
 		if runErr == nil {
-			runErr = runReview(dir, &r)
+			runErr = runRound(dir, &r)
 		}
 	}
 	// The folder locks are released before publishing the terminal record.
@@ -164,13 +172,20 @@ func Run(dir string) error {
 	return saveRecord(dir, &r)
 }
 
-func runReview(dir string, r *Record) error {
+func runRound(dir string, r *Record) error {
 	poller := time.NewTicker(checkInterval)
 	defer poller.Stop()
 	if err := waitForGate(dir, r.Dock+"/"+r.BayID+": "+r.ID(), poller.C); err != nil {
 		return err
 	}
-	if key, err := folderKey(r.Worktree); err != nil || key != r.Folder {
+	if err := checkStop(dir); err != nil {
+		return err
+	}
+	if r.Role == Implement {
+		if err := r.cloneBase(dir); err != nil {
+			return err
+		}
+	} else if key, err := folderKey(r.Worktree); err != nil || key != r.Folder {
 		return errBayClosing
 	}
 	adapter, err := programAdapter(r.Program)
@@ -193,8 +208,17 @@ func runReview(dir string, r *Record) error {
 	}
 	defer events.Close()
 
-	cmd := exec.Command(r.Program, adapter.startArgs(r)...)
-	cmd.Dir, cmd.Env = r.Worktree, programEnv()
+	args, err := adapter.startArgs(r)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(r.Program, args...)
+	cmd.Dir, cmd.Env = r.programDir(), programEnv(r.Role)
+	if r.Role == Implement {
+		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(entry string) bool {
+			return strings.HasPrefix(entry, "TMPDIR=")
+		}), "TMPDIR="+r.TempDir())
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = prompt, out, os.Stderr
 	readEvents := eventReader(events, adapter, dir, r)
 	publishRunning := func() error {
@@ -213,7 +237,14 @@ func runReview(dir string, r *Record) error {
 	r.ExitCode = &exitCode
 
 	resultErr := syncResult(r.ResultPath)
-	return roundOutcome(r.Program, waitErr, exitCode, resultErr)
+	if r.Role == Implement {
+		r.recordCollection(r.collectImplementation(dir))
+	}
+	outcome := roundOutcome(r.Program, waitErr, exitCode, resultErr)
+	if outcome == nil && r.Implementation != nil && r.BringBackError != "" {
+		return fmt.Errorf("the commits were not brought back: %s", r.BringBackError)
+	}
+	return outcome
 }
 
 // roundOutcome reads a Codex that exited 0 with a result as done, even
@@ -262,7 +293,7 @@ func waitForGate(dir, label string, tick <-chan time.Time) error {
 		select {
 		case <-retry.C:
 			cmd := exec.Command(gate, "--check", "--label", label)
-			cmd.Env, cmd.Stderr = programEnv(), os.Stderr
+			cmd.Env, cmd.Stderr = programEnv(Review), os.Stderr
 			if err := cmd.Start(); err != nil {
 				return fmt.Errorf("starting load-gate: %w", err)
 			}

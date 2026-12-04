@@ -244,6 +244,8 @@ func (f reviewFixture) manifestPath() string {
 func TestHeadlessReviewSurvivesStarter(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t, "done", true)
+	f.setenv("GIT_DIR", filepath.Join(f.dir, "irrelevant-git-dir"))
+	f.setenv("BAY_HEADLESS_TEST_GIT_ENV", filepath.Join(f.dir, "irrelevant-git-dir"))
 	brief := "--profile must be treated as review text\n" + strings.Repeat("large review brief\n", 60_000)
 	f.write("brief", brief)
 	start := f.command("agent", "codex", "--headless", "--brief", "-", "--role", "review", "--model", "model-test")
@@ -380,12 +382,12 @@ func TestHeadlessRefusals(t *testing.T) {
 	for _, program := range []string{"claude", "antigravity"} {
 		f.run(f.start(program), "--headless supports Codex only", false)
 	}
-	f.run(f.start("--role", "implement"), "supports only --role review", false)
+	f.run(f.start("--role", "other"), "supports --role review or implement", false)
 	f.run(f.command("agent", "--headless"), "requires --brief", false)
-	f.run(f.start("codex", "review"), "reviews take numbers in this version", false)
+	f.run(f.start("codex", "review"), "headless rounds take numbers in this version", false)
 
 	cfg := filepath.Join(f.dir, "reserved.toml")
-	for _, verb := range []string{"wait", "show", "ls", "stop"} {
+	for _, verb := range []string{"wait", "show", "ls", "stop", "bring-back"} {
 		f.write("reserved.toml", fmt.Sprintf("[agents.%s]\ncommand = 'codex'\n", verb))
 		f.run(f.command("--config", cfg, "agent", verb), "uses a reserved name", false)
 	}

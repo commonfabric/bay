@@ -410,14 +410,15 @@ Surfaces within a bay that share a tmux window are in the same
 **layout group**. Splitting a pane creates a surface in the same group;
 `--window` creates a surface in a new group.
 
-### Headless reviews
+### Headless Codex rounds
 
-A headless review runs one Codex round with read-only access to a bay's
-worktree. It runs outside tmux and continues after the command or
-conversation that started it exits. A review takes a number such as
+A headless round runs outside tmux and continues after the command or
+conversation that started it exits. Each round takes a number such as
 `r12` that is unique within one Bay state directory, selected by
 `XDG_DATA_HOME`. Bay keeps its brief, Codex's event stream, error log,
 and result in that directory.
+
+A review gives Codex read-only access to the bay's worktree.
 
 A waiting or running review blocks removal of its worktree or any
 ancestor worktree for bays sharing the same state, including with
@@ -430,7 +431,56 @@ so and exits 0.
 `bay agent ls --all` shows reviews started from other bays, including
 ones registered against the same folder or a folder beneath it.
 
-The read-only sandbox covers the commands Codex runs for the review.
+An implement round starts from the selected bay's committed HEAD.
+Codex can edit files and use Git in the round's private clone, including
+its `.git` folder. The clone is the only repository Codex can write to.
+The system's temporary folders are not writable in the round; Codex gets
+a temporary folder of its own beside the clone, as `TMPDIR`.
+Local changes in the bay stay in the bay. You can close or tidy a bay
+while an implement round runs. When the round ends, Bay brings its
+branch back as a new branch such as `implement/r12` if the tip changed,
+also when the round failed or was stopped, so that its commits are not
+lost. Bay creates the branch only if no branch of that name exists in
+any letter case, no
+worktree is on an unborn branch of that name, and the repository then
+holds all of the branch's history. A round whose commits could not be
+brought back ends as `failed`.
+
+In the clone, `origin/*` are the repository's remote-tracking branches
+as they were when the round started, as the bay sees them, and
+`source/*` are the repository's own local branches. Bay turns off the
+sandbox's network access, so the round cannot fetch or push over the
+network. Pushing back into the repository
+from the clone is refused only by Codex's sandbox. The clone gets the
+repository's settings for the commit author, line endings and commit
+encoding. It does not get the repository's hooks, commit signing or
+filters, and Bay checks out the starting commit with filters turned
+off, so files kept in Git LFS appear as pointer files. The record's
+note that the bay had uncommitted changes does not count changes inside
+submodules.
+
+Once Codex has started, Bay runs no Git command in the clone, so
+nothing the round writes into the clone's configuration runs with your
+rights. To read the finished round, Bay copies the clone's objects,
+refs, reflogs and index as plain files into a repository it creates
+beside the clone, `snapshot.git`, and runs Git there with its own
+configuration. It brings the branch back from that copy. Bay copies
+regular files only, for at most 10 minutes, and at most twice the size
+of the repository's object folder: never less than 64 MiB and never
+more than 1 GiB. It leaves 10 GiB or 5% of the disk free, whichever is
+larger, and refuses a file of a megabyte or more that takes less than
+half its size on disk. Rounds that end at the same moment each read the
+free space once, so together they can leave less than that free. Before
+bringing the branch back, Bay checks the free space on the repository's
+disk the same way. When a later copy lacks the round's commit, Bay keeps the earlier
+copy.
+
+Bay keeps the clone at `headless/reviews/<round>/clone` beside the
+manifest and leaves it there after the round. Treat the clone as the
+round's and inspect it before running Git there. Hooks and configuration
+written during the round can run code on later Git commands.
+
+The sandbox covers the commands Codex runs for the round.
 Your own Codex configuration, its MCP server commands and its hooks run
 outside that sandbox, as they do in any Codex session.
 
@@ -1088,10 +1138,11 @@ bay restore                     # alias for bay surface restore (undo-close)
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
 
-### Headless review commands
+### Headless round commands
 
 ```sh
 bay agent codex --headless --brief review.txt
+bay agent codex --headless --role implement --brief implement.txt
 bay agent wait r12 --timeout 10m
 bay agent wait r12 --print
 bay agent show r12 --json
@@ -1099,40 +1150,65 @@ bay agent ls --all
 bay agent stop r12
 ```
 
-The start command prints the review number and returns once the runner
+The start command prints the round number and returns once the runner
 has written its record. If the start times out, Bay requests a stop.
 Use `--brief -` to read the prompt from stdin.
 Pass `--bay ID` and, if needed, `--dock DOCK` to select another bay.
-The bay needs an absolute worktree path. External bays can run reviews
-outside a Git repository.
-`--role review` is the only supported role and is the default.
+The bay needs an absolute worktree path. `--role review` is the default and
+works outside Git repositories. `--role implement` requires a Git
+repository with a commit at HEAD. With either role, omitting `--bay`
+selects your current bay.
 `--model MODEL` selects the Codex model. If `load-gate` is on PATH, the
-review shows as `waiting` until the gate admits it, then as `running`
-once Codex starts.
+round shows as `waiting` until Codex starts. Implement rounds create
+their clone after the gate admits them.
 
 - `wait` prints the result path when one exists. `--print` prints the
   contents, including any partial result. It exits 0 for `done` and
   1 for `failed`, `stopped`, `broken-off`, or a timeout. Without
   `--timeout`, it waits indefinitely.
-- `show` displays the review and its file paths. `--json` prints the
+  For an implement round, it also lists commits made in the clone that
+  were not brought back, such as ones made at a detached HEAD or on
+  another branch.
+- `show` displays the round and its file paths. For implement rounds, it
+  also gives the starting commit and branch, the clone path, the commits
+  made, commits in the clone that were not brought back, where HEAD ended
+  when it left the round's branch, any uncommitted changes left in the
+  clone, and the branch brought back or the error that prevented it. Bay leaves any existing branch with
+  the same name in place. `--json` prints the
   record, including its timestamps, exit code, and conversation ID
-  when available. You can use a review number after its bay closes.
-- `ls` shows reviews for the current bay. `--all` includes every saved
-  review in the current Bay state, and `--json` returns an array of records.
-- `stop` requests a stop and waits up to 15 seconds for the review to
-  end. A review at the gate stops before it starts Codex. A running
-  review sends Codex SIGINT and gives it up to 10 seconds to exit
-  before sending SIGKILL. A review whose Codex finished with a result
+  when available. You can use a round number after its bay closes.
+- `ls` shows rounds for the current bay, with the role in the last column.
+  `--all` includes every saved round in the current Bay state, and
+  `--json` returns an array of records. `--clones` lists the implement
+  rounds whose clone is kept, with what each clone holds: brought back,
+  not brought back, commits off its branch, submodule commits,
+  uncommitted changes, or not checked when the runner ended before it
+  could look. "Commits off its branch" counts every commit that any ref,
+  reflog or HEAD in the clone reaches and that neither the round's
+  branch nor your repository holds. "Submodule commits" means the
+  branch records submodule commits, which may exist only in the clone.
+- `bring-back` brings a finished implement round's commits back as the
+  new branch `implement/<round>`, as the runner does when the round
+  ends. Use it when that failed, for example because a branch of that
+  name existed, or when the runner was killed. Bay does not remove
+  clones; remove one yourself once `ls --clones` shows nothing in it
+  that you need. Files that the clone's `.gitignore` excludes are not
+  counted, so look for those yourself.
+- `stop` requests a stop and waits up to 15 seconds for the round to
+  end. A round at the gate stops before it starts Codex. For a running
+  round, Bay sends Codex SIGINT and gives it up to 10 seconds to exit
+  before sending SIGKILL. A round whose Codex finished with a result
   before the stop reached it ends as `done`.
 
-`wait`, `show`, `ls`, and `stop` are reserved program names for
+`wait`, `show`, `ls`, `stop`, and `bring-back` are reserved program names for
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 
 A stop ends Codex. Any program Codex started and left running may
-continue, with read-only access to the worktree. If the runner is killed
-outright, bay shows the unfinished review as `broken-off`. Codex may
-run on, and bay allows the worktree to close.
+continue under the round's sandbox. If the runner is killed while Codex
+is running, Bay shows the round as `broken-off`. Codex may run on, and
+Bay allows the worktree to close. For an implement round, its work remains
+in the clone.
 
 ### Config
 
@@ -1238,12 +1314,13 @@ session:
   its tab in the dock does; while the agent's prompt is still on screen,
   bay marks it again.
 
-  Under an item and its bay rows, the list shows up to five headless reviews
-  from its bays, newest first, and `and N more` when more qualify. It shows
-  waiting or running reviews and reviews that ended less than an hour ago.
-  For a broken-off review with no end time, it uses the last recorded start
-  or creation time. Folding an area hides its review rows. The cursor skips
-  review rows, and they leave the item's mark and the area's tally unchanged.
+  Under an item and its bay rows, the list shows up to five headless rounds
+  from its bays, newest first, and `and N more` when more qualify. Each row
+  includes the role, for example `r12 implement running 4m`. It shows
+  waiting or running rounds and rounds that ended less than an hour ago.
+  For a broken-off round with no end time, it uses the last recorded start
+  or creation time. Folding an area hides its round rows. The cursor skips
+  round rows, and they leave the item's mark and the area's tally unchanged.
 
   The other marks and colors of a row:
 
