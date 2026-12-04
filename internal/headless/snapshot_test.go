@@ -99,3 +99,25 @@ func TestTidySnapshotsRestoresAnEarlierSnapshot(t *testing.T) {
 		t.Fatalf("round folder holds %v", entries)
 	}
 }
+
+func TestTidySnapshotsReadsTheRoundsFolderLiterally(t *testing.T) {
+	root := t.TempDir()
+	victim := filepath.Join(root, "a1", "reviews", "r1", "snapshot-victim.git")
+	if err := os.MkdirAll(victim, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	round := filepath.Join(root, "a[1]", "reviews", "r1")
+	if err := os.MkdirAll(filepath.Join(round, "snapshot-own.git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := Record{Implementation: &Implementation{Clone: filepath.Join(round, "clone")}}
+	if err := r.tidySnapshots(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("another folder's snapshot was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(round, "snapshot-own.git")); !os.IsNotExist(err) {
+		t.Fatalf("the round's own leftover snapshot stayed: %v", err)
+	}
+}

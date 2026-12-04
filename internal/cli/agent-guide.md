@@ -171,7 +171,9 @@ The copy takes regular files only, for at most 10 minutes, up to twice
 the size of the repository's object folder (at least 64 MiB, at most
 1 GiB), leaving 10 GiB or 5% of the disk free, whichever is larger. It
 refuses a file of a megabyte or more that takes less than half its size
-on disk. A later copy that lacks the round's commit does not
+on disk. Rounds ending together each read the free space once, so
+together they can leave less free. Bring-back checks the repository's
+disk the same way before fetching. A later copy that lacks the round's commit does not
 replace an earlier one.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest.

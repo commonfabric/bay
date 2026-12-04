@@ -469,7 +469,10 @@ regular files only, for at most 10 minutes, and at most twice the size
 of the repository's object folder: never less than 64 MiB and never
 more than 1 GiB. It leaves 10 GiB or 5% of the disk free, whichever is
 larger, and refuses a file of a megabyte or more that takes less than
-half its size on disk. When a later copy lacks the round's commit, Bay keeps the earlier
+half its size on disk. Rounds that end at the same moment each read the
+free space once, so together they can leave less than that free. Before
+bringing the branch back, Bay checks the free space on the repository's
+disk the same way. When a later copy lacks the round's commit, Bay keeps the earlier
 copy.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the

@@ -273,6 +273,10 @@ func (r *Record) bringBack(dir string, s *snapshot, ref, commit string) error {
 			return fmt.Errorf("a worktree of the repository is on the unborn branch %s%s", strings.TrimPrefix(name, "refs/heads/"), kept)
 		}
 	}
+	// The repository may be on another disk than the snapshot.
+	if _, err := spareSpace(r.Repository); err != nil {
+		return fmt.Errorf("%w%s", err, kept)
+	}
 	_, err = gitRunFor(fetchTimeout, dir, "", repository, "-c", "fetch.bundleURI=", "-c", "fetch.fsckObjects=true",
 		"-c", "protocol.file.allow=always", "fetch", "--no-tags", "--quiet", "--no-write-fetch-head",
 		"--no-auto-maintenance", "--no-recurse-submodules", s.dir, commit)

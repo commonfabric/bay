@@ -76,16 +76,27 @@ func newCopyLimit(folder, objects string) (*copyLimit, error) {
 		return nil, fmt.Errorf("measuring the repository's objects: %w", err)
 	}
 	left := min(max(2*size, snapshotMin), snapshotMax)
+	spare, err := spareSpace(folder)
+	if err != nil {
+		return nil, err
+	}
+	return &copyLimit{left: min(left, spare), deadline: time.Now().Add(snapshotTime)}, nil
+}
+
+// spareSpace is how many bytes may be written to the disk that holds
+// folder while the larger of freeMargin and freeShare of it stays free.
+// It fails when there are none.
+func spareSpace(folder string) (int64, error) {
 	var disk syscall.Statfs_t
 	if err := syscall.Statfs(folder, &disk); err != nil {
-		return nil, err
+		return 0, err
 	}
 	free := int64(disk.Bavail) * int64(disk.Bsize)
 	margin := max(int64(freeMargin), int64(freeShare*float64(disk.Blocks)*float64(disk.Bsize)))
 	if free-margin <= 0 {
-		return nil, fmt.Errorf("the disk has %d bytes free, and bay leaves %d free", free, margin)
+		return 0, fmt.Errorf("the disk holding %s has %d bytes free, and bay leaves %d free", folder, free, margin)
 	}
-	return &copyLimit{left: min(left, free-margin), deadline: time.Now().Add(snapshotTime)}, nil
+	return free - margin, nil
 }
 
 // open opens a regular file for reading, without following a symbolic
@@ -188,13 +199,17 @@ func (r Record) snapshotPath() string {
 // aside, which goes back into place when no snapshot replaced it. The
 // caller holds the round's runner lock.
 func (r Record) tidySnapshots() error {
-	temps, err := filepath.Glob(filepath.Join(filepath.Dir(r.Clone), "snapshot-*.git"))
+	round := filepath.Dir(r.Clone)
+	entries, err := os.ReadDir(round)
 	if err != nil {
 		return err
 	}
-	for _, temp := range temps {
-		if err := os.RemoveAll(temp); err != nil {
-			return err
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, "snapshot-") && strings.HasSuffix(name, ".git") {
+			if err := os.RemoveAll(filepath.Join(round, name)); err != nil {
+				return err
+			}
 		}
 	}
 	final := r.SnapshotDir()
