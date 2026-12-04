@@ -201,7 +201,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 		return eng.DockSurfaceClose(session, sfName)
 	}
 
-	dockName, bayName, sName, err := resolveSurfaceArgOrSelf(eng, args[0], bayFlag, dockFlag)
+	dockName, bayName, sName, err := resolveSurfaceToRemove(eng, args[0], bayFlag, dockFlag, force)
 	if err != nil {
 		return err
 	}

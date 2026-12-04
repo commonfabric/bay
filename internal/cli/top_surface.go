@@ -218,7 +218,7 @@ func resolveSurfaceBay(eng *engine.Engine, bayFlag, dockFlag string) (string, st
 	if dockFlag != "" {
 		return eng.ResolveBay(dockFlag + ":" + bayFlag)
 	}
-	return resolveBareBay(eng, bayFlag)
+	return resolveBareBayOrItem(eng, bayFlag)
 }
 
 // newTopRestoreCmd is `bay restore` — top-level alias for `bay sf restore`.

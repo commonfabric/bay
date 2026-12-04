@@ -95,13 +95,17 @@ argument, reports the current pane's surface (use it to sign messages).`,
 }
 
 // parseWhoTarget splits a bay address: bay, dock:bay or bay:surface,
-// or dock:bay:surface. An empty target is the current pane's surface.
+// or dock:bay:surface, or an item address (see splitItemAddress). An empty
+// target is the current pane's surface.
 func parseWhoTarget(eng *engine.Engine, target string) (dockName, bayName, surface string, err error) {
 	switch target {
 	case "":
 		return surfaceOfCurrentPane(eng)
 	case "self":
 		return resolveSurfaceArgOrSelf(eng, "self", "", "")
+	}
+	if strings.Contains(target, "/") {
+		return resolveItemAddress(eng, target)
 	}
 	parts := strings.Split(target, ":")
 	for _, p := range parts {
@@ -111,7 +115,7 @@ func parseWhoTarget(eng *engine.Engine, target string) (dockName, bayName, surfa
 	}
 	switch len(parts) {
 	case 1:
-		dockName, bayName, err = resolveBareBay(eng, parts[0])
+		dockName, bayName, err = resolveBareBayOrItem(eng, parts[0])
 	case 2:
 		// dock:bay when the first part names a dock (the bay-address
 		// form), otherwise bay:surface as in `bay sf show b1:agent`.
@@ -124,6 +128,11 @@ func parseWhoTarget(eng *engine.Engine, target string) (dockName, bayName, surfa
 		} else {
 			dockName, bayName, err = resolveBareBay(eng, parts[0])
 			surface = parts[1]
+			if err != nil {
+				// item:role
+				dockName, bayName, err = orItemBay(eng, target, "", "", err)
+				surface = ""
+			}
 		}
 	case 3:
 		dockName, bayName, err = eng.ResolveBay(parts[0] + ":" + parts[1])
