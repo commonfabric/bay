@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 // agentClosePrompt asks the user whether to close an agent surface.
@@ -27,11 +29,7 @@ func agentClosePrompt(in io.Reader, out io.Writer, surfaceName string) bool {
 // stdinIsTTY reports whether stdin is connected to a terminal. Used to
 // suppress interactive prompts when bay is invoked from a script or pipe.
 func stdinIsTTY() bool {
-	fi, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }
 
 // confirmAgentClose decides whether to proceed with closing an agent surface.

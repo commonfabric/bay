@@ -1,0 +1,364 @@
+package git
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestReal_IgnoredFiles(t *testing.T) {
+	const note = "This is bay's\n"
+	dirs := []string{".venv", "node_modules", "target"}
+	write := func(t *testing.T, root, name, text string) {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(t *testing.T, to, at string) {
+		t.Helper()
+		if err := os.Symlink(to, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		make  func(t *testing.T, root string)
+		names []string
+		count int
+	}{
+		"nothing":             {func(t *testing.T, root string) {}, nil, 0},
+		"a file":              {func(t *testing.T, root string) { write(t, root, ".env", "x") }, []string{".env"}, 1},
+		"a name with a space": {func(t *testing.T, root string) { write(t, root, "out/a b\tc", "x") }, []string{"out/ (1)"}, 1},
+		"a folder":            {func(t *testing.T, root string) { write(t, root, "out/a/b", "x"); write(t, root, "out/c", "x") }, []string{"out/ (2)"}, 2},
+		"rebuildable": {func(t *testing.T, root string) {
+			write(t, root, "node_modules/a/b", "x")
+			write(t, root, ".venv/c", "x")
+		}, nil, 0},
+		"rebuildable, deep": {func(t *testing.T, root string) { write(t, root, "p/q/node_modules/a", "x") }, nil, 0},
+		"rebuildable in a folder": {func(t *testing.T, root string) {
+			write(t, root, "out/node_modules/a", "x")
+			write(t, root, "out/b", "x")
+		}, []string{"out/ (1)"}, 1},
+		"only its files ignored":  {func(t *testing.T, root string) { write(t, root, "target/a.o", "x") }, nil, 0},
+		"a file with the name":    {func(t *testing.T, root string) { write(t, root, "node_modules", "x") }, []string{"node_modules"}, 1},
+		"a symlink with the name": {func(t *testing.T, root string) { link(t, "/tmp", filepath.Join(root, "node_modules")) }, []string{"node_modules"}, 1},
+		"a symlink in a folder": {func(t *testing.T, root string) {
+			write(t, root, "out/a", "x")
+			link(t, "/tmp", filepath.Join(root, "out", "node_modules"))
+		}, []string{"out/ (2)"}, 2},
+		"a tracked file in it": {func(t *testing.T, root string) {
+			write(t, root, "node_modules/kept", "x")
+			gitRun(t, "-C", root, "add", "-f", "node_modules/kept")
+			gitRun(t, "-C", root, "commit", "-m", "kept")
+			write(t, root, "node_modules/other", "x")
+		}, []string{"node_modules/other"}, 1},
+		"a repository in it": {func(t *testing.T, root string) {
+			write(t, root, "node_modules/p/a", "x")
+			write(t, root, "node_modules/p/.git/HEAD", "x")
+		}, []string{"node_modules/ (2)"}, 2},
+		"a .GIT folder in it": {func(t *testing.T, root string) { write(t, root, "node_modules/x/.GIT/draft.txt", "x") }, []string{"node_modules/ (1)"}, 1},
+		"a worktree in it":    {func(t *testing.T, root string) { write(t, root, ".venv/p/.git", "gitdir: /x") }, []string{".venv/ (1)"}, 1},
+		"a bare repository in it": {func(t *testing.T, root string) {
+			write(t, root, ".venv/p/HEAD", "x")
+			write(t, root, ".venv/p/objects/a", "x")
+			write(t, root, ".venv/p/refs/b", "x")
+		}, []string{".venv/ (3)"}, 3},
+		"a repository in a folder": {func(t *testing.T, root string) {
+			gitRun(t, "init", filepath.Join(root, "nest"))
+			if err := os.RemoveAll(filepath.Join(root, "nest", ".git", "hooks")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, root, "nest/z", "x")
+		}, nil, -1},
+		"bay's own file":        {func(t *testing.T, root string) { write(t, root, "CLAUDE.local.md", note) }, nil, 0},
+		"bay's file, added to":  {func(t *testing.T, root string) { write(t, root, "CLAUDE.local.md", note+"mine\n") }, []string{"CLAUDE.local.md"}, 1},
+		"bay's file, same size": {func(t *testing.T, root string) { write(t, root, "CLAUDE.local.md", "this is bay's\n") }, []string{"CLAUDE.local.md"}, 1},
+		"bay's file elsewhere":  {func(t *testing.T, root string) { write(t, root, "sub/CLAUDE.local.md", note) }, []string{"sub/CLAUDE.local.md"}, 1},
+		"a link to bay's file": {func(t *testing.T, root string) {
+			p := filepath.Join(t.TempDir(), "f")
+			if err := os.WriteFile(p, []byte(note), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			link(t, p, filepath.Join(root, "CLAUDE.local.md"))
+		}, []string{"CLAUDE.local.md"}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := setupRemoteAndClone(t)
+			write(t, root, ".gitignore", ".env\nout/\nnest/\n.venv\nnode_modules\n*.o\nCLAUDE.local.md\n")
+			gitRun(t, "-C", root, "add", ".gitignore")
+			gitRun(t, "-C", root, "commit", "-m", "ignore")
+			c.make(t, root)
+			got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Dirs: dirs, Files: map[string]string{"CLAUDE.local.md": note}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.count < 0 {
+				if got.Count == 0 {
+					t.Error("not counted")
+				}
+				return
+			}
+			if got.Count != c.count || !slices.Equal(got.Names, c.names) {
+				t.Errorf("%d %q, want %d %q", got.Count, got.Names, c.count, c.names)
+			}
+		})
+	}
+}
+
+func TestReal_IgnoredFilesOfASubmodule(t *testing.T) {
+	root := setupRemoteAndClone(t)
+	sub := setupRemoteAndClone(t)
+	gitRun(t, "-C", root, "-c", "protocol.file.allow=always", "submodule", "add", sub, "node_modules")
+	gitRun(t, "-C", root, "commit", "-m", "sub")
+	got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Dirs: []string{"node_modules"}})
+	if err != nil || got.Count == 0 || !slices.ContainsFunc(got.Names, func(n string) bool { return strings.HasPrefix(n, "node_modules/ (") }) {
+		t.Errorf("a submodule that is checked out: %+v, %v", got, err)
+	}
+	gitRun(t, "-C", root, "submodule", "deinit", "-f", "node_modules")
+	if got, err = (&Real{}).IgnoredFiles(root, Rebuildable{}); err != nil || got.Count != 0 {
+		t.Errorf("one that is not: %+v, %v", got, err)
+	}
+}
+
+func TestReal_IgnoredFilesHash(t *testing.T) {
+	root := setupRemoteAndClone(t)
+	seen := map[string]bool{}
+	take := func(when string, want bool) {
+		t.Helper()
+		got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Dirs: []string{"node_modules"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen[got.Hash] == want {
+			t.Errorf("%s: changed %v, want %v", when, !seen[got.Hash], want)
+		}
+		seen[got.Hash] = true
+	}
+	write := func(name, text string) {
+		t.Helper()
+		p := filepath.Join(root, name)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".git/info/exclude", "out/\nnode_modules/\n")
+	take("nothing", true)
+	write("out/a", "one")
+	take("a file", true)
+	write("out/a", "two")
+	take("the same size, other content", true)
+	if err := os.Rename(filepath.Join(root, "out/a"), filepath.Join(root, "out/b")); err != nil {
+		t.Fatal(err)
+	}
+	take("another name", true)
+	write("node_modules/x", "one")
+	take("what can be made again", false)
+}
+
+func TestReal_IgnoredFilesThatCannotBeRead(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	root := setupRemoteAndClone(t)
+	if err := os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte("out/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "out", "shut")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(root, "out", "a"), filepath.Join(dir, "b")} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if got, err := (&Real{}).IgnoredFiles(root, Rebuildable{}); err == nil {
+		t.Errorf("no error: %+v", got)
+	}
+}
+
+func TestReal_IgnoredFilesThatAreCopies(t *testing.T) {
+	const rules = "CLAUDE.local.md\n.env\nkeep/\nlink\n*.big\n"
+	write := func(t *testing.T, root, name, text string) {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	big := make([]byte, 64<<10+10)
+	for name, c := range map[string]struct {
+		make  func(t *testing.T, checkout, bay string)
+		names []string
+	}{
+		"the same": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "CLAUDE.local.md", "a\n")
+			write(t, bay, "CLAUDE.local.md", "a\n")
+		}, nil},
+		"empty": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "")
+			write(t, bay, ".env", "")
+		}, nil},
+		"edited": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a\n")
+			write(t, bay, ".env", "a\nb\n")
+		}, []string{".env"}},
+		"edited, the same size": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a\n")
+			write(t, bay, ".env", "b\n")
+		}, []string{".env"}},
+		"large and the same": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "x.big", string(big))
+			write(t, bay, "x.big", string(big))
+		}, nil},
+		"large and different at the end": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "x.big", string(big))
+			write(t, bay, "x.big", string(big[1:])+"z")
+		}, []string{"x.big"}},
+		"not in the checkout": {func(t *testing.T, checkout, bay string) { write(t, bay, ".env", "a") }, []string{".env"}},
+		"no pattern matches": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "other.env", "a")
+			write(t, bay, "other.env", "a")
+		}, []string{"other.env"}},
+		"tracked in the checkout": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a")
+			gitRun(t, "-C", checkout, "add", "-f", ".env")
+			write(t, bay, ".env", "a")
+		}, []string{".env"}},
+		"in an ignored folder": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "keep/a", "a")
+			write(t, checkout, "keep/b", "b")
+			write(t, bay, "keep/a", "a")
+			write(t, bay, "keep/b", "c")
+		}, []string{"keep/ (1)"}},
+		"a folder in the checkout": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env/a", "a")
+			write(t, bay, ".env", "a")
+		}, []string{".env"}},
+		"a file in the checkout, a folder here": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "keep", "a")
+			write(t, bay, "keep/a", "a")
+		}, []string{"keep/ (1)"}},
+		"a link here": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, "link", "a")
+			if err := os.Symlink(filepath.Join(checkout, "link"), filepath.Join(bay, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		"a link in the checkout to this file": {func(t *testing.T, checkout, bay string) {
+			write(t, bay, "link", "a")
+			if err := os.Symlink(filepath.Join(bay, "link"), filepath.Join(checkout, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		// The size of a link is the length of the name it holds.
+		"a link here, as long as the file": {func(t *testing.T, checkout, bay string) {
+			to := filepath.Join(checkout, "link")
+			write(t, checkout, "link", strings.Repeat("a", len(to)))
+			if err := os.Symlink(to, filepath.Join(bay, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		"a link in the checkout, as long as this file": {func(t *testing.T, checkout, bay string) {
+			to := filepath.Join(bay, "link")
+			write(t, bay, "link", strings.Repeat("a", len(to)))
+			if err := os.Symlink(to, filepath.Join(checkout, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		"a linked folder in the checkout to this folder": {func(t *testing.T, checkout, bay string) {
+			write(t, bay, "keep/a", "a")
+			if err := os.Symlink(filepath.Join(bay, "keep"), filepath.Join(checkout, "keep")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"keep/ (1)"}},
+		"no list of patterns": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a")
+			write(t, bay, ".env", "a")
+			if err := os.Remove(filepath.Join(checkout, ".worktreeinclude")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{".env"}},
+		"only the bay's list names it": {func(t *testing.T, checkout, bay string) {
+			write(t, checkout, ".env", "a")
+			write(t, bay, ".env", "a")
+			write(t, checkout, ".worktreeinclude", "link\n")
+		}, []string{".env"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkout := setupRemoteAndClone(t)
+			write(t, checkout, ".gitignore", rules+"other.env\n")
+			write(t, checkout, ".worktreeinclude", rules)
+			gitRun(t, "-C", checkout, "add", ".gitignore", ".worktreeinclude")
+			gitRun(t, "-C", checkout, "commit", "-m", "rules")
+			bay := filepath.Join(t.TempDir(), "bay")
+			gitRun(t, "-C", checkout, "worktree", "add", "-b", "work", bay)
+			c.make(t, checkout, bay)
+			got, err := (&Real{}).IgnoredFiles(bay, Rebuildable{Checkout: checkout, Include: ".worktreeinclude"})
+			if err != nil || !slices.Equal(got.Names, c.names) {
+				t.Errorf("%q, %v, want %q", got.Names, err, c.names)
+			}
+		})
+	}
+}
+
+// A worktree that is the checkout is no copy of the checkout.
+func TestReal_IgnoredFilesOfTheCheckout(t *testing.T) {
+	root := setupRemoteAndClone(t)
+	for name, text := range map[string]string{".git/info/exclude": ".env\n", ".worktreeinclude": ".env\n", ".env": "a"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Checkout: root, Include: ".worktreeinclude"})
+	if err != nil || got.Count != 1 {
+		t.Errorf("%+v %v", got, err)
+	}
+}
+
+// Text that was approved changes when the copy or what it was copied from does.
+func TestReal_IgnoredFilesHashOfACopy(t *testing.T) {
+	checkout := setupRemoteAndClone(t)
+	write := func(root, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(checkout, ".git/info/exclude", ".env\n")
+	write(checkout, ".worktreeinclude", ".env\n")
+	write(checkout, ".env", "a")
+	bay := filepath.Join(t.TempDir(), "bay")
+	gitRun(t, "-C", checkout, "worktree", "add", "-b", "work", bay)
+	write(bay, ".env", "a")
+	take := func() string {
+		t.Helper()
+		got, err := (&Real{}).IgnoredFiles(bay, Rebuildable{Checkout: checkout, Include: ".worktreeinclude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Hash
+	}
+	same := take()
+	write(bay, ".env", "b")
+	edited := take()
+	write(bay, ".env", "a")
+	write(checkout, ".env", "c")
+	if moved := take(); same == edited || same == moved {
+		t.Errorf("%s %s %s", same, edited, moved)
+	}
+}

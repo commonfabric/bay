@@ -13,12 +13,15 @@ import (
 
 	"github.com/commonfabric/bay/internal/activity"
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/engine"
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
 func newDocketStatusCmd() *cobra.Command {
-	return &cobra.Command{
+	var closing bool
+	cmd := &cobra.Command{
 		Use:   "status <item>",
 		Short: "Show the status page of a docket item or area",
 		Long: `Show the status page of a docket item or area: its mark beside its state
@@ -34,15 +37,69 @@ accepts a trial, r on a trial says what to change, and c clears an alert.
 o shows the item's whole record. Without a terminal the page is printed.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runStatus(args[0])
+			return runStatus(args[0], closing)
 		},
 	}
+	cmd.Flags().BoolVar(&closing, "closing", false, "show what closing the item would ignore: its open questions and trials in full")
+	return cmd
+}
+
+// foundBays keeps what was last found in the bays of a half-closed item,
+// so that a page that is built again every two seconds does not run git
+// each time.
+var foundBays struct {
+	at    time.Time
+	item  string
+	found map[string]*manifest.CloseBlock
+}
+
+const foundFor = 2 * time.Minute
+
+// lookInBay says what closing a bay now would lose. It reads the content
+// of nothing.
+func lookInBay(eng *engine.Engine, ref string) *manifest.CloseBlock {
+	dockName, id, _ := strings.Cut(ref, "/")
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil || dock.FindBayByID(id) == nil {
+		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: "bay " + ref + " is not found"}
+	}
+	return eng.InspectClose(dock, dock.FindBayByID(id))
+}
+
+func findInBays(item docket.Item, missing, open map[string]bool, blocks map[string]*manifest.CloseBlock) map[string]*manifest.CloseBlock {
+	var refs []string
+	for _, ref := range item.BayRefs() {
+		// Of an open item, only a bay that could not be closed is looked in.
+		if !missing[ref] && (item.Status == "closed" || (blocks[ref] != nil && !open[ref])) {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	if foundBays.item == item.Name && time.Since(foundBays.at) < foundFor {
+		return foundBays.found
+	}
+	eng, err := newEngine()
+	if err != nil {
+		return nil
+	}
+	found := map[string]*manifest.CloseBlock{}
+	for _, ref := range refs {
+		found[ref] = lookInBay(eng, ref)
+	}
+	foundBays.at, foundBays.item, foundBays.found = time.Now(), item.Name, found
+	return found
 }
 
 // statusPage builds the status page of the named item from docket's
 // files, bay's state file and tmux. sent is the message this page last
 // gave to the session of its area, if any.
-func statusPage(stateDir, name string, width int, sent tellStatus) (docket.Page, error) {
+func statusPage(stateDir, name string, width int, closing bool, sent tellStatus) (docket.Page, error) {
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
 		return docket.Page{}, err
@@ -56,17 +113,27 @@ func statusPage(stateDir, name string, width int, sent tellStatus) (docket.Page,
 	if name == docket.RootItem {
 		problems = doctorCache.findings(stateDir)
 	}
-	return docket.StatusPage(docket.PageSource{
+	missing := missingBays(items)
+	open := map[string]bool{}
+	for ref, ids := range windows.windows {
+		open[ref] = len(ids) > 0
+	}
+	src := docket.PageSource{
 		Problems:  problems,
 		Ages:      savedAges(stateDir, items),
 		Start:     startFacts.load(),
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,
-		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missingBays(items)},
+		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missing, Blocks: windows.blocks, Windows: open},
 		Now:       time.Now(),
+		Found:     findInBays(items[name], missing, open, windows.blocks),
 		Session:   pageSessionLines(stateDir, items, name, sent),
-	}, name, width)
+	}
+	if closing {
+		return docket.ClosingPage(src, name, width)
+	}
+	return docket.StatusPage(src, name, width)
 }
 
 // savedAges works out the ages from the list's last scan.
@@ -143,14 +210,14 @@ func runDocket(args ...string) (string, error) {
 	return text, err
 }
 
-func runStatus(name string) error {
+func runStatus(name string, closing bool) error {
 	stateDir, err := docket.StateDir()
 	if err != nil {
 		return err
 	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
-		page, err := statusPage(stateDir, name, 100, tellStatus{})
+		page, err := statusPage(stateDir, name, 100, closing, tellStatus{})
 		if err != nil {
 			return err
 		}
@@ -196,7 +263,7 @@ func runStatus(name string) error {
 	// at the next change.
 	build := func() {
 		width, _ := size()
-		page, err := statusPage(stateDir, name, width, sent)
+		page, err := statusPage(stateDir, name, width, closing, sent)
 		if err != nil {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}

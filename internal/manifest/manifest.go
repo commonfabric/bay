@@ -195,25 +195,32 @@ type Bay struct {
 	Path        string  `json:"path,omitempty"`        // absolute path to the working directory
 	Description string  `json:"description,omitempty"` // short free-form label shown in picker/ls/tree
 	Item        string  `json:"item,omitempty"`        // name of the docket item this bay works on; empty = none
+	ItemSince   int64   `json:"item_since,omitempty"`  // unix timestamp; when Item was last set
 	Role        string  `json:"role,omitempty"`        // role within the item; empty = the item's primary bay. Only meaningful when Item is set.
-	State       string  `json:"state,omitempty"`       // lifecycle state the bay's session sets, one of the words in StateMarks; empty = none
+	State       string  `json:"state,omitempty"`       // lifecycle state set on the bay, one of the words in StateMarks; empty = none. Read through WorkState: a surface's state takes its place.
 	// Auto-description backstop state (docs/design/auto-descriptions.md).
 	// Source distinguishes user-set from auto-generated descriptions so
 	// the backstop never clobbers human intent; SummarizedAt + InputHash
 	// let it skip redundant summarizer runs. StableStreak counts
 	// consecutive worker runs that found nothing changed, so the monitor
 	// backs off re-probing a quiet bay instead of dispatching every cycle.
-	DescriptionSource       string          `json:"description_source,omitempty"`
-	DescriptionSummarizedAt int64           `json:"description_summarized_at,omitempty"`
-	DescriptionInputHash    string          `json:"description_input_hash,omitempty"`
-	DescriptionStableStreak int             `json:"description_stable_streak,omitempty"`
-	LastFocused             int             `json:"last_focused,omitempty"`     // surface ID; 0 = none yet
-	LastActive              int64           `json:"last_active,omitempty"`      // unix timestamp; updated by bay commands
-	PendingCloseAt          int64           `json:"pending_close_at,omitempty"` // unix ts; non-zero = scheduled for auto-close at this time unless a surface is re-added first
-	Surfaces                []Surface       `json:"surfaces"`
-	Prepare                 []PrepareStep   `json:"prepare"`
-	PendingSurfaces         []PendingLaunch `json:"pending_surfaces"`
-	Worktree                *WorktreeAttrs  `json:"worktree,omitempty"` // type=worktree only
+	DescriptionSource       string      `json:"description_source,omitempty"`
+	DescriptionSummarizedAt int64       `json:"description_summarized_at,omitempty"`
+	DescriptionInputHash    string      `json:"description_input_hash,omitempty"`
+	DescriptionStableStreak int         `json:"description_stable_streak,omitempty"`
+	LastFocused             int         `json:"last_focused,omitempty"`     // surface ID; 0 = none yet
+	LastActive              int64       `json:"last_active,omitempty"`      // unix timestamp; updated by bay commands
+	PendingCloseAt          int64       `json:"pending_close_at,omitempty"` // unix ts; non-zero = scheduled for auto-close at this time unless a surface is re-added first
+	CloseBlocked            *CloseBlock `json:"close_blocked,omitempty"`    // why bay could not close this bay; nil = nothing is known to stop it
+	ClosingSince            int64       `json:"closing_since,omitempty"`    // unix ts; non-zero = the cleanup of a closed item is removing this bay
+	// RemovingSince is set when every check of a close has passed and the
+	// worktree is about to be removed. With the worktree gone, it says that
+	// cleanup removed it and did not finish.
+	RemovingSince   int64           `json:"removing_since,omitempty"`
+	Surfaces        []Surface       `json:"surfaces"`
+	Prepare         []PrepareStep   `json:"prepare"`
+	PendingSurfaces []PendingLaunch `json:"pending_surfaces"`
+	Worktree        *WorktreeAttrs  `json:"worktree,omitempty"` // type=worktree only
 
 	// DeprecatedStatus exists only for v2→v3 manifest migration. Cleared after
 	// migration. The "status" JSON tag is reserved by this field.
@@ -499,6 +506,11 @@ type Surface struct {
 	// after one that was interrupted, it can run in a pane that Tmux does
 	// not have yet.
 	Session *AgentSession `json:"session,omitempty"`
+
+	// State is the lifecycle state the agent in this pane set, one of the
+	// words in StateMarks; empty = none. The bay's state is worked out
+	// from its surfaces' states by Bay.WorkState.
+	State string `json:"state,omitempty"`
 
 	// Backend-specific. Exactly one non-nil, matching Backend.
 	Tmux *TmuxAttrs `json:"tmux,omitempty"` // backend=tmux-pane
@@ -1108,11 +1120,18 @@ func (b *Bay) FindSurfaceByID(id int) *Surface {
 }
 
 // AddSurface adds a surface with an auto-assigned ID. Returns the assigned ID.
+// A bay that cleanup is removing gets none.
 func (b *Bay) AddSurface(s Surface) (int, error) {
+	if b.BeingClosed(time.Now().Unix()) {
+		return 0, ErrBayClosing
+	}
 	if b.FindSurface(s.Name) != nil {
 		return 0, fmt.Errorf("surface %q already exists in bay %q", s.Name, b.Name)
 	}
 	s.ID = b.NextSurfaceID()
+	// A bay with a window again is in use, so what stopped an earlier
+	// close no longer says anything.
+	b.CloseBlocked = nil
 	b.Surfaces = append(b.Surfaces, s)
 	return s.ID, nil
 }

@@ -3,9 +3,10 @@ package describe
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/commonfabric/bay/internal/git"
 )
 
 // maxGitCommits caps how many commit subjects we feed the summarizer.
@@ -105,7 +106,7 @@ func defaultBaseRef(ctx context.Context, path string) string {
 
 func gitOutput(ctx context.Context, path string, args ...string) string {
 	full := append([]string{"-C", path}, args...)
-	out, err := exec.CommandContext(ctx, "git", full...).Output()
+	out, err := git.Command(ctx, full...).Output()
 	if err != nil {
 		return ""
 	}
@@ -122,5 +123,5 @@ func gitLines(ctx context.Context, path string, args ...string) []string {
 
 func gitOK(ctx context.Context, path string, args ...string) bool {
 	full := append([]string{"-C", path}, args...)
-	return exec.CommandContext(ctx, "git", full...).Run() == nil
+	return git.Command(ctx, full...).Run() == nil
 }

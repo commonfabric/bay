@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -261,7 +262,7 @@ func checkBranch(ask docket.StartAsk) branchResult {
 // asks nothing of the network. A merge that conflicts counts as a change.
 func unmergedBranch(repo, branch string) bool {
 	run := func(args ...string) (string, error) {
-		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
+		out, err := git.Command(context.Background(), append([]string{"-C", repo}, args...)...).Output()
 		return strings.TrimSpace(string(out)), err
 	}
 	ref := ""
@@ -433,7 +434,7 @@ func (s starter) startWith(name, dock, agent, branch, prompt string) error {
 		return err
 	}
 	if item.Status != "open" {
-		return fmt.Errorf("item %s is closed", item.Name)
+		return fmt.Errorf("docket item %s is closed; reopen it first: docket reopen %s", item.Name, item.Name)
 	}
 	m, err := s.eng.LoadManifest()
 	if err != nil {

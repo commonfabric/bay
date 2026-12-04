@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // RecentDays is how many days something finished stays on a status page.
@@ -48,6 +50,9 @@ type PageSource struct {
 	// Problems are what docket doctor finds in docket's files. The page
 	// for the whole tree lists them.
 	Problems []DoctorFinding
+	// Found is what was found just now in the bays of a half-closed item,
+	// by dock/bay. A nil entry found nothing that closing would lose.
+	Found map[string]*manifest.CloseBlock
 	// Ages are the ages of the goals in front, by name.
 	Ages map[string]Age
 	// Start is what decides whether a session can be started for an item.
@@ -230,6 +235,12 @@ func (b *pageBuilder) bays(item Item) bool {
 		if b.src.Facts.Waiting[ref] {
 			text += "; its session stopped and waits for input"
 		}
+		if block := b.src.Facts.Blocks[ref]; block != nil && item.Status != "closed" {
+			text += "; bay could not close it: " + block.Short()
+			if block.Detail != "" {
+				text += " (" + block.Detail + ")"
+			}
+		}
 		b.text("bay", text)
 	}
 	return len(refs) > 0
@@ -370,7 +381,17 @@ func (b *pageBuilder) title(item Item) {
 		}
 	}
 	if item.Status == "closed" {
-		facts = append(facts, "closed")
+		closed := "closed"
+		if item.Outcome != nil {
+			closed += " as " + *item.Outcome
+		}
+		if item.ClosedAt != "" {
+			closed += " " + item.ClosedAt[:min(10, len(item.ClosedAt))]
+		}
+		if item.Note != "" {
+			closed += ": " + item.Note
+		}
+		facts = append(facts, closed)
 	}
 	if item.Name != RootItem {
 		b.line("dim", strings.Join(facts, ", "))
@@ -527,9 +548,41 @@ func (b *pageBuilder) header(r raised, named bool) {
 // entryIndent is the indent of an entry's text under its first line.
 const entryIndent = "      "
 
+// entry adds one open entry: a line with its id and what it is, then its
+// text in full, without the keys.
+func (b *pageBuilder) entry(item Item, q Question) {
+	b.header(raised{item, q}, false)
+	b.body(q)
+}
+
 // whole adds an entry's text in full, part by part, and the keys that act
 // on it. No part is cut.
 func (b *pageBuilder) whole(q Question) {
+	b.body(q)
+	b.keys(q)
+}
+
+// keys adds the line that says which keys act on an entry.
+func (b *pageBuilder) keys(q Question) {
+	text := "Keys: a types an answer."
+	switch q.KindOf() {
+	case KindDecision:
+		text = "Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead."
+	case KindTrial:
+		text = "Keys: y accepts it. r says what to change."
+	case KindAlert:
+		text = "Keys: c clears it: you type what fixed it. Enter goes to the item that owns the fix."
+	default:
+		if rec := Recommendation(q.Text); rec != "" {
+			text += " y accepts the recommendation: " + rec + "."
+		}
+		text += " Enter goes to its item."
+	}
+	b.indented("dim", entryIndent, text)
+}
+
+// body adds an entry's text in full, part by part. No part is cut.
+func (b *pageBuilder) body(q Question) {
 	const in = entryIndent
 	switch q.KindOf() {
 	case KindDecision:
@@ -537,13 +590,8 @@ func (b *pageBuilder) whole(q Question) {
 		if q.Because != "" {
 			b.indented("", in, "Why: "+q.Because)
 		}
-		b.indented("dim", in, "Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead.")
-	case KindTrial:
+	case KindTrial, KindAlert:
 		b.indented("", in, q.Text)
-		b.indented("dim", in, "Keys: y accepts it. r says what to change.")
-	case KindAlert:
-		b.indented("", in, q.Text)
-		b.indented("dim", in, "Keys: c clears it: you type what fixed it. Enter goes to the item that owns the fix.")
 	default:
 		parts := QuestionParts(q.Text)
 		if parts.Ask != "" {
@@ -564,11 +612,6 @@ func (b *pageBuilder) whole(q Question) {
 		if len(parts.Lacks) > 0 {
 			b.indented("held", in, "This question does not give "+list(parts.Lacks)+". It is shown as it was asked.")
 		}
-		keys := "Keys: a types an answer."
-		if rec := Recommendation(q.Text); rec != "" {
-			keys += " y accepts the recommendation: " + rec + "."
-		}
-		b.indented("dim", in, keys+" Enter goes to its item.")
 	}
 }
 
@@ -726,13 +769,18 @@ func (b *pageBuilder) firstLine(name string) string {
 
 func (b *pageBuilder) item(item Item, state, history string) {
 	b.title(item)
-	b.standingLine(Stand(item, b.src.Facts))
-	if age, ok := b.src.Ages[item.Name]; ok {
-		mark, style := AgeMark(age.Level)
-		if style == "" {
-			style = "dim"
+	if item.Status == "closed" {
+		b.halfClosed(item)
+	} else {
+		b.standingLine(Stand(item, b.src.Facts))
+		if age, ok := b.src.Ages[item.Name]; ok {
+			mark, style := AgeMark(age.Level)
+			if style == "" {
+				style = "dim"
+			}
+			b.indented(style, "", strings.TrimSpace(mark+" Last worked on: "+b.ageText(age)))
 		}
-		b.indented(style, "", strings.TrimSpace(mark+" Last worked on: "+b.ageText(age)))
+		b.notClosed(item)
 	}
 
 	cut := b.stands(item.Name, state)
@@ -938,6 +986,10 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	if state != "" || area.Name != RootItem {
 		cut = b.stands(area.Name, state)
 	}
+	if area.Status == "closed" {
+		b.halfClosed(area)
+	}
+	b.halfBeneath(area)
 
 	// The page takes the area's own entries, and from each child the
 	// entries that child raises.
