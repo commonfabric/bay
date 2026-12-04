@@ -312,8 +312,8 @@ func (v *PageView) typeLine(key string) PageAction {
 
 // chooseOption handles a key while the view waits for the option an
 // answer chose: the option's label, n when it chose none, or Esc, which
-// records nothing. docket records the option's label and words beside the
-// answer.
+// records nothing. docket takes the option's words from the question and
+// records them beside the answer.
 func (v *PageView) chooseOption(key string) PageAction {
 	entry, answer := v.typingOn, v.choosing
 	if key == "esc" {
@@ -323,13 +323,8 @@ func (v *PageView) chooseOption(key string) PageAction {
 	}
 	for _, o := range entry.Options {
 		if key == o.Label {
-			// An option the question gives no words for is named by its label.
-			words := o.Words
-			if words == "" {
-				words = "(" + o.Label + ")"
-			}
 			v.choosing = ""
-			v.request = PageRequest{Args: []string{"answer", "--option", o.Label + ": " + words, "--",
+			v.request = PageRequest{Args: []string{"answer", "--option", o.Label, "--",
 				entry.Item, entry.ID, answer}, Tell: true, Entry: entry}
 			return PageRun
 		}

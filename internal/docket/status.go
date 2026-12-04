@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/commonfabric/bay/internal/manifest"
 )
@@ -1201,80 +1203,108 @@ func Recommendation(text string) string {
 var (
 	optionMarkRe = regexp.MustCompile(`\(([a-z]|[1-9][0-9]?)\)`)
 	// optionEndRe finds where an option's words end: the end of a
-	// sentence, or a semicolon.
+	// sentence, a semicolon, or a line break.
 	optionEndRe = regexp.MustCompile(`[.?!](?:\s|$)|;|\n`)
+	controlRe   = regexp.MustCompile(`[\x00-\x1f\x7f-\x{9f}]`)
 )
 
 // QuestionOptions returns the lettered or numbered options a question
-// offers, by the rule docket answer uses: (a) followed later by (b), and
-// so on, or (1) followed later by (2), and so on. Each label is the first
-// of its kind after the label before it. An option's words are its text
-// in the question's "Options:" part, as QuestionParts divides it; when
-// the question has no such part, they run from the label to the next
-// label or the end of the sentence. A question that offers fewer than two
-// options returns none.
+// offers, by the rules docket answer uses, so that every label the view
+// offers is one docket accepts. Options are marked (a), (b) and so on, or
+// (1), (2) and so on. A mark counts at the start of the text searched, or
+// after a space or a mark of punctuation; a mark inside a word, as in
+// f(a), does not. When the question has an "Options:" part, only that part
+// is searched, up to the next part; otherwise the whole text is. The
+// options are the longest run of marks whose labels follow one another
+// from (a) or (1), the first when two are as long, and a run of fewer than
+// two is none. An option's words run from its mark to the next mark or the
+// end of the sentence.
 func QuestionOptions(text string) []Option {
-	options := labelledOptions(text)
-	named := map[string]string{}
-	for _, o := range QuestionParts(text).Options {
-		if m := optionMarkRe.FindStringSubmatchIndex(o); m != nil && m[0] == 0 {
-			if _, seen := named[o[m[2]:m[3]]]; !seen {
-				named[o[m[2]:m[3]]] = optionWords(o[m[1]:])
+	begin, end := optionsScope(text)
+	type mark struct {
+		label      string
+		start, end int
+	}
+	var marks []mark
+	for _, m := range optionMarkRe.FindAllStringSubmatchIndex(text[begin:end], -1) {
+		at := begin + m[0]
+		if at > begin {
+			before, _ := utf8.DecodeLastRuneInString(text[:at])
+			if !unicode.IsSpace(before) && !strings.ContainsRune(":;,.", before) {
+				continue
 			}
 		}
+		marks = append(marks, mark{text[begin+m[2] : begin+m[3]], at, begin + m[1]})
 	}
-	for k, o := range options {
-		if words, ok := named[o.Label]; ok {
-			options[k].Words = words
+	var best []int
+	for k, m := range marks {
+		if m.label != "a" && m.label != "1" {
+			continue
 		}
+		run := []int{k}
+		for last := k; last+1 < len(marks) && marks[last+1].label == nextLabel(marks[last].label); last++ {
+			run = append(run, last+1)
+		}
+		if len(run) > len(best) {
+			best = run
+		}
+	}
+	if len(best) < 2 {
+		return nil
+	}
+	options := make([]Option, len(best))
+	for i, k := range best {
+		stop := end
+		if k+1 < len(marks) {
+			stop = marks[k+1].start
+		}
+		options[i] = Option{Label: marks[k].label, Words: optionWords(text[marks[k].end:stop])}
 	}
 	return options
 }
 
+// optionsScope returns where a question's options are searched for: its
+// "Options:" part, up to the next named part, or else the whole text.
+func optionsScope(text string) (begin, end int) {
+	type start struct {
+		name     string
+		at, body int
+	}
+	var starts []start
+	for _, p := range partStarts {
+		if m := p.re.FindStringSubmatchIndex(text); m != nil {
+			starts = append(starts, start{p.name, m[2], m[3]})
+		}
+	}
+	sort.Slice(starts, func(i, j int) bool { return starts[i].at < starts[j].at })
+	for k, s := range starts {
+		if s.name == "options" {
+			if k+1 < len(starts) {
+				return s.body, starts[k+1].at
+			}
+			return s.body, len(text)
+		}
+	}
+	return 0, len(text)
+}
+
+// nextLabel returns the label after label: b after a, 2 after 1.
+func nextLabel(label string) string {
+	if r := label[0]; r >= 'a' && r <= 'z' {
+		return string(r + 1)
+	}
+	n, _ := strconv.Atoi(label)
+	return strconv.Itoa(n + 1)
+}
+
 // optionWords tidies an option's words: its first sentence, on one line,
-// without the joining word or punctuation that ends it.
+// without control characters or the joining word or punctuation that
+// ends it.
 func optionWords(words string) string {
 	if end := optionEndRe.FindStringIndex(words); end != nil {
 		words = words[:end[0]]
 	}
-	words = strings.Join(strings.Fields(words), " ")
-	words = strings.TrimRight(words, ",;:. ")
+	words = strings.TrimRight(strings.Join(strings.Fields(controlRe.ReplaceAllString(words, " ")), " "), ",;:. ")
 	words = strings.TrimSuffix(strings.TrimSuffix(words, " and"), " or")
-	return strings.TrimRight(words, ",;: ")
-}
-
-// labelledOptions finds the labels of a question's options by docket's
-// rule, with the words that follow each up to the next label or the end
-// of the sentence.
-func labelledOptions(text string) []Option {
-	marks := optionMarkRe.FindAllStringSubmatchIndex(text, -1)
-	label := func(m []int) string { return text[m[2]:m[3]] }
-	for _, first := range []string{"a", "1"} {
-		var found [][]int
-		want := first
-		for _, m := range marks {
-			if label(m) == want {
-				found = append(found, m)
-				if r := want[0]; r >= 'a' && r <= 'z' {
-					want = string(r + 1)
-				} else {
-					n, _ := strconv.Atoi(want)
-					want = strconv.Itoa(n + 1)
-				}
-			}
-		}
-		if len(found) < 2 {
-			continue
-		}
-		options := make([]Option, len(found))
-		for k, m := range found {
-			words := text[m[1]:]
-			if next := optionMarkRe.FindStringIndex(words); next != nil {
-				words = words[:next[0]]
-			}
-			options[k] = Option{Label: label(m), Words: optionWords(words)}
-		}
-		return options
-	}
-	return nil
+	return strings.TrimRight(words, ",;:. ")
 }

@@ -1135,7 +1135,7 @@ the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
 `docket answer`, `a` and `y` run `docket answer`, and `c` runs
 `docket clear`. On a question that offers lettered or numbered options,
 `a` and `y` first ask which option the answer chose, and `docket answer`
-records it with `--option "<label>: <words>"`, or `--no-option`. Each
+records it with `--option <label>`, or `--no-option`. Each
 entry's line names its item and id, such as `restart q1`.
 
 After the person answers or reverses an entry on the page, the page types

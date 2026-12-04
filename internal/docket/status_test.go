@@ -1414,29 +1414,37 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 }
 
 func TestQuestionOptionsFollowsDocketsRule(t *testing.T) {
+	// The same cases as docket's test of question_options, which must
+	// agree with this one.
 	cases := []struct {
 		text string
 		want []Option
 	}{
-		{"Where? Options: (a) no placement; (b) place in Personal. I recommend (a), medium confidence.",
+		{"Where should the list of people go? Context: it has no place in the tree. Options: (a) no " +
+			"placement; (b) place in Personal. I recommend (a), medium confidence.",
 			[]Option{{"a", "no placement"}, {"b", "place in Personal"}}},
 		{"Which? (1) merge now, (2) wait for CI, or (3) drop it.",
 			[]Option{{"1", "merge now"}, {"2", "wait for CI"}, {"3", "drop it"}}},
 		{"Offered (a) one and (b) two", []Option{{"a", "one"}, {"b", "two"}}},
-		// Each label is the first of its kind after the one before it, as
-		// docket answer counts them.
-		{"(a) x. Then (c) y, (b) z.", []Option{{"a", "x"}, {"b", "z"}}},
-		// A question's background can quote another question's options
-		// before its own. The words come from its "Options:" part, and each
-		// label's first mention there.
-		{"Mike answered (a) 'no placement' and (b) 'place'. Options: (a) refuse, checked; (b) warn; (c) rule " +
-			"text only. The advantage of (a) is that it is checked. I recommend (a), medium confidence.",
-			[]Option{{"a", "refuse, checked"}, {"b", "warn"}, {"c", "rule text only"}}},
-		{"Context: x. Options: (a) keep it: faster, but stale. (b) drop it: slower.",
-			[]Option{{"a", "keep it: faster, but stale"}, {"b", "drop it: slower"}}},
+		// A mark inside a word is no option.
+		{"Should f(a) call g(b)? Context: it is slow.", nil},
+		{"See https://x/wiki/Foo_(1) and Foo_(2). Merge?", nil},
+		// Labels must follow one another.
+		{"(a) x. Then (c) y, (b) z.", nil},
+		{"(1) one (3) three", nil},
 		{"Only (a) here.", nil},
-		{"(b) then (c).", nil},
-		{"Merge #12?", nil},
+		// With an "Options:" part, only that part offers options: not the
+		// background before it, and not the recommendation after it.
+		{"Background: Mike answered (a) 'no placement' and (b) 'place'. Options: (a) refuse; (b) warn. " +
+			"I recommend (a), see note (c) of the RFC, medium confidence.",
+			[]Option{{"a", "refuse"}, {"b", "warn"}}},
+		// Without one, the longest run counts, the first when two are as long.
+		{"He answered (a) x and (b) y. The options are (a) refuse, checked. The advantage of (a) is that " +
+			"(b) warn; (c) rule text only.",
+			[]Option{{"a", "is that"}, {"b", "warn"}, {"c", "rule text only"}}},
+		// Control characters in a question's text do not reach an option's words.
+		{"Options: (a) keep\x07 it (b) drop", []Option{{"a", "keep it"}, {"b", "drop"}}},
+		{"Which? (a) (b). Recommended: (b), low confidence.", []Option{{"a", ""}, {"b", ""}}},
 	}
 	for _, c := range cases {
 		if got := QuestionOptions(c.text); !slices.Equal(got, c.want) {
@@ -1479,7 +1487,7 @@ func TestAnAnswerToAQuestionWithOptionsAsksWhichOptionItChose(t *testing.T) {
 	if a := v.Key("x"); a != PageNone || !strings.Contains(bar(200), "which option") {
 		t.Errorf("x: %v %q", a, bar(200))
 	}
-	if a := v.Key("a"); a != PageRun || args() != "answer|--option|a: no placement|--|restart|q2|1 no" ||
+	if a := v.Key("a"); a != PageRun || args() != "answer|--option|a|--|restart|q2|1 no" ||
 		!v.Request().Tell || v.Request().Entry.ID != "q2" {
 		t.Errorf("a: %v %+v", a, v.Request())
 	}
@@ -1508,19 +1516,19 @@ func TestYOnAQuestionWithOptionsAsksWhichOptionTheRecommendationIs(t *testing.T)
 		t.Fatalf("y ran docket before the option was chosen: %v %+v", a, v.Request())
 	}
 	if a := v.Key("a"); a != PageRun ||
-		strings.Join(v.Request().Args, "|") != "answer|--option|a: no placement|--|restart|q2|Accepted the recommendation: (a)" {
+		strings.Join(v.Request().Args, "|") != "answer|--option|a|--|restart|q2|Accepted the recommendation: (a)" {
 		t.Errorf("y then a: %v %+v", a, v.Request())
 	}
 }
 
-func TestAnOptionWithNoWordsIsNamedByItsLabel(t *testing.T) {
+func TestAnOptionWithNoWordsIsChosenByItsLabel(t *testing.T) {
 	v := NewPageView("restart")
 	text := "Which? (a) (b). Recommended: (b), low confidence."
 	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
 		Kind: KindQuestion, Recommended: Recommendation(text), Options: QuestionOptions(text)}}})
 	v.Key("y")
 	if a := v.Key("b"); a != PageRun ||
-		strings.Join(v.Request().Args, "|") != "answer|--option|b: (b)|--|restart|q2|Accepted the recommendation: (b)" {
+		strings.Join(v.Request().Args, "|") != "answer|--option|b|--|restart|q2|Accepted the recommendation: (b)" {
 		t.Errorf("b: %v %+v", a, v.Request())
 	}
 }
