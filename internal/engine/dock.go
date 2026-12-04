@@ -312,14 +312,14 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 		bayIDs = append(bayIDs, bay.ID)
 	}
 
-	// Manifest pass: archive + remove each bay. On the success
-	// path we discard the returned window IDs because DockCloseFinish
-	// kills every window in the session. On a
-	// failure mid-loop we use them to kill just the windows
-	// for bays that *were* removed from the manifest, so we don't
-	// leave orphaned tmux windows with no manifest reference.
-	// Without force, every bay is checked before any is closed, so that a
-	// refusal leaves the dock as it was.
+	// Every bay is checked before any is closed, so that a refusal leaves
+	// the dock as it was. A review running in a bay refuses even a forced
+	// close.
+	for _, bayID := range bayIDs {
+		if err := e.checkWorktreeClose(dock.FindBayByID(bayID), dock); err != nil {
+			return fmt.Errorf("bay %q: %w", bayID, err)
+		}
+	}
 	if !force {
 		for _, bayID := range bayIDs {
 			bay := dock.FindBayByID(bayID)
@@ -335,7 +335,14 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 		}
 	}
 
+	// Manifest pass: archive + remove each bay. On the success
+	// path we discard the returned window IDs because DockCloseFinish
+	// kills every window in the session. On a
+	// failure mid-loop we use them to kill just the windows
+	// for bays that *were* removed from the manifest, so we don't
+	// leave orphaned tmux windows with no manifest reference.
 	var removed []closeBayResult
+	var closed []string
 	flush := e.batchClosed()
 	for _, bayID := range bayIDs {
 		result, err := e.closeBayState(name, bayID, force)
@@ -352,18 +359,17 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 				// Sync tmux state with the manifest mutations we already
 				// did before bailing out — otherwise the bays we
 				// closed earlier in the loop would have orphan windows.
-				var closed []string
-				for i, r := range removed {
+				for _, r := range removed {
 					e.killWindowsOf(r.owner, r.windowIDs, e.ensurePlaceholderIfLastWindow)
-					closed = append(closed, bayIDs[i])
 				}
 				if len(closed) > 0 {
-					return fmt.Errorf("closed %s, then stopped at bay %q, which changed while the dock was closed: %w", strings.Join(closed, ", "), bayID, err)
+					return fmt.Errorf("closed %s, then stopped at bay %q: %w", strings.Join(closed, ", "), bayID, err)
 				}
 				return fmt.Errorf("bay %q: %w", bayID, err)
 			}
 		}
 		removed = append(removed, result)
+		closed = append(closed, bayID)
 	}
 	flush()
 

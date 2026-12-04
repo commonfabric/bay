@@ -2236,8 +2236,9 @@ second pane for each surface.
 
 `bay doctor` reports a dock whose session does not have the record's
 marker. `bay dock close --force` closes a dock's whole session by name in
-any of these states. Without `--force`, `bay dock close` checks every bay
-before it closes any, and is refused, with nothing changed, when one bay
+any of these states. `bay dock close` checks every bay before it closes
+any. A review running in one of them refuses it, even with `--force`.
+Without `--force`, it is also refused, with nothing changed, when one bay
 would be refused by `bay close`. With `--force`, a bay whose panes bay
 cannot show to be its own is not closed as `bay close` closes a bay: its
 worktree and branch stay on disk, and the bay is put in the archive marked
