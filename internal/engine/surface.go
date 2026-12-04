@@ -375,8 +375,20 @@ func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 		owner = dockSurfaceOwner(dock, s)
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
 			windowIDToKill = s.Tmux.WindowID
-			if state := e.standing(owner, owner.Panes); state.refused() {
+			switch state := e.standing(owner, owner.Panes); state {
+			case idsOfAnotherSession, idsUnanswered:
 				return refusal(what, dock, state)
+			case idsHold:
+				// The window is killed before the record changes, so
+				// that nothing changes when tmux finds it not to be the
+				// surface's. A window that this process runs in is
+				// killed after, because the kill ends this process.
+				if !e.runsIn([]string{windowIDToKill}, "") {
+					if why := e.killWindowsOf(owner, []string{windowIDToKill}, nil); why != leftNone {
+						return stopped(what, dock, why, nil)
+					}
+					windowIDToKill = ""
+				}
 			}
 		}
 		return dock.RemoveDockSurface(surfaceName)
@@ -413,6 +425,60 @@ func (e *Engine) surfaceKill(bay *manifest.Bay, s *manifest.Surface) (windowID, 
 	return s.Tmux.WindowID, "", nil
 }
 
+// killSurfaceFirst kills the pane or window of a surface before its close
+// changes the record, and reports whether it did, so that a close changes
+// nothing when tmux finds the pane not to be the surface's. It leaves to the
+// close a home surface, whose close may end the dock's session, and a pane or
+// window that this process runs in, because the kill ends this process.
+func (e *Engine) killSurfaceFirst(dockName, bayID, surfaceName, what string) (killed bool, err error) {
+	m, err := e.LoadManifest()
+	if err != nil {
+		return false, nil
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return false, nil
+	}
+	bay := dock.FindBayByID(bayID)
+	if bay == nil || manifest.IsHomeBay(bay) {
+		return false, nil
+	}
+	s := bay.FindSurface(surfaceName)
+	if s == nil || s.Tmux == nil || s.Tmux.WindowID == "" {
+		return false, nil
+	}
+	owner := bayOwner(dock, bay)
+	switch state := e.standing(owner, surfacePanes(bayID, []manifest.Surface{*s})); state {
+	case idsOfNoSession:
+		return false, nil
+	case idsOfAnotherSession, idsUnanswered:
+		return false, refusal(what, dock, state)
+	}
+	windowID, paneID, err := e.surfaceKill(bay, s)
+	if err != nil {
+		return false, err
+	}
+	if windowID == "" {
+		return false, nil
+	}
+	if paneID != "" {
+		if e.runsIn(nil, paneID) {
+			return false, nil
+		}
+		if _, err := e.Tmux.KillPaneOf(owner, windowID, paneID); leftBy(err) != leftNone {
+			return false, stopped(what, dock, leftBy(err), nil)
+		}
+		return true, nil
+	}
+	if e.runsIn([]string{windowID}, "") {
+		return false, nil
+	}
+	if why := e.killWindowsOf(owner, []string{windowID}, e.ensureHomeIfLastWindow); why != leftNone {
+		return false, stopped(what, dock, why, nil)
+	}
+	return true, nil
+}
+
 // SurfaceClose removes a surface from a bay.
 //
 // The manifest update happens BEFORE the destructive tmux kill so that
@@ -433,7 +499,12 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 	homeSurface := false
 	dismissDock := false
 
-	err := e.withManifest(func(m *manifest.Manifest) error {
+	killed, err := e.killSurfaceFirst(dockName, bayID, surfaceName, what)
+	if err != nil {
+		return err
+	}
+
+	err = e.withManifest(func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -449,6 +520,10 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 			}
 		}
 		s := bay.FindSurface(surfaceName)
+		if s == nil && killed {
+			// Another command removed it after its pane was killed.
+			return nil
+		}
 		if s == nil {
 			return fmt.Errorf("surface %q not found in bay %q", surfaceName, bayID)
 		}
@@ -458,7 +533,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 		// is changed when the recorded pane cannot be shown to be the
 		// surface's.
 		owner = bayOwner(dock, bay)
-		if s.Tmux != nil && s.Tmux.WindowID != "" {
+		if s.Tmux != nil && s.Tmux.WindowID != "" && !killed {
 			switch state := e.standing(owner, surfacePanes(bayID, []manifest.Surface{*s})); state {
 			case idsOfAnotherSession, idsUnanswered:
 				return refusal(what, dock, state)
@@ -505,9 +580,8 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 		return err
 	}
 
-	// Manifest is saved. Now do the destructive tmux work — bay may die
-	// mid-call if it's running in the pane being killed, but the
-	// user-visible state is already correct.
+	// Manifest is saved. A pane that this process runs in is killed now,
+	// after the record: the kill may end this process.
 	if dismissDock {
 		e.warnLeftOpen(what, dockName, e.killSessionOf(owner))
 		return nil

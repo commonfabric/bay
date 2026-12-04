@@ -461,6 +461,12 @@ type removal struct {
 	agreed, losesFiles bool
 	// gone says that the worktree was removed before.
 	gone bool
+	// killFirst kills the windows of a bay that is not the home bay before
+	// anything is removed, unless this process runs in one of them. keep
+	// and own are then as for killWindowsOf and bayClose.
+	killFirst bool
+	keep      func(session, windowID string)
+	own       func(windowID string) bool
 }
 
 // closeBayStateConfirmed closes a bay's state in the way how says.
@@ -683,6 +689,30 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		_ = store.RemoveEmptyFolder(dock.EffectiveWorktreeDir())
 	}
 
+	// The windows are killed after the worktree is removed and before the
+	// bay leaves the record, so that the record keeps a bay whose windows
+	// tmux finds not to be its own. A close that runs in one of them
+	// changes the record first, because the kill ends it.
+	var killed []string
+	if how.killFirst && len(windowIDs) > 0 && !e.runsIn(windowIDs, "") {
+		for _, id := range windowIDs {
+			if how.own != nil && !how.own(id) {
+				continue
+			}
+			if why := e.killWindowsOf(owner, []string{id}, how.keep); why != leftNone {
+				var done []string
+				if removes {
+					done = append(done, "removed its worktree")
+				}
+				if len(killed) > 0 {
+					done = append(done, "closed some of its windows")
+				}
+				return closeBayResult{}, stopped("the bay "+dockName+":"+bayID, dock, why, done)
+			}
+			killed = append(killed, id)
+		}
+	}
+
 	e.archive(dockName, bay)
 
 	// Remove from manifest atomically in case another command updated the dock.
@@ -701,6 +731,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	}); err != nil {
 		return closeBayResult{}, err
 	}
+	windowIDs = slices.DeleteFunc(windowIDs, func(id string) bool { return slices.Contains(killed, id) })
 	return closeBayResult{windowIDs: windowIDs, owner: owner}, nil
 }
 
@@ -1059,6 +1090,7 @@ func (e *Engine) BayClose(dockName, bayID string, force bool) error {
 // kill, only the windows it says are the bay's own are killed, and no
 // window is renamed.
 func (e *Engine) bayClose(dockName, bayID string, force bool, how removal, own func(windowID string) bool) error {
+	how.killFirst, how.own, how.keep = true, own, e.ensureHomeIfLastWindow
 	result, err := e.closeBayStateConfirmed(dockName, bayID, force, nil, how)
 	if err != nil {
 		return err
@@ -1240,7 +1272,7 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 	flush := e.batchClosed()
 	for _, t := range targets {
 		label := t.dock + ":" + t.id
-		result, closeErr := e.closeBayState(t.dock, t.id, force)
+		result, closeErr := e.closeBayStateConfirmed(t.dock, t.id, force, nil, removal{killFirst: true, keep: e.ensureHomeIfLastWindow})
 		if closeErr != nil {
 			skipped = append(skipped, label+" ("+closeErr.Error()+")")
 			continue
@@ -1343,7 +1375,7 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 			closeForce = force || forceHomeDismiss
 			additionalClosing = closingByDock[t.dock]
 		}
-		result, closeErr := e.closeBayStateWithAdditionalClosingWindows(t.dock, t.id, closeForce, additionalClosing)
+		result, closeErr := e.closeBayStateConfirmed(t.dock, t.id, closeForce, additionalClosing, removal{killFirst: true})
 		if closeErr != nil {
 			skipped = append(skipped, label+" ("+closeErr.Error()+")")
 			if !t.home {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -362,20 +364,36 @@ func TestClose_WithNoSession(t *testing.T) {
 
 // The session is the recorded one when a command reads it. tmux is then
 // restarted and a session is made by hand before the command changes tmux:
-// the tmux command checks again and changes nothing there. A close has
-// changed the record by then, and says that it closed no pane.
+// the tmux command checks again and changes nothing there. A close that
+// runs outside the pane it closes is refused, and the record keeps what it
+// had. A close that runs in that pane has changed the record by then, and
+// says that it closed no pane.
 func TestClose_SessionChangesBeforeTheKill(t *testing.T) {
-	cases := map[string]func(eng *Engine, a string) error{
-		"a pane":   func(eng *Engine, a string) error { return eng.SurfaceClose("labs", a, "sh", false) },
-		"a window": func(eng *Engine, a string) error { return eng.BayClose("labs", a, true) },
-		"a rename": func(eng *Engine, a string) error { return eng.BayRename("labs", a, "renamed") },
-		"a split": func(eng *Engine, a string) error {
+	cases := map[string]struct {
+		act    func(eng *Engine, a string) error
+		in     string // the surface of a that the command runs in, or ""
+		closes bool
+	}{
+		"a pane": {func(eng *Engine, a string) error { return eng.SurfaceClose("labs", a, "sh", false) }, "", true},
+		"a pane, from inside it": {func(eng *Engine, a string) error {
+			return eng.SurfaceClose("labs", a, "sh", false)
+		}, "sh", true},
+		"a window": {func(eng *Engine, a string) error { return eng.BayClose("labs", a, true) }, "", true},
+		"a window, from inside it": {func(eng *Engine, a string) error {
+			return eng.BayClose("labs", a, true)
+		}, "agent", true},
+		"a rename": {func(eng *Engine, a string) error { return eng.BayRename("labs", a, "renamed") }, "", false},
+		"a split": {func(eng *Engine, a string) error {
 			return eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: a, Type: manifest.SurfaceTypeShell, Name: "more", SplitDir: "h"})
-		},
+		}, "", false},
 	}
-	for name, act := range cases {
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			eng, mock, a, _, warnings := staleFixture(t)
+			if c.in != "" {
+				runIn(t, eng, surfaceOf(t, eng, a, c.in).Tmux.PaneID)
+			}
+			record := recordOf(t, eng)
 			var before []string
 			mock.OnOwned = func(string, tmux.Owner) {
 				if before == nil {
@@ -383,8 +401,32 @@ func TestClose_SessionChangesBeforeTheKill(t *testing.T) {
 					before = tmuxState(t, mock, "labs")
 				}
 			}
-			if err := act(eng, a); err != nil {
-				t.Fatal(err)
+			err := c.act(eng, a)
+			switch {
+			case c.closes && c.in == "":
+				if !refused(err) {
+					t.Errorf("the close was not refused: %v", err)
+				}
+				if now := recordOf(t, eng); now != record {
+					t.Errorf("the record was %s, and after the close %s", record, now)
+				}
+				if warnings.Len() > 0 {
+					t.Errorf("warnings: %q", warnings.String())
+				}
+			case c.closes:
+				if err != nil {
+					t.Fatal(err)
+				}
+				if recordOf(t, eng) == record {
+					t.Errorf("the record did not change")
+				}
+				if warnings.Len() == 0 {
+					t.Errorf("no warning")
+				}
+			default:
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			if before == nil {
 				t.Fatal("the command ran no checked tmux command")
@@ -398,9 +440,6 @@ func TestClose_SessionChangesBeforeTheKill(t *testing.T) {
 			// The split makes a window of its own.
 			if made := len(after) - len(before); made != 0 && !(name == "a split" && made == 1) {
 				t.Errorf("tmux had %v, and after %s %v", before, name, after)
-			}
-			if closes := name == "a pane" || name == "a window"; closes != (warnings.Len() > 0) {
-				t.Errorf("warnings: %q", warnings.String())
 			}
 		})
 	}
@@ -717,6 +756,143 @@ func TestTwoBaysRecordedWithTheSameIDs(t *testing.T) {
 	actsOn(t, eng, mock, twin, warnings)
 }
 
+// failingRemoval is the git stand-in with a worktree removal that fails.
+type failingRemoval struct{ *git.Mock }
+
+func (failingRemoval) RemoveWorktree(string, string, bool) error {
+	return errors.New("the removal failed")
+}
+
+// A worktree removal that fails stops the close before any window is
+// killed: the bay stays recorded with its windows.
+func TestBayClose_FailedRemovalKillsNothing(t *testing.T) {
+	eng, _ := testEngine(t)
+	mock := eng.Tmux.(*tmux.Mock)
+	made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.Git = failingRemoval{eng.Git.(*git.Mock)}
+	before := tmuxState(t, mock, "labs")
+	if err := eng.BayClose("labs", made.ID, false); err == nil || !strings.Contains(err.Error(), "the removal failed") {
+		t.Fatalf("BayClose: %v", err)
+	}
+	if after := tmuxState(t, mock, "labs"); !slices.Equal(before, after) {
+		t.Errorf("tmux had %v, and after the failed close %v", before, after)
+	}
+	if surfaceOf(t, eng, made.ID, "agent") == nil {
+		t.Errorf("the bay left the record")
+	}
+}
+
+// A close whose kill tmux refuses after the worktree was removed says so,
+// and the record keeps the bay.
+func TestBayClose_RefusedAfterTheRemovalSaysSo(t *testing.T) {
+	eng, mock, a, _, _ := staleFixture(t)
+	record := recordOf(t, eng)
+	mock.OnOwned = func(string, tmux.Owner) { byHand(t, mock, "by-hand") }
+	err := eng.BayClose("labs", a, true)
+	if !refused(err) || !strings.Contains(err.Error(), "removed its worktree") || strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("BayClose: %v", err)
+	}
+	if now := recordOf(t, eng); now != record {
+		t.Errorf("the record was %s, and after the close %s", record, now)
+	}
+}
+
+// A dock-level surface close kills the window before the record changes,
+// and a kill that tmux refuses changes nothing. A close that runs in the
+// window changes the record first.
+func TestDockSurfaceClose_KillsBeforeTheRecordUnlessItRunsInTheWindow(t *testing.T) {
+	for name, inside := range map[string]bool{"outside the window": false, "inside the window": true} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			mock := eng.Tmux.(*tmux.Mock)
+			if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.DockEditorAdd("labs", "vi", "/tmp"); err != nil {
+				t.Fatal(err)
+			}
+			m, _ := eng.LoadManifest()
+			editor := *m.FindDock("labs").FindDockSurface("edit").Tmux
+			if inside {
+				runIn(t, eng, editor.PaneID)
+			}
+			kills := 0
+			mock.OnKill = func(method, target string) {
+				kills++
+				m, _ := manifest.Load(eng.manifestPath)
+				if recorded := m.FindDock("labs").FindDockSurface("edit") != nil; recorded == inside {
+					t.Errorf("at %s(%s) the editor is recorded: %v", method, target, recorded)
+				}
+			}
+			if err := eng.DockSurfaceClose("labs", "edit"); err != nil {
+				t.Fatal(err)
+			}
+			if kills != 1 {
+				t.Errorf("%d kills, want 1", kills)
+			}
+		})
+	}
+	t.Run("refused at the kill", func(t *testing.T) {
+		eng, _ := testEngine(t)
+		mock := eng.Tmux.(*tmux.Mock)
+		if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.DockEditorAdd("labs", "vi", "/tmp"); err != nil {
+			t.Fatal(err)
+		}
+		record := recordOf(t, eng)
+		mock.OnOwned = func(string, tmux.Owner) { byHand(t, mock, "by-hand") }
+		if err := eng.DockSurfaceClose("labs", "edit"); !refused(err) {
+			t.Errorf("the close was not refused: %v", err)
+		}
+		if now := recordOf(t, eng); now != record {
+			t.Errorf("the record was %s, and after the close %s", record, now)
+		}
+	})
+}
+
+// ancestorsOf follows the parents of a process up to the first process.
+func TestAncestorsOf(t *testing.T) {
+	procs := []occupant.Process{{PID: 1, PPID: 0}, {PID: 50, PPID: 1}, {PID: 60, PPID: 50}, {PID: 70, PPID: 60}, {PID: 80, PPID: 50}}
+	got := ancestorsOf(70, procs)
+	if want := map[int]bool{70: true, 60: true, 50: true}; !maps.Equal(got, want) {
+		t.Errorf("ancestorsOf(70) = %v, want %v", got, want)
+	}
+	// A loop in the table ends the walk.
+	if got := ancestorsOf(5, []occupant.Process{{PID: 5, PPID: 6}, {PID: 6, PPID: 5}}); len(got) != 2 {
+		t.Errorf("ancestorsOf in a loop = %v", got)
+	}
+}
+
+// When the processes cannot be read, a close changes the record first, as
+// one that runs in the pane does.
+func TestClose_ProcessesUnreadableChangesTheRecordFirst(t *testing.T) {
+	eng, _ := testEngine(t)
+	eng.ancestors = func() (map[int]bool, error) { return nil, errors.New("ps failed") }
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+		t.Fatal(err)
+	}
+	mock := eng.Tmux.(*tmux.Mock)
+	kills := 0
+	mock.OnKill = func(method, target string) {
+		kills++
+		m, _ := manifest.Load(eng.manifestPath)
+		if m.FindDock("labs").FindBayByID("b1001") != nil {
+			t.Errorf("at %s(%s) the bay is still recorded", method, target)
+		}
+	}
+	if err := eng.BayClose("labs", "b1001", true); err != nil {
+		t.Fatal(err)
+	}
+	if kills == 0 {
+		t.Errorf("no kill")
+	}
+}
+
 // A dock-level surface is closed in the recorded session, and also in a
 // session with another ID when its pane has its mark.
 func TestDockSurfaceClose_ClosesItsOwnWindow(t *testing.T) {
@@ -857,29 +1033,44 @@ func TestClose_TmuxDoesNotAnswer(t *testing.T) {
 			t.Errorf("tmux had %v, and after the closes %v", before, after)
 		}
 	})
-	t.Run("at the kill", func(t *testing.T) {
-		eng, _ := testEngine(t)
-		mock := eng.Tmux.(*tmux.Mock)
-		warnings := &bytes.Buffer{}
-		eng.Stderr = warnings
-		made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: made.ID, Type: manifest.SurfaceTypeShell, Name: "sh", SplitDir: "v"}); err != nil {
-			t.Fatal(err)
-		}
-		eng.Tmux = unanswering{Mock: mock, kill: true}
-		if err := eng.SurfaceClose("labs", made.ID, "sh", false); err != nil {
-			t.Fatal(err)
-		}
-		if err := eng.BayClose("labs", made.ID, true); err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.Count(warnings.String(), "tmux did not answer"); got != 2 {
-			t.Errorf("warnings: %q", warnings.String())
-		}
-	})
+	// A close that runs outside the panes it closes kills them before the
+	// record changes: a kill without an answer stops it, and the record
+	// keeps what it closes. One that runs in them changes the record first,
+	// and warns.
+	for name, inside := range map[string]bool{"at the kill": false, "at the kill, from inside": true} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			mock := eng.Tmux.(*tmux.Mock)
+			warnings := &bytes.Buffer{}
+			eng.Stderr = warnings
+			made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: made.ID, Type: manifest.SurfaceTypeShell, Name: "sh", SplitDir: "v"}); err != nil {
+				t.Fatal(err)
+			}
+			if inside {
+				runIn(t, eng, surfaceOf(t, eng, made.ID, "sh").Tmux.PaneID)
+			}
+			record := recordOf(t, eng)
+			eng.Tmux = unanswering{Mock: mock, kill: true}
+			err = eng.SurfaceClose("labs", made.ID, "sh", false)
+			if inside {
+				if err != nil || !strings.Contains(warnings.String(), "tmux did not answer") {
+					t.Errorf("SurfaceClose: %v; warnings %q", err, warnings.String())
+				}
+				return
+			}
+			var no *NotOwnerError
+			if !errors.As(err, &no) || !no.Unanswered || !strings.Contains(err.Error(), "may be closed or open") {
+				t.Errorf("SurfaceClose: %v", err)
+			}
+			if now := recordOf(t, eng); now != record {
+				t.Errorf("the record was %s, and after the close %s", record, now)
+			}
+		})
+	}
 }
 
 // recordOfSession is the session ID the record has for labs.
