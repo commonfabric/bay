@@ -952,6 +952,10 @@ func finisher(eng *engine.Engine, sys occupant.System, closed func(row, named st
 func finishWith(f docket.Finish, closeOne func(item string, b docket.FinishBay) error) (note string, err error) {
 	var left []string
 	for _, b := range f.Bays {
+		if b.Refused && b.Found != nil {
+			left = append(left, b.Ref+" is left: "+b.Found.Detail)
+			continue
+		}
 		if b.Found != nil && b.Found.Kind == manifest.BlockError {
 			left = append(left, b.Ref+" could not be checked, so it is left")
 			continue

@@ -592,3 +592,23 @@ func TestARefusedCloseAsksNothing(t *testing.T) {
 		}
 	})
 }
+
+// silentTmux is the tmux stand-in with a tmux that does not answer the
+// session option read.
+type silentTmux struct{ *tmux.Mock }
+
+func (silentTmux) GetSessionOption(string, string) (string, error) {
+	return "", errors.New("tmux show-options: signal: killed")
+}
+
+// bay doctor says that tmux did not answer, not that the session is not
+// tagged.
+func TestDoctorSaysTmuxDidNotAnswer(t *testing.T) {
+	eng, _, _ := askingEngine(t)
+	eng.Tmux = silentTmux{eng.Tmux.(*tmux.Mock)}
+	m, _ := eng.LoadManifest()
+	var out bytes.Buffer
+	if checkSessionMarker(eng, m.FindDock("labs"), &out) || !strings.Contains(out.String(), "tmux did not answer") || strings.Contains(out.String(), "not tagged") {
+		t.Errorf("%q", out.String())
+	}
+}
