@@ -1864,11 +1864,14 @@ behind a single setup prompt because they only work as a unit.
 Setups before this one marked the agent's window. Running `bay setup`
 again replaces those hooks. In bay's commands in the Claude and
 Antigravity hooks and in the Codex `notify` entry, only the tmux call
-changes, and anything you added around it stays. The `after-select-window`
-line in `~/.tmux.conf`, and any other hook line of bay's that changes
-`@bay-waiting`, is replaced, and the running tmux server loses those
-hooks too. If you commented such a line out, setup leaves the hooks off
-and says so. A Codex `notify` entry of your own
+changes, and anything you added around it stays. Bay's old
+`after-select-window` line in `~/.tmux.conf` is replaced, and the running
+tmux server loses that hook too. Only the exact lines bay has written are
+replaced; hooks of your own stay, even when they change `@bay-waiting`. If
+you commented one of bay's lines out, setup leaves the hooks off and says
+so. If a hook of your own uses index 90 of one of these hooks, setup
+leaves it, does not set bay's there, and says so. The hooks need tmux
+3.0a or later; with an older tmux, setup leaves them off and says so. A Codex `notify` entry of your own
 is left as it is. Until setup runs again the old hooks keep working,
 because a pane without a mark of its own reads its window's.
 

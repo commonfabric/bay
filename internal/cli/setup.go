@@ -460,6 +460,20 @@ var bayClearWaitingHooks = tmux.ClearWaitingHooks
 // marks only the window seen, and setup replaces it.
 const legacyClearWaitingHook = `set-hook -ag after-select-window 'set-window-option @bay-waiting 0'`
 
+// staleClearWaitingHooks are the lines of tmux configuration that bay has
+// written to remove waiting marks and no longer writes: legacyClearWaitingHook,
+// and the lines of test builds of the waiting mark per pane. Setup replaces
+// these lines, and only these, in tmux.conf and in the running server.
+var staleClearWaitingHooks = []string{
+	legacyClearWaitingHook,
+	`set-hook -ag after-select-window 'set-option -wu @bay-waiting'`,
+	`set-hook -ag after-select-window 'set-option -pu @bay-waiting'`,
+	`set-hook -ag after-select-pane 'set-option -pu @bay-waiting'`,
+	`set-hook -ag session-window-changed 'if-shell -F "#{window_active_clients}" "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"'`,
+	`set-hook -ag after-select-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`,
+	`set-hook -ag after-kill-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`,
+}
+
 // bayStatusLineMarker tags the tmux status-right block bay installs.
 const bayStatusLineMarker = "# Bay status line"
 
@@ -1182,7 +1196,37 @@ var (
 	tmuxSourceFileFn    = tmuxSourceFile
 	tmuxApplyLinesFn    = tmuxApplyLines
 	tmuxServerHooksFn   = tmuxServerHooks
+	// tmuxSupportsClearHooksFn reports whether tmux can run
+	// bayClearWaitingHooks.
+	tmuxSupportsClearHooksFn = tmuxSupportsClearHooks
 )
+
+// minClearHooksTmux is the oldest tmux whose hooks are lists set by index
+// and that has the after-kill-pane hook.
+const minClearHooksTmux = "3.0a"
+
+// clearHooksVersion matches the versions of tmux, as `tmux -V` prints
+// them, from minClearHooksTmux on.
+var clearHooksVersion = regexp.MustCompile(`^tmux (master|(next-|openbsd-)?([4-9]|[1-9][0-9]+|3\.0[a-z]|3\.([1-9]|[1-9][0-9]+))([^0-9].*)?)$`)
+
+// tmuxSupportsClearHooks reports whether the installed tmux is
+// minClearHooksTmux or later and, when a server runs, whether it knows the
+// format #{window_active_clients}, which the hooks test.
+func tmuxSupportsClearHooks() bool {
+	out, err := exec.Command("tmux", "-V").Output()
+	if err != nil || !clearHooksVersion.MatchString(strings.TrimSpace(string(out))) {
+		return false
+	}
+	if !tmuxServerRunningFn() {
+		return true
+	}
+	clients, err := exec.Command("tmux", "display-message", "-p", "#{window_active_clients}").Output()
+	if err != nil {
+		return true
+	}
+	_, err = strconv.Atoi(strings.TrimSpace(string(clients)))
+	return err == nil
+}
 
 // tmuxServerHooks is the running tmux server's global hooks, as show-hooks
 // prints them.
@@ -1631,7 +1675,14 @@ func installReadySignaling(reader *bufio.Reader) {
 	}
 
 	tmuxPath, tmuxContent := loadTmuxConf()
+	serverChanges, serverTaken := serverHookChanges()
+	if taken := slices.Concat(confHookConflicts(tmuxContent), serverTaken); len(taken) > 0 {
+		slices.Sort(taken)
+		fmt.Printf("Hooks of your own are at the index bay uses (%s), so setup leaves those and does not set bay's there: %s\n", strconv.Itoa(tmux.ClearWaitingHookIndex), strings.Join(slices.Compact(taken), ", "))
+	}
 	switch {
+	case !tmuxSupportsClearHooksFn():
+		fmt.Printf("bay's tmux hooks that remove waiting marks need tmux %s or later, with the format #{window_active_clients}; setup leaves them off.\n", minClearHooksTmux)
 	case tmuxClearHooksTurnedOff(tmuxContent):
 		fmt.Printf("A hook of bay's that removes waiting marks is commented out in %s, so setup leaves those hooks off. A waiting mark then stays until the docket view shows its window or, for Claude, a prompt arrives.\n", tmuxPath)
 	case !tmuxClearHooksInstalled(tmuxContent):
@@ -1639,7 +1690,7 @@ func installReadySignaling(reader *bufio.Reader) {
 			label: "tmux auto-clear hooks → " + tmuxPath,
 			write: writeTmuxClearHook,
 		})
-	case len(serverHookChanges()) > 0:
+	case len(serverChanges) > 0:
 		pending = append(pending, item{
 			label: "tmux auto-clear hooks → the running tmux server",
 			write: applyServerHookChanges,
@@ -2405,46 +2456,66 @@ func writeCodexNotify(configPath string) error {
 	return os.WriteFile(configPath, []byte(newContent), 0o644)
 }
 
-// isBayWaitingHookLine reports whether a line of tmux.conf, without a
-// comment sign, sets a hook that changes @bay-waiting: one of
-// bayClearWaitingHooks, or a line an earlier setup wrote.
-func isBayWaitingHookLine(text string) bool {
-	return strings.HasPrefix(text, "set-hook") && strings.Contains(text, "@bay-waiting")
-}
-
-// staleTmuxClearHook reports whether a line of tmux.conf sets a hook that
-// changes @bay-waiting and is not one of bayClearWaitingHooks.
+// staleTmuxClearHook reports whether a line of tmux.conf is one of
+// staleClearWaitingHooks.
 func staleTmuxClearHook(line string) bool {
-	text := strings.TrimSpace(line)
-	return isBayWaitingHookLine(text) && !slices.Contains(bayClearWaitingHooks, text)
+	return slices.Contains(staleClearWaitingHooks, strings.TrimSpace(line))
 }
 
 // tmuxClearHooksInstalled reports whether the tmux.conf text has bay's
-// hooks block with each of bayClearWaitingHooks, and no other line that
-// sets a hook changing @bay-waiting.
+// hooks block with each of bayClearWaitingHooks that it can hold, and none
+// of staleClearWaitingHooks.
 func tmuxClearHooksInstalled(content string) bool {
 	if !hasMarkerLine(content, bayHooksMarker) {
 		return false
 	}
+	taken := confHookConflicts(content)
 	for _, hook := range bayClearWaitingHooks {
-		if !hasMarkerLine(content, hook) {
+		if !hasMarkerLine(content, hook) && !slices.Contains(taken, hookSlot(hook)) {
 			return false
 		}
 	}
 	return !slices.ContainsFunc(strings.Split(content, "\n"), staleTmuxClearHook)
 }
 
-// tmuxClearHooksTurnedOff reports whether the tmux.conf text has a hook
-// that changes @bay-waiting commented out. Setup then leaves the select
-// hooks off.
+// tmuxClearHooksTurnedOff reports whether the tmux.conf text has one of the
+// hooks bay writes, or has written, to remove waiting marks commented out.
+// Setup then leaves those hooks off.
 func tmuxClearHooksTurnedOff(content string) bool {
 	for _, line := range strings.Split(content, "\n") {
 		text, commented := strings.CutPrefix(strings.TrimSpace(line), "#")
-		if commented && isBayWaitingHookLine(strings.TrimSpace(text)) {
+		text = strings.TrimSpace(text)
+		if commented && (slices.Contains(bayClearWaitingHooks, text) || slices.Contains(staleClearWaitingHooks, text)) {
 			return true
 		}
 	}
 	return false
+}
+
+// hookSlot is the hook name and index, such as after-select-pane[90], that
+// a line of bayClearWaitingHooks sets.
+func hookSlot(line string) string {
+	slot, _, _ := strings.Cut(tmux.ClearWaitingHookShown(line), " ")
+	return slot
+}
+
+// confHookConflicts are the slots of bayClearWaitingHooks that another line
+// of the tmux.conf text sets: a hook of the person's own at bay's index.
+// tmux.conf would set it after bay's, or bay's after it, so setup leaves
+// those slots to the person.
+func confHookConflicts(content string) []string {
+	var taken []string
+	for _, hook := range bayClearWaitingHooks {
+		slot := hookSlot(hook)
+		for _, line := range strings.Split(content, "\n") {
+			text := strings.TrimSpace(line)
+			if strings.HasPrefix(text, "set-hook") && text != hook && slices.Contains(strings.Fields(text), slot) {
+				taken = append(taken, slot)
+				break
+			}
+		}
+	}
+	return taken
 }
 
 // withTmuxClearHooks is the tmux.conf text with bay's hooks block holding
@@ -2456,9 +2527,10 @@ func withTmuxClearHooks(content string) string {
 	if strings.Contains(content, "\r\n") {
 		cr = "\r"
 	}
+	taken := confHookConflicts(content)
 	var missing []string
 	for _, hook := range bayClearWaitingHooks {
-		if !hasMarkerLine(content, hook) {
+		if !hasMarkerLine(content, hook) && !slices.Contains(taken, hookSlot(hook)) {
 			missing = append(missing, hook+cr)
 		}
 	}
@@ -2496,50 +2568,60 @@ func writeTmuxClearHook() error {
 }
 
 // serverHookChanges are the lines of tmux configuration that bring the
-// running tmux server's hooks up to date: each hook that changes
-// @bay-waiting and is not one of bayClearWaitingHooks is removed, such as
-// the hook of earlier setups, and each of bayClearWaitingHooks the server
-// lacks is set. They are none when no server runs or its hooks cannot be
-// read.
-func serverHookChanges() []string {
+// running tmux server's hooks up to date: each hook that one of
+// staleClearWaitingHooks set is removed by its index, and each of
+// bayClearWaitingHooks the server lacks is set. A hook of the person's own
+// is left alone; one at bay's index is returned in taken, and bay's hook
+// is then not set there. Both are none when no server runs or its hooks
+// cannot be read.
+func serverHookChanges() (changes, taken []string) {
 	if !tmuxServerRunningFn() {
-		return nil
+		return nil, nil
 	}
 	hooks, err := tmuxServerHooksFn()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	want := map[string]bool{}
+	// A stale line sets its hook at no index; the server shows it at one.
+	stale := map[string]bool{}
+	for _, line := range staleClearWaitingHooks {
+		rest := strings.TrimPrefix(line, "set-hook -ag ")
+		name, command, _ := strings.Cut(rest, " ")
+		stale[name+" "+strings.TrimSuffix(strings.TrimPrefix(command, "'"), "'")] = true
+	}
+	current := map[string]bool{}
 	for _, line := range bayClearWaitingHooks {
-		want[tmux.ClearWaitingHookShown(line)] = true
+		current[tmux.ClearWaitingHookShown(line)] = true
 	}
-	have := map[string]bool{}
-	var changes []string
-	for _, shown := range strings.Split(hooks, "\n") {
-		shown = strings.TrimSpace(shown)
-		if !strings.Contains(shown, "@bay-waiting") {
+	shown := map[string]string{} // slot to command
+	for _, line := range strings.Split(hooks, "\n") {
+		line = strings.TrimSpace(line)
+		slot, command, ok := strings.Cut(line, " ")
+		if !ok {
 			continue
 		}
-		if want[shown] {
-			have[shown] = true
-			continue
-		}
-		if name, _, ok := strings.Cut(shown, " "); ok && strings.Contains(name, "[") {
-			changes = append(changes, "set-hook -gu "+name)
+		shown[slot] = command
+		name, _, _ := strings.Cut(slot, "[")
+		if stale[name+" "+command] && !current[line] {
+			changes = append(changes, "set-hook -gu "+slot)
 		}
 	}
 	for _, line := range bayClearWaitingHooks {
-		if !have[tmux.ClearWaitingHookShown(line)] {
+		slot, command, _ := strings.Cut(tmux.ClearWaitingHookShown(line), " ")
+		switch have, ok := shown[slot]; {
+		case !ok:
 			changes = append(changes, line)
+		case have != command:
+			taken = append(taken, slot)
 		}
 	}
-	return changes
+	return changes, taken
 }
 
 // applyServerHookChanges applies serverHookChanges to the running tmux
 // server.
 func applyServerHookChanges() error {
-	if changes := serverHookChanges(); len(changes) > 0 {
+	if changes, _ := serverHookChanges(); len(changes) > 0 {
 		return tmuxApplyLinesFn(changes)
 	}
 	return nil
