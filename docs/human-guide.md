@@ -486,12 +486,12 @@ a minute after the item was closed, or 10 seconds when you closed it with
   has no record of the worktree either. Otherwise only `--force` closes it;
 - has every commit on the default branch, by history or as equal
   patches, or in a PR merged into the default branch, by squashing or
-  otherwise. HEAD must then be the PR's head or one of its commits: a
-  commit made after the merge keeps the bay, and so does a PR that
-  GitHub cannot be asked about. The `x` key and the item's page count
-  such commits as merged too. For an item
-  closed as dropped it is enough that the remote has the commits on
-  the bay's branch now. `bay close` is looser in this one thing: it accepts
+  otherwise. HEAD must then be the PR's head or an ancestor of it: a
+  commit made after the merge keeps the bay. A PR that GitHub cannot be
+  asked about keeps it too, except for an item closed as dropped. The
+  `x` key and the item's page count such commits as merged too. For an
+  item closed as dropped it is enough that the remote has the commits
+  on the bay's branch now, whatever GitHub answers. `bay close` is looser in this one thing: it accepts
   pushed commits always;
 - has no commit or local branch that was in it before and whose commits
   are on no remote branch and not on the default branch, as equal patches
@@ -2185,9 +2185,9 @@ and recreates tmux state on demand. Your worktrees and code are on disk.
 
 **"bay close refuses and I just want it gone."**
 Safety checks prevent losing work. Bay treats pushed branches and
-commits included in a merged PR as safe, including multi-commit squash
-merges. It also accepts squash-merged/cherry-picked patches on the
-default branch. For review bays where PR code was applied as dirty files,
+commits included in a PR merged into the default branch as safe,
+including multi-commit squash merges. It also accepts
+squash-merged/cherry-picked patches on the default branch. For review bays where PR code was applied as dirty files,
 bay also closes when it can verify the whole dirty tree exactly matches a
 recoverable git ref. If a close keybinding refuses, bay could not verify
 the local changes as review changes it can recreate. If you're sure

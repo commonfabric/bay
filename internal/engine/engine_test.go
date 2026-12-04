@@ -1215,6 +1215,42 @@ func TestBayClose_RefusesCommitsAfterMergedPR(t *testing.T) {
 	}
 }
 
+// bay tidy and bay close --done count a merged PR only when it was merged
+// into the default branch.
+func TestTidyAndDoneAskWhatThePRWasMergedInto(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Branch: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.MkdirAll(bay.Path, 0o755)
+		if err := eng.withManifest(func(m *manifest.Manifest) error {
+			m.FindDock("labs").FindBayByID(bay.ID).Worktree.PR = "7"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		bay.Worktree.PR = "7"
+		mock := eng.Git.(*git.Mock)
+		mock.SetUnpushed(bay.Path, true)
+		mock.SetLocalHeadInMergedPR(bay.Path, "7", true)
+		if other {
+			mock.SetPRBaseOther(bay.Path)
+		}
+		if unlanded, err := eng.HasUnlandedCommits(bay); err != nil || unlanded != other {
+			t.Errorf("merged into another branch %v: unlanded %v, %v", other, unlanded, err)
+		}
+		_, skipped, err := eng.BayCloseDone("labs", false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pending := slices.ContainsFunc(skipped, func(s string) bool { return strings.Contains(s, bay.ID+" (pending)") }); pending != other {
+			t.Errorf("merged into another branch %v: skipped %q", other, skipped)
+		}
+	}
+}
+
 // squashedGit is a repository whose commits are on the default branch as one
 // squash: no branch of the remote has them, and they are held.
 type squashedGit struct{ *git.Mock }
@@ -4874,23 +4910,30 @@ func TestEachLossOfAWorktreeIsAReason(t *testing.T) {
 // what a closed item's bay holds. Any other answer about the PR, or none,
 // leaves them counted.
 func TestCommitsInAMergedPRAreMerged(t *testing.T) {
+	// pr gives PR 7 a state and a head, and the bay a HEAD.
+	pr := func(m *git.Mock, p, state, prHead, head string) {
+		m.SetPRState(p, "7", state)
+		m.SetPRHead(p, "7", prHead)
+		m.SetHead(p, head)
+	}
 	for name, c := range map[string]struct {
 		do      func(m *git.Mock, p string, b *manifest.Bay)
 		commits int
 		kind    string
 	}{
 		"merged by squashing": {func(m *git.Mock, p string, b *manifest.Bay) {
-			m.SetLocalHeadInMergedPR(p, "7", true)
+			pr(m, p, "MERGED", "c2", "c2")
 		}, 0, ""},
 		"merged, and a file changed since": {func(m *git.Mock, p string, b *manifest.Bay) {
-			m.SetLocalHeadInMergedPR(p, "7", true)
+			pr(m, p, "MERGED", "c2", "c2")
 			m.SetDirtyFiles(p, 1)
 		}, 0, manifest.BlockFiles},
-		// HEAD is then neither the PR's head nor one of its commits.
 		"merged, and committed to since": {func(m *git.Mock, p string, b *manifest.Bay) {
-			m.SetLocalHeadInMergedPR(p, "7", false)
+			pr(m, p, "MERGED", "c2", "c3")
 		}, 2, manifest.BlockCommits},
-		"closed without merging": {func(m *git.Mock, p string, b *manifest.Bay) {}, 2, manifest.BlockCommits},
+		"closed without merging": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "CLOSED", "c2", "c2")
+		}, 2, manifest.BlockCommits},
 		"merged into another branch": {func(m *git.Mock, p string, b *manifest.Bay) {
 			m.SetLocalHeadInMergedPR(p, "7", true)
 			m.SetPRBaseOther(p)

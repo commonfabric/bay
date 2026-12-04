@@ -44,6 +44,7 @@ type repoState struct {
 	recoverableRef   string            // non-empty when dirty tree matches a durable ref
 	mergedPRs        map[string]bool   // PR number → local HEAD is contained in merged PR
 	mergedPRErr      error             // what LocalHeadInMergedPR fails with
+	prHeads          map[string]string // PR number → its head commit
 	merged           map[string]bool   // branch → merged
 	branchExists     map[string]bool   // branch → exists (local or remote)
 	deleteBranchErr  bool              // when true, DeleteBranch returns an error
@@ -485,10 +486,14 @@ func (m *Mock) BranchIsHead(path, branch string) (bool, error) {
 
 func (m *Mock) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 	m.record("LocalHeadInMergedPR", path, pr)
-	if err := m.repo(path).mergedPRErr; err != nil {
-		return false, err
+	r := m.repo(path)
+	if r.mergedPRErr != nil {
+		return false, r.mergedPRErr
 	}
-	return m.repo(path).mergedPRs[pr], nil
+	if head, ok := r.prHeads[pr]; ok {
+		return r.prStates[pr] == "MERGED" && r.head == head, nil
+	}
+	return r.mergedPRs[pr], nil
 }
 
 func (m *Mock) CurrentBranch(path string) (string, error) {
@@ -557,6 +562,16 @@ func (m *Mock) SetPR(path, branch, pr string) {
 // the merged PR head for a repo path.
 func (m *Mock) SetLocalHeadInMergedPR(path, pr string, landed bool) {
 	m.repo(path).mergedPRs[pr] = landed
+}
+
+// SetPRHead configures a PR's head commit. LocalHeadInMergedPR then
+// reports whether the PR's state is MERGED and HEAD is that commit.
+func (m *Mock) SetPRHead(path, pr, head string) {
+	r := m.repo(path)
+	if r.prHeads == nil {
+		r.prHeads = map[string]string{}
+	}
+	r.prHeads[pr] = head
 }
 
 // SetLocalHeadInMergedPRErr makes LocalHeadInMergedPR fail, as it does
