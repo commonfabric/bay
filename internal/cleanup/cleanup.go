@@ -15,8 +15,23 @@ import (
 )
 
 // Wait is how long after an item was closed its bays are left alone, so
-// that a session can close its own item.
+// that a session can close its own item. It is also how long after a bay
+// was given an item it is left alone.
 const Wait = 60 * time.Second
+
+// ListWait is how long the bays of an item that the owner closed in the
+// list are left alone.
+const ListWait = 10 * time.Second
+
+// LookAgain is the least time between two looks at a bay that cleanup kept,
+// except for a bay kept for a working session whose item was closed in the
+// list, which is looked at in every pass. A look runs git status.
+const LookAgain = time.Minute
+
+// inList reports whether the owner closed the item in the list.
+func inList(item docket.Item) bool {
+	return item.ClosedBy != nil && item.ClosedBy.By == "owner" && item.ClosedBy.Via == "list"
+}
 
 // Cleaner closes the bays of closed items.
 type Cleaner struct {
@@ -64,16 +79,20 @@ func samePlace(a, b string) bool {
 	return errA == nil && errB == nil && ra == rb
 }
 
-// wanted reports whether the item's bays are to be closed now.
-// The wait counts from the later of the item's close and the time the bay
-// was given the item.
+// wanted reports whether the item's bays are to be closed now: Wait
+// after the bay was given the item, and Wait after the item was closed, or
+// ListWait when it was closed in the list.
 func (c *Cleaner) wanted(item docket.Item, bay *manifest.Bay) bool {
 	if item.Status != "closed" || item.Cleanup != "wanted" ||
 		c.Now().Sub(time.Unix(bay.ItemSince, 0)) < Wait {
 		return false
 	}
+	wait := Wait
+	if inList(item) {
+		wait = ListWait
+	}
 	at, err := time.Parse(time.RFC3339, item.ClosedAt)
-	return err == nil && c.Now().Sub(at) >= Wait
+	return err == nil && c.Now().Sub(at) >= wait
 }
 
 // find returns the item a bay names, by its name or an old name.
@@ -118,17 +137,34 @@ func (c *Cleaner) Run() {
 // blocked and has not changed.
 const maxBackoff = 15 * time.Minute
 
-// backoff spaces out the checks of one bay, which ask the remote and
-// GitHub.
+// backoff spaces out the looks at one bay, and its checks, which ask the
+// remote and GitHub.
 type backoff struct {
-	state string // what was true when it was last checked
-	wait  time.Duration
-	next  time.Time
+	state  string // what was true when it was last checked
+	wait   time.Duration
+	next   time.Time // the next check, when the state is unchanged
+	look   time.Time // the next look
+	closed string    // the item's time of closing at the last look
 }
 
 // closeBay closes one bay of a closed item, or records why it cannot be.
 func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.Item) {
+	key := dock.Name + "/" + bay.ID
+	last, waited := c.checks[key]
+	if waited && last.closed == item.ClosedAt && bay.CloseBlocked != nil && c.Now().Before(last.look) {
+		return
+	}
+	if c.checks == nil {
+		c.checks = map[string]backoff{}
+	}
+	// Each reason to keep the bay sets when it is looked at next.
 	block := func(b *manifest.CloseBlock) {
+		next := c.checks[key]
+		next.closed, next.look = item.ClosedAt, c.Now().Add(LookAgain)
+		if b.Kind == manifest.BlockSession && inList(item) {
+			next.look = c.Now()
+		}
+		c.checks[key] = next
 		_ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, b)
 	}
 	if engine.Interrupted(bay) {
@@ -148,13 +184,12 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 	// What is cheap to read says whether a bay that was kept has changed.
 	// The ignored files are not read for it: that they went is noticed at
 	// the next check.
-	key := dock.Name + "/" + bay.ID
 	outcome := outcomeOf(item)
 	files, _ := c.Engine.Git.StatusCount(bay.Path)
 	state := fmt.Sprint(bay.Path, head, files, item.ClosedAt, outcome)
-	last, waited := c.checks[key]
 	if waited && last.state == state && bay.CloseBlocked != nil &&
 		bay.CloseBlocked.Kind != manifest.BlockSession && c.Now().Before(last.next) {
+		block(bay.CloseBlocked)
 		return
 	}
 	// The sessions are asked first: a working session's files and commits
@@ -168,10 +203,7 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 		if waited && last.state == state {
 			wait = min(last.wait*2, maxBackoff)
 		}
-		if c.checks == nil {
-			c.checks = map[string]backoff{}
-		}
-		c.checks[key] = backoff{state, wait, c.Now().Add(wait)}
+		c.checks[key] = backoff{state: state, wait: wait, next: c.Now().Add(wait)}
 		block(b)
 		return
 	}
@@ -252,7 +284,7 @@ func (c *Cleaner) recheck(dock *manifest.Dock, bay *manifest.Bay, item docket.It
 		if c.checks == nil {
 			c.checks = map[string]backoff{}
 		}
-		c.checks[key] = backoff{bay.Item, maxBackoff, c.Now().Add(maxBackoff)}
+		c.checks[key] = backoff{state: bay.Item, wait: maxBackoff, next: c.Now().Add(maxBackoff)}
 		b := c.Engine.CloseReason(dock, bay)
 		if b != nil && b.Kind == manifest.BlockError {
 			return

@@ -11,11 +11,11 @@ import (
 
 func TestCloseArgs(t *testing.T) {
 	got := closeArgs("job", "dropped", "why", true, []string{"q1", "t2"})
-	want := []string{"close", "job", "dropped", "why", "--keep-bays", "--ignore-questions", "q1,t2"}
+	want := []string{"close", "job", "dropped", "why", "--in-list", "--keep-bays", "--ignore-questions", "q1,t2"}
 	if !slices.Equal(got, want) {
 		t.Error(got)
 	}
-	if got := closeArgs("job", "finished", "", false, nil); !slices.Equal(got, []string{"close", "job", "finished"}) {
+	if got := closeArgs("job", "finished", "", false, nil); !slices.Equal(got, []string{"close", "job", "finished", "--in-list"}) {
 		t.Error(got)
 	}
 }

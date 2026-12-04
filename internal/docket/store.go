@@ -38,6 +38,7 @@ type Item struct {
 	Updated   string     `json:"updated"`
 	Cleanup   string     `json:"cleanup"`   // of a closed item: "wanted" when bay is to close its bays, "kept" when not, "" when it was closed before either
 	ClosedAt  string     `json:"closed_at"` // when it was closed
+	ClosedBy  *ClosedBy  `json:"closed_by"` // who closed it, when docket recorded it
 	Links     []string   `json:"links"`
 	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
 
@@ -45,6 +46,12 @@ type Item struct {
 	// dock/bay. The primary bay is in it with an empty role. It is nil when
 	// the bays were not read from bay's manifest.
 	Roles map[string]string `json:"-"`
+}
+
+// ClosedBy says who closed an item.
+type ClosedBy struct {
+	By  string `json:"by"`  // "owner" or "agent"
+	Via string `json:"via"` // "list" when the owner closed it in the list
 }
 
 // Renames maps each old name of an item to the item's name now. Docket
