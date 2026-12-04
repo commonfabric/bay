@@ -440,7 +440,8 @@ Local changes in the bay stay in the bay. You can close or tidy a bay
 while an implement round runs. When the round ends, Bay brings its
 branch back as a new branch such as `implement/r12` if the tip changed,
 also when the round failed or was stopped, so that its commits are not
-lost. Bay creates the branch only if no branch of that name exists, no
+lost. Bay creates the branch only if no branch of that name exists in
+any letter case, no
 worktree is on an unborn branch of that name, and the repository then
 holds all of the branch's history. A round whose commits could not be
 brought back ends as `failed`.
@@ -457,6 +458,13 @@ filters, and Bay checks out the starting commit with filters turned
 off, so files kept in Git LFS appear as pointer files. The record's
 note that the bay had uncommitted changes does not count changes inside
 submodules.
+
+Once Codex has started, Bay runs no Git command in the clone, so
+nothing the round writes into the clone's configuration runs with your
+rights. To read the finished round, Bay copies the clone's objects,
+refs, reflogs and index as plain files into a repository it creates
+beside the clone, `snapshot.git`, and runs Git there with its own
+configuration. It brings the branch back from that copy.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the
 manifest and leaves it there after the round. Treat the clone as the
@@ -1156,14 +1164,19 @@ their clone after the gate admits them.
   `--all` includes every saved round in the current Bay state, and
   `--json` returns an array of records. `--clones` lists the implement
   rounds whose clone is kept, with what each clone holds: brought back,
-  not brought back, commits off its branch, uncommitted changes, or not
-  checked when the runner ended before it could look.
+  not brought back, commits off its branch, submodule commits,
+  uncommitted changes, or not checked when the runner ended before it
+  could look. "Commits off its branch" counts every commit that any ref,
+  reflog or HEAD in the clone reaches and that neither the round's
+  branch nor your repository holds. "Submodule commits" means the
+  branch records submodule commits, which may exist only in the clone.
 - `bring-back` brings a finished implement round's commits back as the
   new branch `implement/<round>`, as the runner does when the round
   ends. Use it when that failed, for example because a branch of that
   name existed, or when the runner was killed. Bay does not remove
   clones; remove one yourself once `ls --clones` shows nothing in it
-  that you need.
+  that you need. Files that the clone's `.gitignore` excludes are not
+  counted, so look for those yourself.
 - `stop` requests a stop and waits up to 15 seconds for the round to
   end. A round at the gate stops before it starts Codex. For a running
   round, Bay sends Codex SIGINT and gives it up to 10 seconds to exit

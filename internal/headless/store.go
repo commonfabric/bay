@@ -69,6 +69,7 @@ type Implementation struct {
 	ResultBranch   string      `json:"result_branch,omitempty"`
 	HeadAfter      string      `json:"head_after,omitempty"`
 	Stray          string      `json:"stray_commits,omitempty"`
+	Submodules     []string    `json:"submodule_commits,omitempty"`
 	BringBackError string      `json:"bring_back_error,omitempty"`
 	InspectError   string      `json:"inspect_error,omitempty"`
 }

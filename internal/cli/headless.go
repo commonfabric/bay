@@ -314,6 +314,9 @@ func printImplementation(out io.Writer, r headless.Record) error {
 	if r.HeadOnBranch != nil && !*r.HeadOnBranch {
 		fmt.Fprintf(&report, "HEAD left %s and ended on %s\n", r.ImplementBranch(), r.HeadAfter)
 	}
+	if len(r.Submodules) > 0 {
+		fmt.Fprintf(&report, "Submodule commits the branch records, which may exist only in the clone: %s\n", strings.Join(r.Submodules, ", "))
+	}
 	if r.Stray != "" {
 		fmt.Fprintf(&report, "Commits in the clone that were not brought back:\n%s\n", r.Stray)
 	}
@@ -404,6 +407,9 @@ func cloneState(r headless.Record) string {
 	}
 	if r.Stray != "" {
 		words = append(words, "commits off its branch")
+	}
+	if len(r.Submodules) > 0 {
+		words = append(words, "submodule commits")
 	}
 	if r.DirtyAfter != nil && *r.DirtyAfter {
 		words = append(words, "uncommitted changes")

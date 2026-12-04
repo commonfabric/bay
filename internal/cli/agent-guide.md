@@ -146,7 +146,7 @@ system's temporary folders are not writable; Codex's `TMPDIR` is a
 folder of the round's own. Local changes in the bay stay in the bay.
 Bay brings back a changed branch tip as a new branch named
 `implement/<round>`, also after a failed or stopped round, and only if
-no branch of that name exists, no worktree is on an unborn branch of
+no branch of that name exists in any letter case, no worktree is on an unborn branch of
 that name, and the repository then holds all of the branch's history.
 A round whose commits could not be
 brought back ends as `failed`. You can close or tidy the bay
@@ -162,6 +162,11 @@ commit encoding, but not its hooks, signing or filters. Bay checks out
 the starting commit with filters off, so Git LFS files appear as
 pointers. `base_dirty` and `dirty_after` do not count changes inside
 submodules.
+
+Once Codex has started, Bay runs no Git command in the clone. It copies
+the clone's objects, refs, reflogs and index as plain files into a
+repository it creates, `snapshot.git` beside the clone, reads the round
+there with its own configuration, and brings the branch back from it.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest.
 Treat it as the round's and inspect it before running Git there. Hooks
@@ -1373,8 +1378,11 @@ rounds for the current bay, with the role in the last column. Pass
 `--all` to list the entire state directory. `ls --clones` lists implement
 rounds whose clone is kept, one per line: number, dock/bay, what the
 clone holds (`brought back as <branch>`, `not brought back`,
-`commits off its branch`, `uncommitted changes`, `no commits`, or
-`not checked`), and the clone's path. `bring-back <number>` brings a
+`commits off its branch`, `submodule commits`, `uncommitted changes`,
+`no commits`, or `not checked`), and the clone's path. Commits off its
+branch are those that any ref, reflog or HEAD in the clone reaches and
+that neither the round's branch nor the repository holds. Files the
+clone's `.gitignore` excludes are not counted. `bring-back <number>` brings a
 finished round's commits back as `implement/<round>` when the runner
 could not; it refuses while the round runs and once its branch was
 brought back. Bay does not remove clones. A round awaiting its first
@@ -1453,8 +1461,11 @@ records. States are `waiting`, `running`, `done`, `failed`, and
 
 The fields from `base_commit` through `clone` are present in implement
 records. A detached starting HEAD gives an empty `base_branch`. Bay
-adds `result_commit`, `head_on_branch`, `head_after`, `stray_commits`
-and `dirty_after` when it reads those values from the finished clone.
+adds `result_commit`, `head_on_branch`, `head_after`, `stray_commits`,
+`submodule_commits` and `dirty_after` when it reads those values from
+the finished clone. `submodule_commits` lists the paths at which the
+round's branch records a submodule commit that the starting commit does
+not; such commits may exist only in the clone.
 `settings` lists the repository settings copied into the clone, as key
 and value pairs. `result_branch` names the branch if Bay created it.
 `bring_back_error` records why the commits were not brought back, and

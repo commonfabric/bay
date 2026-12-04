@@ -127,33 +127,45 @@ func (r Record) cloneBase(dir string) error {
 }
 
 // collectImplementation records what the round left in its clone and
-// brings its branch back. It returns the bring-back error and the error
-// from inspecting the clone separately.
+// brings its branch back. It reads the clone through a snapshot, and
+// returns the bring-back error and the error from inspecting the clone
+// separately.
 func (r *Record) collectImplementation(dir string) (bringBackErr, inspectErr error) {
 	ref := "refs/heads/" + r.ImplementBranch()
-	commit, commitErr := cloneGitOutput(r.Clone, "rev-parse", "--verify", ref+"^{commit}")
-	r.ResultCommit = commit
-	head, headErr := symbolicHead(cloneGitOutput(r.Clone, "symbolic-ref", "--quiet", "--no-recurse", "HEAD"))
-	if headErr == nil {
-		r.HeadOnBranch = new(head == ref)
-		r.HeadAfter = strings.TrimPrefix(head, "refs/heads/")
-		if head == "" {
-			if at, err := cloneGitOutput(r.Clone, "rev-parse", "--short", "HEAD"); err == nil {
-				r.HeadAfter = "detached at " + at
-			}
-		}
+	r.ResultCommit, r.HeadOnBranch, r.HeadAfter, r.Stray, r.DirtyAfter, r.Submodules = "", nil, "", "", nil, nil
+	s, err := r.takeSnapshot(dir)
+	if err != nil {
+		return fmt.Errorf("copying the round's commits from its clone: %w", err), nil
 	}
-	keep := []string{r.BaseCommit}
-	if commitErr == nil {
-		keep = append(keep, ref)
+	commit := s.refs[ref]
+	var commitErr error
+	if commit == "" {
+		commitErr = fmt.Errorf("the clone has no branch %s", r.ImplementBranch())
+	} else if err := s.commit(dir, commit); err != nil {
+		commitErr = fmt.Errorf("the clone lacks commit %s of branch %s: %w", commit, r.ImplementBranch(), err)
+	} else {
+		r.ResultCommit = commit
 	}
-	stray, strayErr := r.strayCommits(keep...)
+	r.HeadOnBranch = new(s.head == ref)
+	r.HeadAfter = strings.TrimPrefix(s.head, "refs/heads/")
+	if s.head == "" && s.headID != "" {
+		r.HeadAfter = "detached at " + s.headID[:7]
+	}
+	held := []string{r.BaseCommit}
+	if r.ResultCommit != "" {
+		held = append(held, r.ResultCommit)
+	}
+	stray, strayErr := s.strayCommits(dir, r.Repository, held...)
 	r.Stray = stray
-	status, statusErr := statusWithoutFilters(func(args ...string) (string, error) { return cloneGitOutput(r.Clone, args...) })
+	dirty, statusErr := s.dirty(dir, r.Clone)
 	if statusErr == nil {
-		r.DirtyAfter = new(status != "")
+		r.DirtyAfter = new(dirty)
 	}
-	inspectErr = errors.Join(headErr, statusErr, strayErr)
+	var submoduleErr error
+	if r.ResultCommit != "" && r.ResultCommit != r.BaseCommit {
+		r.Submodules, submoduleErr = s.gitlinks(dir, r.BaseCommit, r.ResultCommit)
+	}
+	inspectErr = errors.Join(strayErr, statusErr, submoduleErr)
 	if inspectErr != nil {
 		inspectErr = fmt.Errorf("inspecting clone: %w", inspectErr)
 	}
@@ -163,16 +175,7 @@ func (r *Record) collectImplementation(dir string) (bringBackErr, inspectErr err
 	if commit == r.BaseCommit {
 		return nil, inspectErr
 	}
-	return r.bringBack(dir, ref, commit), inspectErr
-}
-
-// strayCommits lists the commits made in the clone that neither its
-// round branch nor the repository holds: on other branches or tags, at
-// a detached HEAD, or only in a reflog.
-func (r Record) strayCommits(held ...string) (string, error) {
-	args := []string{"log", "--oneline", "--no-show-signature", "--branches", "--tags", "--reflog", "HEAD", "--not"}
-	args = append(append(args, held...), "--remotes", "--")
-	return cloneGitOutput(r.Clone, args...)
+	return r.bringBack(dir, s, ref, commit), inspectErr
 }
 
 // BringBack brings a finished round's commits back, as the runner does
@@ -231,34 +234,46 @@ func (r *Record) recordCollection(bringBackErr, inspectErr error) {
 	}
 }
 
-// bringBack creates the branch in the repository at the commit read from
-// the clone. It fetches that commit, not the branch, so a later change
-// to the clone's branch is not taken, and it writes no ref but the new
-// branch, which it creates only if no ref of that name exists, no
-// worktree has it checked out, and the repository holds all of the
-// commit's history.
-func (r *Record) bringBack(dir, ref, commit string) error {
+// bringBack creates the branch in the repository at the commit, which
+// it fetches from the snapshot by its object ID. It writes no ref but the
+// new branch, which it creates only if no branch has that name in any
+// letter case, no worktree is on such a branch, and the repository then
+// holds all of the commit's history.
+func (r *Record) bringBack(dir string, s *snapshot, ref, commit string) error {
 	repository := "--git-dir=" + r.Repository
+	kept := fmt.Sprintf("; the commits stay in %s", r.Clone)
+	branches, err := gitOutput(dir, repository, "for-each-ref", "--format=%(refname)", "refs/heads/")
+	if err != nil {
+		return err
+	}
+	for name := range strings.SplitSeq(branches, "\n") {
+		if strings.EqualFold(name, ref) {
+			return fmt.Errorf("branch %s already exists in the repository%s", strings.TrimPrefix(name, "refs/heads/"), kept)
+		}
+	}
 	if _, err := gitOutput(dir, repository, "rev-parse", "--verify", "--quiet", ref); err == nil {
-		return fmt.Errorf("branch %s already exists in the repository; the commits stay in %s", r.ImplementBranch(), r.Clone)
+		return fmt.Errorf("branch %s already exists in the repository%s", r.ImplementBranch(), kept)
 	}
 	if _, err := gitOutput(dir, repository, "symbolic-ref", "--quiet", ref); err == nil {
-		return fmt.Errorf("%s is a symbolic ref in the repository; the commits stay in %s", ref, r.Clone)
+		return fmt.Errorf("%s is a symbolic ref in the repository%s", ref, kept)
 	}
 	worktrees, err := gitOutput(dir, repository, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return err
 	}
-	if slices.Contains(strings.Split(worktrees, "\x00"), "branch "+ref) {
-		return fmt.Errorf("a worktree of the repository is on the unborn branch %s; the commits stay in %s", r.ImplementBranch(), r.Clone)
+	for line := range strings.SplitSeq(worktrees, "\x00") {
+		if name, ok := strings.CutPrefix(line, "branch "); ok && strings.EqualFold(name, ref) {
+			return fmt.Errorf("a worktree of the repository is on the unborn branch %s%s", strings.TrimPrefix(name, "refs/heads/"), kept)
+		}
 	}
-	if _, err := gitOutput(dir, repository, "-c", "uploadpack.allowAnySHA1InWant=true", "-c", "fetch.bundleURI=",
-		"fetch", "--no-tags", "--quiet", "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules",
-		r.Clone, commit); err != nil {
+	_, err = gitRunFor(fetchTimeout, dir, "", repository, "-c", "fetch.bundleURI=", "-c", "fetch.fsckObjects=true",
+		"-c", "protocol.file.allow=always", "fetch", "--no-tags", "--quiet", "--no-write-fetch-head",
+		"--no-auto-maintenance", "--no-recurse-submodules", s.dir, commit)
+	if err != nil {
 		return err
 	}
 	if _, err := gitOutput(dir, repository, "rev-list", "--objects", "--quiet", "--missing=error", commit, "--not", "--all"); err != nil {
-		return fmt.Errorf("the repository lacks part of the history of %s; the commits stay in %s: %w", commit, r.Clone, err)
+		return fmt.Errorf("the repository lacks part of the history of %s%s: %w", commit, kept, err)
 	}
 	if _, err := gitOutput(dir, repository, "update-ref", "--no-deref", ref, commit, ""); err != nil {
 		return err
@@ -310,13 +325,16 @@ func symbolicHead(head string, err error) (string, error) {
 	return head, err
 }
 
-// CommitSummary reads the commits and ancestry of the recorded result.
+// CommitSummary reads the commits and ancestry of the recorded result
+// from the round's snapshot.
 func (r Record) CommitSummary() (log string, rewound bool, err error) {
 	if r.ResultCommit == "" || r.BaseCommit == r.ResultCommit {
 		return "", false, nil
 	}
-	log, logErr := cloneGitOutput(r.Clone, "log", "--oneline", "--no-show-signature", r.BaseCommit+".."+r.ResultCommit, "--")
-	_, ancestryErr := cloneGitOutput(r.Clone, "merge-base", "--is-ancestor", r.BaseCommit, r.ResultCommit)
+	s := snapshot{dir: r.SnapshotDir()}
+	dir := filepath.Dir(s.dir)
+	log, logErr := s.git(dir, "log", "--oneline", "--no-decorate", "--no-show-signature", r.BaseCommit+".."+r.ResultCommit, "--")
+	_, ancestryErr := s.git(dir, "merge-base", "--is-ancestor", r.BaseCommit, r.ResultCommit)
 	if gitExited(ancestryErr, 1) {
 		return log, true, logErr
 	}
@@ -344,7 +362,10 @@ func gitExited(err error, code int) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == code
 }
 
-const gitTimeout = 30 * time.Second
+const (
+	gitTimeout   = 30 * time.Second
+	fetchTimeout = 15 * time.Minute
+)
 
 func cloneGitInput(clone, input string, args ...string) (string, error) {
 	location := []string{"--git-dir=" + filepath.Join(clone, ".git"), "--work-tree=" + clone}
@@ -361,7 +382,11 @@ func gitOutput(dir string, args ...string) (string, error) {
 }
 
 func gitRun(dir, input string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	return gitRunFor(gitTimeout, dir, input, args...)
+}
+
+func gitRunFor(timeout time.Duration, dir, input string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	flags := []string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
 	cmd := baygit.Command(ctx, append(flags, args...)...)

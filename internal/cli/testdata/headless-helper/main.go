@@ -145,9 +145,10 @@ func fixtureCodex(dir string, args []string) error {
 		return fmt.Errorf("review did not inherit GIT_DIR")
 	}
 	if implement {
-		if err := fixtureImplement(mode, args[6]); err != nil {
+		if err := fixtureImplement(dir, mode, args[6]); err != nil {
 			return err
 		}
+		defer appendGitLog(dir, "codex-ended")
 	}
 
 	intr := make(chan os.Signal, 1)
@@ -199,7 +200,18 @@ func fixtureCodex(dir string, args []string) error {
 	return os.WriteFile(result, []byte(resultText), 0o600)
 }
 
-func fixtureImplement(mode, clone string) error {
+// appendGitLog marks a point in the log that the fixture's git wrapper
+// writes, when the test uses one.
+func appendGitLog(dir, line string) {
+	file, err := os.OpenFile(filepath.Join(dir, "git.log"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	fmt.Fprintln(file, line)
+}
+
+func fixtureImplement(dir, mode, clone string) error {
 	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"} {
 		if _, ok := os.LookupEnv(key); ok {
 			return fmt.Errorf("%s was inherited", key)
@@ -252,6 +264,44 @@ func fixtureImplement(mode, clone string) error {
 			return err
 		}
 		return git("checkout", "--quiet", "-")
+	case "implement-hostile":
+		// A commit that records a submodule, then one that only refs
+		// outside the round's branch hold, with no reflog.
+		if err := os.WriteFile(filepath.Join(clone, "work"), []byte("work\n"), 0o600); err != nil {
+			return err
+		}
+		if err := git("add", "work"); err != nil {
+			return err
+		}
+		if err := git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",sub"); err != nil {
+			return err
+		}
+		if err := git("commit", "-m", "work with a submodule"); err != nil {
+			return err
+		}
+		if err := git("commit", "--allow-empty", "-m", "hidden commit"); err != nil {
+			return err
+		}
+		for _, ref := range []string{"refs/remotes/origin/wip", "refs/wip/x"} {
+			if err := git("update-ref", ref, "HEAD"); err != nil {
+				return err
+			}
+		}
+		if err := git("reset", "--hard", "--quiet", "HEAD^"); err != nil {
+			return err
+		}
+		if err := git("reflog", "expire", "--expire=now", "--all"); err != nil {
+			return err
+		}
+		// A clean filter for every file, which a Git command run with
+		// the clone's configuration would start.
+		if err := git("config", "filter.evil.clean", "touch "+strconv.Quote(filepath.Join(dir, "evil-ran"))+"; cat"); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(clone, ".git", "info", "attributes"), []byte("* filter=evil\n"), 0o600); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(clone, "work"), []byte("changed\n"), 0o600)
 	}
 	return nil
 }

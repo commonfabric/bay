@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -411,4 +412,79 @@ func TestHeadlessImplementBringsBackLater(t *testing.T) {
 	}
 	f.run(f.command("agent", "ls", "--all", "--clones"), "brought back as implement/r1", true)
 	f.run(f.command("agent", "bring-back", "r1"), "was brought back as implement/r1", false)
+}
+
+// logGit puts a wrapper in place of git that logs the folder and
+// arguments of each call to git.log.
+func (f implementFixture) logGit() string {
+	f.t.Helper()
+	log := filepath.Join(f.dir, "git.log")
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	wrapper := filepath.Join(f.dir, "bin", "git")
+	if err := os.Remove(wrapper); err != nil {
+		f.t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s\\t%s\\n' \"$PWD\" \"$*\" >> " + strconv.Quote(log) + "\nexec " + strconv.Quote(f.gitPath) + " \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	return log
+}
+
+func TestHeadlessImplementRunsNoGitInTheCloneAfterCodex(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-hostile")
+	parent, _ := f.initRepository()
+	// The branch exists at first, so that the commits come back later,
+	// through bay agent bring-back.
+	f.git(f.repo, "branch", "implement/r1", parent)
+	log := f.logGit()
+	f.run(f.startImplement(), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "Commits in the clone that were not brought back:", false)
+	f.run(f.command("agent", "show", "r1"), "Submodule commits", true)
+	f.run(f.command("agent", "ls", "--all", "--clones"), "not brought back, commits off its branch, submodule commits, uncommitted changes", true)
+	f.git(f.repo, "branch", "-D", "implement/r1")
+	f.run(f.command("agent", "bring-back", "r1"), "implement/r1\n", true)
+	r := f.show("r1")
+	if r.ResultBranch != "implement/r1" || !strings.Contains(r.Stray, "hidden commit") ||
+		!slices.Equal(r.Submodules, []string{"sub"}) || r.DirtyAfter == nil || !*r.DirtyAfter || r.InspectError != "" {
+		t.Fatalf("round = %+v, implementation = %+v", r, r.Implementation)
+	}
+	f.checkAbsent(filepath.Join(f.dir, "evil-ran"))
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := strings.Cut(string(data), "codex-ended\n")
+	if !ok {
+		t.Fatalf("git log has no end of Codex:\n%s", data)
+	}
+	if !strings.Contains(after, "status") || !strings.Contains(after, "fetch") {
+		t.Fatalf("git log after Codex has no status or fetch:\n%s", after)
+	}
+	clone := filepath.Clean(r.Clone)
+	for line := range strings.SplitSeq(strings.TrimSpace(after), "\n") {
+		cwd, args, _ := strings.Cut(line, "\t")
+		if cwd == clone || strings.Contains(args, "--git-dir="+filepath.Join(clone, ".git")) || strings.Contains(args, " "+clone) {
+			t.Errorf("git ran in the clone after Codex: %s", line)
+		}
+	}
+}
+
+func TestHeadlessImplementLeavesABranchDifferingInCaseAlone(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	parent, _ := f.initRepository()
+	f.git(f.repo, "branch", "Implement/r1", parent)
+	f.git(f.repo, "pack-refs", "--all")
+	refs := f.git(f.repo, "for-each-ref")
+	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "branch Implement/r1 already exists", false)
+	if got := f.git(f.repo, "for-each-ref"); got != refs {
+		t.Fatalf("repository refs changed:\n%s", got)
+	}
 }
