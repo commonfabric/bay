@@ -665,8 +665,8 @@ resolve manually. The reason is recorded as `Bay.CloseBlocked`.
 Git-ignored files that cannot be rebuilt, such as `.env`, also keep the
 bay, with the same exceptions as when an item closes: what the dock's
 bayignore patterns match (in gitignore's syntax, from `bayignore = [...]` in
-bay's config and, when the dock trusts its repository's files, the dock
-checkout's `.bayignore`; built in: `.venv/`, `node_modules/`, `__pycache__/`,
+bay's config and from the dock checkout's `.bayignore`, which needs no trust
+setting; built in: `.venv/`, `node_modules/`, `__pycache__/`,
 `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`), and files that
 `.worktreeinclude` matches and that equal the dock checkout's. A matched
 folder that holds a git repository is excepted only when that repository has

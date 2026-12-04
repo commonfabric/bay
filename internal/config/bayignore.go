@@ -18,20 +18,21 @@ var builtinBayignore = []string{".venv/", "node_modules/", "__pycache__/", ".pyt
 
 // Bayignore lists the patterns, in gitignore's syntax, of the ignored
 // files that cleanup may remove with a bay: the built-in ones, the dock's,
-// and, when the dock trusts its checkout's files, the lines of the
-// checkout's .bayignore. The file is read from the dock's checkout and not
-// from the bay, whose branch may have changed it.
+// and the lines of the checkout's .bayignore. The file is read from the
+// dock's checkout and not from the bay, whose branch may have changed it.
 func Bayignore(cfg *Config, dockName, checkout string) ([]string, error) {
 	patterns := append([]string{}, builtinBayignore...)
-	if cfg == nil {
+	if cfg != nil {
+		dock := cfg.Docks[dockName]
+		if len(dock.Rebuildable) > 0 {
+			return nil, replaced("rebuildable in bay's config", "bayignore")
+		}
+		patterns = append(patterns, dock.Bayignore...)
+	}
+	if checkout == "" {
 		return patterns, nil
 	}
-	dock := cfg.Docks[dockName]
-	if len(dock.Rebuildable) > 0 {
-		return nil, replaced("rebuildable in bay's config", "bayignore")
-	}
-	patterns = append(patterns, dock.Bayignore...)
-	if checkout != "" && ResolveTrust(cfg, dockName) {
+	if cfg != nil && ResolveTrust(cfg, dockName) {
 		repo, err := LoadRepoLocal(checkout)
 		if err != nil {
 			return nil, err
@@ -39,13 +40,12 @@ func Bayignore(cfg *Config, dockName, checkout string) ([]string, error) {
 		if repo != nil && len(repo.Rebuildable) > 0 {
 			return nil, replaced("rebuildable in "+RepoLocalFilename, BayignoreFilename)
 		}
-		data, err := os.ReadFile(filepath.Join(checkout, BayignoreFilename))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("reading %s: %w", BayignoreFilename, err)
-		}
-		patterns = append(patterns, strings.Split(string(data), "\n")...)
 	}
-	return patterns, nil
+	data, err := os.ReadFile(filepath.Join(checkout, BayignoreFilename))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("reading %s: %w", BayignoreFilename, err)
+	}
+	return append(patterns, strings.Split(string(data), "\n")...), nil
 }
 
 // replaced is the error for a list of folder names in a key that patterns

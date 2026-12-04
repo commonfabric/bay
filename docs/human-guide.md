@@ -647,12 +647,16 @@ bayignore = [".python-runtime/", "vendor/labs/", "vendor/labs/deno.json"]
 ```
 
 A repository can list them, one to a line, in a `.bayignore` file at its
-root. That file is used only when the dock trusts the repository's files
-(`trust_repo_bay_toml = true`). It is read from the dock's checkout, not
-from the bay, so a bay's branch cannot add to it, and a bay made from an
-old commit without the file is treated by the checkout's file as it is
-now. A pattern that cannot be read keeps the bay, shown as
-`check failed`.
+root. Unlike `.bay.toml`, the file is used without the trust setting. It
+runs nothing, and a nested repository that it names is still checked. The
+file is read from the dock's checkout as it is when a bay closes, not from
+the bay, so a bay's branch cannot add to it. A bay made from an old commit
+without the file is treated by the checkout's file as it is now. What
+counts is the file in the checkout, whether committed or not. Anyone who
+can change it there, by a commit that reaches the checkout or by editing
+it in place, can name an ignored file, such as `.env`, that your bays then
+lose when their items close. A pattern that cannot be read keeps the bay,
+shown as `check failed`.
 
 A bay that fails is kept with the reason, and is tried again within a
 minute, and less often, up to every 15 minutes, while nothing in it
