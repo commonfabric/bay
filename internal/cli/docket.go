@@ -60,9 +60,8 @@ func realTmux(args ...string) (string, error) {
 	return string(out), nil
 }
 
-// tmuxText returns text that tmux's display-message shows as it is: tmux
-// reads "#" there as the start of a format.
-func tmuxText(text string) string { return strings.ReplaceAll(text, "#", "##") }
+// tmuxText returns text that tmux's display-message shows as it is.
+func tmuxText(text string) string { return tmux.MessageText(text) }
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -644,13 +643,13 @@ func page(lines []docket.Line) error {
 }
 
 // popup opens a tmux popup that runs one of this program's docket
-// commands.
+// commands. The title is shown as it is.
 func popup(title, width, height, command string) error {
 	self, err := selfProgram()
 	if err != nil {
 		return err
 	}
-	_, err = realTmux("display-popup", "-E", "-T", " "+title+" ", "-w", width, "-h", height, shellQuote(self)+" docket "+command)
+	_, err = realTmux("display-popup", "-E", "-T", tmux.FormatText(" "+title+" "), "-w", width, "-h", height, shellQuote(self)+" docket "+command)
 	return err
 }
 
@@ -691,12 +690,13 @@ func showMessageWith(run func(...string) (string, error), millis int, text strin
 
 // readKeys sends the name of each key and mouse press read from the
 // terminal, as docket.ParseKeys names them.
-// closeArgs are docket's arguments for closing an item.
+// closeArgs are docket's arguments for closing an item in the list.
 func closeArgs(item, outcome, reason string, keep bool, ignored []string) []string {
 	args := []string{"close", item, outcome}
 	if reason != "" {
 		args = append(args, reason)
 	}
+	args = append(args, "--in-list")
 	if keep {
 		args = append(args, "--keep-bays")
 	}
@@ -713,7 +713,7 @@ func closedNotice(item, outcome string, keep bool, bays int) string {
 	case bays > 0 && keep:
 		note += "; what it had open in bay is kept"
 	case bays > 0:
-		note += "; cleanup follows in a minute"
+		note += "; cleanup follows in about 15 seconds"
 	}
 	return note
 }

@@ -1215,6 +1215,42 @@ func TestBayClose_RefusesCommitsAfterMergedPR(t *testing.T) {
 	}
 }
 
+// bay tidy and bay close --done count a merged PR only when it was merged
+// into the default branch.
+func TestTidyAndDoneAskWhatThePRWasMergedInto(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Branch: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.MkdirAll(bay.Path, 0o755)
+		if err := eng.withManifest(func(m *manifest.Manifest) error {
+			m.FindDock("labs").FindBayByID(bay.ID).Worktree.PR = "7"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		bay.Worktree.PR = "7"
+		mock := eng.Git.(*git.Mock)
+		mock.SetUnpushed(bay.Path, true)
+		mock.SetLocalHeadInMergedPR(bay.Path, "7", true)
+		if other {
+			mock.SetPRBaseOther(bay.Path)
+		}
+		if unlanded, err := eng.HasUnlandedCommits(bay); err != nil || unlanded != other {
+			t.Errorf("merged into another branch %v: unlanded %v, %v", other, unlanded, err)
+		}
+		_, skipped, err := eng.BayCloseDone("labs", false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pending := slices.ContainsFunc(skipped, func(s string) bool { return strings.Contains(s, bay.ID+" (pending)") }); pending != other {
+			t.Errorf("merged into another branch %v: skipped %q", other, skipped)
+		}
+	}
+}
+
 // squashedGit is a repository whose commits are on the default branch as one
 // squash: no branch of the remote has them, and they are held.
 type squashedGit struct{ *git.Mock }
@@ -4865,6 +4901,73 @@ func TestEachLossOfAWorktreeIsAReason(t *testing.T) {
 			}
 			if inMerged := strings.HasPrefix(name, "in a PR merged into the default"); eng.inMergedPR(b) != inMerged {
 				t.Errorf("inMergedPR is not %v", inMerged)
+			}
+		})
+	}
+}
+
+// Commits in a PR merged into the default branch, as by squashing, are not
+// what a closed item's bay holds. Any other answer about the PR, or none,
+// leaves them counted.
+func TestCommitsInAMergedPRAreMerged(t *testing.T) {
+	// pr gives PR 7 a state and a head, and the bay a HEAD.
+	pr := func(m *git.Mock, p, state, prHead, head string) {
+		m.SetPRState(p, "7", state)
+		m.SetPRHead(p, "7", prHead)
+		m.SetHead(p, head)
+	}
+	for name, c := range map[string]struct {
+		do      func(m *git.Mock, p string, b *manifest.Bay)
+		commits int
+		kind    string
+	}{
+		"merged by squashing": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "MERGED", "c2", "c2")
+		}, 0, ""},
+		"merged, and a file changed since": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "MERGED", "c2", "c2")
+			m.SetDirtyFiles(p, 1)
+		}, 0, manifest.BlockFiles},
+		"merged, and committed to since": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "MERGED", "c2", "c3")
+		}, 2, manifest.BlockCommits},
+		"closed without merging": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "CLOSED", "c2", "c2")
+		}, 2, manifest.BlockCommits},
+		"merged into another branch": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetPRBaseOther(p)
+		}, 2, manifest.BlockCommits},
+		"GitHub cannot be asked": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetLocalHeadInMergedPRErr(p, errors.New("gh not installed"))
+		}, 2, manifest.BlockCommits},
+		"no PR": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.PR = ""
+			m.SetLocalHeadInMergedPR(p, "", true)
+		}, 2, manifest.BlockCommits},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(bay.Path, 0o755)
+			m, _ := eng.LoadManifest()
+			dock := m.FindDock("labs")
+			b := dock.FindBayByID(bay.ID)
+			b.Worktree = &manifest.WorktreeAttrs{Branch: "work", PR: "7"}
+			mock := eng.Git.(*git.Mock)
+			mock.SetUnmerged(b.Path, 2)
+			c.do(mock, b.Path, b)
+			block := eng.InspectClose(dock, b)
+			commits, kind := 0, ""
+			if block != nil {
+				commits, kind = block.Commits, block.Kind
+			}
+			if commits != c.commits || kind != c.kind {
+				t.Errorf("%d commits, %q; want %d, %q", commits, kind, c.commits, c.kind)
 			}
 		})
 	}

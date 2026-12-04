@@ -469,8 +469,9 @@ docket view shows it on the item's row, as `(not closed: 3 files)`.
 
 Closing a docket item, with `x` in the docket view or with
 `docket close`, also closes the item's bays. Bay's background monitor
-does it, at least a minute after the item was closed and after the bay
-was given the item, for each bay that:
+does it, at least a minute after the bay was given the item, and at least
+a minute after the item was closed, or 10 seconds when you closed it with
+`x` in the list, for each bay that:
 
 - has no uncommitted files. Bay compares the files themselves with the
   commit, so a file that `git status` does not list, because of
@@ -484,9 +485,13 @@ was given the item, for each bay that:
   a removal that bay began and that was cut off: the bay is closed once git
   has no record of the worktree either. Otherwise only `--force` closes it;
 - has every commit on the default branch, by history or as equal
-  patches, or in a PR merged into the default branch. For an item
-  closed as dropped it is enough that the remote has the commits on
-  the bay's branch now. `bay close` is looser in this one thing: it accepts
+  patches, or in a PR merged into the default branch, by squashing or
+  otherwise. HEAD must then be the PR's head or an ancestor of it: a
+  commit made after the merge keeps the bay. A PR that GitHub cannot be
+  asked about keeps it too, except for an item closed as dropped. The
+  `x` key and the item's page count such commits as merged too. For an
+  item closed as dropped it is enough that the remote has the commits
+  on the bay's branch now, whatever GitHub answers. `bay close` is looser in this one thing: it accepts
   pushed commits always;
 - has no commit or local branch that was in it before and whose commits
   are on no remote branch and not on the default branch, as equal patches
@@ -537,9 +542,12 @@ A name that is not valid keeps the bay, shown as `check failed`.
 
 A bay that fails is kept with the reason, and is tried again within a
 minute, and less often, up to every 15 minutes, while nothing in it
-changes. That ignored files are gone is noticed at the next try. While a
-bay is being removed, nothing can be started in it. The
-close is never forced. `F` and `D` in the view, or
+changes. A bay kept only because its session is working, as `session
+working` or `Codex working`, or because its window is starting, as `window
+starting`, is tried again every few seconds when you closed its item with
+`x` in the list, so it goes soon after the turn ends. That ignored files
+are gone is noticed at the next try. While a bay is being removed, nothing
+can be started in it. The close is never forced. `F` and `D` in the view, or
 `docket close --keep-bays`, close the item and keep its bays.
 
 A closed item with a bay left is half-closed. Its row stays in its place
@@ -2205,9 +2213,9 @@ and recreates tmux state on demand. Your worktrees and code are on disk.
 
 **"bay close refuses and I just want it gone."**
 Safety checks prevent losing work. Bay treats pushed branches and
-commits included in a merged PR as safe, including multi-commit squash
-merges. It also accepts squash-merged/cherry-picked patches on the
-default branch. For review bays where PR code was applied as dirty files,
+commits included in a PR merged into the default branch as safe,
+including multi-commit squash merges. It also accepts
+squash-merged/cherry-picked patches on the default branch. For review bays where PR code was applied as dirty files,
 bay also closes when it can verify the whole dirty tree exactly matches a
 recoverable git ref. If a close keybinding refuses, bay could not verify
 the local changes as review changes it can recreate. If you're sure

@@ -253,7 +253,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 				notifyFor(eng, msg, 5000)
 				return nil
 			}
-			if !confirmLastSurfaceClose(eng.Tmux.DisplayMessage, dockName, bayName) {
+			if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bayName) {
 				return nil
 			}
 		case s.Type == manifest.SurfaceTypeAgent:
@@ -372,13 +372,22 @@ func notify(eng *engine.Engine, msg string) {
 }
 
 func notifyFor(eng *engine.Engine, msg string, durationMs int) {
-	_ = eng.Tmux.DisplayMessageAsync(msg, durationMs)
+	_ = eng.Tmux.DisplayMessageAsync(tmuxText(msg), durationMs)
 	fmt.Fprintln(os.Stderr, msg)
 }
 
-func homeCloseFlash(eng *engine.Engine) flashFunc {
+// tmuxFlash shows a message in tmux.
+func tmuxFlash(eng *engine.Engine) flashFunc {
 	return func(msg string, durationMs int) error {
-		_ = eng.Tmux.DisplayMessage(msg, durationMs)
+		return eng.Tmux.DisplayMessage(tmuxText(msg), durationMs)
+	}
+}
+
+// homeCloseFlash shows a message in tmux and on stderr.
+func homeCloseFlash(eng *engine.Engine) flashFunc {
+	show := tmuxFlash(eng)
+	return func(msg string, durationMs int) error {
+		_ = show(msg, durationMs)
 		fmt.Fprintln(os.Stderr, msg)
 		return nil
 	}
