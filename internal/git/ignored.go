@@ -60,7 +60,7 @@ func (r *Real) IgnoredFiles(path string, except Except) (Ignored, error) {
 	if err != nil {
 		return Ignored{}, err
 	}
-	s := scan{r: r, root: path, top: path, ps: ps, checked: map[string]string{}, hash: sha256.New(), noHash: except.NoHash,
+	s := scan{r: r, root: path, ps: ps, checked: map[string]string{}, hash: sha256.New(), noHash: except.NoHash,
 		checkout: except.Checkout, include: except.Include}
 	names, err := ignoredNames(path)
 	if err != nil {
@@ -178,7 +178,6 @@ func ignoredNamesInside(path string) ([]string, error) {
 type scan struct {
 	r       *Real
 	root    string
-	top     string // the worktree's root
 	prefix  string // the root's path from the worktree's root, with a trailing slash, or ""
 	ps      *Patterns
 	tracked map[string]bool   // folders git tracks something in
@@ -360,7 +359,9 @@ func (s *scan) losesRepository(dir string) (string, error) {
 // matches; when what it ignores may be deleted, as the worktree's ignored
 // files may; and when each commit that one of its refs, apart from its
 // remote branches, or its log holds is on a branch or tag of its remote.
-// git runs in it with what its own configuration could start turned off.
+// git runs in it with what its own configuration could start turned off,
+// and with no transport but https and ssh, so a repository whose remote is
+// on this machine cannot be checked.
 func (s *scan) loses(repo string, mark fs.DirEntry) string {
 	if mark.Name() != ".git" {
 		return "cannot be checked"
@@ -405,7 +406,7 @@ func (s *scan) loses(repo string, mark fs.DirEntry) string {
 	if err != nil {
 		return failed(err)
 	}
-	sub := scan{r: s.r, root: path, top: s.top, prefix: inside + "/", ps: s.ps, checked: map[string]string{}, noHash: true}
+	sub := scan{r: s.r, root: path, prefix: inside + "/", ps: s.ps, checked: map[string]string{}, noHash: true}
 	ignored, err := sub.find(names, nil)
 	if err != nil {
 		return failed(err)
@@ -422,13 +423,6 @@ func (s *scan) loses(repo string, mark fs.DirEntry) string {
 	}
 	if len(left) > 0 {
 		return "has commits that only its log names"
-	}
-	inBay, err := s.remoteInBay(path)
-	if err != nil {
-		return failed(err)
-	}
-	if inBay != "" {
-		return "has a remote inside the bay (" + inBay + ")"
 	}
 	refs, err := gitOutput(path, "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)")
 	if err != nil {
@@ -464,55 +458,6 @@ func (s *scan) loses(repo string, mark fs.DirEntry) string {
 		}
 	}
 	return ""
-}
-
-// remoteInBay names a remote of the repository at path whose folder is in
-// the worktree being checked, which goes with it, or returns "".
-func (s *scan) remoteInBay(path string) (string, error) {
-	bay, err := filepath.EvalSymlinks(s.top)
-	if err != nil {
-		return "", err
-	}
-	remotes, err := gitOutput(path, "remote")
-	if err != nil {
-		return "", err
-	}
-	for remote := range strings.FieldsSeq(remotes) {
-		urls, err := gitOutput(path, "remote", "get-url", "--all", remote)
-		if err != nil {
-			return "", err
-		}
-		for url := range strings.FieldsSeq(urls) {
-			dir, ok := localPath(path, url)
-			if !ok {
-				continue
-			}
-			if real, err := filepath.EvalSymlinks(dir); err == nil {
-				dir = real
-			}
-			if rel, err := filepath.Rel(bay, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
-				return remote, nil
-			}
-		}
-	}
-	return "", nil
-}
-
-// localPath returns the folder that a remote's URL names on this machine,
-// as git reads it: a file:// URL, or a path, which may be relative to the
-// repository. Anything with a colon before its first slash is a host.
-func localPath(repo, url string) (string, bool) {
-	if p, ok := strings.CutPrefix(url, "file://"); ok {
-		return filepath.Clean(p), true
-	}
-	colon, slash := strings.Index(url, ":"), strings.Index(url, "/")
-	if colon >= 0 && (slash < 0 || colon < slash) {
-		return "", false
-	}
-	if !filepath.IsAbs(url) {
-		url = filepath.Join(repo, url)
-	}
-	return filepath.Clean(url), true
 }
 
 // remoteTags lists the tags of a repository's remotes, as "refs/tags/<name>

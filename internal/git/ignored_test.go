@@ -366,6 +366,7 @@ func TestReal_IgnoredFilesHashOfACopy(t *testing.T) {
 // A folder that patterns name, and that holds a git repository, may be
 // deleted only when the repository would lose nothing.
 func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
+	allowLocalRemotes(t)
 	patterns := []string{"vendor/labs/", "vendor/labs/deno.json", "node_modules/", "*.md"}
 	for name, c := range map[string]struct {
 		make func(t *testing.T, labs string)
@@ -461,17 +462,6 @@ func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
 			gitRun(t, "-C", labs, "push", "-q", "origin", "v1")
 			gitRun(t, "-C", labs, "tag", "-f", "-a", "-m", "second", "v1")
 		}, "has a tag its remote does not have (tags/v1)"},
-		"a remote inside the bay": {func(t *testing.T, labs string) {
-			// b is a clone of labs, and labs's remote is now b: the
-			// commit is only in the two, which go with the bay.
-			b := filepath.Join(filepath.Dir(labs), "b")
-			writeFile(t, filepath.Join(labs, "a"), "x")
-			commitIn(t, labs, "a")
-			gitRun(t, "clone", "-q", labs, b)
-			gitRun(t, "-C", labs, "remote", "set-url", "origin", "../b")
-			gitRun(t, "-C", labs, "fetch", "-q", "origin")
-			gitRun(t, "-C", labs, "remote", "set-head", "origin", "main")
-		}, "has a remote inside the bay (origin)"},
 		"a remote that cannot be reached": {func(t *testing.T, labs string) {
 			gitRun(t, "-C", labs, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
 		}, "cannot be checked"},
@@ -530,6 +520,7 @@ func commitIn(t *testing.T, repo string, names ...string) {
 // No program that a nested repository's configuration names runs while it
 // is checked.
 func TestReal_IgnoredFilesRunsNothingANestedRepositoryNames(t *testing.T) {
+	allowLocalRemotes(t)
 	for name, set := range map[string]func(t *testing.T, labs, marker string){
 		"a filter": func(t *testing.T, labs, marker string) {
 			writeFile(t, filepath.Join(labs, ".gitattributes"), "*.txt filter=f\n")
@@ -551,9 +542,14 @@ func TestReal_IgnoredFilesRunsNothingANestedRepositoryNames(t *testing.T) {
 			gitRun(t, "-C", labs, "remote", "set-url", "origin", "ext::sh -c touch% "+marker)
 		},
 		"a transport its configuration allows": func(t *testing.T, labs, marker string) {
+			script := filepath.Join(t.TempDir(), "helper")
+			writeFile(t, script, "#!/bin/sh\ntouch "+marker+"\n")
+			if err := os.Chmod(script, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			url := gitOut(t, labs, "remote", "get-url", "origin")
 			gitRun(t, "-C", labs, "config", "protocol.ext.allow", "always")
-			gitRun(t, "-C", labs, "config", "url.ext::sh -c touch% "+marker+".insteadOf", url)
+			gitRun(t, "-C", labs, "config", "url.ext::"+script+".insteadOf", url)
 		},
 		"a monitor": func(t *testing.T, labs, marker string) {
 			hook := filepath.Join(t.TempDir(), "monitor")
@@ -591,4 +587,42 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// allowLocalRemotes lets the nested repositories of a test use remotes on
+// this machine, which bay itself never asks.
+func allowLocalRemotes(t *testing.T) {
+	was := guardProtocols
+	guardProtocols = "https:ssh:file"
+	t.Cleanup(func() { guardProtocols = was })
+}
+
+// A nested repository whose remote is on this machine is kept: the remote
+// may be in the folder that is deleted.
+func TestReal_IgnoredFilesKeepsANestedRepositoryWithALocalRemote(t *testing.T) {
+	for name, url := range map[string]func(labs, b string) string{
+		"a path":          func(labs, b string) string { return b },
+		"a relative path": func(labs, b string) string { return "../b" },
+		"a file URL":      func(labs, b string) string { return "file://" + b },
+		"a localhost URL": func(labs, b string) string { return "file://localhost" + b },
+		"the remote, too": func(labs, b string) string { return gitOut(t, labs, "remote", "get-url", "origin") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := setupRemoteAndClone(t)
+			writeFile(t, filepath.Join(root, ".gitignore"), "vendor/\n")
+			commitIn(t, root, ".gitignore")
+			labs := filepath.Join(root, "vendor", "labs")
+			gitRun(t, "clone", "-q", filepath.Join(filepath.Dir(root), "remote.git"), labs)
+			b := filepath.Join(root, "vendor", "b")
+			gitRun(t, "clone", "-q", labs, b)
+			gitRun(t, "-C", labs, "remote", "set-url", "origin", url(labs, b))
+			got, err := (&Real{}).IgnoredFiles(root, Except{Patterns: []string{"vendor/"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Count == 0 || !strings.Contains(strings.Join(got.Names, " "), "cannot be checked") {
+				t.Errorf("%d %q", got.Count, got.Names)
+			}
+		})
+	}
 }

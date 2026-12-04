@@ -71,8 +71,10 @@ var (
 // guardConfig turns off what a repository's configuration can start in
 // the commands bay runs: a file system monitor, hooks, an ssh command, a
 // credential helper or password prompt. GIT_ALLOW_PROTOCOL, which outranks
-// every protocol setting, allows no transport but https, ssh and local
-// files, which leaves out git's proxy command and remote helpers.
+// every protocol setting, allows only guardProtocols, which leaves out
+// git's proxy command and remote helpers. A remote on this machine cannot
+// be asked, since it may be in the folder that is deleted, so a repository
+// with one is kept.
 // guardedCmd also names the upload program, and asCheckedOut runs no
 // filter.
 var guardConfig = [][2]string{
@@ -86,6 +88,10 @@ var guardConfig = [][2]string{
 	{"protocol.ssh.allow", "always"},
 	{"protocol.file.allow", "always"},
 }
+
+// guardProtocols are the transports git may use in a repository that guard
+// marked. Tests add file.
+var guardProtocols = "https:ssh"
 
 // guard marks a repository's folder as one that bay did not make, until
 // release is called.
@@ -122,7 +128,7 @@ func isGuarded(args []string) bool {
 
 // guardEnv is the environment that applies guardConfig.
 func guardEnv() []string {
-	env := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(guardConfig)), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh:file", "GIT_ASKPASS=", "SSH_ASKPASS="}
+	env := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(guardConfig)), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=" + guardProtocols, "GIT_ASKPASS=", "SSH_ASKPASS="}
 	for i, kv := range guardConfig {
 		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv[1]))
 	}
