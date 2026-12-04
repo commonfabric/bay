@@ -132,12 +132,33 @@ deletes the canonical checkout.
 | `cmd` | `tmux-pane` | One-off command |
 | `editor` | `tmux-pane` | Terminal editor (nvim, vim) |
 
-### Headless Codex rounds
+### Headless rounds
 
-A headless Codex round runs outside tmux and can finish after the
+A headless round runs outside tmux and can finish after the
 conversation that started it has exited. Bay assigns a number such as
 `r12`, unique within one Bay state directory selected by `XDG_DATA_HOME`.
 Bay records the owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
+The round's program does not get that variable, the parent session's
+messaging variables, or `TMUX`.
+
+Headless rounds run Codex unless another program is named. Name `claude`
+to run a review with Claude Code instead:
+`bay agent claude --headless --brief review.txt`. Bay runs Claude Code in
+print mode with only its Read, Grep and Glob tools, confined to the bay's
+folder, in safe mode (no CLAUDE.md, memory, skills, plugins or hooks),
+with no MCP servers and no user or project settings, and without saving
+the conversation, so a Claude review cannot be resumed. Claude gets only
+the environment variables that locate its login and reach the API:
+`HOME`, `PATH`, the user and locale variables, `TMPDIR`,
+`CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_*`, the
+Bedrock and Vertex login variables, proxy and certificate settings, and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. A `--model` value that
+starts with `-` is refused. Claude uses its default
+login. Bay keeps Claude's event stream and
+writes the text of its final result as the round's result. Headless
+Claude runs reviews only: Claude Code's sandbox lets shell commands
+write Claude's own temporary folder, which other sessions share, so an
+implement round could not be kept to its clone.
 
 A round can also have a name, given after the program:
 `bay agent codex reviewer --headless --brief review.txt`. The name uses
@@ -1373,6 +1394,7 @@ bay agent codex --bay home  # agent in dock checkout
 ```sh
 review=$(bay agent codex --headless --brief review.txt)
 round=$(bay agent codex --headless --role implement --brief implement.txt)
+claude_review=$(bay agent claude --headless --brief review.txt)
 bay agent wait "$review" --timeout 10m --print
 bay agent show "$round" --json
 bay agent ls --all --json
@@ -1565,6 +1587,17 @@ session by name; a bay whose panes bay cannot show to be its own is archived
 with `kept: true` and `kept_holds` (what its worktree holds that is nowhere
 else), its worktree and branch are kept, and a line on stderr names it, its
 worktree path and what it holds.
+
+A close kills the panes before it changes the record, and tmux checks each
+pane again as it kills it. When tmux restarts during the close, the kill is
+refused and the record keeps the bay or surface. For `bay close` the
+worktree has already been removed; the error begins `stopped closing` and
+says so. Run `bay close` again once `bay recover` has run: it finds the
+worktree removed and closes the bay without `--force`. A kill that tmux does not answer stops the close in the same way,
+and the error says that the panes may be closed or open. A close run from inside the pane or window it closes changes the
+record first, because the kill ends it; a refused kill then gives a warning
+that no tmux pane was closed. Closing the home bay and `bay dock close`
+also change the record first.
 
 #### `bay doctor`
 

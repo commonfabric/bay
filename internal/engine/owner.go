@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -150,6 +152,46 @@ func (e *Engine) standing(o tmux.Owner, panes []tmux.RecordedPane) recordedIDs {
 	return idsHold
 }
 
+// ancestorsOf returns pid and the processes above it in procs.
+func ancestorsOf(pid int, procs []occupant.Process) map[int]bool {
+	parent := make(map[int]int, len(procs))
+	for _, p := range procs {
+		parent[p.PID] = p.PPID
+	}
+	out := map[int]bool{}
+	for p := pid; p > 1 && !out[p]; p = parent[p] {
+		out[p] = true
+	}
+	return out
+}
+
+// runsIn reports whether this process runs in the pane, or in one of the
+// windows when paneID is "": the process of such a pane is this process or
+// one above it, and a kill of the pane ends this process. It also reports
+// true when it cannot tell.
+func (e *Engine) runsIn(windowIDs []string, paneID string) bool {
+	above, err := e.ancestors()
+	if err != nil {
+		return true
+	}
+	if paneID != "" {
+		pid, err := e.Tmux.GetPanePID(paneID)
+		return err != nil || above[pid]
+	}
+	for _, id := range windowIDs {
+		panes, err := e.Tmux.ListPanes(id)
+		if err != nil {
+			return true
+		}
+		for _, p := range panes {
+			if above[p.PID] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // NotOwnerError is returned by a close that changed nothing, because the
 // dock's tmux session is not the one the panes were recorded in and the
 // panes are not marked as those of what is being closed.
@@ -160,9 +202,18 @@ type NotOwnerError struct {
 	Unmarked bool
 	// Unanswered: tmux did not answer when it was asked.
 	Unanswered bool
+	// Done is what the close did before it found a window not to be its
+	// own, such as removing the worktree. The record was not changed.
+	Done []string
 }
 
 func (err *NotOwnerError) Error() string {
+	if len(err.Done) > 0 {
+		if err.Unanswered {
+			return fmt.Sprintf("stopped closing %s after it %s, because tmux did not answer: its panes may be closed or open. The record still has it; close it again", err.What, strings.Join(err.Done, " and "))
+		}
+		return fmt.Sprintf("stopped closing %s after it %s, because the tmux session %q changed (tmux was restarted, or a recovery started). The record still has it; close it again once `bay recover` has run", err.What, strings.Join(err.Done, " and "), err.Dock)
+	}
 	if err.Unanswered {
 		return fmt.Sprintf("not closing %s, and nothing was changed: tmux did not answer when bay asked whether the panes are its own. Try again", err.What)
 	}
@@ -261,6 +312,15 @@ func refusal(what string, dock *manifest.Dock, state recordedIDs) error {
 		return &NotOwnerError{What: what, Dock: dock.Name, Unanswered: true}
 	}
 	return notOwner(what, dock)
+}
+
+// stopped is the error of a close of what whose kill tmux refused or did not
+// answer, after it had done done. The record was not changed.
+func stopped(what string, dock *manifest.Dock, why left, done []string) error {
+	if why == leftUnanswered {
+		done = append(done, "asked tmux to close its panes")
+	}
+	return &NotOwnerError{What: what, Dock: dock.Name, Unmarked: dock.SessionID == "", Unanswered: why == leftUnanswered, Done: done}
 }
 
 // sessionIsAnother reports whether the dock has a session that is not shown

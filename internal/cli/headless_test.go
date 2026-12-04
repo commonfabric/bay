@@ -110,7 +110,7 @@ func newReviewFixture(t *testing.T, mode string, gate bool) reviewFixture {
 			t.Fatal(err)
 		}
 	}
-	names := []string{"codex"}
+	names := []string{"codex", "claude"}
 	if gate {
 		names = append(names, "load-gate")
 	}
@@ -127,6 +127,9 @@ func newReviewFixture(t *testing.T, mode string, gate bool) reviewFixture {
 	f.setenv("TMUX", "fixture-must-be-removed")
 	f.setenv("TMUX_PANE", "%fixture")
 	f.setenv("CLAUDE_CODE_SESSION_ID", "owner-fixture")
+	f.setenv("CLAUDECODE", "1")
+	f.setenv("CLAUDE_CODE_MESSAGING_SOCKET", "/owner/socket")
+	f.setenv("CLAUDE_CODE_MESSAGING_TOKEN", "owner-token")
 	f.setenv("BAY_HEADLESS_TEST_DIR", f.dir)
 	f.setenv("BAY_HEADLESS_TEST_HELPER", helper)
 	// Subprocesses still detect races and exit as soon as their work ends.
@@ -379,9 +382,9 @@ func TestHeadlessStopEscalates(t *testing.T) {
 func TestHeadlessRefusals(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t, "empty", false)
-	for _, program := range []string{"claude", "antigravity"} {
-		f.run(f.start(program), "--headless supports Codex only", false)
-	}
+	f.run(f.start("antigravity"), "--headless supports Codex and Claude only", false)
+	f.run(f.start("claude", "--role", "implement"), "headless claude supports --role review only", false)
+	f.run(f.start("claude", "--model", "--dangerously-skip-permissions"), "starts with -", false)
 	f.run(f.start("--role", "other"), "supports --role review or implement", false)
 	f.run(f.command("agent", "--headless"), "requires --brief", false)
 	f.run(f.start("codex", "r5"), "looks like a round number", false)
@@ -733,4 +736,33 @@ func TestHeadlessNamedAgent(t *testing.T) {
 	f.run(f.command("agent", "show", "other-item/reviewer"), "no bay works on item other-item", false)
 	f.write("release", "")
 	f.run(f.command("agent", "wait", "my-item/reviewer"), "reviews/r2/result.md", true)
+}
+
+func TestHeadlessClaudeReview(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "done", false)
+	f.run(f.start("claude", "--model", "model-test"), "r1\n", true)
+	eventually(t, func() bool {
+		r := f.savedRecord("r1")
+		return r.State == headless.Running && r.ConversationID == "claude-session" && r.Program == "claude"
+	})
+	f.write("release", "")
+	if got := f.run(f.command("agent", "wait", "r1", "--print"), "claude result", true); got != "claude result\n" {
+		t.Fatalf("wait --print = %q", got)
+	}
+	if r := f.show("r1"); r.State != headless.Done || r.ExitCode == nil || *r.ExitCode != 0 {
+		t.Fatalf("finished Claude round = %+v", r)
+	}
+}
+
+func TestHeadlessClaudeReviewError(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "done", false)
+	f.write("claude-error", "")
+	f.run(f.start("claude", "--model", "model-test"), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1", "--print"), "partial claude result", false)
+	if r := f.show("r1"); r.State != headless.Failed {
+		t.Fatalf("failed Claude round = %+v", r)
+	}
 }

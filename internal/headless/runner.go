@@ -229,7 +229,7 @@ func runRound(dir string, r *Record) error {
 		return err
 	}
 	cmd := exec.Command(r.Program, args...)
-	cmd.Dir, cmd.Env = r.programDir(), programEnv(r.Role)
+	cmd.Dir, cmd.Env = r.programDir(), adapter.env(programEnv(r.Role))
 	if r.Role == Implement {
 		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(entry string) bool {
 			return strings.HasPrefix(entry, "TMPDIR=")
@@ -252,7 +252,7 @@ func runRound(dir string, r *Record) error {
 	exitCode := cmd.ProcessState.ExitCode()
 	r.ExitCode = &exitCode
 
-	resultErr := syncResult(r.ResultPath)
+	resultErr := errors.Join(adapter.finish(r), syncResult(r.ResultPath))
 	if r.Role == Implement {
 		r.recordCollection(r.collectImplementation(dir))
 	}

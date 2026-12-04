@@ -42,6 +42,8 @@ func testEngine(t *testing.T) (*Engine, string) {
 	mockGit.SetGlobalIgnored(true) // default: config files are gitignored
 
 	eng := New(cfg, configPath, manifestPath, archivePath, mockTmux, mockGit)
+	// The test runs in none of the stand-in's panes.
+	eng.ancestors = func() (map[int]bool, error) { return map[int]bool{}, nil }
 
 	// Set up docks in the manifest (they now own their checkout path).
 	manifesttest.Save(manifestPath, &manifest.Manifest{
@@ -1883,58 +1885,97 @@ func withZeroGrace() func() {
 // at the start of every kill call; the assertion is that the manifest on
 // disk already reflects the removal at that moment.
 
-func TestSurfaceClose_PersistsManifestBeforeKill(t *testing.T) {
-	eng, _ := testEngine(t)
-	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew: %v", err)
+// runIn makes the engine run in the pane, as a close started from a shell in
+// it does.
+func runIn(t *testing.T, eng *Engine, paneID string) {
+	t.Helper()
+	pid, err := eng.Tmux.GetPanePID(paneID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
-		t.Fatalf("SurfaceAdd: %v", err)
-	}
+	eng.ancestors = func() (map[int]bool, error) { return map[int]bool{pid: true}, nil }
+}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
-	mockTmux.OnKill = func(method, target string) {
-		m, err := manifest.Load(eng.manifestPath)
-		if err != nil {
-			t.Errorf("loading manifest in kill hook: %v", err)
-			return
-		}
-		bay := m.FindDock("labs").FindBayByID("b1001")
-		if bay == nil {
-			t.Errorf("bay gone from manifest at kill time (unexpected)")
-			return
-		}
-		if bay.FindSurface("shell-2") != nil {
-			t.Errorf("manifest still references surface 'shell-2' at the moment of %s(%s) — kill happened before manifest update", method, target)
-		}
-	}
-
-	if err := eng.SurfaceClose("labs", "b1001", "shell-2", false); err != nil {
-		t.Fatalf("SurfaceClose: %v", err)
+// A surface close kills the pane before the surface leaves the record, so
+// that a kill that tmux refuses changes nothing. A close that runs in the
+// pane changes the record first, because the kill ends it.
+func TestSurfaceClose_KillsBeforeTheRecordUnlessItRunsInThePane(t *testing.T) {
+	for name, inside := range map[string]bool{"outside the pane": false, "inside the pane": true} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+				t.Fatalf("BayNew: %v", err)
+			}
+			if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
+				t.Fatalf("SurfaceAdd: %v", err)
+			}
+			if inside {
+				m, _ := eng.LoadManifest()
+				runIn(t, eng, m.FindDock("labs").FindBayByID("b1001").FindSurface("shell-2").Tmux.PaneID)
+			}
+			mockTmux := eng.Tmux.(*tmux.Mock)
+			kills := 0
+			mockTmux.OnKill = func(method, target string) {
+				kills++
+				m, err := manifest.Load(eng.manifestPath)
+				if err != nil {
+					t.Errorf("loading manifest in kill hook: %v", err)
+					return
+				}
+				recorded := m.FindDock("labs").FindBayByID("b1001").FindSurface("shell-2") != nil
+				if recorded == inside {
+					t.Errorf("at %s(%s) the surface is recorded: %v", method, target, recorded)
+				}
+			}
+			if err := eng.SurfaceClose("labs", "b1001", "shell-2", false); err != nil {
+				t.Fatalf("SurfaceClose: %v", err)
+			}
+			if kills != 1 {
+				t.Errorf("%d kills, want 1", kills)
+			}
+		})
 	}
 }
 
-func TestBayClose_PersistsManifestBeforeKill(t *testing.T) {
-	eng, _ := testEngine(t)
-	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew: %v", err)
-	}
-
-	mockTmux := eng.Tmux.(*tmux.Mock)
-	mockTmux.OnKill = func(method, target string) {
-		m, err := manifest.Load(eng.manifestPath)
-		if err != nil {
-			t.Errorf("loading manifest in kill hook: %v", err)
-			return
-		}
-		dock := m.FindDock("labs")
-		if dock != nil && dock.FindBayByID("b1001") != nil {
-			t.Errorf("manifest still references bay 'b1001' at the moment of %s(%s) — kill happened before manifest update", method, target)
-		}
-	}
-
-	if err := eng.BayClose("labs", "b1001", true); err != nil {
-		t.Fatalf("BayClose: %v", err)
+// A bay close kills its windows after its worktree is removed and before the
+// bay leaves the record. A close that runs in one of them changes the record
+// first.
+func TestBayClose_KillsBeforeTheRecordUnlessItRunsInAWindow(t *testing.T) {
+	for name, inside := range map[string]bool{"outside the windows": false, "inside a window": true} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+				t.Fatalf("BayNew: %v", err)
+			}
+			if inside {
+				m, _ := eng.LoadManifest()
+				runIn(t, eng, m.FindDock("labs").FindBayByID("b1001").Surfaces[0].Tmux.PaneID)
+			}
+			mockTmux := eng.Tmux.(*tmux.Mock)
+			mockGit := eng.Git.(*git.Mock)
+			kills := 0
+			mockTmux.OnKill = func(method, target string) {
+				kills++
+				m, err := manifest.Load(eng.manifestPath)
+				if err != nil {
+					t.Errorf("loading manifest in kill hook: %v", err)
+					return
+				}
+				recorded := m.FindDock("labs").FindBayByID("b1001") != nil
+				if recorded == inside {
+					t.Errorf("at %s(%s) the bay is recorded: %v", method, target, recorded)
+				}
+				if len(mockGit.Calls("RemoveWorktree")) == 0 {
+					t.Errorf("at %s(%s) the worktree is not removed", method, target)
+				}
+			}
+			if err := eng.BayClose("labs", "b1001", true); err != nil {
+				t.Fatalf("BayClose: %v", err)
+			}
+			if kills == 0 {
+				t.Errorf("no kill")
+			}
+		})
 	}
 }
 
@@ -2004,36 +2045,41 @@ func TestDockClose_NonForceRefusalClosesNothing(t *testing.T) {
 	}
 }
 
-func TestBayCloseClean_PersistsAllManifestsBeforeAnyKill(t *testing.T) {
+// A close of several bays kills each bay's windows while that bay is still
+// recorded, except the bay whose window this process runs in, which leaves
+// the record first.
+func TestBayCloseClean_KillsEachBayBeforeItLeavesTheRecord(t *testing.T) {
 	eng, _ := testEngine(t)
-	// Two clean bays (new, no changes).
-	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew: %v", err)
+	for range 2 {
+		if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+			t.Fatalf("BayNew: %v", err)
+		}
 	}
-	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew: %v", err)
+	m, _ := eng.LoadManifest()
+	windowOf := map[string]string{}
+	for _, bay := range m.FindDock("labs").Bays {
+		if len(bay.Surfaces) > 0 {
+			windowOf[bay.Surfaces[0].Tmux.WindowID] = bay.ID
+		}
 	}
+	runIn(t, eng, m.FindDock("labs").FindBayByID("b1002").Surfaces[0].Tmux.PaneID)
 
 	mockTmux := eng.Tmux.(*tmux.Mock)
+	killed := map[string]bool{}
 	mockTmux.OnKill = func(method, target string) {
-		// By the time the FIRST kill fires, both bays must already
-		// be removed from the manifest. This catches a regression where
-		// per-target killing got interleaved with per-target manifest
-		// mutation.
+		bayID := windowOf[target]
+		if bayID == "" {
+			return
+		}
+		killed[bayID] = true
 		m, err := manifest.Load(eng.manifestPath)
 		if err != nil {
 			t.Errorf("loading manifest in kill hook: %v", err)
 			return
 		}
-		dock := m.FindDock("labs")
-		if dock == nil {
-			return
-		}
-		if dock.FindBayByID("b1001") != nil {
-			t.Errorf("manifest still references b1001 at the moment of %s(%s)", method, target)
-		}
-		if dock.FindBayByID("b1002") != nil {
-			t.Errorf("manifest still references b1002 at the moment of %s(%s)", method, target)
+		recorded := m.FindDock("labs").FindBayByID(bayID) != nil
+		if want := bayID == "b1001"; recorded != want {
+			t.Errorf("at %s(%s) %s is recorded: %v, want %v", method, target, bayID, recorded, want)
 		}
 	}
 
@@ -2041,8 +2087,8 @@ func TestBayCloseClean_PersistsAllManifestsBeforeAnyKill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayCloseClean: %v", err)
 	}
-	if len(closed) != 2 {
-		t.Errorf("closed = %v, want 2 bays", closed)
+	if len(closed) != 2 || !killed["b1001"] || !killed["b1002"] {
+		t.Errorf("closed = %v, killed = %v, want both", closed, killed)
 	}
 }
 

@@ -21,7 +21,7 @@ import (
 func addHeadlessCommands(cmd *cobra.Command) {
 	var enabled bool
 	var brief, role, model string
-	cmd.Flags().BoolVar(&enabled, "headless", false, "run a Codex round outside tmux")
+	cmd.Flags().BoolVar(&enabled, "headless", false, "run a round outside tmux (Codex, or Claude for reviews)")
 	cmd.Flags().StringVar(&brief, "brief", "", "round brief file, or - for stdin")
 	cmd.Flags().StringVar(&role, "role", headless.Review, "headless round role (review or implement)")
 	cmd.Flags().StringVar(&model, "model", "", "Codex model for this round")
@@ -49,6 +49,9 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		}
 		if err := headless.ValidateRound(program, role); err != nil {
 			return err
+		}
+		if strings.HasPrefix(model, "-") {
+			return fmt.Errorf("--model %q starts with -; give a model name", model)
 		}
 		var name string
 		if len(args) > 1 {
