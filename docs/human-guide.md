@@ -2043,6 +2043,35 @@ executable path. A stale or unknown monitor can be restarted with
 heartbeat is old but the version and binary match, status still reports
 `current` and includes a heartbeat warning.
 
+`bay monitor stop` waits up to 10 seconds for the monitor to exit, so a
+`bay monitor start` that follows it starts a new monitor. A monitor that
+is stopping begins no further bay in a cleanup pass. The bay in hand is
+looked at again just before its removal is recorded, and a stop seen
+there leaves the bay in place. Checks already under way, which can ask
+the remote and GitHub, are finished first, and so is a removal that has
+been recorded. When that takes
+more than 10 seconds, `stop` reports that the monitor has not exited, and
+the monitor keeps `monitor.pid` until it does exit. Running
+`bay monitor stop` again ends it at once. A later cleanup pass finishes
+a removal cut short this way.
+
+Only one monitor runs at a time. A running monitor holds a lock on
+`monitor.lock`, next to `monitor.pid`, and bay decides whether a monitor
+runs by that lock. `bay monitor start` reports a monitor that is already
+running and starts no other. A monitor started while another is exiting
+waits up to 10 seconds for it, then exits if it is still there. A
+monitor started by an earlier bay, which takes no lock, is seen as
+running while `monitor.pid` and `monitor-status.json` name the same live
+process, and that process started no later than the status file says the
+monitor did. A process that was later given the PID of a monitor that
+died is therefore not taken for it. `bay monitor stop` stops a monitor
+from an earlier bay, and nothing starts a second monitor beside it.
+
+On a file system that cannot lock files, the monitor runs without the
+lock, says so once in `monitor.log`, and bay reads those two files
+instead. One monitor at a time is then not assured: two
+bay commands started at the same moment can each start one.
+
 The background monitor does not hold the terminal or the output of the
 command that started it. Its error output goes to `monitor.log` in bay's
 data directory (`~/.local/share/bay/monitor.log`, or under

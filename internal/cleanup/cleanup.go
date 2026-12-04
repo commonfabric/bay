@@ -45,6 +45,11 @@ type Cleaner struct {
 	Items     func() (map[string]docket.Item, error)
 	PassItems func() (map[string]docket.Item, error)
 	Now       func() time.Time
+	// Stopping, when set, reports that the monitor is stopping. A pass
+	// then begins no further bay. A close of a bay stops at its next look
+	// at the bay; the last look is just before the removal is recorded,
+	// and a removal that has been recorded is finished.
+	Stopping func() bool
 
 	pass     *pass              // what this pass has read, for the first look at each bay
 	codexCwd map[string]string  // the folder each rollout's session began in
@@ -129,6 +134,9 @@ func (c *Cleaner) Run() {
 	for d := range m.Docks {
 		dock := &m.Docks[d]
 		for b := range dock.Bays {
+			if c.stopping() {
+				return
+			}
 			bay := &dock.Bays[b]
 			if manifest.IsHomeBay(bay) {
 				continue
@@ -143,6 +151,9 @@ func (c *Cleaner) Run() {
 		}
 	}
 }
+
+// stopping reports whether the monitor is stopping.
+func (c *Cleaner) stopping() bool { return c.Stopping != nil && c.Stopping() }
 
 // maxBackoff is the longest time between two checks of a bay that stays
 // blocked and has not changed.
@@ -251,8 +262,18 @@ func outcomeOf(item docket.Item) string {
 // close closes a bay that was found to hold nothing, or records why not.
 // Everything is read anew, and nothing that this pass read is used.
 func (c *Cleaner) close(it engine.ItemClose, item docket.Item, block func(*manifest.CloseBlock)) {
+	// The checks before a close can take minutes; a stop asked for
+	// meanwhile starts no removal.
+	if c.stopping() {
+		return
+	}
 	stopped := false
 	it.Still = func(dock *manifest.Dock, bay *manifest.Bay) error {
+		// Still is asked again just before the removal is recorded.
+		if c.stopping() {
+			stopped = true
+			return errors.New("the monitor is stopping")
+		}
 		items, err := c.Items()
 		if err != nil {
 			return err
