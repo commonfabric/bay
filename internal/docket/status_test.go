@@ -958,6 +958,12 @@ func TestRecommendationFindsTheWordsOfAQuestionsRecommendation(t *testing.T) {
 		"Where? The folder is wrong for most items. (1) Recommended: infer it from bays.": "infer it from bays",
 		// "My" or "our" needs a colon after the word.
 		"Which? It is stricter; my recommendation (A, accept) is firmer for it.": "",
+		// After a label, a colon is needed, and the words must not run into
+		// another label. One with nothing in front is taken first.
+		"Which? (b) Recommended by b35, but slow. I recommend (a).": "(a)",
+		"Which? (a) recommended: drop it; (b) keep.":                "",
+		// "We" is followed by "recommend" itself.
+		"Which? We recommended this last week, and you declined.": "",
 		// One after a colon inside a sentence is not.
 		"Settle each. (a) both can stand: recommend fixing the writer. (b) keep it.": "",
 	}

@@ -1162,46 +1162,73 @@ var (
 	confidenceRe   = regexp.MustCompile(`(?i)[,;]?\s*(?:with\s+)?(?:low|medium|high|medium-high)(?:\s+confidence)?\s*$`)
 	markedOptionRe = regexp.MustCompile(`(?i)\(recommended\b`)
 	// recommendLeadRe finds what may come between the start of a
-	// sentence and a recommendation: "my", "our" or "we", or an option's
-	// label, as in "(1) Recommended:". The first group is "my" or "our".
-	recommendLeadRe = regexp.MustCompile(`(?i)(?:\b(my|our)|\bwe|\((?:[a-z]|[1-9][0-9]?)\))\s*$`)
+	// sentence and a recommendation: "my" or "our" (group 1), "we" (group
+	// 2), or an option's label (group 3), as in "(1) Recommended:".
+	recommendLeadRe = regexp.MustCompile(`(?i)(?:\b(my|our)|\b(we)|(\((?:[a-z]|[1-9][0-9]?)\)))\s*$`)
+	// optionLabelRe finds an option's label, such as "(b)".
+	optionLabelRe = regexp.MustCompile(`\((?:[a-z]|[1-9][0-9]?)\)`)
 )
 
 // Recommendation returns the words of a question's recommendation, such as
 // "(a)" from "Recommended: (a), medium confidence", or "" when it gives
-// none. A recommendation begins a sentence, as a question's
-// recommendation part does in QuestionParts, after "we" or an option's
-// label at most, or after "my" or "our" when a colon follows it, as in "My
-// recommendation: (d)". The word inside a sentence, as in "y accepts the
-// recommendation" or "the second is stale: recommend fixing it", is not
-// one. A recommendation
-// still pending is none. An option marked "(recommended)" gives "the
-// option marked recommended".
+// none. A recommendation begins a sentence, as a question's recommendation
+// part does in QuestionParts; the word inside a sentence, as in "y accepts
+// the recommendation" or "both can stand: recommend fixing it", is not
+// one. Before it there may be "we recommend", or "my" or "our", or an
+// option's label, followed by a colon, as in "My recommendation: (d)" or
+// "(1) Recommended: infer it"; after a label, its words must not run into
+// another label. One with nothing in front is taken before one with a word
+// in front. A recommendation still pending is none. An option marked
+// "(recommended)" gives "the option marked recommended".
 func Recommendation(text string) string {
+	found, led := "", "" // the words of the first with nothing in front, and of the first with a word in front
 	for _, m := range recommendRe.FindAllStringSubmatchIndex(text, -1) {
 		before := strings.TrimRight(text[:m[0]], " \t")
-		possessive := false
+		word := strings.ToLower(strings.TrimSpace(text[m[0]:m[2]]))
+		hasLead, ok := false, true
 		for lead := recommendLeadRe.FindStringSubmatchIndex(before); lead != nil; lead = recommendLeadRe.FindStringSubmatchIndex(before) {
-			possessive = possessive || lead[2] >= 0
+			hasLead = true
+			switch {
+			case lead[2] >= 0 && !strings.HasSuffix(word, ":"):
+				ok = false // "my" or "our" without a colon
+			case lead[4] >= 0 && word != "recommend":
+				ok = false // "we" before anything but "recommend"
+			case lead[6] >= 0 && (!strings.HasSuffix(word, ":") || optionLabelRe.MatchString(text[m[2]:m[3]])):
+				ok = false // a label without a colon, or words that run into another label
+			}
 			before = strings.TrimRight(before[:lead[0]], " \t")
 		}
-		if before != "" && !strings.ContainsRune(".?!;\n", rune(before[len(before)-1])) ||
-			possessive && !strings.Contains(text[m[0]:m[2]], ":") {
+		if !ok || before != "" && !strings.ContainsRune(".?!;\n", rune(before[len(before)-1])) {
 			continue
 		}
-		words := strings.TrimSpace(text[m[2]:m[3]])
-		lower := strings.ToLower(words)
-		if !strings.HasPrefix(lower, "pending") && !strings.HasPrefix(lower, "once") {
-			words = strings.TrimSpace(confidenceRe.ReplaceAllString(words, ""))
-			words = strings.TrimRight(words, ",;: ")
-			if words != "" {
-				return words
-			}
+		if !hasLead {
+			found = text[m[2]:m[3]]
+			break
 		}
-		break
+		if led == "" {
+			led = text[m[2]:m[3]]
+		}
+	}
+	if found == "" {
+		found = led
+	}
+	if words := recommendationWords(found); words != "" {
+		return words
 	}
 	if markedOptionRe.MatchString(text) {
 		return "the option marked recommended"
 	}
 	return ""
+}
+
+// recommendationWords returns a recommendation's words without its
+// confidence, or "" when the recommendation is still pending.
+func recommendationWords(words string) string {
+	words = strings.TrimSpace(words)
+	lower := strings.ToLower(words)
+	if strings.HasPrefix(lower, "pending") || strings.HasPrefix(lower, "once") {
+		return ""
+	}
+	words = strings.TrimSpace(confidenceRe.ReplaceAllString(words, ""))
+	return strings.TrimRight(words, ",;: ")
 }
