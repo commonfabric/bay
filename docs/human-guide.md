@@ -464,7 +464,11 @@ nothing the round writes into the clone's configuration runs with your
 rights. To read the finished round, Bay copies the clone's objects,
 refs, reflogs and index as plain files into a repository it creates
 beside the clone, `snapshot.git`, and runs Git there with its own
-configuration. It brings the branch back from that copy.
+configuration. It brings the branch back from that copy. Bay copies
+regular files only, at most 8 GiB in all and for at most 10 minutes. It
+refuses a file over a megabyte that takes less than half its size on
+disk. When a later copy lacks the round's commit, Bay keeps the earlier
+copy.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the
 manifest and leaves it there after the round. Treat the clone as the

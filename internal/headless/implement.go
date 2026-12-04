@@ -143,8 +143,15 @@ func (r *Record) collectImplementation(dir string) (bringBackErr, inspectErr err
 		commitErr = fmt.Errorf("the clone has no branch %s", r.ImplementBranch())
 	} else if err := s.commit(dir, commit); err != nil {
 		commitErr = fmt.Errorf("the clone lacks commit %s of branch %s: %w", commit, r.ImplementBranch(), err)
+	} else if err := s.keep(*r); err != nil {
+		commitErr = err
 	} else {
 		r.ResultCommit = commit
+	}
+	// A snapshot without the branch's commit is read, then removed, so
+	// that an earlier snapshot holding the commits stays.
+	if commitErr != nil {
+		defer s.discard()
 	}
 	r.HeadOnBranch = new(s.head == ref)
 	r.HeadAfter = strings.TrimPrefix(s.head, "refs/heads/")
@@ -365,6 +372,9 @@ func gitExited(err error, code int) bool {
 const (
 	gitTimeout   = 30 * time.Second
 	fetchTimeout = 15 * time.Minute
+	// gitOutputDelay is how long bay reads a git command's output after
+	// the command ends.
+	gitOutputDelay = 5 * time.Second
 )
 
 func cloneGitInput(clone, input string, args ...string) (string, error) {
@@ -400,7 +410,9 @@ func gitRunFor(timeout time.Duration, dir, input string, args ...string) (string
 	// A clone's promisor remote would otherwise run its transport for a
 	// missing object.
 	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1")
-	cmd.WaitDelay = checkInterval
+	// Git's output can arrive after it exits on a loaded machine; the
+	// delay bounds only a pipe that a left-behind child holds open.
+	cmd.WaitDelay = gitOutputDelay
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {

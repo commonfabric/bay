@@ -488,3 +488,33 @@ func TestHeadlessImplementLeavesABranchDifferingInCaseAlone(t *testing.T) {
 		t.Fatalf("repository refs changed:\n%s", got)
 	}
 }
+
+func TestHeadlessImplementKeepsTheLastSnapshotHoldingTheCommits(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	parent, _ := f.initRepository()
+	f.git(f.repo, "branch", "implement/r1", parent)
+	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "already exists", false)
+	r := f.show("r1")
+	// The clone loses the round's objects before a later bring-back.
+	if err := os.RemoveAll(filepath.Join(r.Clone, ".git", "objects")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(r.Clone, ".git", "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.git(f.repo, "branch", "-D", "implement/r1")
+	f.run(f.command("agent", "bring-back", "r1"), "lacks commit", false)
+	f.git(r.SnapshotDir(), "cat-file", "-e", r.ResultCommit+"^{commit}")
+	entries, err := os.ReadDir(filepath.Dir(r.Clone))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "snapshot-") || strings.HasSuffix(entry.Name(), ".old") {
+			t.Errorf("left behind %s", entry.Name())
+		}
+	}
+}
