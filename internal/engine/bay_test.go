@@ -258,8 +258,8 @@ func TestRefreshDockWindowNames_StripsSharedPrefixInMixedDock(t *testing.T) {
 
 	got := map[string]string{}
 	for _, call := range mockTmux.Calls {
-		if call.Method == "RenameWindow" && len(call.Args) == 2 {
-			got[call.Args[0]] = call.Args[1]
+		if call.Method == "RenameWindowOf" && len(call.Args) == 4 {
+			got[call.Args[2]] = call.Args[3]
 		}
 	}
 	want := map[string]string{

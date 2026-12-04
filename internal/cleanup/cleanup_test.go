@@ -1492,6 +1492,51 @@ func TestAnOperationBegunKeepsTheBay(t *testing.T) {
 	f.wantKept(manifest.BlockError)
 }
 
+// A bay whose panes are not shown to be bay's, as after a tmux restart, is
+// kept with a reason that needs the person and says what to do. Git and the
+// remote are not asked, and the record is not written again on the next
+// pass.
+func TestABayWhosePanesAreNotBaysNeedsThePerson(t *testing.T) {
+	f := setup(t)
+	_ = f.tmux.SetSessionOption("labs", tmux.SessionIDOption, "another")
+	_ = f.tmux.SetPaneOption(f.bay.Surfaces[0].Tmux.PaneID, tmux.PaneSurfaceOption, "")
+	asked := func() int {
+		n := 0
+		for _, m := range []string{"UnmergedCommits", "HasUnpushedCommits", "Fetch", "Changes", "LeftBehind", "IgnoredFiles", "PRForBranch"} {
+			n += len(f.git.Calls(m))
+		}
+		return n
+	}
+	f.c.Run()
+	b := f.now()
+	if b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockPanes || !b.CloseBlocked.NeedsPerson() ||
+		!strings.Contains(b.CloseBlocked.Detail, "`bay recover`") {
+		t.Fatalf("%+v", b)
+	}
+	if n := asked(); n != 0 {
+		t.Errorf("git was asked %d times", n)
+	}
+	before, err := os.Stat(f.manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.later += 10 * time.Second
+	f.tmux.Calls = nil
+	f.c.Run()
+	for _, call := range f.tmux.Calls {
+		if call.Method == "GetPaneOption" {
+			t.Errorf("the panes were asked about again within a minute: %v", call)
+		}
+	}
+	after, err := os.Stat(f.manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the record was written again")
+	}
+}
+
 func TestAnItemClosedInTheListWaitsTenSeconds(t *testing.T) {
 	for _, c := range []struct {
 		by    *docket.ClosedBy

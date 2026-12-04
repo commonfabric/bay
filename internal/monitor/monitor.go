@@ -12,6 +12,7 @@ package monitor
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -111,6 +112,10 @@ type Monitor struct {
 	// @bay-waiting flag: that is re-asserted every cycle because the
 	// after-select-window hook clears it behind our back (see setHighlight).
 	tracked map[string]bool
+	// owners has, for each tracked window, the owner it was marked as a
+	// window of. The mark is cleared only while the window is still that
+	// owner's.
+	owners map[string]tmux.Owner
 
 	// cycle counts check cycles for cadence-gated operations.
 	cycle int
@@ -132,6 +137,7 @@ func New(t tmux.Interface, manifestPath, patternsPath, pidPath string, intervalS
 		pidPath:      pidPath,
 		intervalSecs: intervalSecs,
 		tracked:      make(map[string]bool),
+		owners:       make(map[string]tmux.Owner),
 	}
 }
 
@@ -335,8 +341,13 @@ func (m *Monitor) CheckOnce() error {
 
 	for i := range mf.Docks {
 		dock := &mf.Docks[i]
+		// The recorded window IDs are of the dock's windows only while
+		// its session is the one they were recorded in. Otherwise they
+		// may name windows of other bays, which are not read or marked.
+		held := engine.SessionHolds(m.tmux, dock)
 		for j := range dock.Bays {
 			bay := &dock.Bays[j]
+			owner := engine.OwnerOfBay(dock, bay)
 			for _, s := range bay.Surfaces {
 				if s.Tmux == nil || s.Tmux.WindowID == "" {
 					continue
@@ -344,16 +355,20 @@ func (m *Monitor) CheckOnce() error {
 				if !hasMonitorableSurface(s) {
 					continue
 				}
+				if !held {
+					m.forget(s.Tmux.WindowID)
+					continue
+				}
 
 				visited[s.Tmux.WindowID] = true
 				waiting := m.checkWindow(s.Tmux.WindowID, patterns)
 
 				if waiting {
-					if err := m.setHighlight(s.Tmux.WindowID); err != nil {
+					if err := m.setHighlight(owner, s.Tmux.WindowID); err != nil {
 						continue
 					}
 				} else {
-					if err := m.clearHighlight(s.Tmux.WindowID); err != nil {
+					if err := m.clearHighlight(owner, s.Tmux.WindowID); err != nil {
 						continue
 					}
 				}
@@ -364,7 +379,7 @@ func (m *Monitor) CheckOnce() error {
 	// Clear highlight on windows we previously tracked but no longer appear in manifest.
 	for wid := range m.tracked {
 		if !visited[wid] {
-			_ = m.clearHighlight(wid)
+			_ = m.clearHighlight(m.owners[wid], wid)
 		}
 	}
 
@@ -679,32 +694,52 @@ func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
 // `bay go --next-waiting`. Re-asserting each cycle keeps the flag in sync with
 // what the pattern still sees. The style is idempotent and gated on tracked
 // purely to avoid a redundant tmux call.
-func (m *Monitor) setHighlight(windowID string) error {
-	if err := m.tmux.SetWindowOption(windowID, waitingOption, "1"); err != nil {
-		return err
+//
+// Each option is set by a tmux command that checks the window is still the
+// owner's. A window that is not is forgotten.
+func (m *Monitor) setHighlight(owner tmux.Owner, windowID string) error {
+	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, waitingOption, "1"); !ok {
+		m.forget(windowID)
+		return notOwnerIsNil(err)
 	}
 	if m.tracked[windowID] {
 		return nil // style already applied
 	}
-	if err := m.tmux.SetWindowOption(windowID, "window-status-style", highlightStyle); err != nil {
-		return err
+	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, "window-status-style", highlightStyle); !ok {
+		return notOwnerIsNil(err)
 	}
 	m.tracked[windowID] = true
+	m.owners[windowID] = owner
 	return nil
 }
 
+// forget drops a window without changing it in tmux.
+func (m *Monitor) forget(windowID string) {
+	delete(m.tracked, windowID)
+	delete(m.owners, windowID)
+}
+
+func notOwnerIsNil(err error) error {
+	if errors.Is(err, tmux.ErrNotOwner) {
+		return nil
+	}
+	return err
+}
+
 // clearHighlight removes the waiting flag and resets the window style.
-func (m *Monitor) clearHighlight(windowID string) error {
+func (m *Monitor) clearHighlight(owner tmux.Owner, windowID string) error {
 	if !m.tracked[windowID] {
 		return nil // not highlighted
 	}
-	if err := m.tmux.SetWindowOption(windowID, waitingOption, "0"); err != nil {
-		return err
+	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, waitingOption, "0"); !ok {
+		m.forget(windowID)
+		return notOwnerIsNil(err)
 	}
-	if err := m.tmux.UnsetWindowOption(windowID, "window-status-style"); err != nil {
-		return err
+	if ok, err := m.tmux.UnsetWindowOptionOf(owner, windowID, "window-status-style"); !ok {
+		m.forget(windowID)
+		return notOwnerIsNil(err)
 	}
-	delete(m.tracked, windowID)
+	m.forget(windowID)
 	return nil
 }
 

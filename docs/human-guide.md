@@ -2198,6 +2198,68 @@ won't mistake it for the original — it tags every session it manages
 with an identity marker and refuses to clean up surfaces against a
 session it doesn't recognize. Run `bay recover` to rebuild and re-tag.
 
+### Closing, splitting and renaming before recovery has finished
+
+Bay records each pane and window by the ID that tmux gave it. tmux gives
+the same IDs out again after it restarts, so a recorded ID can then name a
+pane or window of another bay, or of a session that is not bay's. Bay
+changes tmux by a recorded ID only when one of two things shows the pane
+to be its own:
+
+- the dock's session has the identity marker that the record has; or
+- the pane has the mark of the surface it was made for. Bay puts this
+  mark (the pane option `@bay-surface`) on every pane it makes. Panes
+  made by a version of bay before this one do not have it.
+
+Neither holds after tmux has restarted and before `bay recover` has run,
+nor for a surface whose pane a running recovery has not yet saved. In
+that time:
+
+- `bay close`, `bay surface close` and closing a dock-level surface are
+  refused, and change neither tmux nor the record. The error says so; a
+  close made from a key shows it on the tmux message line. Run
+  `bay recover`, or wait for the recovery to finish, and close again.
+  `bay close --all`, `--done` and `--clean` skip such a bay and list it.
+- `bay surface new --split` and `bay surface restore` open the surface
+  in a window of its own.
+- A rename changes the name in the record and does not rename a tmux
+  window.
+- The monitor does not mark the dock's windows as waiting.
+
+A bay made after a tmux restart and before `bay recover` has panes with
+the mark, so it can be split, renamed and closed as usual.
+
+A dock whose record has no marker, with panes made by an earlier version
+of bay, is refused in the same way. Do not run `bay recover` for it while
+its panes run: recovery does not take over running panes, and makes a
+second pane for each surface.
+
+`bay doctor` reports a dock whose session does not have the record's
+marker. `bay dock close --force` closes a dock's whole session by name in
+any of these states. Without `--force`, `bay dock close` checks every bay
+before it closes any, and is refused, with nothing changed, when one bay
+would be refused by `bay close`. With `--force`, a bay whose panes bay
+cannot show to be its own is not closed as `bay close` closes a bay: its
+worktree and branch stay on disk, and the bay is put in the archive marked
+as kept, with what its worktree holds that is nowhere else. A line on
+stderr names it, where its worktree is, and what it holds.
+
+When the bay of a closed docket item cannot be closed for one of these
+reasons, the monitor's cleanup records the reason and what to do, and the
+docket list marks the item as needing you.
+
+When tmux does not answer the check, `bay close`, `bay surface close` and
+closing a dock-level surface are refused in the same way, and say that
+tmux did not answer; try again. When tmux does not answer as a close kills
+a pane, bay warns that the pane may still be open.
+
+A refused close asks nothing first: at a terminal, in the popup and in the
+docket list, a close that would be refused does not ask about what it would
+lose.
+
+The check and the change are one tmux command, so a recovery that starts
+between them cannot make the change land on its panes.
+
 ### After closing your terminal
 
 Same thing: `bay recover`. The tmux sessions may still be alive (tmux
