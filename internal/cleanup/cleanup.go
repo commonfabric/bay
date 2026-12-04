@@ -157,13 +157,7 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 		bay.CloseBlocked.Kind != manifest.BlockSession && c.Now().Before(last.next) {
 		return
 	}
-	// The sessions are asked first: a working session's files and commits
-	// are still changing.
-	if b := c.sessions(dock, bay, c.pass); b != nil {
-		block(b)
-		return
-	}
-	if b := c.Engine.CheckClose(dock, bay, outcome == "dropped"); b != nil {
+	wait := func() {
 		wait := time.Minute
 		if waited && last.state == state {
 			wait = min(last.wait*2, maxBackoff)
@@ -172,6 +166,24 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 			c.checks = map[string]backoff{}
 		}
 		c.checks[key] = backoff{state, wait, c.Now().Add(wait)}
+	}
+	// Whether the bay's panes are its own is asked before what runs in
+	// them, and before git and the remote are asked.
+	if err := c.Engine.CloseRefused(dock.Name, bay.ID); err != nil {
+		if refused := (*engine.NotOwnerError)(nil); errors.As(err, &refused) {
+			wait()
+			block(refused.Block())
+			return
+		}
+	}
+	// The sessions are asked first: a working session's files and commits
+	// are still changing.
+	if b := c.sessions(dock, bay, c.pass); b != nil {
+		block(b)
+		return
+	}
+	if b := c.Engine.CheckClose(dock, bay, outcome == "dropped"); b != nil {
+		wait()
 		block(b)
 		return
 	}
@@ -217,20 +229,10 @@ func (c *Cleaner) close(it engine.ItemClose, item docket.Item, block func(*manif
 		return
 	}
 	if refused := (*engine.NotOwnerError)(nil); errors.As(err, &refused) {
-		block(refusedBlock(refused))
+		block(refused.Block())
 		return
 	}
 	block(&manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()})
-}
-
-// refusedBlock is the reason recorded for a bay whose close was refused
-// because its panes are not shown to be its own. It is the same on each
-// pass while that lasts, so the record is not written again.
-func refusedBlock(refused *engine.NotOwnerError) *manifest.CloseBlock {
-	if refused.Unanswered {
-		return session("tmux did not answer")
-	}
-	return session("tmux session changed")
 }
 
 // finishRemoval closes a bay whose worktree an earlier pass removed after

@@ -706,6 +706,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 
 // archive records a closed bay in the archive. A bay whose name the
 // archive already has, from an earlier bay of that name, gets a number.
+// The caller sets Kept and KeptHolds on a bay whose worktree it keeps.
 func (e *Engine) archive(dockName string, bay *manifest.Bay) {
 	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
 		archiveDock := archive.FindDock(dockName)

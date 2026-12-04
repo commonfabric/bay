@@ -2151,11 +2151,17 @@ second pane for each surface.
 
 `bay doctor` reports a dock whose session does not have the record's
 marker. `bay dock close --force` closes a dock's whole session by name in
-any of these states. Without `--force`, `bay dock close` is refused as
-`bay close` is. With it, a bay whose panes bay cannot show to be its own
-is not closed as `bay close` closes a bay: its worktree and branch stay on
-disk, the bay is put in the archive, and a line on stderr names it and
-where its worktree is.
+any of these states. Without `--force`, `bay dock close` checks every bay
+before it closes any, and is refused, with nothing changed, when one bay
+would be refused by `bay close`. With `--force`, a bay whose panes bay
+cannot show to be its own is not closed as `bay close` closes a bay: its
+worktree and branch stay on disk, and the bay is put in the archive marked
+as kept, with what its worktree holds that is nowhere else. A line on
+stderr names it, where its worktree is, and what it holds.
+
+When the bay of a closed docket item cannot be closed for one of these
+reasons, the monitor's cleanup records the reason and what to do, and the
+docket list marks the item as needing you.
 
 When tmux does not answer the check, `bay close`, `bay surface close` and
 closing a dock-level surface are refused in the same way, and say that

@@ -1456,10 +1456,12 @@ after the restart can be closed as usual. When tmux does not answer the
 check, the close is refused in the same way and the error says that tmux
 did not answer; try again.
 
-`bay dock close` is refused in the same way. `bay dock close --force` kills
-the dock's session by name; a bay whose panes bay cannot show to be its own
-is archived with its worktree and branch kept, and a line on stderr names
-it and its worktree path.
+`bay dock close` checks every bay first and is refused, with nothing
+changed, when one is refused. `bay dock close --force` kills the dock's
+session by name; a bay whose panes bay cannot show to be its own is archived
+with `kept: true` and `kept_holds` (what its worktree holds that is nowhere
+else), its worktree and branch are kept, and a line on stderr names it, its
+worktree path and what it holds.
 
 #### `bay doctor`
 

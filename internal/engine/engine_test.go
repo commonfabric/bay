@@ -1930,11 +1930,10 @@ func TestDockClose_PersistsManifestBeforeKill(t *testing.T) {
 	}
 }
 
-// On a non-force DockClose that fails partway through, bays that
-// were already removed from the manifest must also have their tmux
-// windows killed — otherwise we leave orphan windows alive in the dock
-// session that no manifest entry refers to.
-func TestDockClose_NonForceFailure_KillsAlreadyRemovedBayWindows(t *testing.T) {
+// A dock close without force checks every bay before it closes any. One
+// bay that would lose something refuses the close, and the other bays are
+// left as they were.
+func TestDockClose_NonForceRefusalClosesNothing(t *testing.T) {
 	eng, _ := testEngine(t)
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew b1001: %v", err)
@@ -1942,66 +1941,30 @@ func TestDockClose_NonForceFailure_KillsAlreadyRemovedBayWindows(t *testing.T) {
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew b1002: %v", err)
 	}
-
-	// Capture b1001's tmux window ID before close (so we can verify it
-	// gets killed even though the loop bails out on b1002).
 	pre, _ := eng.LoadManifest()
-	b1 := pre.FindDock("labs").FindBayByID("b1001")
-	if b1 == nil || len(b1.Surfaces) == 0 || b1.Surfaces[0].Tmux == nil {
-		t.Fatalf("b1001 missing tmux surface")
-	}
-	b1WindowID := b1.Surfaces[0].Tmux.WindowID
-
-	// Make b1002 fail the safety check: the worktree dir must exist on
-	// disk (closeBayState skips dirty checks if !exists), and
-	// the git mock must report it dirty.
 	b2 := pre.FindDock("labs").FindBayByID("b1002")
-	if b2 == nil {
-		t.Fatalf("b1002 missing")
-	}
 	if err := os.MkdirAll(b2.Path, 0o755); err != nil {
 		t.Fatalf("mkdir b1002.Path: %v", err)
 	}
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetDirty(b2.Path, true)
-
-	if err := eng.DockClose("labs", false); err == nil {
-		t.Fatalf("DockClose succeeded; expected dirty-b1002 failure")
-	}
-
-	// b1001 must be gone from the manifest (already-removed in the loop).
-	post, _ := eng.LoadManifest()
-	dock := post.FindDock("labs")
-	if dock == nil {
-		t.Fatalf("dock 'labs' unexpectedly removed on non-force failure")
-	}
-	if dock.FindBayByID("b1001") != nil {
-		t.Errorf("b1001 still in manifest; expected it to be removed before b1002 failed")
-	}
-	if dock.FindBayByID("b1002") == nil {
-		t.Errorf("b1002 missing from manifest; expected it to remain after its failed close")
-	}
-
-	// b1001's window must have been killed — otherwise it's an orphan
-	// tmux window with no manifest entry.
 	mockTmux := eng.Tmux.(*tmux.Mock)
-	killed := false
-	for _, c := range mockTmux.Calls {
-		if c.Method == "KillWindow" && len(c.Args) == 1 && c.Args[0] == b1WindowID {
-			killed = true
-			break
-		}
-	}
-	if !killed {
-		t.Errorf("b1001's window %s was not killed; expected sync after partial DockClose failure", b1WindowID)
-	}
+	before := tmuxState(t, mockTmux, "labs")
+	record := recordOf(t, eng)
 
-	// And we must NOT have killed the dock session — that would
-	// destroy b1002's pane (which still has dirty work).
-	for _, c := range mockTmux.Calls {
-		if c.Method == "KillSession" {
-			t.Errorf("KillSession called on non-force partial failure: %v", c)
-		}
+	err := eng.DockClose("labs", false)
+	var loss *LossRefusal
+	if !errors.As(err, &loss) {
+		t.Fatalf("DockClose: %v", err)
+	}
+	if now := recordOf(t, eng); now != record {
+		t.Errorf("the record was %s, and after the close %s", record, now)
+	}
+	if after := tmuxState(t, mockTmux, "labs"); !slices.Equal(before, after) {
+		t.Errorf("tmux had %v, and after the close %v", before, after)
+	}
+	if removed := mockGit.RemovedWorktrees(); len(removed) != 0 {
+		t.Errorf("worktrees removed: %v", removed)
 	}
 }
 

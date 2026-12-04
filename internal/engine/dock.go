@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
@@ -317,6 +318,23 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	// failure mid-loop we use them to kill just the windows
 	// for bays that *were* removed from the manifest, so we don't
 	// leave orphaned tmux windows with no manifest reference.
+	// Without force, every bay is checked before any is closed, so that a
+	// refusal leaves the dock as it was.
+	if !force {
+		for _, bayID := range bayIDs {
+			bay := dock.FindBayByID(bayID)
+			if err := e.closeRefusal(dock, bay); err != nil {
+				return fmt.Errorf("bay %q: %w", bayID, err)
+			}
+			if bay.Type != manifest.BayTypeWorktree {
+				continue
+			}
+			if block := e.CloseReason(dock, bay); block != nil {
+				return fmt.Errorf("bay %q: %w", bayID, &LossRefusal{block})
+			}
+		}
+	}
+
 	var removed []closeBayResult
 	flush := e.batchClosed()
 	for _, bayID := range bayIDs {
@@ -334,8 +352,13 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 				// Sync tmux state with the manifest mutations we already
 				// did before bailing out — otherwise the bays we
 				// closed earlier in the loop would have orphan windows.
-				for _, r := range removed {
+				var closed []string
+				for i, r := range removed {
 					e.killWindowsOf(r.owner, r.windowIDs, e.ensurePlaceholderIfLastWindow)
+					closed = append(closed, bayIDs[i])
+				}
+				if len(closed) > 0 {
+					return fmt.Errorf("closed %s, then stopped at bay %q, which changed while the dock was closed: %w", strings.Join(closed, ", "), bayID, err)
 				}
 				return fmt.Errorf("bay %q: %w", bayID, err)
 			}
@@ -368,23 +391,29 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 // says where its worktree and branch are kept. The dock's removal from the
 // record removes the bay.
 func (e *Engine) keepRefused(dock *manifest.Dock, bayID string) {
-	bay := dock.FindBayByID(bayID)
-	if bay == nil {
+	found := dock.FindBayByID(bayID)
+	if found == nil {
 		return
 	}
-	e.archive(dock.Name, bay)
-	var w io.Writer = os.Stderr
-	if e.Stderr != nil {
-		w = e.Stderr
-	}
+	bay := *found
 	kept := "is archived"
 	if bay.Type == manifest.BayTypeWorktree && bay.Path != "" {
+		bay.Kept = true
+		bay.KeptHolds = e.Losses(dock.Name, bayID, forceProbe)
 		kept = "is archived, and its worktree " + bay.Path + " is kept"
 		if bay.Worktree != nil && bay.Worktree.Branch != "" {
 			kept += " with the branch " + bay.Worktree.Branch
 		}
+		if bay.KeptHolds != "" {
+			kept += ". It holds " + bay.KeptHolds
+		}
 	}
-	fmt.Fprintf(w, "bay: %s:%s %s: bay could not tell which tmux panes are its own, so it did not close it as it closes a bay.\n", dock.Name, bayID, kept)
+	e.archive(dock.Name, &bay)
+	var w io.Writer = os.Stderr
+	if e.Stderr != nil {
+		w = e.Stderr
+	}
+	fmt.Fprintf(w, "bay: %s:%s %s. bay could not tell which tmux panes are its own, so it did not close it as it closes a bay.\n", dock.Name, bayID, kept)
 }
 
 // DockCloseFinish kills the dock's tmux session and its windows. Errors

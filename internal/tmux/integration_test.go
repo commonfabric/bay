@@ -1146,3 +1146,14 @@ func TestIntegration_OwnerByStamp(t *testing.T) {
 		t.Errorf("windows after the kill: %q", got)
 	}
 }
+
+// A session option reads as empty, with no error, when the server has gone.
+func TestIntegration_SessionOptionWithNoServer(t *testing.T) {
+	s := startTmux(t)
+	s.newDetachedSession("gone")
+	r := s.realImplementation(t)
+	s.killServer()
+	if got, err := r.GetSessionOption("gone", "@bay-test-marker"); err != nil || got != "" {
+		t.Fatalf("GetSessionOption = %q, err=%v; want empty and no error", got, err)
+	}
+}

@@ -897,7 +897,7 @@ func recordOfSession(t *testing.T, eng *Engine) string {
 // archived with its worktree and branch kept, and is named. Without force
 // the refusal names the forced dock close.
 func TestDockClose_PanesNotItsOwn(t *testing.T) {
-	unmarked := func(t *testing.T) (*Engine, *tmux.Mock, string, string, *bytes.Buffer) {
+	unmarked := func(t *testing.T, stamped ...string) (*Engine, *tmux.Mock, string, string, *bytes.Buffer) {
 		eng, mock, a, b, warnings := staleFixture(t)
 		if err := eng.withManifest(func(m *manifest.Manifest) error {
 			m.FindDock("labs").SessionID = ""
@@ -906,7 +906,10 @@ func TestDockClose_PanesNotItsOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = mock.SetSessionOption("labs", tmux.SessionIDOption, "")
-		for _, id := range []string{a, b} {
+		for i, id := range []string{a, b} {
+			if slices.Contains(stamped, []string{"a", "b"}[i]) {
+				continue
+			}
 			m, _ := eng.LoadManifest()
 			for _, s := range m.FindDock("labs").FindBayByID(id).Surfaces {
 				_ = mock.SetPaneOption(s.Tmux.PaneID, tmux.PaneSurfaceOption, "")
@@ -925,6 +928,27 @@ func TestDockClose_PanesNotItsOwn(t *testing.T) {
 			t.Errorf("the record was %s, and after the close %s", record, now)
 		}
 	})
+	// The first bay can be shown to be bay's and could be closed; the
+	// second cannot. Nothing is closed.
+	t.Run("without force, a closable bay first", func(t *testing.T) {
+		eng, mock, a, _, _ := unmarked(t, "a")
+		record, before := recordOf(t, eng), tmuxState(t, mock, "labs")
+		g := eng.Git.(*git.Mock)
+		removedBefore := len(g.RemovedWorktrees())
+		err := eng.DockClose("labs", false)
+		if !refused(err) || strings.Contains(err.Error(), a) {
+			t.Errorf("DockClose: %v", err)
+		}
+		if now := recordOf(t, eng); now != record {
+			t.Errorf("the record was %s, and after the close %s", record, now)
+		}
+		if after := tmuxState(t, mock, "labs"); !slices.Equal(before, after) {
+			t.Errorf("tmux had %v, and after the close %v", before, after)
+		}
+		if removed := g.RemovedWorktrees()[removedBefore:]; len(removed) != 0 {
+			t.Errorf("worktrees removed: %v", removed)
+		}
+	})
 	t.Run("with force", func(t *testing.T) {
 		eng, mock, a, b, warnings := unmarked(t)
 		m, _ := eng.LoadManifest()
@@ -935,6 +959,7 @@ func TestDockClose_PanesNotItsOwn(t *testing.T) {
 			paths[id], branches[id] = bay.Path, bay.Worktree.Branch
 		}
 		g := eng.Git.(*git.Mock)
+		g.SetDirtyFiles(paths[a], 2)
 		removedBefore := len(g.RemovedWorktrees())
 		if err := eng.DockClose("labs", true); err != nil {
 			t.Fatal(err)
@@ -953,12 +978,20 @@ func TestDockClose_PanesNotItsOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, id := range []string{a, b} {
-			if archive.FindDock("labs") == nil || archive.FindDock("labs").FindBayByID(id) == nil {
-				t.Errorf("%s is not in the archive", id)
+			archived := archive.FindDock("labs").FindBayByID(id)
+			if archived == nil || !archived.Kept || archived.Path != paths[id] {
+				t.Errorf("%s in the archive: %+v", id, archived)
+				continue
+			}
+			if holds := archived.KeptHolds; (id == a) != strings.Contains(holds, "2 uncommitted files") {
+				t.Errorf("%s holds %q", id, holds)
 			}
 			want := "labs:" + id + " is archived, and its worktree " + paths[id] + " is kept"
 			if branches[id] != "" {
 				want += " with the branch " + branches[id]
+			}
+			if id == a {
+				want += ". It holds 2 uncommitted files"
 			}
 			if !strings.Contains(warnings.String(), want) {
 				t.Errorf("warnings %q do not say %q", warnings.String(), want)

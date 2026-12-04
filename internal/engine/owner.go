@@ -172,6 +172,29 @@ func (err *NotOwnerError) Error() string {
 	return fmt.Sprintf("not closing %s, and nothing was changed: bay cannot tell which tmux panes are its own. The tmux session %q is not the one they were recorded in (tmux was restarted, or a recovery has not finished). Run `bay recover`, or wait for the recovery to finish, and close it then", err.What, err.Dock)
 }
 
+// WayOut says what the person can do to close it.
+func (err *NotOwnerError) WayOut() string {
+	switch {
+	case err.Unanswered:
+		return "try again; if tmux keeps not answering, restart tmux and run `bay recover`"
+	case err.Unmarked:
+		return "`bay dock close " + err.Dock + " --force` closes the dock's whole session, and keeps the worktrees of the bays it cannot close"
+	}
+	return "run `bay recover`, or wait for the recovery to finish, and close it then"
+}
+
+// Block is the refusal as a reason recorded for not closing a bay: one that
+// the person settles, which says what they can do.
+func (err *NotOwnerError) Block() *manifest.CloseBlock {
+	if err.Unanswered {
+		return &manifest.CloseBlock{Kind: manifest.BlockTmux, Detail: "tmux did not answer whether these panes are bay's; " + err.WayOut()}
+	}
+	if err.Unmarked {
+		return &manifest.CloseBlock{Kind: manifest.BlockPanes, Detail: "the dock's record has no session ID, and these panes do not have bay's mark; " + err.WayOut()}
+	}
+	return &manifest.CloseBlock{Kind: manifest.BlockPanes, Detail: "the tmux session is not the one bay recorded; " + err.WayOut()}
+}
+
 // Short is the error in one line, for the tmux message line.
 func (err *NotOwnerError) Short() string {
 	if err.Unanswered {
