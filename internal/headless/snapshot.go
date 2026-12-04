@@ -39,7 +39,13 @@ type snapshot struct {
 // Limits on what a snapshot copies: a round writes its clone's files,
 // and a file can be far larger than the disk space it takes.
 const (
-	snapshotBytes   = 8 << 30
+	// A snapshot copies at most twice the size of the repository's
+	// object folder, within these bounds, and leaves the larger of
+	// freeMargin and freeShare of the disk free.
+	snapshotMin     = 64 << 20
+	snapshotMax     = 1 << 30
+	freeMargin      = 10 << 30
+	freeShare       = 0.05
 	snapshotTime    = 10 * time.Minute
 	refFileBytes    = 64 << 20
 	sparseMinBlocks = 1 << 20
@@ -52,8 +58,34 @@ type copyLimit struct {
 	deadline time.Time
 }
 
-func newCopyLimit() *copyLimit {
-	return &copyLimit{left: snapshotBytes, deadline: time.Now().Add(snapshotTime)}
+// newCopyLimit sets the limit for a snapshot written to folder, of a
+// repository whose object folder is objects.
+func newCopyLimit(folder, objects string) (*copyLimit, error) {
+	var size int64
+	err := filepath.WalkDir(objects, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		info, err := entry.Info()
+		if err == nil {
+			size += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("measuring the repository's objects: %w", err)
+	}
+	left := min(max(2*size, snapshotMin), snapshotMax)
+	var disk syscall.Statfs_t
+	if err := syscall.Statfs(folder, &disk); err != nil {
+		return nil, err
+	}
+	free := int64(disk.Bavail) * int64(disk.Bsize)
+	margin := max(int64(freeMargin), int64(freeShare*float64(disk.Blocks)*float64(disk.Bsize)))
+	if free-margin <= 0 {
+		return nil, fmt.Errorf("the disk has %d bytes free, and bay leaves %d free", free, margin)
+	}
+	return &copyLimit{left: min(left, free-margin), deadline: time.Now().Add(snapshotTime)}, nil
 }
 
 // open opens a regular file for reading, without following a symbolic
@@ -75,7 +107,7 @@ func (l *copyLimit) open(path string, max int64) (*os.File, error) {
 		err = fmt.Errorf("%s is not a regular file", path)
 	case info.Size() > max || info.Size() > l.left:
 		err = fmt.Errorf("%s is %d bytes, more than bay copies", path, info.Size())
-	case info.Size() > sparseMinBlocks:
+	case info.Size() >= sparseMinBlocks:
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Blocks*512 < info.Size()/2 {
 			err = fmt.Errorf("%s is %d bytes but takes %d on disk", path, info.Size(), stat.Blocks*512)
 		}
@@ -99,7 +131,7 @@ func (r limitedReader) Read(p []byte) (int, error) {
 		return 0, fmt.Errorf("copying took longer than %s", snapshotTime)
 	}
 	if r.limit.left <= 0 {
-		return 0, fmt.Errorf("the clone's files are more than %d bytes", int64(snapshotBytes))
+		return 0, fmt.Errorf("the clone's files are more than bay copies")
 	}
 	if int64(len(p)) > r.limit.left {
 		p = p[:r.limit.left]
@@ -119,7 +151,7 @@ func (l *copyLimit) read(path string) ([]byte, error) {
 }
 
 func (l *copyLimit) copy(from, to string) error {
-	in, err := l.open(from, snapshotBytes)
+	in, err := l.open(from, l.left)
 	if err != nil {
 		return err
 	}
@@ -138,6 +170,39 @@ func (l *copyLimit) copy(from, to string) error {
 // SnapshotDir is the bare repository that holds an implement round's
 // commits, as copied from its clone.
 func (r Record) SnapshotDir() string { return filepath.Join(filepath.Dir(r.Clone), "snapshot.git") }
+
+// snapshotPath is the round's snapshot, or the earlier one that keep
+// moved aside when keep did not finish.
+func (r Record) snapshotPath() string {
+	final := r.SnapshotDir()
+	if _, err := os.Stat(final); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(final + ".old"); err == nil {
+			return final + ".old"
+		}
+	}
+	return final
+}
+
+// tidySnapshots removes what an earlier snapshot left when its process
+// ended part way: temporary snapshots, and an earlier snapshot moved
+// aside, which goes back into place when no snapshot replaced it. The
+// caller holds the round's runner lock.
+func (r Record) tidySnapshots() error {
+	temps, err := filepath.Glob(filepath.Join(filepath.Dir(r.Clone), "snapshot-*.git"))
+	if err != nil {
+		return err
+	}
+	for _, temp := range temps {
+		if err := os.RemoveAll(temp); err != nil {
+			return err
+		}
+	}
+	final := r.SnapshotDir()
+	if r.snapshotPath() != final {
+		return os.Rename(final+".old", final)
+	}
+	return os.RemoveAll(final + ".old")
+}
 
 func (s *snapshot) git(dir string, args ...string) (string, error) {
 	return gitOutput(dir, append([]string{"--git-dir=" + s.dir}, args...)...)
@@ -163,6 +228,13 @@ func (r Record) takeSnapshot(dir string) (s *snapshot, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := r.tidySnapshots(); err != nil {
+		return nil, err
+	}
+	limit, err := newCopyLimit(filepath.Dir(r.Clone), objects)
+	if err != nil {
+		return nil, err
+	}
 	temp, err := os.MkdirTemp(filepath.Dir(r.Clone), "snapshot-*.git")
 	if err != nil {
 		return nil, err
@@ -172,7 +244,7 @@ func (r Record) takeSnapshot(dir string) (s *snapshot, err error) {
 			os.RemoveAll(temp)
 		}
 	}()
-	s = &snapshot{dir: temp, refs: map[string]string{}, limit: newCopyLimit()}
+	s = &snapshot{dir: temp, refs: map[string]string{}, limit: limit}
 	if _, err := gitOutput(dir, "init", "--quiet", "--bare", "--template=", "--object-format="+format, s.dir); err != nil {
 		return nil, err
 	}
@@ -367,10 +439,13 @@ func (s *snapshot) keep(r Record) error {
 		return err
 	}
 	if err := os.Rename(s.dir, final); err != nil {
+		// Readers use the earlier snapshot at old meanwhile.
 		return err
 	}
 	s.dir = final
-	return os.RemoveAll(old)
+	// What is left at old is removed before the next snapshot.
+	os.RemoveAll(old)
+	return nil
 }
 
 // discard removes a snapshot that was not kept.

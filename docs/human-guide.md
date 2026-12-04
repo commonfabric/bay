@@ -465,9 +465,11 @@ rights. To read the finished round, Bay copies the clone's objects,
 refs, reflogs and index as plain files into a repository it creates
 beside the clone, `snapshot.git`, and runs Git there with its own
 configuration. It brings the branch back from that copy. Bay copies
-regular files only, at most 8 GiB in all and for at most 10 minutes. It
-refuses a file over a megabyte that takes less than half its size on
-disk. When a later copy lacks the round's commit, Bay keeps the earlier
+regular files only, for at most 10 minutes, and at most twice the size
+of the repository's object folder: never less than 64 MiB and never
+more than 1 GiB. It leaves 10 GiB or 5% of the disk free, whichever is
+larger, and refuses a file of a megabyte or more that takes less than
+half its size on disk. When a later copy lacks the round's commit, Bay keeps the earlier
 copy.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the

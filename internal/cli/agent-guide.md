@@ -167,9 +167,11 @@ Once Codex has started, Bay runs no Git command in the clone. It copies
 the clone's objects, refs, reflogs and index as plain files into a
 repository it creates, `snapshot.git` beside the clone, reads the round
 there with its own configuration, and brings the branch back from it.
-The copy takes regular files only, at most 8 GiB in all and for at most
-10 minutes, and refuses a file over a megabyte that takes less than half
-its size on disk. A later copy that lacks the round's commit does not
+The copy takes regular files only, for at most 10 minutes, up to twice
+the size of the repository's object folder (at least 64 MiB, at most
+1 GiB), leaving 10 GiB or 5% of the disk free, whichever is larger. It
+refuses a file of a megabyte or more that takes less than half its size
+on disk. A later copy that lacks the round's commit does not
 replace an earlier one.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest.

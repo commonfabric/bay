@@ -338,7 +338,7 @@ func (r Record) CommitSummary() (log string, rewound bool, err error) {
 	if r.ResultCommit == "" || r.BaseCommit == r.ResultCommit {
 		return "", false, nil
 	}
-	s := snapshot{dir: r.SnapshotDir()}
+	s := snapshot{dir: r.snapshotPath()}
 	dir := filepath.Dir(s.dir)
 	log, logErr := s.git(dir, "log", "--oneline", "--no-decorate", "--no-show-signature", r.BaseCommit+".."+r.ResultCommit, "--")
 	_, ancestryErr := s.git(dir, "merge-base", "--is-ancestor", r.BaseCommit, r.ResultCommit)
