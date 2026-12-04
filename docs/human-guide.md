@@ -1331,7 +1331,8 @@ The status page of an item says where the item stands, on one page:
 - **Picture**: the State section of the item's record, as its session wrote
   it;
 - **Needs you**: each open question, each trial with its steps, and each
-  decision made without you, with its id, its age and the bay it came from;
+  decision made without you, with its item and id (such as `restart q1`,
+  which names it in any session), its age and the bay it came from;
 - **In progress**: each of the item's bays with its lifecycle mark, the
   word and its meaning, and what the item waits on;
 - **Left**: what is left, in a line (`docket set <item> --remaining`);

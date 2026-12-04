@@ -140,10 +140,10 @@ func kindLabel(kind string) string {
 	return "question"
 }
 
-// entry adds one open entry: a line with its id and what it is, then its
-// text.
+// entry adds one open entry: a line with its item and id, which name it
+// anywhere, and what it is, then its text.
 func (b *pageBuilder) entry(item Item, q Question) {
-	id := q.ID
+	id := item.Name + " " + q.ID
 	parts := []string{kindLabel(q.KindOf())}
 	if ago := b.ago(q.Added); ago != "" {
 		parts = append(parts, ago)

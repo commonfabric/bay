@@ -480,11 +480,11 @@ func TestAnItemsStatusPageShowsItsMarkInWordsAndItsSections(t *testing.T) {
    Waiting for review.
 
  Needs you
-   q1  question · 3h ago · from loom/b7 · stops all work
+   restart q1  question · 3h ago · from loom/b7 · stops all work
        Merge it?
-   t2  trial · 2d ago
+   restart t2  trial · 2d ago
        Restart the app and open the list.
-   d3  decided without you · just now
+   restart d3  decided without you · just now
        Kept the old name, because two scripts read it
 
  In progress
@@ -503,9 +503,9 @@ func TestAnItemsStatusPageShowsItsMarkInWordsAndItsSections(t *testing.T) {
 	}
 	var ids []string
 	for _, e := range page.Entries {
-		ids = append(ids, e.ID+" "+e.Kind+" "+strings.TrimSpace(page.Lines[e.Line].String())[:2])
+		ids = append(ids, e.ID+" "+e.Kind+" "+strings.Join(strings.Fields(page.Lines[e.Line].String())[:2], " "))
 	}
-	if got := strings.Join(ids, ","); got != "q1 question q1,t2 trial t2,d3 decision d3" {
+	if got := strings.Join(ids, ","); got != "q1 question restart q1,t2 trial restart t2,d3 decision restart d3" {
 		t.Errorf("entries = %s", got)
 	}
 	if _, err := StatusPage(src, "nothing", 80); err == nil {
@@ -555,8 +555,8 @@ func TestAnAreasStatusPageGathersTheItemsBeneathIt(t *testing.T) {
 	for _, want := range []string{
 		"2 items: 1 needs you, 1 idle or with no bay",
 		"▶ restart: needs you: a question and a trial; all work is stopped until you answer; a decision made without you",
-		"q1  question · 3h ago · from loom/b7 · stops all work",
-		"d3  decided without you",
+		"restart q1  question · 3h ago · from loom/b7 · stops all work",
+		"restart d3  decided without you",
 		"· images (back): Person images",
 		"▶ restart: List survives a restart. Left: the docs",
 	} {
