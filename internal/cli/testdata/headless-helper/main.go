@@ -38,7 +38,9 @@ func main() {
 	case "codex":
 		err = fixtureCodex(dir, os.Args[1:])
 	case "claude":
-		err = fixtureClaude(dir, os.Args[1:])
+		// A Claude round gets only listed variables. The fixture's
+		// folder holds PATH's one folder.
+		err = fixtureClaude(filepath.Dir(os.Getenv("PATH")), os.Args[1:])
 	case "load-gate":
 		err = fixtureGate(dir, os.Args[1:])
 	default:
@@ -214,17 +216,22 @@ func appendGitLog(dir, line string) {
 }
 
 func fixtureClaude(dir string, args []string) error {
-	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--restricted",
+	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--restricted", "--safe-mode",
+		"--no-session-persistence",
 		"--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk",
 		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
 		"--settings", `{"disableAllHooks":true}`, "--disallowedTools", "mcp__*", "--model", "model-test"}
 	if !slices.Equal(args, want) {
 		return fmt.Errorf("unexpected Claude args %q", args)
 	}
-	for _, key := range []string{"TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"} {
+	for _, key := range []string{"TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET",
+		"CLAUDE_CODE_MESSAGING_TOKEN", "BAY_HEADLESS_TEST_MODE", "XDG_DATA_HOME"} {
 		if _, ok := os.LookupEnv(key); ok {
 			return fmt.Errorf("%s was inherited", key)
 		}
+	}
+	if os.Getenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") != "1" {
+		return fmt.Errorf("nonessential traffic was not turned off")
 	}
 	brief, err := os.ReadFile(filepath.Join(dir, "brief"))
 	if err != nil {
@@ -237,7 +244,7 @@ func fixtureClaude(dir string, args []string) error {
 	if err := fixtureWait(dir, "release"); err != nil {
 		return err
 	}
-	if os.Getenv("BAY_HEADLESS_TEST_MODE") == "claude-error" {
+	if _, err := os.Stat(filepath.Join(dir, "claude-error")); err == nil {
 		fmt.Println(`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"partial claude result","session_id":"claude-session"}`)
 		os.Exit(1)
 	}

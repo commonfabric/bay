@@ -19,6 +19,8 @@ type adapter interface {
 	// program that does not write it itself.
 	finish(r *Record) error
 	roles() []string
+	// env returns the program's environment, given the round's.
+	env(base []string) []string
 }
 
 func programAdapter(program string) (adapter, error) {
@@ -87,6 +89,8 @@ func (r Record) programDir() string {
 
 func (codexAdapter) roles() []string { return []string{Review, Implement} }
 
+func (codexAdapter) env(base []string) []string { return base }
+
 // finish has nothing to do: Codex writes the result file itself.
 func (codexAdapter) finish(*Record) error { return nil }
 
@@ -129,11 +133,31 @@ type claudeAdapter struct{}
 
 func (claudeAdapter) roles() []string { return []string{Review} }
 
+// claudeEnv lists the variables a Claude review gets: those that locate
+// the person's login and settings, and those that select the API and
+// how to reach it.
+var claudeEnv = []string{
+	"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TERM", "TZ", "LANG", "TMPDIR",
+	"CLAUDE_CONFIG_DIR", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+	"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "no_proxy", "all_proxy",
+}
+
+func (claudeAdapter) env(base []string) []string {
+	env := slices.DeleteFunc(slices.Clone(base), func(item string) bool {
+		name, _, _ := strings.Cut(item, "=")
+		return !slices.Contains(claudeEnv, name) && !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "ANTHROPIC_")
+	})
+	return append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+}
+
 func (claudeAdapter) startArgs(r *Record) ([]string, error) {
 	// --restricted confines the file tools to the working folder and
-	// loads no user or project settings; --tools leaves the tools that
-	// only read. Hooks and MCP servers are off.
-	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--restricted",
+	// loads no user or project settings; --safe-mode leaves out
+	// CLAUDE.md, memory, skills and plugins; --tools leaves the tools
+	// that only read. Hooks and MCP servers are off, and the conversation
+	// is not saved.
+	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--restricted", "--safe-mode",
+		"--no-session-persistence",
 		"--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk",
 		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
 		"--settings", `{"disableAllHooks":true}`, "--disallowedTools", "mcp__*"}

@@ -756,7 +756,8 @@ func TestHeadlessClaudeReview(t *testing.T) {
 
 func TestHeadlessClaudeReviewError(t *testing.T) {
 	t.Parallel()
-	f := newReviewFixture(t, "claude-error", false)
+	f := newReviewFixture(t, "done", false)
+	f.write("claude-error", "")
 	f.run(f.start("claude", "--model", "model-test"), "r1\n", true)
 	f.write("release", "")
 	f.run(f.command("agent", "wait", "r1", "--print"), "partial claude result", false)

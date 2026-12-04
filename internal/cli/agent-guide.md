@@ -145,8 +145,14 @@ Headless rounds run Codex unless another program is named. Name `claude`
 to run a review with Claude Code instead:
 `bay agent claude --headless --brief review.txt`. Bay runs Claude Code in
 print mode with only its Read, Grep and Glob tools, confined to the bay's
-folder, with no hooks, no MCP servers and no user or project settings.
-Claude uses its default login. Bay keeps Claude's event stream and
+folder, in safe mode (no CLAUDE.md, memory, skills, plugins or hooks),
+with no MCP servers and no user or project settings, and without saving
+the conversation, so a Claude review cannot be resumed. Claude gets only
+the environment variables that locate its login and reach the API:
+`HOME`, `PATH`, the user and locale variables, `TMPDIR`,
+`CLAUDE_CONFIG_DIR`, `ANTHROPIC_*`, proxy and certificate settings, and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. Claude uses its default
+login. Bay keeps Claude's event stream and
 writes the text of its final result as the round's result. Headless
 Claude runs reviews only: Claude Code's sandbox lets shell commands
 write Claude's own temporary folder, which other sessions share, so an
