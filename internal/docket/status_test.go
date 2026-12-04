@@ -1445,6 +1445,18 @@ func TestQuestionOptionsFollowsDocketsRule(t *testing.T) {
 		// Control characters in a question's text do not reach an option's words.
 		{"Options: (a) keep\x07 it (b) drop", []Option{{"a", "keep it"}, {"b", "drop"}}},
 		{"Which? (a) (b). Recommended: (b), low confidence.", []Option{{"a", ""}, {"b", ""}}},
+		// An option's words may mention another option: the last mark
+		// before the next label counts.
+		{"Options: (a) keep it, as (b) said; (b) drop it.", []Option{{"a", "keep it, as (b) said"}, {"b", "drop it"}}},
+		// A mark of the other kind inside an option does not end the run.
+		{"Options: (a) keep, see (1) in the doc; (b) drop.", []Option{{"a", "keep, see (1) in the doc"}, {"b", "drop"}}},
+		// Without an "Options:" part, the recommendation offers no option.
+		{"Keep or drop? (a) keep, (b) drop. I recommend (b), low confidence.", []Option{{"a", "keep"}, {"b", "drop"}}},
+		// A mark may follow a dash or a quotation mark.
+		{"Which? \"(a) keep\" or \u2014(b) drop", []Option{{"a", "keep"}, {"b", "drop"}}},
+		// An abbreviation's full stop does not end an option's words.
+		{"Options: (a) use e.g. the cache; (b) use i.e. nothing.",
+			[]Option{{"a", "use e.g. the cache"}, {"b", "use i.e. nothing"}}},
 	}
 	for _, c := range cases {
 		if got := QuestionOptions(c.text); !slices.Equal(got, c.want) {
@@ -1487,7 +1499,7 @@ func TestAnAnswerToAQuestionWithOptionsAsksWhichOptionItChose(t *testing.T) {
 	if a := v.Key("x"); a != PageNone || !strings.Contains(bar(200), "which option") {
 		t.Errorf("x: %v %q", a, bar(200))
 	}
-	if a := v.Key("a"); a != PageRun || args() != "answer|--option|a|--|restart|q2|1 no" ||
+	if a := v.Key("a"); a != PageRun || args() != "answer|--option|a: no placement|--|restart|q2|1 no" ||
 		!v.Request().Tell || v.Request().Entry.ID != "q2" {
 		t.Errorf("a: %v %+v", a, v.Request())
 	}
@@ -1516,7 +1528,7 @@ func TestYOnAQuestionWithOptionsAsksWhichOptionTheRecommendationIs(t *testing.T)
 		t.Fatalf("y ran docket before the option was chosen: %v %+v", a, v.Request())
 	}
 	if a := v.Key("a"); a != PageRun ||
-		strings.Join(v.Request().Args, "|") != "answer|--option|a|--|restart|q2|Accepted the recommendation: (a)" {
+		strings.Join(v.Request().Args, "|") != "answer|--option|a: no placement|--|restart|q2|Accepted the recommendation: (a)" {
 		t.Errorf("y then a: %v %+v", a, v.Request())
 	}
 }
@@ -1530,6 +1542,30 @@ func TestAnOptionWithNoWordsIsChosenByItsLabel(t *testing.T) {
 	if a := v.Key("b"); a != PageRun ||
 		strings.Join(v.Request().Args, "|") != "answer|--option|b|--|restart|q2|Accepted the recommendation: (b)" {
 		t.Errorf("b: %v %+v", a, v.Request())
+	}
+}
+
+func TestAQuestionRewordedWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
+	v := optionsView()
+	v.Key("y")
+	text := "Where? Options: (a) place in Personal; (b) no placement. Recommended: (b), medium confidence."
+	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
+		Kind: KindQuestion, Recommended: Recommendation(text), Options: QuestionOptions(text)}}})
+	lines, _ := v.Render(200, 6)
+	if bar := lines[len(lines)-1].String(); !strings.Contains(bar,
+		"restart q2 was reworded and its options changed; read it again. Nothing was recorded; the answer was: "+
+			"Accepted the recommendation: (a)") {
+		t.Errorf("bar: %q", bar)
+	}
+	if a := v.Key("a"); a == PageRun {
+		t.Errorf("a ran docket for a reworded question: %+v", v.Request())
+	}
+	// A page built again with the same options keeps the prompt.
+	v = optionsView()
+	v.Key("y")
+	v.SetPage(optionsView().page)
+	if a := v.Key("a"); a != PageRun {
+		t.Errorf("a after a rebuild with the same options: %v", a)
 	}
 }
 

@@ -98,6 +98,18 @@ func (v *PageView) SetPage(page Page) {
 		v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere; the line you typed was not used: " + typed
 		v.typing, v.typed, v.choosing = "", "", ""
 	}
+	// An option is asked for by the words shown. When the question was
+	// reworded and its options changed, the words shown are no longer its
+	// options, and nothing is recorded.
+	if v.choosing != "" {
+		for _, e := range page.Entries {
+			if e.Item == v.typingOn.Item && e.ID == v.typingOn.ID && !slices.Equal(e.Options, v.typingOn.Options) {
+				v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was reworded and its options changed; read it again. " +
+					"Nothing was recorded; the answer was: " + v.choosing
+				v.choosing = ""
+			}
+		}
+	}
 	if len(page.Entries) == 0 {
 		v.chosen = -1
 		return
@@ -312,8 +324,9 @@ func (v *PageView) typeLine(key string) PageAction {
 
 // chooseOption handles a key while the view waits for the option an
 // answer chose: the option's label, n when it chose none, or Esc, which
-// records nothing. docket takes the option's words from the question and
-// records them beside the answer.
+// records nothing. The view sends the label with the words it showed, so
+// that docket refuses the answer when the question's options are no longer
+// those words, as when another session reworded it.
 func (v *PageView) chooseOption(key string) PageAction {
 	entry, answer := v.typingOn, v.choosing
 	if key == "esc" {
@@ -324,7 +337,11 @@ func (v *PageView) chooseOption(key string) PageAction {
 	for _, o := range entry.Options {
 		if key == o.Label {
 			v.choosing = ""
-			v.request = PageRequest{Args: []string{"answer", "--option", o.Label, "--",
+			option := o.Label
+			if o.Words != "" {
+				option += ": " + o.Words
+			}
+			v.request = PageRequest{Args: []string{"answer", "--option", option, "--",
 				entry.Item, entry.ID, answer}, Tell: true, Entry: entry}
 			return PageRun
 		}

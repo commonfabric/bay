@@ -1208,17 +1208,32 @@ var (
 	controlRe   = regexp.MustCompile(`[\x00-\x1f\x7f-\x{9f}]`)
 )
 
+const (
+	// markFollows is what a mark of an option may follow, besides a space.
+	markFollows = ":;,.-\u2013\u2014\"'\u201c\u201d\u2018\u2019"
+	quotes      = "\"'\u201c\u201d\u2018\u2019"
+	// wordsEnd is what is taken off the end of an option's words.
+	wordsEnd = ",;:. -\u2013\u2014" + quotes
+)
+
+// abbreviations are the words whose full stop does not end an option's
+// words.
+var abbreviations = []string{"e.g", "i.e", "etc", "vs", "cf"}
+
 // QuestionOptions returns the lettered or numbered options a question
 // offers, by the rules docket answer uses, so that every label the view
 // offers is one docket accepts. Options are marked (a), (b) and so on, or
 // (1), (2) and so on. A mark counts at the start of the text searched, or
-// after a space or a mark of punctuation; a mark inside a word, as in
-// f(a), does not. When the question has an "Options:" part, only that part
-// is searched, up to the next part; otherwise the whole text is. The
-// options are the longest run of marks whose labels follow one another
-// from (a) or (1), the first when two are as long, and a run of fewer than
-// two is none. An option's words run from its mark to the next mark or the
-// end of the sentence.
+// after a space, a mark of punctuation, a dash or a quotation mark; a mark
+// inside a word, as in f(a), does not. When the question has an "Options:"
+// part, only that part is searched, up to the next part; otherwise the
+// text before its recommendation is. The options are the longest run of
+// labels that follow one another from (a) or (1), the last when two are as
+// long, and a run of fewer than two is none. After each label the run
+// takes the next label's last mark before the first mark of the label
+// after that, so that an option's words may mention another option. An
+// option's words run from its mark to the next option's mark or the end of
+// the sentence.
 func QuestionOptions(text string) []Option {
 	begin, end := optionsScope(text)
 	type mark struct {
@@ -1230,7 +1245,7 @@ func QuestionOptions(text string) []Option {
 		at := begin + m[0]
 		if at > begin {
 			before, _ := utf8.DecodeLastRuneInString(text[:at])
-			if !unicode.IsSpace(before) && !strings.ContainsRune(":;,.", before) {
+			if !unicode.IsSpace(before) && !strings.ContainsRune(markFollows, before) {
 				continue
 			}
 		}
@@ -1242,10 +1257,21 @@ func QuestionOptions(text string) []Option {
 			continue
 		}
 		run := []int{k}
-		for last := k; last+1 < len(marks) && marks[last+1].label == nextLabel(marks[last].label); last++ {
-			run = append(run, last+1)
+		for {
+			want := nextLabel(marks[run[len(run)-1]].label)
+			after := nextLabel(want)
+			found := -1
+			for j := run[len(run)-1] + 1; j < len(marks) && marks[j].label != after; j++ {
+				if marks[j].label == want {
+					found = j
+				}
+			}
+			if found < 0 {
+				break
+			}
+			run = append(run, found)
 		}
-		if len(run) > len(best) {
+		if len(run) >= len(best) {
 			best = run
 		}
 	}
@@ -1255,8 +1281,8 @@ func QuestionOptions(text string) []Option {
 	options := make([]Option, len(best))
 	for i, k := range best {
 		stop := end
-		if k+1 < len(marks) {
-			stop = marks[k+1].start
+		if i+1 < len(best) {
+			stop = marks[best[i+1]].start
 		}
 		options[i] = Option{Label: marks[k].label, Words: optionWords(text[marks[k].end:stop])}
 	}
@@ -1264,7 +1290,8 @@ func QuestionOptions(text string) []Option {
 }
 
 // optionsScope returns where a question's options are searched for: its
-// "Options:" part, up to the next named part, or else the whole text.
+// "Options:" part, up to the next named part, or else the text before its
+// recommendation.
 func optionsScope(text string) (begin, end int) {
 	type start struct {
 		name     string
@@ -1285,6 +1312,11 @@ func optionsScope(text string) (begin, end int) {
 			return s.body, len(text)
 		}
 	}
+	for _, s := range starts {
+		if s.name == "recommendation" {
+			return 0, s.at
+		}
+	}
 	return 0, len(text)
 }
 
@@ -1301,10 +1333,16 @@ func nextLabel(label string) string {
 // without control characters or the joining word or punctuation that
 // ends it.
 func optionWords(words string) string {
-	if end := optionEndRe.FindStringIndex(words); end != nil {
+	for _, end := range optionEndRe.FindAllStringIndex(words, -1) {
+		if words[end[0]] == '.' && slices.ContainsFunc(abbreviations, func(a string) bool {
+			return strings.HasSuffix(strings.ToLower(words[:end[0]]), a)
+		}) {
+			continue
+		}
 		words = words[:end[0]]
+		break
 	}
-	words = strings.TrimRight(strings.Join(strings.Fields(controlRe.ReplaceAllString(words, " ")), " "), ",;:. ")
+	words = strings.TrimRight(strings.Join(strings.Fields(controlRe.ReplaceAllString(words, " ")), " "), wordsEnd)
 	words = strings.TrimSuffix(strings.TrimSuffix(words, " and"), " or")
-	return strings.TrimRight(words, ",;:. ")
+	return strings.TrimLeft(strings.TrimRight(words, wordsEnd), quotes+" ")
 }
