@@ -469,8 +469,9 @@ docket view shows it on the item's row, as `(not closed: 3 files)`.
 
 Closing a docket item, with `x` in the docket view or with
 `docket close`, also closes the item's bays. Bay's background monitor
-does it, at least a minute after the item was closed and after the bay
-was given the item, for each bay that:
+does it, at least a minute after the bay was given the item, and at least
+a minute after the item was closed, or 10 seconds when you closed it with
+`x` in the list, for each bay that:
 
 - has no uncommitted files. Bay compares the files themselves with the
   commit, so a file that `git status` does not list, because of
@@ -541,9 +542,12 @@ A name that is not valid keeps the bay, shown as `check failed`.
 
 A bay that fails is kept with the reason, and is tried again within a
 minute, and less often, up to every 15 minutes, while nothing in it
-changes. That ignored files are gone is noticed at the next try. While a
-bay is being removed, nothing can be started in it. The
-close is never forced. `F` and `D` in the view, or
+changes. A bay kept only because its session is working, as `session
+working` or `Codex working`, or because its window is starting, as `window
+starting`, is tried again every few seconds when you closed its item with
+`x` in the list, so it goes soon after the turn ends. That ignored files
+are gone is noticed at the next try. While a bay is being removed, nothing
+can be started in it. The close is never forced. `F` and `D` in the view, or
 `docket close --keep-bays`, close the item and keep its bays.
 
 A closed item with a bay left is half-closed. Its row stays in its place

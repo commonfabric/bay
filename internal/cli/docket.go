@@ -689,12 +689,13 @@ func showMessageWith(run func(...string) (string, error), millis int, text strin
 
 // readKeys sends the name of each key and mouse press read from the
 // terminal, as docket.ParseKeys names them.
-// closeArgs are docket's arguments for closing an item.
+// closeArgs are docket's arguments for closing an item in the list.
 func closeArgs(item, outcome, reason string, keep bool, ignored []string) []string {
 	args := []string{"close", item, outcome}
 	if reason != "" {
 		args = append(args, reason)
 	}
+	args = append(args, "--in-list")
 	if keep {
 		args = append(args, "--keep-bays")
 	}
@@ -711,7 +712,7 @@ func closedNotice(item, outcome string, keep bool, bays int) string {
 	case bays > 0 && keep:
 		note += "; what it had open in bay is kept"
 	case bays > 0:
-		note += "; cleanup follows in a minute"
+		note += "; cleanup follows in about 15 seconds"
 	}
 	return note
 }

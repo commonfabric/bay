@@ -595,7 +595,9 @@ files that `.worktreeinclude` matches and that equal the dock checkout's.
 
 **Closing a docket item closes its bays.** `docket close` marks the item,
 and the monitor then closes each of its bays, at least a minute after the
-later of the close and the time the bay was given the item,
+later of the close and the time the bay was given the item (10 seconds
+after a close by the owner in the docket view's list, which passes
+`docket close --in-list`; an agent's close always waits the minute),
 when the bay has no rebase, merge, cherry-pick, revert or bisect begun and not ended, no uncommitted files and no git-ignored files that
 cannot be rebuilt or copied again from the dock's checkout, no commit that was checked out in it before and is
 nowhere else, one replaced by an amend, a rebase or a reset included
