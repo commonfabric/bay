@@ -231,7 +231,9 @@ bay agent wait "$review" --print
 ```
 
 Reviews take numbers such as `r12`, unique within your Bay state
-directory. The first command prints the number and returns while the
+directory. You can also name one, as in `bay agent codex reviewer
+--headless --brief review.txt`, and then use `reviewer` or
+`my-item/reviewer` in place of the number. The first command prints the number and returns while the
 review runs outside tmux. Use `bay agent show "$review"` to see its
 status and files.
 

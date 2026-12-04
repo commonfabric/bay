@@ -418,6 +418,17 @@ conversation that started it exits. Each round takes a number such as
 `XDG_DATA_HOME`. Bay keeps its brief, Codex's event stream, error log,
 and result in that directory.
 
+A round can also have a name, given after the program:
+`bay agent codex reviewer --headless --brief review.txt`. The name uses
+letters, digits, `-` and `_`, and must not look like a round number.
+Bay refuses a name that a pane of the bay has, or that a round of the
+bay has while it is waiting or running; a finished round's name can be
+given again. The round commands take the name in place of the number:
+`reviewer` in the current bay, or an item address with the name where a
+pane's name would go, such as `my-item/reviewer` or
+`my-item:review/reviewer`. A name means the bay's latest round with that
+name.
+
 A review gives Codex read-only access to the bay's worktree.
 
 A waiting or running review blocks removal of its worktree or any
@@ -1148,6 +1159,8 @@ bay agent wait r12 --print
 bay agent show r12 --json
 bay agent ls --all
 bay agent stop r12
+bay agent codex reviewer --headless --brief review.txt
+bay agent wait my-item/reviewer --print
 ```
 
 The start command prints the round number and returns once the runner
@@ -1177,7 +1190,8 @@ their clone after the gate admits them.
   the same name in place. `--json` prints the
   record, including its timestamps, exit code, and conversation ID
   when available. You can use a round number after its bay closes.
-- `ls` shows rounds for the current bay, with the role in the last column.
+- `ls` shows rounds for the current bay: number, state, dock/bay, role,
+  and name (`-` for none).
   `--all` includes every saved round in the current Bay state, and
   `--json` returns an array of records. `--clones` lists the implement
   rounds whose clone is kept, with what each clone holds: brought back,
@@ -1316,7 +1330,8 @@ session:
 
   Under an item and its bay rows, the list shows up to five headless rounds
   from its bays, newest first, and `and N more` when more qualify. Each row
-  includes the role, for example `r12 implement running 4m`. It shows
+  includes the name, if any, and the role, for example
+  `r12 reviewer review running 4m`. It shows
   waiting or running rounds and rounds that ended less than an hour ago.
   For a broken-off round with no end time, it uses the last recorded start
   or creation time. Folding an area hides its round rows. The cursor skips

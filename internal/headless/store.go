@@ -37,6 +37,7 @@ type Record struct {
 	Program        string     `json:"program"`
 	Role           string     `json:"role"`
 	Model          string     `json:"model,omitempty"`
+	Name           string     `json:"name,omitempty"`
 	Dock           string     `json:"dock"`
 	BayID          string     `json:"bay_id"`
 	Worktree       string     `json:"worktree"`
@@ -92,6 +93,36 @@ type Store struct {
 
 func NewStore(manifestPath string) Store {
 	return Store{root: filepath.Join(filepath.Dir(manifestPath), "headless")}
+}
+
+// IsRoundID reports whether id is a round number such as r12.
+func IsRoundID(id string) bool {
+	_, ok := reviewNumber(id)
+	return ok
+}
+
+// Named returns the latest round of the bay with the given ID and
+// folder that has the name.
+func (s Store) Named(bay, path, name string) (Record, error) {
+	records, err := s.List(bay, path)
+	if err != nil {
+		return Record{}, err
+	}
+	for _, r := range slices.Backward(records) {
+		if r.Name == name {
+			return r, nil
+		}
+	}
+	return Record{}, fmt.Errorf("no headless agent named %s in bay %s", name, bay)
+}
+
+// lockNames holds the lock under which a named round is checked against
+// the bay's running rounds and saved.
+func (s Store) lockNames() (*os.File, error) {
+	if err := os.MkdirAll(s.root, 0o700); err != nil {
+		return nil, err
+	}
+	return openLock(filepath.Join(s.root, "names.lock"), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
 }
 
 func reviewNumber(id string) (int, bool) {

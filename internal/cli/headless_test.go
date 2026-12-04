@@ -384,7 +384,8 @@ func TestHeadlessRefusals(t *testing.T) {
 	}
 	f.run(f.start("--role", "other"), "supports --role review or implement", false)
 	f.run(f.command("agent", "--headless"), "requires --brief", false)
-	f.run(f.start("codex", "review"), "headless rounds take numbers in this version", false)
+	f.run(f.start("codex", "r5"), "looks like a round number", false)
+	f.run(f.start("codex", "a:b"), "invalid name", false)
 
 	cfg := filepath.Join(f.dir, "reserved.toml")
 	for _, verb := range []string{"wait", "show", "ls", "stop", "bring-back"} {
@@ -697,4 +698,39 @@ func TestHeadlessWaitEndsForUnpublishedReview(t *testing.T) {
 	if r := f.show("r1"); r.State != headless.BrokenOff || r.Error != "the runner did not start" {
 		t.Fatalf("unpublished review = %+v", r)
 	}
+}
+
+func TestHeadlessNamedAgent(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "done", false)
+	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+		b := &m.FindDock("labs").Bays[0]
+		b.Item = "my-item"
+		b.Surfaces = append(b.Surfaces, manifest.Surface{Name: "editor", Type: manifest.SurfaceTypeShell})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.start("codex", "editor"), "has a pane named editor", false)
+	f.run(f.start("codex", "reviewer", "--model", "model-test"), "r1\n", true)
+	f.run(f.start("codex", "reviewer", "--model", "model-test"), "review r1 of this bay is named reviewer and has not finished", false)
+	f.waitRunning("r1")
+	f.run(f.command("agent", "ls"), "r1\trunning\tlabs/b1001\treview\treviewer\n", true)
+	f.write("release", "")
+	r := f.show("r1")
+	f.run(f.command("agent", "wait", "my-item/reviewer"), r.ResultPath, true)
+	if r := f.show("r1"); r.Name != "reviewer" {
+		t.Fatalf("record name = %q", r.Name)
+	}
+	// A finished agent's name can be given to a new round, which the name
+	// then means.
+	if err := os.Remove(filepath.Join(f.dir, "release")); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.start("codex", "reviewer", "--model", "model-test"), "r2\n", true)
+	f.run(f.command("agent", "show", "reviewer"), "data/bay/headless/reviews/r2/", true)
+	f.run(f.command("agent", "show", "my-item/other"), "no headless agent named other in bay labs:b1001", false)
+	f.run(f.command("agent", "show", "other-item/reviewer"), "no bay works on item other-item", false)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "my-item/reviewer"), "reviews/r2/result.md", true)
 }

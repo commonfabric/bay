@@ -139,6 +139,17 @@ conversation that started it has exited. Bay assigns a number such as
 `r12`, unique within one Bay state directory selected by `XDG_DATA_HOME`.
 Bay records the owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
 
+A round can also have a name, given after the program:
+`bay agent codex reviewer --headless --brief review.txt`. The name uses
+letters, digits, `-` and `_`, and must not look like a round number.
+Bay refuses a name that a pane of the bay has, or that a round of the
+bay has while it is waiting or running; a finished round's name can be
+given again. The round commands take the name in place of the number:
+`reviewer` in the current bay, or an item address with the name where a
+pane's name would go, such as `my-item/reviewer` or
+`my-item:review/reviewer`. A name means the bay's latest round with that
+name.
+
 A review reads the bay's worktree under a read-only sandbox. An implement
 round starts at the bay's committed HEAD. Codex's repository writes are
 limited to the round's private clone, including its `.git` folder. The
@@ -1383,8 +1394,10 @@ it prints the file, including a partial result if one exists.
 The exit code is 0 for `done` and 1 for `failed`, `stopped`,
 `broken-off`, or a timeout. For an implement round, `wait` also lists
 commits in the clone that were not brought back. `show`, `wait`,
-and `stop` use the round number across the current Bay state. `ls` lists
-rounds for the current bay, with the role in the last column. Pass
+`stop` and `bring-back` take the round number, used across the current
+Bay state, or a name: a bare name in the current bay, or `item/name` or
+`item:role/name`. `ls` lists rounds for the current bay, one per line:
+number, state, dock/bay, role, and name (`-` for none). Pass
 `--all` to list the entire state directory. `ls --clones` lists implement
 rounds whose clone is kept, one per line: number, dock/bay, what the
 clone holds (`brought back as <branch>`, `not brought back`,
@@ -1442,6 +1455,7 @@ records. States are `waiting`, `running`, `done`, `failed`, and
   "program": "codex",
   "role": "implement",
   "model": "example-model",
+  "name": "implementer",
   "dock": "labs",
   "bay_id": "b1001",
   "worktree": "/worktrees/b1001",
@@ -1476,6 +1490,7 @@ adds `result_commit`, `head_on_branch`, `head_after`, `stray_commits`,
 the finished clone. `submodule_commits` lists the paths at which the
 round's branch records a submodule commit that the starting commit does
 not; such commits may exist only in the clone.
+`name` is present when the round was given a name.
 `settings` lists the repository settings copied into the clone, as key
 and value pairs. `result_branch` names the branch if Bay created it.
 `bring_back_error` records why the commits were not brought back, and
