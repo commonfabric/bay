@@ -484,7 +484,11 @@ was given the item, for each bay that:
   a removal that bay began and that was cut off: the bay is closed once git
   has no record of the worktree either. Otherwise only `--force` closes it;
 - has every commit on the default branch, by history or as equal
-  patches, or in a PR merged into the default branch. For an item
+  patches, or in a PR merged into the default branch, by squashing or
+  otherwise. HEAD must then be the PR's head or one of its commits: a
+  commit made after the merge keeps the bay, and so does a PR that
+  GitHub cannot be asked about. The `x` key and the item's page count
+  such commits as merged too. For an item
   closed as dropped it is enough that the remote has the commits on
   the bay's branch now. `bay close` is looser in this one thing: it accepts
   pushed commits always;

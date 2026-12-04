@@ -43,6 +43,7 @@ type repoState struct {
 	prs              map[string]string // branch → PR number
 	recoverableRef   string            // non-empty when dirty tree matches a durable ref
 	mergedPRs        map[string]bool   // PR number → local HEAD is contained in merged PR
+	mergedPRErr      error             // what LocalHeadInMergedPR fails with
 	merged           map[string]bool   // branch → merged
 	branchExists     map[string]bool   // branch → exists (local or remote)
 	deleteBranchErr  bool              // when true, DeleteBranch returns an error
@@ -484,6 +485,9 @@ func (m *Mock) BranchIsHead(path, branch string) (bool, error) {
 
 func (m *Mock) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 	m.record("LocalHeadInMergedPR", path, pr)
+	if err := m.repo(path).mergedPRErr; err != nil {
+		return false, err
+	}
 	return m.repo(path).mergedPRs[pr], nil
 }
 
@@ -553,6 +557,12 @@ func (m *Mock) SetPR(path, branch, pr string) {
 // the merged PR head for a repo path.
 func (m *Mock) SetLocalHeadInMergedPR(path, pr string, landed bool) {
 	m.repo(path).mergedPRs[pr] = landed
+}
+
+// SetLocalHeadInMergedPRErr makes LocalHeadInMergedPR fail, as it does
+// when GitHub cannot be asked.
+func (m *Mock) SetLocalHeadInMergedPRErr(path string, err error) {
+	m.repo(path).mergedPRErr = err
 }
 
 func (m *Mock) Fetch(path string) error {
