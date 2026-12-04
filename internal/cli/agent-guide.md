@@ -518,9 +518,37 @@ empty dock uses close confirmation; confirming dismisses the dock tmux
 UI/session while keeping the dock registered and leaving `dock.path`
 untouched.
 
+The close also refuses when it would lose git-ignored files that cannot be
+rebuilt, a commit that was in the worktree and is nowhere else (`old
+commit`), or when git's log of the worktree is not whole, and names them. At
+a terminal it asks instead. Do not answer a refusal with `--force`: save what
+is worth keeping (commit and push, tag and push an old commit, copy a file),
+or tell the owner what would be lost and ask. `--done`, `--clean` and `--all`
+skip such a bay and say why; `bay dock close` refuses. `--force` prints what it
+loses on stderr, or `NOT CHECKED`, and closes without asking. A line beginning
+`Not removed:` names the folder when it could not be removed: the bay is closed,
+and the folder is still there.
+
+Uncommitted files are found by comparing the files with the commit. A file that
+`git status` does not list (`skip-worktree`, `assume-unchanged`,
+`status.showUntrackedFiles=no`) counts, and so does one with a conflict, or
+anything in a folder named `.git` that is not a repository. Git's own variables
+(`GIT_DIR` and the like) do not change which bay is looked at. A bay whose folder
+is missing is refused: `git worktree list` in the dock's checkout shows whether
+git still has a record of it, and `--force` closes it. If the folder was moved, run
+`git worktree repair <new path>` there.
+
 `--tap` holds the close until a second identical invocation within
-1.5 s — it backs the Option+Shift+W force-close keybinding for human
-users. Agents should pass `--force` alone, never `--tap`.
+1.5 s — it backs the Option+Shift+W keybinding for human users. A
+worktree is closed that way only when it would lose nothing; otherwise the
+first invocation opens a tmux popup that asks as `bay close` does at a
+terminal. Agents should pass `--force` alone, never `--tap`.
+
+A repository that removing the worktree deletes, such as a submodule's,
+checked out or not and nested or not, keeps a bay, and is named first in what
+a close would lose: `the submodule <name>: its own commits and files
+were not checked`. Names in that text are printable ASCII; other characters
+are written `\u{hex}`.
 
 Batch flags (without an ID):
 - `--done`: close bays that are not dirty and not pending (have
@@ -557,12 +585,35 @@ agent) can cancel by re-adding a surface; `SurfaceAdd` clears
 surfaces, sync runs `BayClose(force=false)` — clean + landed
 finalizes the teardown; dirty or unlanded clears `PendingCloseAt`
 to stop retries and leaves a permanent orphan for the user to
-resolve manually.
+resolve manually. The reason is recorded as `Bay.CloseBlocked`.
+Git-ignored files that cannot be rebuilt, such as `.env`, also keep the
+bay, with the same exceptions as when an item closes: rebuildable folders, and
+files that `.worktreeinclude` matches and that equal the dock checkout's.
+
+**Closing a docket item closes its bays.** `docket close` marks the item,
+and the monitor then closes each of its bays, at least a minute after the
+later of the close and the time the bay was given the item,
+when the bay has no rebase, merge, cherry-pick, revert or bisect begun and not ended, no uncommitted files and no git-ignored files that
+cannot be rebuilt or copied again from the dock's checkout, no commit that was checked out in it before and is
+nowhere else, one replaced by an amend, a rebase or a reset included
+(`old commits`; push it first), its commits are on the default branch or in a PR
+merged into it (for a dropped item, on the bay's branch on the remote is
+enough), and nothing runs in its windows but idle shells and idle
+agents. So a session may close its own item: finish the turn, and the bay
+and the session go when the session is idle. Push and merge first, and
+write the record before closing. Otherwise the bay is kept, the item
+stays in the list as half-closed, and `close_blocked` in
+`bay item --all --json` says why. `docket close` refuses an item with
+open questions or trials, and `docket site` refuses a closed item: reopen
+it before resuming its work. A bay of a marked item is not closed when it
+loses its last window; it is left to the monitor. `docket close` also refuses `--ignore-questions` in an agent
+session. That refusal goes by the environment and is not a guarantee: do
+not work around it; ask the owner. `--keep-bays` keeps the bays.
 
 Direct `bay close <id>`, `--done`, `--clean`, `--all`, and
 `bay sf close --force` close immediately (no grace).
 
-**Undo-close interaction.** `bay sf close` (and `Option+W`) and
+**Undo-close interaction.** `bay sf close` (and `Option+w`) and
 sync-discovered tmux pane exits push a surface entry onto the dock's
 undo-close queue regardless of whether the bay survives. When the
 close is the last surface, the surface is queued and `PendingCloseAt`
@@ -684,10 +735,10 @@ bay describe --clear                      # clear current bay's description
 #### `bay item [id] [<name>]`, `bay role [id] [<role>]`
 
 A bay can record the docket item it works on (`item`) and its role in that
-item (`role`). The item with no role is the primary bay; an item has at most
+item (`role`). The bay with the item and no role is the primary bay; an item has at most
 one primary bay across all docks, and bay refuses a second one. Names use
 lower-case letters, digits and hyphens. Bay does not check that docket has
-the item.
+the item, but refuses one that docket has as closed: reopen it first.
 
 `bay item` prints the item (nothing if unset). `bay item <name>` sets it;
 changing an item the bay already has needs `--replace`, which also clears the
@@ -716,9 +767,13 @@ it is fast enough to run on every docket command:
 ```json
 [
   { "dock": "bay", "bay": "b20", "item": "bay-item-link" },
-  { "dock": "loom", "bay": "b42", "item": "people-restart", "role": "helper", "state": "pr" }
+  { "dock": "loom", "bay": "b42", "item": "people-restart", "role": "helper", "state": "pr",
+    "close_blocked": "3 files" }
 ]
 ```
+
+`close_blocked` is why bay could not close the bay, and is omitted when
+nothing is known to stop it.
 
 #### `bay spinoff <name>`
 
@@ -1000,8 +1055,9 @@ agent has no reason to run it, and must not type into the windows it shows.
 It reads docket's files and bay's manifest. It changes an item's level
 when the person presses `>` or `<`, moves an item among its siblings
 when the person presses `[` or `]`, closes an item or a bay when the
-person presses `x` or `X`, and starts a session for an item, as
-`bay start` does, when the person presses `S`. It keeps its marks and hotlist in
+person presses `x` or `X`, reopens a closed item on `R`, makes a
+follow-up item on `N`, and starts a session for an item, as `bay start`
+does, when the person presses `S`. It keeps its marks and hotlist in
 docket's root item folder (`items/_root/marks.json` and `hotlist.json`),
 and the list's width in bay's data folder. The root of docket's tree is the
 item `_root`; the list's first row, the desk, stands for it. An item that
@@ -1031,7 +1087,10 @@ front (`docket hold --item`) or a date (`docket hold --until`); the count
 starts again when it ends. The view reads the agents' transcripts for this
 and keeps what it found in `docket-activity.json` in bay's data folder.
 
-#### `bay docket status <item>`
+#### `bay docket status <item> [--closing]`
+
+With `--closing`, print what closing the item would ignore: its open
+questions and trials in full, and the decisions not yet dismissed.
 
 Print the status page of a docket item or area. The page begins with the
 item's mark beside its state in words, then "Where this stands" (the first

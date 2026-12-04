@@ -25,7 +25,9 @@ var headlessHelper struct {
 	err  error
 }
 
-func TestMain(m *testing.M) {
+// runHeadlessFixture runs, and ends, a test binary that a headless test
+// started as a command. It returns when the binary was not started so.
+func runHeadlessFixture() {
 	dir := os.Getenv("BAY_HEADLESS_TEST_DIR")
 	if dir != "" && len(os.Args) > 1 {
 		args := os.Args[1:]
@@ -47,11 +49,6 @@ func TestMain(m *testing.M) {
 			runFixtureCLI(args)
 		}
 	}
-	code := m.Run()
-	if headlessHelper.dir != "" {
-		_ = os.RemoveAll(headlessHelper.dir)
-	}
-	os.Exit(code)
 }
 
 func runFixtureCLI(args []string) {

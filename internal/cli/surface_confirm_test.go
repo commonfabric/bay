@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,11 @@ func TestCloseConfirm_RoundTrip(t *testing.T) {
 	if !when.Equal(now) {
 		t.Errorf("timestamp mismatch: got %v, want %v", when, now)
 	}
+	// A record with more fields is not read.
+	_ = os.WriteFile(path, []byte("labs\tb1001\t"+strconv.FormatInt(now.UnixNano(), 10)+"\t\"\"\n"), 0o644)
+	if _, _, _, ok := readCloseConfirm(path); ok {
+		t.Error("a record with four fields is read")
+	}
 }
 
 func TestRecordedRecently(t *testing.T) {
@@ -52,6 +58,7 @@ func TestRecordedRecently(t *testing.T) {
 		{"same target, expired", "labs", "b1001", now.Add(closeConfirmWindow + time.Millisecond), false},
 		{"different bay", "labs", "b1002", now, false},
 		{"different dock", "other", "b1001", now, false},
+		{"dated after now", "labs", "b1001", now.Add(-time.Millisecond), false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -162,7 +169,7 @@ func TestRunSurfaceClose_LastSurface_DirtyShowsRefusalInsteadOfDoubleTap(t *test
 	if len(*agent) != 0 {
 		t.Errorf("agent prompt should not fire for shell surface, got %v", *agent)
 	}
-	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "local changes may be work in progress") {
+	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept: closing it loses 1 uncommitted file (file1)") {
 		t.Fatalf("expected dirty refusal toast, got %v", msgs)
 	}
 
@@ -201,7 +208,7 @@ func TestRunSurfaceClose_LastSurface_UnpushedShowsRefusalInsteadOfDoubleTap(t *t
 	if len(*agent) != 0 {
 		t.Errorf("agent prompt should not fire for shell surface, got %v", *agent)
 	}
-	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept (unlanded commits)") {
+	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept: closing it loses 1 commit") {
 		t.Fatalf("expected unlanded refusal toast, got %v", msgs)
 	}
 
@@ -661,8 +668,9 @@ func TestRunBayClose_HomeDoubleTapDismissesDock(t *testing.T) {
 	}
 }
 
-func TestRunBayClose_TapDirty_DoubleTapForceCloses(t *testing.T) {
+func TestRunBayClose_TapDirty_AsksInAPopup(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	asked := popups(t)
 
 	eng, mockTmux, mockGit, _ := testNavEngine(t)
 	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
@@ -674,31 +682,25 @@ func TestRunBayClose_TapDirty_DoubleTapForceCloses(t *testing.T) {
 	}
 	mockGit.SetDirty(bay.Path, true)
 
-	// First tap: bay stays, flash names the blast radius.
-	if err := runBayClose(eng, "labs", "b1001", true, true); err != nil {
-		t.Fatalf("runBayClose first tap: %v", err)
+	// Each press asks in the popup, and the message line says nothing.
+	for range 2 {
+		if err := runBayClose(eng, "labs", "b1001", true, true); err != nil {
+			t.Fatalf("runBayClose: %v", err)
+		}
 	}
 	if _, err := eng.BayShow("labs", "b1001"); err != nil {
-		t.Fatalf("first tap should keep the bay: %v", err)
+		t.Fatalf("the key closed a dirty bay: %v", err)
 	}
-	msgs := mockTmux.DisplayMessages()
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "discard its uncommitted changes") {
-		t.Fatalf("first tap messages = %v, want uncommitted-changes warning", msgs)
-	}
-
-	// Second tap within the window: force close proceeds despite dirty.
-	if err := runBayClose(eng, "labs", "b1001", true, true); err != nil {
-		t.Fatalf("runBayClose second tap: %v", err)
-	}
-	if _, err := eng.BayShow("labs", "b1001"); err == nil {
-		t.Fatal("second tap should force-close the dirty bay")
+	if len(*asked) != 2 || len(mockTmux.DisplayMessages()) != 0 {
+		t.Fatalf("popups %q, messages %q", *asked, mockTmux.DisplayMessages())
 	}
 }
 
-func TestRunBayClose_TapUnlanded_MessageMentionsBranch(t *testing.T) {
+func TestRunBayClose_TapUnlanded_AsksInAPopup(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	asked := popups(t)
 
-	eng, mockTmux, mockGit, _ := testNavEngine(t)
+	eng, _, mockGit, _ := testNavEngine(t)
 	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -711,12 +713,8 @@ func TestRunBayClose_TapUnlanded_MessageMentionsBranch(t *testing.T) {
 	if err := runBayClose(eng, "labs", "b1001", true, true); err != nil {
 		t.Fatalf("runBayClose first tap: %v", err)
 	}
-	if _, err := eng.BayShow("labs", "b1001"); err != nil {
-		t.Fatalf("first tap should keep the bay: %v", err)
-	}
-	msgs := mockTmux.DisplayMessages()
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "unlanded commits stay") {
-		t.Fatalf("first tap messages = %v, want unlanded-commits wording", msgs)
+	if _, err := eng.BayShow("labs", "b1001"); err != nil || len(*asked) != 1 {
+		t.Fatalf("first tap: %v, popups %q", err, *asked)
 	}
 }
 
@@ -724,8 +722,12 @@ func TestRunBayClose_TapClean_GenericMessage(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	eng, mockTmux, _, _ := testNavEngine(t)
-	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
 		t.Fatalf("BayNew: %v", err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
 	}
 
 	if err := runBayClose(eng, "labs", "b1001", true, true); err != nil {
@@ -773,17 +775,17 @@ func TestConfirmBayCloseTap_IndependentOfSurfaceCloseRecord(t *testing.T) {
 	// the two records live in separate files.
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
-	msg := func() string { return "msg" }
+	msg := func() tapPrompt { return tapPrompt{text: "msg"} }
 	if confirmLastSurfaceClose(noFlash, "labs", "b1001") {
 		t.Fatal("first surface tap should require a second tap")
 	}
-	if confirmBayCloseTap(noFlash, "labs", "b1001", msg) {
+	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); ok {
 		t.Error("pending surface tap must not authorize a force-close")
 	}
 	// The force tap above recorded its own first attempt, so a second
 	// force tap within the window confirms — independently of the
 	// surface-close record.
-	if !confirmBayCloseTap(noFlash, "labs", "b1001", msg) {
+	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); !ok {
 		t.Error("second force tap within the window should confirm")
 	}
 }
@@ -852,4 +854,71 @@ func mustBay(t *testing.T, eng *engine.Engine, dockName, bayID string) *manifest
 		t.Fatalf("BayShow(%s:%s): %v", dockName, bayID, err)
 	}
 	return bay
+}
+
+func TestAPressBeforeTheMessageCanBeReadDoesNothing(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	defer func(d time.Duration) { forceCloseReading = d }(forceCloseReading)
+	forceCloseReading = time.Hour
+	msg := func() tapPrompt { return tapPrompt{text: "msg"} }
+	for range 3 {
+		if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); ok {
+			t.Fatal("closed")
+		}
+	}
+	forceCloseReading = 0
+	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); !ok {
+		t.Error("the press after it does not close")
+	}
+}
+
+// A first press that asks in another way leaves no record, and no press
+// after it confirms.
+func TestAnAskingFirstPressIsNeverConfirmed(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	shown := 0
+	flash := func(string, int) error { shown++; return nil }
+	asking := func() tapPrompt { return tapPrompt{ask: true} }
+	for range 3 {
+		if ok, ask := confirmBayCloseTap(flash, "labs", "b1001", asking); ok || !ask {
+			t.Fatal(ok, ask)
+		}
+	}
+	if shown != 0 {
+		t.Errorf("%d messages", shown)
+	}
+	if ok, _ := confirmBayCloseTap(flash, "labs", "b1001", func() tapPrompt { return tapPrompt{text: "msg"} }); ok {
+		t.Error("the press after a question closes")
+	}
+}
+
+// A record dated after now, as after the clock was set back, does not keep
+// the key silent.
+func TestARecordFromTheFutureIsAFirstPress(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	defer func(d time.Duration) { forceCloseReading = d }(forceCloseReading)
+	forceCloseReading = 700 * time.Millisecond
+	_ = writeCloseConfirm(bayPaths().ForceCloseConfirm, "labs", "b1001", time.Now().Add(time.Minute))
+	shown := 0
+	flash := func(string, int) error { shown++; return nil }
+	if ok, _ := confirmBayCloseTap(flash, "labs", "b1001", func() tapPrompt { return tapPrompt{text: "msg"} }); ok || shown != 1 {
+		t.Errorf("confirmed %v, %d messages", ok, shown)
+	}
+}
+
+// Without a record of the first press, no press closes.
+func TestAFirstPressThatCannotBeRecordedRefuses(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	// A folder that is not empty where the file goes.
+	_ = os.MkdirAll(filepath.Join(bayPaths().ForceCloseConfirm, "x"), 0o755)
+	var shown []string
+	flash := func(msg string, _ int) error { shown = append(shown, msg); return nil }
+	for range 2 {
+		if ok, _ := confirmBayCloseTap(flash, "labs", "b1001", func() tapPrompt { return tapPrompt{text: "msg"} }); ok {
+			t.Fatal("closed")
+		}
+	}
+	if len(shown) != 2 || !strings.Contains(shown[1], "is not closed: a second press could not be recorded") {
+		t.Errorf("%q", shown)
+	}
 }

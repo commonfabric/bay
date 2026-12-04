@@ -1342,8 +1342,16 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 		{"m", func(s *Sidebar) { to(s, "restart"); s.Key("m") }, "a-z marks  esc cancels"},
 		{"'", func(s *Sidebar) { s.Key("'") }, "a-z goes  ' back  esc cancels"},
 		{"x on an item", func(s *Sidebar) { to(s, "restart"); s.Key("x") }, "f finished  d dropped  esc cancels"},
-		{"x on a bay", func(s *Sidebar) { to(s, "a-goal-with-a-rather-long-name loom/b77"); s.Key("x") }, "y closes it  esc cancels"},
-		{"X on a bay", func(s *Sidebar) { to(s, "a-goal-with-a-rather-long-name loom/b77"); s.Key("X") }, "y loses changes  esc cancels"},
+		{"x on a bay", func(s *Sidebar) {
+			to(s, "a-goal-with-a-rather-long-name loom/b77")
+			s.Key("x")
+			s.AskBayClose(s.BayAsked(), FinishBay{})
+		}, "y closes it  esc cancels"},
+		{"X on a bay", func(s *Sidebar) {
+			to(s, "a-goal-with-a-rather-long-name loom/b77")
+			s.Key("X")
+			s.AskBayClose(s.BayAsked(), FinishBay{})
+		}, "y loses changes  esc cancels"},
 		{"x on a bay that is gone", func(s *Sidebar) {
 			s.SetMissing(map[string]bool{"loom/b77": true})
 			to(s, "a-goal-with-a-rather-long-name loom/b77")
@@ -1370,12 +1378,12 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 				}
 			default:
 				// The keys do not fit: the whole prompt is a message.
-				if !strings.HasSuffix(message, "  "+p.keys) || !strings.Contains(message, "?") && !strings.Contains(message, ":") {
+				if !strings.Contains(message, "  "+p.keys) || !strings.Contains(message, "?") && !strings.Contains(message, ":") {
 					t.Errorf("%s at %d: message %q, want the question and %q", p.name, width, message, p.keys)
 				}
 			}
 			// A hidden list always gets the message.
-			if hidden := s.PromptMessage(true); !strings.HasSuffix(hidden, "  "+p.keys) {
+			if hidden := s.PromptMessage(true); !strings.Contains(hidden, "  "+p.keys) {
 				t.Errorf("%s at %d: message for a hidden list %q", p.name, width, hidden)
 			}
 		}

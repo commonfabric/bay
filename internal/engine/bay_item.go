@@ -96,6 +96,11 @@ func (e *Engine) BaySetItem(dockName, bayID, item string, role *string, replace 
 		if bay == nil {
 			return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 		}
+		if e.ItemOpen != nil {
+			if err := e.ItemOpen(item, bay.Item); err != nil {
+				return err
+			}
+		}
 		newRole := bay.Role
 		if bay.Item != "" && bay.Item != item {
 			if !replace {
@@ -111,6 +116,14 @@ func (e *Engine) BaySetItem(dockName, bayID, item string, role *string, replace 
 		}
 		if err := checkPrimaryFree(m, item, newRole, dockName, bayID); err != nil {
 			return err
+		}
+		if beingClosed(bay) {
+			return manifest.ErrBayClosing
+		}
+		bay.ItemSince = time.Now().Unix()
+		bay.RemovingSince = 0
+		if bay.Item != item {
+			bay.CloseBlocked = nil
 		}
 		bay.Item = item
 		bay.Role = newRole
@@ -133,7 +146,12 @@ func (e *Engine) BayClearItem(dockName, bayID string) error {
 		if bay == nil {
 			return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 		}
+		if beingClosed(bay) {
+			return manifest.ErrBayClosing
+		}
+		bay.CloseBlocked = nil
 		bay.Item = ""
+		bay.ItemSince, bay.RemovingSince = 0, 0
 		bay.Role = ""
 		bay.LastActive = time.Now().Unix()
 		return nil
