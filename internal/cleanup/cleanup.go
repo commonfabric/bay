@@ -46,8 +46,9 @@ type Cleaner struct {
 	PassItems func() (map[string]docket.Item, error)
 	Now       func() time.Time
 	// Stopping, when set, reports that the monitor is stopping. A pass
-	// then begins no further bay and starts no removal; a removal that has
-	// started is finished.
+	// then begins no further bay. A close of a bay stops at its next look
+	// at the bay; the last look is just before the removal is recorded,
+	// and a removal that has been recorded is finished.
 	Stopping func() bool
 
 	pass     *pass              // what this pass has read, for the first look at each bay
@@ -268,6 +269,11 @@ func (c *Cleaner) close(it engine.ItemClose, item docket.Item, block func(*manif
 	}
 	stopped := false
 	it.Still = func(dock *manifest.Dock, bay *manifest.Bay) error {
+		// Still is asked again just before the removal is recorded.
+		if c.stopping() {
+			stopped = true
+			return errors.New("the monitor is stopping")
+		}
 		items, err := c.Items()
 		if err != nil {
 			return err

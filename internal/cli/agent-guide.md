@@ -1612,14 +1612,19 @@ output with `running`, `pid`, `freshness`, `reason`, `monitor`, and
 `stale`, `unknown`, or `different_executable`.
 
 `bay monitor stop` returns once the monitor has exited, waiting up to 10
-seconds. A stopping monitor begins no further bay in a cleanup pass and
-starts no removal; it finishes the check of the bay in hand and a removal
-it has already started. If the monitor is still running after
+seconds. A stopping monitor begins no further bay in a cleanup pass. It
+looks at the bay in hand again just before recording its removal, and
+leaves the bay in place if a stop was asked for; checks under way and a
+removal already recorded are finished. If the monitor is still running after
 10 seconds, `stop` exits non-zero and `monitor.pid` stays; a second
 `bay monitor stop` ends the monitor at once. Only one monitor runs at a
 time. A running monitor holds a lock on `monitor.lock` in bay's data
 directory, and `status`, `start` and the automatic start before other
-commands decide by that lock whether a monitor runs. `bay monitor start`
+commands decide by that lock whether a monitor runs. A monitor that
+holds no lock (one from an earlier bay, or on a file system that cannot
+lock files) counts as running while `monitor.pid` and
+`monitor-status.json` name the same live process; without file locks,
+one monitor at a time is not assured. `bay monitor start`
 prints `Monitor already running (pid N)` and starts nothing when one
 runs. `bay monitor stop` with no monitor running exits non-zero with
 `the monitor is not running`.

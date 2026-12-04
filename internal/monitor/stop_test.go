@@ -28,6 +28,9 @@ const standInEnv = "BAY_TEST_MONITOR_STAND_IN" // the mode, then the directory
 //     and exits at SIGINT.
 //   - cleans: runs Run with a cleanup that never ends, and the signal
 //     handling of bay monitor run.
+//   - unlocked: stands in for a monitor from a bay that takes no lock. It
+//     writes its PID and runtime status files, and at SIGINT removes the
+//     status file after 300 ms and exits.
 func TestMonitorStandIn(t *testing.T) {
 	mode, dir, ok := strings.Cut(os.Getenv(standInEnv), ",")
 	if !ok {
@@ -35,7 +38,12 @@ func TestMonitorStandIn(t *testing.T) {
 	}
 	pidPath := filepath.Join(dir, "monitor.pid")
 	m := New(nil, "", "", pidPath, 3600)
-	if err := m.Lock(5 * time.Second); err != nil {
+	if mode == "unlocked" {
+		status := RuntimeStatus{Schema: runtimeStatusSchema, PID: os.Getpid(), Version: "main"}
+		if err := WriteRuntimeStatusAtomic(StatusPathFor(pidPath), status); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := m.Lock(5 * time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if err := WritePIDFile(pidPath, os.Getpid()); err != nil {
@@ -77,6 +85,11 @@ func TestMonitorStandIn(t *testing.T) {
 	case "after-exec":
 		ready()
 		<-ints
+	case "unlocked":
+		ready()
+		<-ints
+		time.Sleep(300 * time.Millisecond)
+		_ = os.Remove(StatusPathFor(pidPath))
 	case "cleans":
 		m.SetCleanup(func() { time.Sleep(time.Hour) })
 		m.dispatchCleanup(time.Now())
@@ -176,6 +189,70 @@ func TestStop_LeavesThePIDFileOfAMonitorStartedMeanwhile(t *testing.T) {
 	}
 	if pid, err := ReadPIDFile(s.pidPath); err != nil || pid != 424242 {
 		t.Errorf("PID file = %d, %v; want the new monitor's 424242", pid, err)
+	}
+}
+
+// During an upgrade, a monitor from a bay that takes no lock runs. It is
+// seen as running, so nothing starts a second monitor beside it, and stop
+// signals it and waits for it to exit.
+func TestStop_StopsAMonitorThatHoldsNoLock(t *testing.T) {
+	s := startStandIn(t, "unlocked")
+	m := New(nil, "", "", s.pidPath, 1)
+	if running, pid, _ := m.Status(); !running || pid != s.cmd.Process.Pid {
+		t.Fatalf("Status = %v, %d; want running, %d", running, pid, s.cmd.Process.Pid)
+	}
+	start := time.Now()
+	if err := m.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if took := time.Since(start); took < 250*time.Millisecond {
+		t.Errorf("Stop returned after %s, before the monitor exited", took)
+	}
+	if !s.exited(5 * time.Second) {
+		t.Error("the monitor is still running")
+	}
+	if _, err := os.Stat(s.pidPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("PID file after Stop: %v, want it removed", err)
+	}
+}
+
+func TestRunning_CountsALiveProcessThatBothFilesName(t *testing.T) {
+	dir := t.TempDir()
+	pidPath := filepath.Join(dir, "monitor.pid")
+	other := exec.Command("sleep", "30")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	pid := other.Process.Pid
+	if err := WritePIDFile(pidPath, pid); err != nil {
+		t.Fatal(err)
+	}
+	if Running(pidPath) {
+		t.Error("running with no status file")
+	}
+	write := func(statusPID int) {
+		status := RuntimeStatus{Schema: runtimeStatusSchema, PID: statusPID}
+		if err := WriteRuntimeStatusAtomic(StatusPathFor(pidPath), status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(pid + 1)
+	if Running(pidPath) {
+		t.Error("running with a status file that names another process")
+	}
+	write(pid)
+	if !Running(pidPath) {
+		t.Error("not running with both files naming a live process and no lock file")
+	}
+	// A lock file that is free changes nothing.
+	m := New(nil, "", "", pidPath, 1)
+	if err := m.Lock(0); err != nil {
+		t.Fatal(err)
+	}
+	m.lock.Close()
+	if !Running(pidPath) {
+		t.Error("not running with both files naming a live process and a free lock")
 	}
 }
 

@@ -179,6 +179,20 @@ func TestAStoppingMonitorBeginsNoBay(t *testing.T) {
 	f.wantClosed()
 }
 
+// A stop asked for during the last checks, after the bay was claimed,
+// starts no removal of it, and lets the claim go.
+func TestAStopJustBeforeTheRemovalIsRecordedStartsNone(t *testing.T) {
+	f := setup(t)
+	asked := 0
+	// Asked before the bay, at the start of the close, at the look before
+	// the claim, and at the look before the removal is recorded.
+	f.c.Stopping = func() bool { asked++; return asked >= 4 }
+	f.wantKept("")
+	if asked < 4 {
+		t.Fatalf("stopping asked %d times, want 4", asked)
+	}
+}
+
 // A stop asked for while a bay is checked starts no removal of it.
 func TestAStopDuringTheChecksStartsNoRemoval(t *testing.T) {
 	f := setup(t)

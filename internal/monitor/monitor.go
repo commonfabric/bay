@@ -848,7 +848,7 @@ var StopWait = 10 * time.Second
 var ErrNotRunning = errors.New("the monitor is not running")
 
 // Stop sends SIGINT to the running monitor and waits up to StopWait for it
-// to exit, that is, for its lock to be let go. It then removes the PID file
+// to exit, that is, until Running reports false. It then removes the PID file
 // if the file still names that process. A monitor that has not exited by
 // then keeps its PID file, and Stop returns an error that says so. When no
 // monitor runs, Stop signals nothing, removes a PID file left behind, and
@@ -952,10 +952,15 @@ func (m *Monitor) Lock(wait time.Duration) error {
 // monitor that has exited and not yet been reaped does not count. Where the
 // lock cannot be read, Running reports whether the process the PID file
 // names is alive.
+//
+// A monitor that holds no lock, such as one from a bay that did not take
+// it, or one on a file system that cannot lock files, also counts when the
+// PID file and the runtime status file beside it name the same live
+// process. A monitor removes its status file as it exits.
 func Running(pidPath string) bool {
 	f, err := os.Open(lockPathFor(pidPath))
 	if errors.Is(err, fs.ErrNotExist) {
-		return false
+		return unlockedMonitor(pidPath)
 	}
 	if err != nil {
 		return pidAlive(pidPath)
@@ -966,12 +971,31 @@ func Running(pidPath string) bool {
 	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
 	switch {
 	case err == nil:
-		return false
+		return unlockedMonitor(pidPath)
 	case errors.Is(err, syscall.EWOULDBLOCK):
 		return true
 	default:
 		return pidAlive(pidPath)
 	}
+}
+
+// StatusPathFor is the runtime status file beside pidPath.
+func StatusPathFor(pidPath string) string {
+	return filepath.Join(filepath.Dir(pidPath), "monitor-status.json")
+}
+
+// unlockedMonitor reports whether the PID file and the runtime status file
+// beside it name the same live process.
+func unlockedMonitor(pidPath string) bool {
+	pid, err := ReadPIDFile(pidPath)
+	if err != nil {
+		return false
+	}
+	status, err := ReadRuntimeStatus(StatusPathFor(pidPath))
+	if err != nil || status.PID != pid {
+		return false
+	}
+	return syscall.Kill(pid, syscall.Signal(0)) == nil
 }
 
 // pidAlive reports whether the process the PID file names is alive.
