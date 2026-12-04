@@ -29,7 +29,8 @@ var shouldConfirmLastSurfaceClose = func() bool {
 
 // flashFunc displays a transient status-line message. Mirrors
 // tmux.Interface.DisplayMessage but narrowed so confirmLastSurfaceClose
-// doesn't need the rest of the tmux surface.
+// doesn't need the rest of the tmux surface. msg is shown as it is: a
+// flashFunc writes it as tmux needs.
 type flashFunc func(msg string, durationMs int) error
 
 // tapConfirmed implements the shared double-tap protocol: returns true and
@@ -87,7 +88,7 @@ func forceTapConfirmed(reading time.Duration, path string, flash flashFunc, dock
 		return false, true
 	}
 	if err := writeCloseConfirm(path, dockName, bayName, time.Now()); err != nil {
-		_ = flash(tmuxText(fmt.Sprintf("%s:%s is not closed: a second press could not be recorded (%v)", dockName, bayName, err)),
+		_ = flash(fmt.Sprintf("%s:%s is not closed: a second press could not be recorded (%v)", dockName, bayName, err),
 			int(refusalShown/time.Millisecond))
 		return false, false
 	}

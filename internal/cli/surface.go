@@ -198,7 +198,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 		if err != nil {
 			return fmt.Errorf("not in a tmux session")
 		}
-		return eng.DockSurfaceClose(session, sfName)
+		return showNotOwner(eng, eng.DockSurfaceClose(session, sfName))
 	}
 
 	dockName, bayName, sName, err := resolveSurfaceToRemove(eng, args[0], bayFlag, dockFlag, force)
@@ -208,7 +208,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 
 	// bayName == "" means this resolved to a dock surface (via self).
 	if bayName == "" {
-		return eng.DockSurfaceClose(dockName, sName)
+		return showNotOwner(eng, eng.DockSurfaceClose(dockName, sName))
 	}
 
 	// Two protections, neither of which fires with --force:
@@ -253,7 +253,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 				notifyFor(eng, msg, 5000)
 				return nil
 			}
-			if !confirmLastSurfaceClose(eng.Tmux.DisplayMessage, dockName, bayName) {
+			if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bayName) {
 				return nil
 			}
 		case s.Type == manifest.SurfaceTypeAgent:
@@ -264,7 +264,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 		}
 	}
 
-	return eng.SurfaceClose(dockName, bayName, sName, closeForce)
+	return showNotOwner(eng, eng.SurfaceClose(dockName, bayName, sName, closeForce))
 }
 
 func lastSurfaceCloseRefusal(eng *engine.Engine, dockName string, bay *manifest.Bay) (string, error) {
@@ -371,14 +371,33 @@ func notify(eng *engine.Engine, msg string) {
 	notifyFor(eng, msg, 2500)
 }
 
+// showNotOwner puts a close that was refused on the tmux message line, where
+// a close made from a key is seen. It returns err.
+func showNotOwner(eng *engine.Engine, err error) error {
+	var refused *engine.NotOwnerError
+	if errors.As(err, &refused) {
+		_ = eng.Tmux.DisplayMessageAsync(refused.Short(), 5000)
+	}
+	return err
+}
+
 func notifyFor(eng *engine.Engine, msg string, durationMs int) {
-	_ = eng.Tmux.DisplayMessageAsync(msg, durationMs)
+	_ = eng.Tmux.DisplayMessageAsync(tmuxText(msg), durationMs)
 	fmt.Fprintln(os.Stderr, msg)
 }
 
-func homeCloseFlash(eng *engine.Engine) flashFunc {
+// tmuxFlash shows a message in tmux.
+func tmuxFlash(eng *engine.Engine) flashFunc {
 	return func(msg string, durationMs int) error {
-		_ = eng.Tmux.DisplayMessage(msg, durationMs)
+		return eng.Tmux.DisplayMessage(tmuxText(msg), durationMs)
+	}
+}
+
+// homeCloseFlash shows a message in tmux and on stderr.
+func homeCloseFlash(eng *engine.Engine) flashFunc {
+	show := tmuxFlash(eng)
+	return func(msg string, durationMs int) error {
+		_ = show(msg, durationMs)
 		fmt.Fprintln(os.Stderr, msg)
 		return nil
 	}

@@ -87,13 +87,7 @@ func (r *Real) NewSession(name string) error {
 // last, because killing it ends the process.
 func (r *Real) KillSession(name string) error {
 	if out, err := run("list-windows", "-t", exactSession(name), "-F", "#{window_id}"); err == nil {
-		ids := strings.Fields(out)
-		if own := ownWindowID(); own != "" {
-			if k := slices.Index(ids, own); k >= 0 {
-				ids = append(append(ids[:k:k], ids[k+1:]...), own)
-			}
-		}
-		for _, id := range ids {
+		for _, id := range ownWindowLast(strings.Fields(out)) {
 			_ = runSilent("kill-window", "-t", sessionWindow(name, id))
 		}
 	}
@@ -131,11 +125,21 @@ func (r *Real) RenameSession(oldName string, newName string) error {
 //
 // Returns "" with nil error when no session of that name exists; the
 // option callers map that to "no marker" semantics.
+// noServer reports whether err is tmux finding no server to ask.
+func noServer(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") ||
+		strings.Contains(msg, "server exited unexpectedly") || strings.Contains(msg, "no sessions")
+}
+
 func resolveSessionTarget(name string) (string, error) {
 	out, err := run("list-sessions", "-F", "#{session_id}\t#{session_name}")
 	if err != nil {
 		// No server / no sessions — propagate as "not found."
-		return "", nil
+		if noServer(err) {
+			return "", nil
+		}
+		return "", err
 	}
 	for _, line := range strings.Split(out, "\n") {
 		parts := strings.SplitN(line, "\t", 2)
@@ -157,21 +161,25 @@ func (r *Real) SetSessionOption(session string, option string, value string) err
 	return runSilent("set-option", "-t", target, option, value)
 }
 
-// GetSessionOption deviates from GetWindowOption's error-propagating
-// shape: tmux exits non-zero when the option is unset (and on some
-// versions also when the session is gone), but for the
-// session-identity caller the empty marker IS the answer, not a
-// failure. Returning ("", nil) keeps the gate decision compact at
-// the cost of conflating "unset" with "session disappeared mid-call"
-// — which is fine because callers guard with HasSession first.
+// GetSessionOption reads an option of a session. An option that is not
+// set, and a session or server that does not exist, read as "". An error
+// is tmux not answering.
 func (r *Real) GetSessionOption(session string, option string) (string, error) {
 	target, err := resolveSessionTarget(session)
-	if err != nil || target == "" {
+	if err != nil {
+		return "", err
+	}
+	if target == "" {
 		return "", nil
 	}
-	out, err := run("show-options", "-t", target, "-v", option)
+	// -q: an option that is not set is read as empty. An error is then
+	// tmux not answering, or the session going while it was read.
+	out, err := run("show-options", "-q", "-t", target, "-v", option)
 	if err != nil {
-		return "", nil
+		if strings.Contains(err.Error(), "can't find session") || noServer(err) {
+			return "", nil
+		}
+		return "", err
 	}
 	return out, nil
 }
@@ -332,6 +340,15 @@ func (r *Real) SelectPane(paneID string) error {
 }
 
 func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool) (string, error) {
+	out, err := run(splitWindowArgs(targetID, dir, cwd, before)...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// splitWindowArgs is the split-window command that prints the new pane's ID.
+func splitWindowArgs(targetID string, dir string, cwd string, before bool) []string {
 	flag := "-v"
 	if dir == "h" {
 		flag = "-h"
@@ -340,12 +357,7 @@ func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool)
 	if before {
 		args = append(args, "-fb")
 	}
-	args = append(args, "-t", targetID, flag, "-c", cwd, "-P", "-F", "#{pane_id}")
-	out, err := run(args...)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
+	return append(args, "-t", targetID, flag, "-c", cwd, "-P", "-F", "#{pane_id}")
 }
 
 func (r *Real) KillPane(paneID string) error {

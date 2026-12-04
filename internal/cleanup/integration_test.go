@@ -373,9 +373,10 @@ func TestIntegration_ATmuxThatDoesNotHaveTheBayKeepsIt(t *testing.T) {
 	// Another server, without the dock's session.
 	w.run(w.dir, "tmux", "new-session", "-d", "-s", "else")
 	w.kept("session unknown")
-	// Another server with a session of the dock's name.
+	// Another server with a session of the dock's name, which does not have
+	// the dock's marker: the bay's panes are not shown to be its own.
 	w.run(w.dir, "tmux", "new-session", "-d", "-s", "lab")
-	w.kept("session unknown")
+	w.kept("panes not bay's")
 	// The dock's session, marked, without the bay's window.
 	m, _ := w.eng.LoadManifest()
 	w.run(w.dir, "tmux", "set-option", "-t", "=lab:", tmux.SessionIDOption, m.FindDock("lab").SessionID)
@@ -397,7 +398,9 @@ func TestIntegration_ReusedIDs(t *testing.T) {
 	if !strings.Contains(before, w.window()) {
 		t.Fatalf("%s is not given out again: %s", w.window(), before)
 	}
-	w.kept("session unknown")
+	// The bay's panes are not shown to be its own, which is asked before
+	// what runs in them.
+	w.kept("panes not bay's")
 	w.run(w.dir, "tmux", "set-option", "-t", "=lab:", tmux.SessionIDOption, marker)
 	w.kept("session unknown")
 	if after := w.windows(); after != before {
@@ -465,6 +468,8 @@ func TestIntegration_ARemovalThatWasNotFinishedIsFinished(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 	w.edit(w.bay.ID, func(b *manifest.Bay) { b.RemovingSince = time.Now().Unix() - 1000 })
+	// A kept bay is looked at again a minute later; a new cleaner looks now.
+	w.c = w.cleaner()
 	w.gone()
 }
 

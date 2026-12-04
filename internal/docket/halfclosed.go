@@ -177,6 +177,9 @@ type FinishBay struct {
 	// Session is what runs in the bay, which the close ends; empty when
 	// nothing does.
 	Session string
+	// Refused says that a close of the bay is refused now, and Found's
+	// Detail says why and what to do.
+	Refused bool
 }
 
 // AskFinish asks whether to close the bays of a half-closed item now. It
@@ -212,6 +215,10 @@ func (s *Sidebar) BayAsked() BayClose { return s.inspect }
 func (s *Sidebar) AskBayClose(b BayClose, found FinishBay) {
 	b.Snapshot = found.Snapshot
 	text, _ := Loss(b.Ref, found.Found)
+	if found.Refused && found.Found != nil {
+		s.notice = b.Ref + ": " + found.Found.Detail
+		return
+	}
 	if found.Found != nil && found.Found.Kind == manifest.BlockError {
 		dock, id, _ := strings.Cut(b.Ref, "/")
 		s.notice = b.Ref + ": what it would lose could not be checked (" + found.Found.Detail +

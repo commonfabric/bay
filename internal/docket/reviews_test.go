@@ -36,7 +36,7 @@ func TestReviewRowsFollowTheItemsBaysAndLeaveTheirMarksAlone(t *testing.T) {
 		{Number: 9, Dock: "loom", BayID: "b19", State: headless.Failed, Ended: &fiftyMinutesAgo},
 		{Number: 10, Dock: "bay", BayID: "b7", State: headless.Waiting, Created: fiftyMinutesAgo},
 		{Number: 11, Dock: "loom", BayID: "b7", State: headless.Done, Ended: &twentyMinutesAgo},
-		{Number: 12, Dock: "bay", BayID: "b8", State: headless.Running, Created: fiftyMinutesAgo, Started: &fourMinutesAgo},
+		{Number: 12, Dock: "bay", BayID: "b8", Role: headless.Implement, State: headless.Running, Created: fiftyMinutesAgo, Started: &fourMinutesAgo},
 	}, now)
 	lines, _ := s.RenderLines(60, 15)
 	var got []string
@@ -48,11 +48,11 @@ func TestReviewRowsFollowTheItemsBaysAndLeaveTheirMarksAlone(t *testing.T) {
 		}
 	}
 	want := []string{DeskRow, "people", "restart", "    r11 review done 20m ago", "tooling",
-		"sidebar", "sidebar bay/b8", "sidebar loom/b19", "    r12 review running 4m", "    r9 review failed 50m ago"}
+		"sidebar", "sidebar bay/b8", "sidebar loom/b19", "    r12 implement running 4m", "    r9 review failed 50m ago"}
 	if !slices.Equal(got, want) {
 		t.Errorf("rows = %q\nwant   %q", got, want)
 	}
-	for text, style := range map[string]string{"r11 review done": "dim", "r12 review running": "", "r9 review failed": "blocking"} {
+	for text, style := range map[string]string{"r11 review done": "dim", "r12 implement running": "", "r9 review failed": "blocking"} {
 		found := false
 		for _, line := range lines {
 			found = found || slices.Contains(line.Spans, Span{"    " + text, style})

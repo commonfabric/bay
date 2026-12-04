@@ -157,11 +157,17 @@ func (e *Engine) InspectClose(dock *manifest.Dock, bay *manifest.Bay) *manifest.
 		return failed(err)
 	}
 	if commits > 0 {
-		held, err := e.headHeld(bay)
-		if err != nil {
-			return failed(err)
+		if e.inMergedPR(bay) {
+			// A PR merged by squashing leaves its commits off the default
+			// branch, and its merge holds them all.
+			block.Commits = 0
+		} else {
+			held, err := e.Git.Held(bay.Path, "HEAD")
+			if err != nil {
+				return failed(err)
+			}
+			block.Unheld = !held
 		}
-		block.Unheld = !held
 	}
 	// The branch bay records goes with the bay.
 	if bay.Worktree != nil && bay.Worktree.Branch != "" && bay.Worktree.Branch != branch {
@@ -201,18 +207,10 @@ func kindOf(b *manifest.CloseBlock) string {
 	return ""
 }
 
-// headHeld reports whether HEAD's commits are on a branch that the remote
-// has now, on the default branch in other commits, or in a PR merged into
-// the default branch.
-func (e *Engine) headHeld(bay *manifest.Bay) (bool, error) {
-	if e.inMergedPR(bay) {
-		return true, nil
-	}
-	return e.Git.Held(bay.Path, "HEAD")
-}
-
-// inMergedPR reports whether HEAD is in a PR merged into the default
-// branch.
+// inMergedPR reports whether HEAD is in the bay's PR and that PR was merged
+// into the default branch: HEAD is the PR's head when it was merged, or one
+// of its commits. A commit made after the merge is in no merged PR. What
+// GitHub cannot answer counts as not merged.
 func (e *Engine) inMergedPR(bay *manifest.Bay) bool {
 	if !e.localHeadInMergedPR(bay) {
 		return false
@@ -483,6 +481,10 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 	}
 	surfaces, err := look(false)
 	if err != nil {
+		return err
+	}
+	// A close that would be refused takes no claim.
+	if err := e.CloseRefused(c.Dock, c.Bay); err != nil {
 		return err
 	}
 	added := fmt.Errorf("a window of bay %s/%s changed while it was being closed", c.Dock, c.Bay)
