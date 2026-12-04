@@ -2254,7 +2254,8 @@ surface in the record:
 - `bay close` has removed the worktree by then, because it closes the
   bay's windows after the worktree is removed. The error says what was
   done. The bay stays in the record; close it again once `bay recover`
-  has run.
+  has run. The second close finds the worktree removed, does not ask git
+  to remove it again, and closes the bay without `--force`.
 
 A close also stops in this way when tmux does not answer the kill. The
 error then says that the panes may be closed or open; close it again.

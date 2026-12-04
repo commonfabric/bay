@@ -363,32 +363,27 @@ func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 	var owner tmux.Owner
 	what := fmt.Sprintf("the surface %q of dock %s", surfaceName, dockName)
 
-	err := e.withManifest(func(m *manifest.Manifest) error {
+	killed, err := e.killDockSurfaceFirst(dockName, surfaceName, what)
+	if err != nil {
+		return err
+	}
+	err = e.withManifest(func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
 		}
 		s := dock.FindDockSurface(surfaceName)
 		if s == nil {
+			if killed {
+				return nil
+			}
 			return fmt.Errorf("dock surface %q not found in dock %q", surfaceName, dockName)
 		}
 		owner = dockSurfaceOwner(dock, s)
-		if s.Tmux != nil && s.Tmux.WindowID != "" {
+		if !killed && s.Tmux != nil && s.Tmux.WindowID != "" {
 			windowIDToKill = s.Tmux.WindowID
-			switch state := e.standing(owner, owner.Panes); state {
-			case idsOfAnotherSession, idsUnanswered:
+			if state := e.standing(owner, owner.Panes); state.refused() {
 				return refusal(what, dock, state)
-			case idsHold:
-				// The window is killed before the record changes, so
-				// that nothing changes when tmux finds it not to be the
-				// surface's. A window that this process runs in is
-				// killed after, because the kill ends this process.
-				if !e.runsIn([]string{windowIDToKill}, "") {
-					if why := e.killWindowsOf(owner, []string{windowIDToKill}, nil); why != leftNone {
-						return stopped(what, dock, why, nil)
-					}
-					windowIDToKill = ""
-				}
 			}
 		}
 		return dock.RemoveDockSurface(surfaceName)
@@ -401,6 +396,40 @@ func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 		e.warnLeftOpen(what, dockName, e.killWindowsOf(owner, []string{windowIDToKill}, nil))
 	}
 	return nil
+}
+
+// killDockSurfaceFirst kills the window of a dock-level surface before the
+// record changes, so that nothing changes when tmux finds it not to be the
+// surface's. It does not kill a window that this process runs in, because
+// the kill ends this process; the close then kills it after the record
+// changes. killed reports whether the window was killed.
+func (e *Engine) killDockSurfaceFirst(dockName, surfaceName, what string) (killed bool, err error) {
+	m, err := e.LoadManifest()
+	if err != nil {
+		return false, err
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return false, nil
+	}
+	s := dock.FindDockSurface(surfaceName)
+	if s == nil || s.Tmux == nil || s.Tmux.WindowID == "" {
+		return false, nil
+	}
+	owner := dockSurfaceOwner(dock, s)
+	switch state := e.standing(owner, owner.Panes); state {
+	case idsOfAnotherSession, idsUnanswered:
+		return false, refusal(what, dock, state)
+	case idsOfNoSession:
+		return false, nil
+	}
+	if e.runsIn([]string{s.Tmux.WindowID}, "") {
+		return false, nil
+	}
+	if why := e.killWindowsOf(owner, []string{s.Tmux.WindowID}, nil); why != leftNone {
+		return false, stopped(what, dock, why, nil)
+	}
+	return true, nil
 }
 
 // surfaceKill returns what a close of the bay's surface kills: the window,

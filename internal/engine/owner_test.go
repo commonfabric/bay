@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
@@ -800,6 +801,39 @@ func TestBayClose_RefusedAfterTheRemovalSaysSo(t *testing.T) {
 	}
 }
 
+// A close from outside the bay removes the worktree, and tmux restarts
+// before the kill, which is refused. After `bay recover`, the close is run
+// again without force: the worktree, gone from disk and from git, is not
+// removed again, and the bay is closed.
+func TestBayClose_AgainAfterARefusalAfterTheRemoval(t *testing.T) {
+	eng, mock, a, _, _ := staleFixture(t)
+	m, _ := eng.LoadManifest()
+	folder := m.FindDock("labs").FindBayByID(a).Path
+	g := eng.Git.(*git.Mock)
+	mock.OnOwned = func(string, tmux.Owner) { byHand(t, mock, "by-hand") }
+	if err := eng.BayClose("labs", a, false); !refused(err) || !strings.Contains(err.Error(), "removed its worktree") {
+		t.Fatalf("BayClose: %v", err)
+	}
+	mock.OnOwned = nil
+	// git removed the folder with the worktree.
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	removals := len(g.RemovedWorktrees())
+	if _, err := eng.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.BayClose("labs", a, false); err != nil {
+		t.Fatalf("BayClose after bay recover: %v", err)
+	}
+	if now, _ := eng.LoadManifest(); now.FindDock("labs").FindBayByID(a) != nil {
+		t.Errorf("the bay is still recorded")
+	}
+	if got := len(g.RemovedWorktrees()) - removals; got != 0 {
+		t.Errorf("the worktree was removed again %d times", got)
+	}
+}
+
 // A dock-level surface close kills the window before the record changes,
 // and a kill that tmux refuses changes nothing. A close that runs in the
 // window changes the record first.
@@ -1258,5 +1292,40 @@ func TestClose_InTheRecordedSession(t *testing.T) {
 	}
 	if warnings.Len() > 0 {
 		t.Errorf("warnings: %q", warnings.String())
+	}
+}
+
+// A dock-level surface close does not hold the record's lock while tmux
+// kills the window: a slow tmux does not hold back other commands.
+func TestDockSurfaceClose_KillsOutsideTheRecordLock(t *testing.T) {
+	eng, _ := testEngine(t)
+	mock := eng.Tmux.(*tmux.Mock)
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.DockEditorAdd("labs", "vi", "/tmp"); err != nil {
+		t.Fatal(err)
+	}
+	kills := 0
+	mock.OnKill = func(method, target string) {
+		kills++
+		done := make(chan error, 1)
+		go func() {
+			done <- manifest.LockedUpdate(eng.manifestPath, func(*manifest.Manifest) error { return nil })
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("taking the lock at %s(%s): %v", method, target, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Errorf("the record's lock is held at %s(%s)", method, target)
+		}
+	}
+	if err := eng.DockSurfaceClose("labs", "edit"); err != nil {
+		t.Fatal(err)
+	}
+	if kills != 1 {
+		t.Errorf("%d kills, want 1", kills)
 	}
 }

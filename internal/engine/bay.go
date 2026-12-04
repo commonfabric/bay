@@ -589,12 +589,18 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// What decides about a removal is not an answer of some seconds ago.
 	e.Git.ForgetRemote()
 
+	// A bay marked for removal whose folder is missing, and whose worktree
+	// git no longer lists, was removed by an earlier close that stopped
+	// before the record changed. It is not removed again.
+	worktree := bay.Type == manifest.BayTypeWorktree
+	gone := how.gone || (worktree && bay.RemovingSince != 0 && worktreeGone(bay.Path) && e.Removed(dock, bay) == nil)
+	removes = removes && !gone
+
 	// Without force, nothing is removed that closing would lose, except
 	// what the person was shown and agreed to. A worktree whose folder is
 	// missing is closed only when git has no record of it either.
-	worktree := bay.Type == manifest.BayTypeWorktree
 	forceRemoveWorktree := force
-	if worktree && !force && !how.gone && !how.agreed {
+	if worktree && !force && !gone && !how.agreed {
 		if block := e.CloseReason(dock, bay); block != nil {
 			return closeBayResult{}, &LossRefusal{block}
 		}
@@ -611,7 +617,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 	branchSafeToDelete, branchLanded := false, false
-	if worktree && !how.gone && bay.Worktree != nil && bay.Worktree.Branch != "" && pathExists(bay.Path) {
+	if worktree && !gone && bay.Worktree != nil && bay.Worktree.Branch != "" && pathExists(bay.Path) {
 		branchSafeToDelete, branchLanded = e.branchSafeBy(bay, bay.Worktree.Branch)
 	}
 
@@ -665,8 +671,19 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
 	if removes {
+		// The bay is marked before the removal, so that a later close
+		// knows a missing folder as one that this close removed.
+		marked := bay.RemovingSince == 0
+		if marked {
+			if err := e.markRemoving(dockName, bayID, time.Now().Unix()); err != nil {
+				return closeBayResult{}, err
+			}
+		}
 		repoPath := config.ExpandPath(dock.Path)
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
+			if marked && !worktreeGone(bay.Path) {
+				_ = e.markRemoving(dockName, bayID, 0)
+			}
 			if !force {
 				return closeBayResult{}, fmt.Errorf("removing worktree: %w", err)
 			}
@@ -2229,4 +2246,21 @@ func findBayByPath(dock *manifest.Dock, path string) *manifest.Bay {
 		}
 	}
 	return nil
+}
+
+// markRemoving sets, or with 0 clears, the time at which the bay's worktree
+// removal began.
+func (e *Engine) markRemoving(dockName, bayID string, at int64) error {
+	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+		dock := m.FindDock(dockName)
+		if dock == nil {
+			return false, nil
+		}
+		bay := dock.FindBayByID(bayID)
+		if bay == nil || bay.RemovingSince == at {
+			return false, nil
+		}
+		bay.RemovingSince = at
+		return true, nil
+	})
 }
