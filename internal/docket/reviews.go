@@ -78,7 +78,7 @@ func formatReview(record headless.Record, now time.Time) (reviewLine, bool) {
 			style = "blocking"
 		}
 	}
-	line := reviewLine{number: record.Number, label: Span{record.ID() + " review " + state, style}}
+	line := reviewLine{number: record.Number, label: Span{record.ID() + " " + record.RoundRole() + " " + state, style}}
 	if !stamp.IsZero() {
 		line.age = " " + prefix + reviewDuration(max(0, now.Sub(stamp))) + suffix
 	}

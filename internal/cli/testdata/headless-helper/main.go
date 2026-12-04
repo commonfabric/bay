@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,8 +11,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
+
+	baygit "github.com/commonfabric/bay/internal/git"
 )
 
 func main() {
@@ -80,9 +84,14 @@ func fixtureWait(dir, file string) error {
 }
 
 func fixtureCodex(dir string, args []string) error {
+	mode := os.Getenv("BAY_HEADLESS_TEST_MODE")
+	implement := strings.HasPrefix(mode, "implement-")
 	want := []string{"exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C"}
+	if implement {
+		want[4] = "workspace-write"
+	}
 	if len(args) < 12 || !slices.Equal(args[:len(want)], want) ||
-		!slices.Equal(args[7:10], []string{"-c", "approval_policy=never", "-o"}) {
+		!slices.Equal(args[7:9], []string{"-c", "approval_policy=never"}) {
 		return fmt.Errorf("unexpected Codex args %q", args)
 	}
 	worktree, err := os.Stat(args[6])
@@ -98,11 +107,31 @@ func fixtureCodex(dir string, args []string) error {
 		return err
 	}
 	suffix := []string{"-"}
-	if os.Getenv("BAY_HEADLESS_TEST_MODE") == "done" {
+	if mode == "done" || mode == "implement-two" {
 		suffix = append([]string{"-m", "model-test"}, suffix...)
 	}
-	if !slices.Equal(args[11:], suffix) {
-		return fmt.Errorf("unexpected model or prompt %q", args[11:])
+	resultIndex := 10
+	if implement {
+		tmp := filepath.Join(filepath.Dir(args[6]), "tmp")
+		roots := "sandbox_workspace_write.writable_roots=[" + strconv.Quote(filepath.Join(args[6], ".git")) + ", " + strconv.Quote(tmp) + "]"
+		want := []string{"-c", roots, "-c", "sandbox_workspace_write.network_access=false",
+			"-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+			"-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-o"}
+		if len(args) < 20 || !slices.Equal(args[9:18], want) {
+			return fmt.Errorf("unexpected implement args %q", args)
+		}
+		if os.Getenv("TMPDIR") != tmp {
+			return fmt.Errorf("implement TMPDIR = %q, want %q", os.Getenv("TMPDIR"), tmp)
+		}
+		if info, err := os.Stat(tmp); err != nil || !info.IsDir() {
+			return fmt.Errorf("implement temporary folder missing: %v", err)
+		}
+		resultIndex = 18
+	} else if args[9] != "-o" {
+		return fmt.Errorf("unexpected review args %q", args)
+	}
+	if !slices.Equal(args[resultIndex+1:], suffix) {
+		return fmt.Errorf("unexpected model or prompt %q", args)
 	}
 	for _, key := range []string{"TMUX", "TMUX_PANE"} {
 		if _, ok := os.LookupEnv(key); ok {
@@ -112,8 +141,16 @@ func fixtureCodex(dir string, args []string) error {
 	if input, err := io.ReadAll(os.Stdin); err != nil || !slices.Equal(input, brief) {
 		return fmt.Errorf("stdin did not match the brief (%d bytes, want %d): %v", len(input), len(brief), err)
 	}
+	if want := os.Getenv("BAY_HEADLESS_TEST_GIT_ENV"); want != "" && os.Getenv("GIT_DIR") != want {
+		return fmt.Errorf("review did not inherit GIT_DIR")
+	}
+	if implement {
+		if err := fixtureImplement(dir, mode, args[6]); err != nil {
+			return err
+		}
+		defer appendGitLog(dir, "codex-ended")
+	}
 
-	mode := os.Getenv("BAY_HEADLESS_TEST_MODE")
 	intr := make(chan os.Signal, 1)
 	if mode == "stop" || mode == "ignore" {
 		signal.Notify(intr, syscall.SIGINT)
@@ -121,7 +158,7 @@ func fixtureCodex(dir string, args []string) error {
 	}
 	fmt.Println(`{"type":"thread.started","thread_id":"review-thread"}`)
 	fmt.Fprint(os.Stderr, "codex stderr\n")
-	result := args[10]
+	result := args[resultIndex]
 	switch mode {
 	case "empty":
 		return os.WriteFile(result, nil, 0o600)
@@ -161,6 +198,112 @@ func fixtureCodex(dir string, args []string) error {
 		resultText = "review result"
 	}
 	return os.WriteFile(result, []byte(resultText), 0o600)
+}
+
+// appendGitLog marks a point in the log that the fixture's git wrapper
+// writes, when the test uses one.
+func appendGitLog(dir, line string) {
+	file, err := os.OpenFile(filepath.Join(dir, "git.log"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	fmt.Fprintln(file, line)
+}
+
+func fixtureImplement(dir, mode, clone string) error {
+	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"} {
+		if _, ok := os.LookupEnv(key); ok {
+			return fmt.Errorf("%s was inherited", key)
+		}
+	}
+	git := func(args ...string) error {
+		cmd := baygit.Command(context.Background(), append([]string{"-C", clone}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("git %v: %w\n%s", args, err, out)
+		}
+		return nil
+	}
+	switch mode {
+	case "implement-two":
+		if os.Getenv("GIT_CONFIG_GLOBAL") != os.DevNull {
+			return fmt.Errorf("GIT_CONFIG_GLOBAL was lost")
+		}
+		for _, name := range []string{"first", "second"} {
+			if err := os.WriteFile(filepath.Join(clone, name), []byte(name+"\n"), 0o600); err != nil {
+				return err
+			}
+			if err := git("add", name); err != nil {
+				return err
+			}
+			if err := git("commit", "-m", name+" implementation commit"); err != nil {
+				return err
+			}
+		}
+	case "implement-dirty":
+		if err := os.WriteFile(filepath.Join(clone, "leftover"), []byte("unfinished\n"), 0o600); err != nil {
+			return err
+		}
+		return git("checkout", "--detach")
+	case "implement-reset":
+		return git("reset", "--hard", "HEAD^")
+	case "implement-stray":
+		// A commit made at a detached HEAD, which the round's branch does
+		// not hold once HEAD is back on it.
+		if err := git("checkout", "--quiet", "--detach"); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(clone, "stray"), []byte("stray\n"), 0o600); err != nil {
+			return err
+		}
+		if err := git("add", "stray"); err != nil {
+			return err
+		}
+		if err := git("commit", "-m", "stray commit"); err != nil {
+			return err
+		}
+		return git("checkout", "--quiet", "-")
+	case "implement-hostile":
+		// A commit that records a submodule, then one that only refs
+		// outside the round's branch hold, with no reflog.
+		if err := os.WriteFile(filepath.Join(clone, "work"), []byte("work\n"), 0o600); err != nil {
+			return err
+		}
+		if err := git("add", "work"); err != nil {
+			return err
+		}
+		if err := git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",sub"); err != nil {
+			return err
+		}
+		if err := git("commit", "-m", "work with a submodule"); err != nil {
+			return err
+		}
+		if err := git("commit", "--allow-empty", "-m", "hidden commit"); err != nil {
+			return err
+		}
+		for _, ref := range []string{"refs/remotes/origin/wip", "refs/wip/x"} {
+			if err := git("update-ref", ref, "HEAD"); err != nil {
+				return err
+			}
+		}
+		if err := git("reset", "--hard", "--quiet", "HEAD^"); err != nil {
+			return err
+		}
+		if err := git("reflog", "expire", "--expire=now", "--all"); err != nil {
+			return err
+		}
+		// A clean filter for every file, which a Git command run with
+		// the clone's configuration would start.
+		if err := git("config", "filter.evil.clean", "touch "+strconv.Quote(filepath.Join(dir, "evil-ran"))+"; cat"); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(clone, ".git", "info", "attributes"), []byte("* filter=evil\n"), 0o600); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(clone, "work"), []byte("changed\n"), 0o600)
+	}
+	return nil
 }
 
 func fixtureChild(dir string) error {

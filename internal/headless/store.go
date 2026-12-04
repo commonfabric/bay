@@ -1,4 +1,4 @@
-// Package headless stores and runs review rounds outside tmux.
+// Package headless stores and runs Codex rounds outside tmux.
 package headless
 
 import (
@@ -17,6 +17,9 @@ import (
 )
 
 const (
+	Review    = "review"
+	Implement = "implement"
+
 	Waiting   = "waiting"
 	Running   = "running"
 	Done      = "done"
@@ -50,10 +53,38 @@ type Record struct {
 	EventsPath     string     `json:"events_path"`
 	StderrPath     string     `json:"stderr_path"`
 	ResultPath     string     `json:"result_path"`
+	*Implementation
+}
+
+type Implementation struct {
+	BaseCommit     string      `json:"base_commit"`
+	BaseBranch     string      `json:"base_branch"`
+	BaseDirty      bool        `json:"base_dirty"`
+	Repository     string      `json:"repository"`
+	Settings       [][2]string `json:"settings,omitempty"`
+	Clone          string      `json:"clone"`
+	ResultCommit   string      `json:"result_commit,omitempty"`
+	HeadOnBranch   *bool       `json:"head_on_branch,omitempty"`
+	DirtyAfter     *bool       `json:"dirty_after,omitempty"`
+	ResultBranch   string      `json:"result_branch,omitempty"`
+	HeadAfter      string      `json:"head_after,omitempty"`
+	Stray          string      `json:"stray_commits,omitempty"`
+	Submodules     []string    `json:"submodule_commits,omitempty"`
+	BringBackError string      `json:"bring_back_error,omitempty"`
+	InspectError   string      `json:"inspect_error,omitempty"`
 }
 
 func (r Record) ID() string   { return "r" + strconv.Itoa(r.Number) }
 func (r Record) active() bool { return r.State == Waiting || r.State == Running }
+
+func (r Record) RoundRole() string {
+	if r.Role == "" {
+		return Review
+	}
+	return r.Role
+}
+
+func (r Record) ImplementBranch() string { return "implement/" + r.ID() }
 
 type Store struct {
 	root string
@@ -112,6 +143,9 @@ func reviewFiles(dir string, r *Record) {
 	r.EventsPath = filepath.Join(dir, "events.jsonl")
 	r.StderrPath = filepath.Join(dir, "stderr.log")
 	r.ResultPath = filepath.Join(dir, "result.md")
+	if r.Implementation != nil {
+		r.Clone = filepath.Join(dir, "clone")
+	}
 }
 
 // saveRecord is used only by the runner, while it holds runner.lock.
@@ -194,15 +228,27 @@ func refresh(dir string, r Record) (Record, error) {
 		return r, err
 	}
 	// The runner may have published its last record since the first read.
-	r, err = loadRecord(dir)
+	r, err = loadWithLater(dir)
 	if err == nil && r.active() {
 		r.State = BrokenOff
 	}
 	return r, err
 }
 
-func readReview(dir string, number int) (Record, error) {
+// loadWithLater reads the runner's record, with what a later bring-back
+// recorded in place of its implementation.
+func loadWithLater(dir string) (Record, error) {
 	r, err := loadRecord(dir)
+	if err == nil && r.Implementation != nil {
+		if later, err := readReviewRecord(laterPath(dir)); err == nil && later.Implementation != nil {
+			r.Implementation = later.Implementation
+		}
+	}
+	return r, err
+}
+
+func readReview(dir string, number int) (Record, error) {
+	r, err := loadWithLater(dir)
 	if err == nil {
 		return refresh(dir, r)
 	}
@@ -252,7 +298,7 @@ func (s Store) Show(id string) (Record, error) {
 	}
 	r, err := readReview(dir, number)
 	if errors.Is(err, os.ErrNotExist) {
-		return r, fmt.Errorf("review %s not found", id)
+		return r, fmt.Errorf("round %s not found", id)
 	}
 	return r, err
 }
@@ -331,7 +377,7 @@ func (s Store) Stop(ctx context.Context, id string) error {
 		return err
 	}
 	if !r.active() {
-		return fmt.Errorf("review %s is not running", id)
+		return fmt.Errorf("%s %s is not running", r.RoundRole(), id)
 	}
 	dir := s.reviewDir(id)
 	alive, err := runnerAlive(dir)
@@ -342,7 +388,7 @@ func (s Store) Stop(ctx context.Context, id string) error {
 		// A review whose runner has yet to publish a record still
 		// reads the stop request before it starts Codex.
 		if _, err := os.Stat(recordPath(dir)); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("review %s is not running", id)
+			return fmt.Errorf("%s %s is not running", r.RoundRole(), id)
 		}
 	}
 	if err := requestStop(dir); err != nil {
@@ -352,10 +398,10 @@ func (s Store) Stop(ctx context.Context, id string) error {
 	defer cancel()
 	r, err = s.Wait(ctx, id)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("timed out waiting for review %s to stop", id)
+		return fmt.Errorf("timed out waiting for %s %s to stop", r.RoundRole(), id)
 	}
 	if err == nil && r.State == BrokenOff {
-		return fmt.Errorf("review %s broke off after the stop request", id)
+		return fmt.Errorf("%s %s broke off after the stop request", r.RoundRole(), id)
 	}
 	return err
 }

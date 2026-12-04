@@ -21,12 +21,12 @@ import (
 func addHeadlessCommands(cmd *cobra.Command) {
 	var enabled bool
 	var brief, role, model string
-	cmd.Flags().BoolVar(&enabled, "headless", false, "run a read-only Codex review outside tmux")
-	cmd.Flags().StringVar(&brief, "brief", "", "review brief file, or - for stdin")
-	cmd.Flags().StringVar(&role, "role", "review", "headless review role")
-	cmd.Flags().StringVar(&model, "model", "", "Codex model for this review")
+	cmd.Flags().BoolVar(&enabled, "headless", false, "run a Codex round outside tmux")
+	cmd.Flags().StringVar(&brief, "brief", "", "round brief file, or - for stdin")
+	cmd.Flags().StringVar(&role, "role", headless.Review, "headless round role (review or implement)")
+	cmd.Flags().StringVar(&model, "model", "", "Codex model for this round")
 	cmd.MarkFlagFilename("brief")
-	cmd.RegisterFlagCompletionFunc("role", cobra.FixedCompletions([]string{"review"}, cobra.ShellCompDirectiveNoFileComp))
+	cmd.RegisterFlagCompletionFunc("role", cobra.FixedCompletions([]string{headless.Review, headless.Implement}, cobra.ShellCompDirectiveNoFileComp))
 
 	paneRun := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -47,11 +47,11 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		if len(args) > 0 {
 			program = args[0]
 		}
-		if err := headless.ValidateReview(program, role); err != nil {
+		if err := headless.ValidateRound(program, role); err != nil {
 			return err
 		}
 		if len(args) > 1 {
-			return fmt.Errorf("reviews take numbers in this version. Omit the name argument")
+			return fmt.Errorf("headless rounds take numbers in this version. Omit the name argument")
 		}
 		var prompt []byte
 		var err error
@@ -64,7 +64,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 			prompt, err = os.ReadFile(brief)
 		}
 		if err != nil {
-			return fmt.Errorf("reading review brief: %w", err)
+			return fmt.Errorf("reading round brief: %w", err)
 		}
 		eng, dock, bay, err := headlessTarget(cmd)
 		if err != nil {
@@ -89,7 +89,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		return err
 	}
 
-	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd())
+	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newBringBackCmd())
 }
 
 func headlessTarget(cmd *cobra.Command) (*engine.Engine, string, *manifest.Bay, error) {
@@ -122,9 +122,9 @@ func printRoundResult(out io.Writer, r headless.Record, printResult bool) error 
 	}
 	if r.State != headless.Done {
 		if r.Error != "" {
-			return errors.Join(resultErr, fmt.Errorf("review round %s (%s). See %s", r.State, r.Error, r.StderrPath))
+			return errors.Join(resultErr, fmt.Errorf("%s round %s (%s). See %s", r.RoundRole(), r.State, r.Error, r.StderrPath))
 		}
-		return errors.Join(resultErr, fmt.Errorf("review round %s (see %s)", r.State, r.StderrPath))
+		return errors.Join(resultErr, fmt.Errorf("%s round %s (see %s)", r.RoundRole(), r.State, r.StderrPath))
 	}
 	return resultErr
 }
@@ -175,7 +175,7 @@ func reviewStore() headless.Store { return headless.NewStore(bayPaths().Manifest
 
 func reservedReviewProgram(name string) bool {
 	switch name {
-	case "wait", "show", "ls", "stop":
+	case "wait", "show", "ls", "stop", "bring-back":
 		return true
 	}
 	return false
@@ -220,7 +220,7 @@ func newReviewCommand(use, short string, args cobra.PositionalArgs, run func(*co
 func newReviewWaitCmd() *cobra.Command {
 	var timeout time.Duration
 	var printResult bool
-	cmd := newReviewCommand("wait <number>", "Wait for a headless review to finish", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+	cmd := newReviewCommand("wait <number>", "Wait for a headless round to finish", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if cmd.Flags().Changed("timeout") {
 			if timeout < 0 {
@@ -232,12 +232,16 @@ func newReviewWaitCmd() *cobra.Command {
 		}
 		r, err := reviewStore().Wait(ctx, args[0])
 		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("timed out waiting for review %s", args[0])
+			return fmt.Errorf("timed out waiting for %s %s", r.RoundRole(), args[0])
 		}
 		if err != nil {
 			return err
 		}
-		return printRoundResult(cmd.OutOrStdout(), r, printResult)
+		resultErr := printRoundResult(cmd.OutOrStdout(), r, printResult)
+		if r.Implementation != nil && r.Stray != "" {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Commits in the clone that were not brought back:\n%s\n", r.Stray)
+		}
+		return errors.Join(resultErr, err)
 	})
 	cmd.Flags().DurationVar(&timeout, "timeout", 0, "maximum wait time (default unlimited)")
 	cmd.Flags().BoolVar(&printResult, "print", false, "print the result contents")
@@ -246,7 +250,7 @@ func newReviewWaitCmd() *cobra.Command {
 
 func newReviewShowCmd() *cobra.Command {
 	var asJSON bool
-	cmd := newReviewCommand("show <number>", "Show a headless review and its files", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+	cmd := newReviewCommand("show <number>", "Show a headless round and its files", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
 		r, err := reviewStore().Show(args[0])
 		if err != nil {
 			return err
@@ -262,15 +266,68 @@ func newReviewShowCmd() *cobra.Command {
 		if err == nil && r.Error != "" {
 			_, err = fmt.Fprintln(out, r.Error)
 		}
+		if err == nil && r.Implementation != nil {
+			err = printImplementation(out, r)
+		}
 		return err
 	})
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the review record as JSON")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the round record as JSON")
 	return cmd
 }
 
+func printImplementation(out io.Writer, r headless.Record) error {
+	var report strings.Builder
+	branch := r.BaseBranch
+	if branch == "" {
+		branch = "detached HEAD"
+	}
+	fmt.Fprintf(&report, "Starting commit %s (%s)\n", r.BaseCommit, branch)
+	if r.BaseDirty {
+		fmt.Fprintln(&report, "the bay had uncommitted changes, which the round did not see")
+	}
+	log, rewound, err := r.CommitSummary()
+	switch {
+	case err != nil:
+		fmt.Fprintln(&report, "Commits unavailable:", err)
+	case r.ResultCommit == "":
+		fmt.Fprintln(&report, "No result commit recorded")
+	case log == "":
+		fmt.Fprintln(&report, "no commits")
+	default:
+		fmt.Fprintf(&report, "Commits:\n%s\n", log)
+	}
+	if rewound {
+		fmt.Fprintln(&report, "the round's branch no longer contains its starting commit")
+	}
+	if r.ResultBranch != "" {
+		fmt.Fprintln(&report, "Branch brought back:", r.ResultBranch)
+	}
+	if r.BringBackError != "" {
+		fmt.Fprintln(&report, "Bring-back error:", r.BringBackError)
+	}
+	if r.InspectError != "" {
+		fmt.Fprintln(&report, "Inspection error:", r.InspectError)
+	}
+	if r.DirtyAfter != nil && *r.DirtyAfter {
+		fmt.Fprintln(&report, "uncommitted changes left in", r.Clone)
+	}
+	if r.HeadOnBranch != nil && !*r.HeadOnBranch {
+		fmt.Fprintf(&report, "HEAD left %s and ended on %s\n", r.ImplementBranch(), r.HeadAfter)
+	}
+	if len(r.Submodules) > 0 {
+		fmt.Fprintf(&report, "Submodule commits the branch records, which may exist only in the clone: %s\n", strings.Join(r.Submodules, ", "))
+	}
+	if r.Stray != "" {
+		fmt.Fprintf(&report, "Commits in the clone that were not brought back:\n%s\n", r.Stray)
+	}
+	fmt.Fprintln(&report, "Clone:", r.Clone)
+	_, err = io.WriteString(out, report.String())
+	return err
+}
+
 func newReviewListCmd() *cobra.Command {
-	var all, asJSON bool
-	cmd := newReviewCommand("ls", "List headless reviews", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
+	var all, asJSON, clones bool
+	cmd := newReviewCommand("ls", "List headless rounds", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
 		var id, path string
 		if !all {
 			_, _, bay, err := headlessTarget(cmd)
@@ -284,23 +341,84 @@ func newReviewListCmd() *cobra.Command {
 			return err
 		}
 		out := cmd.OutOrStdout()
+		if clones {
+			records = slices.DeleteFunc(records, func(r headless.Record) bool {
+				if r.Implementation == nil {
+					return true
+				}
+				_, err := os.Stat(r.Clone)
+				return err != nil
+			})
+		}
 		if asJSON {
 			return json.NewEncoder(out).Encode(records)
 		}
+		if clones {
+			for _, r := range records {
+				if _, err := fmt.Fprintf(out, "%s\t%s/%s\t%s\t%s\n", r.ID(), r.Dock, r.BayID, cloneState(r), r.Clone); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		for _, r := range records {
-			if _, err := fmt.Fprintf(out, "%s\t%s\t%s/%s\n", r.ID(), r.State, r.Dock, r.BayID); err != nil {
+			if _, err := fmt.Fprintf(out, "%s\t%s\t%s/%s\t%s\n", r.ID(), r.State, r.Dock, r.BayID, r.RoundRole()); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	cmd.Flags().BoolVar(&all, "all", false, "list reviews across all bays")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print review records as JSON")
+	cmd.Flags().BoolVar(&all, "all", false, "list rounds across all bays")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print round records as JSON")
+	cmd.Flags().BoolVar(&clones, "clones", false, "list implement rounds whose clone is kept, and what each clone holds")
 	return cmd
 }
 
+func newBringBackCmd() *cobra.Command {
+	return newReviewCommand("bring-back <number>", "Bring a finished implement round's commits back as a new branch", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+		r, err := reviewStore().BringBack(args[0])
+		if err != nil {
+			return err
+		}
+		if r.ResultBranch == "" {
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), "no commits")
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), r.ResultBranch)
+		return err
+	})
+}
+
+// cloneState says what an implement round's kept clone holds that the
+// repository may not.
+func cloneState(r headless.Record) string {
+	var words []string
+	switch {
+	case r.State == headless.Waiting || r.State == headless.Running:
+		words = append(words, "running")
+	case r.ResultBranch != "":
+		words = append(words, "brought back as "+r.ResultBranch)
+	case r.ResultCommit == "":
+		words = append(words, "not checked, see bay agent bring-back "+r.ID())
+	case r.ResultCommit != r.BaseCommit:
+		words = append(words, "not brought back")
+	default:
+		words = append(words, "no commits")
+	}
+	if r.Stray != "" {
+		words = append(words, "commits off its branch")
+	}
+	if len(r.Submodules) > 0 {
+		words = append(words, "submodule commits")
+	}
+	if r.DirtyAfter != nil && *r.DirtyAfter {
+		words = append(words, "uncommitted changes")
+	}
+	return strings.Join(words, ", ")
+}
+
 func newReviewStopCmd() *cobra.Command {
-	return newReviewCommand("stop <number>", "Stop a headless review", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+	return newReviewCommand("stop <number>", "Stop a headless round", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
 		return reviewStore().Stop(cmd.Context(), args[0])
 	})
 }
@@ -308,7 +426,7 @@ func newReviewStopCmd() *cobra.Command {
 func completeAgentProgram(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
 	if enabled, _ := cmd.Flags().GetBool("headless"); enabled {
 		if len(args) == 0 {
-			return []string{"codex\tRun a read-only Codex review"}, cobra.ShellCompDirectiveNoFileComp
+			return []string{"codex\tRun a headless Codex round"}, cobra.ShellCompDirectiveNoFileComp
 		}
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
