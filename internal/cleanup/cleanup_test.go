@@ -1576,6 +1576,34 @@ func TestAWorkingSessionIsLookedAtAgain(t *testing.T) {
 	}
 }
 
+func TestAStartingWindowIsLookedAtAgainSoon(t *testing.T) {
+	f := setup(t)
+	f.item.ClosedBy = &docket.ClosedBy{By: "owner", Via: "list"}
+	f.change(func(b *manifest.Bay) { b.PendingSurfaces = []manifest.PendingLaunch{{}} })
+	f.c.Run()
+	f.change(func(b *manifest.Bay) { b.PendingSurfaces = nil })
+	f.later += 3 * time.Second
+	f.c.Run()
+	if f.now() != nil {
+		t.Error("the bay stayed after its window started")
+	}
+}
+
+func TestAProgramInAPaneIsLookedAtOnceAMinute(t *testing.T) {
+	f := setup(t)
+	f.item.ClosedBy = &docket.ClosedBy{By: "owner", Via: "list"}
+	f.occupy("vim")
+	ps := &countPS{fakeSystem: f.sys}
+	f.c.System = ps
+	f.passes(2 * time.Minute)
+	if b := f.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockSession {
+		t.Fatal("the bay was not kept for the program in its pane")
+	}
+	if ps.n < 2 || ps.n > 3 {
+		t.Errorf("the processes were listed %d times in two minutes", ps.n)
+	}
+}
+
 func TestAnItemClosedAgainIsLookedAtAnew(t *testing.T) {
 	f := setup(t)
 	f.item.ClosedBy = &docket.ClosedBy{By: "agent"}

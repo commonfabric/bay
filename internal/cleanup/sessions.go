@@ -33,6 +33,21 @@ func session(format string, args ...any) *manifest.CloseBlock {
 	return &manifest.CloseBlock{Kind: manifest.BlockSession, Detail: fmt.Sprintf(format, args...)}
 }
 
+// The reasons of a session that is working or starting, which end by
+// themselves, usually soon.
+const (
+	sessionWorking = "session working"
+	codexWorking   = "Codex working"
+	windowStarting = "window starting"
+)
+
+// endsSoon reports whether a reason is a session that is working or
+// starting.
+func endsSoon(b *manifest.CloseBlock) bool {
+	return b.Kind == manifest.BlockSession &&
+		(b.Detail == sessionWorking || b.Detail == codexWorking || b.Detail == windowStarting)
+}
+
 func running(p occupant.Process) *manifest.CloseBlock {
 	return session("running %.16s", program(p))
 }
@@ -57,7 +72,7 @@ func (c *Cleaner) sessions(dock *manifest.Dock, bay *manifest.Bay, p *pass) *man
 		return &manifest.CloseBlock{Kind: manifest.BlockError, Detail: fmt.Sprintf(format, args...)}
 	}
 	if len(bay.PendingSurfaces) > 0 {
-		return session("window starting")
+		return session(windowStarting)
 	}
 	panes, err := c.Engine.BayPanes(dock, bay)
 	if err != nil {
@@ -106,7 +121,7 @@ func (c *Cleaner) codex(bay *manifest.Bay, procs, inBay []occupant.Process, p *p
 		// A turn that no running Codex can be in was cut off.
 		for _, p := range procs {
 			if isCodex(p) && !p.Start.After(log.written) {
-				return session("Codex working")
+				return session(codexWorking)
 			}
 		}
 	}
@@ -180,7 +195,7 @@ func (c *Cleaner) agent(t *tree, p occupant.Process, codex *[]occupant.Process) 
 		case o == nil || o.Status == "":
 			return session("session unknown")
 		case o.Status != "idle":
-			return session("session working")
+			return session(sessionWorking)
 		}
 		for _, kid := range kids {
 			if !languageServers[program(kid)] {

@@ -24,8 +24,9 @@ const Wait = 60 * time.Second
 const ListWait = 10 * time.Second
 
 // LookAgain is the least time between two looks at a bay that cleanup kept,
-// except for a bay kept for a working session whose item was closed in the
-// list, which is looked at in every pass. A look runs git status.
+// except for a bay kept for a session that is working or starting, whose
+// item was closed in the list, which is looked at in every pass. A look
+// runs git status.
 const LookAgain = time.Minute
 
 // inList reports whether the owner closed the item in the list.
@@ -161,7 +162,7 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 	block := func(b *manifest.CloseBlock) {
 		next := c.checks[key]
 		next.closed, next.look = item.ClosedAt, c.Now().Add(LookAgain)
-		if b.Kind == manifest.BlockSession && inList(item) {
+		if endsSoon(b) && inList(item) {
 			next.look = c.Now()
 		}
 		c.checks[key] = next
