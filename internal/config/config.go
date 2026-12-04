@@ -370,8 +370,11 @@ type DockConfig struct {
 	Terminal         string              `toml:"terminal,omitempty"`
 	TrustRepoBayToml *bool               `toml:"trust_repo_bay_toml,omitempty"`
 	BayPrepare       []BayPrepareConfig  `toml:"bay_prepare,omitempty"`
-	// Rebuildable names ignored folders that can be made again, so that
-	// they do not keep a bay whose item was closed.
+	// Bayignore holds patterns, in gitignore's syntax, of ignored files that
+	// may be deleted with a bay, so that they do not keep a bay whose item
+	// was closed.
+	Bayignore []string `toml:"bayignore,omitempty"`
+	// Rebuildable is the key that bayignore replaced; Bayignore refuses it.
 	Rebuildable []string `toml:"rebuildable,omitempty"`
 }
 

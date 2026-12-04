@@ -147,7 +147,7 @@ func TestReal_ChangesNamesWhatGitStatusHides(t *testing.T) {
 			gitRun(t, "-C", w, "commit", "-q", "-m", "ignore")
 			_ = os.MkdirAll(filepath.Join(w, "skipped", ".git"), 0o755)
 			write(t, w, "skipped/.git/draft.txt", "1")
-			found, err := (&Real{}).IgnoredFiles(w, Rebuildable{Dirs: []string{"skipped"}})
+			found, err := (&Real{}).IgnoredFiles(w, Except{Patterns: []string{"skipped/"}})
 			if err != nil || found.Count != 1 {
 				t.Errorf("ignored: %+v %v", found, err)
 			}

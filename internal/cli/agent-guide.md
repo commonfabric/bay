@@ -663,8 +663,21 @@ finalizes the teardown; dirty or unlanded clears `PendingCloseAt`
 to stop retries and leaves a permanent orphan for the user to
 resolve manually. The reason is recorded as `Bay.CloseBlocked`.
 Git-ignored files that cannot be rebuilt, such as `.env`, also keep the
-bay, with the same exceptions as when an item closes: rebuildable folders, and
-files that `.worktreeinclude` matches and that equal the dock checkout's.
+bay, with the same exceptions as when an item closes: what the dock's
+bayignore patterns match (in gitignore's syntax, from `bayignore = [...]` in
+bay's config and, when the dock trusts its repository's files, the dock
+checkout's `.bayignore`; built in: `.venv/`, `node_modules/`, `__pycache__/`,
+`.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`), and files that
+`.worktreeinclude` matches and that equal the dock checkout's. A matched
+folder that holds a git repository is excepted only when that repository has
+no other worktree, no operation begun, a whole log, no uncommitted file that a
+pattern naming a path inside it does not match, no ignored file the patterns
+do not let go, and no commit on its log or any ref but its remote branches
+that its remote's branches or tags, as the remote reports them when asked,
+do not hold; one with no remote keeps the bay. Its remote is asked over
+https or ssh only, so a nested repository with a remote on this machine (a
+path or `file://`) keeps the bay as `cannot be checked`. A `!` line cannot take back a
+file in a folder an earlier line matched, as in git.
 
 **Closing a docket item closes its bays.** `docket close` marks the item,
 and the monitor then closes each of its bays, at least a minute after the

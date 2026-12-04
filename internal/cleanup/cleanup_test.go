@@ -1059,35 +1059,44 @@ func TestIgnoredFilesKeepTheBay(t *testing.T) {
 	}
 }
 
-func TestRebuildableNamesComeFromConfig(t *testing.T) {
+func TestBayignoreComesFromConfig(t *testing.T) {
 	yes := true
 	for _, trusted := range []bool{false, true} {
 		f := setup(t)
 		m, _ := f.eng.LoadManifest()
 		write := func(dir, text string) {
-			if err := os.WriteFile(filepath.Join(dir, ".bay.toml"), []byte(text), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, config.BayignoreFilename), []byte(text), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
-		write(m.FindDock("labs").Path, `rebuildable = ["fromrepo"]`)
-		write(f.path, `rebuildable = ["frombay"]`)
-		d := config.DockConfig{Rebuildable: []string{"fromdock"}}
+		write(m.FindDock("labs").Path, "/fromrepo\n")
+		write(f.path, "/frombay\n")
+		d := config.DockConfig{Bayignore: []string{"fromdock/"}}
 		if trusted {
 			d.TrustRepoBayToml = &yes
 		}
 		f.eng.Config.Docks["labs"] = d
 		f.wantClosed()
 		args := strings.Join(f.git.Calls("IgnoredFiles")[0].Args, " ")
-		if !strings.Contains(args, "fromdock") || !strings.Contains(args, "node_modules") ||
-			strings.Contains(args, "fromrepo") != trusted || strings.Contains(args, "frombay") {
+		if !strings.Contains(args, "fromdock/") || !strings.Contains(args, "node_modules/") ||
+			strings.Contains(args, "/fromrepo") != trusted || strings.Contains(args, "frombay") {
 			t.Errorf("trusted %v: %s", trusted, args)
 		}
 	}
-	for _, bad := range []string{"", ".", "..", "a/b", "*", ".git"} {
-		f := setup(t)
-		f.eng.Config.Docks["labs"] = config.DockConfig{Rebuildable: []string{bad}}
-		f.wantKept(manifest.BlockError)
+}
+
+func TestTheRebuildableKeyKeepsTheBay(t *testing.T) {
+	f := setup(t)
+	f.eng.Config.Docks["labs"] = config.DockConfig{Rebuildable: []string{"target"}}
+	f.wantKept(manifest.BlockError)
+	yes := true
+	f = setup(t)
+	m, _ := f.eng.LoadManifest()
+	if err := os.WriteFile(filepath.Join(m.FindDock("labs").Path, config.RepoLocalFilename), []byte(`rebuildable = ["target"]`), 0o644); err != nil {
+		t.Fatal(err)
 	}
+	f.eng.Config.Docks["labs"] = config.DockConfig{TrustRepoBayToml: &yes}
+	f.wantKept(manifest.BlockError)
 }
 
 func TestTheWaitCountsFromWhenTheBayGotTheItem(t *testing.T) {
@@ -1250,7 +1259,7 @@ type readsIgnored struct {
 	n *int
 }
 
-func (r readsIgnored) IgnoredFiles(path string, re git.Rebuildable) (git.Ignored, error) {
+func (r readsIgnored) IgnoredFiles(path string, re git.Except) (git.Ignored, error) {
 	if !re.NoHash {
 		*r.n++
 	}
