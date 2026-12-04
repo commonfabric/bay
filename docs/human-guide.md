@@ -2264,6 +2264,28 @@ that time:
 A bay made after a tmux restart and before `bay recover` has panes with
 the mark, so it can be split, renamed and closed as usual.
 
+tmux can also restart while a close runs. The tmux command that closes a
+pane or window checks again, at that moment, that it is bay's, and does
+nothing if it is not. A close closes the panes before it changes the
+record, so that a close tmux refuses at that point leaves the bay or
+surface in the record:
+
+- `bay surface close` and closing a dock-level surface change nothing.
+- `bay close` has removed the worktree by then, because it closes the
+  bay's windows after the worktree is removed. The error says what was
+  done. The bay stays in the record; close it again once `bay recover`
+  has run. The second close finds the worktree removed, does not ask git
+  to remove it again, and closes the bay without `--force`.
+
+A close also stops in this way when tmux does not answer the kill. The
+error then says that the panes may be closed or open; close it again.
+
+A close run from a shell in the pane or window it closes changes the
+record first, because closing that pane ends the command. If tmux then
+refuses, the record no longer has the bay or surface, and bay warns that
+it closed no tmux pane. Closing the home bay, and `bay dock close`, also
+change the record first.
+
 A dock whose record has no marker, with panes made by an earlier version
 of bay, is refused in the same way. Do not run `bay recover` for it while
 its panes run: recovery does not take over running panes, and makes a
