@@ -43,6 +43,22 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	if err != nil {
 		return "", fmt.Errorf("checking bay folder: %w", err)
 	}
+	if record.Name != "" {
+		lock, err := s.lockNames()
+		if err != nil {
+			return "", fmt.Errorf("locking agent names: %w", err)
+		}
+		defer lock.Close()
+		records, err := s.List(record.BayID, record.Worktree)
+		if err != nil {
+			return "", err
+		}
+		for _, r := range records {
+			if r.Name == record.Name && r.active() {
+				return "", fmt.Errorf("%s %s of this bay is named %s and has not finished", r.RoundRole(), r.ID(), r.Name)
+			}
+		}
+	}
 	if record.Role == Implement {
 		record.Implementation, err = inspectBase(record.Worktree)
 		if err != nil {

@@ -50,8 +50,12 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		if err := headless.ValidateRound(program, role); err != nil {
 			return err
 		}
+		var name string
 		if len(args) > 1 {
-			return fmt.Errorf("headless rounds take numbers in this version. Omit the name argument")
+			name = args[1]
+			if err := validateAgentName(name); err != nil {
+				return err
+			}
 		}
 		var prompt []byte
 		var err error
@@ -73,12 +77,17 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		if eng.Config.Agents[program].Disabled {
 			return fmt.Errorf("agent %q is disabled", program)
 		}
+		for _, surface := range bay.Surfaces {
+			if name != "" && surface.Name == name {
+				return fmt.Errorf("bay %s:%s has a pane named %s; give the agent another name", dock, bay.ID, name)
+			}
+		}
 		exe, err := os.Executable()
 		if err != nil {
 			return err
 		}
 		record := headless.Record{
-			Dock: dock, BayID: bay.ID, Worktree: config.ExpandPath(bay.Path), Program: program, Role: role, Model: model,
+			Dock: dock, BayID: bay.ID, Worktree: config.ExpandPath(bay.Path), Program: program, Role: role, Model: model, Name: name,
 			OwnerID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		}
 		id, err := reviewStore().Start(record, prompt, exe)
@@ -171,6 +180,55 @@ func newHeadlessRunnerCmd() *cobra.Command {
 	}
 }
 
+// validateAgentName checks a headless agent's name: a bay name's
+// characters, and not a round number.
+func validateAgentName(name string) error {
+	if err := engine.ValidateName(name); err != nil {
+		return err
+	}
+	if headless.IsRoundID(name) {
+		return fmt.Errorf("agent name %q looks like a round number; give another name", name)
+	}
+	return nil
+}
+
+// roundID returns the round number that arg names: a round number such
+// as r12, an agent's name in the current bay, or an item address with
+// the agent's name in place of a pane's, such as item/name or
+// item:role/name. A name gives that agent's latest round.
+func roundID(arg string) (string, error) {
+	if headless.IsRoundID(arg) {
+		return arg, nil
+	}
+	eng, err := newEngine()
+	if err != nil {
+		return "", err
+	}
+	var dock, bayID, name string
+	if strings.Contains(arg, "/") {
+		dock, bayID, name, err = resolveItemAddress(eng, arg)
+	} else if err = validateAgentName(arg); err == nil {
+		name = arg
+		dock, bayID, err = eng.ResolveSelf()
+	}
+	if err != nil {
+		return "", err
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		return "", err
+	}
+	bay, _, err := m.ResolveBay(dock + ":" + bayID)
+	if err != nil {
+		return "", err
+	}
+	r, err := reviewStore().Named(bay.ID, config.ExpandPath(bay.Path), name)
+	if err != nil {
+		return "", fmt.Errorf("no headless agent named %s in bay %s:%s", name, dock, bayID)
+	}
+	return r.ID(), nil
+}
+
 func reviewStore() headless.Store { return headless.NewStore(bayPaths().ManifestFile) }
 
 func reservedReviewProgram(name string) bool {
@@ -230,7 +288,11 @@ func newReviewWaitCmd() *cobra.Command {
 			ctx, cancel = context.WithTimeout(ctx, timeout)
 			defer cancel()
 		}
-		r, err := reviewStore().Wait(ctx, args[0])
+		id, err := roundID(args[0])
+		if err != nil {
+			return err
+		}
+		r, err := reviewStore().Wait(ctx, id)
 		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("timed out waiting for %s %s", r.RoundRole(), args[0])
 		}
@@ -251,7 +313,11 @@ func newReviewWaitCmd() *cobra.Command {
 func newReviewShowCmd() *cobra.Command {
 	var asJSON bool
 	cmd := newReviewCommand("show <number>", "Show a headless round and its files", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
-		r, err := reviewStore().Show(args[0])
+		id, err := roundID(args[0])
+		if err != nil {
+			return err
+		}
+		r, err := reviewStore().Show(id)
 		if err != nil {
 			return err
 		}
@@ -362,7 +428,11 @@ func newReviewListCmd() *cobra.Command {
 			return nil
 		}
 		for _, r := range records {
-			if _, err := fmt.Fprintf(out, "%s\t%s\t%s/%s\t%s\n", r.ID(), r.State, r.Dock, r.BayID, r.RoundRole()); err != nil {
+			name := r.Name
+			if name == "" {
+				name = "-"
+			}
+			if _, err := fmt.Fprintf(out, "%s\t%s\t%s/%s\t%s\t%s\n", r.ID(), r.State, r.Dock, r.BayID, r.RoundRole(), name); err != nil {
 				return err
 			}
 		}
@@ -376,7 +446,11 @@ func newReviewListCmd() *cobra.Command {
 
 func newBringBackCmd() *cobra.Command {
 	return newReviewCommand("bring-back <number>", "Bring a finished implement round's commits back as a new branch", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
-		r, err := reviewStore().BringBack(args[0])
+		id, err := roundID(args[0])
+		if err != nil {
+			return err
+		}
+		r, err := reviewStore().BringBack(id)
 		if err != nil {
 			return err
 		}
@@ -419,7 +493,11 @@ func cloneState(r headless.Record) string {
 
 func newReviewStopCmd() *cobra.Command {
 	return newReviewCommand("stop <number>", "Stop a headless round", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
-		return reviewStore().Stop(cmd.Context(), args[0])
+		id, err := roundID(args[0])
+		if err != nil {
+			return err
+		}
+		return reviewStore().Stop(cmd.Context(), id)
 	})
 }
 
