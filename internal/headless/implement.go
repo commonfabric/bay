@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	baygit "github.com/commonfabric/bay/internal/git"
 )
 
 func inspectBase(worktree string) (*Implementation, error) {
@@ -362,12 +364,12 @@ func gitRun(dir, input string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 	flags := []string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
-	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
+	cmd := baygit.Command(ctx, append(flags, args...)...)
 	cmd.Dir = dir
 	if input != "" {
 		cmd.Stdin = strings.NewReader(input)
 	}
-	cmd.Env = slices.DeleteFunc(withoutRepositoryEnv(cmd.Environ()), func(entry string) bool {
+	cmd.Env = slices.DeleteFunc(withoutRepositoryEnv(cmd.Env), func(entry string) bool {
 		return strings.HasPrefix(entry, "GIT_CONFIG=")
 	})
 	// A clone's promisor remote would otherwise run its transport for a

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	baygit "github.com/commonfabric/bay/internal/git"
 )
 
 func main() {
@@ -203,7 +206,7 @@ func fixtureImplement(mode, clone string) error {
 		}
 	}
 	git := func(args ...string) error {
-		cmd := exec.Command("git", append([]string{"-C", clone}, args...)...)
+		cmd := baygit.Command(context.Background(), append([]string{"-C", clone}, args...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("git %v: %w\n%s", args, err, out)
