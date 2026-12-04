@@ -58,7 +58,7 @@ func runItemAll(eng *engine.Engine, out io.Writer, asJSON bool) error {
 	for _, d := range m.Docks {
 		for _, b := range d.Bays {
 			if b.Item != "" {
-				row := itemRow{Dock: d.Name, Bay: b.ID, Item: b.Item, Role: b.Role, State: b.State}
+				row := itemRow{Dock: d.Name, Bay: b.ID, Item: b.Item, Role: b.Role, State: workState(&b)}
 				if b.CloseBlocked != nil {
 					row.CloseBlocked = b.CloseBlocked.Short()
 				}

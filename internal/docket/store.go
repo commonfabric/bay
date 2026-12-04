@@ -101,7 +101,25 @@ type Question struct {
 	Dismissed bool    `json:"dismissed"`
 	Reversed  bool    `json:"reversed"`
 	Cleared   bool    `json:"cleared"`
+	// Weight says, on a decision, how much the person needs to see it:
+	// "major", "minor", or "" or "normal".
+	Weight string `json:"weight"`
 }
+
+// majorPrefix begins the text of a decision that a session marked as an
+// exception to a stated rule before decisions had weights.
+const majorPrefix = "EXCEPTION TO A STATED RULE"
+
+// Major reports whether the entry is a decision the person should read:
+// an exception to a stated rule, a change to a design the person
+// approved, or something hard to reverse.
+func (q Question) Major() bool {
+	return q.KindOf() == KindDecision && (q.Weight == "major" || strings.HasPrefix(strings.TrimSpace(q.Text), majorPrefix))
+}
+
+// Minor reports whether the entry is a decision that is recorded and not
+// shown.
+func (q Question) Minor() bool { return q.KindOf() == KindDecision && q.Weight == "minor" }
 
 // The kinds of entry.
 const (

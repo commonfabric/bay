@@ -33,6 +33,7 @@ type SurfaceInfo struct {
 	Status  string `json:"status"`
 
 	Session *manifest.AgentSession `json:"session,omitempty"`
+	State   string                 `json:"state,omitempty"` // the lifecycle state the agent in the surface set
 }
 
 // BayInfo holds summary information about a bay.
@@ -433,7 +434,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 		Description:  bay.Description,
 		Item:         bay.Item,
 		Role:         bay.Role,
-		State:        bay.State,
+		State:        bayState(bay),
 		Type:         string(bay.Type),
 		Path:         bay.Path,
 		Branch:       branch,
@@ -465,6 +466,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 			Backend: string(s.Backend),
 			Status:  manifest.SyncStatusOK,
 			Session: s.Session,
+			State:   s.State,
 		}
 		if s.Agent != nil {
 			sInfo.Agent = *s.Agent
@@ -520,4 +522,10 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 	info := e.buildBayInfo(bay, agent, waitingWindows)
 	e.markEnded(&info)
 	return &info, nil
+}
+
+// bayState returns the bay's worked-out lifecycle state.
+func bayState(bay *manifest.Bay) string {
+	word, _ := bay.WorkState()
+	return word
 }
