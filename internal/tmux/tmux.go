@@ -182,6 +182,27 @@ var ClearWaitingHooks = []string{
 	clearWaitingHook("after-kill-pane", "set-option -pu @bay-waiting"),
 }
 
+// StaleClearWaitingHook is a line of tmux configuration that bay has
+// written to remove waiting marks and no longer writes, and the hook it
+// sets as tmux show-hooks prints it: the hook's name, without the index
+// the line left to tmux, and its command.
+type StaleClearWaitingHook struct {
+	Line, Name, Command string
+}
+
+// StaleClearWaitingHooks are the lines bay has written and no longer
+// writes: the hook of earlier setups, which marks only the window seen,
+// then the lines of test builds of the waiting mark per pane.
+var StaleClearWaitingHooks = []StaleClearWaitingHook{
+	{`set-hook -ag after-select-window 'set-window-option @bay-waiting 0'`, "after-select-window", "set-window-option @bay-waiting 0"},
+	{`set-hook -ag after-select-window 'set-option -wu @bay-waiting'`, "after-select-window", "set-option -uw @bay-waiting"},
+	{`set-hook -ag after-select-window 'set-option -pu @bay-waiting'`, "after-select-window", "set-option -pu @bay-waiting"},
+	{`set-hook -ag after-select-pane 'set-option -pu @bay-waiting'`, "after-select-pane", "set-option -pu @bay-waiting"},
+	{`set-hook -ag session-window-changed 'if-shell -F "#{window_active_clients}" "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"'`, "session-window-changed", `if-shell -F "#{window_active_clients}" "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"`},
+	{`set-hook -ag after-select-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`, "after-select-pane", `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`},
+	{`set-hook -ag after-kill-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`, "after-kill-pane", `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`},
+}
+
 // ClearWaitingHookIndex is the index in each hook's list at which bay sets
 // its hook.
 const ClearWaitingHookIndex = 90

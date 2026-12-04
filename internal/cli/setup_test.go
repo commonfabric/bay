@@ -1718,8 +1718,8 @@ func TestClearHooks_LeaveAnOccupiedIndex(t *testing.T) {
 
 func TestClearHooksVersion(t *testing.T) {
 	for v, want := range map[string]bool{
-		"tmux 3.7b": true, "tmux 3.0a": true, "tmux 3.1": true, "tmux next-3.8": true, "tmux master": true,
-		"tmux 3.0": false, "tmux 2.9a": false,
+		"tmux 3.7b": true, "tmux 3.1": true, "tmux 3.1c": true, "tmux next-3.8": true, "tmux master": true,
+		"tmux 3.0a": false, "tmux 3.0": false, "tmux 2.9a": false,
 	} {
 		if got := clearHooksVersion.MatchString(v); got != want {
 			t.Errorf("%s: %v, want %v", v, got, want)
@@ -1735,8 +1735,21 @@ func TestServerHookChanges_KeepsTheCurrentHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	serverHooks["after-select-pane[0]"] = `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`
+	// tmux prints a test build's -wu as -uw.
+	serverHooks["after-select-window[3]"] = "set-option -uw @bay-waiting"
 	changes, _ := serverHookChanges()
-	if !reflect.DeepEqual(changes, []string{"set-hook -gu after-select-pane[0]"}) {
-		t.Errorf("changes %q; want only the test build's hook removed", changes)
+	slices.Sort(changes)
+	if want := []string{"set-hook -gu after-select-pane[0]", "set-hook -gu after-select-window[3]"}; !reflect.DeepEqual(changes, want) {
+		t.Errorf("changes %q; want %q", changes, want)
+	}
+}
+
+// Lines that set hooks naming @bay-waiting and that setup does not
+// recognise are listed; bay's lines, current and stale, are not.
+func TestUnrecognisedWaitingHooks(t *testing.T) {
+	odd := "set-hook  -ag after-select-window 'set-window-option @bay-waiting 0'"
+	conf := strings.Join([]string{bayClearWaitingHooks[0], legacyClearWaitingHook, odd, "# " + odd, "set -g mouse on"}, "\n")
+	if got := unrecognisedWaitingHooks(conf); !reflect.DeepEqual(got, []string{odd}) {
+		t.Errorf("got %q", got)
 	}
 }

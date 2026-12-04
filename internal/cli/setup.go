@@ -461,18 +461,16 @@ var bayClearWaitingHooks = tmux.ClearWaitingHooks
 const legacyClearWaitingHook = `set-hook -ag after-select-window 'set-window-option @bay-waiting 0'`
 
 // staleClearWaitingHooks are the lines of tmux configuration that bay has
-// written to remove waiting marks and no longer writes: legacyClearWaitingHook,
-// and the lines of test builds of the waiting mark per pane. Setup replaces
-// these lines, and only these, in tmux.conf and in the running server.
-var staleClearWaitingHooks = []string{
-	legacyClearWaitingHook,
-	`set-hook -ag after-select-window 'set-option -wu @bay-waiting'`,
-	`set-hook -ag after-select-window 'set-option -pu @bay-waiting'`,
-	`set-hook -ag after-select-pane 'set-option -pu @bay-waiting'`,
-	`set-hook -ag session-window-changed 'if-shell -F "#{window_active_clients}" "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"'`,
-	`set-hook -ag after-select-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`,
-	`set-hook -ag after-kill-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`,
-}
+// written to remove waiting marks and no longer writes
+// (tmux.StaleClearWaitingHooks). Setup replaces these lines, and only
+// these, in tmux.conf and in the running server.
+var staleClearWaitingHooks = func() []string {
+	var lines []string
+	for _, h := range tmux.StaleClearWaitingHooks {
+		lines = append(lines, h.Line)
+	}
+	return lines
+}()
 
 // bayStatusLineMarker tags the tmux status-right block bay installs.
 const bayStatusLineMarker = "# Bay status line"
@@ -1201,17 +1199,19 @@ var (
 	tmuxSupportsClearHooksFn = tmuxSupportsClearHooks
 )
 
-// minClearHooksTmux is the oldest tmux whose hooks are lists set by index
-// and that has the after-kill-pane hook.
-const minClearHooksTmux = "3.0a"
+// minClearHooksTmux is the oldest tmux whose hooks are lists set by index,
+// that has the after-kill-pane hook, and whose formats have
+// #{window_active_clients}.
+const minClearHooksTmux = "3.1"
 
 // clearHooksVersion matches the versions of tmux, as `tmux -V` prints
 // them, from minClearHooksTmux on.
-var clearHooksVersion = regexp.MustCompile(`^tmux (master|(next-|openbsd-)?([4-9]|[1-9][0-9]+|3\.0[a-z]|3\.([1-9]|[1-9][0-9]+))([^0-9].*)?)$`)
+var clearHooksVersion = regexp.MustCompile(`^tmux (master|(next-|openbsd-)?([4-9]|[1-9][0-9]+|3\.([1-9]|[1-9][0-9]+))([^0-9].*)?)$`)
 
 // tmuxSupportsClearHooks reports whether the installed tmux is
-// minClearHooksTmux or later and, when a server runs, whether it knows the
-// format #{window_active_clients}, which the hooks test.
+// minClearHooksTmux or later and, when a server runs, whether the server,
+// which can be older, gives the format #{window_active_clients} that the
+// hooks test.
 func tmuxSupportsClearHooks() bool {
 	out, err := exec.Command("tmux", "-V").Output()
 	if err != nil || !clearHooksVersion.MatchString(strings.TrimSpace(string(out))) {
@@ -1222,7 +1222,7 @@ func tmuxSupportsClearHooks() bool {
 	}
 	clients, err := exec.Command("tmux", "display-message", "-p", "#{window_active_clients}").Output()
 	if err != nil {
-		return true
+		return false
 	}
 	_, err = strconv.Atoi(strings.TrimSpace(string(clients)))
 	return err == nil
@@ -1678,7 +1678,10 @@ func installReadySignaling(reader *bufio.Reader) {
 	serverChanges, serverTaken := serverHookChanges()
 	if taken := slices.Concat(confHookConflicts(tmuxContent), serverTaken); len(taken) > 0 {
 		slices.Sort(taken)
-		fmt.Printf("Hooks of your own are at the index bay uses (%s), so setup leaves those and does not set bay's there: %s\n", strconv.Itoa(tmux.ClearWaitingHookIndex), strings.Join(slices.Compact(taken), ", "))
+		fmt.Printf("Other hooks are set at the index bay uses (%s), so setup leaves them and does not set bay's there: %s. If one is bay's own line written differently, delete it and run setup again.\n", strconv.Itoa(tmux.ClearWaitingHookIndex), strings.Join(slices.Compact(taken), ", "))
+	}
+	if other := unrecognisedWaitingHooks(tmuxContent); len(other) > 0 {
+		fmt.Printf("These lines in %s set hooks that change @bay-waiting, and setup leaves them as they are. If one is an old hook of bay's written differently, remove it:\n  %s\n", tmuxPath, strings.Join(other, "\n  "))
 	}
 	switch {
 	case !tmuxSupportsClearHooksFn():
@@ -2492,6 +2495,22 @@ func tmuxClearHooksTurnedOff(content string) bool {
 	return false
 }
 
+// unrecognisedWaitingHooks are the lines of the tmux.conf text, not
+// commented out, that set a hook naming @bay-waiting and are neither
+// bayClearWaitingHooks nor staleClearWaitingHooks: hooks of the person's
+// own, or bay's lines written differently.
+func unrecognisedWaitingHooks(content string) []string {
+	var other []string
+	for _, line := range strings.Split(content, "\n") {
+		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "set-hook") && strings.Contains(text, "@bay-waiting") &&
+			!slices.Contains(bayClearWaitingHooks, text) && !slices.Contains(staleClearWaitingHooks, text) {
+			other = append(other, text)
+		}
+	}
+	return other
+}
+
 // hookSlot is the hook name and index, such as after-select-pane[90], that
 // a line of bayClearWaitingHooks sets.
 func hookSlot(line string) string {
@@ -2584,10 +2603,8 @@ func serverHookChanges() (changes, taken []string) {
 	}
 	// A stale line sets its hook at no index; the server shows it at one.
 	stale := map[string]bool{}
-	for _, line := range staleClearWaitingHooks {
-		rest := strings.TrimPrefix(line, "set-hook -ag ")
-		name, command, _ := strings.Cut(rest, " ")
-		stale[name+" "+strings.TrimSuffix(strings.TrimPrefix(command, "'"), "'")] = true
+	for _, h := range tmux.StaleClearWaitingHooks {
+		stale[h.Name+" "+h.Command] = true
 	}
 	current := map[string]bool{}
 	for _, line := range bayClearWaitingHooks {

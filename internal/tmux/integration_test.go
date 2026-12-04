@@ -945,3 +945,36 @@ func TestIntegration_WaitingMarkOfAPane(t *testing.T) {
 		t.Errorf("after switching the client, the window's mark is %q", v)
 	}
 }
+
+// Real tmux prints the hook each stale line sets as StaleClearWaitingHooks
+// records it, and each current line's hook as ClearWaitingHookShown gives
+// it, so that setup can find them on a running server.
+func TestIntegration_StaleClearWaitingHooksAsShown(t *testing.T) {
+	s, _, _ := setupSession(t)
+	var lines []string
+	for _, h := range StaleClearWaitingHooks {
+		lines = append(lines, h.Line)
+	}
+	cmd := exec.Command("tmux", "-S", s.socketPath, "source-file", "-")
+	cmd.Stdin = strings.NewReader(strings.Join(append(lines, ClearWaitingHooks...), "\n") + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("source-file: %v: %s", err, out)
+	}
+	shown := map[string]bool{}
+	for _, line := range strings.Split(s.mustCmd("show-hooks", "-g"), "\n") {
+		slot, command, _ := strings.Cut(strings.TrimSpace(line), " ")
+		name, _, _ := strings.Cut(slot, "[")
+		shown[name+" "+command] = true
+		shown[slot+" "+command] = true
+	}
+	for _, h := range StaleClearWaitingHooks {
+		if !shown[h.Name+" "+h.Command] {
+			t.Errorf("tmux does not show %q as %q", h.Line, h.Name+" "+h.Command)
+		}
+	}
+	for _, line := range ClearWaitingHooks {
+		if !shown[ClearWaitingHookShown(line)] {
+			t.Errorf("tmux does not show %q as %q", line, ClearWaitingHookShown(line))
+		}
+	}
+}

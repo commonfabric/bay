@@ -1871,7 +1871,10 @@ replaced; hooks of your own stay, even when they change `@bay-waiting`. If
 you commented one of bay's lines out, setup leaves the hooks off and says
 so. If a hook of your own uses index 90 of one of these hooks, setup
 leaves it, does not set bay's there, and says so. The hooks need tmux
-3.0a or later; with an older tmux, setup leaves them off and says so. A Codex `notify` entry of your own
+3.1 or later; with an older tmux, setup leaves them off and says so.
+Setup also lists any other line in `~/.tmux.conf` that sets a hook
+changing `@bay-waiting`, so that an old line of bay's written differently
+can be found and removed. A Codex `notify` entry of your own
 is left as it is. Until setup runs again the old hooks keep working,
 because a pane without a mark of its own reads its window's.
 
