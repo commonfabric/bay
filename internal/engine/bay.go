@@ -731,16 +731,17 @@ func (e *Engine) archive(dockName string, bay *manifest.Bay) {
 }
 
 // HasUnlandedCommits reports whether committed work in bay is not safely
-// recoverable from a remote branch, the default branch, or the bay's
-// merged PR. The PR check handles multi-commit squash merges where per-commit
-// patch comparison cannot prove that the old local stack landed.
+// recoverable from a remote branch, the default branch, or the bay's PR
+// merged into the default branch. The PR check handles multi-commit squash
+// merges where per-commit patch comparison cannot prove that the old local
+// stack landed.
 func (e *Engine) HasUnlandedCommits(bay *manifest.Bay) (bool, error) {
 	if bay == nil || manifest.IsHomeBay(bay) || bay.Worktree == nil || bay.Path == "" {
 		return false, nil
 	}
 	unpushed, err := e.Git.HasUnpushedCommits(bay.Path)
 	if err != nil {
-		if e.localHeadInMergedPR(bay) {
+		if e.inMergedPR(bay) {
 			return false, nil
 		}
 		return false, err
@@ -748,7 +749,7 @@ func (e *Engine) HasUnlandedCommits(bay *manifest.Bay) (bool, error) {
 	if !unpushed {
 		return false, nil
 	}
-	if e.localHeadInMergedPR(bay) {
+	if e.inMergedPR(bay) {
 		return false, nil
 	}
 	return true, nil
@@ -1108,7 +1109,7 @@ func (e *Engine) BayCloseClean(dockName string, force, dryRun bool, exclude ...s
 // have no branch at all.
 func (e *Engine) BayCloseDone(dockName string, force, dryRun bool, exclude ...string) ([]string, []string, error) {
 	return e.bayCloseBatch(dockName, force, dryRun, func(bay *manifest.Bay, dn string) string {
-		if bay.Worktree != nil && bay.Worktree.Branch != "" && !bay.IsMerged() && !e.localHeadInMergedPR(bay) {
+		if bay.Worktree != nil && bay.Worktree.Branch != "" && !bay.IsMerged() && !e.inMergedPR(bay) {
 			return "pending"
 		}
 		return ""

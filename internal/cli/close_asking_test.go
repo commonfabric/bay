@@ -141,7 +141,7 @@ func TestTheFirstPressAsksForASecondOnlyWhenNothingIsLost(t *testing.T) {
 // on, and is as wide as it is long.
 func TestTheKeysTextIsShownAsItIs(t *testing.T) {
 	got := keyText("a#{.txt #[fg=black] #T \x1b[31m \u2705\\")
-	want := `a##{.txt ##[fg=black] ##T \u{1b}[31m \u{2705}\\`
+	want := `a####{.txt ##[fg=black] ####T \u{1b}[31m \u{2705}\\`
 	if got != want {
 		t.Errorf("%q, want %q", got, want)
 	}

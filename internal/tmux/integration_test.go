@@ -1157,3 +1157,83 @@ func TestIntegration_SessionOptionWithNoServer(t *testing.T) {
 		t.Fatalf("GetSessionOption = %q, err=%v; want empty and no error", got, err)
 	}
 }
+
+// drawnScreen is what a person sees on a client of a tmux server: a
+// second tmux server runs the client in a pane, and that pane is read.
+type drawnScreen struct {
+	inner, outer *integrationServer
+	client       string
+}
+
+func attachClient(t *testing.T, inner *integrationServer) *drawnScreen {
+	t.Helper()
+	outer := startTmux(t)
+	for _, opt := range [][]string{{"status", "on"}, {"status-position", "bottom"}, {"display-time", "10000"}} {
+		inner.mustCmd("set-option", "-g", opt[0], opt[1])
+	}
+	outer.mustCmd("new-session", "-d", "-s", "outer", "-x", "200", "-y", "20",
+		"tmux -S "+inner.socketPath+" attach -t test")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if c := inner.mustCmd("list-clients", "-F", "#{client_name}"); c != "" {
+			return &drawnScreen{inner: inner, outer: outer, client: strings.Split(c, "\n")[0]}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("no client attached")
+	return nil
+}
+
+// find waits until a row of the screen holds QQ…ZZ and returns what is
+// between them.
+func (d *drawnScreen) find(t *testing.T) string {
+	t.Helper()
+	var screen string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		screen = d.outer.mustCmd("capture-pane", "-p", "-t", "outer")
+		if i := strings.Index(screen, "QQ"); i >= 0 {
+			if j := strings.Index(screen[i:], "ZZ"); j >= 0 {
+				return screen[i+2 : i+j]
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("QQ…ZZ is not on the screen:\n%s", screen)
+	return ""
+}
+
+// textForTmux holds what FormatText and MessageText write: runs of # before
+// other characters, formats, styles, commands, times and control and
+// format characters.
+const textForTmux = "a#b a##b a###b a####b #[fg=red]x ##[y #{session_name} ##{x} #(true) #T 100% %H:%M 50%% esc\x1b[31m rlo\u202e end#"
+
+// drawnForTmux is how tmux draws textForTmux, written.
+const drawnForTmux = "a#b a##b a###b a####b #[fg=red]x ##[y #{session_name} ##{x} #(true) #T 100% %H:%M 50%% esc\\u{1b}[31m rlo\\u{202e} end#"
+
+// TestIntegration_MessageTextIsDrawnAsItIs shows a message written by
+// MessageText on a client and reads it from the client's screen.
+func TestIntegration_MessageTextIsDrawnAsItIs(t *testing.T) {
+	s, _, _ := setupSession(t)
+	d := attachClient(t, s)
+	s.mustCmd("display-message", "-c", d.client, "-d", "10000", MessageText("QQ"+textForTmux+"ZZ"))
+	if got := d.find(t); got != drawnForTmux {
+		t.Errorf("drawn %q\n want %q", got, drawnForTmux)
+	}
+}
+
+// TestIntegration_FormatTextIsDrawnAsItIs opens a popup whose title
+// FormatText writes, and reads the title from the client's screen.
+func TestIntegration_FormatTextIsDrawnAsItIs(t *testing.T) {
+	s, _, _ := setupSession(t)
+	d := attachClient(t, s)
+	popup := exec.Command("tmux", "-S", s.socketPath, "display-popup", "-c", d.client,
+		"-T", FormatText("QQ"+textForTmux+"ZZ"), "-w", "190", "-h", "5", "sleep 10")
+	if err := popup.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = popup.Process.Kill(); _ = popup.Wait() })
+	if got := d.find(t); got != drawnForTmux {
+		t.Errorf("drawn %q\n want %q", got, drawnForTmux)
+	}
+}

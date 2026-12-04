@@ -198,9 +198,17 @@ func TestAnUnreadableDocketClosesNothing(t *testing.T) {
 	f.wantKept("")
 }
 
+// The time of closing is in whole seconds: an item closed at 12:00:00 may
+// have been closed at 12:00:00.9.
 func TestWaitsAMinuteAfterTheClose(t *testing.T) {
 	f := setup(t)
 	f.item.ClosedAt = now.Add(-60 * time.Second).Format(time.RFC3339)
+	f.c.Run()
+	if f.now() == nil {
+		t.Fatal("the bay went less than a minute after a close in the same second")
+	}
+	f = setup(t)
+	f.item.ClosedAt = now.Add(-61 * time.Second).Format(time.RFC3339)
 	f.wantClosed()
 }
 
@@ -1526,5 +1534,184 @@ func TestABayWhosePanesAreNotBaysNeedsThePerson(t *testing.T) {
 	}
 	if !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
 		t.Errorf("the record was written again")
+	}
+}
+
+func TestAnItemClosedInTheListWaitsTenSeconds(t *testing.T) {
+	for _, c := range []struct {
+		by    *docket.ClosedBy
+		after time.Duration
+		kept  bool
+	}{
+		{&docket.ClosedBy{By: "owner", Via: "list"}, 10 * time.Second, true},
+		{&docket.ClosedBy{By: "owner", Via: "list"}, 11 * time.Second, false},
+		{&docket.ClosedBy{By: "owner"}, 11 * time.Second, true},
+		{&docket.ClosedBy{By: "agent", Via: "list"}, 11 * time.Second, true},
+		{nil, 11 * time.Second, true},
+		{&docket.ClosedBy{By: "agent"}, 61 * time.Second, false},
+	} {
+		f := setup(t)
+		f.item.ClosedBy = c.by
+		f.item.ClosedAt = now.Add(-c.after).Format(time.RFC3339)
+		f.c.Run()
+		if b := f.now(); (b != nil) != c.kept {
+			t.Errorf("%+v, %v after the close: kept %v", c.by, c.after, b != nil)
+		}
+	}
+	// The minute after the bay was given the item still holds.
+	f := setup(t)
+	f.item.ClosedBy = &docket.ClosedBy{By: "owner", Via: "list"}
+	f.change(func(b *manifest.Bay) { b.ItemSince = now.Add(-59 * time.Second).Unix() })
+	f.c.Run()
+	if f.now() == nil {
+		t.Error("a bay that was just given the item was closed")
+	}
+}
+
+// pass runs a pass every 3 seconds for the given time.
+func (f *fixture) passes(d time.Duration) {
+	for end := f.later + d; f.later < end; f.later += 3 * time.Second {
+		f.c.Run()
+	}
+}
+
+func TestAKeptBayIsLookedAtOnceAMinute(t *testing.T) {
+	f := setup(t)
+	f.git.SetDirtyFiles(f.path, 3)
+	// Looks at 0, 1, 2 and 3 minutes; the checks wait 1, 2 and 4 minutes.
+	f.passes(4 * time.Minute)
+	if n := len(f.git.Calls("StatusCount")); n < 4 || n > 5 {
+		t.Errorf("git status ran %d times in four minutes", n)
+	}
+	// The files that kept it are cleared: it goes at the next look.
+	f.git.SetDirtyFiles(f.path, 0)
+	f.passes(LookAgain)
+	if f.now() != nil {
+		t.Error("the bay stayed after its files were cleared")
+	}
+	f = setup(t)
+	ps := &countPS{fakeSystem: f.sys}
+	f.c.System = ps
+	f.sys.err = errors.New("no ps")
+	f.passes(2 * time.Minute)
+	if ps.n < 2 || ps.n > 3 {
+		t.Errorf("the processes were listed %d times in two minutes", ps.n)
+	}
+}
+
+func TestAWorkingSessionIsLookedAtAgain(t *testing.T) {
+	for _, c := range []struct {
+		by   *docket.ClosedBy
+		wait time.Duration // from the end of the turn to the next look
+	}{
+		{&docket.ClosedBy{By: "owner", Via: "list"}, 3 * time.Second},
+		{&docket.ClosedBy{By: "agent"}, LookAgain},
+		{nil, LookAgain},
+	} {
+		f := setup(t)
+		f.item.ClosedBy = c.by
+		f.occupy("claude")
+		f.sys.status = "busy"
+		f.c.Run()
+		if b := f.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockSession {
+			t.Fatalf("%+v: the bay was not kept for its session", c.by)
+		}
+		f.later += 3 * time.Second
+		f.sys.status = "idle"
+		f.passes(c.wait - 3*time.Second)
+		if f.now() == nil {
+			t.Errorf("%+v: the bay went within %v of the turn's end", c.by, c.wait)
+		}
+		f.passes(3 * time.Second)
+		if f.now() != nil {
+			t.Errorf("%+v: the bay stayed %v after the turn's end", c.by, c.wait)
+		}
+	}
+}
+
+func TestAStartingWindowIsLookedAtAgainSoon(t *testing.T) {
+	f := setup(t)
+	f.item.ClosedBy = &docket.ClosedBy{By: "owner", Via: "list"}
+	f.change(func(b *manifest.Bay) { b.PendingSurfaces = []manifest.PendingLaunch{{}} })
+	f.c.Run()
+	f.change(func(b *manifest.Bay) { b.PendingSurfaces = nil })
+	f.later += 3 * time.Second
+	f.c.Run()
+	if f.now() != nil {
+		t.Error("the bay stayed after its window started")
+	}
+}
+
+func TestAProgramInAPaneIsLookedAtOnceAMinute(t *testing.T) {
+	f := setup(t)
+	f.item.ClosedBy = &docket.ClosedBy{By: "owner", Via: "list"}
+	f.occupy("vim")
+	ps := &countPS{fakeSystem: f.sys}
+	f.c.System = ps
+	f.passes(2 * time.Minute)
+	if b := f.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockSession {
+		t.Fatal("the bay was not kept for the program in its pane")
+	}
+	if ps.n < 2 || ps.n > 3 {
+		t.Errorf("the processes were listed %d times in two minutes", ps.n)
+	}
+}
+
+// closedInList marks the item as closed in the list long enough ago.
+func (f *fixture) closedInList() {
+	f.item.ClosedBy = &docket.ClosedBy{By: "owner", Via: "list"}
+	f.item.ClosedAt = now.Add(f.later - ListWait - time.Second).Format(time.RFC3339)
+}
+
+func TestGitIsNotReadWhileTheSessionWorks(t *testing.T) {
+	f := setup(t)
+	f.closedInList()
+	f.occupy("claude")
+	f.sys.status = "busy"
+	f.passes(time.Minute)
+	// Only the first look, before the session was known to work.
+	if n, h := len(f.git.Calls("StatusCount")), len(f.git.Calls("Head")); n != 1 || h != 1 {
+		t.Errorf("git status ran %d times and rev-parse %d times in a minute of work", n, h)
+	}
+	f.sys.status = "idle"
+	f.passes(3 * time.Second)
+	if f.now() != nil {
+		t.Error("the bay stayed after the turn ended")
+	}
+}
+
+func TestAWorkingCodexIsLookedAtAgainSoon(t *testing.T) {
+	const cli = `"cli"`
+	after := now.Add(time.Minute)
+	f := setup(t)
+	f.closedInList()
+	f.child(600, f.root(), "codex")
+	f.rollout("a", f.path, after, cli, "task_started")
+	f.c.Run()
+	if b := f.now(); b == nil || b.CloseBlocked == nil || b.CloseBlocked.Detail != codexWorking {
+		t.Fatalf("not kept for Codex: %+v", b)
+	}
+	f.later += 3 * time.Second
+	f.rollout("a", f.path, after, cli, "task_started", "task_complete")
+	f.c.Run()
+	if f.now() != nil {
+		t.Error("the bay stayed a pass after the Codex turn ended")
+	}
+}
+
+func TestAnItemClosedAgainIsLookedAtAnew(t *testing.T) {
+	f := setup(t)
+	f.item.ClosedBy = &docket.ClosedBy{By: "agent"}
+	f.occupy("claude")
+	f.sys.status = "busy"
+	f.c.Run()
+	// Reopened and closed again in the list, with the session idle.
+	f.later += 20 * time.Second
+	f.item.ClosedBy = &docket.ClosedBy{By: "owner", Via: "list"}
+	f.item.ClosedAt = now.Add(f.later - ListWait - time.Second).Format(time.RFC3339)
+	f.sys.status = "idle"
+	f.c.Run()
+	if f.now() != nil {
+		t.Error("the bay of an item closed again waited for the earlier close's look")
 	}
 }
