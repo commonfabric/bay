@@ -39,8 +39,12 @@ type Cleaner struct {
 	Engine *engine.Engine
 	System occupant.System
 	// Items reads docket's items. A read that fails changes nothing.
-	Items func() (map[string]docket.Item, error)
-	Now   func() time.Time
+	// PassItems, when set, reads them for the start of a pass, and may
+	// reuse what an earlier read parsed; the reads before a removal use
+	// Items.
+	Items     func() (map[string]docket.Item, error)
+	PassItems func() (map[string]docket.Item, error)
+	Now       func() time.Time
 
 	pass     *pass              // what this pass has read, for the first look at each bay
 	codexCwd map[string]string  // the folder each rollout's session began in
@@ -92,8 +96,10 @@ func (c *Cleaner) wanted(item docket.Item, bay *manifest.Bay) bool {
 	if inList(item) {
 		wait = ListWait
 	}
+	// The time of closing is in whole seconds, so the close may have been
+	// up to a second after it.
 	at, err := time.Parse(time.RFC3339, item.ClosedAt)
-	return err == nil && c.Now().Sub(at) >= wait
+	return err == nil && c.Now().Sub(at.Add(time.Second)) >= wait
 }
 
 // find returns the item a bay names, by its name or an old name.
@@ -106,7 +112,11 @@ func find(items map[string]docket.Item, name string) (docket.Item, bool) {
 func (c *Cleaner) Run() {
 	// Config that cannot be read leaves what was read before.
 	_ = c.Engine.ReloadConfig()
-	items, err := c.Items()
+	read := c.Items
+	if c.PassItems != nil {
+		read = c.PassItems
+	}
+	items, err := read()
 	if err != nil {
 		return
 	}
@@ -171,6 +181,14 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 	if engine.Interrupted(bay) {
 		c.finishRemoval(dock, bay, item, block)
 		return
+	}
+	// A bay kept for a session that works or starts is asked about its
+	// sessions before git is read, so that git runs only once they stop.
+	if bay.CloseBlocked != nil && endsSoon(bay.CloseBlocked) {
+		if b := c.sessions(dock, bay, c.pass); b != nil {
+			block(b)
+			return
+		}
 	}
 	// HEAD is read before the commits are checked, so that a commit made
 	// after the check is seen as a change.

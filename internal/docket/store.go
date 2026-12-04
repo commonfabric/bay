@@ -256,33 +256,7 @@ func StateDir() (string, error) {
 // items directory holds no items. An item file that cannot be read or
 // parsed is an error.
 func LoadItems(stateDir string) (map[string]Item, error) {
-	entries, err := os.ReadDir(filepath.Join(stateDir, "items"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]Item{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	items := make(map[string]Item, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		path := filepath.Join(stateDir, "items", e.Name(), "item.json")
-		data, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // docket does not count a folder without item.json as an item
-		}
-		if err != nil {
-			return nil, err
-		}
-		var item Item
-		if err := json.Unmarshal(data, &item); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		items[item.Name] = item
-	}
-	return items, nil
+	return (&ItemCache{}).Load(stateDir)
 }
 
 // RootItem is the name of the root of the tree. Docket stores the root as
