@@ -73,7 +73,8 @@ type excludeMatch struct {
 // maps they touch are NOT lock-protected beyond the *repoState lookup. All
 // test setup using setters must complete before any concurrent reads begin.
 // In practice this means: configure the mock fully, then call the engine
-// method under test.
+// method under test. A test that changes the mock while another goroutine
+// is already using it makes the change through Change.
 type Mock struct {
 	mu            sync.Mutex
 	calls         []Call
@@ -106,6 +107,16 @@ func (m *Mock) repo(path string) *repoState {
 		m.repos[path] = r
 	}
 	return r
+}
+
+// Change runs set, which calls setters, so that every call to the mock that
+// starts after Change returns sees what set changed, from any goroutine.
+// Each call takes the mock's lock before reading its state; Change takes it
+// after set has written.
+func (m *Mock) Change(set func()) {
+	set()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 }
 
 func (m *Mock) record(method string, args ...string) {
