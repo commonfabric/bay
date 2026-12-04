@@ -408,11 +408,6 @@ func (b *pageBuilder) title(item Item) {
 	}
 }
 
-// WholeQuestions is how many questions a page shows whole under
-// "Decide". It lists the others by what they ask and shows them whole
-// further down.
-const WholeQuestions = 3
-
 // RaisedPerChild is the most entries an area's page takes from one of its
 // children and the items beneath that child.
 const RaisedPerChild = 5
@@ -635,34 +630,18 @@ func (b *pageBuilder) body(q Question) {
 	}
 }
 
-// decide adds the "Decide" section: the open questions, those that stop
-// all work first and then the oldest first. The first WholeQuestions are
-// shown whole, and the others by what they ask. It returns the others.
-func (b *pageBuilder) decide(questions []raised) []raised {
+// decide adds the "Decide" section: each open question whole, with its
+// keys, those that stop all work first and then the oldest first.
+func (b *pageBuilder) decide(questions []raised) {
 	b.heading("Decide")
 	if len(questions) == 0 {
 		b.text("dim", "No question waits for you.")
-		return nil
-	}
-	rest := questions
-	if len(rest) > WholeQuestions {
-		questions, rest = rest[:WholeQuestions], rest[WholeQuestions:]
-	} else {
-		rest = nil
+		return
 	}
 	for _, r := range questions {
 		b.header(r)
 		b.whole(r.q)
 	}
-	if len(rest) > 0 {
-		b.text("dim", fmt.Sprintf("%s more, each whole further down under \"The other questions, whole\":",
-			count(len(rest), "question")))
-		for _, r := range rest {
-			b.header(r)
-			b.indented("", entryIndent, QuestionParts(r.q.Text).Ask)
-		}
-	}
-	return rest
 }
 
 // acknowledge adds the "Acknowledge" section: the major decisions made
@@ -716,22 +695,15 @@ func (b *pageBuilder) try(trials []raised) {
 	}
 }
 
-// later adds, further down the page, the questions the "Decide" section
-// listed by what they ask, whole, and the decisions that are not major.
-func (b *pageBuilder) later(rest, normal []raised) {
-	if len(rest) > 0 {
-		b.heading("The other questions, whole")
-		for _, r := range rest {
-			b.line("question", "  "+r.item.Name+" "+r.q.ID)
-			b.whole(r.q)
-		}
+// later adds, further down the page, the decisions that are not major.
+func (b *pageBuilder) later(normal []raised) {
+	if len(normal) == 0 {
+		return
 	}
-	if len(normal) > 0 {
-		b.heading("Decided without you")
-		for _, r := range normal {
-			b.header(r)
-			b.whole(r.q)
-		}
+	b.heading("Decided without you")
+	for _, r := range normal {
+		b.header(r)
+		b.whole(r.q)
 	}
 }
 
@@ -804,10 +776,10 @@ func (b *pageBuilder) item(item Item, state, history string) {
 	inOrder(open)
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
-	rest := b.decide(only(open, isKind(KindQuestion)))
+	b.decide(only(open, isKind(KindQuestion)))
 	b.acknowledge(item, major, len(normal), 0)
 	b.try(only(open, isKind(KindTrial)))
-	b.later(rest, normal)
+	b.later(normal)
 	if cut {
 		b.heading("State, whole")
 		b.text("", state)
@@ -1024,7 +996,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	inOrder(open)
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
-	rest := b.decide(only(open, isKind(KindQuestion)))
+	b.decide(only(open, isKind(KindQuestion)))
 	b.acknowledge(area, major, len(normal), below)
 	b.try(only(open, isKind(KindTrial)))
 
@@ -1055,7 +1027,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 		}
 	}
 
-	b.later(rest, normal)
+	b.later(normal)
 	if cut {
 		b.heading("State, whole")
 		b.text("", state)
