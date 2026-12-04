@@ -2023,6 +2023,14 @@ executable path. A stale or unknown monitor can be restarted with
 heartbeat is old but the version and binary match, status still reports
 `current` and includes a heartbeat warning.
 
+`bay monitor stop` waits up to 10 seconds for the monitor to exit, so a
+`bay monitor start` that follows it starts a new monitor. A monitor that
+is closing a bay finishes that first. If the monitor has not exited by
+then, `stop` says so and leaves `monitor.pid` in place. Only one monitor
+runs at a time: `bay monitor start` reports a monitor that is already
+running and starts no other, and a monitor started while another is
+exiting waits up to 10 seconds for it, then exits if it is still there.
+
 The background monitor does not hold the terminal or the output of the
 command that started it. Its error output goes to `monitor.log` in bay's
 data directory (`~/.local/share/bay/monitor.log`, or under

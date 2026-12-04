@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -104,7 +105,12 @@ type Monitor struct {
 	// gh, so it runs apart from the prompt checks, one run at a time.
 	cleanup   func()
 	cleaning  atomic.Bool
+	cleanups  sync.WaitGroup // the cleanup that runs, if one does
 	cleanupAt time.Time
+
+	// lock is the file Lock locked. Holding it here keeps the file from
+	// being closed, and the lock let go, when it is garbage collected.
+	lock *os.File
 
 	// tracked records which windows currently carry the monitor's red
 	// window-status-style, so we skip re-applying the style and know which
@@ -171,10 +177,10 @@ func (m *Monitor) dispatchCleanup(now time.Time) {
 		return
 	}
 	m.cleanupAt = now
-	go func() {
+	m.cleanups.Go(func() {
 		defer m.cleaning.Store(false)
 		m.cleanup()
-	}()
+	})
 }
 
 // logCleanupProblem writes the engine's cleanup problem when it changes.
@@ -200,13 +206,14 @@ func (m *Monitor) SetRuntimeStatus(path, version string) {
 	m.runtimeVersion = version
 }
 
-// Run is the main loop. It periodically checks all windows and exits when ctx is cancelled.
+// Run is the main loop. It periodically checks all windows and exits when
+// ctx is cancelled. A cleanup that runs then is finished first, and the
+// runtime status file is removed only while it names this process.
 func (m *Monitor) Run(ctx context.Context) error {
 	if m.runtimeStatusPath != "" {
-		defer func() {
-			_ = os.Remove(m.runtimeStatusPath)
-		}()
+		defer m.removeOwnRuntimeStatus()
 	}
+	defer m.cleanups.Wait()
 	// Resolve and stash the executable path once. Record the mtime
 	// baseline before the loop so a replacement landing during the
 	// first interval isn't silently adopted as the new baseline.
@@ -291,6 +298,16 @@ func (m *Monitor) initializeRuntimeStatus(exe string, now time.Time) {
 		Generation: generation,
 	}
 	_ = m.writeRuntimeStatus(exe, now)
+}
+
+// removeOwnRuntimeStatus removes the runtime status file if it names this
+// process. A file another monitor wrote is left in place.
+func (m *Monitor) removeOwnRuntimeStatus() {
+	status, err := ReadRuntimeStatus(m.runtimeStatusPath)
+	if err != nil || status.PID != os.Getpid() {
+		return
+	}
+	_ = os.Remove(m.runtimeStatusPath)
 }
 
 func (m *Monitor) refreshRuntimeStatusIfDue(exe string, now time.Time) {
@@ -817,7 +834,13 @@ func openLog(path string) *os.File {
 	return f
 }
 
-// Stop reads the PID file, sends SIGTERM, and removes the PID file.
+// StopWait is the longest time Stop waits for the monitor to exit.
+var StopWait = 10 * time.Second
+
+// Stop reads the PID file, sends SIGINT, and waits up to StopWait for the
+// process to exit. It then removes the PID file if the file still names
+// that process. A monitor that has not exited by then keeps its PID file,
+// and Stop returns an error that says so.
 func (m *Monitor) Stop() error {
 	pid, err := ReadPIDFile(m.pidPath)
 	if err != nil {
@@ -829,13 +852,68 @@ func (m *Monitor) Stop() error {
 	}
 	if err := proc.Signal(os.Interrupt); err != nil {
 		// Process may have already exited; try to clean up anyway.
-		_ = RemovePIDFile(m.pidPath)
+		_ = m.removePIDFileOf(pid)
 		return fmt.Errorf("sending signal to process %d: %w", pid, err)
 	}
-	if err := RemovePIDFile(m.pidPath); err != nil {
-		return err
+	deadline := time.Now().Add(StopWait)
+	for proc.Signal(syscall.Signal(0)) == nil {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("monitor (pid %d) was asked to stop and has not exited after %s", pid, StopWait)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return nil
+	return m.removePIDFileOf(pid)
+}
+
+// removePIDFileOf removes the PID file if it names pid. A file that names
+// another process, such as a monitor started meanwhile, is left in place.
+func (m *Monitor) removePIDFileOf(pid int) error {
+	if current, err := ReadPIDFile(m.pidPath); err != nil || current != pid {
+		return nil
+	}
+	return RemovePIDFile(m.pidPath)
+}
+
+// LockPath is the file a running monitor holds locked, in the same
+// directory as the PID file.
+func (m *Monitor) LockPath() string {
+	return filepath.Join(filepath.Dir(m.pidPath), "monitor.lock")
+}
+
+// ErrAnotherMonitor is returned by Lock when another monitor holds the
+// lock.
+var ErrAnotherMonitor = errors.New("another monitor is running")
+
+// Lock takes the lock that only one running monitor holds, waiting up to
+// wait for a monitor that is exiting to let it go. The lock is held until
+// the process exits or execs. Lock returns ErrAnotherMonitor if the lock
+// is still held after wait.
+func (m *Monitor) Lock(wait time.Duration) error {
+	path := m.LockPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("creating lock directory: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", path, err)
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			m.lock = f
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return fmt.Errorf("locking %s: %w", path, err)
+		}
+		if time.Now().After(deadline) {
+			f.Close()
+			return fmt.Errorf("%w: %s is locked", ErrAnotherMonitor, path)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // Status checks whether the monitor is running.

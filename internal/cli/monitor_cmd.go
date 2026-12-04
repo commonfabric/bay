@@ -96,6 +96,10 @@ func newMonitorStartCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if running, pid, _ := mon.Status(); running {
+				fmt.Fprintf(cmd.OutOrStdout(), "Monitor already running (pid %d)\n", pid)
+				return nil
+			}
 			return mon.Start()
 		},
 	}
@@ -109,6 +113,12 @@ func newMonitorRunCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mon, err := newMonitorWithConfig()
 			if err != nil {
+				return err
+			}
+
+			// One monitor runs at a time. A monitor that is exiting
+			// holds the lock until it has exited.
+			if err := mon.Lock(monitor.StopWait); err != nil {
 				return err
 			}
 

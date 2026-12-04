@@ -1611,6 +1611,13 @@ output with `running`, `pid`, `freshness`, `reason`, `monitor`, and
 `current` fields. `freshness` is one of `not_running`, `current`,
 `stale`, `unknown`, or `different_executable`.
 
+`bay monitor stop` returns once the monitor has exited, waiting up to 10
+seconds; a monitor that is closing a bay finishes it first. If the monitor
+is still running after that, `stop` exits non-zero and `monitor.pid` stays.
+Only one monitor runs at a time: `bay monitor start` prints
+`Monitor already running (pid N)` and starts nothing when one runs, and a
+running monitor holds `monitor.lock` in bay's data directory.
+
 The monitor started in the background never holds the caller's stdout,
 so capturing a bay command's output (`x=$(bay ls --json)`) returns when
 that command exits. The monitor's error output goes to `monitor.log` in
