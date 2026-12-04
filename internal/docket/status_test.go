@@ -947,6 +947,10 @@ func TestRecommendationFindsTheWordsOfAQuestionsRecommendation(t *testing.T) {
 		"Which? Recommendation pending b21's answers.":                                "",
 		"Which port?": "",
 		"Go on?\n\nRecommendation: B.\nConfidence: high.": "B",
+		// The word inside a sentence is not the recommendation.
+		"How? Context: y accepts the recommendation, or a takes a typed answer. Options: (a) ask; (b) skip. " +
+			"I recommend (a), with medium confidence. In either case it lands first.": "(a)",
+		"Keep it? The recommended way is unclear.": "",
 	}
 	for text, want := range cases {
 		if got := Recommendation(text); got != want {
