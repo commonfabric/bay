@@ -1165,12 +1165,15 @@ var (
 
 // Recommendation returns the words of a question's recommendation, such as
 // "(a)" from "Recommended: (a), medium confidence", or "" when it gives
-// none. A recommendation still pending is none. An option marked
-// "(recommended)" gives "the option marked recommended".
+// none. A recommendation begins a sentence, as a question's
+// recommendation part does in QuestionParts; the word inside a sentence,
+// as in "y accepts the recommendation", is not one. A recommendation
+// still pending is none. An option marked "(recommended)" gives "the
+// option marked recommended".
 func Recommendation(text string) string {
 	for _, m := range recommendRe.FindAllStringSubmatchIndex(text, -1) {
-		if m[0] > 0 && text[m[0]-1] == '(' {
-			continue // "(recommended)" marks an option
+		if before := strings.TrimRight(text[:m[0]], " \t"); before != "" && !strings.ContainsRune(".?!;\n", rune(before[len(before)-1])) {
+			continue
 		}
 		words := strings.TrimSpace(text[m[2]:m[3]])
 		lower := strings.ToLower(words)
