@@ -60,15 +60,19 @@ func program(ctx context.Context, name string, args ...string) *exec.Cmd {
 // unbounded is Command for what must not be stopped half done.
 func unbounded(args ...string) *exec.Cmd { return Command(context.Background(), args...) }
 
-// guarded holds the folders of repositories that bay checks and did not
-// make. git runs in them with guardConfig, so that no program their own
-// configuration names is started.
-var guarded sync.Map
+// guarded counts, for each folder of a repository that bay checks and did
+// not make, the checks under way. git runs in them with guardConfig, so that
+// no program their own configuration names is started.
+var (
+	guardMu sync.Mutex
+	guarded = map[string]int{}
+)
 
 // guardConfig turns off what a repository's configuration can start in
 // the commands bay runs: a file system monitor, hooks, an ssh command, a
-// credential helper or password prompt, and any transport but https, ssh
-// and local files, which leaves out git's proxy command and remote helpers.
+// credential helper or password prompt. GIT_ALLOW_PROTOCOL, which outranks
+// every protocol setting, allows no transport but https, ssh and local
+// files, which leaves out git's proxy command and remote helpers.
 // guardedCmd also names the upload program, and asCheckedOut runs no
 // filter.
 var guardConfig = [][2]string{
@@ -86,8 +90,23 @@ var guardConfig = [][2]string{
 // guard marks a repository's folder as one that bay did not make, until
 // release is called.
 func guard(path string) (release func()) {
-	guarded.Store(path, true)
-	return func() { guarded.Delete(path) }
+	guardMu.Lock()
+	defer guardMu.Unlock()
+	guarded[path]++
+	return func() {
+		guardMu.Lock()
+		defer guardMu.Unlock()
+		if guarded[path]--; guarded[path] <= 0 {
+			delete(guarded, path)
+		}
+	}
+}
+
+// isGuardedPath reports whether guard marked a folder.
+func isGuardedPath(path string) bool {
+	guardMu.Lock()
+	defer guardMu.Unlock()
+	return guarded[path] > 0
 }
 
 // isGuarded reports whether git's arguments name, with -C, a folder that
@@ -95,8 +114,7 @@ func guard(path string) (release func()) {
 func isGuarded(args []string) bool {
 	for i, a := range args {
 		if a == "-C" && i+1 < len(args) {
-			_, ok := guarded.Load(args[i+1])
-			return ok
+			return isGuardedPath(args[i+1])
 		}
 	}
 	return false
@@ -104,7 +122,7 @@ func isGuarded(args []string) bool {
 
 // guardEnv is the environment that applies guardConfig.
 func guardEnv() []string {
-	env := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(guardConfig)), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS="}
+	env := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(guardConfig)), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh:file", "GIT_ASKPASS=", "SSH_ASKPASS="}
 	for i, kv := range guardConfig {
 		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv[1]))
 	}

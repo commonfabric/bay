@@ -527,7 +527,10 @@ was given the item, for each bay that:
     must be on a branch or tag of its remote. bay runs git in it with
     what its configuration could start turned off: filters, hooks, the
     file system monitor, an ssh command, credential helpers, and every
-    transport but https, ssh and local files. When it counts, the reason
+    transport but https, ssh and local files, whatever its configuration
+    allows. A remote whose folder is inside the bay holds nothing, since
+    it goes with the bay; an annotated tag counts as held only when the
+    remote has the same tag object. When it counts, the reason
     is named, as in
     `vendor/labs/ (2140): the repository vendor/labs has uncommitted files`;
   - `CLAUDE.local.md` at the root, while it holds only what bay wrote;

@@ -456,6 +456,22 @@ func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
 			gitRun(t, "-C", other, "push", "-q", "origin", "v1")
 			gitRun(t, "-C", labs, "fetch", "-q", "--tags")
 		}, ""},
+		"a tag rewritten with another message": {func(t *testing.T, labs string) {
+			gitRun(t, "-C", labs, "tag", "-a", "-m", "first", "v1")
+			gitRun(t, "-C", labs, "push", "-q", "origin", "v1")
+			gitRun(t, "-C", labs, "tag", "-f", "-a", "-m", "second", "v1")
+		}, "has a tag its remote does not have (tags/v1)"},
+		"a remote inside the bay": {func(t *testing.T, labs string) {
+			// b is a clone of labs, and labs's remote is now b: the
+			// commit is only in the two, which go with the bay.
+			b := filepath.Join(filepath.Dir(labs), "b")
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "clone", "-q", labs, b)
+			gitRun(t, "-C", labs, "remote", "set-url", "origin", "../b")
+			gitRun(t, "-C", labs, "fetch", "-q", "origin")
+			gitRun(t, "-C", labs, "remote", "set-head", "origin", "main")
+		}, "has a remote inside the bay (origin)"},
 		"a remote that cannot be reached": {func(t *testing.T, labs string) {
 			gitRun(t, "-C", labs, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
 		}, "cannot be checked"},
@@ -533,6 +549,11 @@ func TestReal_IgnoredFilesRunsNothingANestedRepositoryNames(t *testing.T) {
 		},
 		"a remote helper": func(t *testing.T, labs, marker string) {
 			gitRun(t, "-C", labs, "remote", "set-url", "origin", "ext::sh -c touch% "+marker)
+		},
+		"a transport its configuration allows": func(t *testing.T, labs, marker string) {
+			url := gitOut(t, labs, "remote", "get-url", "origin")
+			gitRun(t, "-C", labs, "config", "protocol.ext.allow", "always")
+			gitRun(t, "-C", labs, "config", "url.ext::sh -c touch% "+marker+".insteadOf", url)
 		},
 		"a monitor": func(t *testing.T, labs, marker string) {
 			hook := filepath.Join(t.TempDir(), "monitor")

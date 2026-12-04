@@ -414,7 +414,7 @@ func folderHash(p string) (string, error) {
 // it checks the file out of rev. In a repository that guard marked, whose
 // filters must not run, it reports false.
 func asCheckedOut(path, rev, name string) (bool, error) {
-	if _, ok := guarded.Load(path); ok {
+	if isGuardedPath(path) {
 		return false, nil
 	}
 	cmd := localCmd("git", "-C", path, "cat-file", "--filters", rev+":"+name)
