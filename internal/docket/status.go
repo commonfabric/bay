@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,16 @@ type PageEntry struct {
 	// Recommended is, on a question, the words of its recommendation, or
 	// "" when it gives none.
 	Recommended string
+	// Options are, on a question, the lettered or numbered options it
+	// offers, as QuestionOptions finds them.
+	Options []Option
+}
+
+// Option is one lettered or numbered option of a question: its label,
+// such as "a" or "1", and its words.
+type Option struct {
+	Label string
+	Words string
 }
 
 // Page is the status page of one item or area.
@@ -174,6 +185,7 @@ func (b *pageBuilder) entry(item Item, q Question) {
 		ID: q.ID, Kind: q.KindOf(), Bay: q.Bay, Fix: q.Item, ItemBays: item.BayRefs()})
 	if q.KindOf() == KindQuestion {
 		b.page.Entries[len(b.page.Entries)-1].Recommended = Recommendation(q.Text)
+		b.page.Entries[len(b.page.Entries)-1].Options = QuestionOptions(q.Text)
 	}
 	b.line(style, "  "+id+"  "+strings.Join(parts, " · "))
 	b.indented("", "      ", q.FullText())
@@ -709,4 +721,55 @@ func Recommendation(text string) string {
 		return "the option marked recommended"
 	}
 	return ""
+}
+
+var (
+	optionMarkRe = regexp.MustCompile(`\(([a-z]|[1-9][0-9]?)\)`)
+	// optionEndRe finds where an option's words end: the end of a
+	// sentence, or a semicolon.
+	optionEndRe = regexp.MustCompile(`[.?!](?:\s|$)|;|\n`)
+)
+
+// QuestionOptions returns the lettered or numbered options a question
+// offers, by the rule docket answer uses: (a) followed later by (b), and
+// so on, or (1) followed later by (2), and so on. Each label is the first
+// of its kind after the label before it. Its words run from the label to
+// the next label or the end of the sentence. A question that offers
+// fewer than two options returns none.
+func QuestionOptions(text string) []Option {
+	marks := optionMarkRe.FindAllStringSubmatchIndex(text, -1)
+	label := func(m []int) string { return text[m[2]:m[3]] }
+	for _, first := range []string{"a", "1"} {
+		var found [][]int
+		want := first
+		for _, m := range marks {
+			if label(m) == want {
+				found = append(found, m)
+				if r := want[0]; r >= 'a' && r <= 'z' {
+					want = string(r + 1)
+				} else {
+					n, _ := strconv.Atoi(want)
+					want = strconv.Itoa(n + 1)
+				}
+			}
+		}
+		if len(found) < 2 {
+			continue
+		}
+		options := make([]Option, len(found))
+		for k, m := range found {
+			words := text[m[1]:]
+			if next := optionMarkRe.FindStringIndex(words); next != nil {
+				words = words[:next[0]]
+			}
+			if end := optionEndRe.FindStringIndex(words); end != nil {
+				words = words[:end[0]]
+			}
+			words = strings.Join(strings.Fields(words), " ")
+			words = strings.TrimSuffix(strings.TrimSuffix(strings.TrimRight(words, ",: "), " and"), " or")
+			options[k] = Option{Label: label(m), Words: strings.TrimRight(words, ",: ")}
+		}
+		return options
+	}
+	return nil
 }

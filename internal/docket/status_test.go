@@ -3,6 +3,7 @@ package docket
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1191,5 +1192,123 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 	s.Key("esc")
 	if got := s.PromptMessage(true); got != "" {
 		t.Errorf("message with no prompt: %q", got)
+	}
+}
+
+func TestQuestionOptionsFollowsDocketsRule(t *testing.T) {
+	cases := []struct {
+		text string
+		want []Option
+	}{
+		{"Where? Options: (a) no placement; (b) place in Personal. I recommend (a), medium confidence.",
+			[]Option{{"a", "no placement"}, {"b", "place in Personal"}}},
+		{"Which? (1) merge now, (2) wait for CI, or (3) drop it.",
+			[]Option{{"1", "merge now"}, {"2", "wait for CI"}, {"3", "drop it"}}},
+		{"Offered (a) one and (b) two", []Option{{"a", "one"}, {"b", "two"}}},
+		// Each label is the first of its kind after the one before it, as
+		// docket answer counts them.
+		{"(a) x. Then (c) y, (b) z.", []Option{{"a", "x"}, {"b", "z"}}},
+		{"Only (a) here.", nil},
+		{"(b) then (c).", nil},
+		{"Merge #12?", nil},
+	}
+	for _, c := range cases {
+		if got := QuestionOptions(c.text); !slices.Equal(got, c.want) {
+			t.Errorf("QuestionOptions(%q) = %+v, want %+v", c.text, got, c.want)
+		}
+	}
+}
+
+func optionsView() *PageView {
+	v := NewPageView("restart")
+	text := "Where? Options: (a) no placement; (b) place in Personal. Recommended: (a), medium confidence."
+	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
+		Kind: KindQuestion, Bay: "loom/b7", Recommended: Recommendation(text), Options: QuestionOptions(text)}}})
+	return v
+}
+
+func TestAnAnswerToAQuestionWithOptionsAsksWhichOptionItChose(t *testing.T) {
+	v := optionsView()
+	bar := func(width int) string {
+		lines, _ := v.Render(width, 6)
+		return lines[len(lines)-1].String()
+	}
+	args := func() string { return strings.Join(v.Request().Args, "|") }
+	v.Key("a")
+	for _, key := range []string{"1", " ", "n", "o"} {
+		v.Key(key)
+	}
+	if a := v.Key("enter"); a != PageNone || args() != "" {
+		t.Fatalf("enter ran docket before the option was chosen: %v %s", a, args())
+	}
+	if got := bar(200); !strings.Contains(got, "which option?  a b chosen  n none  esc cancel") ||
+		!strings.Contains(got, "a: no placement  ·  b: place in Personal") {
+		t.Errorf("bar: %q", got)
+	}
+	// A narrow bar keeps the keys and cuts the words.
+	if got := bar(48); !strings.Contains(got, "esc cancel") {
+		t.Errorf("narrow bar: %q", got)
+	}
+	// A key that is no option's does nothing.
+	if a := v.Key("x"); a != PageNone || !strings.Contains(bar(200), "which option") {
+		t.Errorf("x: %v %q", a, bar(200))
+	}
+	if a := v.Key("a"); a != PageRun || args() != "answer|--option|a: no placement|--|restart|q2|1 no" ||
+		!v.Request().Tell || v.Request().Entry.ID != "q2" {
+		t.Errorf("a: %v %+v", a, v.Request())
+	}
+	if strings.Contains(bar(200), "which option") {
+		t.Errorf("the prompt stayed after the option was chosen: %q", bar(200))
+	}
+	// n records that the answer chose none.
+	v.Key("a")
+	v.Key("x")
+	v.Key("enter")
+	if a := v.Key("n"); a != PageRun || args() != "answer|--no-option|--|restart|q2|x" {
+		t.Errorf("n: %v %s", a, args())
+	}
+	// Esc records nothing, and says what the answer was.
+	v.Key("a")
+	v.Key("x")
+	v.Key("enter")
+	if a := v.Key("esc"); a != PageNone || args() != "" || !strings.Contains(bar(200), "nothing was recorded; the answer was: x") {
+		t.Errorf("esc: %v %s %q", a, args(), bar(200))
+	}
+}
+
+func TestYOnAQuestionWithOptionsAsksWhichOptionTheRecommendationIs(t *testing.T) {
+	v := optionsView()
+	if a := v.Key("y"); a != PageNone || len(v.Request().Args) != 0 {
+		t.Fatalf("y ran docket before the option was chosen: %v %+v", a, v.Request())
+	}
+	if a := v.Key("a"); a != PageRun ||
+		strings.Join(v.Request().Args, "|") != "answer|--option|a: no placement|--|restart|q2|Accepted the recommendation: (a)" {
+		t.Errorf("y then a: %v %+v", a, v.Request())
+	}
+}
+
+func TestAnOptionWithNoWordsIsNamedByItsLabel(t *testing.T) {
+	v := NewPageView("restart")
+	text := "Which? (a) (b). Recommended: (b), low confidence."
+	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
+		Kind: KindQuestion, Recommended: Recommendation(text), Options: QuestionOptions(text)}}})
+	v.Key("y")
+	if a := v.Key("b"); a != PageRun ||
+		strings.Join(v.Request().Args, "|") != "answer|--option|b: (b)|--|restart|q2|Accepted the recommendation: (b)" {
+		t.Errorf("b: %v %+v", a, v.Request())
+	}
+}
+
+func TestAQuestionClosedElsewhereWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
+	v := optionsView()
+	v.Key("y")
+	v.SetPage(Page{Lines: make([]Line, 4)})
+	lines, _ := v.Render(200, 6)
+	if bar := lines[len(lines)-1].String(); !strings.Contains(bar,
+		"restart q2 was closed elsewhere; the line you typed was not used: Accepted the recommendation: (a)") {
+		t.Errorf("bar: %q", bar)
+	}
+	if a := v.Key("a"); a == PageRun {
+		t.Errorf("a ran docket for a closed question: %+v", v.Request())
 	}
 }
