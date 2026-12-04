@@ -1566,6 +1566,17 @@ with `kept: true` and `kept_holds` (what its worktree holds that is nowhere
 else), its worktree and branch are kept, and a line on stderr names it, its
 worktree path and what it holds.
 
+A close kills the panes before it changes the record, and tmux checks each
+pane again as it kills it. When tmux restarts during the close, the kill is
+refused and the record keeps the bay or surface. For `bay close` the
+worktree has already been removed; the error begins `stopped closing` and
+says so. Run `bay close` again once `bay recover` has run: it finds the
+worktree removed and closes the bay without `--force`. A kill that tmux does not answer stops the close in the same way,
+and the error says that the panes may be closed or open. A close run from inside the pane or window it closes changes the
+record first, because the kill ends it; a refused kill then gives a warning
+that no tmux pane was closed. Closing the home bay and `bay dock close`
+also change the record first.
+
 #### `bay doctor`
 
 Health checks: config validity, dock checkout accessibility, agent availability,

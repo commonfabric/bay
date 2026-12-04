@@ -654,11 +654,20 @@ func TestBayCloseAll_ClosesHomeAfterNonHomeAndPersistsBeforeKill(t *testing.T) {
 		if dock.Path != dockPath {
 			t.Fatalf("dock.Path during %s = %q, want %q", method, dock.Path, dockPath)
 		}
-		if got := dock.FindBayByID(bay.ID); got != nil {
-			t.Fatalf("non-home bay still persisted during %s: %+v", method, got)
-		}
-		if home := dock.FindBayByID(manifest.HomeBayID); home != nil {
-			t.Fatalf("home still persisted during %s: %+v", method, home)
+		// The non-home bay's window is killed while the bay is still
+		// recorded. The session is killed after both bays left the record.
+		switch method {
+		case "KillWindow":
+			if dock.FindBayByID(bay.ID) == nil {
+				t.Fatalf("non-home bay left the record before %s(%s)", method, target)
+			}
+		default:
+			if got := dock.FindBayByID(bay.ID); got != nil {
+				t.Fatalf("non-home bay still persisted during %s: %+v", method, got)
+			}
+			if home := dock.FindBayByID(manifest.HomeBayID); home != nil {
+				t.Fatalf("home still persisted during %s: %+v", method, home)
+			}
 		}
 	}
 
