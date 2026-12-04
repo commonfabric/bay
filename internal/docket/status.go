@@ -1159,7 +1159,7 @@ func recordSection(path, title string) (string, error) {
 
 var (
 	recommendRe    = regexp.MustCompile(`(?i)\b(?:i recommend|recommend(?:ed|ation)?(?: now| unchanged| updated)?)\s*[:,]?\s*([^.\n]+)`)
-	confidenceRe   = regexp.MustCompile(`(?i)[,;]?\s*(?:with\s+)?(?:low|medium|high|medium-high)(?:\s+confidence)?\s*$`)
+	confidenceRe   = regexp.MustCompile(`(?i)[,;]?\s*(?:with\s+)?\b(?:low|medium|high|medium-high)(?:\s+confidence)?\s*$`)
 	markedOptionRe = regexp.MustCompile(`(?i)\(recommended\b`)
 )
 
