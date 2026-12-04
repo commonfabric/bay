@@ -50,6 +50,7 @@ func (codexAdapter) startArgs(r *Record) ([]string, error) {
 		// The system's temporary folders are not writable: another bay
 		// can be in one. The round has its own, beside its clone.
 		args = append(args, "-c", "sandbox_workspace_write.writable_roots="+strings.TrimSpace(value),
+			"-c", "sandbox_workspace_write.network_access=false",
 			"-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
 			"-c", "sandbox_workspace_write.exclude_slash_tmp=true")
 	}

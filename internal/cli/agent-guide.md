@@ -146,17 +146,22 @@ system's temporary folders are not writable; Codex's `TMPDIR` is a
 folder of the round's own. Local changes in the bay stay in the bay.
 Bay brings back a changed branch tip as a new branch named
 `implement/<round>`, also after a failed or stopped round, and only if
-no branch of that name exists. A round whose commits could not be
+no branch of that name exists, no worktree is on an unborn branch of
+that name, and the repository then holds all of the branch's history.
+A round whose commits could not be
 brought back ends as `failed`. You can close or tidy the bay
 while the round runs.
 
 In the clone, `origin/*` are the repository's remote-tracking branches
 as of the round's start, and `source/*` are the repository's local
-branches. There is no network: the round cannot fetch or push. Pushing
+branches. Bay turns off the sandbox's network access: the round cannot
+fetch or push over the network. Pushing
 into the repository from the clone is refused only by Codex's sandbox.
 The clone gets the repository's settings for author, line endings and
-commit encoding, but not its hooks, signing or filters (Git LFS files
-appear as pointers).
+commit encoding, but not its hooks, signing or filters. Bay checks out
+the starting commit with filters off, so Git LFS files appear as
+pointers. `base_dirty` and `dirty_after` do not count changes inside
+submodules.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest.
 Treat it as the round's and inspect it before running Git there. Hooks
@@ -1452,8 +1457,9 @@ adds `result_commit`, `head_on_branch`, `head_after`, `stray_commits`
 and `dirty_after` when it reads those values from the finished clone.
 `settings` lists the repository settings copied into the clone, as key
 and value pairs. `result_branch` names the branch if Bay created it.
-`bring_back_error` records an inspection or import error when one
-occurs. After `bay agent bring-back`, these fields show what it found.
+`bring_back_error` records why the commits were not brought back, and
+`inspect_error` records an error from reading the finished clone; an
+inspection error alone does not fail the round. After `bay agent bring-back`, these fields show what it found.
 
 ### Global commands
 

@@ -309,6 +309,25 @@ func TestHeadlessImplementRunnerDeathLeavesClone(t *testing.T) {
 	if got := f.git(f.repo, "show-ref"); got != refs {
 		t.Fatalf("broken-off round changed refs:\n%s", got)
 	}
+	f.run(f.command("agent", "bring-back", "r1"), "implement/r1\n", true)
+	r = f.show("r1")
+	if got := f.git(f.repo, "rev-parse", "refs/heads/implement/r1"); r.ResultBranch != "implement/r1" || got != r.ResultCommit {
+		t.Fatalf("after bring-back of a broken-off round: branch at %s, implementation = %+v", got, r.Implementation)
+	}
+}
+
+func TestHeadlessImplementLeavesAnUnbornWorktreeBranchAlone(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	f.initRepository()
+	f.git(f.repo, "worktree", "add", "--orphan", "-b", "implement/r1", filepath.Join(f.dir, "orphan"))
+	refs := f.git(f.repo, "show-ref")
+	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1"), "unborn branch implement/r1", false)
+	if got := f.git(f.repo, "show-ref"); got != refs {
+		t.Fatalf("repository refs changed:\n%s", got)
+	}
 }
 
 func TestHeadlessImplementStartsWhenTheDefaultBranchHasTheRoundsName(t *testing.T) {
@@ -328,16 +347,20 @@ func TestHeadlessImplementStartsWhenTheDefaultBranchHasTheRoundsName(t *testing.
 func TestHeadlessImplementCloneSeesTheRepositorysRemotesAndSettings(t *testing.T) {
 	t.Parallel()
 	f := newImplementFixture(t, "implement-two")
-	parent, _ := f.initRepository()
-	f.git(f.repo, "update-ref", "refs/remotes/origin/main", parent)
+	parent, base := f.initRepository()
+	f.git(f.repo, "update-ref", "refs/remotes/origin/main", base)
+	f.git(f.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	f.git(f.repo, "config", "user.name", "Repository Name")
 	f.git(f.repo, "config", "core.hooksPath", "/nowhere")
 	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
 	f.write("release", "")
 	f.run(f.command("agent", "wait", "r1"), "result.md", true)
 	r := f.show("r1")
-	if got := f.git(r.Clone, "rev-parse", "refs/remotes/origin/main"); got != parent {
-		t.Errorf("origin/main in the clone = %s, want the repository's %s", got, parent)
+	if got := f.git(r.Clone, "rev-parse", "refs/remotes/origin/main"); got != base {
+		t.Errorf("origin/main in the clone = %s, want the repository's %s", got, base)
+	}
+	if got := f.git(r.Clone, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
+		t.Errorf("origin/HEAD in the clone = %s", got)
 	}
 	if got := f.git(r.Clone, "rev-parse", "refs/remotes/source/main"); got != parent {
 		t.Errorf("source/main in the clone = %s, want %s", got, parent)

@@ -305,6 +305,9 @@ func printImplementation(out io.Writer, r headless.Record) error {
 	if r.BringBackError != "" {
 		fmt.Fprintln(&report, "Bring-back error:", r.BringBackError)
 	}
+	if r.InspectError != "" {
+		fmt.Fprintln(&report, "Inspection error:", r.InspectError)
+	}
 	if r.DirtyAfter != nil && *r.DirtyAfter {
 		fmt.Fprintln(&report, "uncommitted changes left in", r.Clone)
 	}

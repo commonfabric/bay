@@ -70,6 +70,7 @@ type Implementation struct {
 	HeadAfter      string      `json:"head_after,omitempty"`
 	Stray          string      `json:"stray_commits,omitempty"`
 	BringBackError string      `json:"bring_back_error,omitempty"`
+	InspectError   string      `json:"inspect_error,omitempty"`
 }
 
 func (r Record) ID() string   { return "r" + strconv.Itoa(r.Number) }
@@ -226,19 +227,28 @@ func refresh(dir string, r Record) (Record, error) {
 		return r, err
 	}
 	// The runner may have published its last record since the first read.
-	r, err = loadRecord(dir)
+	r, err = loadWithLater(dir)
 	if err == nil && r.active() {
 		r.State = BrokenOff
 	}
 	return r, err
 }
 
-func readReview(dir string, number int) (Record, error) {
+// loadWithLater reads the runner's record, with what a later bring-back
+// recorded in place of its implementation.
+func loadWithLater(dir string) (Record, error) {
 	r, err := loadRecord(dir)
-	if err == nil {
-		if later, err := readReviewRecord(laterPath(dir)); err == nil && later.Implementation != nil && r.Implementation != nil {
+	if err == nil && r.Implementation != nil {
+		if later, err := readReviewRecord(laterPath(dir)); err == nil && later.Implementation != nil {
 			r.Implementation = later.Implementation
 		}
+	}
+	return r, err
+}
+
+func readReview(dir string, number int) (Record, error) {
+	r, err := loadWithLater(dir)
+	if err == nil {
 		return refresh(dir, r)
 	}
 	if !errors.Is(err, os.ErrNotExist) {

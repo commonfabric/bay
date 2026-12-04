@@ -440,17 +440,23 @@ Local changes in the bay stay in the bay. You can close or tidy a bay
 while an implement round runs. When the round ends, Bay brings its
 branch back as a new branch such as `implement/r12` if the tip changed,
 also when the round failed or was stopped, so that its commits are not
-lost. Bay creates the branch only if no branch of that name exists.
-A round whose commits could not be brought back ends as `failed`.
+lost. Bay creates the branch only if no branch of that name exists, no
+worktree is on an unborn branch of that name, and the repository then
+holds all of the branch's history. A round whose commits could not be
+brought back ends as `failed`.
 
 In the clone, `origin/*` are the repository's remote-tracking branches
 as they were when the round started, as the bay sees them, and
-`source/*` are the repository's own local branches. The round has no
-network, so it cannot fetch or push. Pushing back into the repository
+`source/*` are the repository's own local branches. Bay turns off the
+sandbox's network access, so the round cannot fetch or push over the
+network. Pushing back into the repository
 from the clone is refused only by Codex's sandbox. The clone gets the
 repository's settings for the commit author, line endings and commit
 encoding. It does not get the repository's hooks, commit signing or
-filters, so files kept in Git LFS appear as pointer files.
+filters, and Bay checks out the starting commit with filters turned
+off, so files kept in Git LFS appear as pointer files. The record's
+note that the bay had uncommitted changes does not count changes inside
+submodules.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the
 manifest and leaves it there after the round. Treat the clone as the

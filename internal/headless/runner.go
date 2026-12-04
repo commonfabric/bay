@@ -238,9 +238,7 @@ func runRound(dir string, r *Record) error {
 
 	resultErr := syncResult(r.ResultPath)
 	if r.Role == Implement {
-		if err := r.collectImplementation(dir); err != nil {
-			r.BringBackError = err.Error()
-		}
+		r.recordCollection(r.collectImplementation(dir))
 	}
 	outcome := roundOutcome(r.Program, waitErr, exitCode, resultErr)
 	if outcome == nil && r.Implementation != nil && r.BringBackError != "" {
