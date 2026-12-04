@@ -370,7 +370,8 @@ works (building, answering, main), then stacked, then the landing states
 (pr, ci, merged, done). Of two equally strong, the pane with the lower
 surface number decides. `bay state collection-naming/agent` reads or sets
 one pane's state. A bay whose panes have no state shows the state set on
-the bay itself.
+the bay itself. Setting or clearing a pane's state removes the bay's own
+state.
 
 The state is kept in bay's own record, so it stays when the session ends
 and when tmux restarts. A pane's state goes when the pane is closed, and

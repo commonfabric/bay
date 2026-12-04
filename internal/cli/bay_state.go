@@ -21,7 +21,8 @@ func runState(eng *engine.Engine, out io.Writer, args []string, dockFlag string,
 			target, state, haveState, notState = args[0], "", false, true
 		}
 	}
-	dock, bayID, surface, err := resolveStateTarget(eng, target, dockFlag)
+	dock, bayID, pane, err := resolveStateTarget(eng, target, dockFlag)
+	surface := pane.name
 	if err != nil {
 		if notState {
 			return fmt.Errorf("%q is not a state (see `bay state --help`), and as a bay: %w", target, err)
@@ -33,7 +34,7 @@ func runState(eng *engine.Engine, out io.Writer, args []string, dockFlag string,
 	}
 	if clr || haveState {
 		if surface != "" {
-			return eng.SurfaceSetState(dock, bayID, surface, state)
+			return eng.SurfaceSetState(dock, bayID, pane.id, pane.tmuxPane, state)
 		}
 		return eng.BaySetState(dock, bayID, state)
 	}
@@ -72,32 +73,60 @@ func runState(eng *engine.Engine, out io.Writer, args []string, dockFlag string,
 	return nil
 }
 
+// statePane is the surface whose state `bay state` reads or sets: its
+// name, its ID, and, for the pane the command runs in, its tmux pane.
+type statePane struct {
+	name     string
+	id       int
+	tmuxPane string
+}
+
 // resolveStateTarget resolves the target of `bay state` to a bay and, when
 // the state belongs to a pane, its surface. An item address with a pane
 // names that pane. With no target, the pane the command runs in is the
 // target when it is one of the current bay's surfaces, and the bay is
 // otherwise. A bay ID or an item address of a bay names the bay.
-func resolveStateTarget(eng *engine.Engine, target, dockFlag string) (dock, bay, surface string, err error) {
+func resolveStateTarget(eng *engine.Engine, target, dockFlag string) (dock, bay string, pane statePane, err error) {
 	if strings.Contains(target, "/") {
 		if dockFlag != "" {
-			return "", "", "", fmt.Errorf("--dock cannot be combined with an item address")
+			return "", "", pane, fmt.Errorf("--dock cannot be combined with an item address")
 		}
-		dock, bay, surface, err = resolveItemAddress(eng, target)
-		return dock, bay, surface, err
+		dock, bay, pane.name, err = resolveItemAddress(eng, target)
+		if err != nil {
+			return "", "", pane, err
+		}
+		m, err := eng.LoadManifest()
+		if err != nil {
+			return "", "", pane, err
+		}
+		var s *manifest.Surface
+		if d := m.FindDock(dock); d != nil {
+			if b := d.FindBayByID(bay); b != nil {
+				s = b.FindSurface(pane.name)
+			}
+		}
+		if s == nil {
+			return "", "", pane, fmt.Errorf("surface %q not found in bay %s:%s", pane.name, dock, bay)
+		}
+		pane.id = s.ID
+		return dock, bay, pane, nil
 	}
 	dock, bay, err = resolveBayArg(eng, target, dockFlag)
 	if err != nil || target != "self" {
-		return dock, bay, "", err
+		return dock, bay, pane, err
 	}
-	pane, paneErr := eng.Tmux.CurrentPane()
+	current, paneErr := eng.Tmux.CurrentPane()
 	if paneErr != nil {
-		return dock, bay, "", nil
+		return dock, bay, pane, nil
 	}
-	paneDock, paneBay, paneSurface, paneErr := surfaceOfPane(eng, pane.ID)
+	paneDock, paneBay, s, paneErr := paneSurface(eng, current.ID)
 	if errors.Is(paneErr, errNotBayPane) || (paneErr == nil && (paneDock != dock || paneBay != bay)) {
-		return dock, bay, "", nil
+		return dock, bay, pane, nil
 	}
-	return dock, bay, paneSurface, paneErr
+	if paneErr != nil {
+		return dock, bay, pane, paneErr
+	}
+	return dock, bay, statePane{name: s.Name, id: s.ID, tmuxPane: current.ID}, nil
 }
 
 // stateHelp lists the states, one line each, for the command's help.
@@ -128,7 +157,8 @@ Give a state by its word or its mark:
 ` + stateHelp() + `
   bay state                 print the current bay's state
   bay state b3              print bay b3's state
-  bay state pr              set the current bay's state
+  bay state pr              set the state of the pane it runs in, or of
+                            the current bay outside its panes
   bay state b3 judging      set by bay ID
   bay state naming/agent ci set one pane's state by its item address
   bay state --clear         remove the state`,

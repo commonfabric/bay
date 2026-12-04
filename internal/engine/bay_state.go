@@ -42,23 +42,27 @@ func (e *Engine) BaySetState(dockName, bayID, state string) error {
 	})
 }
 
-// SurfaceSetState sets the lifecycle state of the agent in a surface. The
-// state set on the bay itself is removed, as the surfaces' states now
-// decide the bay's. An empty state removes the surface's.
-func (e *Engine) SurfaceSetState(dockName, bayID, surface, state string) error {
+// SurfaceSetState sets the lifecycle state of the agent in a surface,
+// found by its ID. With paneID given, the surface must still hold that
+// tmux pane. The state set on the bay itself is removed by any write, as
+// the surfaces' states decide the bay's: otherwise clearing a pane's
+// state would bring the bay's older state back. An empty state removes
+// the surface's.
+func (e *Engine) SurfaceSetState(dockName, bayID string, surfaceID int, paneID, state string) error {
 	word, err := parseStateArg(state)
 	if err != nil {
 		return err
 	}
 	return e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
-		s := bay.FindSurface(surface)
+		s := bay.FindSurfaceByID(surfaceID)
 		if s == nil {
-			return fmt.Errorf("surface %q not found in bay %s:%s", surface, dockName, bayID)
+			return fmt.Errorf("surface %d not found in bay %s:%s", surfaceID, dockName, bayID)
+		}
+		if paneID != "" && (s.Tmux == nil || s.Tmux.PaneID != paneID) {
+			return fmt.Errorf("pane %s is no longer surface %q of bay %s:%s", paneID, s.Name, dockName, bayID)
 		}
 		s.State = word
-		if word != "" {
-			bay.State = ""
-		}
+		bay.State = ""
 		return nil
 	})
 }

@@ -72,7 +72,7 @@ func TestRunState_InAPane(t *testing.T) {
 			b.State, b.FindSurface("agent").State, b.FindSurface("shell").State)
 	}
 
-	if err := eng.SurfaceSetState("labs", "b1001", "shell", "judging"); err != nil {
+	if err := eng.SurfaceSetState("labs", "b1001", b.FindSurface("shell").ID, "", "judging"); err != nil {
 		t.Fatal(err)
 	}
 	if err := runState(eng, &out, nil, "", false); err != nil {
@@ -122,5 +122,44 @@ func TestRunState_ItemAddressOfAPane(t *testing.T) {
 	}
 	if s := m.FindDock("labs2").FindBayByID("b1001").FindSurface("agent"); s.State != "ci" {
 		t.Errorf("pane state = %q", s.State)
+	}
+}
+
+// Clearing a pane's state also removes a state set on the bay itself, so
+// that the bay's older state does not come back as the worked-out one.
+func TestRunState_ClearInAPaneRemovesTheBaysState(t *testing.T) {
+	eng, mockTmux, _ := whoFixtureTmux(t, "agent")
+	bay, _ := eng.BayShow("labs", "b1001")
+	t.Chdir(bay.Path)
+	mockTmux.SetCurrentWindowID(bay.FindSurface("agent").Tmux.WindowID)
+	mockTmux.SetCurrentPaneID(bay.FindSurface("agent").Tmux.PaneID)
+	if err := eng.BaySetState("labs", "b1001", "judging"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runState(eng, &out, nil, "", true); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := eng.LoadManifest()
+	if word, _ := m.FindDock("labs").FindBayByID("b1001").WorkState(); word != "" {
+		t.Errorf("after --clear in a pane, the bay's state is %q; want none", word)
+	}
+}
+
+// A pane's state is set only while the surface still holds the pane that
+// was resolved.
+func TestSurfaceSetState_RefusesAnotherPane(t *testing.T) {
+	eng, _, _ := whoFixtureTmux(t, "agent")
+	bay, _ := eng.BayShow("labs", "b1001")
+	agent := bay.FindSurface("agent")
+	err := eng.SurfaceSetState("labs", "b1001", agent.ID, "%999", "building")
+	if err == nil || !strings.Contains(err.Error(), "is no longer surface") {
+		t.Errorf("a surface that no longer holds the pane: %v", err)
+	}
+	if err := eng.SurfaceSetState("labs", "b1001", agent.ID, agent.Tmux.PaneID, "building"); err != nil {
+		t.Errorf("the surface that holds the pane: %v", err)
+	}
+	if err := eng.SurfaceSetState("labs", "b1001", 9999, "", "building"); err == nil {
+		t.Error("a surface ID that is gone should be refused")
 	}
 }

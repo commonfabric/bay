@@ -809,7 +809,8 @@ at each change of state. Give the word or the mark:
 ```
 
 Run in a bay's pane with no ID, `bay state <state>` sets the state of that
-pane, and removes any state set on the bay itself. A bay with several agents
+pane, and `bay state --clear` removes it. Either one removes any state set
+on the bay itself. A bay with several agents
 keeps one state per agent pane. The bay's state is then the strongest of
 them: first a state that waits for the person (judging, trying), then one
 where an agent works (building, answering, main), then stacked, then the
