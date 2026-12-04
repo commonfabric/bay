@@ -176,8 +176,13 @@ func lastHomeCloseError(dockName string) error {
 	return fmt.Errorf("closing the last home surface in dock %q dismisses the dock UI/session; confirm the close or use --force", dockName)
 }
 
-func (e *Engine) homeCloseWouldDismissDock(dockName string, closingWindowIDs []string) (bool, error) {
-	if len(closingWindowIDs) == 0 {
+// homeCloseWouldDismissDock reports whether killing the windows recorded
+// with these IDs would leave the dock's session with placeholders only. It
+// would not when the session is not the one the IDs were recorded in, because
+// no window is then killed.
+func (e *Engine) homeCloseWouldDismissDock(dock *manifest.Dock, closingWindowIDs []string) (bool, error) {
+	dockName := dock.Name
+	if len(closingWindowIDs) == 0 || e.sessionIsAnother(dock) {
 		return false, nil
 	}
 	closing := map[string]bool{}
@@ -202,8 +207,8 @@ func (e *Engine) homeCloseWouldDismissDock(dockName string, closingWindowIDs []s
 	return true, nil
 }
 
-func (e *Engine) homeSurfaceCloseWouldDismissDock(dockName string, bay *manifest.Bay, s *manifest.Surface) (bool, error) {
-	if bay == nil || bay.Type != manifest.BayTypeHome || s == nil || s.Tmux == nil || s.Tmux.WindowID == "" {
+func (e *Engine) homeSurfaceCloseWouldDismissDock(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface) (bool, error) {
+	if bay == nil || bay.Type != manifest.BayTypeHome || s == nil || s.Tmux == nil || s.Tmux.WindowID == "" || e.sessionIsAnother(dock) {
 		return false, nil
 	}
 	if exists, _ := e.Tmux.WindowExists(s.Tmux.WindowID); !exists {
@@ -226,7 +231,7 @@ func (e *Engine) homeSurfaceCloseWouldDismissDock(dockName string, bay *manifest
 	if closingWindowID == "" {
 		return false, nil
 	}
-	return e.homeCloseWouldDismissDock(dockName, []string{closingWindowID})
+	return e.homeCloseWouldDismissDock(dock, []string{closingWindowID})
 }
 
 // BayCloseWouldDismissDock reports whether closing the target bay would dismiss
@@ -252,7 +257,7 @@ func (e *Engine) BayCloseWouldDismissDock(dockName, bayID string) (bool, error) 
 	if bay.Type != manifest.BayTypeHome {
 		return false, nil
 	}
-	return e.homeCloseWouldDismissDock(dockName, windowIDsForBay(bay))
+	return e.homeCloseWouldDismissDock(dock, windowIDsForBay(bay))
 }
 
 // SurfaceCloseWouldDismissDock reports whether closing a surface would dismiss
@@ -279,7 +284,7 @@ func (e *Engine) SurfaceCloseWouldDismissDock(dockName, bayID, surfaceName strin
 	if s == nil {
 		return false, fmt.Errorf("surface %q not found in bay %q", surfaceName, bayID)
 	}
-	return e.homeSurfaceCloseWouldDismissDock(dockName, bay, s)
+	return e.homeSurfaceCloseWouldDismissDock(dock, bay, s)
 }
 
 func windowIDsForBay(bay *manifest.Bay) []string {

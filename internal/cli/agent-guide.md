@@ -1547,6 +1547,25 @@ Only single-dock recovery reopens the dock's editor. After recovery of every
 dock in a new tmux session, an editor not reopened meanwhile has no window and stays in `bay tree`
 until that dock is recovered or `bay edit --dock` runs in it.
 
+After tmux has restarted and before recovery has saved, the pane and window
+IDs in the record can name panes of other bays. In that time `bay close`
+and `bay surface close` are refused for a bay or surface whose panes bay
+cannot show to be its own: they exit non-zero with an error that begins
+`not closing`, and change neither tmux nor the record. `bay close --all`,
+`--done` and `--clean` list such a bay as skipped. `bay surface new --split`
+opens a window of its own, and a rename leaves tmux window names alone.
+Run `bay recover`, or wait for it to finish, and close again. A bay made
+after the restart can be closed as usual. When tmux does not answer the
+check, the close is refused in the same way and the error says that tmux
+did not answer; try again.
+
+`bay dock close` checks every bay first and is refused, with nothing
+changed, when one is refused. `bay dock close --force` kills the dock's
+session by name; a bay whose panes bay cannot show to be its own is archived
+with `kept: true` and `kept_holds` (what its worktree holds that is nowhere
+else), its worktree and branch are kept, and a line on stderr names it, its
+worktree path and what it holds.
+
 #### `bay doctor`
 
 Health checks: config validity, dock checkout accessibility, agent availability,
@@ -1555,7 +1574,8 @@ in dock checkouts, and (when `[describe]` is enabled) auto-description
 summarizer health: it warns after three consecutive summarizer failures,
 with the last error. It also warns when bay cannot tell whether a dock's
 session is its own, or cannot read tmux's panes, and so leaves the records of
-closed panes in place. If bay descriptions stop appearing, run this first.
+closed panes in place, and when a dock's tmux session is not the one bay
+recorded. If bay descriptions stop appearing, run this first.
 
 #### `bay prepare [id] [--wait] [--timeout DURATION] [--log] [--follow] [--retry] [--kill]`
 

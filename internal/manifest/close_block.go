@@ -15,6 +15,8 @@ const (
 	BlockUnchecked = "unchecked" // submodule repositories, which are not looked into
 	BlockPR        = "pr"        // an open PR holds the commits
 	BlockSession   = "session"   // a session is working, or may be
+	BlockPanes     = "panes"     // the bay's tmux panes are not shown to be its own
+	BlockTmux      = "tmux"      // tmux did not answer whether they are
 	BlockError     = "error"     // a check could not be made, or the close failed
 )
 
@@ -22,7 +24,7 @@ const (
 // its item was closed.
 type CloseBlock struct {
 	Kind   string `json:"kind"`
-	Detail string `json:"detail,omitempty"` // on BlockSession and BlockError, what was found
+	Detail string `json:"detail,omitempty"` // on BlockSession, BlockPanes, BlockTmux and BlockError, what was found
 	Files  int    `json:"files,omitempty"`
 	// FileNames names the uncommitted files, one to a line.
 	FileNames string `json:"file_names,omitempty"`
@@ -83,13 +85,18 @@ func (b *CloseBlock) Short() string {
 			return b.Detail
 		}
 		return "session working"
+	case BlockPanes:
+		return "panes not bay's"
+	case BlockTmux:
+		return "tmux no answer"
 	}
 	return "check failed"
 }
 
 // NeedsPerson reports whether only the person can settle the reason.
 func (b *CloseBlock) NeedsPerson() bool {
-	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits || b.Kind == BlockIgnored || b.Kind == BlockLeft || b.Kind == BlockDoing || b.Kind == BlockUnchecked)
+	return b != nil && (b.Kind == BlockFiles || b.Kind == BlockCommits || b.Kind == BlockIgnored || b.Kind == BlockLeft || b.Kind == BlockDoing || b.Kind == BlockUnchecked ||
+		b.Kind == BlockPanes || b.Kind == BlockTmux)
 }
 
 // Same reports whether two reasons are equal; either may be nil.

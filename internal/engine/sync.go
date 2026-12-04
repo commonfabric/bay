@@ -87,8 +87,8 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		if !exists {
 			continue
 		}
-		marker, _ := e.Tmux.GetSessionOption(dock.Name, sessionIDOption)
-		if marker == "" {
+		marker, err := e.Tmux.GetSessionOption(dock.Name, sessionIDOption)
+		if err == nil && marker == "" {
 			id := newSessionID()
 			if err := e.Tmux.SetSessionOption(dock.Name, sessionIDOption, id); err == nil {
 				legacyBackfill[dock.Name] = id
@@ -405,7 +405,7 @@ func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate) 
 			newName := uniqueBayName(dock, bay, abbreviateBranch(update.branch))
 			if newName != bay.Name {
 				bay.Name = newName
-				e.updateWindowNames(bay, "")
+				e.updateWindowNames(bayOwner(dock, bay), bay, "")
 				changed = true
 			}
 		}

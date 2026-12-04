@@ -115,7 +115,7 @@ func (e *Engine) DockEditorAdd(dockName, editorCmd, editPath string) error {
 			}
 		}
 		cmd := fullCmd
-		dock.AddDockSurface(manifest.Surface{
+		editor := manifest.Surface{
 			Name:    "edit",
 			Type:    manifest.SurfaceTypeEditor,
 			Backend: manifest.SurfaceBackendTmux,
@@ -124,7 +124,11 @@ func (e *Engine) DockEditorAdd(dockName, editorCmd, editPath string) error {
 				PaneID:   paneID,
 				WindowID: winID,
 			},
-		})
+		}
+		if id, err := dock.AddDockSurface(editor); err == nil {
+			editor.ID = id
+			e.stampPane("", &editor)
+		}
 		return nil
 	})
 }

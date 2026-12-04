@@ -182,6 +182,17 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 		c.finishRemoval(dock, bay, item, block)
 		return
 	}
+	// Whether the bay's panes are its own is asked before what runs in
+	// them, and before git and the remote are asked.
+	if err := c.Engine.CloseRefused(dock.Name, bay.ID); err != nil {
+		if refused := (*engine.NotOwnerError)(nil); errors.As(err, &refused) {
+			// What git found before does not hold back the look after
+			// the refusal ends.
+			c.checks[key] = backoff{}
+			block(refused.Block())
+			return
+		}
+	}
 	// A bay kept for a session that works or starts is asked about its
 	// sessions before git is read, so that git runs only once they stop.
 	if bay.CloseBlocked != nil && endsSoon(bay.CloseBlocked) {
@@ -265,6 +276,10 @@ func (c *Cleaner) close(it engine.ItemClose, item docket.Item, block func(*manif
 	}
 	if kept := (*keptBay)(nil); errors.As(err, &kept) {
 		block(kept.block)
+		return
+	}
+	if refused := (*engine.NotOwnerError)(nil); errors.As(err, &refused) {
+		block(refused.Block())
 		return
 	}
 	block(&manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()})

@@ -1,7 +1,10 @@
 // Package tmux provides an interface for tmux operations needed by bay.
 package tmux
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // Interface defines tmux operations that bay needs.
 type Interface interface {
@@ -9,6 +12,10 @@ type Interface interface {
 	HasSession(name string) (bool, error)
 	NewSession(name string) error
 	KillSession(name string) error
+	// KillSessionOf is KillSession when the session has the owner's ID, or
+	// one of the owner's panes. The error is ErrNotOwner when it has
+	// neither.
+	KillSessionOf(o Owner) error
 	RenameSession(oldName string, newName string) error
 	ListSessions() ([]Session, error)
 	SetSessionOption(session string, option string, value string) error
@@ -23,6 +30,19 @@ type Interface interface {
 	// session's current one.
 	NewWindowInBackground(session string, name string, cwd string) (string, error)
 	KillWindow(windowID string) error
+	// KillWindowOf kills the window when it is the owner's, and reports
+	// whether it did. The check and the kill are one tmux command. The
+	// error is ErrNotOwner when nothing shows the window to be the owner's.
+	// With the owner's ID on the session, a window the session does not
+	// have is not an error.
+	KillWindowOf(o Owner, windowID string) (bool, error)
+	// RenameWindowOf is RenameWindow with the checks of KillWindowOf.
+	RenameWindowOf(o Owner, windowID string, name string) (bool, error)
+	// SetWindowOptionOf is SetWindowOption with the checks of KillWindowOf.
+	SetWindowOptionOf(o Owner, windowID string, option string, value string) (bool, error)
+	// UnsetWindowOptionOf is UnsetWindowOption with the checks of
+	// KillWindowOf.
+	UnsetWindowOptionOf(o Owner, windowID string, option string) (bool, error)
 	RenameWindow(windowID string, name string) error
 	SetWindowOption(windowID string, option string, value string) error
 	UnsetWindowOption(windowID string, option string) error
@@ -42,6 +62,13 @@ type Interface interface {
 	// restore a closed root pane in place).
 	SplitWindow(targetID string, dir string, cwd string, before bool) (string, error)
 	KillPane(paneID string) error
+	// KillPaneOf is KillWindowOf for the pane of a window. It kills
+	// nothing when the window does not have the pane.
+	KillPaneOf(o Owner, windowID string, paneID string) (bool, error)
+	// SplitWindowOf is SplitWindow on the pane of a window, with the checks
+	// of KillPaneOf. With no pane ID it splits the window as SplitWindow
+	// does. It is an error when no pane was made.
+	SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error)
 	SendKeys(paneID string, keys string) error
 	CapturePane(paneID string, lines int) (string, error)
 	RespawnPane(paneID string, cwd string, command string) error
@@ -110,6 +137,36 @@ type Interface interface {
 	// Used to compute how much width is actually available for window tabs.
 	StatusReservedCells() (int, error)
 }
+
+// Owner is a session together with what shows that recorded pane and window
+// IDs name what was recorded. tmux gives the same IDs to other panes and
+// windows after a restart, so a recorded ID alone names nothing.
+//
+// A recorded ID is the owner's in either of two cases. The session still has
+// the SessionIDOption value that it had when the IDs were recorded. Or the
+// pane with a recorded ID, in the recorded window of the session, has the
+// PaneSurfaceOption value of the surface it was recorded for. A window is the
+// owner's by the first case, or by any pane recorded in it.
+type Owner struct {
+	Session string         // the session's name
+	ID      string         // its SessionIDOption value when the IDs were recorded, or ""
+	Panes   []RecordedPane // the recorded panes that can show a pane or window to be the owner's
+}
+
+// RecordedPane is the pane recorded for a surface.
+type RecordedPane struct {
+	WindowID string
+	PaneID   string
+	Stamp    string // the surface's PaneSurfaceOption value, or ""
+}
+
+// PaneSurfaceOption is the tmux option on a pane that names the surface the
+// pane was made for. A pane loses it only with the tmux server, so a pane
+// that has a surface's value is that surface's pane.
+const PaneSurfaceOption = "@bay-surface"
+
+// ErrNotOwner means that nothing shows the pane or window to be the owner's.
+var ErrNotOwner = errors.New("the tmux session is not the one that the IDs were recorded in")
 
 // Session represents a tmux session.
 type Session struct {

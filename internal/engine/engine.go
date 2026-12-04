@@ -5,6 +5,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"regexp"
 	"strings"
@@ -28,6 +29,9 @@ type Engine struct {
 	// CleanupProblem is why the last SyncAll left dead panes of some docks in
 	// the record, or "".
 	CleanupProblem string
+
+	// Stderr is where warnings go. Nil is os.Stderr.
+	Stderr io.Writer
 
 	// DocketState is docket's state directory, whose items are read when a
 	// bay number is given out. Empty reads none.
