@@ -108,8 +108,12 @@ func TestOutOfQuota(t *testing.T) {
 		{&transcript.Limit{Kind: "Fable", Resets: "3pm", Until: now.Add(6 * time.Hour)}, "until 3pm (Fable limit)"},
 		{&transcript.Limit{Kind: "weekly", Until: now.Add(30*time.Hour + 30*time.Minute)}, "until Nov 5 at 3:30pm (weekly limit)"},
 		{&transcript.Limit{Kind: "weekly", Until: now}, ""},
-		{&transcript.Limit{Kind: "weekly", Resets: "Smarch 3 at noon"}, "(weekly limit, resets Smarch 3 at noon)"},
-		{&transcript.Limit{Resets: "API Error: rate limited"}, "(Claude wrote: API Error: rate limited)"},
+		{&transcript.Limit{Kind: "weekly", Resets: "Smarch 3 at noon", At: now.Add(-time.Hour)}, "(weekly limit, resets Smarch 3 at noon)"},
+		{&transcript.Limit{Resets: "API Error: rate limited", At: now.Add(-6 * 24 * time.Hour)}, "(Claude wrote: API Error: rate limited)"},
+		// A notice whose reset cannot be read ends a week after it was written.
+		{&transcript.Limit{Kind: "weekly", Resets: "Smarch 3 at noon", At: now.Add(-transcript.LongestLimit)}, ""},
+		{&transcript.Limit{Resets: "API Error: rate limited", At: now.Add(-8 * 24 * time.Hour)}, ""},
+		{&transcript.Limit{Resets: "API Error: rate limited"}, ""},
 	} {
 		if got := outOfQuota(c.limit, now); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.limit, got, c.want)

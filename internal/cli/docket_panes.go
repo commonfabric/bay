@@ -118,17 +118,17 @@ func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]doc
 }
 
 // outOfQuota says until when a usage limit holds, as PaneFacts.OutOfQuota
-// does. It is empty when there is no limit, or the limit has reset.
+// does. It is empty when there is no limit, when the limit no longer holds
+// (transcript.Limit.End), and when when it ends is not known.
 func outOfQuota(limit *transcript.Limit, now time.Time) string {
-	switch {
-	case limit == nil:
+	if limit == nil || limit.End().IsZero() || !now.Before(limit.End()) {
 		return ""
+	}
+	switch {
 	case limit.Kind == "":
 		return "(Claude wrote: " + limit.Resets + ")"
 	case limit.Until.IsZero():
 		return "(" + limit.Kind + " limit, resets " + limit.Resets + ")"
-	case !now.Before(limit.Until):
-		return ""
 	}
 	return "until " + clockText(limit.Until.In(now.Location()), now) + " (" + limit.Kind + " limit)"
 }

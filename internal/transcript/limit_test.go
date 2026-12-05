@@ -1,8 +1,10 @@
 package transcript
 
 import (
+	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,10 +57,11 @@ func TestLastLimit(t *testing.T) {
 }
 
 // A notice of a form not known is still a limit, with its text and no
-// time.
+// reset time. It ends a week after it was written.
 func TestLastLimit_OtherText(t *testing.T) {
 	got := LastLimit(writeTranscript(t, limitLine("API Error: rate limited", "2026-11-04T16:10:35Z")))
-	if got == nil || got.Resets != "API Error: rate limited" || !got.Until.IsZero() {
+	at := time.Date(2026, 11, 4, 16, 10, 35, 0, time.UTC)
+	if got == nil || got.Resets != "API Error: rate limited" || !got.Until.IsZero() || !got.End().Equal(at.Add(LongestLimit)) {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -91,4 +94,59 @@ func mustZone(t *testing.T, name string) *time.Location {
 		t.Fatal(err)
 	}
 	return z
+}
+
+// Read backward in pieces, the lines are the file's lines, last first,
+// including lines longer than a piece and lines that cross pieces.
+func TestEachLineBackward(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	var lines []string
+	for range 60 {
+		n := rng.Intn(3 * limitChunk / 2)
+		if rng.Intn(4) == 0 {
+			n = rng.Intn(20)
+		}
+		lines = append(lines, strings.Repeat(string(rune('a'+rng.Intn(26))), n+1))
+	}
+	for _, text := range []string{strings.Join(lines, "\n") + "\n", strings.Join(lines, "\n"), "\n\n" + strings.Join(lines, "\n\n")} {
+		var got []string
+		eachLineBackward(strings.NewReader(text), int64(len(text)), func(line []byte) bool {
+			got = append(got, string(line))
+			return true
+		})
+		slices.Reverse(got)
+		if !slices.Equal(got, lines) {
+			t.Errorf("read %d lines, want %d; first differs at %d", len(got), len(lines), firstDiff(got, lines))
+		}
+	}
+	// It stops when fn says so.
+	calls := 0
+	text := strings.Join(lines, "\n")
+	eachLineBackward(strings.NewReader(text), int64(len(text)), func([]byte) bool { calls++; return calls < 3 })
+	if calls != 3 {
+		t.Errorf("%d calls after fn said stop at the third", calls)
+	}
+}
+
+func firstDiff(a, b []string) int {
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return min(len(a), len(b))
+}
+
+// A notice found behind entries longer than a piece is still found, and a
+// notice beyond the span read is not.
+func TestLastLimit_BehindLongEntries(t *testing.T) {
+	notice := limitLine("You've hit your weekly limit · resets 2am (America/Los_Angeles)", "2026-11-04T16:10:35Z")
+	long := `{"type":"api-request-blob","body":"` + strings.Repeat("x", 3*limitChunk) + `"}`
+	if got := LastLimit(writeTranscript(t, userLine, notice, long, long, durationLine)); got == nil || got.Kind != "weekly" {
+		t.Errorf("got %+v", got)
+	}
+	huge := `{"type":"api-request-blob","body":"` + strings.Repeat("x", limitTailBytes) + `"}`
+	if got := LastLimit(writeTranscript(t, notice, huge)); got != nil {
+		t.Errorf("beyond the span read: %+v", got)
+	}
 }

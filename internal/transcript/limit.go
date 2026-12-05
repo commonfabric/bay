@@ -23,11 +23,30 @@ type Limit struct {
 	// Until is when the limit resets. It is zero when Resets cannot be
 	// read.
 	Until time.Time
+	// At is when Claude wrote the notice. It is zero when the transcript
+	// does not say.
+	At time.Time
+}
+
+// LongestLimit is the longest time a usage limit lasts. The longest of
+// Claude's limits is weekly.
+const LongestLimit = 7 * 24 * time.Hour
+
+// End is when the limit no longer holds: Until, or, when Until cannot be
+// read, LongestLimit after the notice. It is zero when neither is known.
+func (l *Limit) End() time.Time {
+	if !l.Until.IsZero() || l.At.IsZero() {
+		return l.Until
+	}
+	return l.At.Add(LongestLimit)
 }
 
 // limitTailBytes bounds how much of a transcript's end LastLimit reads
 // to find its last message.
 const limitTailBytes = 8 << 20
+
+// limitChunk is how much LastLimit reads at a time, from the end back.
+const limitChunk = 64 << 10
 
 // limitText is Claude's notice of a usage limit, such as "You've hit your
 // weekly limit · resets Nov 6 at 2am (America/Los_Angeles)".
@@ -52,16 +71,8 @@ func LastLimit(path string) *Limit {
 	if err != nil {
 		return nil
 	}
-	start := max(info.Size()-limitTailBytes, 0)
-	tail := make([]byte, info.Size()-start)
-	if _, err := io.ReadFull(io.NewSectionReader(f, start, int64(len(tail))), tail); err != nil {
-		return nil
-	}
-	lines := bytes.Split(tail, []byte("\n"))
-	if start > 0 {
-		lines = lines[1:] // the first is cut
-	}
-	for i := len(lines) - 1; i >= 0; i-- {
+	var limit *Limit
+	eachLineBackward(f, info.Size(), func(line []byte) bool {
 		var entry struct {
 			Type      string `json:"type"`
 			Error     string `json:"error"`
@@ -70,15 +81,48 @@ func LastLimit(path string) *Limit {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(lines[i], &entry) != nil || (entry.Type != "user" && entry.Type != "assistant") {
-			continue
+		if json.Unmarshal(line, &entry) != nil || (entry.Type != "user" && entry.Type != "assistant") {
+			return true
 		}
-		if entry.Type != "assistant" || entry.Error != "rate_limit" {
-			return nil
+		if entry.Type == "assistant" && entry.Error == "rate_limit" {
+			limit = parseLimit(claudeText(entry.Message.Content), parseTime(entry.Timestamp))
 		}
-		return parseLimit(claudeText(entry.Message.Content), parseTime(entry.Timestamp))
+		return false
+	})
+	return limit
+}
+
+// eachLineBackward calls fn with each whole line of the file's last
+// limitTailBytes, the last line first, until fn returns false. It reads
+// limitChunk bytes at a time. A line cut by the start of that span is not
+// given.
+func eachLineBackward(r io.ReaderAt, size int64, fn func([]byte) bool) {
+	floor := max(size-limitTailBytes, 0)
+	var rest []byte // the start of a line whose beginning is not read yet
+	for pos := size; pos > floor; {
+		start := max(pos-limitChunk, floor)
+		chunk := make([]byte, pos-start, int(pos-start)+len(rest))
+		if _, err := r.ReadAt(chunk, start); err != nil && err != io.EOF {
+			return
+		}
+		chunk = append(chunk, rest...)
+		pos = start
+		for {
+			i := bytes.LastIndexByte(chunk, '\n')
+			if i < 0 {
+				break
+			}
+			if line := chunk[i+1:]; len(line) > 0 && !fn(line) {
+				return
+			}
+			chunk = chunk[:i]
+		}
+		rest = chunk
+		if pos == 0 && len(rest) > 0 {
+			fn(rest)
+			return
+		}
 	}
-	return nil
 }
 
 // parseLimit reads Claude's notice of a usage limit, written at the time
@@ -86,9 +130,9 @@ func LastLimit(path string) *Limit {
 func parseLimit(text string, at time.Time) *Limit {
 	m := limitText.FindStringSubmatch(strings.TrimSpace(text))
 	if m == nil {
-		return &Limit{Resets: strings.TrimSpace(text)}
+		return &Limit{Resets: strings.TrimSpace(text), At: at}
 	}
-	return &Limit{Kind: m[1], Resets: m[2], Until: resetTime(m[2], at)}
+	return &Limit{Kind: m[1], Resets: m[2], Until: resetTime(m[2], at), At: at}
 }
 
 // resetTime is the first time at or after at that the Resets text names,

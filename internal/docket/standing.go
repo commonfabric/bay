@@ -106,18 +106,33 @@ func (f Facts) paneNamed(ref string) bool {
 
 // bayNeeds says what in the bay ref waits for the person, each part
 // naming who: session is the words for the bay's session, such as "its
-// session" or "the session in labs/b3". When the bay has several agent
-// panes, each part names its pane. A pane out of quota is said to be so,
-// in place of its other parts. What the bay's facts say and no pane's
-// do (a state set on the bay, a bell) is said of the bay's session.
+// session" or "the session in labs/b3".
+//
+// A bay with one agent pane or none reads as one session: an agent out of
+// quota is said to be so; otherwise a state that waits for the person
+// takes the place of "stopped and waits for input".
+//
+// When the bay has several agent panes, each part names its pane, and an
+// agent out of quota is said to be so in place of its other parts. What
+// the bay's facts say and no pane's do (a state set on the bay, a bell) is
+// said of the bay's session.
 func bayNeeds(ref, session string, f Facts) []string {
+	panes := f.Panes[ref]
+	if !f.paneNamed(ref) {
+		switch state := f.States[ref]; {
+		case len(panes) == 1 && panes[0].OutOfQuota != "":
+			return []string{session + " is out of quota " + panes[0].OutOfQuota}
+		case lifecycle[state] == MarkNeedsYou:
+			return []string{session + " is " + stateMeaning(state)}
+		case f.Waiting[ref]:
+			return []string{session + " stopped and waits for input"}
+		}
+		return nil
+	}
 	var needs []string
 	statesOnPanes, waitingOnPane := false, false
-	for _, p := range f.Panes[ref] {
-		who := session
-		if f.paneNamed(ref) {
-			who = sessionInPane(ref, session, p.Name)
-		}
+	for _, p := range panes {
+		who := sessionInPane(ref, session, p.Name)
 		statesOnPanes = statesOnPanes || p.State != ""
 		waitingOnPane = waitingOnPane || p.Waiting || p.OutOfQuota != ""
 		switch {
