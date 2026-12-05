@@ -1681,7 +1681,7 @@ func installReadySignaling(reader *bufio.Reader) {
 		fmt.Printf("Other hooks are set at the index bay uses (%s), so setup leaves them and does not set bay's there: %s. If one is bay's own line written differently, delete it and run setup again.\n", strconv.Itoa(tmux.ClearWaitingHookIndex), strings.Join(slices.Compact(taken), ", "))
 	}
 	if other := unrecognisedWaitingHooks(tmuxContent); len(other) > 0 {
-		fmt.Printf("These lines in %s set hooks that change @bay-waiting, and setup leaves them as they are. If one is an old hook of bay's written differently, remove it:\n  %s\n", tmuxPath, strings.Join(other, "\n  "))
+		fmt.Printf("These lines in %s set hooks that change @bay-waiting, and setup leaves them as they are, and leaves the running tmux server's hooks of those names. If one is an old hook of bay's written differently, remove it:\n  %s\n", tmuxPath, strings.Join(other, "\n  "))
 	}
 	switch {
 	case !tmuxSupportsClearHooksFn():
@@ -2586,11 +2586,29 @@ func writeTmuxClearHook() error {
 	return applyServerHookChanges()
 }
 
+// setHookName is the name of the hook that a set-hook line sets, without
+// its index.
+func setHookName(line string) string {
+	fields := strings.Fields(line)
+	for i := 1; i < len(fields); i++ {
+		switch {
+		case fields[i] == "-t":
+			i++
+		case strings.HasPrefix(fields[i], "-"):
+		default:
+			name, _, _ := strings.Cut(fields[i], "[")
+			return name
+		}
+	}
+	return ""
+}
+
 // serverHookChanges are the lines of tmux configuration that bring the
 // running tmux server's hooks up to date: each hook that one of
 // staleClearWaitingHooks set is removed by its index, and each of
 // bayClearWaitingHooks the server lacks is set. A hook of the person's own
-// is left alone; one at bay's index is returned in taken, and bay's hook
+// is left alone, and so is every hook of a name that a line of
+// unrecognisedWaitingHooks in tmux.conf sets; one at bay's index is returned in taken, and bay's hook
 // is then not set there. Both are none when no server runs or its hooks
 // cannot be read.
 func serverHookChanges() (changes, taken []string) {
@@ -2610,6 +2628,13 @@ func serverHookChanges() (changes, taken []string) {
 	for _, line := range bayClearWaitingHooks {
 		current[tmux.ClearWaitingHookShown(line)] = true
 	}
+	// A hook that tmux.conf sets with a line of the person's own may print
+	// as one of the stale lines does, so no hook of that name is removed.
+	_, conf := loadTmuxConf()
+	kept := map[string]bool{}
+	for _, line := range unrecognisedWaitingHooks(conf) {
+		kept[setHookName(line)] = true
+	}
 	shown := map[string]string{} // slot to command
 	for _, line := range strings.Split(hooks, "\n") {
 		line = strings.TrimSpace(line)
@@ -2619,7 +2644,7 @@ func serverHookChanges() (changes, taken []string) {
 		}
 		shown[slot] = command
 		name, _, _ := strings.Cut(slot, "[")
-		if stale[name+" "+command] && !current[line] {
+		if stale[name+" "+command] && !current[line] && !kept[name] {
 			changes = append(changes, "set-hook -gu "+slot)
 		}
 	}

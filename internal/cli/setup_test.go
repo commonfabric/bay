@@ -1744,6 +1744,39 @@ func TestServerHookChanges_KeepsTheCurrentHooks(t *testing.T) {
 	}
 }
 
+// On the running server, a hook that prints as a stale line of bay's is
+// kept when tmux.conf sets a hook of that name with a line of the person's
+// own, at whatever index; with no such line it is removed.
+func TestServerHookChanges_KeepsHooksTmuxConfSets(t *testing.T) {
+	mine := []string{
+		`set-hook -g after-select-pane[5] 'set-option -pu @bay-waiting'`,
+		`set-hook -t main after-select-window 'set-option -wu @bay-waiting'`,
+	}
+	setupTestHome(t, bayHooksMarker+"\n"+strings.Join(mine, "\n")+"\n")
+	if err := applyServerHookChanges(); err != nil {
+		t.Fatal(err)
+	}
+	serverHooks["after-select-pane[5]"] = "set-option -pu @bay-waiting"
+	serverHooks["after-select-window[2]"] = "set-option -uw @bay-waiting"
+	serverHooks["after-kill-pane[7]"] = `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`
+	changes, _ := serverHookChanges()
+	if want := []string{"set-hook -gu after-kill-pane[7]"}; !reflect.DeepEqual(changes, want) {
+		t.Errorf("changes %q; want %q", changes, want)
+	}
+}
+
+func TestSetHookName(t *testing.T) {
+	for line, want := range map[string]string{
+		`set-hook -g after-select-pane[5] 'x'`:   "after-select-pane",
+		`set-hook -ag -t main pane-focus-in "x"`: "pane-focus-in",
+		`set-hook after-kill-pane 'x'`:           "after-kill-pane",
+	} {
+		if got := setHookName(line); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+}
+
 // Lines that set hooks naming @bay-waiting and that setup does not
 // recognise are listed; bay's lines, current and stale, are not.
 func TestUnrecognisedWaitingHooks(t *testing.T) {
