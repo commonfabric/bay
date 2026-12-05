@@ -4,6 +4,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,9 @@ func writeTranscript(t *testing.T, lines ...string) string {
 	return path
 }
 
+// testNow is after every notice in these tests.
+var testNow = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
 const (
 	userLine      = `{"type":"user","message":{"role":"user","content":"go on"},"timestamp":"2026-11-04T16:00:00Z"}`
 	assistantLine = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]},"timestamp":"2026-11-04T16:01:00Z"}`
@@ -38,20 +42,20 @@ func TestLastLimit(t *testing.T) {
 	la, _ := time.LoadLocation("America/Los_Angeles")
 	want := time.Date(2026, 11, 6, 2, 0, 0, 0, la)
 
-	got := LastLimit(writeTranscript(t, userLine, notice, durationLine, costLine, `{"type":"last-prompt"}`))
+	got := LastLimit(writeTranscript(t, userLine, notice, durationLine, costLine, `{"type":"last-prompt"}`), testNow)
 	if got == nil || got.Kind != "weekly" || got.Resets != "Nov 6 at 2am (America/Los_Angeles)" || !got.Until.Equal(want) {
 		t.Errorf("got %+v; want weekly until %s", got, want)
 	}
-	if got := LastLimit(writeTranscript(t, notice, durationLine, userLine)); got != nil {
+	if got := LastLimit(writeTranscript(t, notice, durationLine, userLine), testNow); got != nil {
 		t.Errorf("a prompt after the notice: %+v", got)
 	}
-	if got := LastLimit(writeTranscript(t, notice, assistantLine)); got != nil {
+	if got := LastLimit(writeTranscript(t, notice, assistantLine), testNow); got != nil {
 		t.Errorf("a reply after the notice: %+v", got)
 	}
-	if got := LastLimit(writeTranscript(t, userLine, assistantLine, durationLine)); got != nil {
+	if got := LastLimit(writeTranscript(t, userLine, assistantLine, durationLine), testNow); got != nil {
 		t.Errorf("no notice: %+v", got)
 	}
-	if got := LastLimit(filepath.Join(t.TempDir(), "gone.jsonl")); got != nil {
+	if got := LastLimit(filepath.Join(t.TempDir(), "gone.jsonl"), testNow); got != nil {
 		t.Errorf("no file: %+v", got)
 	}
 }
@@ -59,7 +63,7 @@ func TestLastLimit(t *testing.T) {
 // A notice of a form not known is still a limit, with its text and no
 // reset time. It ends a week after it was written.
 func TestLastLimit_OtherText(t *testing.T) {
-	got := LastLimit(writeTranscript(t, limitLine("API Error: rate limited", "2026-11-04T16:10:35Z")))
+	got := LastLimit(writeTranscript(t, limitLine("API Error: rate limited", "2026-11-04T16:10:35Z")), testNow)
 	at := time.Date(2026, 11, 4, 16, 10, 35, 0, time.UTC)
 	if got == nil || got.Resets != "API Error: rate limited" || !got.Until.IsZero() || !got.End().Equal(at.Add(LongestLimit)) {
 		t.Errorf("got %+v", got)
@@ -142,11 +146,48 @@ func firstDiff(a, b []string) int {
 func TestLastLimit_BehindLongEntries(t *testing.T) {
 	notice := limitLine("You've hit your weekly limit · resets 2am (America/Los_Angeles)", "2026-11-04T16:10:35Z")
 	long := `{"type":"api-request-blob","body":"` + strings.Repeat("x", 3*limitChunk) + `"}`
-	if got := LastLimit(writeTranscript(t, userLine, notice, long, long, durationLine)); got == nil || got.Kind != "weekly" {
+	if got := LastLimit(writeTranscript(t, userLine, notice, long, long, durationLine), testNow); got == nil || got.Kind != "weekly" {
 		t.Errorf("got %+v", got)
 	}
 	huge := `{"type":"api-request-blob","body":"` + strings.Repeat("x", limitTailBytes) + `"}`
-	if got := LastLimit(writeTranscript(t, notice, huge)); got != nil {
+	if got := LastLimit(writeTranscript(t, notice, huge), testNow); got != nil {
 		t.Errorf("beyond the span read: %+v", got)
+	}
+}
+
+// A notice dated after now is taken as written now, so a wrong clock in
+// the transcript cannot hold a pane out of quota for long.
+func TestLastLimit_NoticeFromTheFuture(t *testing.T) {
+	path := writeTranscript(t, limitLine("You've hit your weekly limit · resets Jan 10 at 2am (America/Los_Angeles)", "2027-12-31T00:00:00Z"))
+	got := LastLimit(path, testNow)
+	la, _ := time.LoadLocation("America/Los_Angeles")
+	if want := time.Date(2027, 1, 10, 2, 0, 0, 0, la); got == nil || !got.At.Equal(testNow) || !got.Until.Equal(want) {
+		t.Errorf("got %+v; want written at %s, until %s", got, testNow, want)
+	}
+	odd := LastLimit(writeTranscript(t, limitLine("API Error: rate limited", "2030-01-01T00:00:00Z")), testNow)
+	if odd == nil || !odd.End().Equal(testNow.Add(LongestLimit)) {
+		t.Errorf("an unreadable notice from the future: %+v", odd)
+	}
+}
+
+// A line many pieces long is copied once, when it is whole, so the bytes
+// allocated grow with its length and not with its square.
+func TestEachLineBackward_LongLineIsCopiedOnce(t *testing.T) {
+	long := strings.Repeat("x", limitTailBytes-limitChunk)
+	text := "a\n" + long + "\nb\n"
+	var got []int
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	eachLineBackward(strings.NewReader(text), int64(len(text)), func(line []byte) bool {
+		got = append(got, len(line))
+		return true
+	})
+	runtime.ReadMemStats(&after)
+	if !slices.Equal(got, []int{1, len(long), 1}) {
+		t.Errorf("line lengths %v", got)
+	}
+	// The pieces, then the joined line.
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > uint64(3*len(text)) {
+		t.Errorf("%d bytes allocated to read %d", allocated, len(text))
 	}
 }

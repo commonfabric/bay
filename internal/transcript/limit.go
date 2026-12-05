@@ -60,8 +60,9 @@ var limitReset = regexp.MustCompile(`^(?:([A-Z][a-z]{2} \d{1,2}) at )?(\d{1,2}(?
 // whose transcript is at path, when the conversation's last message, from
 // the person or from Claude, is Claude's notice of one. It returns nil
 // when it is not, when the file cannot be read, and when no message is
-// found in its last limitTailBytes.
-func LastLimit(path string) *Limit {
+// found in its last limitTailBytes. A notice dated after now is taken as
+// written now.
+func LastLimit(path string, now time.Time) *Limit {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -85,7 +86,11 @@ func LastLimit(path string) *Limit {
 			return true
 		}
 		if entry.Type == "assistant" && entry.Error == "rate_limit" {
-			limit = parseLimit(claudeText(entry.Message.Content), parseTime(entry.Timestamp))
+			at := parseTime(entry.Timestamp)
+			if at.After(now) {
+				at = now
+			}
+			limit = parseLimit(claudeText(entry.Message.Content), at)
 		}
 		return false
 	})
@@ -98,29 +103,36 @@ func LastLimit(path string) *Limit {
 // given.
 func eachLineBackward(r io.ReaderAt, size int64, fn func([]byte) bool) {
 	floor := max(size-limitTailBytes, 0)
-	var rest []byte // the start of a line whose beginning is not read yet
+	// rest is the end of a line whose beginning is not read yet, as the
+	// pieces read, first to last. They are joined once the line is whole.
+	var rest [][]byte
 	for pos := size; pos > floor; {
 		start := max(pos-limitChunk, floor)
-		chunk := make([]byte, pos-start, int(pos-start)+len(rest))
+		chunk := make([]byte, pos-start)
 		if _, err := r.ReadAt(chunk, start); err != nil && err != io.EOF {
 			return
 		}
-		chunk = append(chunk, rest...)
 		pos = start
 		for {
 			i := bytes.LastIndexByte(chunk, '\n')
 			if i < 0 {
 				break
 			}
-			if line := chunk[i+1:]; len(line) > 0 && !fn(line) {
+			line := chunk[i+1:]
+			if len(rest) > 0 {
+				line = bytes.Join(append([][]byte{line}, rest...), nil)
+				rest = nil
+			}
+			if len(line) > 0 && !fn(line) {
 				return
 			}
 			chunk = chunk[:i]
 		}
-		rest = chunk
-		if pos == 0 && len(rest) > 0 {
-			fn(rest)
-			return
+		rest = append([][]byte{chunk}, rest...)
+	}
+	if floor == 0 {
+		if line := bytes.Join(rest, nil); len(line) > 0 {
+			fn(line)
 		}
 	}
 }

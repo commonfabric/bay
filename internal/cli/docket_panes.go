@@ -109,7 +109,7 @@ func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]doc
 				f.Waiting = marks.panes[p.pane] || (marks.bells[p.window] && inWindow[p.window] == 1)
 			}
 			if p.transcript != "" {
-				f.OutOfQuota = outOfQuota(b.limits.read(p.transcript), now)
+				f.OutOfQuota = outOfQuota(b.limits.read(p.transcript, now), now)
 			}
 			facts[ref] = append(facts[ref], f)
 		}
@@ -156,7 +156,7 @@ type limitRead struct {
 	limit *transcript.Limit
 }
 
-func (c *limitCache) read(path string) *transcript.Limit {
+func (c *limitCache) read(path string, now time.Time) *transcript.Limit {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil
@@ -167,7 +167,7 @@ func (c *limitCache) read(path string) *transcript.Limit {
 	if *c == nil {
 		*c = limitCache{}
 	}
-	limit := transcript.LastLimit(path)
+	limit := transcript.LastLimit(path, now)
 	(*c)[path] = limitRead{size: info.Size(), mod: info.ModTime(), limit: limit}
 	return limit
 }
