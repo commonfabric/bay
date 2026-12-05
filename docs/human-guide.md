@@ -319,7 +319,10 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 #### Starting a session for an item
 
 `bay start <item>` creates a bay for an open item or area that has no
-primary bay, and starts an agent that begins from the item's record. The
+primary bay, and starts an agent that begins from the item's record.
+An agent started on an area is told to follow the role in
+`~/.config/agent-instructions/area-session.md`; while that file is missing,
+it gets an item's first instruction and `bay start` says so. The
 window you are in stays. It also works for an item whose last bay was
 closed; the new bay begins at the default branch as last fetched, or with
 `--branch <branch>` at a branch the closed bay left. `bay start --show <item>` prints what the
@@ -1580,6 +1583,7 @@ Keys on a status page:
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
+| `t` | On an area's page or the desk's: type a message to its session, as `bay docket tell` does. `Esc` gives up the line |
 
 `bay docket status <item> --closing` shows what closing an item would
 ignore: its open questions and trials in full.
@@ -1597,6 +1601,64 @@ prompt such as a permission question, or when its input box holds text
 you typed. A dim suggestion in the input box is not typed text; typing
 replaces it. In those cases the answer waits in docket for the session
 to read.
+
+#### An area's session
+
+An area, and the desk, can have an agent session of its own, which you
+talk to about the items beneath it. Its role is written in
+`~/.config/agent-instructions/area-session.md`. The session is the agent
+in the area's primary bay; the desk's is the desk window. Under the mark,
+an area's page and the desk's page show one line for the session and,
+when there are any, the number of reports from items that it has not yet
+handled:
+
+    area session: waiting, active 4m ago
+    3 reports
+
+`t` on the page, or `bay docket tell <area> "<text>"` anywhere, gives the
+session a message. It never closes a session:
+
+- when Claude runs in a pane of the area's bay (in a surface of any
+  type, or a pane split by hand), the message is typed into it, as an
+  answer's line is. It is not typed into an input box that holds your
+  text, a pane in tmux's copy mode, input in any vim mode but insert
+  mode, or a session showing a question. When several panes run Claude,
+  the one in the surface named `agent` gets it;
+- when none runs, a session is started with your message: an agent in
+  the area's bay, or a new bay in the dock `bay start` would offer;
+- the desk is told when its window exists, and started when it does not;
+- when bay cannot tell whether the area has a session (a pane that is
+  not live, or another agent such as Codex), nothing is told or started.
+
+An old session is told like any other; the page shows how long ago it was
+last active. To start afresh instead, close the old session by hand (for
+example `bay surface close agent --bay <bay>`), then press `t`.
+
+A message that begins with `/` or `!` is refused, because the session
+would run it as a command. So is a message with a control character or a
+line break.
+
+Each message is given by a `bay docket tell` process of its own, so
+choosing another row while it runs does not stop it. If that process is
+stopped part-way, the page starts it again. The new run checks whether
+the message arrived before giving it, so the message is not given
+twice. Messages to one area
+are given one at a time. Under the session's line the page shows what
+came of the last message, such as `message of 10:42: told the session in
+bay/b12`, or `message of 10:42 not given: ...; t types it again`. In that
+case `t` starts the line with the message, so it is not lost, and what you
+send from it takes that message's place. A message that may have arrived
+(`may not have arrived: ...`) is not offered again: look at the session
+first. The page also counts other messages of the last day that were not
+delivered; they are listed in `~/.local/share/bay/area-tell/<area>.log`. While the
+role file is missing, `t` sends nothing and says where the draft is.
+
+Reports need a docket that has the `report` command (on docket's
+`area-reports` branch until it lands). Items tell their area about something that needs it with `docket report
+<item> "<text>"`; the area's session reads them with `docket reports
+<area>`. `docket set <area> --start-on-report on` makes each report run
+`bay docket tell` for the area, so that a session starts; it is off by
+default.
 
 `bay docket status <item>` shows the same page in any terminal, and prints
 it when its output is not a terminal.

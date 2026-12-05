@@ -907,6 +907,10 @@ original and when its item closes; longer conversations are fine.
 
 Start a session for a docket item: create its bay, without leaving the
 current window, and start an agent that begins from the item's record.
+The agent says where the work stands and continues it, asking Mike only for
+a design decision the record does not settle, a trial, or a blocker. On an
+area, the agent is told to follow `~/.config/agent-instructions/area-session.md`
+when that file exists, and gets the item's instruction otherwise.
 
 ```
 bay start view-search               # create the bay and start the agent
@@ -1242,6 +1246,54 @@ it as on an answer given in the session. An answer that accepts a
 recommendation reads `Accepted the recommendation: <its words>`. An entry
 records the bay it came from when it is asked with `docket ask`; for an
 older entry, `docket claim <item> <id>` run from the bay records it.
+
+#### `bay docket tell [--from mike|docket|agent] [--id <id>] <area> <text>`
+
+Give a line to the session of a docket area, or of the desk when the area
+is `_root`. It exits 0 only when exactly one session holds the line, and
+prints what was done. It never closes a session.
+
+- When Claude runs in a pane of the area's primary bay's windows, the
+  line is typed into it. Every pane of those windows counts, whether or
+  not bay records a surface for it. When several run Claude, the one in
+  the surface named `agent` gets it; otherwise it is an error naming the
+  panes. Nothing is typed into a session showing a prompt, an input box
+  holding typed text, a pane in tmux's copy mode, or input in any vim
+  mode but insert mode.
+- When none runs, a session is started with the area's first instruction
+  and the line: an agent surface in the bay, or a new bay with `bay
+  start`. For the desk, `docket desk`. It then waits up to 90 seconds for
+  the session to hold the line. When it does not, nothing is closed, and
+  the outcome says the line may not have arrived.
+- When bay cannot tell whether the area has a session (a recorded pane is
+  not live, or an agent surface runs another program), it refuses and
+  starts nothing.
+
+A line that begins with `/` or `!`, or holds a control character or line
+break, is refused. `--from` says who wrote the line; a new session's first
+instruction says so, and only `mike` is presented as Mike's message.
+Messages to one area are given one at a time. `--id` names a message: a
+rerun of an id that was given, or may have arrived, gives nothing, and a
+rerun of one that was not given gives it again. Each change to a message
+is a JSON line in `~/.local/share/bay/area-tell/<area>.log` (`id`, `area`,
+`text`, `from`, `at`, `pid`, `done`, `ok`, `unsure`, `note`, and `attempt`
+while it is being given); a message's state is its last line, and
+messages leave the log after a day. When a run stopped part-way, the next
+run for the area first checks, from the session as found afresh, whether
+that message arrived, and gives it only when it can tell it did not. A
+stopped message sent more than ten minutes ago is never given. The
+status page reads that log. It refuses while
+`~/.config/agent-instructions/area-session.md` is missing. The person runs
+it with `t` on an area's status page; docket runs it with `--from docket`
+for `docket report` when the area has `--start-on-report on`.
+
+An area's session follows that file. It reads the reports items send it
+with `docket reports <area>`, and marks each one with
+`docket handled <area> <id> "<what was done>"`. An item's session tells its
+area about something that needs it, such as being ready for review or
+stalled, with `docket report <item> "<text>"`. These docket commands, and
+`--start-on-report`, need a docket that has them; until docket's
+`area-reports` branch lands, the installed docket rejects them.
 
 #### `bay docket check [dock/bay...] [--show] [--force]`
 

@@ -134,6 +134,10 @@ type SurfaceAddOptions struct {
 	// at the root position (top/left) of the layout group.
 	RestoreLayoutGroup int
 
+	// Prompt is the first instruction of a claude or codex agent surface,
+	// or "" for none.
+	Prompt string
+
 	// Resume, when true, launches an agent surface with the agent's
 	// configured resume_args (e.g. `claude --continue`) so the prior
 	// session is picked up. Used by undo-close so restoring an agent
@@ -285,6 +289,10 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			rollbackSurface()
 			return err
 		}
+		if opts.Prompt != "" && !e.takesPrompt(agent) {
+			rollbackSurface()
+			return fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agent)
+		}
 	}
 
 	// Resolve agent args.
@@ -292,7 +300,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m2)
 
 	// Launch the surface process.
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, cmd, cwd, agentArgs, launchArgs, "", opts.Resume)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, cmd, cwd, agentArgs, launchArgs, opts.Prompt, opts.Resume)
 	if err != nil {
 		rollbackSurface()
 		return err
