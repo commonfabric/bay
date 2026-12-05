@@ -97,8 +97,9 @@ func findInBays(item docket.Item, missing, open map[string]bool, blocks map[stri
 }
 
 // statusPage builds the status page of the named item from docket's
-// files, bay's state file and tmux.
-func statusPage(stateDir, name string, width int, closing bool) (docket.Page, error) {
+// files, bay's state file and tmux. sent is the message this page last
+// gave to the session of its area, if any.
+func statusPage(stateDir, name string, width int, closing bool, sent tellStatus) (docket.Page, error) {
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
 		return docket.Page{}, err
@@ -131,6 +132,7 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 	if closing {
 		return docket.ClosingPage(src, name, width)
 	}
+	src.Session = pageSessionLines(stateDir, items, name, sent)
 	return docket.StatusPage(src, name, width)
 }
 
@@ -215,7 +217,7 @@ func runStatus(name string, closing bool) error {
 	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
-		page, err := statusPage(stateDir, name, 100, closing)
+		page, err := statusPage(stateDir, name, 100, closing, tellStatus{})
 		if err != nil {
 			return err
 		}
@@ -233,6 +235,15 @@ func runStatus(name string, closing bool) error {
 	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
 	view := docket.NewPageView(name)
+	tells := pageTells(stateDir, name, closing)
+	view.SetTells(tells)
+	// sent is the message this page last gave to the area's session. What
+	// came of it is read from the status bay docket tell writes.
+	var sent tellStatus
+	// offered is the message not given that t offers again. What is sent
+	// from the line t opens takes its place, under its id.
+	var offered tellStatus
+	continued := map[string]bool{}
 	// In the docket view the page's bar shows its keys only while the
 	// keyboard is on the right side, so the page asks for reports of the
 	// pane gaining and losing the keyboard.
@@ -252,11 +263,17 @@ func runStatus(name string, closing bool) error {
 	// at the next change.
 	build := func() {
 		width, _ := size()
-		page, err := statusPage(stateDir, name, width, closing)
+		page, err := statusPage(stateDir, name, width, closing, sent)
 		if err != nil {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}
 		view.SetPage(page)
+		if tells {
+			area := docket.Renamed(name, pageRenames(stateDir))
+			continueStopped(area, continued)
+			offered = pageMessages(area, sent, time.Now()).Offered
+			view.SetUnsent(offered.Text)
+		}
 	}
 	last := ""
 	draw := func() {
@@ -349,6 +366,22 @@ func runStatus(name string, closing bool) error {
 				width, _ := size()
 				out, _ := runDocket("show", name)
 				view.ShowRecord(plainLines(out, width-2))
+			case docket.PageTell:
+				// The message is given by a process of its own, so that
+				// the page's ending, as when another row is chosen, does
+				// not stop it part-way.
+				area := docket.Renamed(name, pageRenames(stateDir))
+				text := view.Request().Text
+				id := offered.ID
+				if id == "" || offered.Area != area {
+					id = newTellID()
+				}
+				sent = tellStatus{ID: id, Area: area, Text: text, From: fromMike, At: time.Now().Unix()}
+				if err := sendTell(area, text, sent.ID, fromMike); err != nil {
+					sent.Done, sent.Note = true, "bay docket tell could not be started: "+err.Error()
+				}
+				areaSessions.forget(area)
+				build()
 			}
 		case <-resized:
 			build()

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -48,23 +49,59 @@ func tellSession(ref, line string, find func(ref string) (pane, why string), tmu
 	if pane == "" {
 		return "no session in " + ref + " was told: " + why
 	}
-	screen, err := tmux("capture-pane", "-p", "-e", "-t", pane)
-	if err != nil {
-		return "no session in " + ref + " was told: " + err.Error()
-	}
-	switch box, typed := inputBox(screen); {
-	case !box:
-		return "the session in " + ref + " waits on a prompt, so it was not told; the answer waits in docket"
-	case typed:
-		return "the input box in " + ref + " holds typed text, so the session was not told; the answer waits in docket"
-	}
-	if _, err := tmux("send-keys", "-t", pane, "-l", line); err != nil {
-		return "no session in " + ref + " was told: " + err.Error()
-	}
-	if _, err := tmux("send-keys", "-t", pane, "Enter"); err != nil {
-		return "no session in " + ref + " was told: " + err.Error()
+	if why, ok := typeInto(pane, line, tmux); !ok {
+		return "the session in " + ref + " was not told, because " + why + "; the answer waits in docket"
 	}
 	return "told the session in " + ref
+}
+
+// vimMode matches the mode Claude Code's footer shows while its input
+// uses vim keys. Only insert mode takes typed text as text.
+var vimMode = regexp.MustCompile(`-- [A-Z][A-Z ]* --`)
+
+// typeInto types line into the Claude Code session in pane and presses
+// Enter, and reports whether it did; when it did not, why says why. It
+// types nothing into a session that is not plainly waiting for a line: a
+// pane in tmux's copy mode, a session showing a prompt instead of its
+// input box, an input box that holds typed text (a dim suggestion is not
+// typed text), or input in any vim mode but insert mode.
+func typeInto(pane, line string, tmux tmuxRunner) (why string, ok bool) {
+	screen, err := tmux("capture-pane", "-p", "-e", "-t", pane)
+	if err != nil {
+		return "its screen cannot be read: " + err.Error(), false
+	}
+	box, typed, below := inputBoxLines(screen)
+	switch {
+	case !box:
+		return "it waits on a prompt", false
+	case typed:
+		return "its input box holds typed text", false
+	}
+	for _, l := range below {
+		if m := vimMode.FindString(stripStyles(l)); m != "" && m != "-- INSERT --" {
+			return "its input is in vim's " + strings.ToLower(strings.Trim(m, "- ")) + " mode", false
+		}
+	}
+	mode, err := tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}")
+	if err != nil {
+		return "its pane cannot be read: " + err.Error(), false
+	}
+	if strings.TrimSpace(mode) == "1" {
+		return "its pane is in tmux's copy mode", false
+	}
+	// "--" ends tmux's options, so a line that begins with a dash is text.
+	// tmux takes an argument's final ";" as the end of a command, and
+	// "\;" as a ";".
+	if strings.HasSuffix(line, ";") {
+		line = strings.TrimSuffix(line, ";") + `\;`
+	}
+	if _, err := tmux("send-keys", "-t", pane, "-l", "--", line); err != nil {
+		return "typing failed: " + err.Error(), false
+	}
+	if _, err := tmux("send-keys", "-t", pane, "Enter"); err != nil {
+		return "Enter could not be pressed: " + err.Error(), false
+	}
+	return "", true
 }
 
 // findSessionPane returns the tmux pane of the Claude session in the bay
@@ -95,6 +132,13 @@ func findSessionPane(ref string) (pane, why string) {
 // text drawn without the dim style: a dim line is a suggestion that typing
 // replaces.
 func inputBox(screen string) (box, typed bool) {
+	box, typed, _ = inputBoxLines(screen)
+	return box, typed
+}
+
+// inputBoxLines is inputBox, and also returns the screen's lines below the
+// box's closing rule: the footer. below is nil when there is no box.
+func inputBoxLines(screen string) (box, typed bool, below []string) {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	plain := make([]string, len(lines))
 	for k, l := range lines {
@@ -112,14 +156,14 @@ func inputBox(screen string) (box, typed bool) {
 		if k+1 < end && strings.HasPrefix(plain[k+1], "❯") {
 			for _, l := range lines[k+1 : end] {
 				if undimmed(strings.Replace(l, "❯", "", 1)) != "" {
-					return true, true
+					return true, true, lines[end+1:]
 				}
 			}
-			return true, false
+			return true, false, lines[end+1:]
 		}
 		end = k
 	}
-	return false, false
+	return false, false, nil
 }
 
 // stripStyles removes the SGR escape sequences from s.

@@ -74,8 +74,8 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 	}
 
 	got, calls := run(tellScreen("\x1b[39m❯ \x1b[2mmerge it\x1b[0m"))
-	if got != "told the session in loom/b7" || len(calls) != 3 ||
-		strings.Join(calls[1], " ") != "send-keys -t %9 -l "+line || strings.Join(calls[2], " ") != "send-keys -t %9 Enter" {
+	if got != "told the session in loom/b7" || len(calls) != 4 ||
+		strings.Join(calls[2], " ") != "send-keys -t %9 -l -- "+line || strings.Join(calls[3], " ") != "send-keys -t %9 Enter" {
 		t.Errorf("a suggested box: %q %v", got, calls)
 	}
 	got, calls = run(tellScreen("\x1b[39m❯ wait"))
@@ -109,5 +109,45 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 	failing := func(args ...string) (string, error) { return "", errors.New("no such pane") }
 	if got := tellSession("loom/b7", line, find, failing); !strings.Contains(got, "no such pane") {
 		t.Errorf("tmux fails: %q", got)
+	}
+}
+
+func TestTypeIntoRefusesWhatIsNotWaitingForALine(t *testing.T) {
+	run := func(screen, mode, line string) (string, bool, [][]string) {
+		var calls [][]string
+		tmux := func(args ...string) (string, error) {
+			calls = append(calls, args)
+			switch args[0] {
+			case "capture-pane":
+				return screen, nil
+			case "display-message":
+				return mode + "\n", nil
+			}
+			return "", nil
+		}
+		why, ok := typeInto("%9", line, tmux)
+		return why, ok, calls
+	}
+	empty := tellScreen("\x1b[39m❯ ")
+	if why, ok, _ := run(empty, "1", "hello"); ok || !strings.Contains(why, "copy mode") {
+		t.Errorf("copy mode: %v %q", ok, why)
+	}
+	normal := empty + "  -- NORMAL -- ⏵⏵ auto mode on\n"
+	if why, ok, _ := run(normal, "0", "hello"); ok || !strings.Contains(why, "normal mode") {
+		t.Errorf("vim normal mode: %v %q", ok, why)
+	}
+	if why, ok, _ := run(empty+"  -- VISUAL LINE -- ⏵⏵ auto mode on\n", "0", "hello"); ok || !strings.Contains(why, "visual line mode") {
+		t.Errorf("vim visual line mode: %v %q", ok, why)
+	}
+	if _, ok, _ := run(empty+"  -- INSERT -- ⏵⏵ auto mode on\n", "0", "hello"); !ok {
+		t.Error("insert mode was refused")
+	}
+	_, ok, calls := run(empty, "0", "-R dash first")
+	if !ok || strings.Join(calls[2], " ") != "send-keys -t %9 -l -- -R dash first" {
+		t.Errorf("a leading dash: %v %q", ok, calls)
+	}
+	_, ok, calls = run(empty, "0", "ends with a semicolon;")
+	if !ok || calls[2][len(calls[2])-1] != `ends with a semicolon\;` {
+		t.Errorf("a trailing semicolon: %v %q", ok, calls)
 	}
 }
