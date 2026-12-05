@@ -1512,7 +1512,8 @@ those first sections is cut short. The page of an item has, from the top:
   A long State is whole further down, under "State, whole";
 - **Decide**: each open question, whole and in its parts: what is asked,
   the context, each option on its own lines, the recommendation, and the
-  keys that answer it. A question that leaves out a part `docket ask`
+  keys that answer it. A question asked with options shows the options
+  docket stored for it, and says when a restate changed them. A question that leaves out a part `docket ask`
   wants is shown as it was asked, with a line that says what it lacks. The
   questions that stop all work come first, then the oldest first. The
   first three are whole. The others are listed by what they ask, and are
@@ -1532,6 +1533,9 @@ those first sections is cut short. The page of an item has, from the top:
 - **Left**: what is left, in a line (`docket set <item> --remaining`);
 - **Finished recently**: the entries closed and the history lines of the
   last seven days.
+
+Each open entry is headed by its item and id, such as `restart q1`, which
+names the entry in any session.
 
 An area's page has the same first sections, and takes into them what the
 items beneath the area raise. From each child of the area it takes the
@@ -1570,6 +1574,7 @@ Keys on a status page:
 | `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
 | `a` | On a question: type your answer under it (`docket answer`). `Esc` gives up the line |
 | `y` | On a trial: accept it (`docket answer <item> <id> accepted`). On a question that gives a recommendation, which the bar shows: accept it (`docket answer <item> <id> "Accepted the recommendation: ..."`) |
+| option's label, `n` | On a question asked with options (`docket ask --option a "<words>" --option b "<words>"`): after `a` and `Enter`, or `y`, the bar shows each option's label and words and waits for one key. The option's label records the answer with that option (`docket answer --option "<label>: <words>"`, with the words shown; docket refuses them if the question's options are no longer those words); `n` records that the answer chose none of them (`--no-option`); `Esc` records nothing and shows the answer in a notice. When the question is closed elsewhere first, or reworded so that its options change, nothing is recorded and a notice says so |
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
 | `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
 | `o` | Show the item's whole record; `o` again returns |

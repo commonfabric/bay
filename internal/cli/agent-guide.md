@@ -1221,7 +1221,14 @@ with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on
 the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
 `docket answer`, `a` and `y` run `docket answer`, and `c` runs
-`docket clear`.
+`docket clear`. On a question asked with options
+(`docket ask <item> "<question>" --option a "<words>" --option b "<words>"`),
+the page shows the stored options, and `a` and `y` first ask which option
+the answer chose; `docket answer` records it with
+`--option "<label>: <words>"`, giving the words the page showed, or
+`--no-option`. The page does not look for options in a question's text
+to answer it. Each
+entry's line names its item and id, such as `restart q1`.
 
 After the person answers or reverses an entry on the page, the page types
 one line into the Claude session of the bay the entry came from, or of
