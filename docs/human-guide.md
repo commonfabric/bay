@@ -2067,17 +2067,45 @@ permission.
 want to know — not because it's blocked, but so you can review and move
 on. `bay setup` installs hooks for any agent it finds on your PATH:
 
-- Claude Code: `Stop` hook in `~/.claude/settings.json`.
+- Claude Code: `Stop` hook in `~/.claude/settings.json`, and a
+  `UserPromptSubmit` hook that removes the mark when Claude receives a
+  prompt.
 - Antigravity: `Stop` hook in `~/.gemini/config/hooks.json`.
 - Codex: `notify` entry in `~/.codex/config.toml`.
 
-The hooks set `@bay-waiting=1` on the agent's tmux window without
-emitting a terminal bell, so they're silent on the focused window and
-visible only as a tab highlight on inactive windows. The flag clears
-automatically when you navigate to the window — `bay setup` also
-installs an `after-select-window` tmux hook in `~/.tmux.conf` that
-mirrors how `window_bell_flag` self-clears on focus. Both pieces are
-bundled behind a single setup prompt because they only work as a unit.
+The hooks set `@bay-waiting=1` on the agent's tmux pane, without emitting
+a terminal bell. Each agent pane has its own mark, so in a bay with two
+agents, `bay sf go --next-waiting` and `Option+r` go to the one that
+finished. A bay counts as waiting when any of its panes is. The mark is
+removed when the pane comes into view: when you select the pane, change
+to its window or its session while it is the window's current pane, or
+kill the pane that was current, and when the docket view shows its
+window. A change in a window that no client shows keeps the marks; a
+control-mode client counts as showing its window. Selecting the pane that
+is already current removes nothing, and tmux's `last-pane` has no hook,
+so it does not remove a mark either. `bay setup` installs tmux hooks for
+this in `~/.tmux.conf` (`session-window-changed`,
+`client-session-changed`, `after-select-pane` and `after-kill-pane`, each
+at index 90, so reloading the file replaces them), and brings the running
+tmux server's hooks up to date. The hooks and the tmux hooks are bundled
+behind a single setup prompt because they only work as a unit.
+
+Setups before this one marked the agent's window. Running `bay setup`
+again replaces those hooks. In bay's commands in the Claude and
+Antigravity hooks and in the Codex `notify` entry, only the tmux call
+changes, and anything you added around it stays. Bay's old
+`after-select-window` line in `~/.tmux.conf` is replaced, and the running
+tmux server loses that hook too. Only the exact lines bay has written are
+replaced; hooks of your own stay, even when they change `@bay-waiting`. If
+you commented one of bay's lines out, setup leaves the hooks off and says
+so. If a hook of your own uses index 90 of one of these hooks, setup
+leaves it, does not set bay's there, and says so. The hooks need tmux
+3.1 or later; with an older tmux, setup leaves them off and says so.
+Setup also lists any other line in `~/.tmux.conf` that sets a hook
+changing `@bay-waiting`, so that an old line of bay's written differently
+can be found and removed. A Codex `notify` entry of your own
+is left as it is. Until setup runs again the old hooks keep working,
+because a pane without a mark of its own reads its window's.
 
 **Pattern-based (fallback).** The monitor watches agent panes by
 capturing the last few lines of output, stripping ANSI codes, and

@@ -494,19 +494,46 @@ func (m *Mock) GetWindowOption(windowID string, option string) (string, error) {
 
 func (m *Mock) WaitingOrBellWindowIDs(session string) (map[string]bool, error) {
 	m.record("WaitingOrBellWindowIDs", session)
+	windows, _, err := m.waitingOrBell(session)
+	return windows, err
+}
+
+func (m *Mock) WaitingOrBellPaneIDs(session string) (map[string]bool, error) {
+	m.record("WaitingOrBellPaneIDs", session)
+	_, panes, err := m.waitingOrBell(session)
+	return panes, err
+}
+
+// waitingOrBell is Real's waitingOrBell for the mock. A window's
+// "@bay-bell" option stands for tmux's bell flag. A window that has no
+// panes in the mock waits by its own options.
+func (m *Mock) waitingOrBell(session string) (windows, panes map[string]bool, err error) {
 	if !m.sessions[session] {
-		return nil, fmt.Errorf("session %q not found", session)
+		return nil, nil, fmt.Errorf("session %q not found", session)
 	}
-	result := make(map[string]bool)
-	for id, w := range m.windows {
-		if w.session != session {
+	windows, panes = map[string]bool{}, map[string]bool{}
+	hasPanes := map[string]bool{}
+	for id, p := range m.panes {
+		w, ok := m.windows[p.windowID]
+		if !ok || w.session != session {
 			continue
 		}
-		if w.options["@bay-waiting"] == "1" || w.options["@bay-bell"] == "1" {
-			result[id] = true
+		hasPanes[p.windowID] = true
+		mark, own := p.options["@bay-waiting"]
+		if !own {
+			mark = w.options["@bay-waiting"]
+		}
+		if mark == "1" || w.options["@bay-bell"] == "1" {
+			windows[p.windowID] = true
+			panes[id] = true
 		}
 	}
-	return result, nil
+	for id, w := range m.windows {
+		if w.session == session && !hasPanes[id] && (w.options["@bay-waiting"] == "1" || w.options["@bay-bell"] == "1") {
+			windows[id] = true
+		}
+	}
+	return windows, panes, nil
 }
 
 func (m *Mock) ListWindows(session string) ([]Window, error) {

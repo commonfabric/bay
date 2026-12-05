@@ -294,10 +294,11 @@ func waitingBays(windows map[string][]string) map[string]bool {
 }
 
 // flaggedWindows returns the windows, as session and window id joined by a
-// tab, that bay marks as waiting or that rang the terminal bell. It
-// returns nil when tmux cannot list them.
+// tab, that rang the terminal bell or that have a pane bay marks as
+// waiting. A pane with no mark of its own reads its window's. It returns
+// nil when tmux cannot list them.
 func flaggedWindows() map[string]bool {
-	out, err := realTmux("list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{@bay-waiting}\t#{window_bell_flag}")
+	out, err := realTmux("list-panes", "-a", "-F", "#{session_name}\t#{window_id}\t#{@bay-waiting}\t#{window_bell_flag}")
 	if err != nil {
 		return nil
 	}

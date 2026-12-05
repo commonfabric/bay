@@ -691,8 +691,8 @@ func surfaceGo(eng *engine.Engine, args []string, nextWaiting bool) error {
 	}
 
 	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingWindows, _ := eng.Tmux.WaitingOrBellWindowIDs(dockName)
-	entries := nav.CollectSurfaces(bay, currentPaneID, waitingWindows)
+	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) == 0 {
 		return nil
@@ -742,8 +742,8 @@ func surfaceCycle(eng *engine.Engine, forward bool) error {
 	}
 
 	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingWindows, _ := eng.Tmux.WaitingOrBellWindowIDs(dockName)
-	entries := nav.CollectSurfaces(bay, currentPaneID, waitingWindows)
+	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) < 2 {
 		return nil
@@ -763,17 +763,28 @@ func surfaceCycle(eng *engine.Engine, forward bool) error {
 
 // focusSurface switches focus to a surface and records it as last-focused.
 func focusSurface(eng *engine.Engine, entry *nav.SurfaceEntry, dockName, bayName string) error {
-	if entry.WindowID != "" {
-		if err := eng.Tmux.SelectWindow(dockName, entry.WindowID); err != nil {
-			return err
-		}
-	}
-	if entry.PaneID != "" {
-		if err := eng.Tmux.SelectPane(entry.PaneID); err != nil {
-			return err
-		}
+	if err := selectWindowAndPane(eng, dockName, entry.WindowID, entry.PaneID); err != nil {
+		return err
 	}
 	_ = eng.SetLastFocused(dockName, bayName, entry.ID)
+	return nil
+}
+
+// selectWindowAndPane makes the pane current in its window, then the window
+// current in the session. Either may be empty. The pane is selected first:
+// selecting the window first would make its current pane seen and remove
+// that pane's waiting mark, though the person is taken to another pane.
+func selectWindowAndPane(eng *engine.Engine, session, windowID, paneID string) error {
+	if paneID != "" {
+		if err := eng.Tmux.SelectPane(paneID); err != nil {
+			return err
+		}
+	}
+	if windowID != "" {
+		if err := eng.Tmux.SelectWindow(session, windowID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

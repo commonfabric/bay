@@ -3,6 +3,8 @@ package tmux
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -104,12 +106,22 @@ type Interface interface {
 	PaneRecovery(paneID string, limit time.Duration) (string, error)
 
 	// WaitingOrBellWindowIDs returns windows in the session that are waiting
-	// for user attention. Two signals are merged because different agents
-	// surface readiness differently: Codex rings the terminal bell natively;
-	// Claude can bell via Bay's PermissionRequest hook and is also covered
-	// by regex prompt patterns; other prompt-driven agents rely on
-	// @bay-waiting from the generic regex monitor.
+	// for user attention: a window that rang the bell, or that has a pane
+	// whose @bay-waiting is 1. Two signals are merged because different
+	// agents surface readiness differently: Codex rings the terminal bell
+	// natively; Claude can bell via Bay's PermissionRequest hook and is
+	// also covered by regex prompt patterns; other prompt-driven agents
+	// rely on @bay-waiting from the generic regex monitor.
+	//
+	// The agents' turn-complete hooks set @bay-waiting on their pane, and
+	// the monitor sets it on the window. A pane that has no value of its
+	// own reads its window's, as tmux does.
 	WaitingOrBellWindowIDs(session string) (map[string]bool, error)
+	// WaitingOrBellPaneIDs returns the panes in the session that are
+	// waiting for user attention: a pane whose @bay-waiting is 1, read as
+	// for WaitingOrBellWindowIDs, and each pane of a window that rang the
+	// bell.
+	WaitingOrBellPaneIDs(session string) (map[string]bool, error)
 
 	MoveWindow(session, windowID string, targetIndex int) error
 	MoveWindowAfter(session, windowID, afterWindowID string) error
@@ -198,6 +210,70 @@ type CurrentPane struct {
 	PID int
 	// Address is the PaneAddressOption of the pane, or "".
 	Address string
+}
+
+// ClearWaitingHooks are the lines of tmux configuration that remove
+// @bay-waiting from what comes into view. When a session's current window
+// changes (select-window, next-window, a click on its tab), or a client
+// changes to another session, the window then shown loses its mark and so
+// does its current pane. When a pane is selected, that pane loses its
+// mark. After a pane is killed, the pane the client then shows loses its
+// mark: in the killed pane's window, that is the pane that became current.
+//
+// Each removes a mark only when a client shows the window, so a change in
+// a window nobody looks at keeps its marks. A control-mode client counts
+// as showing its window. Selecting the pane that is already current
+// changes nothing and removes nothing, and tmux has no hook for
+// last-pane. A mark is removed rather than set to 0, because a pane's
+// value hides its window's.
+//
+// Each hook is set at ClearWaitingHookIndex, so reading tmux.conf again
+// replaces it rather than adding a copy, and hooks of the user's own at
+// other indexes stay.
+var ClearWaitingHooks = []string{
+	clearWaitingHook("session-window-changed", "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"),
+	clearWaitingHook("client-session-changed", "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"),
+	clearWaitingHook("after-select-pane", "set-option -pu @bay-waiting"),
+	clearWaitingHook("after-kill-pane", "set-option -pu @bay-waiting"),
+}
+
+// StaleClearWaitingHook is a line of tmux configuration that bay has
+// written to remove waiting marks and no longer writes, and the hook it
+// sets as tmux show-hooks prints it: the hook's name, without the index
+// the line left to tmux, and its command.
+type StaleClearWaitingHook struct {
+	Line, Name, Command string
+}
+
+// StaleClearWaitingHooks are the lines bay has written and no longer
+// writes: the hook of earlier setups, which marks only the window seen,
+// then the lines of test builds of the waiting mark per pane.
+var StaleClearWaitingHooks = []StaleClearWaitingHook{
+	{`set-hook -ag after-select-window 'set-window-option @bay-waiting 0'`, "after-select-window", "set-window-option @bay-waiting 0"},
+	{`set-hook -ag after-select-window 'set-option -wu @bay-waiting'`, "after-select-window", "set-option -uw @bay-waiting"},
+	{`set-hook -ag after-select-window 'set-option -pu @bay-waiting'`, "after-select-window", "set-option -pu @bay-waiting"},
+	{`set-hook -ag after-select-pane 'set-option -pu @bay-waiting'`, "after-select-pane", "set-option -pu @bay-waiting"},
+	{`set-hook -ag session-window-changed 'if-shell -F "#{window_active_clients}" "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"'`, "session-window-changed", `if-shell -F "#{window_active_clients}" "set-option -wu @bay-waiting ; set-option -pu @bay-waiting"`},
+	{`set-hook -ag after-select-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`, "after-select-pane", `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`},
+	{`set-hook -ag after-kill-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`, "after-kill-pane", `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`},
+}
+
+// ClearWaitingHookIndex is the index in each hook's list at which bay sets
+// its hook.
+const ClearWaitingHookIndex = 90
+
+// clearWaitingHook is the line that sets bay's hook for event to run
+// commands when a client shows the window.
+func clearWaitingHook(event, commands string) string {
+	return fmt.Sprintf(`set-hook -g %s[%d] 'if-shell -F "#{window_active_clients}" "%s"'`, event, ClearWaitingHookIndex, commands)
+}
+
+// ClearWaitingHookShown is how tmux show-hooks prints the hook a line of
+// ClearWaitingHooks sets: its name and index, then its command.
+func ClearWaitingHookShown(line string) string {
+	rest := strings.TrimPrefix(line, "set-hook -g ")
+	name, command, _ := strings.Cut(rest, " ")
+	return name + " " + strings.TrimSuffix(strings.TrimPrefix(command, "'"), "'")
 }
 
 // PaneAddressOption is the tmux option on a pane that recovery made and has

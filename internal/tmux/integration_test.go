@@ -811,6 +811,174 @@ func TestIntegration_PaneRecovery(t *testing.T) {
 	}
 }
 
+// TestIntegration_WaitingMarkOfAPane pins how a pane's waiting mark is
+// read and removed: a pane's own mark hides its window's, a pane without
+// one reads its window's, and the select hooks remove the marks of what
+// is selected.
+func TestIntegration_WaitingMarkOfAPane(t *testing.T) {
+	s, win, p := setupSession(t)
+	r := s.realImplementation(t)
+	q := s.split(p, "h", false)
+	waiting := func() (map[string]bool, map[string]bool) {
+		t.Helper()
+		windows, err := r.WaitingOrBellWindowIDs("test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		panes, err := r.WaitingOrBellPaneIDs("test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return windows, panes
+	}
+
+	if windows, panes := waiting(); len(windows) != 0 || len(panes) != 0 {
+		t.Fatalf("with no mark: windows %v, panes %v", windows, panes)
+	}
+
+	// A mark on one pane: that pane and its window wait.
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "1")
+	if windows, panes := waiting(); !windows[win] || !panes[q] || panes[p] {
+		t.Errorf("a mark on %s: windows %v, panes %v", q, windows, panes)
+	}
+
+	// A mark on the window: each pane without its own reads it.
+	s.mustCmd("set-option", "-pu", "-t", q, "@bay-waiting")
+	s.mustCmd("set-option", "-w", "-t", win, "@bay-waiting", "1")
+	if windows, panes := waiting(); !windows[win] || !panes[p] || !panes[q] {
+		t.Errorf("a mark on %s: windows %v, panes %v", win, windows, panes)
+	}
+
+	// A pane's own value hides its window's.
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "0")
+	if _, panes := waiting(); !panes[p] || panes[q] {
+		t.Errorf("%s set to 0 under a marked window: panes %v", q, panes)
+	}
+	s.mustCmd("set-option", "-wu", "-t", win, "@bay-waiting")
+	s.mustCmd("set-option", "-pu", "-t", q, "@bay-waiting")
+
+	// The select hooks remove marks only in a window that a client shows.
+	cmd := exec.Command("tmux", "-S", s.socketPath, "source-file", "-")
+	cmd.Stdin = strings.NewReader(strings.Join(ClearWaitingHooks, "\n") + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("source-file: %v: %s", err, out)
+	}
+	other := s.mustCmd("new-window", "-d", "-t", "test", "-P", "-F", "#{window_id}")
+	x := s.mustCmd("list-panes", "-t", other, "-F", "#{pane_id}")
+	y := s.split(x, "h", false) // the other window's current pane is now y
+	s.mustCmd("set-option", "-p", "-t", x, "@bay-waiting", "1")
+	s.mustCmd("select-pane", "-t", x)
+	if _, panes := waiting(); !panes[x] {
+		t.Errorf("selecting %s with no client removed its mark: %v", x, panes)
+	}
+	s.mustCmd("select-pane", "-t", y)
+
+	client := exec.Command("tmux", "-S", s.socketPath, "-C", "attach", "-t", "test")
+	stdin, err := client.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = client.Wait() })
+	for i := 0; s.mustCmd("display-message", "-p", "-t", win, "#{window_active_clients}") == "0"; i++ {
+		if i == 50 {
+			t.Fatal("the control client did not attach")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Selecting a pane, in the window the client shows.
+	s.mustCmd("select-pane", "-t", p)
+	s.mustCmd("set-option", "-p", "-t", p, "@bay-waiting", "1")
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "1")
+	s.mustCmd("select-pane", "-t", q)
+	if _, panes := waiting(); !panes[p] || panes[q] {
+		t.Errorf("after selecting %s: panes %v; want only %s", q, panes, p)
+	}
+
+	// Selecting a pane of a window the client does not show keeps its mark;
+	// the pane is then current there.
+	if _, panes := waiting(); !panes[x] {
+		t.Fatalf("%s lost its mark: %v", x, panes)
+	}
+	s.mustCmd("select-pane", "-t", x)
+	if _, panes := waiting(); !panes[x] {
+		t.Errorf("selecting %s in a window nobody shows removed its mark", x)
+	}
+
+	// Changing to that window removes its mark and its current pane's.
+	s.mustCmd("set-option", "-w", "-t", other, "@bay-waiting", "1")
+	s.mustCmd("next-window", "-t", "test")
+	if windows, panes := waiting(); panes[x] || panes[y] || windows[other] {
+		t.Errorf("after next-window to %s: windows %v, panes %v", other, windows, panes)
+	}
+	if v := s.mustCmd("show-options", "-wqv", "-t", other, "@bay-waiting"); v != "" {
+		t.Errorf("the window's mark after changing to it: %q", v)
+	}
+
+	// Killing the current pane removes the mark of the pane that is then
+	// current.
+	s.mustCmd("set-option", "-p", "-t", y, "@bay-waiting", "1")
+	s.mustCmd("kill-pane", "-t", x)
+	if _, panes := waiting(); panes[y] {
+		t.Errorf("after killing the current pane, %s keeps its mark", y)
+	}
+
+	// Changing the client to another session removes the marks of the
+	// window it then shows and of that window's current pane.
+	s.newDetachedSession("second")
+	sw := s.firstWindowID("second")
+	sp := s.listPaneIDs(sw)[0]
+	s.mustCmd("set-option", "-p", "-t", sp, "@bay-waiting", "1")
+	s.mustCmd("set-option", "-w", "-t", sw, "@bay-waiting", "1")
+	name := s.mustCmd("list-clients", "-F", "#{client_name}")
+	s.mustCmd("switch-client", "-c", name, "-t", "second")
+	for i := 0; s.mustCmd("show-options", "-pqv", "-t", sp, "@bay-waiting") != ""; i++ {
+		if i == 50 {
+			t.Fatalf("after switching the client to %s, its pane keeps its mark", "second")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if v := s.mustCmd("show-options", "-wqv", "-t", sw, "@bay-waiting"); v != "" {
+		t.Errorf("after switching the client, the window's mark is %q", v)
+	}
+}
+
+// Real tmux prints the hook each stale line sets as StaleClearWaitingHooks
+// records it, and each current line's hook as ClearWaitingHookShown gives
+// it, so that setup can find them on a running server.
+func TestIntegration_StaleClearWaitingHooksAsShown(t *testing.T) {
+	s, _, _ := setupSession(t)
+	var lines []string
+	for _, h := range StaleClearWaitingHooks {
+		lines = append(lines, h.Line)
+	}
+	cmd := exec.Command("tmux", "-S", s.socketPath, "source-file", "-")
+	cmd.Stdin = strings.NewReader(strings.Join(append(lines, ClearWaitingHooks...), "\n") + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("source-file: %v: %s", err, out)
+	}
+	shown := map[string]bool{}
+	for _, line := range strings.Split(s.mustCmd("show-hooks", "-g"), "\n") {
+		slot, command, _ := strings.Cut(strings.TrimSpace(line), " ")
+		name, _, _ := strings.Cut(slot, "[")
+		shown[name+" "+command] = true
+		shown[slot+" "+command] = true
+	}
+	for _, h := range StaleClearWaitingHooks {
+		if !shown[h.Name+" "+h.Command] {
+			t.Errorf("tmux does not show %q as %q", h.Line, h.Name+" "+h.Command)
+		}
+	}
+	for _, line := range ClearWaitingHooks {
+		if !shown[ClearWaitingHookShown(line)] {
+			t.Errorf("tmux does not show %q as %q", line, ClearWaitingHookShown(line))
+		}
+	}
+}
+
 // The owner-checked commands act only on a window or pane of a session that
 // has the owner's ID, and the Mock answers as tmux does.
 func TestIntegration_OwnerChecked(t *testing.T) {

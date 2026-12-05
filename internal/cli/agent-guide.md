@@ -1746,12 +1746,21 @@ Waiting detection uses three mechanisms, all feeding into
 
 - **Bell** — `window_bell_flag` set when an agent sends `\a`. Used by
   Claude Code's `PermissionRequest` hook (installed by `bay setup`).
-- **Turn-complete hooks** — `@bay-waiting=1` set by an agent when it
-  finishes a turn. `bay setup` installs Claude's `Stop` hook in
-  `~/.claude/settings.json`, Antigravity's `Stop` hook in
+- **Turn-complete hooks** — `@bay-waiting=1` set on the agent's tmux
+  pane when it finishes a turn. `bay setup` installs Claude's `Stop`
+  hook in `~/.claude/settings.json`, Antigravity's `Stop` hook in
   `~/.gemini/config/hooks.json`, and Codex's `notify` entry in
-  `~/.codex/config.toml`. The flag auto-clears on window focus via the
-  `after-select-window` tmux hook (also installed by `bay setup`).
+  `~/.codex/config.toml`. The mark is removed when the pane comes into a
+  window a client shows (it is selected, its window or session becomes
+  current while it is the current pane, or the current pane is killed),
+  through the `session-window-changed`, `client-session-changed`,
+  `after-select-pane` and `after-kill-pane` tmux hooks (also installed
+  by `bay setup`); when the docket view shows its window; and when Claude
+  receives a prompt, through its `UserPromptSubmit` hook. `last-pane` and
+  selecting the pane that is already current remove nothing. A pane without a mark of its own reads its
+  window's mark, which the pattern-based monitor sets. A bay waits when
+  any of its panes does, and `bay sf go --next-waiting` goes to the pane
+  that waits.
 - **Pattern-based** (fallback) — the monitor matches the last few
   lines of each agent pane against regexes in
   `~/.config/bay/waiting-patterns.txt`. One regex per line; the monitor

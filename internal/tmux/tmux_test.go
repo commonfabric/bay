@@ -40,6 +40,54 @@ func TestWaitingOrBellWindowIDsMergesSources(t *testing.T) {
 	}
 }
 
+// A pane's own mark hides its window's, and a pane without one reads its
+// window's, as in tmux (TestIntegration_WaitingMarkOfAPane).
+func TestWaitingOrBellPaneIDs(t *testing.T) {
+	m := NewMock()
+	if err := m.NewSession("work"); err != nil {
+		t.Fatal(err)
+	}
+	win, err := m.NewWindow("work", "w", "/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panes, _ := m.ListPanes(win)
+	p := panes[0].ID
+	q, err := m.SplitWindow(p, "h", "/tmp", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() (map[string]bool, map[string]bool) {
+		t.Helper()
+		w, err := m.WaitingOrBellWindowIDs("work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps, err := m.WaitingOrBellPaneIDs("work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w, ps
+	}
+	_ = m.SetPaneOption(q, "@bay-waiting", "1")
+	if w, ps := read(); !w[win] || !ps[q] || ps[p] {
+		t.Errorf("a mark on one pane: windows %v, panes %v", w, ps)
+	}
+	_ = m.SetPaneOption(q, "@bay-waiting", "0")
+	_ = m.SetWindowOption(win, "@bay-waiting", "1")
+	if w, ps := read(); !w[win] || !ps[p] || ps[q] {
+		t.Errorf("a window mark with one pane at 0: windows %v, panes %v", w, ps)
+	}
+	_ = m.SetPaneOption(p, "@bay-waiting", "0")
+	if w, _ := read(); w[win] {
+		t.Errorf("every pane at 0 hides the window's mark: windows %v", w)
+	}
+	_ = m.SetWindowOption(win, "@bay-bell", "1")
+	if _, ps := read(); !ps[p] || !ps[q] {
+		t.Errorf("a bell counts for each pane: panes %v", ps)
+	}
+}
+
 func TestVisibleWidth(t *testing.T) {
 	tests := []struct {
 		name string

@@ -249,22 +249,33 @@ func (r *Real) GetWindowOption(windowID string, option string) (string, error) {
 }
 
 func (r *Real) WaitingOrBellWindowIDs(session string) (map[string]bool, error) {
-	out, err := run("list-windows", "-t", exactSession(session), "-F", "#{window_id}\t#{@bay-waiting}\t#{window_bell_flag}")
+	windows, _, err := waitingOrBell(session)
+	return windows, err
+}
+
+func (r *Real) WaitingOrBellPaneIDs(session string) (map[string]bool, error) {
+	_, panes, err := waitingOrBell(session)
+	return panes, err
+}
+
+// waitingOrBell returns the windows and the panes of the session that wait
+// for user attention, as WaitingOrBellWindowIDs and WaitingOrBellPaneIDs
+// describe them. In a pane's format, tmux reads @bay-waiting from the pane
+// and, when the pane has none, from its window.
+func waitingOrBell(session string) (windows, panes map[string]bool, err error) {
+	out, err := run("list-panes", "-s", "-t", exactSession(session), "-F", "#{window_id}\t#{pane_id}\t#{@bay-waiting}\t#{window_bell_flag}")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	result := make(map[string]bool)
+	windows, panes = map[string]bool{}, map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line == "" {
-			continue
-		}
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) == 3 && (parts[1] == "1" || parts[2] == "1") {
-			result[parts[0]] = true
+		parts := strings.Split(strings.TrimRight(line, "\r"), "\t")
+		if len(parts) == 4 && (parts[2] == "1" || parts[3] == "1") {
+			windows[parts[0]] = true
+			panes[parts[1]] = true
 		}
 	}
-	return result, nil
+	return windows, panes, nil
 }
 
 func (r *Real) ListWindows(session string) ([]Window, error) {
