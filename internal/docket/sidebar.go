@@ -112,6 +112,7 @@ type Sidebar struct {
 	notice     string                          // what the last key has to tell the user
 	missing    map[string]bool                 // the bays, as dock/bay, that do not exist
 	waiting    map[string]bool                 // the bays, as dock/bay, whose agent waits for the person
+	panes      map[string][]PaneFacts          // the agent panes of each bay, as dock/bay
 	states     map[string]string               // for each bay, as dock/bay, that has one, its lifecycle state word
 	reviews    map[string][]reviewLine         // the review lines for each bay, as dock/bay
 	ages       map[string]int                  // for each item that shows an age, its level
@@ -369,6 +370,17 @@ func (s *Sidebar) SetWaiting(waiting map[string]bool) bool {
 	return true
 }
 
+// SetPanes tells the list what is known about the agent panes of each
+// bay, keyed by dock/bay. It reports whether that changed anything.
+func (s *Sidebar) SetPanes(panes map[string][]PaneFacts) bool {
+	if maps.EqualFunc(s.panes, panes, slices.Equal) {
+		return false
+	}
+	s.panes = panes
+	s.rebuild()
+	return true
+}
+
 // SetStates tells the list each bay's lifecycle state word, keyed by
 // dock/bay. It reports whether that changed what the list shows.
 func (s *Sidebar) SetStates(states map[string]string) bool {
@@ -405,13 +417,22 @@ func (s *Sidebar) SetAges(ages map[string]int) bool {
 
 // Facts returns what the list knows about the bays.
 func (s *Sidebar) Facts() Facts {
-	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing, Blocks: s.blocks}
+	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing, Blocks: s.blocks, Panes: s.panes}
 }
 
 // bayWaits reports whether a bay waits for the person: its session
-// stopped and waits for input, or its lifecycle state says so.
+// stopped and waits for input, its lifecycle state says so, or one of its
+// agents is out of quota.
 func (s *Sidebar) bayWaits(ref string) bool {
-	return s.waiting[ref] || lifecycle[s.states[ref]] == MarkNeedsYou
+	if s.waiting[ref] || lifecycle[s.states[ref]] == MarkNeedsYou {
+		return true
+	}
+	for _, p := range s.panes[ref] {
+		if p.OutOfQuota != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // SetItems replaces the items. The cursor stays on the row it was on when

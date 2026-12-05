@@ -1378,7 +1378,7 @@ session:
 
   | Mark | Meaning | What sets it |
   |------|---------|--------------|
-  | orange `▶` | Needs you | A question or a trial waits. Or, on an item with no hold: a bay's session set its lifecycle state to `judging` or `trying`, or a bay's session stopped and waits for input (bay marks its window as waiting, or it rang the terminal bell) |
+  | orange `▶` | Needs you | A question or a trial waits. Or, on an item with no hold: a bay's session set its lifecycle state to `judging` or `trying`, a bay's session stopped and waits for input (bay marks its pane or window as waiting, or it rang the terminal bell), or a Claude session in a bay is out of quota (its conversation ends in Claude's notice that the login hit a usage limit, and the limit has not reset yet) |
   | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
   | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` |
   | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
@@ -1392,6 +1392,14 @@ session:
   seconds. Showing a bay's window clears bay's waiting mark as selecting
   its tab in the dock does; while the agent's prompt is still on screen,
   bay marks it again.
+
+  When a bay has several agent panes, the words after a mark name the pane
+  (`needs you: the session in pane review stopped and waits for input`).
+  A pane is an agent pane when it was made for an agent, when an agent
+  program reported its conversation in it, or when an agent in it set a
+  lifecycle state. A bell counts for a pane only when it is the bay's one
+  agent pane in the window that rang it; otherwise it counts for the bay.
+  A bay with one agent pane reads as before.
 
   Under an item and its bay rows, the list shows up to five headless rounds
   from its bays, newest first, and `and N more` when more qualify. Each row
@@ -1508,7 +1516,8 @@ begins with what waits for you, and no question, trial or decision in
 those first sections is cut short. The page of an item has, from the top:
 
 - its mark beside its state in words, such as `▶ needs you: 2 questions
-  and a trial`. A bay is named only when the item has several;
+  and a trial`. A bay is named only when the item has several, and a pane
+  only when its bay has several agent panes;
 - **Where this stands**: the first lines of the State section of the
   item's record, as its session wrote it, with its date. The date is the
   one the State begins with, or else the day the record was last written.
@@ -1532,7 +1541,11 @@ those first sections is cut short. The page of an item has, from the top:
   here`);
 - **Try**: each open trial, with its steps and its keys;
 - **In progress**: each of the item's bays with its lifecycle mark, the
-  word and its meaning, and what the item waits on;
+  word and its meaning, and what the item waits on. A bay with several
+  agent panes has a line for each: its state, and whether its agent
+  stopped and waits for input or is out of quota and until when. A bay
+  with one agent pane says on its own line when that agent is out of
+  quota;
 - **Left**: what is left, in a line (`docket set <item> --remaining`);
 - **Finished recently**: the entries closed and the history lines of the
   last seven days.

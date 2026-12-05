@@ -1,0 +1,118 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/transcript"
+)
+
+// A pane is an agent pane when it was made for an agent, an agent reported
+// its conversation in it, or an agent in it set a state. The panes come in
+// the order of their surface IDs.
+func TestAgentPanes(t *testing.T) {
+	bay := manifest.Bay{Surfaces: []manifest.Surface{
+		{ID: 4, Name: "late", Type: manifest.SurfaceTypeShell, State: "building",
+			Tmux: &manifest.TmuxAttrs{WindowID: "@2", PaneID: "%9"}},
+		{ID: 1, Name: "agent", Type: manifest.SurfaceTypeAgent, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%1"}},
+		{ID: 2, Name: "shell", Type: manifest.SurfaceTypeShell, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%2"}},
+		{ID: 3, Name: "claude", Type: manifest.SurfaceTypeShell, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%3"},
+			Session: &manifest.AgentSession{Program: "claude", Transcript: "/t/c.jsonl"}},
+		{ID: 5, Name: "codex", Type: manifest.SurfaceTypeShell,
+			Session: &manifest.AgentSession{Program: "codex", Transcript: "/t/x.jsonl"}},
+	}}
+	want := []agentPane{
+		{name: "agent", window: "labs\t@1", pane: "labs\t%1"},
+		{name: "claude", window: "labs\t@1", pane: "labs\t%3", transcript: "/t/c.jsonl"},
+		{name: "late", state: "building", window: "labs\t@2", pane: "labs\t%9"},
+		{name: "codex"},
+	}
+	if got := agentPanes("labs", &bay); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestParseTmuxMarks(t *testing.T) {
+	out := "labs\t@1\t%1\t1\t0\nlabs\t@1\t%2\t\t0\nlabs\t@2\t%3\t\t1\nother\t@2\t%3\t\t0\nshort line"
+	m := parseTmuxMarks(out)
+	if !reflect.DeepEqual(m.panes, map[string]bool{"labs\t%1": true}) ||
+		!reflect.DeepEqual(m.bells, map[string]bool{"labs\t@2": true}) ||
+		!reflect.DeepEqual(m.windows, map[string]bool{"labs\t@1": true, "labs\t@2": true}) {
+		t.Errorf("got %+v", m)
+	}
+}
+
+// A pane waits by its mark. A bell counts for a pane when it is the bay's
+// only agent pane in the window that rang it.
+func TestPaneFacts(t *testing.T) {
+	var b bayWindows
+	b.agents = map[string][]agentPane{
+		"labs/b1": {
+			{name: "a", window: "labs\t@1", pane: "labs\t%1"},
+			{name: "b", window: "labs\t@1", pane: "labs\t%2"},
+			{name: "c", window: "labs\t@2", pane: "labs\t%3", state: "building"},
+		},
+	}
+	marks := &tmuxMarks{
+		panes: map[string]bool{"labs\t%2": true},
+		bells: map[string]bool{"labs\t@1": true, "labs\t@2": true},
+	}
+	want := []docket.PaneFacts{{Name: "a"}, {Name: "b", Waiting: true}, {Name: "c", State: "building", Waiting: true}}
+	if got := b.paneFacts(marks, time.Now()); !reflect.DeepEqual(got["labs/b1"], want) {
+		t.Errorf("got %+v\nwant %+v", got["labs/b1"], want)
+	}
+	if got := b.paneFacts(nil, time.Now()); got["labs/b1"][1].Waiting {
+		t.Error("with no marks read, a pane waits")
+	}
+}
+
+// A pane whose Claude conversation ends in a usage limit is out of quota
+// until the limit resets. The transcript is read again when it changes.
+func TestPaneFacts_OutOfQuota(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.jsonl")
+	notice := `{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your weekly limit · resets Nov 6 at 2am (America/Los_Angeles)"}]},"timestamp":"2026-11-04T16:10:35Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(notice), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var b bayWindows
+	b.agents = map[string][]agentPane{"labs/b1": {{name: "agent", transcript: path}}}
+	la, _ := time.LoadLocation("America/Los_Angeles")
+	now := time.Date(2026, 11, 4, 9, 0, 0, 0, la)
+	if got := b.paneFacts(nil, now)["labs/b1"][0].OutOfQuota; got != "until Nov 6 at 2am (weekly limit)" {
+		t.Errorf("got %q", got)
+	}
+	if got := b.paneFacts(nil, time.Date(2026, 11, 6, 2, 0, 0, 0, la))["labs/b1"][0].OutOfQuota; got != "" {
+		t.Errorf("after the reset: %q", got)
+	}
+	prompt := `{"type":"user","message":{"content":"go on"},"timestamp":"2026-11-06T10:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(notice+prompt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.paneFacts(nil, now)["labs/b1"][0].OutOfQuota; got != "" {
+		t.Errorf("after a prompt: %q", got)
+	}
+}
+
+func TestOutOfQuota(t *testing.T) {
+	now := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		limit *transcript.Limit
+		want  string
+	}{
+		{nil, ""},
+		{&transcript.Limit{Kind: "Fable", Resets: "3pm", Until: now.Add(6 * time.Hour)}, "until 3pm (Fable limit)"},
+		{&transcript.Limit{Kind: "weekly", Until: now.Add(30*time.Hour + 30*time.Minute)}, "until Nov 5 at 3:30pm (weekly limit)"},
+		{&transcript.Limit{Kind: "weekly", Until: now}, ""},
+		{&transcript.Limit{Kind: "weekly", Resets: "Smarch 3 at noon"}, "(weekly limit, resets Smarch 3 at noon)"},
+		{&transcript.Limit{Resets: "API Error: rate limited"}, "(Claude wrote: API Error: rate limited)"},
+	} {
+		if got := outOfQuota(c.limit, now); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.limit, got, c.want)
+		}
+	}
+}
