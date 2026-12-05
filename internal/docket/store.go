@@ -38,6 +38,7 @@ type Item struct {
 	Updated   string     `json:"updated"`
 	Cleanup   string     `json:"cleanup"`   // of a closed item: "wanted" when bay is to close its bays, "kept" when not, "" when it was closed before either
 	ClosedAt  string     `json:"closed_at"` // when it was closed
+	ClosedBy  *ClosedBy  `json:"closed_by"` // who closed it, when docket recorded it
 	Links     []string   `json:"links"`
 	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
 
@@ -45,6 +46,12 @@ type Item struct {
 	// dock/bay. The primary bay is in it with an empty role. It is nil when
 	// the bays were not read from bay's manifest.
 	Roles map[string]string `json:"-"`
+}
+
+// ClosedBy says who closed an item.
+type ClosedBy struct {
+	By  string `json:"by"`  // "owner" or "agent"
+	Via string `json:"via"` // "list" when the owner closed it in the list
 }
 
 // Renames maps each old name of an item to the item's name now. Docket
@@ -104,6 +111,10 @@ type Question struct {
 	// Weight says, on a decision, how much the person needs to see it:
 	// "major", "minor", or "" or "normal".
 	Weight string `json:"weight"`
+	// Options are, on a question, the options it was asked with, and
+	// OptionsChanged the date a restate changed them, or "".
+	Options        []Option `json:"options"`
+	OptionsChanged string   `json:"options_changed"`
 }
 
 // majorPrefix begins the text of a decision that a session marked as an
@@ -249,33 +260,7 @@ func StateDir() (string, error) {
 // items directory holds no items. An item file that cannot be read or
 // parsed is an error.
 func LoadItems(stateDir string) (map[string]Item, error) {
-	entries, err := os.ReadDir(filepath.Join(stateDir, "items"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]Item{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	items := make(map[string]Item, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		path := filepath.Join(stateDir, "items", e.Name(), "item.json")
-		data, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // docket does not count a folder without item.json as an item
-		}
-		if err != nil {
-			return nil, err
-		}
-		var item Item
-		if err := json.Unmarshal(data, &item); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		items[item.Name] = item
-	}
-	return items, nil
+	return (&ItemCache{}).Load(stateDir)
 }
 
 // RootItem is the name of the root of the tree. Docket stores the root as

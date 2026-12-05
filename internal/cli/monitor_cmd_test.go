@@ -218,3 +218,11 @@ func TestFormatMonitorStatusVerboseIncludesGeneration(t *testing.T) {
 		}
 	}
 }
+
+// The monitor finds the runtime status file beside its PID file.
+func TestMonitorStatusFileIsBesideThePIDFile(t *testing.T) {
+	p := bayPaths()
+	if got := monitor.StatusPathFor(p.PIDFile); got != p.MonitorStatus {
+		t.Errorf("StatusPathFor(%q) = %q, want %q", p.PIDFile, got, p.MonitorStatus)
+	}
+}

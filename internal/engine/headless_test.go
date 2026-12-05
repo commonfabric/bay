@@ -233,10 +233,39 @@ func TestACloseThatWaitsForTheLockChecksAfterIt(t *testing.T) {
 				}
 			}()
 			time.Sleep(500 * time.Millisecond)
-			appear(g, bay.Path)
+			g.Change(func() { appear(g, bay.Path) })
 			release()
 			if err := <-done; err == nil || len(g.RemovedWorktrees()) != 0 {
 				t.Errorf("closed what appeared while it waited: %v, %d removed", err, len(g.RemovedWorktrees()))
+			}
+		})
+	}
+}
+
+// A dock close, forced or not, finds a review running in any of its bays
+// before it closes one, and closes none.
+func TestDockCloseWithAReviewInALaterBayClosesNothing(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprint("force ", force), func(t *testing.T) {
+			eng, dir := testEngine(t)
+			if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+				t.Fatal(err)
+			}
+			later, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reviewFolderLock(t, dir, later.Path)
+			record := recordOf(t, eng)
+			err = eng.DockClose("labs", force)
+			if !errors.Is(err, headless.ErrCloseBlocked) || strings.Contains(err.Error(), "closed ") {
+				t.Errorf("DockClose: %v", err)
+			}
+			if now := recordOf(t, eng); now != record {
+				t.Errorf("the record was %s, and after the close %s", record, now)
+			}
+			if removed := eng.Git.(*git.Mock).RemovedWorktrees(); len(removed) != 0 {
+				t.Errorf("worktrees removed: %v", removed)
 			}
 		})
 	}

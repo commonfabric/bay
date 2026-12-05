@@ -32,6 +32,16 @@ type PageEntry struct {
 	// Recommended is, on a question, the words of its recommendation, or
 	// "" when it gives none.
 	Recommended string
+	// Options are, on a question, the options it was asked with, as
+	// docket stored them.
+	Options []Option
+}
+
+// Option is one lettered or numbered option of a question: its label,
+// such as "a" or "1", and its words.
+type Option struct {
+	Label string `json:"label"`
+	Words string `json:"words"`
 }
 
 // Page is the status page of one item or area.
@@ -499,13 +509,11 @@ func (b *pageBuilder) from(item Item, q Question) string {
 }
 
 // header adds the first line of an entry and makes the entry one the keys
-// act on. With named set, the line says which item the entry is on.
-func (b *pageBuilder) header(r raised, named bool) {
+// act on. The line names the entry by its item and id, which name it in
+// any session.
+func (b *pageBuilder) header(r raised) {
 	item, q := r.item, r.q
-	label := q.ID
-	if named {
-		label = item.Name + " " + q.ID
-	}
+	label := item.Name + " " + q.ID
 	kind := kindLabel(q.KindOf())
 	if q.Major() {
 		kind += ", major"
@@ -540,6 +548,7 @@ func (b *pageBuilder) header(r raised, named bool) {
 		Bay: q.Bay, Fix: q.Item, ItemBays: item.BayRefs()}
 	if q.KindOf() == KindQuestion {
 		entry.Recommended = Recommendation(q.Text)
+		entry.Options = q.Options
 	}
 	b.page.Entries = append(b.page.Entries, entry)
 	b.line(style, "  "+label+"  "+strings.Join(parts, " · "))
@@ -551,7 +560,7 @@ const entryIndent = "      "
 // entry adds one open entry: a line with its id and what it is, then its
 // text in full, without the keys.
 func (b *pageBuilder) entry(item Item, q Question) {
-	b.header(raised{item, q}, false)
+	b.header(raised{item, q})
 	b.body(q)
 }
 
@@ -575,6 +584,9 @@ func (b *pageBuilder) keys(q Question) {
 	default:
 		if rec := Recommendation(q.Text); rec != "" {
 			text += " y accepts the recommendation: " + rec + "."
+		}
+		if len(q.Options) > 0 {
+			text += " Then a key names the option chosen."
 		}
 		text += " Enter goes to its item."
 	}
@@ -600,7 +612,15 @@ func (b *pageBuilder) body(q Question) {
 		if parts.Context != "" {
 			b.indented("", in, "Context: "+parts.Context)
 		}
-		if len(parts.Options) > 0 {
+		if len(q.Options) > 0 {
+			b.indented("", in, "Options:")
+			for _, o := range q.Options {
+				b.indented("", in+"  ", "("+o.Label+") "+o.Words)
+			}
+			if q.OptionsChanged != "" {
+				b.indented("held", in, strings.TrimSpace("Its options were changed "+b.ago(q.OptionsChanged))+".")
+			}
+		} else if len(parts.Options) > 0 {
 			b.indented("", in, "Options:")
 			for _, option := range parts.Options {
 				b.indented("", in+"  ", option)
@@ -618,7 +638,7 @@ func (b *pageBuilder) body(q Question) {
 // decide adds the "Decide" section: the open questions, those that stop
 // all work first and then the oldest first. The first WholeQuestions are
 // shown whole, and the others by what they ask. It returns the others.
-func (b *pageBuilder) decide(questions []raised, named bool) []raised {
+func (b *pageBuilder) decide(questions []raised) []raised {
 	b.heading("Decide")
 	if len(questions) == 0 {
 		b.text("dim", "No question waits for you.")
@@ -631,14 +651,14 @@ func (b *pageBuilder) decide(questions []raised, named bool) []raised {
 		rest = nil
 	}
 	for _, r := range questions {
-		b.header(r, named)
+		b.header(r)
 		b.whole(r.q)
 	}
 	if len(rest) > 0 {
 		b.text("dim", fmt.Sprintf("%s more, each whole further down under \"The other questions, whole\":",
 			count(len(rest), "question")))
 		for _, r := range rest {
-			b.header(r, named)
+			b.header(r)
 			b.indented("", entryIndent, QuestionParts(r.q.Text).Ask)
 		}
 	}
@@ -649,10 +669,10 @@ func (b *pageBuilder) decide(questions []raised, named bool) []raised {
 // without the person, whole, then a line that counts the others, and a
 // count of the minor decisions recorded on owner, the page's item. below
 // is how many more wait on the pages of the items beneath an area.
-func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int, named bool) {
+func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int) {
 	b.heading("Acknowledge")
 	for _, r := range major {
-		b.header(r, named)
+		b.header(r)
 		b.whole(r.q)
 	}
 	total := len(major) + normal
@@ -685,10 +705,10 @@ func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int,
 }
 
 // try adds the "Try" section: the open trials, whole.
-func (b *pageBuilder) try(trials []raised, named bool) {
+func (b *pageBuilder) try(trials []raised) {
 	b.heading("Try")
 	for _, r := range trials {
-		b.header(r, named)
+		b.header(r)
 		b.whole(r.q)
 	}
 	if len(trials) == 0 {
@@ -698,22 +718,18 @@ func (b *pageBuilder) try(trials []raised, named bool) {
 
 // later adds, further down the page, the questions the "Decide" section
 // listed by what they ask, whole, and the decisions that are not major.
-func (b *pageBuilder) later(rest, normal []raised, named bool) {
+func (b *pageBuilder) later(rest, normal []raised) {
 	if len(rest) > 0 {
 		b.heading("The other questions, whole")
 		for _, r := range rest {
-			label := r.q.ID
-			if named {
-				label = r.item.Name + " " + r.q.ID
-			}
-			b.line("question", "  "+label)
+			b.line("question", "  "+r.item.Name+" "+r.q.ID)
 			b.whole(r.q)
 		}
 	}
 	if len(normal) > 0 {
 		b.heading("Decided without you")
 		for _, r := range normal {
-			b.header(r, named)
+			b.header(r)
 			b.whole(r.q)
 		}
 	}
@@ -788,10 +804,10 @@ func (b *pageBuilder) item(item Item, state, history string) {
 	inOrder(open)
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
-	rest := b.decide(only(open, isKind(KindQuestion)), false)
-	b.acknowledge(item, major, len(normal), 0, false)
-	b.try(only(open, isKind(KindTrial)), false)
-	b.later(rest, normal, false)
+	rest := b.decide(only(open, isKind(KindQuestion)))
+	b.acknowledge(item, major, len(normal), 0)
+	b.try(only(open, isKind(KindTrial)))
+	b.later(rest, normal)
 	if cut {
 		b.heading("State, whole")
 		b.text("", state)
@@ -968,7 +984,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 		if alerts := area.OpenEntries(KindAlert); len(alerts) > 0 {
 			b.heading("Alerts")
 			for _, q := range alerts {
-				b.header(raised{area, q}, false)
+				b.header(raised{area, q})
 				b.whole(q)
 			}
 		}
@@ -1008,9 +1024,9 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	inOrder(open)
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
-	rest := b.decide(only(open, isKind(KindQuestion)), true)
-	b.acknowledge(area, major, len(normal), below, true)
-	b.try(only(open, isKind(KindTrial)), true)
+	rest := b.decide(only(open, isKind(KindQuestion)))
+	b.acknowledge(area, major, len(normal), below)
+	b.try(only(open, isKind(KindTrial)))
 
 	b.heading("From below")
 	// The children that raise something come first, then the others. Each
@@ -1039,7 +1055,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 		}
 	}
 
-	b.later(rest, normal, true)
+	b.later(rest, normal)
 	if cut {
 		b.heading("State, whole")
 		b.text("", state)
@@ -1159,32 +1175,76 @@ func recordSection(path, title string) (string, error) {
 
 var (
 	recommendRe    = regexp.MustCompile(`(?i)\b(?:i recommend|recommend(?:ed|ation)?(?: now| unchanged| updated)?)\s*[:,]?\s*([^.\n]+)`)
-	confidenceRe   = regexp.MustCompile(`(?i)[,;]?\s*(?:with\s+)?(?:low|medium|high|medium-high)(?:\s+confidence)?\s*$`)
+	confidenceRe   = regexp.MustCompile(`(?i)[,;]?\s*(?:with\s+)?\b(?:low|medium|high|medium-high)(?:\s+confidence)?\s*$`)
 	markedOptionRe = regexp.MustCompile(`(?i)\(recommended\b`)
+	// recommendLeadRe finds what may come between the start of a
+	// sentence and a recommendation: "my" or "our" (group 1), "we" (group
+	// 2), or an option's label (group 3), as in "(1) Recommended:".
+	recommendLeadRe = regexp.MustCompile(`(?i)(?:\b(my|our)|\b(we)|(\((?:[a-z]|[1-9][0-9]?)\)))\s*$`)
+	// optionLabelRe finds an option's label, such as "(b)".
+	optionLabelRe = regexp.MustCompile(`\((?:[a-z]|[1-9][0-9]?)\)`)
 )
 
 // Recommendation returns the words of a question's recommendation, such as
 // "(a)" from "Recommended: (a), medium confidence", or "" when it gives
-// none. A recommendation still pending is none. An option marked
+// none. A recommendation begins a sentence, as a question's recommendation
+// part does in QuestionParts; the word inside a sentence, as in "y accepts
+// the recommendation" or "both can stand: recommend fixing it", is not
+// one. Before it there may be "we recommend", or "my" or "our", or an
+// option's label, followed by a colon, as in "My recommendation: (d)" or
+// "(1) Recommended: infer it"; after a label, its words must not run into
+// another label. One with nothing in front is taken before one with a word
+// in front. A recommendation still pending is none. An option marked
 // "(recommended)" gives "the option marked recommended".
 func Recommendation(text string) string {
+	found, led := "", "" // the words of the first with nothing in front, and of the first with a word in front
 	for _, m := range recommendRe.FindAllStringSubmatchIndex(text, -1) {
-		if m[0] > 0 && text[m[0]-1] == '(' {
-			continue // "(recommended)" marks an option
-		}
-		words := strings.TrimSpace(text[m[2]:m[3]])
-		lower := strings.ToLower(words)
-		if !strings.HasPrefix(lower, "pending") && !strings.HasPrefix(lower, "once") {
-			words = strings.TrimSpace(confidenceRe.ReplaceAllString(words, ""))
-			words = strings.TrimRight(words, ",;: ")
-			if words != "" {
-				return words
+		before := strings.TrimRight(text[:m[0]], " \t")
+		word := strings.ToLower(strings.TrimSpace(text[m[0]:m[2]]))
+		hasLead, ok := false, true
+		for lead := recommendLeadRe.FindStringSubmatchIndex(before); lead != nil; lead = recommendLeadRe.FindStringSubmatchIndex(before) {
+			hasLead = true
+			switch {
+			case lead[2] >= 0 && !strings.HasSuffix(word, ":"):
+				ok = false // "my" or "our" without a colon
+			case lead[4] >= 0 && word != "recommend":
+				ok = false // "we" before anything but "recommend"
+			case lead[6] >= 0 && (!strings.HasSuffix(word, ":") || optionLabelRe.MatchString(text[m[2]:m[3]])):
+				ok = false // a label without a colon, or words that run into another label
 			}
+			before = strings.TrimRight(before[:lead[0]], " \t")
 		}
-		break
+		if !ok || before != "" && !strings.ContainsRune(".?!;\n", rune(before[len(before)-1])) {
+			continue
+		}
+		if !hasLead {
+			found = text[m[2]:m[3]]
+			break
+		}
+		if led == "" {
+			led = text[m[2]:m[3]]
+		}
+	}
+	if found == "" {
+		found = led
+	}
+	if words := recommendationWords(found); words != "" {
+		return words
 	}
 	if markedOptionRe.MatchString(text) {
 		return "the option marked recommended"
 	}
 	return ""
+}
+
+// recommendationWords returns a recommendation's words without its
+// confidence, or "" when the recommendation is still pending.
+func recommendationWords(words string) string {
+	words = strings.TrimSpace(words)
+	lower := strings.ToLower(words)
+	if strings.HasPrefix(lower, "pending") || strings.HasPrefix(lower, "once") {
+		return ""
+	}
+	words = strings.TrimSpace(confidenceRe.ReplaceAllString(words, ""))
+	return strings.TrimRight(words, ",;: ")
 }

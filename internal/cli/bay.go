@@ -19,6 +19,7 @@ import (
 	"github.com/commonfabric/bay/internal/nav"
 	"github.com/commonfabric/bay/internal/picker"
 	"github.com/commonfabric/bay/internal/prepare"
+	"github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -278,12 +279,12 @@ func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask
 	}
 	rows, cols := askRoom()
 	if !closeForce && ask {
-		return closeAsking(eng, dockName, bayID, askIn, os.Stderr, rows, cols)
+		return showNotOwner(eng, closeAsking(eng, dockName, bayID, askIn, os.Stderr, rows, cols))
 	}
 	if !closeForce && rows > 0 {
 		return fmt.Errorf("%s:%s is kept: there is no terminal to ask in", dockName, bayID)
 	}
-	err := eng.BayClose(dockName, bayID, closeForce)
+	err := showNotOwner(eng, eng.BayClose(dockName, bayID, closeForce))
 	if errors.Is(err, engine.ErrBayClosedMeanwhile) {
 		fmt.Fprintf(os.Stderr, "bay %s: %v\n", bayID, engine.ErrBayClosedMeanwhile)
 		return nil
@@ -302,6 +303,9 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 		_ = eng.Tmux.DisplayMessage(keyText(err.Error()), int(refusalShown/time.Millisecond))
 		return err
 	}
+	if err := eng.CloseRefused(dockName, bayID); err != nil {
+		return showNotOwner(eng, err)
+	}
 	confirmed, asks := confirmBayCloseTap(homeCloseFlash(eng), dockName, bayID, func() tapPrompt {
 		return bayCloseTapPrompt(eng, dockName, bayID, bay)
 	})
@@ -316,6 +320,10 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	if bay.Type == manifest.BayTypeWorktree {
 		// What the bay holds now, if anything, is asked about.
 		if err := eng.BayClose(dockName, bayID, false); err != nil {
+			var refused *engine.NotOwnerError
+			if errors.As(err, &refused) {
+				return showNotOwner(eng, err)
+			}
 			return askInPopup(eng, dockName, bayID)
 		}
 		return nil
@@ -323,8 +331,8 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	return runBayCloseWith(eng, dockName, bayID, force, false, false)
 }
 
-// keyText is text with names in it that tmux shows as it is: the names as
-// manifest.ShownName shows them, and # doubled.
+// keyText is text with names in it, for tmux's display-message: the names
+// as manifest.ShownName shows them, and the whole as tmuxText writes it.
 func keyText(text string) string { return tmuxText(manifest.ShownName(text)) }
 
 // askInPopup asks in a tmux popup what 'bay close' asks at a terminal.
@@ -333,7 +341,7 @@ var askInPopup = func(eng *engine.Engine, dockName, bayID string) error {
 	if err != nil {
 		return err
 	}
-	return eng.Tmux.Popup(keyText(" close "+dockName+":"+bayID+" "), popupCommand(self, dockName, bayID))
+	return eng.Tmux.Popup(tmux.FormatText(manifest.ShownName(" close "+dockName+":"+bayID+" ")), popupCommand(self, dockName, bayID))
 }
 
 // popupCommand is the shell command that a popup runs to ask about closing
@@ -357,6 +365,9 @@ var (
 // that many rows of cols columns, because a popup cannot scroll back; one
 // that does not is not asked.
 func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out io.Writer, rows, cols int) error {
+	if err := eng.CloseRefused(dockName, bayID); err != nil {
+		return err
+	}
 	var err error
 	if rows == 0 {
 		if err = eng.BayClose(dockName, bayID, false); err == nil {
@@ -433,9 +444,9 @@ var tapProbe = 3 * time.Second
 // asks in a popup.
 func bayCloseTapPrompt(eng *engine.Engine, dockName, bayID string, bay *manifest.Bay) tapPrompt {
 	if manifest.IsHomeBay(bay) {
-		return tapPrompt{text: keyText(homeCloseConfirmMessage(dockName))}
+		return tapPrompt{text: manifest.ShownName(homeCloseConfirmMessage(dockName))}
 	}
-	text := keyText(fmt.Sprintf("press again to close %q", engine.BayCompactLabel(bay)))
+	text := manifest.ShownName(fmt.Sprintf("press again to close %q", engine.BayCompactLabel(bay)))
 	if bay.Type != manifest.BayTypeWorktree {
 		return tapPrompt{text: text}
 	}
@@ -632,7 +643,7 @@ func newBayShowCmd() *cobra.Command {
 					// `#(cmd)` format cache (the earlier approach)
 					// meant the first keypress showed empty and later
 					// keypresses showed stale cached output.
-					return eng.Tmux.DisplayMessage(stripANSI(out), 5000)
+					return eng.Tmux.DisplayMessage(tmuxText(stripANSI(out)), 5000)
 				}
 				if plain {
 					out = stripANSI(out)

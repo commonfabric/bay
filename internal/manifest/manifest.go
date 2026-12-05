@@ -216,7 +216,12 @@ type Bay struct {
 	// RemovingSince is set when every check of a close has passed and the
 	// worktree is about to be removed. With the worktree gone, it says that
 	// cleanup removed it and did not finish.
-	RemovingSince   int64           `json:"removing_since,omitempty"`
+	RemovingSince int64 `json:"removing_since,omitempty"`
+	// Kept, in the archive, says that the bay was archived and its worktree
+	// at Path was kept. KeptHolds is what the worktree held then that is
+	// nowhere else, or what could not be checked; empty when nothing.
+	Kept            bool            `json:"kept,omitempty"`
+	KeptHolds       string          `json:"kept_holds,omitempty"`
 	Surfaces        []Surface       `json:"surfaces"`
 	Prepare         []PrepareStep   `json:"prepare"`
 	PendingSurfaces []PendingLaunch `json:"pending_surfaces"`

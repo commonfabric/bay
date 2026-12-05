@@ -229,7 +229,7 @@ func TestReal_ALocalGitThatHangsIsAnError(t *testing.T) {
 		"Head":            func() error { _, err := r.Head(dir); return err },
 		"Changes":         func() error { _, err := r.Changes(dir, "HEAD"); return err },
 		"UnmergedCommits": func() error { _, err := r.UnmergedCommits(dir); return err },
-		"IgnoredFiles":    func() error { _, err := r.IgnoredFiles(dir, Rebuildable{}); return err },
+		"IgnoredFiles":    func() error { _, err := r.IgnoredFiles(dir, Except{}); return err },
 		"StatusCount":     func() error { _, err := r.StatusCount(dir); return err },
 	} {
 		if ask() == nil {

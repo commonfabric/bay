@@ -20,6 +20,10 @@ type PageView struct {
 	// typingOn is the entry the line being typed is for. It is the entry
 	// chosen when the typing began, whatever is chosen when it ends.
 	typingOn PageEntry
+	// choosing is an answer to a question that offers options, while the
+	// view waits for the key of the option it chose; else "". The answer
+	// is for typingOn.
+	choosing string
 	notice   string
 	request  PageRequest
 	// unfocused is true while the keyboard is in another pane.
@@ -102,11 +106,27 @@ func (v *PageView) SetPage(page Page) {
 	v.page = page
 	// A line being typed is given up when its entry has left the page, as
 	// when another session closed it.
-	if v.typing != "" && v.typing != "message" && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
+	if ((v.typing != "" && v.typing != "message") || v.choosing != "") && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
 		return e.Item == v.typingOn.Item && e.ID == v.typingOn.ID
 	}) {
-		v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere; the line you typed was not used: " + v.typed
-		v.typing, v.typed = "", ""
+		typed := v.typed
+		if v.choosing != "" {
+			typed = v.choosing
+		}
+		v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere; the line you typed was not used: " + typed
+		v.typing, v.typed, v.choosing = "", "", ""
+	}
+	// An option is asked for by the words shown. When the question was
+	// reworded and its options changed, the words shown are no longer its
+	// options, and nothing is recorded.
+	if v.choosing != "" {
+		for _, e := range page.Entries {
+			if e.Item == v.typingOn.Item && e.ID == v.typingOn.ID && !slices.Equal(e.Options, v.typingOn.Options) {
+				v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was reworded and its options changed; read it again. " +
+					"Nothing was recorded; the answer was: " + v.choosing
+				v.choosing = ""
+			}
+		}
 	}
 	if len(page.Entries) == 0 {
 		v.chosen = -1
@@ -172,6 +192,9 @@ func (v *PageView) choose(delta int) {
 func (v *PageView) Key(key string) PageAction {
 	v.notice = ""
 	v.request = PageRequest{}
+	if v.choosing != "" {
+		return v.chooseOption(key)
+	}
 	if v.typing != "" {
 		return v.typeLine(key)
 	}
@@ -234,6 +257,9 @@ func (v *PageView) Key(key string) PageAction {
 		switch {
 		case chosen && entry.Kind == KindTrial:
 			v.request.Args = []string{"answer", entry.Item, entry.ID, "accepted"}
+		case chosen && entry.Kind == KindQuestion && entry.Recommended != "" && len(entry.Options) > 0:
+			v.choosing, v.typingOn = "Accepted the recommendation: "+entry.Recommended, entry
+			return PageNone
 		case chosen && entry.Kind == KindQuestion && entry.Recommended != "":
 			v.request.Args = []string{"answer", "--", entry.Item, entry.ID,
 				"Accepted the recommendation: " + entry.Recommended}
@@ -302,6 +328,11 @@ func (v *PageView) typeLine(key string) PageAction {
 		v.request.Tell, v.request.Entry = v.typing != "clear", entry
 		switch v.typing {
 		case "answer":
+			if len(entry.Options) > 0 {
+				v.typing, v.typed, v.choosing = "", "", text
+				v.request = PageRequest{}
+				return PageNone
+			}
 			v.request.Args = []string{"answer", "--", entry.Item, entry.ID, text}
 		case "reverse":
 			v.request.Args = []string{"reverse", "--", entry.Item, entry.ID, text}
@@ -318,6 +349,54 @@ func (v *PageView) typeLine(key string) PageAction {
 		}
 	}
 	return PageNone
+}
+
+// chooseOption handles a key while the view waits for the option an
+// answer chose: the option's label, n when it chose none, or Esc, which
+// records nothing. The view sends the label with the words it showed, so
+// that docket refuses the answer when the question's options are no longer
+// those words, as when another session reworded it.
+func (v *PageView) chooseOption(key string) PageAction {
+	entry, answer := v.typingOn, v.choosing
+	if key == "esc" {
+		v.choosing = ""
+		v.notice = "nothing was recorded; the answer was: " + answer
+		return PageNone
+	}
+	for _, o := range entry.Options {
+		if key == o.Label {
+			v.choosing = ""
+			option := o.Label
+			if o.Words != "" {
+				option += ": " + o.Words
+			}
+			v.request = PageRequest{Args: []string{"answer", "--option", option, "--",
+				entry.Item, entry.ID, answer}, Tell: true, Entry: entry}
+			return PageRun
+		}
+	}
+	if key == "n" {
+		v.choosing = ""
+		v.request = PageRequest{Args: []string{"answer", "--no-option", "--", entry.Item, entry.ID, answer},
+			Tell: true, Entry: entry}
+		return PageRun
+	}
+	return PageNone
+}
+
+// optionKeys returns the bar while the view waits for an option's key:
+// the keys first, so that a narrow bar still shows them, then each
+// option's words.
+func optionKeys(options []Option) []Span {
+	labels := make([]string, len(options))
+	words := make([]string, len(options))
+	for k, o := range options {
+		labels[k] = o.Label
+		words[k] = o.Label + ": " + o.Words
+	}
+	spans := append([]Span{{" which option?  ", ""}},
+		keyHints(strings.Join(labels, " "), "chosen", "n", "none", "esc", "cancel")...)
+	return append(spans, Span{"  ·  " + strings.Join(words, "  ·  "), "dim"})
 }
 
 // typingLabels says what each line being typed is for.
@@ -351,6 +430,8 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 	}
 	var bar []Span
 	switch {
+	case v.choosing != "":
+		bar = optionKeys(v.typingOn.Options)
 	case v.typing != "":
 		label := " " + typingLabels[v.typing]
 		bar = []Span{{label + tailText(v.typed, width-TextWidth(label)-1) + "_", ""}}

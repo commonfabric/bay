@@ -5,9 +5,12 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"os"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/git"
@@ -29,6 +32,9 @@ type Engine struct {
 	// the record, or "".
 	CleanupProblem string
 
+	// Stderr is where warnings go. Nil is os.Stderr.
+	Stderr io.Writer
+
 	// DocketState is docket's state directory, whose items are read when a
 	// bay number is given out. Empty reads none.
 	DocketState string
@@ -39,6 +45,9 @@ type Engine struct {
 
 	// processes returns the processes of the machine.
 	processes func() ([]occupant.Process, error)
+
+	// ancestors returns this process and the processes above it.
+	ancestors func() (map[int]bool, error)
 
 	// Losing, when set, is told what a forced close of a bay loses, before
 	// anything is removed.
@@ -99,7 +108,7 @@ func (e *Engine) batchClosed() (flush func()) {
 
 // New creates a new Engine.
 func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmux.Interface, g git.Interface) *Engine {
-	return &Engine{
+	e := &Engine{
 		Config:       cfg,
 		configPath:   configPath,
 		manifestPath: manifestPath,
@@ -109,6 +118,14 @@ func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmu
 		startWorker:  startWorkerProcess,
 		processes:    occupant.RealSystem{}.Processes,
 	}
+	e.ancestors = sync.OnceValues(func() (map[int]bool, error) {
+		procs, err := e.processes()
+		if err != nil {
+			return nil, err
+		}
+		return ancestorsOf(os.Getpid(), procs), nil
+	})
+	return e
 }
 
 // LoadManifest loads the manifest, creating an empty one if it doesn't exist.

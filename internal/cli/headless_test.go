@@ -110,7 +110,7 @@ func newReviewFixture(t *testing.T, mode string, gate bool) reviewFixture {
 			t.Fatal(err)
 		}
 	}
-	names := []string{"codex"}
+	names := []string{"codex", "claude"}
 	if gate {
 		names = append(names, "load-gate")
 	}
@@ -127,6 +127,9 @@ func newReviewFixture(t *testing.T, mode string, gate bool) reviewFixture {
 	f.setenv("TMUX", "fixture-must-be-removed")
 	f.setenv("TMUX_PANE", "%fixture")
 	f.setenv("CLAUDE_CODE_SESSION_ID", "owner-fixture")
+	f.setenv("CLAUDECODE", "1")
+	f.setenv("CLAUDE_CODE_MESSAGING_SOCKET", "/owner/socket")
+	f.setenv("CLAUDE_CODE_MESSAGING_TOKEN", "owner-token")
 	f.setenv("BAY_HEADLESS_TEST_DIR", f.dir)
 	f.setenv("BAY_HEADLESS_TEST_HELPER", helper)
 	// Subprocesses still detect races and exit as soon as their work ends.
@@ -244,6 +247,8 @@ func (f reviewFixture) manifestPath() string {
 func TestHeadlessReviewSurvivesStarter(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t, "done", true)
+	f.setenv("GIT_DIR", filepath.Join(f.dir, "irrelevant-git-dir"))
+	f.setenv("BAY_HEADLESS_TEST_GIT_ENV", filepath.Join(f.dir, "irrelevant-git-dir"))
 	brief := "--profile must be treated as review text\n" + strings.Repeat("large review brief\n", 60_000)
 	f.write("brief", brief)
 	start := f.command("agent", "codex", "--headless", "--brief", "-", "--role", "review", "--model", "model-test")
@@ -377,15 +382,16 @@ func TestHeadlessStopEscalates(t *testing.T) {
 func TestHeadlessRefusals(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t, "empty", false)
-	for _, program := range []string{"claude", "antigravity"} {
-		f.run(f.start(program), "--headless supports Codex only", false)
-	}
-	f.run(f.start("--role", "implement"), "supports only --role review", false)
+	f.run(f.start("antigravity"), "--headless supports Codex and Claude only", false)
+	f.run(f.start("claude", "--role", "implement"), "headless claude supports --role review only", false)
+	f.run(f.start("claude", "--model", "--dangerously-skip-permissions"), "starts with -", false)
+	f.run(f.start("--role", "other"), "supports --role review or implement", false)
 	f.run(f.command("agent", "--headless"), "requires --brief", false)
-	f.run(f.start("codex", "review"), "reviews take numbers in this version", false)
+	f.run(f.start("codex", "r5"), "looks like a round number", false)
+	f.run(f.start("codex", "a:b"), "invalid name", false)
 
 	cfg := filepath.Join(f.dir, "reserved.toml")
-	for _, verb := range []string{"wait", "show", "ls", "stop"} {
+	for _, verb := range []string{"wait", "show", "ls", "stop", "bring-back"} {
 		f.write("reserved.toml", fmt.Sprintf("[agents.%s]\ncommand = 'codex'\n", verb))
 		f.run(f.command("--config", cfg, "agent", verb), "uses a reserved name", false)
 	}
@@ -694,5 +700,69 @@ func TestHeadlessWaitEndsForUnpublishedReview(t *testing.T) {
 	f.run(f.command("agent", "ls", "--all"), "r1\tbroken-off", true)
 	if r := f.show("r1"); r.State != headless.BrokenOff || r.Error != "the runner did not start" {
 		t.Fatalf("unpublished review = %+v", r)
+	}
+}
+
+func TestHeadlessNamedAgent(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "done", false)
+	if err := manifest.LockedUpdate(f.manifestPath(), func(m *manifest.Manifest) error {
+		b := &m.FindDock("labs").Bays[0]
+		b.Item = "my-item"
+		b.Surfaces = append(b.Surfaces, manifest.Surface{Name: "editor", Type: manifest.SurfaceTypeShell})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.start("codex", "editor"), "has a pane named editor", false)
+	f.run(f.start("codex", "reviewer", "--model", "model-test"), "r1\n", true)
+	f.run(f.start("codex", "reviewer", "--model", "model-test"), "review r1 of this bay is named reviewer and has not finished", false)
+	f.waitRunning("r1")
+	f.run(f.command("agent", "ls"), "r1\trunning\tlabs/b1001\treview\treviewer\n", true)
+	f.write("release", "")
+	r := f.show("r1")
+	f.run(f.command("agent", "wait", "my-item/reviewer"), r.ResultPath, true)
+	if r := f.show("r1"); r.Name != "reviewer" {
+		t.Fatalf("record name = %q", r.Name)
+	}
+	// A finished agent's name can be given to a new round, which the name
+	// then means.
+	if err := os.Remove(filepath.Join(f.dir, "release")); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.start("codex", "reviewer", "--model", "model-test"), "r2\n", true)
+	f.run(f.command("agent", "show", "reviewer"), "data/bay/headless/reviews/r2/", true)
+	f.run(f.command("agent", "show", "my-item/other"), "no headless agent named other in bay labs:b1001", false)
+	f.run(f.command("agent", "show", "other-item/reviewer"), "no bay works on item other-item", false)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "my-item/reviewer"), "reviews/r2/result.md", true)
+}
+
+func TestHeadlessClaudeReview(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "done", false)
+	f.run(f.start("claude", "--model", "model-test"), "r1\n", true)
+	eventually(t, func() bool {
+		r := f.savedRecord("r1")
+		return r.State == headless.Running && r.ConversationID == "claude-session" && r.Program == "claude"
+	})
+	f.write("release", "")
+	if got := f.run(f.command("agent", "wait", "r1", "--print"), "claude result", true); got != "claude result\n" {
+		t.Fatalf("wait --print = %q", got)
+	}
+	if r := f.show("r1"); r.State != headless.Done || r.ExitCode == nil || *r.ExitCode != 0 {
+		t.Fatalf("finished Claude round = %+v", r)
+	}
+}
+
+func TestHeadlessClaudeReviewError(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t, "done", false)
+	f.write("claude-error", "")
+	f.run(f.start("claude", "--model", "model-test"), "r1\n", true)
+	f.write("release", "")
+	f.run(f.command("agent", "wait", "r1", "--print"), "partial claude result", false)
+	if r := f.show("r1"); r.State != headless.Failed {
+		t.Fatalf("failed Claude round = %+v", r)
 	}
 }
