@@ -85,6 +85,97 @@ type Facts struct {
 	Missing map[string]bool                 // the bay no longer exists
 	Blocks  map[string]*manifest.CloseBlock // why bay could not close the bay
 	Windows map[string]bool                 // bays that have a window
+	Panes   map[string][]PaneFacts          // the agent panes of each bay, in the order of their surface IDs
+}
+
+// PaneFacts is what bay and tmux know about one agent pane of a bay.
+type PaneFacts struct {
+	Name    string // the pane's name in its bay
+	State   string // the lifecycle state word its agent set
+	Waiting bool   // its agent stopped and waits for input
+	// OutOfQuota says, when its agent's login has hit a usage limit, until
+	// when, such as "until Nov 6 at 2am (weekly limit)". Empty otherwise.
+	OutOfQuota string
+}
+
+// paneNamed reports whether the panes of a bay are named in what the
+// marks say: only when the bay has several agent panes.
+func (f Facts) paneNamed(ref string) bool {
+	return len(f.Panes[ref]) > 1
+}
+
+// bayNeeds says what in the bay ref waits for the person, each part
+// naming who: session is the words for the bay's session, such as "its
+// session" or "the session in labs/b3".
+//
+// A bay with one agent pane or none reads as one session: an agent out of
+// quota is said to be so; otherwise a state that waits for the person
+// takes the place of "stopped and waits for input".
+//
+// When the bay has several agent panes, each part names its pane, and an
+// agent out of quota is said to be so in place of its other parts. What
+// the bay's facts say and no pane's do (a state set on the bay, a bell) is
+// said of the bay's session.
+func bayNeeds(ref, session string, f Facts) []string {
+	panes := f.Panes[ref]
+	if !f.paneNamed(ref) {
+		switch state := f.States[ref]; {
+		case len(panes) == 1 && panes[0].OutOfQuota != "":
+			return []string{session + " is out of quota " + panes[0].OutOfQuota}
+		case lifecycle[state] == MarkNeedsYou:
+			return []string{session + " is " + stateMeaning(state)}
+		case f.Waiting[ref]:
+			return []string{session + " stopped and waits for input"}
+		}
+		return nil
+	}
+	var needs []string
+	statesOnPanes, waitingOnPane := false, false
+	for _, p := range panes {
+		who := sessionInPane(ref, session, p.Name)
+		statesOnPanes = statesOnPanes || p.State != ""
+		waitingOnPane = waitingOnPane || p.Waiting || p.OutOfQuota != ""
+		switch {
+		case p.OutOfQuota != "":
+			needs = append(needs, who+" is out of quota "+p.OutOfQuota)
+		case lifecycle[p.State] == MarkNeedsYou:
+			needs = append(needs, who+" is "+stateMeaning(p.State))
+		case p.Waiting:
+			needs = append(needs, who+" stopped and waits for input")
+		}
+	}
+	if state := f.States[ref]; !statesOnPanes && lifecycle[state] == MarkNeedsYou {
+		needs = append(needs, session+" is "+stateMeaning(state))
+	}
+	if f.Waiting[ref] && !waitingOnPane {
+		needs = append(needs, session+" stopped and waits for input")
+	}
+	return needs
+}
+
+// sessionInPane is the words for the session in one pane of a bay, given
+// the words for the bay's session: "the session in pane review", or
+// "the session in labs/b3/review" when the bay itself is named.
+func sessionInPane(ref, session, pane string) string {
+	if session == "the session in "+ref {
+		return session + "/" + pane
+	}
+	return "the session in pane " + pane
+}
+
+// workingPane is the agent pane whose state is the bay's, when the bay's
+// state is a pane's and the bay has several agent panes. It is empty
+// otherwise.
+func workingPane(ref string, f Facts) string {
+	if !f.paneNamed(ref) {
+		return ""
+	}
+	for _, p := range f.Panes[ref] {
+		if p.State == f.States[ref] {
+			return p.Name
+		}
+	}
+	return ""
 }
 
 // Standing is where one item stands: its mark, and what the mark was
@@ -171,8 +262,9 @@ var lifecycle = func() map[string]Mark {
 //  2. Waits on something outside: the item has a hold. A hold says the
 //     work waits, whatever the item's bays last said.
 //  3. Needs you: a bay whose lifecycle state waits for the person
-//     (judging, trying), or a bay whose session has stopped and waits
-//     for input.
+//     (judging, trying), a bay whose session has stopped and waits for
+//     input, or a bay with an agent out of quota. When a bay has several
+//     agent panes, the words name the pane.
 //  4. An agent is working: a bay is building, answering or fixing main;
 //     or the primary bay has set no lifecycle state and docket's work
 //     state is running.
@@ -240,12 +332,7 @@ func Stand(item Item, f Facts) Standing {
 		if len(bays) > 1 {
 			session = "the session in " + ref
 		}
-		switch state := f.States[ref]; {
-		case lifecycle[state] == MarkNeedsYou:
-			needs = append(needs, session+" is "+stateMeaning(state))
-		case f.Waiting[ref]:
-			needs = append(needs, session+" stopped and waits for input")
-		}
+		needs = append(needs, bayNeeds(ref, session, f)...)
 	}
 	if len(needs) > 0 {
 		s.Mark, s.Why = MarkNeedsYou, list(needs)
@@ -261,6 +348,9 @@ func Stand(item Item, f Facts) Standing {
 	for _, ref := range bays {
 		if state := f.States[ref]; lifecycle[state] == MarkWorking {
 			s.Mark, s.Why = MarkWorking, stateMeaning(state)
+			if pane := workingPane(ref, f); pane != "" {
+				s.Why += ", in pane " + pane
+			}
 			return s
 		}
 	}

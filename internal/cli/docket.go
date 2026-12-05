@@ -235,7 +235,9 @@ var styles = map[string]string{
 type bayWindows struct {
 	read    time.Time
 	windows map[string][]string
-	states  map[string]string               // for each bay with a lifecycle state, the state word
+	states  map[string]string      // for each bay with a lifecycle state, the state word
+	agents  map[string][]agentPane // for each bay, its agent panes in the order of their surface IDs
+	limits  limitCache
 	blocks  map[string]*manifest.CloseBlock // for each bay that could not be closed, why
 }
 
@@ -254,6 +256,7 @@ func (b *bayWindows) load() map[string][]string {
 	}
 	b.read, b.windows, b.states = info.ModTime(), map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
+	b.agents = map[string][]agentPane{}
 	for _, dock := range m.Docks {
 		for _, bay := range dock.Bays {
 			if bay.CloseBlocked != nil {
@@ -262,12 +265,13 @@ func (b *bayWindows) load() map[string][]string {
 			if state := workState(&bay); state != "" {
 				b.states[dock.Name+"/"+bay.ID] = state
 			}
+			ref := dock.Name + "/" + bay.ID
 			for _, s := range bay.Surfaces {
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
-					ref := dock.Name + "/" + bay.ID
 					b.windows[ref] = append(b.windows[ref], dock.Name+"\t"+s.Tmux.WindowID)
 				}
 			}
+			b.agents[ref] = agentPanes(dock.Name, &bay)
 		}
 	}
 	return b.windows
@@ -277,15 +281,15 @@ func (b *bayWindows) load() map[string][]string {
 // as waiting for the person or that rang the terminal bell, as bay's own
 // lists of waiting bays count them. A window is looked up in its dock's
 // session, because a bell is recorded for each session the window is in.
-func waitingBays(windows map[string][]string) map[string]bool {
-	flagged := flaggedWindows()
-	if flagged == nil {
+// It returns nil when tmux cannot list the panes.
+func waitingBays(windows map[string][]string, marks *tmuxMarks) map[string]bool {
+	if marks == nil {
 		return nil
 	}
 	waiting := map[string]bool{}
 	for ref, ids := range windows {
 		for _, id := range ids {
-			if flagged[id] {
+			if marks.windows[id] {
 				waiting[ref] = true
 			}
 		}
@@ -295,21 +299,12 @@ func waitingBays(windows map[string][]string) map[string]bool {
 
 // flaggedWindows returns the windows, as session and window id joined by a
 // tab, that rang the terminal bell or that have a pane bay marks as
-// waiting. A pane with no mark of its own reads its window's. It returns
-// nil when tmux cannot list them.
+// waiting. It returns nil when tmux cannot list them.
 func flaggedWindows() map[string]bool {
-	out, err := realTmux("list-panes", "-a", "-F", "#{session_name}\t#{window_id}\t#{@bay-waiting}\t#{window_bell_flag}")
-	if err != nil {
-		return nil
+	if marks := readTmuxMarks(); marks != nil {
+		return marks.windows
 	}
-	flagged := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		parts := strings.Split(line, "\t")
-		if len(parts) == 4 && (parts[2] == "1" || parts[3] == "1") {
-			flagged[parts[0]+"\t"+parts[1]] = true
-		}
-	}
-	return flagged
+	return nil
 }
 
 // missingBays returns the bays the items name, as dock/bay, that bay's
@@ -1114,7 +1109,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 	}
 	sidebar.SetMissing(missingBays(items))
 	var windows bayWindows
-	sidebar.SetWaiting(waitingBays(windows.load()))
+	marks := readTmuxMarks()
+	sidebar.SetWaiting(waitingBays(windows.load(), marks))
+	sidebar.SetPanes(windows.paneFacts(marks, time.Now()))
 	sidebar.SetStates(windows.states)
 	sidebar.SetBlocks(windows.blocks)
 	// The marks are kept in a file so that they outlast the list. A mark
@@ -1537,7 +1534,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 		case <-tick.C:
-			changed := sidebar.SetWaiting(waitingBays(windows.load()))
+			marks := readTmuxMarks()
+			changed := sidebar.SetWaiting(waitingBays(windows.load(), marks))
+			changed = sidebar.SetPanes(windows.paneFacts(marks, time.Now())) || changed
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
 			if itemsChanged.stale() {

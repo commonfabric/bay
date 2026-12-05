@@ -1184,9 +1184,11 @@ Each item's row begins with one mark that says who has the next move:
 `▶` needs the person, `●` an agent is working, `‖` waits on something
 outside, `✓` done and landing, `○` idle, `·` no bay. The view works the
 mark out from docket's questions, trials, holds and work state, from each
-bay's lifecycle state (`bay state`), and from bay's waiting mark on the
-bay's window. Keeping `bay state` current is what makes a row read `✓`
-once its PR is open.
+pane's lifecycle state (`bay state`), from bay's waiting mark on each
+pane, and from a Claude conversation that ends in a usage limit not yet
+reset, which reads as out of quota. When a bay has several agent panes,
+the words after the mark name the pane. Keeping `bay state` current is
+what makes a row read `✓` once its PR is open.
 
 An open goal in front shows an age (`▁` `▃` `▅` `▇`) once nobody has worked
 on it for 2, 4, 8 or 16 weekdays. The count starts at the last of: a prompt
