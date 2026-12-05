@@ -13,7 +13,7 @@ const RepoLocalFilename = ".bay.toml"
 // RepoLocalConfig is the checked-in config loaded from .bay.toml.
 type RepoLocalConfig struct {
 	BayPrepare []BayPrepareConfig `toml:"bay_prepare,omitempty"`
-	// Rebuildable is read only when the dock trusts the file.
+	// Rebuildable is the key that .bayignore replaced; Bayignore refuses it.
 	Rebuildable []string `toml:"rebuildable,omitempty"`
 }
 

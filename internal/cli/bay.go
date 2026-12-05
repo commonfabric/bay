@@ -279,12 +279,12 @@ func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask
 	}
 	rows, cols := askRoom()
 	if !closeForce && ask {
-		return closeAsking(eng, dockName, bayID, askIn, os.Stderr, rows, cols)
+		return showNotOwner(eng, closeAsking(eng, dockName, bayID, askIn, os.Stderr, rows, cols))
 	}
 	if !closeForce && rows > 0 {
 		return fmt.Errorf("%s:%s is kept: there is no terminal to ask in", dockName, bayID)
 	}
-	err := eng.BayClose(dockName, bayID, closeForce)
+	err := showNotOwner(eng, eng.BayClose(dockName, bayID, closeForce))
 	if errors.Is(err, engine.ErrBayClosedMeanwhile) {
 		fmt.Fprintf(os.Stderr, "bay %s: %v\n", bayID, engine.ErrBayClosedMeanwhile)
 		return nil
@@ -303,6 +303,9 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 		_ = eng.Tmux.DisplayMessage(keyText(err.Error()), int(refusalShown/time.Millisecond))
 		return err
 	}
+	if err := eng.CloseRefused(dockName, bayID); err != nil {
+		return showNotOwner(eng, err)
+	}
 	confirmed, asks := confirmBayCloseTap(homeCloseFlash(eng), dockName, bayID, func() tapPrompt {
 		return bayCloseTapPrompt(eng, dockName, bayID, bay)
 	})
@@ -317,6 +320,10 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	if bay.Type == manifest.BayTypeWorktree {
 		// What the bay holds now, if anything, is asked about.
 		if err := eng.BayClose(dockName, bayID, false); err != nil {
+			var refused *engine.NotOwnerError
+			if errors.As(err, &refused) {
+				return showNotOwner(eng, err)
+			}
 			return askInPopup(eng, dockName, bayID)
 		}
 		return nil
@@ -358,6 +365,9 @@ var (
 // that many rows of cols columns, because a popup cannot scroll back; one
 // that does not is not asked.
 func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out io.Writer, rows, cols int) error {
+	if err := eng.CloseRefused(dockName, bayID); err != nil {
+		return err
+	}
 	var err error
 	if rows == 0 {
 		if err = eng.BayClose(dockName, bayID, false); err == nil {

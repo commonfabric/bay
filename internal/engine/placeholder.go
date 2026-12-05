@@ -60,7 +60,10 @@ func (e *Engine) ensureSession(name, expectedSessionID string) (string, error) {
 		return e.tagSession(name)
 	}
 
-	marker, _ := e.Tmux.GetSessionOption(name, sessionIDOption)
+	marker, err := e.Tmux.GetSessionOption(name, sessionIDOption)
+	if err != nil {
+		return "", fmt.Errorf("reading the tmux session's marker: %w", err)
+	}
 	switch {
 	case marker != "" && marker == expectedSessionID:
 		// Steady state — leave both sides alone.

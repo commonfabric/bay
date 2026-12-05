@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"os"
 	"strings"
-	"syscall"
 
 	"github.com/commonfabric/bay/internal/monitor"
 	"github.com/spf13/cobra"
@@ -17,21 +15,15 @@ const noMonitorAutostartAnnotation = "bay-no-monitor-autostart"
 
 // ensureMonitorFn is the function the auto-start hook calls. It's a
 // package var so tests can swap it without forking a real process.
-// The default implementation reads the PID file, checks the process,
-// and forks the monitor if it's not running. Failures are silent —
-// the auto-start path runs in front of every CLI command, and a noisy
-// warning per invocation would be worse than the broken-monitor case
-// (which `bay doctor` reports anyway).
+// The default implementation starts the monitor unless one holds the
+// monitor's lock. Failures are silent — the auto-start path runs in front
+// of every CLI command, and a noisy warning per invocation would be worse
+// than the broken-monitor case (which `bay doctor` reports anyway).
 var ensureMonitorFn = ensureMonitor
 
 func ensureMonitor() {
-	p := bayPaths()
-	pid, err := monitor.ReadPIDFile(p.PIDFile)
-	if err == nil {
-		proc, err := os.FindProcess(pid)
-		if err == nil && proc.Signal(syscall.Signal(0)) == nil {
-			return // already running
-		}
+	if monitor.Running(bayPaths().PIDFile) {
+		return
 	}
 	// Not running — start it. Need a full monitor for Start() which
 	// forks `bay monitor run`.

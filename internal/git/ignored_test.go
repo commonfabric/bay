@@ -10,7 +10,7 @@ import (
 
 func TestReal_IgnoredFiles(t *testing.T) {
 	const note = "This is bay's\n"
-	dirs := []string{".venv", "node_modules", "target"}
+	dirs := []string{".venv/", "node_modules/", "target/"}
 	write := func(t *testing.T, root, name, text string) {
 		t.Helper()
 		p := filepath.Join(root, name)
@@ -61,14 +61,14 @@ func TestReal_IgnoredFiles(t *testing.T) {
 		"a repository in it": {func(t *testing.T, root string) {
 			write(t, root, "node_modules/p/a", "x")
 			write(t, root, "node_modules/p/.git/HEAD", "x")
-		}, []string{"node_modules/ (2)"}, 2},
-		"a .GIT folder in it": {func(t *testing.T, root string) { write(t, root, "node_modules/x/.GIT/draft.txt", "x") }, []string{"node_modules/ (1)"}, 1},
-		"a worktree in it":    {func(t *testing.T, root string) { write(t, root, ".venv/p/.git", "gitdir: /x") }, []string{".venv/ (1)"}, 1},
+		}, []string{"node_modules/ (2): the repository node_modules/p cannot be checked"}, 2},
+		"a .GIT folder in it": {func(t *testing.T, root string) { write(t, root, "node_modules/x/.GIT/draft.txt", "x") }, []string{"node_modules/ (1): the repository node_modules/x cannot be checked"}, 1},
+		"a worktree in it":    {func(t *testing.T, root string) { write(t, root, ".venv/p/.git", "gitdir: /x") }, []string{".venv/ (1): the repository .venv/p cannot be checked"}, 1},
 		"a bare repository in it": {func(t *testing.T, root string) {
 			write(t, root, ".venv/p/HEAD", "x")
 			write(t, root, ".venv/p/objects/a", "x")
 			write(t, root, ".venv/p/refs/b", "x")
-		}, []string{".venv/ (3)"}, 3},
+		}, []string{".venv/ (3): the repository .venv/p cannot be checked"}, 3},
 		"a repository in a folder": {func(t *testing.T, root string) {
 			gitRun(t, "init", filepath.Join(root, "nest"))
 			if err := os.RemoveAll(filepath.Join(root, "nest", ".git", "hooks")); err != nil {
@@ -94,7 +94,7 @@ func TestReal_IgnoredFiles(t *testing.T) {
 			gitRun(t, "-C", root, "add", ".gitignore")
 			gitRun(t, "-C", root, "commit", "-m", "ignore")
 			c.make(t, root)
-			got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Dirs: dirs, Files: map[string]string{"CLAUDE.local.md": note}})
+			got, err := (&Real{}).IgnoredFiles(root, Except{Patterns: dirs, Files: map[string]string{"CLAUDE.local.md": note}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -116,12 +116,12 @@ func TestReal_IgnoredFilesOfASubmodule(t *testing.T) {
 	sub := setupRemoteAndClone(t)
 	gitRun(t, "-C", root, "-c", "protocol.file.allow=always", "submodule", "add", sub, "node_modules")
 	gitRun(t, "-C", root, "commit", "-m", "sub")
-	got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Dirs: []string{"node_modules"}})
+	got, err := (&Real{}).IgnoredFiles(root, Except{Patterns: []string{"node_modules/"}})
 	if err != nil || got.Count == 0 || !slices.ContainsFunc(got.Names, func(n string) bool { return strings.HasPrefix(n, "node_modules/ (") }) {
 		t.Errorf("a submodule that is checked out: %+v, %v", got, err)
 	}
 	gitRun(t, "-C", root, "submodule", "deinit", "-f", "node_modules")
-	if got, err = (&Real{}).IgnoredFiles(root, Rebuildable{}); err != nil || got.Count != 0 {
+	if got, err = (&Real{}).IgnoredFiles(root, Except{}); err != nil || got.Count != 0 {
 		t.Errorf("one that is not: %+v, %v", got, err)
 	}
 }
@@ -131,7 +131,7 @@ func TestReal_IgnoredFilesHash(t *testing.T) {
 	seen := map[string]bool{}
 	take := func(when string, want bool) {
 		t.Helper()
-		got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Dirs: []string{"node_modules"}})
+		got, err := (&Real{}).IgnoredFiles(root, Except{Patterns: []string{"node_modules/"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +183,7 @@ func TestReal_IgnoredFilesThatCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	if got, err := (&Real{}).IgnoredFiles(root, Rebuildable{}); err == nil {
+	if got, err := (&Real{}).IgnoredFiles(root, Except{}); err == nil {
 		t.Errorf("no error: %+v", got)
 	}
 }
@@ -308,7 +308,7 @@ func TestReal_IgnoredFilesThatAreCopies(t *testing.T) {
 			bay := filepath.Join(t.TempDir(), "bay")
 			gitRun(t, "-C", checkout, "worktree", "add", "-b", "work", bay)
 			c.make(t, checkout, bay)
-			got, err := (&Real{}).IgnoredFiles(bay, Rebuildable{Checkout: checkout, Include: ".worktreeinclude"})
+			got, err := (&Real{}).IgnoredFiles(bay, Except{Checkout: checkout, Include: ".worktreeinclude"})
 			if err != nil || !slices.Equal(got.Names, c.names) {
 				t.Errorf("%q, %v, want %q", got.Names, err, c.names)
 			}
@@ -324,7 +324,7 @@ func TestReal_IgnoredFilesOfTheCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := (&Real{}).IgnoredFiles(root, Rebuildable{Checkout: root, Include: ".worktreeinclude"})
+	got, err := (&Real{}).IgnoredFiles(root, Except{Checkout: root, Include: ".worktreeinclude"})
 	if err != nil || got.Count != 1 {
 		t.Errorf("%+v %v", got, err)
 	}
@@ -347,7 +347,7 @@ func TestReal_IgnoredFilesHashOfACopy(t *testing.T) {
 	write(bay, ".env", "a")
 	take := func() string {
 		t.Helper()
-		got, err := (&Real{}).IgnoredFiles(bay, Rebuildable{Checkout: checkout, Include: ".worktreeinclude"})
+		got, err := (&Real{}).IgnoredFiles(bay, Except{Checkout: checkout, Include: ".worktreeinclude"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -360,5 +360,286 @@ func TestReal_IgnoredFilesHashOfACopy(t *testing.T) {
 	write(checkout, ".env", "c")
 	if moved := take(); same == edited || same == moved {
 		t.Errorf("%s %s %s", same, edited, moved)
+	}
+}
+
+// A folder that patterns name, and that holds a git repository, may be
+// deleted only when the repository would lose nothing.
+func TestReal_IgnoredFilesOfANestedRepository(t *testing.T) {
+	allowLocalRemotes(t)
+	patterns := []string{"vendor/labs/", "vendor/labs/deno.json", "node_modules/", "*.md"}
+	for name, c := range map[string]struct {
+		make func(t *testing.T, labs string)
+		why  string // "" when it may be deleted
+	}{
+		"clean":                  {func(t *testing.T, labs string) {}, ""},
+		"a file a pattern names": {func(t *testing.T, labs string) { writeFile(t, filepath.Join(labs, "deno.json"), "{}") }, ""},
+		"an untracked file":      {func(t *testing.T, labs string) { writeFile(t, filepath.Join(labs, "draft.txt"), "x") }, "has uncommitted files"},
+		"a changed file": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "push")
+			writeFile(t, filepath.Join(labs, "a"), "y")
+		}, "has uncommitted files"},
+		"an unpushed commit": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+		}, "has commits its remote does not hold"},
+		"a commit on a local branch": {func(t *testing.T, labs string) {
+			gitRun(t, "-C", labs, "checkout", "-q", "-b", "side")
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "checkout", "-q", "--detach", "origin/HEAD")
+		}, "has commits that only its log names"},
+		"a dropped commit": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "reset", "-q", "--hard", "origin/HEAD")
+		}, "has commits that only its log names"},
+		"a stash": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "push")
+			writeFile(t, filepath.Join(labs, "a"), "y")
+			gitRun(t, "-C", labs, "stash")
+		}, "has commits its remote does not hold"},
+		"pushed, then detached": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "push")
+			gitRun(t, "-C", labs, "checkout", "-q", "--detach", "HEAD")
+		}, ""},
+		"a folder whose .git is not a repository, in a clean bay": {func(t *testing.T, labs string) {
+			if err := os.RemoveAll(filepath.Join(labs, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(labs, ".git", "HEAD"), "x")
+		}, "cannot be checked"},
+		"a file it ignores": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, ".gitignore"), ".env\nnode_modules/\n")
+			commitIn(t, labs, ".gitignore")
+			gitRun(t, "-C", labs, "push", "-q")
+			writeFile(t, filepath.Join(labs, ".env"), "SECRET=1")
+		}, "has ignored files that no pattern names: .env"},
+		"a file it ignores that a pattern names": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, ".gitignore"), "node_modules/\n")
+			commitIn(t, labs, ".gitignore")
+			gitRun(t, "-C", labs, "push", "-q")
+			writeFile(t, filepath.Join(labs, "node_modules", "a"), "x")
+		}, ""},
+		"another worktree": {func(t *testing.T, labs string) {
+			gitRun(t, "-C", labs, "worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "w"))
+		}, "has other worktrees"},
+		"a tracked file a broad pattern names": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "README.md"), "x")
+			commitIn(t, labs, "README.md")
+			gitRun(t, "-C", labs, "push", "-q")
+			writeFile(t, filepath.Join(labs, "README.md"), "y")
+		}, "has uncommitted files"},
+		"an untracked file a broad pattern names": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "notes.md"), "x")
+		}, "has uncommitted files"},
+		"a commit only a local tag holds": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "tag", "keep")
+			gitRun(t, "-C", labs, "reset", "-q", "--hard", "origin/HEAD")
+		}, "has commits its remote does not hold (tags/keep)"},
+		"a tag its remote has": {func(t *testing.T, labs string) {
+			other := filepath.Join(t.TempDir(), "other")
+			gitRun(t, "clone", "-q", gitOut(t, labs, "remote", "get-url", "origin"), other)
+			gitRun(t, "-C", other, "config", "user.email", "test@test.com")
+			gitRun(t, "-C", other, "config", "user.name", "Test")
+			gitRun(t, "-C", other, "checkout", "-q", "--detach")
+			writeFile(t, filepath.Join(other, "a"), "x")
+			commitIn(t, other, "a")
+			gitRun(t, "-C", other, "tag", "-a", "-m", "v", "v1")
+			gitRun(t, "-C", other, "push", "-q", "origin", "v1")
+			gitRun(t, "-C", labs, "fetch", "-q", "--tags")
+		}, ""},
+		"a tag rewritten with another message": {func(t *testing.T, labs string) {
+			gitRun(t, "-C", labs, "tag", "-a", "-m", "first", "v1")
+			gitRun(t, "-C", labs, "push", "-q", "origin", "v1")
+			gitRun(t, "-C", labs, "tag", "-f", "-a", "-m", "second", "v1")
+		}, "has a tag its remote does not have (tags/v1)"},
+		"a commit the remote no longer has": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "push", "-q")
+			// Elsewhere, the remote's branch is moved back; labs does not
+			// fetch, so its copy of the branch still names the commit.
+			other := filepath.Join(t.TempDir(), "other")
+			gitRun(t, "clone", "-q", gitOut(t, labs, "remote", "get-url", "origin"), other)
+			gitRun(t, "-C", other, "reset", "-q", "--hard", "HEAD~1")
+			gitRun(t, "-C", other, "push", "-q", "--force")
+		}, "has commits its remote does not hold"},
+		"no remote, and a copy of a remote branch": {func(t *testing.T, labs string) {
+			writeFile(t, filepath.Join(labs, "a"), "x")
+			commitIn(t, labs, "a")
+			gitRun(t, "-C", labs, "remote", "remove", "origin")
+			gitRun(t, "-C", labs, "update-ref", "refs/remotes/origin/main", "HEAD")
+		}, "cannot be checked"},
+		"a remote that cannot be reached": {func(t *testing.T, labs string) {
+			gitRun(t, "-C", labs, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+		}, "cannot be checked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := setupRemoteAndClone(t)
+			writeFile(t, filepath.Join(root, ".gitignore"), "vendor/\n")
+			commitIn(t, root, ".gitignore")
+			labs := filepath.Join(root, "vendor", "labs")
+			gitRun(t, "clone", "-q", filepath.Join(filepath.Dir(root), "remote.git"), labs)
+			gitRun(t, "-C", labs, "config", "user.email", "test@test.com")
+			gitRun(t, "-C", labs, "config", "user.name", "Test")
+			c.make(t, labs)
+			got, err := (&Real{}).IgnoredFiles(root, Except{Patterns: patterns})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.why == "" {
+				if got.Count != 0 {
+					t.Errorf("counted %d %q", got.Count, got.Names)
+				}
+				return
+			}
+			if got.Count == 0 || len(got.Names) != 1 || !strings.Contains(got.Names[0], "the repository vendor/labs "+c.why) {
+				t.Errorf("%d %q, want %q", got.Count, got.Names, c.why)
+			}
+		})
+	}
+}
+
+func TestReal_IgnoredFilesByPattern(t *testing.T) {
+	root := setupRemoteAndClone(t)
+	writeFile(t, filepath.Join(root, ".gitignore"), "bay\n*.log\nout/\n")
+	commitIn(t, root, ".gitignore")
+	for _, name := range []string{"bay", "cmd/bay", "out/a.log", "out/b", "c.log"} {
+		writeFile(t, filepath.Join(root, name), "x")
+	}
+	got, err := (&Real{}).IgnoredFiles(root, Except{Patterns: []string{"/bay", "*.log"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"cmd/bay", "out/ (1)"}; got.Count != 2 || !slices.Equal(got.Names, want) {
+		t.Errorf("%d %q, want %q", got.Count, got.Names, want)
+	}
+	if _, err := (&Real{}).IgnoredFiles(root, Except{Patterns: []string{"[z-a]"}}); err == nil {
+		t.Error("a pattern that cannot be read was accepted")
+	}
+}
+
+func commitIn(t *testing.T, repo string, names ...string) {
+	t.Helper()
+	gitRun(t, append([]string{"-C", repo, "add", "-f"}, names...)...)
+	gitRun(t, "-C", repo, "commit", "-q", "-m", "c")
+}
+
+// No program that a nested repository's configuration names runs while it
+// is checked.
+func TestReal_IgnoredFilesRunsNothingANestedRepositoryNames(t *testing.T) {
+	allowLocalRemotes(t)
+	for name, set := range map[string]func(t *testing.T, labs, marker string){
+		"a filter": func(t *testing.T, labs, marker string) {
+			writeFile(t, filepath.Join(labs, ".gitattributes"), "*.txt filter=f\n")
+			writeFile(t, filepath.Join(labs, "a.txt"), "x")
+			commitIn(t, labs, ".gitattributes", "a.txt")
+			gitRun(t, "-C", labs, "push", "-q")
+			gitRun(t, "-C", labs, "config", "filter.f.smudge", "touch "+marker+"; cat")
+			gitRun(t, "-C", labs, "config", "filter.f.clean", "touch "+marker+"; cat")
+			writeFile(t, filepath.Join(labs, "a.txt"), "y")
+		},
+		"an ssh command": func(t *testing.T, labs, marker string) {
+			gitRun(t, "-C", labs, "config", "core.sshCommand", "touch "+marker+"; false")
+			gitRun(t, "-C", labs, "remote", "set-url", "origin", "ssh://example.invalid/x.git")
+		},
+		"an upload program": func(t *testing.T, labs, marker string) {
+			gitRun(t, "-C", labs, "config", "remote.origin.uploadpack", "touch "+marker+"; git-upload-pack")
+		},
+		"a remote helper": func(t *testing.T, labs, marker string) {
+			gitRun(t, "-C", labs, "remote", "set-url", "origin", "ext::sh -c touch% "+marker)
+		},
+		"a transport its configuration allows": func(t *testing.T, labs, marker string) {
+			script := filepath.Join(t.TempDir(), "helper")
+			writeFile(t, script, "#!/bin/sh\ntouch "+marker+"\n")
+			if err := os.Chmod(script, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			url := gitOut(t, labs, "remote", "get-url", "origin")
+			gitRun(t, "-C", labs, "config", "protocol.ext.allow", "always")
+			gitRun(t, "-C", labs, "config", "url.ext::"+script+".insteadOf", url)
+		},
+		"a monitor": func(t *testing.T, labs, marker string) {
+			hook := filepath.Join(t.TempDir(), "monitor")
+			writeFile(t, hook, "#!/bin/sh\ntouch "+marker+"\n")
+			if err := os.Chmod(hook, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, "-C", labs, "config", "core.fsmonitor", hook)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := setupRemoteAndClone(t)
+			writeFile(t, filepath.Join(root, ".gitignore"), "vendor/\n")
+			commitIn(t, root, ".gitignore")
+			labs := filepath.Join(root, "vendor", "labs")
+			gitRun(t, "clone", "-q", filepath.Join(filepath.Dir(root), "remote.git"), labs)
+			gitRun(t, "-C", labs, "config", "user.email", "test@test.com")
+			gitRun(t, "-C", labs, "config", "user.name", "Test")
+			marker := filepath.Join(t.TempDir(), "ran")
+			set(t, labs, marker)
+			if _, err := (&Real{}).IgnoredFiles(root, Except{Patterns: []string{"vendor/labs/"}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(marker); err == nil {
+				t.Error("a program the repository names ran")
+			}
+		})
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := gitOutput(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// allowLocalRemotes lets the nested repositories of a test use remotes on
+// this machine, which bay itself never asks.
+func allowLocalRemotes(t *testing.T) {
+	was := guardProtocols
+	guardProtocols = "https:ssh:file"
+	t.Cleanup(func() { guardProtocols = was })
+}
+
+// A nested repository whose remote is on this machine is kept: the remote
+// may be in the folder that is deleted.
+func TestReal_IgnoredFilesKeepsANestedRepositoryWithALocalRemote(t *testing.T) {
+	for name, url := range map[string]func(labs, b string) string{
+		"a path":          func(labs, b string) string { return b },
+		"a relative path": func(labs, b string) string { return "../b" },
+		"a file URL":      func(labs, b string) string { return "file://" + b },
+		"a localhost URL": func(labs, b string) string { return "file://localhost" + b },
+		"the remote, too": func(labs, b string) string { return gitOut(t, labs, "remote", "get-url", "origin") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := setupRemoteAndClone(t)
+			writeFile(t, filepath.Join(root, ".gitignore"), "vendor/\n")
+			commitIn(t, root, ".gitignore")
+			labs := filepath.Join(root, "vendor", "labs")
+			gitRun(t, "clone", "-q", filepath.Join(filepath.Dir(root), "remote.git"), labs)
+			b := filepath.Join(root, "vendor", "b")
+			gitRun(t, "clone", "-q", labs, b)
+			gitRun(t, "-C", labs, "remote", "set-url", "origin", url(labs, b))
+			got, err := (&Real{}).IgnoredFiles(root, Except{Patterns: []string{"vendor/"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Count == 0 || !strings.Contains(strings.Join(got.Names, " "), "cannot be checked") {
+				t.Errorf("%d %q", got.Count, got.Names)
+			}
+		})
 	}
 }

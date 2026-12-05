@@ -496,7 +496,7 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
    Waiting for review.
 
  Decide
-   q1  question · 3h ago · stops all work
+   restart q1  question · 3h ago · stops all work
        Merge it?
        This question does not give context, options, a recommendation and a confidence. It is shown as it was asked.
        Keys: a types an answer. Enter goes to its item.
@@ -505,12 +505,12 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
    a decision not yet acknowledged, none major. Each is further down under "Decided without you".
 
  Try
-   t2  trial · 2d ago
+   restart t2  trial · 2d ago
        Restart the app and open the list.
        Keys: y accepts it. r says what to change.
 
  Decided without you
-   d3  decided without you · just now
+   restart d3  decided without you · just now
        What: Kept the old name
        Why: two scripts read it
        Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead.
@@ -532,9 +532,9 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
 	// Each entry's line is the one that begins with its id.
 	var ids []string
 	for _, e := range page.Entries {
-		ids = append(ids, e.ID+" "+e.Kind+" "+strings.TrimSpace(page.Lines[e.Line].String())[:2])
+		ids = append(ids, e.ID+" "+e.Kind+" "+strings.Join(strings.Fields(page.Lines[e.Line].String())[:2], " "))
 	}
-	if got := strings.Join(ids, ","); got != "q1 question q1,t2 trial t2,d3 decision d3" {
+	if got := strings.Join(ids, ","); got != "q1 question restart q1,t2 trial restart t2,d3 decision restart d3" {
 		t.Errorf("entries = %s", got)
 	}
 	if _, err := StatusPage(src, "nothing", 80); err == nil {
@@ -582,20 +582,20 @@ func TestAQuestionIsShownWholeInItsPartsAndOnlyTheFirstThreeAreWhole(t *testing.
 		t.Errorf("entries = %s", got)
 	}
 	for _, want := range []string{
-		"   q2  question · 1d ago\n       Keep the cache across a restart?\n       Context: The list is rebuilt",
+		"   restart q2  question · 1d ago\n       Keep the cache across a restart?\n       Context: The list is rebuilt",
 		"       Options:\n         (a) keep it: faster, but stale after a crash.\n         (b) drop it: slower, always right.\n" +
 			"       Recommendation: (b). Confidence: high, because a stale list is the bug this item fixes.\n" +
 			"       Keys: a types an answer. y accepts the recommendation: (b). Enter goes to its item.",
 		"       Which port?\n       This question does not give context, options, a recommendation and a confidence. It is shown\n" +
 			"       as it was asked.\n       Keys: a types an answer. Enter goes to its item.",
-		"   a question more, each whole further down under \"The other questions, whole\":\n   q4  question · 2h ago\n       Rename the file?\n\n Acknowledge",
-		"   d5  decided without you, major\n       What: Wrote during a read\n       Why: the rule cannot hold here\n" +
+		"   a question more, each whole further down under \"The other questions, whole\":\n   restart q4  question · 2h ago\n       Rename the file?\n\n Acknowledge",
+		"   restart d5  decided without you, major\n       What: Wrote during a read\n       Why: the rule cannot hold here\n" +
 			"       Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead.",
-		"   d6  decided without you, major\n",
+		"   restart d6  decided without you, major\n",
 		"   3 decisions not yet acknowledged: 2 major, shown above; 1 further down under \"Decided without\n   you\".",
 		"   1 minor, recorded and not shown here: docket show restart\n",
-		" The other questions, whole\n   q4\n       Rename the file?\n       Context: two scripts read it.\n",
-		" Decided without you\n   d8  decided without you\n       What: Kept the name\n",
+		" The other questions, whole\n   restart q4\n       Rename the file?\n       Context: two scripts read it.\n",
+		" Decided without you\n   restart d8  decided without you\n       What: Kept the name\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the page lacks %q:\n%s", want, text)
@@ -947,6 +947,28 @@ func TestRecommendationFindsTheWordsOfAQuestionsRecommendation(t *testing.T) {
 		"Which? Recommendation pending b21's answers.":                                "",
 		"Which port?": "",
 		"Go on?\n\nRecommendation: B.\nConfidence: high.": "B",
+		// A word that ends in a confidence's letters keeps them.
+		"Which? Recommendation: keep it slow.": "keep it slow",
+		"Which? Recommendation: (a), high.":    "(a)",
+		// The word inside a sentence is not the recommendation.
+		"How? Context: y accepts the recommendation, or a takes a typed answer. Options: (a) ask; (b) skip. " +
+			"I recommend (a), with medium confidence. In either case it lands first.": "(a)",
+		"Keep it? The recommended way is unclear.": "",
+		// "My", "our" or "we", or an option's label, may come first.
+		"Which? Not yet measured. My recommendation: (d), built as its own PR.":           "(d), built as its own PR",
+		"Which? Our recommendation: (b).":                                                 "(b)",
+		"Which? We recommend (a), low confidence.":                                        "(a)",
+		"Where? The folder is wrong for most items. (1) Recommended: infer it from bays.": "infer it from bays",
+		// "My" or "our" needs a colon after the word.
+		"Which? It is stricter; my recommendation (A, accept) is firmer for it.": "",
+		// After a label, a colon is needed, and the words must not run into
+		// another label. One with nothing in front is taken first.
+		"Which? (b) Recommended by b35, but slow. I recommend (a).": "(a)",
+		"Which? (a) recommended: drop it; (b) keep.":                "",
+		// "We" is followed by "recommend" itself.
+		"Which? We recommended this last week, and you declined.": "",
+		// One after a colon inside a sentence is not.
+		"Settle each. (a) both can stand: recommend fixing the writer. (b) keep it.": "",
 	}
 	for text, want := range cases {
 		if got := Recommendation(text); got != want {
@@ -1409,6 +1431,147 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 	s.Key("esc")
 	if got := s.PromptMessage(true); got != "" {
 		t.Errorf("message with no prompt: %q", got)
+	}
+}
+
+func TestAQuestionAskedWithOptionsShowsTheStoredOptions(t *testing.T) {
+	src := statusState(t)
+	restart := src.Items["restart"]
+	restart.Questions = []Question{
+		{ID: "q1", Added: "2026-11-28T09:00:00Z", Text: "Keep the cache? Context: the list is slow. " +
+			"Options: (a) keep, as (b) said; (b) drop. Recommendation: (b), high confidence.",
+			Options: []Option{{"a", "keep the cache"}, {"b", "drop the cache"}}, OptionsChanged: "2026-11-28T10:00:00Z"},
+		{ID: "q2", Added: "2026-11-28T08:00:00Z", Text: "Merge it? Options: (a) now; (b) later."},
+	}
+	src.Items["restart"] = restart
+	page, err := StatusPage(src, "restart", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := pageText(page)
+	for _, want := range []string{
+		"       Options:\n         (a) keep the cache\n         (b) drop the cache\n       Its options were changed 2h ago.\n",
+		"       Keys: a types an answer. y accepts the recommendation: (b). Then a key names the option\n       chosen.",
+		// A question asked without options shows the options of its text
+		// and has no option step.
+		"       Options:\n         (a) now;\n         (b) later.\n       This question does not give context",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the page lacks %q:\n%s", want, text)
+		}
+	}
+	for _, e := range page.Entries {
+		if want := map[string]int{"q1": 2, "q2": 0}[e.ID]; len(e.Options) != want {
+			t.Errorf("%s has %d options, want %d", e.ID, len(e.Options), want)
+		}
+	}
+}
+
+func optionsView() *PageView {
+	v := NewPageView("restart")
+	text := "Where? Options: (a) no placement; (b) place in Personal. Recommended: (a), medium confidence."
+	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
+		Kind: KindQuestion, Bay: "loom/b7", Recommended: Recommendation(text),
+		Options: []Option{{"a", "no placement"}, {"b", "place in Personal"}}}}})
+	return v
+}
+
+func TestAnAnswerToAQuestionWithOptionsAsksWhichOptionItChose(t *testing.T) {
+	v := optionsView()
+	bar := func(width int) string {
+		lines, _ := v.Render(width, 6)
+		return lines[len(lines)-1].String()
+	}
+	args := func() string { return strings.Join(v.Request().Args, "|") }
+	v.Key("a")
+	for _, key := range []string{"1", " ", "n", "o"} {
+		v.Key(key)
+	}
+	if a := v.Key("enter"); a != PageNone || args() != "" {
+		t.Fatalf("enter ran docket before the option was chosen: %v %s", a, args())
+	}
+	if got := bar(200); !strings.Contains(got, "which option?  a b chosen  n none  esc cancel") ||
+		!strings.Contains(got, "a: no placement  ·  b: place in Personal") {
+		t.Errorf("bar: %q", got)
+	}
+	// A narrow bar keeps the keys and cuts the words.
+	if got := bar(48); !strings.Contains(got, "esc cancel") {
+		t.Errorf("narrow bar: %q", got)
+	}
+	// A key that is no option's does nothing.
+	if a := v.Key("x"); a != PageNone || !strings.Contains(bar(200), "which option") {
+		t.Errorf("x: %v %q", a, bar(200))
+	}
+	if a := v.Key("a"); a != PageRun || args() != "answer|--option|a: no placement|--|restart|q2|1 no" ||
+		!v.Request().Tell || v.Request().Entry.ID != "q2" {
+		t.Errorf("a: %v %+v", a, v.Request())
+	}
+	if strings.Contains(bar(200), "which option") {
+		t.Errorf("the prompt stayed after the option was chosen: %q", bar(200))
+	}
+	// n records that the answer chose none.
+	v.Key("a")
+	v.Key("x")
+	v.Key("enter")
+	if a := v.Key("n"); a != PageRun || args() != "answer|--no-option|--|restart|q2|x" {
+		t.Errorf("n: %v %s", a, args())
+	}
+	// Esc records nothing, and says what the answer was.
+	v.Key("a")
+	v.Key("x")
+	v.Key("enter")
+	if a := v.Key("esc"); a != PageNone || args() != "" || !strings.Contains(bar(200), "nothing was recorded; the answer was: x") {
+		t.Errorf("esc: %v %s %q", a, args(), bar(200))
+	}
+}
+
+func TestYOnAQuestionWithOptionsAsksWhichOptionTheRecommendationIs(t *testing.T) {
+	v := optionsView()
+	if a := v.Key("y"); a != PageNone || len(v.Request().Args) != 0 {
+		t.Fatalf("y ran docket before the option was chosen: %v %+v", a, v.Request())
+	}
+	if a := v.Key("a"); a != PageRun ||
+		strings.Join(v.Request().Args, "|") != "answer|--option|a: no placement|--|restart|q2|Accepted the recommendation: (a)" {
+		t.Errorf("y then a: %v %+v", a, v.Request())
+	}
+}
+
+func TestAQuestionRewordedWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
+	v := optionsView()
+	v.Key("y")
+	text := "Where? Options: (a) place in Personal; (b) no placement. Recommended: (b), medium confidence."
+	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
+		Kind: KindQuestion, Recommended: Recommendation(text),
+		Options: []Option{{"a", "place in Personal"}, {"b", "no placement"}}}}})
+	lines, _ := v.Render(200, 6)
+	if bar := lines[len(lines)-1].String(); !strings.Contains(bar,
+		"restart q2 was reworded and its options changed; read it again. Nothing was recorded; the answer was: "+
+			"Accepted the recommendation: (a)") {
+		t.Errorf("bar: %q", bar)
+	}
+	if a := v.Key("a"); a == PageRun {
+		t.Errorf("a ran docket for a reworded question: %+v", v.Request())
+	}
+	// A page built again with the same options keeps the prompt.
+	v = optionsView()
+	v.Key("y")
+	v.SetPage(optionsView().page)
+	if a := v.Key("a"); a != PageRun {
+		t.Errorf("a after a rebuild with the same options: %v", a)
+	}
+}
+
+func TestAQuestionClosedElsewhereWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
+	v := optionsView()
+	v.Key("y")
+	v.SetPage(Page{Lines: make([]Line, 4)})
+	lines, _ := v.Render(200, 6)
+	if bar := lines[len(lines)-1].String(); !strings.Contains(bar,
+		"restart q2 was closed elsewhere; the line you typed was not used: Accepted the recommendation: (a)") {
+		t.Errorf("bar: %q", bar)
+	}
+	if a := v.Key("a"); a == PageRun {
+		t.Errorf("a ran docket for a closed question: %+v", v.Request())
 	}
 }
 

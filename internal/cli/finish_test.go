@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/docket"
@@ -53,5 +54,16 @@ func TestShowMessageKeepsThePanesDrawn(t *testing.T) {
 		if !slices.Equal(calls, want) {
 			t.Errorf("old %v: %v", old, calls)
 		}
+	}
+}
+
+// A bay whose close is refused is left, and the finish says why and what
+// to do.
+func TestFinishSaysWhyARefusedBayIsLeft(t *testing.T) {
+	refused := &manifest.CloseBlock{Kind: manifest.BlockError, Detail: "not closing the bay labs:b5, and nothing was changed: ... Run `bay recover`"}
+	_, err := finishWith(docket.Finish{Item: "job", Bays: []docket.FinishBay{{Ref: "labs/b5", Found: refused, Refused: true}}},
+		func(string, docket.FinishBay) error { t.Error("the refused bay was closed"); return nil })
+	if err == nil || !strings.Contains(err.Error(), "`bay recover`") || strings.Contains(err.Error(), "could not be checked") {
+		t.Errorf("%v", err)
 	}
 }
