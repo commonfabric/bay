@@ -1675,7 +1675,10 @@ func installReadySignaling(reader *bufio.Reader) {
 	}
 
 	tmuxPath, tmuxContent := loadTmuxConf()
-	serverChanges, serverTaken := serverHookChanges()
+	serverChanges, serverTaken, serverLeft := serverHookChanges(tmuxContent)
+	if len(serverLeft) > 0 {
+		fmt.Printf("The running tmux server has hooks that run the commands of bay's old hooks, and setup leaves them, because %s does not set them with bay's old lines, or sets a hook of that name with a line of your own: %s. They go when the tmux server restarts.\n", tmuxPath, strings.Join(serverLeft, ", "))
+	}
 	if taken := slices.Concat(confHookConflicts(tmuxContent), serverTaken); len(taken) > 0 {
 		slices.Sort(taken)
 		fmt.Printf("Other hooks are set at the index bay uses (%s), so setup leaves them and does not set bay's there: %s. If one is bay's own line written differently, delete it and run setup again.\n", strconv.Itoa(tmux.ClearWaitingHookIndex), strings.Join(slices.Compact(taken), ", "))
@@ -1696,7 +1699,7 @@ func installReadySignaling(reader *bufio.Reader) {
 	case len(serverChanges) > 0:
 		pending = append(pending, item{
 			label: "tmux auto-clear hooks → the running tmux server",
-			write: applyServerHookChanges,
+			write: func() error { return applyServerHookChanges(tmuxContent) },
 		})
 	}
 
@@ -2583,7 +2586,7 @@ func writeTmuxClearHook() error {
 	if err := os.WriteFile(path, []byte(withTmuxClearHooks(content)), 0o644); err != nil {
 		return err
 	}
-	return applyServerHookChanges()
+	return applyServerHookChanges(content)
 }
 
 // setHookName is the name of the hook that a set-hook line sets, without
@@ -2604,33 +2607,44 @@ func setHookName(line string) string {
 }
 
 // serverHookChanges are the lines of tmux configuration that bring the
-// running tmux server's hooks up to date: each hook that one of
-// staleClearWaitingHooks set is removed by its index, and each of
-// bayClearWaitingHooks the server lacks is set. A hook of the person's own
-// is left alone, and so is every hook of a name that a line of
-// unrecognisedWaitingHooks in tmux.conf sets; one at bay's index is returned in taken, and bay's hook
-// is then not set there. Both are none when no server runs or its hooks
-// cannot be read.
-func serverHookChanges() (changes, taken []string) {
+// running tmux server's hooks up to date, given the tmux.conf text as setup
+// read it before writing it. A hook that one of staleClearWaitingHooks set
+// is removed by its index only as far as that text holds the line: for
+// each line, at most as many hooks as the text has copies of it, the first
+// the server shows. None is removed of a name that a line of
+// unrecognisedWaitingHooks in the text sets, since that line's hook can
+// print as a stale line's does. Such hooks setup leaves are returned in
+// left. Each of bayClearWaitingHooks the server lacks is set. A hook of the
+// person's own at bay's index is returned in taken, and bay's hook is then
+// not set there. All are none when no server runs or its hooks cannot be
+// read.
+func serverHookChanges(conf string) (changes, taken, left []string) {
 	if !tmuxServerRunningFn() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	hooks, err := tmuxServerHooksFn()
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// A stale line sets its hook at no index; the server shows it at one.
-	stale := map[string]bool{}
+	shownAs := map[string]string{}
 	for _, h := range tmux.StaleClearWaitingHooks {
-		stale[h.Name+" "+h.Command] = true
+		shownAs[h.Line] = h.Name + " " + h.Command
+	}
+	removable := map[string]int{}
+	for _, line := range strings.Split(conf, "\n") {
+		if key, ok := shownAs[strings.TrimSpace(line)]; ok {
+			removable[key]++
+		}
+	}
+	stale := map[string]bool{}
+	for _, key := range shownAs {
+		stale[key] = true
 	}
 	current := map[string]bool{}
 	for _, line := range bayClearWaitingHooks {
 		current[tmux.ClearWaitingHookShown(line)] = true
 	}
-	// A hook that tmux.conf sets with a line of the person's own may print
-	// as one of the stale lines does, so no hook of that name is removed.
-	_, conf := loadTmuxConf()
 	kept := map[string]bool{}
 	for _, line := range unrecognisedWaitingHooks(conf) {
 		kept[setHookName(line)] = true
@@ -2644,8 +2658,14 @@ func serverHookChanges() (changes, taken []string) {
 		}
 		shown[slot] = command
 		name, _, _ := strings.Cut(slot, "[")
-		if stale[name+" "+command] && !current[line] && !kept[name] {
+		key := name + " " + command
+		switch {
+		case !stale[key] || current[line]:
+		case removable[key] > 0 && !kept[name]:
+			removable[key]--
 			changes = append(changes, "set-hook -gu "+slot)
+		default:
+			left = append(left, slot)
 		}
 	}
 	for _, line := range bayClearWaitingHooks {
@@ -2657,13 +2677,13 @@ func serverHookChanges() (changes, taken []string) {
 			taken = append(taken, slot)
 		}
 	}
-	return changes, taken
+	return changes, taken, left
 }
 
 // applyServerHookChanges applies serverHookChanges to the running tmux
-// server.
-func applyServerHookChanges() error {
-	if changes, _ := serverHookChanges(); len(changes) > 0 {
+// server, given the tmux.conf text as setup read it before writing it.
+func applyServerHookChanges(conf string) error {
+	if changes, _, _ := serverHookChanges(conf); len(changes) > 0 {
 		return tmuxApplyLinesFn(changes)
 	}
 	return nil

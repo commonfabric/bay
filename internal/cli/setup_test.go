@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1212,8 +1213,8 @@ func setupTestHome(t *testing.T, conf string) (string, *int) {
 	// The stub server has serverHooks, printed as show-hooks prints them.
 	tmuxServerHooksFn = func() (string, error) {
 		var out string
-		for name, command := range serverHooks {
-			out += name + " " + command + "\n"
+		for _, name := range slices.Sorted(maps.Keys(serverHooks)) {
+			out += name + " " + serverHooks[name] + "\n"
 		}
 		return out, nil
 	}
@@ -1556,17 +1557,18 @@ func TestWithTmuxClearHooks_KeepsCRLF(t *testing.T) {
 // user's own, and sets the hooks the server lacks. A second run changes
 // nothing.
 func TestServerHookChanges(t *testing.T) {
-	setupTestHome(t, "")
+	conf := bayHooksMarker + "\n" + legacyClearWaitingHook + "\n"
+	setupTestHome(t, conf)
 	serverHooks["after-select-window[0]"] = "set-window-option @bay-waiting 0"
 	serverHooks["after-select-window[1]"] = "display-message mine"
 	want := append([]string{"set-hook -gu after-select-window[0]"}, bayClearWaitingHooks...)
-	if got, taken := serverHookChanges(); !reflect.DeepEqual(got, want) || len(taken) != 0 {
-		t.Errorf("changes %q, taken %q\nwant %q", got, taken, want)
+	if got, taken, left := serverHookChanges(conf); !reflect.DeepEqual(got, want) || len(taken) != 0 || len(left) != 0 {
+		t.Errorf("changes %q, taken %q, left %q\nwant %q", got, taken, left, want)
 	}
-	if err := applyServerHookChanges(); err != nil {
+	if err := applyServerHookChanges(conf); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := serverHookChanges(); len(got) != 0 {
+	if got, _, _ := serverHookChanges(conf); len(got) != 0 {
 		t.Errorf("after applying, changes remain: %q", got)
 	}
 	if serverHooks["after-select-window[1]"] != "display-message mine" || len(serverHooks) != 1+len(bayClearWaitingHooks) {
@@ -1689,7 +1691,7 @@ func TestClearHooks_LeaveThePersonsOwnHooks(t *testing.T) {
 	setupTestHome(t, "")
 	serverHooks["pane-focus-in[0]"] = "set-option -pu @bay-waiting"
 	serverHooks["after-select-window[1]"] = `run-shell "echo @bay-waiting changed by my script"`
-	changes, taken := serverHookChanges()
+	changes, taken, _ := serverHookChanges("")
 	if !reflect.DeepEqual(changes, bayClearWaitingHooks) || len(taken) != 0 {
 		t.Errorf("changes %q, taken %q; want only bay's four set", changes, taken)
 	}
@@ -1710,7 +1712,7 @@ func TestClearHooks_LeaveAnOccupiedIndex(t *testing.T) {
 
 	setupTestHome(t, "")
 	serverHooks["after-select-pane[90]"] = "display-message mine"
-	changes, taken := serverHookChanges()
+	changes, taken, _ := serverHookChanges("")
 	if slices.Contains(changes, bayClearWaitingHooks[2]) || !reflect.DeepEqual(taken, []string{"after-select-pane[90]"}) {
 		t.Errorf("changes %q, taken %q", changes, taken)
 	}
@@ -1728,40 +1730,59 @@ func TestClearHooksVersion(t *testing.T) {
 }
 
 // A server that has the current four and a test build's line, which runs
-// the same command at another index, loses only the test build's line.
+// the same command at another index, loses only the test build's line,
+// when tmux.conf holds that line.
 func TestServerHookChanges_KeepsTheCurrentHooks(t *testing.T) {
 	setupTestHome(t, "")
-	if err := applyServerHookChanges(); err != nil {
+	if err := applyServerHookChanges(""); err != nil {
 		t.Fatal(err)
 	}
+	conf := tmux.StaleClearWaitingHooks[5].Line + "\n" + tmux.StaleClearWaitingHooks[1].Line + "\n"
 	serverHooks["after-select-pane[0]"] = `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`
 	// tmux prints a test build's -wu as -uw.
 	serverHooks["after-select-window[3]"] = "set-option -uw @bay-waiting"
-	changes, _ := serverHookChanges()
-	slices.Sort(changes)
-	if want := []string{"set-hook -gu after-select-pane[0]", "set-hook -gu after-select-window[3]"}; !reflect.DeepEqual(changes, want) {
-		t.Errorf("changes %q; want %q", changes, want)
+	changes, _, left := serverHookChanges(conf)
+	if want := []string{"set-hook -gu after-select-pane[0]", "set-hook -gu after-select-window[3]"}; !reflect.DeepEqual(changes, want) || len(left) != 0 {
+		t.Errorf("changes %q, left %q; want %q", changes, left, want)
 	}
 }
 
 // On the running server, a hook that prints as a stale line of bay's is
-// kept when tmux.conf sets a hook of that name with a line of the person's
-// own, at whatever index; with no such line it is removed.
-func TestServerHookChanges_KeepsHooksTmuxConfSets(t *testing.T) {
+// kept, and listed as left, when tmux.conf sets a hook of that name with a
+// line of the person's own, at whatever index, and when tmux.conf does not
+// hold the stale line, as for a hook set at run time.
+func TestServerHookChanges_KeepsHooksTmuxConfDoesNotShowAsBays(t *testing.T) {
 	mine := []string{
 		`set-hook -g after-select-pane[5] 'set-option -pu @bay-waiting'`,
 		`set-hook -t main after-select-window 'set-option -wu @bay-waiting'`,
 	}
-	setupTestHome(t, bayHooksMarker+"\n"+strings.Join(mine, "\n")+"\n")
-	if err := applyServerHookChanges(); err != nil {
+	conf := bayHooksMarker + "\n" + strings.Join(mine, "\n") + "\n" + tmux.StaleClearWaitingHooks[1].Line + "\n"
+	setupTestHome(t, conf)
+	if err := applyServerHookChanges(conf); err != nil {
 		t.Fatal(err)
 	}
 	serverHooks["after-select-pane[5]"] = "set-option -pu @bay-waiting"
 	serverHooks["after-select-window[2]"] = "set-option -uw @bay-waiting"
 	serverHooks["after-kill-pane[7]"] = `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`
-	changes, _ := serverHookChanges()
-	if want := []string{"set-hook -gu after-kill-pane[7]"}; !reflect.DeepEqual(changes, want) {
-		t.Errorf("changes %q; want %q", changes, want)
+	changes, _, left := serverHookChanges(conf)
+	if want := []string{"after-kill-pane[7]", "after-select-pane[5]", "after-select-window[2]"}; len(changes) != 0 || !reflect.DeepEqual(left, want) {
+		t.Errorf("changes %q, left %q; want none removed and %q left", changes, left, want)
+	}
+}
+
+// With one copy of a stale line in tmux.conf and two identical hooks on the
+// server, setup removes one and leaves the other.
+func TestServerHookChanges_RemovesAsManyAsTmuxConfHolds(t *testing.T) {
+	conf := legacyClearWaitingHook + "\n"
+	setupTestHome(t, conf)
+	if err := applyServerHookChanges(""); err != nil {
+		t.Fatal(err)
+	}
+	serverHooks["after-select-window[0]"] = "set-window-option @bay-waiting 0"
+	serverHooks["after-select-window[1]"] = "set-window-option @bay-waiting 0"
+	changes, _, left := serverHookChanges(conf)
+	if want := []string{"set-hook -gu after-select-window[0]"}; !reflect.DeepEqual(changes, want) || !reflect.DeepEqual(left, []string{"after-select-window[1]"}) {
+		t.Errorf("changes %q, left %q; want %q and one left", changes, left, want)
 	}
 }
 
