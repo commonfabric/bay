@@ -25,7 +25,25 @@ bay recover        # rebuild docks/bays/surfaces after a reboot
 - **Editor integration** — `bay edit` opens your bay in cursor, VS Code, zed, nvim, or vim. `bay edit --dock` for multi-root.
 - **Agent support** — optionally launch AI agents (Claude Code, Codex, Antigravity). Agent surfaces resume on restart and on undo-close via configured `resume_args`. Closing an agent surface prompts for confirmation. Built-in model profiles (`fable`, `opus` (1M context), `sonnet`, `haiku`) launch Claude pinned to a model — `bay agent opus` or `Option+o o` just works — and config can add, adjust, or disable profiles, all without affecting how resumed sessions pick their model.
 - **Cross-login agent messaging** — `bay who loom:b100` prints the `SendMessage` address of the Claude session in a bay, whichever Claude login it runs under, so agents address bays rather than sessions; `bay peers` lists every Claude session in a bay across logins.
-- **Headless reviews** — run a read-only Codex review outside tmux with `review=$(bay agent codex --headless --brief review.txt)`, then use `bay agent wait "$review" --print` to read the result. Reviews take numbers such as `r12`. Review numbers and folder protection are scoped to one Bay state directory (`XDG_DATA_HOME`). A stop ends Codex. A program Codex left running may continue under the read-only sandbox. Killing the runner outright leaves the review broken off. Codex may run on, and bay allows the worktree to close.
+- **Headless rounds** — run a read-only Codex review outside tmux with
+  `review=$(bay agent codex --headless --brief review.txt)`, then use
+  `bay agent wait "$review" --print` to read the result. Round numbers
+  such as `r12` and review folder protection are scoped to one Bay
+  state directory (`XDG_DATA_HOME`). A stop ends Codex. Programs it left
+  running may continue under the sandbox. Killing the runner while Codex
+  runs leaves the round broken off. Codex may run on, and Bay allows the
+  worktree to close.
+
+  Add `--role implement` to start from the bay's committed HEAD. Codex
+  can edit and commit in a private clone, including its `.git` folder.
+  Codex's repository writes are limited to that clone. Bay brings back
+  a changed tip as a new branch such as `implement/r12`. Bay keeps clones
+  at `headless/reviews/<round>/clone` beside its manifest. Treat the clone
+  as the round's and inspect it before running Git there. Hooks and
+  configuration written during a round can run code on later Git commands.
+
+  Name `claude` in place of `codex` to run a read-only review with Claude
+  Code, which gets only its Read, Grep and Glob tools.
 - **Attention signaling** — bay highlights a bay's tmux tab when its agent needs permission or finishes a turn; `Option+r` jumps to the next one waiting.
 - **Scoped navigation** — `bay surface go` picks surfaces within the current bay; `bay go` picks bays within the current dock. Cycling flashes a brief position indicator.
 - **Command palette** — `Option+p` opens a VS Code-style palette in a tmux popup: fuzzy-search every bay command, see its hotkey if it has one, and launch without leaving the keyboard.

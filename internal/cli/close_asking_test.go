@@ -536,3 +536,79 @@ func TestThePopupAlwaysAsks(t *testing.T) {
 		t.Errorf("closed without an answer: %v", err)
 	}
 }
+
+// notItsOwn makes the bay's panes not shown to be its own, as after a tmux
+// restart: the session has another ID and the panes have no mark.
+func notItsOwn(t *testing.T, eng *engine.Engine, bay *manifest.Bay) {
+	t.Helper()
+	mock := eng.Tmux.(*tmux.Mock)
+	_ = mock.SetSessionOption("labs", tmux.SessionIDOption, "another")
+	for _, s := range bay.Surfaces {
+		if s.Tmux != nil {
+			_ = mock.SetPaneOption(s.Tmux.PaneID, tmux.PaneSurfaceOption, "")
+		}
+	}
+}
+
+// A close that will be refused because the bay's panes are not shown to be
+// its own is refused before anything is asked, at a terminal, in a popup
+// and from the key.
+func TestARefusedCloseAsksNothing(t *testing.T) {
+	for name, rows := range map[string]int{"at a terminal": 0, "in a popup": 30} {
+		t.Run(name, func(t *testing.T) {
+			eng, g, bay := askingEngine(t)
+			g.SetDirtyFiles(bay.Path, 2)
+			notItsOwn(t, eng, bay)
+			var out bytes.Buffer
+			read := 0
+			err := closeAsking(eng, "labs", bay.ID, slowReader{func() { read++ }}, &out, rows, 80)
+			var refused *engine.NotOwnerError
+			if !errors.As(err, &refused) {
+				t.Errorf("closeAsking: %v", err)
+			}
+			if out.Len() > 0 || read > 0 || len(g.RemovedWorktrees()) != 0 {
+				t.Errorf("asked %q, read %d times, removed %v", out.String(), read, g.RemovedWorktrees())
+			}
+		})
+	}
+	t.Run("from the key", func(t *testing.T) {
+		eng, g, bay := askingEngine(t)
+		g.SetDirtyFiles(bay.Path, 2)
+		notItsOwn(t, eng, bay)
+		asked := popups(t)
+		err := closeByKey(eng, "labs", bay.ID, false)
+		var refused *engine.NotOwnerError
+		if !errors.As(err, &refused) || len(*asked) > 0 || len(g.RemovedWorktrees()) != 0 {
+			t.Errorf("closeByKey: %v; popups %v; removed %v", err, *asked, g.RemovedWorktrees())
+		}
+	})
+	t.Run("in the docket list", func(t *testing.T) {
+		eng, g, bay := askingEngine(t)
+		g.SetDirtyFiles(bay.Path, 2)
+		notItsOwn(t, eng, bay)
+		found := inspectBay(eng, "labs/"+bay.ID)
+		if found.Found == nil || found.Found.Kind != manifest.BlockError || !strings.Contains(found.Found.Detail, "not closing") {
+			t.Errorf("found %+v", found.Found)
+		}
+	})
+}
+
+// silentTmux is the tmux stand-in with a tmux that does not answer the
+// session option read.
+type silentTmux struct{ *tmux.Mock }
+
+func (silentTmux) GetSessionOption(string, string) (string, error) {
+	return "", errors.New("tmux show-options: signal: killed")
+}
+
+// bay doctor says that tmux did not answer, not that the session is not
+// tagged.
+func TestDoctorSaysTmuxDidNotAnswer(t *testing.T) {
+	eng, _, _ := askingEngine(t)
+	eng.Tmux = silentTmux{eng.Tmux.(*tmux.Mock)}
+	m, _ := eng.LoadManifest()
+	var out bytes.Buffer
+	if checkSessionMarker(eng, m.FindDock("labs"), &out) || !strings.Contains(out.String(), "tmux did not answer") || strings.Contains(out.String(), "not tagged") {
+		t.Errorf("%q", out.String())
+	}
+}

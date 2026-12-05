@@ -253,6 +253,9 @@ func (r *Real) Held(path, rev string) (bool, error) {
 // fetched holds nothing that can be told.
 func (r *Real) remoteHeads(path string) func() ([]string, error) {
 	return sync.OnceValues(func() ([]string, error) {
+		if isGuardedPath(path) {
+			return remoteTips(path)
+		}
 		defaultBranch, err := r.DefaultBranch(path)
 		if err != nil {
 			return nil, fmt.Errorf("cannot determine default branch: %w", err)
@@ -267,7 +270,7 @@ func (r *Real) remoteHeads(path string) func() ([]string, error) {
 			return nil, err
 		}
 		for remote := range strings.FieldsSeq(remotes) {
-			out, err := lsRemote(path, remote)
+			out, err := lsRemote(path, remote, "--heads")
 			if err != nil {
 				return nil, err
 			}
@@ -279,6 +282,52 @@ func (r *Real) remoteHeads(path string) func() ([]string, error) {
 		}
 		return slices.Sorted(maps.Keys(on)), nil
 	})
+}
+
+// remoteTips gives, as revisions to leave out, the commits that the
+// remotes' branches and tags are at now and that the repository has. It is
+// remoteHeads for a repository that guard marked, which is deleted whole: a
+// copy of a remote branch it holds may name a commit the remote no longer
+// has. A repository with no remote holds nothing.
+func remoteTips(path string) ([]string, error) {
+	remotes, err := gitOutput(path, "remote")
+	if err != nil {
+		return nil, err
+	}
+	if remotes == "" {
+		return nil, errors.New("it has no remote")
+	}
+	var tips []string
+	for remote := range strings.FieldsSeq(remotes) {
+		for _, kind := range []string{"--heads", "--tags"} {
+			out, err := lsRemote(path, remote, kind)
+			if err != nil {
+				return nil, err
+			}
+			for line := range strings.SplitSeq(out, "\n") {
+				if sha, _, ok := strings.Cut(line, "\t"); ok && hashRe.MatchString(sha) {
+					tips = append(tips, sha)
+				}
+			}
+		}
+	}
+	cmd := localCmd("git", "-C", path, "cat-file", "--batch-check=%(objectname)")
+	var in strings.Builder
+	for _, sha := range tips {
+		in.WriteString(sha + "^{commit}\n")
+	}
+	cmd.Stdin = strings.NewReader(in.String())
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file: %w", err)
+	}
+	on := map[string]bool{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if hashRe.MatchString(line) {
+			on["^"+line] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(on)), nil
 }
 
 // remoteTimeout bounds one question to a remote, and RemoteAnswerFor is how long
@@ -299,8 +348,8 @@ var (
 	remoteAnswers = map[string]remoteAnswer{}
 )
 
-// lsRemote lists the branches a remote has.
-func lsRemote(path, remote string) (string, error) {
+// lsRemote lists the branches (kind --heads) or tags (--tags) a remote has.
+func lsRemote(path, remote, kind string) (string, error) {
 	url, err := gitOutput(path, "remote", "get-url", remote)
 	if err != nil {
 		return "", err
@@ -309,13 +358,17 @@ func lsRemote(path, remote string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key := repo + "\x00" + remote + "\x00" + url
+	key := repo + "\x00" + remote + "\x00" + url + "\x00" + kind
 	remoteMu.Lock()
 	defer remoteMu.Unlock()
 	if a, ok := remoteAnswers[key]; ok && time.Since(a.at) < RemoteAnswerFor {
 		return a.out, a.err
 	}
-	out, err := bounded(remoteTimeout, "git", "-C", path, "ls-remote", "--heads", remote).Output()
+	args := []string{"-C", path, "ls-remote", kind}
+	if isGuarded(args) {
+		args = append(args, "--upload-pack=git-upload-pack")
+	}
+	out, err := bounded(remoteTimeout, "git", append(args, remote)...).Output()
 	if err != nil {
 		err = fmt.Errorf("git ls-remote %s: %w", remote, err)
 	}
@@ -422,10 +475,13 @@ func (r *Real) landed(path, rev string, heads func() ([]string, error)) (bool, e
 		return false, err
 	}
 	ok = len(lost) == 0
-	if !ok {
+	// A repository that guard marked is deleted whole, with the copy of the
+	// default branch these compare with.
+	guarded := isGuardedPath(path)
+	if !ok && !guarded {
 		ok, err = r.equalPatches(path, commit)
 	}
-	if !ok && err == nil {
+	if !ok && !guarded && err == nil {
 		ok, err = r.squashed(path, commit)
 	}
 	if err != nil {
@@ -552,7 +608,7 @@ func (r *Real) onDefault(path, remote, base, rev string) (bool, error) {
 	if len(paths) == 0 || len(paths) > maxSquashPaths {
 		return false, nil
 	}
-	whole, err := patchIDs(path, "diff", "--no-ext-diff", "--no-renames", base, rev)
+	whole, err := patchIDs(path, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", base, rev)
 	if err != nil || len(whole) != 1 {
 		return false, err
 	}
@@ -576,7 +632,7 @@ func (r *Real) onDefault(path, remote, base, rev string) (bool, error) {
 	if len(found) == 0 || len(found) > maxSquashCandidates {
 		return false, nil
 	}
-	args := append([]string{"show", "-p", "--no-ext-diff", "--no-renames", "--format=commit %H"}, slices.Sorted(maps.Keys(found))...)
+	args := append([]string{"show", "-p", "--no-ext-diff", "--no-textconv", "--no-renames", "--format=commit %H"}, slices.Sorted(maps.Keys(found))...)
 	ids, err := patchIDs(path, append(append(args, "--"), paths...)...)
 	if err != nil {
 		return false, err

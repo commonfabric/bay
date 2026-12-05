@@ -74,6 +74,7 @@ PER-DOCK OVERRIDES (optional)
   [docks.myproject]
   agent = "codex"                 # override default agent
   terminal = "ghostty"            # host terminal app
+  bayignore = ["/bay", "target/"] # ignored files a closed item's bay may lose
 
   [docks.myproject.agent_args]
   claude = ["--dangerously-skip-permissions"]  # per-agent args override

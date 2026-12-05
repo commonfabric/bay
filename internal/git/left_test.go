@@ -630,28 +630,28 @@ func TestReal_TheRemoteIsAskedOnce(t *testing.T) {
 	clone, w, _ := leftWorld(t)
 	defer func(d time.Duration) { RemoteAnswerFor = d }(RemoteAnswerFor)
 	RemoteAnswerFor = time.Minute
-	if _, err := lsRemote(w, "origin"); err != nil {
+	if _, err := lsRemote(w, "origin", "--heads"); err != nil {
 		t.Fatal(err)
 	}
 	remote, _ := gitOutput(clone, "remote", "get-url", "origin")
 	if err := os.Rename(remote, remote+"-away"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lsRemote(w, "origin"); err != nil {
+	if _, err := lsRemote(w, "origin", "--heads"); err != nil {
 		t.Error("asked again", err)
 	}
 	NewReal().ForgetRemote()
-	if _, err := lsRemote(w, "origin"); err == nil {
+	if _, err := lsRemote(w, "origin", "--heads"); err == nil {
 		t.Error("a forgotten answer was used")
 	}
 	if err := os.Rename(remote+"-away", remote); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lsRemote(w, "origin"); err == nil {
+	if _, err := lsRemote(w, "origin", "--heads"); err == nil {
 		t.Error("a failure was asked about again at once")
 	}
 	RemoteAnswerFor = 0
-	if _, err := lsRemote(w, "origin"); err != nil {
+	if _, err := lsRemote(w, "origin", "--heads"); err != nil {
 		t.Error("an old answer was used", err)
 	}
 }

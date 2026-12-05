@@ -947,10 +947,28 @@ func TestRecommendationFindsTheWordsOfAQuestionsRecommendation(t *testing.T) {
 		"Which? Recommendation pending b21's answers.":                                "",
 		"Which port?": "",
 		"Go on?\n\nRecommendation: B.\nConfidence: high.": "B",
+		// A word that ends in a confidence's letters keeps them.
+		"Which? Recommendation: keep it slow.": "keep it slow",
+		"Which? Recommendation: (a), high.":    "(a)",
 		// The word inside a sentence is not the recommendation.
 		"How? Context: y accepts the recommendation, or a takes a typed answer. Options: (a) ask; (b) skip. " +
 			"I recommend (a), with medium confidence. In either case it lands first.": "(a)",
 		"Keep it? The recommended way is unclear.": "",
+		// "My", "our" or "we", or an option's label, may come first.
+		"Which? Not yet measured. My recommendation: (d), built as its own PR.":           "(d), built as its own PR",
+		"Which? Our recommendation: (b).":                                                 "(b)",
+		"Which? We recommend (a), low confidence.":                                        "(a)",
+		"Where? The folder is wrong for most items. (1) Recommended: infer it from bays.": "infer it from bays",
+		// "My" or "our" needs a colon after the word.
+		"Which? It is stricter; my recommendation (A, accept) is firmer for it.": "",
+		// After a label, a colon is needed, and the words must not run into
+		// another label. One with nothing in front is taken first.
+		"Which? (b) Recommended by b35, but slow. I recommend (a).": "(a)",
+		"Which? (a) recommended: drop it; (b) keep.":                "",
+		// "We" is followed by "recommend" itself.
+		"Which? We recommended this last week, and you declined.": "",
+		// One after a colon inside a sentence is not.
+		"Settle each. (a) both can stand: recommend fixing the writer. (b) keep it.": "",
 	}
 	for text, want := range cases {
 		if got := Recommendation(text); got != want {

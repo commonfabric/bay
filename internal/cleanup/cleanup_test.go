@@ -167,6 +167,43 @@ func (f *fixture) wantKept(kind string) *manifest.CloseBlock {
 
 func TestClosesACleanMergedBay(t *testing.T) { setup(t).wantClosed() }
 
+func TestAStoppingMonitorBeginsNoBay(t *testing.T) {
+	f := setup(t)
+	stopping := true
+	f.c.Stopping = func() bool { return stopping }
+	f.wantKept("")
+	if n := len(f.git.Calls("Fetch")); n > 0 {
+		t.Errorf("%d fetches after the stop", n)
+	}
+	stopping = false
+	f.wantClosed()
+}
+
+// A stop asked for during the last checks, after the bay was claimed,
+// starts no removal of it, and lets the claim go.
+func TestAStopJustBeforeTheRemovalIsRecordedStartsNone(t *testing.T) {
+	f := setup(t)
+	asked := 0
+	// Asked before the bay, at the start of the close, at the look before
+	// the claim, and at the look before the removal is recorded.
+	f.c.Stopping = func() bool { asked++; return asked >= 4 }
+	f.wantKept("")
+	if asked < 4 {
+		t.Fatalf("stopping asked %d times, want 4", asked)
+	}
+}
+
+// A stop asked for while a bay is checked starts no removal of it.
+func TestAStopDuringTheChecksStartsNoRemoval(t *testing.T) {
+	f := setup(t)
+	asked := 0
+	f.c.Stopping = func() bool { asked++; return asked > 1 }
+	f.wantKept("")
+	if asked < 2 {
+		t.Fatalf("stopping asked %d times, want once before the bay and once before its removal", asked)
+	}
+}
+
 func TestLeavesItemsThatAreNotToBeCleanedUp(t *testing.T) {
 	for name, change := range map[string]func(*docket.Item){
 		"open":           func(i *docket.Item) { i.Status = "open" },
@@ -1022,35 +1059,44 @@ func TestIgnoredFilesKeepTheBay(t *testing.T) {
 	}
 }
 
-func TestRebuildableNamesComeFromConfig(t *testing.T) {
+func TestBayignoreComesFromConfig(t *testing.T) {
 	yes := true
 	for _, trusted := range []bool{false, true} {
 		f := setup(t)
 		m, _ := f.eng.LoadManifest()
 		write := func(dir, text string) {
-			if err := os.WriteFile(filepath.Join(dir, ".bay.toml"), []byte(text), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, config.BayignoreFilename), []byte(text), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
-		write(m.FindDock("labs").Path, `rebuildable = ["fromrepo"]`)
-		write(f.path, `rebuildable = ["frombay"]`)
-		d := config.DockConfig{Rebuildable: []string{"fromdock"}}
+		write(m.FindDock("labs").Path, "/fromrepo\n")
+		write(f.path, "/frombay\n")
+		d := config.DockConfig{Bayignore: []string{"fromdock/"}}
 		if trusted {
 			d.TrustRepoBayToml = &yes
 		}
 		f.eng.Config.Docks["labs"] = d
 		f.wantClosed()
 		args := strings.Join(f.git.Calls("IgnoredFiles")[0].Args, " ")
-		if !strings.Contains(args, "fromdock") || !strings.Contains(args, "node_modules") ||
-			strings.Contains(args, "fromrepo") != trusted || strings.Contains(args, "frombay") {
+		if !strings.Contains(args, "fromdock/") || !strings.Contains(args, "node_modules/") ||
+			!strings.Contains(args, "/fromrepo") || strings.Contains(args, "frombay") {
 			t.Errorf("trusted %v: %s", trusted, args)
 		}
 	}
-	for _, bad := range []string{"", ".", "..", "a/b", "*", ".git"} {
-		f := setup(t)
-		f.eng.Config.Docks["labs"] = config.DockConfig{Rebuildable: []string{bad}}
-		f.wantKept(manifest.BlockError)
+}
+
+func TestTheRebuildableKeyKeepsTheBay(t *testing.T) {
+	f := setup(t)
+	f.eng.Config.Docks["labs"] = config.DockConfig{Rebuildable: []string{"target"}}
+	f.wantKept(manifest.BlockError)
+	yes := true
+	f = setup(t)
+	m, _ := f.eng.LoadManifest()
+	if err := os.WriteFile(filepath.Join(m.FindDock("labs").Path, config.RepoLocalFilename), []byte(`rebuildable = ["target"]`), 0o644); err != nil {
+		t.Fatal(err)
 	}
+	f.eng.Config.Docks["labs"] = config.DockConfig{TrustRepoBayToml: &yes}
+	f.wantKept(manifest.BlockError)
 }
 
 func TestTheWaitCountsFromWhenTheBayGotTheItem(t *testing.T) {
@@ -1213,7 +1259,7 @@ type readsIgnored struct {
 	n *int
 }
 
-func (r readsIgnored) IgnoredFiles(path string, re git.Rebuildable) (git.Ignored, error) {
+func (r readsIgnored) IgnoredFiles(path string, re git.Except) (git.Ignored, error) {
 	if !re.NoHash {
 		*r.n++
 	}
@@ -1490,6 +1536,51 @@ func TestAnOperationBegunKeepsTheBay(t *testing.T) {
 		}
 	}
 	f.wantKept(manifest.BlockError)
+}
+
+// A bay whose panes are not shown to be bay's, as after a tmux restart, is
+// kept with a reason that needs the person and says what to do. Git and the
+// remote are not asked, and the record is not written again on the next
+// pass.
+func TestABayWhosePanesAreNotBaysNeedsThePerson(t *testing.T) {
+	f := setup(t)
+	_ = f.tmux.SetSessionOption("labs", tmux.SessionIDOption, "another")
+	_ = f.tmux.SetPaneOption(f.bay.Surfaces[0].Tmux.PaneID, tmux.PaneSurfaceOption, "")
+	asked := func() int {
+		n := 0
+		for _, m := range []string{"UnmergedCommits", "HasUnpushedCommits", "Fetch", "Changes", "LeftBehind", "IgnoredFiles", "PRForBranch"} {
+			n += len(f.git.Calls(m))
+		}
+		return n
+	}
+	f.c.Run()
+	b := f.now()
+	if b == nil || b.CloseBlocked == nil || b.CloseBlocked.Kind != manifest.BlockPanes || !b.CloseBlocked.NeedsPerson() ||
+		!strings.Contains(b.CloseBlocked.Detail, "`bay recover`") {
+		t.Fatalf("%+v", b)
+	}
+	if n := asked(); n != 0 {
+		t.Errorf("git was asked %d times", n)
+	}
+	before, err := os.Stat(f.manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.later += 10 * time.Second
+	f.tmux.Calls = nil
+	f.c.Run()
+	for _, call := range f.tmux.Calls {
+		if call.Method == "GetPaneOption" {
+			t.Errorf("the panes were asked about again within a minute: %v", call)
+		}
+	}
+	after, err := os.Stat(f.manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the record was written again")
+	}
 }
 
 func TestAnItemClosedInTheListWaitsTenSeconds(t *testing.T) {

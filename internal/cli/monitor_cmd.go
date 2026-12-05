@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/signal"
 	"os/user"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -51,7 +49,7 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 	mon := monitor.NewWithGit(eng.Tmux, eng.Git, p.ManifestFile, p.PatternsFile, p.PIDFile, cfg.Monitor.EffectiveInterval())
 	mon.SetEngine(eng)
 	mon.SetRuntimeStatus(p.MonitorStatus, cliVersion)
-	if run := itemCleanup(p.ManifestFile); run != nil {
+	if run := itemCleanup(p.ManifestFile, mon.Stopping); run != nil {
 		mon.SetCleanup(run)
 	}
 	return mon, nil
@@ -59,7 +57,7 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 
 // itemCleanup returns what closes the bays of closed docket items, or nil
 // when bay or docket uses other data than the user's own, and in a test.
-func itemCleanup(manifestFile string) func() {
+func itemCleanup(manifestFile string, stopping func() bool) func() {
 	if testing.Testing() {
 		return nil
 	}
@@ -83,6 +81,7 @@ func itemCleanup(manifestFile string) func() {
 		Items:     func() (map[string]docket.Item, error) { return docket.LoadItems(stateDir) },
 		PassItems: func() (map[string]docket.Item, error) { return cache.Load(stateDir) },
 		Now:       time.Now,
+		Stopping:  stopping,
 	}
 	return c.Run
 }
@@ -95,6 +94,10 @@ func newMonitorStartCmd() *cobra.Command {
 			mon, err := newMonitorWithConfig()
 			if err != nil {
 				return err
+			}
+			if running, pid, _ := mon.Status(); running {
+				fmt.Fprintf(cmd.OutOrStdout(), "Monitor already running (pid %d)\n", pid)
+				return nil
 			}
 			return mon.Start()
 		},
@@ -112,6 +115,12 @@ func newMonitorRunCmd() *cobra.Command {
 				return err
 			}
 
+			// One monitor runs at a time. A monitor that is exiting
+			// holds the lock until it has exited.
+			if err := mon.Lock(monitor.StopWait); err != nil {
+				return err
+			}
+
 			// Write our own PID
 			if err := monitor.WritePIDFile(bayPaths().PIDFile, os.Getpid()); err != nil {
 				return err
@@ -120,13 +129,7 @@ func newMonitorRunCmd() *cobra.Command {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			// Handle signals for clean shutdown
-			sigCh := make(chan os.Signal, 1)
-			signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-			go func() {
-				<-sigCh
-				cancel()
-			}()
+			defer mon.CancelOnSignal(cancel, os.Stderr)()
 
 			err = mon.Run(ctx)
 			// context.Canceled is the normal shutdown path (SIGINT/
