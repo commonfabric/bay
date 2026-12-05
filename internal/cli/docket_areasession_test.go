@@ -414,3 +414,31 @@ func TestJSONTextMatchesWhatClaudeCodeWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestPageTellsOnlyOnAnAreasOwnPage(t *testing.T) {
+	dir := t.TempDir()
+	for name, kind := range map[string]string{"tooling": "area", "search": "goal"} {
+		p := filepath.Join(dir, "items", name, "item.json")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{"name":"`+name+`","kind":"`+kind+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		closing bool
+		want    bool
+	}{
+		{"tooling", false, true},
+		{docket.RootItem, false, true},
+		{"search", false, false},
+		{"tooling", true, false},
+		{docket.RootItem, true, false},
+	} {
+		if got := pageTells(dir, c.name, c.closing); got != c.want {
+			t.Errorf("pageTells(%s, closing %v) = %v, want %v", c.name, c.closing, got, c.want)
+		}
+	}
+}

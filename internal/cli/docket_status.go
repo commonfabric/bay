@@ -128,11 +128,11 @@ func statusPage(stateDir, name string, width int, closing bool, sent tellStatus)
 		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missing, Blocks: windows.blocks, Windows: open},
 		Now:       time.Now(),
 		Found:     findInBays(items[name], missing, open, windows.blocks),
-		Session:   pageSessionLines(stateDir, items, name, sent),
 	}
 	if closing {
 		return docket.ClosingPage(src, name, width)
 	}
+	src.Session = pageSessionLines(stateDir, items, name, sent)
 	return docket.StatusPage(src, name, width)
 }
 
@@ -235,7 +235,7 @@ func runStatus(name string, closing bool) error {
 	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
 	view := docket.NewPageView(name)
-	tells := isAreaPage(stateDir, name)
+	tells := pageTells(stateDir, name, closing)
 	view.SetTells(tells)
 	// sent is the message this page last gave to the area's session. What
 	// came of it is read from the status bay docket tell writes.

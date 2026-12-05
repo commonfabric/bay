@@ -1085,6 +1085,13 @@ func (c *areaSessionCache) forget(area string) {
 	delete(c.at, area)
 }
 
+// pageTells reports whether the page of the named item offers t, which
+// types a message to the session of its area. The page that shows what
+// closing an item would ignore does not offer it.
+func pageTells(stateDir, name string, closing bool) bool {
+	return !closing && isAreaPage(stateDir, name)
+}
+
 // isAreaPage reports whether the page of name belongs to an area or the
 // desk.
 func isAreaPage(stateDir, name string) bool {
