@@ -41,6 +41,7 @@ type fileState struct {
 	Offset  int64     `json:"offset"`
 	Turn    time.Time `json:"turn"`  // when the current turn started
 	Agent   time.Time `json:"agent"` // the last time in a turn that counts
+	Reply   time.Time `json:"reply"` // the last time the agent wrote anything
 	Prompts []prompt  `json:"prompts,omitempty"`
 }
 
@@ -49,6 +50,10 @@ type Saved struct {
 	Version int                     `json:"version"`
 	Files   map[string]*fileState   `json:"files"`
 	Bays    map[string]docket.Touch `json:"bays"` // keyed by dock/bay
+	// Replies is set once the files have been read for the agents'
+	// replies too. Programs that do not read replies keep the same
+	// version, and drop this field when they save.
+	Replies bool `json:"replies,omitempty"`
 }
 
 // version changes when what the files are read for changes, so that they
@@ -128,6 +133,11 @@ type Scanner struct {
 func (s *Scanner) Scan(bays []Bay, now time.Time) (map[string]docket.Touch, error) {
 	if !s.loaded {
 		s.saved, s.loaded = Load(s.Path), true
+		if !s.saved.Replies {
+			// What was read before has no replies: every file is read
+			// again from its start.
+			s.saved.Files, s.saved.Replies = map[string]*fileState{}, true
+		}
 	}
 	s.now = now
 	changed := false
@@ -184,6 +194,9 @@ func touches(files map[string]*fileState) map[string]docket.Touch {
 		t := bays[f.Ref]
 		if f.Agent.After(t.Agent) {
 			t.Agent = f.Agent
+		}
+		if f.Reply.After(t.Reply) {
+			t.Reply = f.Reply
 		}
 		for _, p := range f.Prompts {
 			if p.At.After(t.Person) && !copied(f.Ref, p) {

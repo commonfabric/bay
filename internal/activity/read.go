@@ -193,6 +193,9 @@ func (f *fileState) prompted(at time.Time, text string) {
 
 // worked records that the agent did something.
 func (f *fileState) worked(at time.Time) {
+	if at.After(f.Reply) {
+		f.Reply = at
+	}
 	if !f.Turn.IsZero() && at.Sub(f.Turn) >= MinTurn && at.After(f.Agent) {
 		f.Agent = at
 	}

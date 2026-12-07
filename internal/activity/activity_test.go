@@ -137,3 +137,51 @@ func TestCodexSessions(t *testing.T) {
 	}
 	f.check("a", t0, t0.Add(4*time.Minute))
 }
+
+func TestAReplyOfAnyLengthIsKept(t *testing.T) {
+	f := newFixture(t)
+	f.add("a", user(t0, "human", "typed", "what is left?")+agent(t0.Add(20*time.Second)))
+	got, err := f.s.Scan([]Bay{{"d/a", "/w/a"}}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if touch := got["d/a"]; !touch.Reply.Equal(t0.Add(20*time.Second)) || !touch.Agent.IsZero() {
+		t.Errorf("reply %v, agent %v; want the short reply and no work", touch.Reply, touch.Agent)
+	}
+}
+
+func TestTypingKeepsWhenEachBaysWindowWasLastShown(t *testing.T) {
+	var typing Typing
+	refs := map[string]string{"@1": "d/a", "@2": "d/b"}
+	typing.Sample(fmt.Sprintf("%d\t@1\n%d\t@3", t0.Unix(), t0.Unix()), refs, t0)
+	typing.Sample(fmt.Sprintf("%d\t@2", t0.Unix()), refs, t0.Add(2*time.Second))
+	shown := typing.Shown()
+	if !shown["d/a"].Equal(t0) || !shown["d/b"].Equal(t0.Add(2*time.Second)) || len(shown) != 2 {
+		t.Errorf("shown = %v", shown)
+	}
+}
+
+func TestFilesReadWithoutRepliesAreReadAgain(t *testing.T) {
+	f := newFixture(t)
+	f.add("a", user(t0, "human", "typed", "what is left?")+agent(t0.Add(20*time.Second)))
+	f.check("a", t0, time.Time{})
+	saved := f.s.saved
+	saved.Replies = false
+	for _, file := range saved.Files {
+		file.Reply = time.Time{}
+	}
+	if err := saved.save(f.s.Path); err != nil {
+		t.Fatal(err)
+	}
+	again := &Scanner{Home: f.home, Path: f.s.Path}
+	got, err := again.Scan([]Bay{{"d/a", "/w/a"}}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if touch := got["d/a"]; !touch.Reply.Equal(t0.Add(20 * time.Second)) {
+		t.Errorf("reply %v after reading again", touch.Reply)
+	}
+	if !Load(f.s.Path).Replies {
+		t.Error("the saved file does not say it has replies")
+	}
+}
