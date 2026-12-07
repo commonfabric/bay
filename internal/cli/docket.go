@@ -455,11 +455,22 @@ func saveViewData(stateDir, name, oldName string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0o644)
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
 	if oldName != "" {
@@ -519,9 +530,21 @@ func loadDismissed(stateDir string) map[string]time.Time {
 	return dismissed
 }
 
-// saveDismissed keeps the dismissals of the items that are still open,
-// under each item's name now.
+// mergeDismissed adds to dismissed the dismissals in the file that are
+// later than its own, so that the dismissals of another view running at
+// the same time are kept.
+func mergeDismissed(stateDir string, dismissed map[string]time.Time) {
+	for name, at := range loadDismissed(stateDir) {
+		if at.After(dismissed[name]) {
+			dismissed[name] = at
+		}
+	}
+}
+
+// saveDismissed merges dismissed with the file, then keeps the dismissals
+// of the items that are still open, under each item's name now.
 func saveDismissed(stateDir string, dismissed map[string]time.Time, items map[string]docket.Item) error {
+	mergeDismissed(stateDir, dismissed)
 	renames := docket.Renames(items)
 	kept := map[string]time.Time{}
 	for name, at := range dismissed {
@@ -1219,6 +1242,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	dismissed := loadDismissed(stateDir)
 	showAges := func() bool {
 		now := time.Now()
+		mergeDismissed(stateDir, dismissed)
 		ages, reminders := watch.ages(now, dismissed)
 		changed := sidebar.SetAges(docket.Levels(ages))
 		return sidebar.SetReminders(reminders, now) || changed
@@ -1423,7 +1447,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				dismissed[item] = time.Now()
 				err = saveDismissed(stateDir, dismissed, sidebar.Items())
 				showAges()
-				note = item + "'s reminder is dismissed until an agent there writes again"
+				note = item + "'s reminder is dismissed until an agent's turn there ends again"
 			case docket.MoveSibling:
 				item, flag, sibling := sidebar.SiblingRequest()
 				out, runErr := exec.Command("docket", "set", item, flag, sibling).CombinedOutput()

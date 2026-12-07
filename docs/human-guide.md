@@ -1508,19 +1508,26 @@ session:
   `+N more` row. The section is left out while it holds no row.
 
   An item gets a reminder when all of these hold:
-  - you typed a prompt in one of its bays, or the item was made by the
-    session of a bay where you typed a prompt (docket records that bay
-    on the item's `created` line in its log);
-  - an agent wrote in one of its bays after your last prompt there, in a
-    reply of any length;
-  - an hour has passed since that reply, or four hours when one of the
-    item's bay windows was shown in a terminal after the reply, as when
-    the right side showed it.
+  - an agent's turn ended in a session of one of its bays after your last
+    prompt in that session, and the list saw you type a prompt there (a
+    prompt sent while nobody watched the window, as one agent sends to
+    another, does not count). Or the item was made by the session of a
+    bay where the list saw you type (docket records that bay on the
+    item's `created` line in its log), and an agent's turn ended in a
+    session of the item's bays that has no prompt of yours;
+  - you typed no prompt in any of the item's bays since;
+  - an hour has passed since that end of turn, or four hours when one of
+    the item's bay windows was shown in a terminal after it, as when the
+    right side showed it;
+  - fewer than two weekdays have passed since it. After that the
+    conversation is left to the age mark.
 
   A reminder goes away when you type a prompt in the item's bay, when you
-  dismiss it with `d` (until an agent there writes again), when you pin
-  the item, or when the item closes. It does not go away only because
-  time passes. The item's row in the tree shows the same `↺` mark. The
+  dismiss it with `d` (until an agent's turn there ends again), when you
+  pin the item, when the item closes, or after two weekdays. The item's
+  row in the tree shows the same `↺` mark. An agent that ended its turn
+  to wait on something else, such as CI, gets a reminder too; dismiss it
+  with `d`. The
   list reads the agents' transcripts every 15 seconds, so a reminder
   appears or goes away within about that time. Reminders are not sent
   anywhere outside the view.
@@ -1759,7 +1766,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the cursor goes to the new bay's row, which an area has only while `B` shows all bays |
 | `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that pinned row of the hotlist, and unfold the hotlist when it is folded. Numbers are positions, so they close up when a row leaves |
-| `d` | On a row with a reminder (`↺`), in the hotlist or in the tree, dismiss the reminder. It comes back when an agent in the item's bay writes again. Dismissals are kept in `items/_root/reminders-dismissed.json` in docket's folder |
+| `d` | On a row with a reminder (`↺`), in the hotlist or in the tree, dismiss the reminder. It comes back when an agent's turn in the item's bay ends again. Dismissals are kept in `items/_root/reminders-dismissed.json` in docket's folder |
 | `Enter`, `Space` on the hotlist's rows | On the hotlist's own row, fold or unfold the hotlist. On its `+N more` row, list every reminder, or only the first three |
 | `o` | On a row of the hotlist, go to the same row in its area. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On a row in an area that is in the hotlist, go to its row in the hotlist. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
 | `[` and `]` | On a pinned row of the hotlist, move the row up or down. On the hotlist's own row, move the whole section past the row above or below it at the top of the tree; its place is kept in `items/_root/hotlist-place.json` in docket's folder. Reminders keep the order of how long they have waited. On any other row, move the item up or down among the shown items under the same parent, by running `docket set <item> --before <sibling>` or `--after <sibling>`; an item does not move to another parent |

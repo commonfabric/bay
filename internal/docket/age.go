@@ -21,7 +21,17 @@ var ageMarks = []string{"▁", "▃", "▅", "▇"}
 type Touch struct {
 	Person time.Time `json:"person"` // the person last typed a prompt
 	Agent  time.Time `json:"agent"`  // an agent last worked, in a turn of at least activity.MinTurn
-	Reply  time.Time `json:"reply"`  // an agent last wrote anything, in a turn of any length
+	// Typed is the last prompt the person was seen to type: one sent while
+	// keys were pressed in the bay's window, or chosen in the agent's own
+	// input box. A prompt nobody watched being sent is not counted.
+	Typed time.Time `json:"typed"`
+	// Waits is the last end of an agent's turn in one of the bay's
+	// transcripts that the person typed in, when it came after the
+	// person's last prompt in that transcript.
+	Waits time.Time `json:"waits"`
+	// Unasked is the last end of an agent's turn in one of the bay's
+	// transcripts that has no prompt of the person's at all.
+	Unasked time.Time `json:"unasked"`
 }
 
 // Age is how long an open goal in front has gone untouched.

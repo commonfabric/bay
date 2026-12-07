@@ -435,7 +435,7 @@ func (s *Sidebar) reorder(down bool) Action {
 		return None
 	case row.HotRow:
 		next := s.cursor + step
-		if next < 1 || next >= len(s.rows) || s.rows[next].Hot == 0 {
+		if next < 1 || next >= len(s.rows) || !s.rows[next].HotRow || s.rows[next].Hot == 0 {
 			s.notice = "already at the " + map[bool]string{true: "end", false: "start"}[down] + " of the hotlist"
 			return None
 		}

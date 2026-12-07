@@ -33,16 +33,23 @@ const (
 type prompt struct {
 	At   time.Time `json:"at"`
 	Hash uint64    `json:"hash,omitempty"` // of how the text begins; 0 when it is too short to compare
+	// Typed is set when the person was seen to send the prompt. It is
+	// unset when nobody watched the window as it was sent.
+	Typed bool `json:"typed,omitempty"`
 }
 
 // fileState is what is known of one transcript, up to Offset.
 type fileState struct {
-	Ref     string    `json:"ref"` // the bay, as dock/bay
-	Offset  int64     `json:"offset"`
-	Turn    time.Time `json:"turn"`  // when the current turn started
-	Agent   time.Time `json:"agent"` // the last time in a turn that counts
-	Reply   time.Time `json:"reply"` // the last time the agent wrote anything
-	Prompts []prompt  `json:"prompts,omitempty"`
+	Ref    string    `json:"ref"` // the bay, as dock/bay
+	Offset int64     `json:"offset"`
+	Turn   time.Time `json:"turn"`  // when the current turn started
+	Agent  time.Time `json:"agent"` // the last time in a turn that counts
+	Ended  time.Time `json:"ended"` // the last end of an agent's turn
+	// Judged is the offset before which the prompts were judged at an
+	// earlier read. Reading the file again from its start keeps Prompts
+	// for that part and does not judge its prompts a second time.
+	Judged  int64    `json:"judged,omitempty"`
+	Prompts []prompt `json:"prompts,omitempty"`
 }
 
 // Saved is what is kept between scans.
@@ -50,10 +57,10 @@ type Saved struct {
 	Version int                     `json:"version"`
 	Files   map[string]*fileState   `json:"files"`
 	Bays    map[string]docket.Touch `json:"bays"` // keyed by dock/bay
-	// Replies is set once the files have been read for the agents'
-	// replies too. Programs that do not read replies keep the same
+	// Ends is set once the files have been read for the ends of the
+	// agents' turns too. Programs that do not read them keep the same
 	// version, and drop this field when they save.
-	Replies bool `json:"replies,omitempty"`
+	Ends bool `json:"ends,omitempty"`
 }
 
 // version changes when what the files are read for changes, so that they
@@ -133,10 +140,14 @@ type Scanner struct {
 func (s *Scanner) Scan(bays []Bay, now time.Time) (map[string]docket.Touch, error) {
 	if !s.loaded {
 		s.saved, s.loaded = Load(s.Path), true
-		if !s.saved.Replies {
-			// What was read before has no replies: every file is read
-			// again from its start.
-			s.saved.Files, s.saved.Replies = map[string]*fileState{}, true
+		if !s.saved.Ends {
+			// What was read before has no ends of turns: every file is
+			// read again from its start, keeping the prompts already
+			// judged.
+			for _, f := range s.saved.Files {
+				*f = fileState{Ref: f.Ref, Judged: max(f.Judged, f.Offset), Prompts: f.Prompts}
+			}
+			s.saved.Ends = true
 		}
 	}
 	s.now = now
@@ -192,20 +203,38 @@ func touches(files map[string]*fileState) map[string]docket.Touch {
 	bays := map[string]docket.Touch{}
 	for _, f := range files {
 		t := bays[f.Ref]
-		if f.Agent.After(t.Agent) {
-			t.Agent = f.Agent
-		}
-		if f.Reply.After(t.Reply) {
-			t.Reply = f.Reply
-		}
+		t.Agent = later(t.Agent, f.Agent)
+		var last time.Time
+		typed, any := false, false
 		for _, p := range f.Prompts {
-			if p.At.After(t.Person) && !copied(f.Ref, p) {
-				t.Person = p.At
+			if copied(f.Ref, p) {
+				continue
 			}
+			any = true
+			last = later(last, p.At)
+			if p.Typed {
+				typed = true
+				t.Typed = later(t.Typed, p.At)
+			}
+		}
+		t.Person = later(t.Person, last)
+		switch {
+		case !f.Ended.After(last):
+		case typed:
+			t.Waits = later(t.Waits, f.Ended)
+		case !any:
+			t.Unasked = later(t.Unasked, f.Ended)
 		}
 		bays[f.Ref] = t
 	}
 	return bays
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func hash(text string) uint64 {

@@ -15,7 +15,7 @@ func reminderNames(rs []Reminder) string {
 }
 
 func TestARemindedConversationWaitsOnThePerson(t *testing.T) {
-	now := at(27, 12)
+	now := at(27, 12) // a Friday
 	items := map[string]Item{}
 	touches := map[string]Touch{}
 	add := func(name string, touch Touch) {
@@ -23,30 +23,36 @@ func TestARemindedConversationWaitsOnThePerson(t *testing.T) {
 		touches["d/"+name] = touch
 	}
 	hours := func(n int) time.Time { return now.Add(-time.Duration(n) * time.Hour) }
-	add("waiting", Touch{Person: hours(5), Reply: hours(2)})
-	add("older", Touch{Person: hours(30), Reply: hours(26)})
-	add("answered", Touch{Person: hours(1), Reply: hours(2)})
-	add("recent", Touch{Person: hours(2), Reply: now.Add(-30 * time.Minute)})
-	add("seen", Touch{Person: hours(5), Reply: hours(2)})
-	add("seenlong", Touch{Person: hours(9), Reply: hours(5)})
-	add("dismissed", Touch{Person: hours(5), Reply: hours(3)})
-	add("again", Touch{Person: hours(5), Reply: hours(2)})
-	add("never", Touch{Reply: hours(3)})
-	add("made", Touch{Reply: hours(3)})
-	add("madeelsewhere", Touch{Reply: hours(3)})
-	touches["d/talk"] = Touch{Person: hours(10)}
-	touches["d/program"] = Touch{Reply: hours(10)}
+	add("waiting", Touch{Person: hours(5), Typed: hours(5), Waits: hours(2)})
+	add("older", Touch{Person: hours(30), Typed: hours(30), Waits: hours(26)})
+	add("answered", Touch{Person: hours(1), Typed: hours(1), Waits: hours(2)})
+	add("recent", Touch{Person: hours(2), Typed: hours(2), Waits: now.Add(-30 * time.Minute)})
+	add("seen", Touch{Person: hours(5), Typed: hours(5), Waits: hours(2)})
+	add("seenlong", Touch{Person: hours(9), Typed: hours(9), Waits: hours(5)})
+	add("dismissed", Touch{Person: hours(5), Typed: hours(5), Waits: hours(3)})
+	add("again", Touch{Person: hours(5), Typed: hours(5), Waits: hours(2)})
+	// Two weekdays after the turn ended, the age mark speaks for it.
+	add("old", Touch{Person: hours(60), Typed: hours(60), Waits: hours(50)})
+	add("unasked", Touch{Unasked: hours(3)})
+	add("made", Touch{Unasked: hours(3)})
+	add("madeelsewhere", Touch{Unasked: hours(3)})
+	add("madeunwatched", Touch{Unasked: hours(3)})
+	touches["d/talk"] = Touch{Person: hours(10), Typed: hours(10)}
+	touches["d/program"] = Touch{}
+	touches["d/unwatched"] = Touch{Person: hours(10)}
 	closed := frontGoal("closed")
 	closed.Status = "closed"
 	items["closed"] = closed
-	touches["d/closed"] = Touch{Person: hours(5), Reply: hours(2)}
+	touches["d/closed"] = Touch{Person: hours(5), Typed: hours(5), Waits: hours(2)}
 	area := frontGoal("area")
 	area.Kind, area.Level = "area", "back"
 	items["area"] = area
-	touches["d/area"] = Touch{Person: hours(5), Reply: hours(2)}
-	events := loggedEvents(t,
-		`{"at":"`+hours(20).Format(time.RFC3339)+`","event":"created","name":"made","bay":"d/talk"}`,
-		`{"at":"`+hours(20).Format(time.RFC3339)+`","event":"created","name":"madeelsewhere","bay":"d/program"}`)
+	touches["d/area"] = Touch{Person: hours(5), Typed: hours(5), Waits: hours(2)}
+	created := func(name, bay string) string {
+		return `{"at":"` + hours(20).Format(time.RFC3339) + `","event":"created","name":"` + name + `","bay":"` + bay + `"}`
+	}
+	events := loggedEvents(t, created("made", "d/talk"), created("madeelsewhere", "d/program"),
+		created("madeunwatched", "d/unwatched"))
 	shown := map[string]time.Time{"d/seen": hours(1), "d/seenlong": hours(4), "d/waiting": hours(3)}
 	renamed := items["dismissed"]
 	renamed.Aliases = []string{"oldname"}
@@ -287,5 +293,14 @@ func TestTheCreatingBayIsReadFromTheLog(t *testing.T) {
 	e := loggedEvents(t, `{"at":"2026-11-24T08:00:00-08:00","event":"created","name":"x","bay":"loom/b3"}`)
 	if e.madeIn["x"] != "loom/b3" {
 		t.Errorf("madeIn = %v", e.madeIn)
+	}
+}
+
+func TestBracketOnTheLastPinnedRowDoesNotReachTheTree(t *testing.T) {
+	s := NewSidebar(remindedTree())
+	s.SetHotlist([]string{"alpha", "beta"})
+	s.Key("2")
+	if a := s.Key("]"); a != None || s.Notice() == "" || hotNames(s) != "alpha,beta" || strings.Join(s.Hotlist(), ",") != "alpha,beta" {
+		t.Errorf("] on the last pinned row: %v %q, hotlist %v", a, s.Notice(), s.Hotlist())
 	}
 }

@@ -26,11 +26,11 @@ const RemindMark = "↺"
 var remindLevels = []time.Duration{4 * time.Hour, 24 * time.Hour}
 
 // Reminder is an item with a conversation that waits on the person: an
-// agent replied in one of its bays after the person's last prompt there,
-// and the person has not answered since.
+// agent's turn ended in one of its bays after the person's last prompt
+// there, and the person has not answered since.
 type Reminder struct {
 	Item  string
-	Since time.Time // the agent's last reply
+	Since time.Time // when the agent's turn ended
 }
 
 // Level is how strong the reminder's mark is, from 1 to 3, as the wait
@@ -65,19 +65,22 @@ func WaitText(wait time.Duration) string {
 // Reminders lists the items whose conversation waits on the person, the
 // longest wait first. An item has one when all of these hold:
 //
-//   - the person typed a prompt in one of its bays, or the item was made
-//     by the session of a bay where the person typed a prompt;
-//   - an agent wrote in one of its bays after the person's last prompt
-//     in any of them;
-//   - since that reply, ReminderWait has passed, or ReminderWaitSeen when
-//     a terminal has shown one of the item's bay windows since the reply;
-//   - the person has not dismissed the reminder since that reply.
+//   - in a transcript of one of its bays where the person was seen to type
+//     a prompt, an agent's turn ended after the person's last prompt
+//     there; or the item was made by the session of a bay where the
+//     person was seen to type, and an agent's turn ended in a transcript
+//     of its bays that has no prompt of the person's;
+//   - the person has typed no prompt in any of its bays since;
+//   - since that end of turn, ReminderWait has passed, or ReminderWaitSeen
+//     when a terminal has shown one of the item's bay windows since;
+//   - fewer than AgeDays[0] weekdays have passed since it, after which the
+//     age mark speaks for a conversation left that long;
+//   - the person has not dismissed the reminder since it.
 //
 // touches and shown are keyed by dock/bay. dismissed gives, for each
 // item, when the person last dismissed its reminder; a dismissal under an
-// old name of the item counts. The root item and
-// closed items have none. Which items the hotlist holds is not looked at
-// here.
+// old name of the item counts. The root item and closed items have none.
+// Which items the hotlist holds is not looked at here.
 func Reminders(items map[string]Item, touches map[string]Touch, events Events, shown, dismissed map[string]time.Time, now time.Time) []Reminder {
 	var out []Reminder
 	for name, item := range items {
@@ -85,33 +88,34 @@ func Reminders(items map[string]Item, touches map[string]Touch, events Events, s
 		if item.Status != "open" || name == RootItem || len(refs) == 0 {
 			continue
 		}
-		var person, reply, seen time.Time
+		var person, waits, unasked, seen time.Time
 		for _, ref := range refs {
 			person = later(person, touches[ref].Person)
-			reply = later(reply, touches[ref].Reply)
+			waits = later(waits, touches[ref].Waits)
+			unasked = later(unasked, touches[ref].Unasked)
 			seen = later(seen, shown[ref])
 		}
-		if reply.IsZero() || !reply.After(person) {
-			continue
+		if waits.IsZero() && madeInConversation(item, touches, events) {
+			waits = unasked
 		}
-		if person.IsZero() && !madeInConversation(item, touches, events) {
+		if waits.IsZero() || !waits.After(person) || Weekdays(waits, now) >= float64(AgeDays[0]) {
 			continue
 		}
 		var d time.Time
 		for _, n := range append([]string{name}, item.Aliases...) {
 			d = later(d, dismissed[n])
 		}
-		if !d.IsZero() && !d.Before(reply) {
+		if !d.IsZero() && !d.Before(waits) {
 			continue
 		}
 		wait := ReminderWait
-		if seen.After(reply) {
+		if seen.After(waits) {
 			wait = ReminderWaitSeen
 		}
-		if now.Sub(reply) < wait {
+		if now.Sub(waits) < wait {
 			continue
 		}
-		out = append(out, Reminder{Item: name, Since: reply})
+		out = append(out, Reminder{Item: name, Since: waits})
 	}
 	sort.Slice(out, func(a, b int) bool {
 		if !out[a].Since.Equal(out[b].Since) {
@@ -123,10 +127,10 @@ func Reminders(items map[string]Item, touches map[string]Touch, events Events, s
 }
 
 // madeInConversation reports whether the item was made by the session of
-// a bay where the person typed a prompt.
+// a bay where the person was seen to type a prompt.
 func madeInConversation(item Item, touches map[string]Touch, events Events) bool {
 	for _, n := range append([]string{item.Name}, item.Aliases...) {
-		if ref := events.madeIn[n]; ref != "" && !touches[ref].Person.IsZero() {
+		if ref := events.madeIn[n]; ref != "" && !touches[ref].Typed.IsZero() {
 			return true
 		}
 	}

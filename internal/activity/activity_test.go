@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/commonfabric/bay/internal/docket"
 )
 
 var t0 = time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
@@ -138,15 +140,46 @@ func TestCodexSessions(t *testing.T) {
 	f.check("a", t0, t0.Add(4*time.Minute))
 }
 
-func TestAReplyOfAnyLengthIsKept(t *testing.T) {
-	f := newFixture(t)
-	f.add("a", user(t0, "human", "typed", "what is left?")+agent(t0.Add(20*time.Second)))
-	got, err := f.s.Scan([]Bay{{"d/a", "/w/a"}}, f.now)
+func endTurn(at time.Time) string {
+	return fmt.Sprintf(`{"type":"assistant","message":{"content":[],"stop_reason":"end_turn"},"timestamp":%q}`+"\n", at.Format(time.RFC3339Nano))
+}
+
+func (f *fixture) touch(bay string) docket.Touch {
+	f.t.Helper()
+	got, err := f.s.Scan([]Bay{{"d/a", "/w/a"}, {"d/b", "/w/b"}}, f.now)
 	if err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	if touch := got["d/a"]; !touch.Reply.Equal(t0.Add(20*time.Second)) || !touch.Agent.IsZero() {
-		t.Errorf("reply %v, agent %v; want the short reply and no work", touch.Reply, touch.Agent)
+	return got["d/"+bay]
+}
+
+func TestTheEndOfATurnAfterASeenPromptWaits(t *testing.T) {
+	f := newFixture(t)
+	var typing Typing
+	f.s.Typed = typing.Typed
+	for k := range 200 {
+		typing.Sample(fmt.Sprintf("%d\t@1", t0.Unix()), map[string]string{"@1": "d/a"},
+			t0.Add(time.Duration(k-60)*5*time.Second))
+	}
+	// A tool call is not the end of a turn; a short answer is.
+	f.add("a", user(t0, "human", "typed", "what is left?")+agent(t0.Add(10*time.Second))+endTurn(t0.Add(20*time.Second)))
+	touch := f.touch("a")
+	if !touch.Typed.Equal(t0) || !touch.Waits.Equal(t0.Add(20*time.Second)) || !touch.Agent.IsZero() {
+		t.Errorf("typed %v, waits %v, agent %v", touch.Typed, touch.Waits, touch.Agent)
+	}
+	// A prompt nobody watched counts as the person's, and is not seen.
+	f.add("b", user(t0.Add(time.Hour), "human", "typed", "sent while nobody watched")+endTurn(t0.Add(time.Hour+time.Minute)))
+	touch = f.touch("b")
+	if !touch.Person.Equal(t0.Add(time.Hour)) || !touch.Typed.IsZero() || !touch.Waits.IsZero() || !touch.Unasked.IsZero() {
+		t.Errorf("unwatched: %+v", touch)
+	}
+}
+
+func TestATurnInATranscriptWithoutThePersonIsUnasked(t *testing.T) {
+	f := newFixture(t)
+	f.add("a", user(t0, "peer", "system", "start on the item")+endTurn(t0.Add(5*time.Minute)))
+	if touch := f.touch("a"); !touch.Unasked.Equal(t0.Add(5*time.Minute)) || !touch.Waits.IsZero() {
+		t.Errorf("touch %+v", touch)
 	}
 }
 
@@ -161,27 +194,42 @@ func TestTypingKeepsWhenEachBaysWindowWasLastShown(t *testing.T) {
 	}
 }
 
-func TestFilesReadWithoutRepliesAreReadAgain(t *testing.T) {
+func TestReadingAgainForTheEndsOfTurnsKeepsTheJudgedPrompts(t *testing.T) {
 	f := newFixture(t)
-	f.add("a", user(t0, "human", "typed", "what is left?")+agent(t0.Add(20*time.Second)))
-	f.check("a", t0, time.Time{})
-	saved := f.s.saved
-	saved.Replies = false
-	for _, file := range saved.Files {
-		file.Reply = time.Time{}
+	var typing Typing
+	f.s.Typed = typing.Typed
+	for k := range 200 {
+		typing.Sample(fmt.Sprintf("%d\t@1", t0.Add(5*time.Minute).Unix()), map[string]string{"@1": "d/a"},
+			t0.Add(time.Duration(k-60)*5*time.Second))
 	}
-	if err := saved.save(f.s.Path); err != nil {
-		t.Fatal(err)
+	// One prompt typed while watched, one sent by a program.
+	f.add("a", user(t0.Add(5*time.Minute), "human", "typed", "typed")+user(t0.Add(10*time.Minute), "human", "typed", "sent by a program")+
+		endTurn(t0.Add(11*time.Minute)))
+	if touch := f.touch("a"); !touch.Person.Equal(t0.Add(5*time.Minute)) || !touch.Waits.Equal(t0.Add(11*time.Minute)) {
+		t.Fatalf("first read: %+v", touch)
 	}
-	again := &Scanner{Home: f.home, Path: f.s.Path}
-	got, err := again.Scan([]Bay{{"d/a", "/w/a"}}, f.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if touch := got["d/a"]; !touch.Reply.Equal(t0.Add(20 * time.Second)) {
-		t.Errorf("reply %v after reading again", touch.Reply)
-	}
-	if !Load(f.s.Path).Replies {
-		t.Error("the saved file does not say it has replies")
+	// A program that does not read the ends of turns saves the file
+	// without them, as the installed build does, each time.
+	for range 2 {
+		saved := Load(f.s.Path)
+		saved.Ends = false
+		for _, file := range saved.Files {
+			file.Ended = time.Time{}
+		}
+		if err := saved.save(f.s.Path); err != nil {
+			t.Fatal(err)
+		}
+		// Read again with no samples at all: nothing is known of who typed.
+		again := &Scanner{Home: f.home, Path: f.s.Path, Typed: (&Typing{}).Typed}
+		got, err := again.Scan([]Bay{{"d/a", "/w/a"}}, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if touch := got["d/a"]; !touch.Person.Equal(t0.Add(5*time.Minute)) || !touch.Typed.Equal(t0.Add(5*time.Minute)) || !touch.Waits.Equal(t0.Add(11*time.Minute)) {
+			t.Errorf("read again: %+v", touch)
+		}
+		if !Load(f.s.Path).Ends {
+			t.Error("the saved file does not say it has the ends of turns")
+		}
 	}
 }

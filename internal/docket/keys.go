@@ -53,7 +53,7 @@ const KeysHelp = `In the list:
   1 to 9          go to that pinned row of the hotlist, unfolding the
                   hotlist when it is folded
   d               on a row with a reminder (↺), dismiss the reminder
-                  until an agent in the item's bay writes again
+                  until an agent's turn in the item's bay ends again
   Enter, Space    on the hotlist's own row, fold or unfold the hotlist;
                   on its "+N more" row, list every reminder, or only the
                   first three. They fold back to three when the cursor
