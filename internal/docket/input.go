@@ -13,7 +13,8 @@ import (
 //
 // A printable character is named by itself. The other names are "enter",
 // "esc", "tab", "backspace", "up", "down", "ctrl-c" and "f5" to "f12". A press of the left mouse
-// button is "click:", its line, ":" and its column, both counted from 0. The wheel is "wheelup"
+// button is "click:", its line, ":" and its column, both counted from 0, and its release is
+// "release:" with the line and column where it was released. The wheel is "wheelup"
 // or "wheeldown". A terminal that reports when it gains and loses the
 // keyboard sends "focus-in" and "focus-out". Every other key and mouse
 // report produces no name.
@@ -123,7 +124,7 @@ func arrow(final byte) string {
 // last byte, which is 'M' for a press and 'm' for a release.
 func mouse(fields string, final byte) string {
 	parts := strings.Split(fields, ";")
-	if final != 'M' || len(parts) != 3 {
+	if len(parts) != 3 {
 		return ""
 	}
 	column, err := strconv.Atoi(parts[1])
@@ -132,6 +133,12 @@ func mouse(fields string, final byte) string {
 	}
 	line, err := strconv.Atoi(parts[2])
 	if err != nil {
+		return ""
+	}
+	if final == 'm' {
+		if parts[0] == "0" {
+			return fmt.Sprintf("release:%d:%d", line-1, column-1)
+		}
 		return ""
 	}
 	switch parts[0] {

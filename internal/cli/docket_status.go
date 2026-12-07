@@ -36,7 +36,7 @@ stays open and follows docket's changes. j and k choose an entry under
 accepts a trial, r on a trial says what to change, and c clears an alert.
 On an area's page, under Review, p promotes an idea or paused item, l
 keeps it, x drops it, and y does what is recommended.
-o shows the item's whole record. Without a terminal the page is printed.`,
+A click chooses the entry under the mouse. o shows the item's whole record. Without a terminal the page is printed.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runStatus(args[0], closing)
