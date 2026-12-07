@@ -1,0 +1,301 @@
+package backup
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/transcript"
+)
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "bay-backup-test-*")
+	if err != nil {
+		panic(err)
+	}
+	global := filepath.Join(dir, "gitconfig")
+	_ = os.WriteFile(global, []byte("[user]\n\tname = Test\n\temail = test@test.com\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n"), 0o644)
+	os.Setenv("GIT_CONFIG_GLOBAL", global)
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func run(t *testing.T, dir string, name string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// fixture is a dock whose checkout was cloned from origin, with one
+// worktree bay that holds a commit on no remote, a changed file, a new
+// file and an ignored file.
+type fixture struct {
+	root, origin, dock, bay string
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fixture{
+		root:   root,
+		origin: filepath.Join(root, "origin.git"),
+		dock:   filepath.Join(root, "projects", "app"),
+		bay:    filepath.Join(root, "projects", "app-worktrees", "b1"),
+	}
+	run(t, root, "git", "init", "-q", "--bare", f.origin)
+	run(t, root, "git", "clone", "-q", f.origin, f.dock)
+	write(t, filepath.Join(f.dock, "a.txt"), "one\n")
+	write(t, filepath.Join(f.dock, ".gitignore"), "ignored/\n")
+	run(t, f.dock, "git", "add", "-A")
+	run(t, f.dock, "git", "commit", "-q", "-m", "first")
+	run(t, f.dock, "git", "push", "-q", "origin", "main")
+
+	run(t, f.dock, "git", "worktree", "add", "-q", "-b", "feature", f.bay)
+	write(t, filepath.Join(f.bay, "a.txt"), "two\n")
+	run(t, f.bay, "git", "commit", "-q", "-am", "unpushed")
+	write(t, filepath.Join(f.bay, "a.txt"), "three\n")
+	write(t, filepath.Join(f.bay, "new.txt"), "new\n")
+	write(t, filepath.Join(f.bay, "ignored", "big.bin"), "ignored\n")
+	return f
+}
+
+func (f fixture) manifest() *manifest.Manifest {
+	return &manifest.Manifest{Docks: []manifest.Dock{{
+		Name: "app",
+		Path: f.dock,
+		Bays: []manifest.Bay{{ID: "b1", Type: manifest.BayTypeWorktree, Path: f.bay}},
+	}}}
+}
+
+func TestStageRecordsWorkWithoutChangingTheCheckout(t *testing.T) {
+	f := newFixture(t)
+	before := run(t, f.bay, "git", "status", "--porcelain")
+	dataDir := filepath.Join(f.root, "data")
+
+	res, err := Stage(context.Background(), Source{Manifest: f.manifest(), DataDir: dataDir, Home: f.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) > 0 {
+		t.Fatalf("warnings: %v", res.Warnings)
+	}
+	if len(res.Work) != 1 {
+		t.Fatalf("work = %+v, want one bay", res.Work)
+	}
+	w := res.Work[0]
+	if w.Unpushed != 1 || !w.Changed || w.Branch != "feature" {
+		t.Errorf("work = %+v, want one unpushed commit, changed files, branch feature", w)
+	}
+	if after := run(t, f.bay, "git", "status", "--porcelain"); after != before {
+		t.Errorf("status changed:\nbefore %q\nafter  %q", before, after)
+	}
+	if stash := run(t, f.bay, "git", "stash", "list"); stash != "" {
+		t.Errorf("stash list = %q, want empty", stash)
+	}
+
+	var idx Index
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(dataDir, WorkDir, IndexFile))), &idx); err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Docks) != 1 || idx.Docks[0].Origin != f.origin {
+		t.Errorf("docks = %+v, want app from %s", idx.Docks, f.origin)
+	}
+	if idx.Home != f.root {
+		t.Errorf("home = %q, want %q", idx.Home, f.root)
+	}
+}
+
+func TestStageGivesTheSameSnapshotForAnUnchangedCheckout(t *testing.T) {
+	f := newFixture(t)
+	src := Source{Manifest: f.manifest(), DataDir: filepath.Join(f.root, "data"), Home: f.root}
+	first, err := Stage(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Stage(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Work[0].Snapshot != second.Work[0].Snapshot {
+		t.Errorf("snapshots differ: %s and %s", first.Work[0].Snapshot, second.Work[0].Snapshot)
+	}
+}
+
+func TestRestoreWorkMakesTheCheckoutAgain(t *testing.T) {
+	f := newFixture(t)
+	dataDir := filepath.Join(f.root, "data")
+	if _, err := Stage(context.Background(), Source{Manifest: f.manifest(), DataDir: dataDir, Home: f.root}); err != nil {
+		t.Fatal(err)
+	}
+	var idx Index
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(dataDir, WorkDir, IndexFile))), &idx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The machine is lost: only origin and the copy remain.
+	if err := os.RemoveAll(filepath.Join(f.root, "projects")); err != nil {
+		t.Fatal(err)
+	}
+
+	var res RestoreResult
+	RestoreWork(context.Background(), idx, filepath.Join(dataDir, WorkDir), nil, &res)
+	if len(res.Warnings) > 0 {
+		t.Fatalf("warnings: %v", res.Warnings)
+	}
+	if len(res.Cloned) != 1 || len(res.Restored) != 1 {
+		t.Fatalf("cloned %v, restored %+v", res.Cloned, res.Restored)
+	}
+	if got := read(t, filepath.Join(f.bay, "a.txt")); got != "three\n" {
+		t.Errorf("a.txt = %q, want the changed file", got)
+	}
+	if got := read(t, filepath.Join(f.bay, "new.txt")); got != "new\n" {
+		t.Errorf("new.txt = %q, want the new file", got)
+	}
+	if _, err := os.Stat(filepath.Join(f.bay, "ignored")); err == nil {
+		t.Error("an ignored file was restored")
+	}
+	if branch := run(t, f.bay, "git", "branch", "--show-current"); branch != "feature" {
+		t.Errorf("branch = %q, want feature", branch)
+	}
+	if msg := run(t, f.bay, "git", "log", "-1", "--format=%s"); msg != "unpushed" {
+		t.Errorf("HEAD = %q, want the unpushed commit", msg)
+	}
+	if status := run(t, f.bay, "git", "status", "--porcelain"); status != "M a.txt\n?? new.txt" {
+		t.Errorf("status = %q, want a.txt changed and new.txt new", status)
+	}
+}
+
+func TestRestoreWorkLeavesAPresentCheckout(t *testing.T) {
+	f := newFixture(t)
+	dataDir := filepath.Join(f.root, "data")
+	if _, err := Stage(context.Background(), Source{Manifest: f.manifest(), DataDir: dataDir, Home: f.root}); err != nil {
+		t.Fatal(err)
+	}
+	var idx Index
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(dataDir, WorkDir, IndexFile))), &idx); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.bay, "a.txt"), "later\n")
+
+	var res RestoreResult
+	RestoreWork(context.Background(), idx, filepath.Join(dataDir, WorkDir), nil, &res)
+	if len(res.Present) != 1 || len(res.Restored) != 0 {
+		t.Fatalf("present %+v, restored %+v", res.Present, res.Restored)
+	}
+	if got := read(t, filepath.Join(f.bay, "a.txt")); got != "later\n" {
+		t.Errorf("a.txt = %q, want it left as it is", got)
+	}
+}
+
+func TestRunAndRestoreWithRestic(t *testing.T) {
+	if _, err := exec.LookPath("restic"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("restic is not installed; CI installs it so that this test runs")
+		}
+		t.Skip("restic is not installed")
+	}
+	f := newFixture(t)
+	ctx := context.Background()
+	dataDir := filepath.Join(f.root, "data")
+	configDir := filepath.Join(f.root, "config")
+	docketDir := filepath.Join(f.root, "docket")
+	write(t, filepath.Join(configDir, "config.toml"), "default_agent = \"claude\"\n")
+	write(t, filepath.Join(dataDir, "manifest.json"), "{}\n")
+	write(t, filepath.Join(dataDir, "logs", "x.log"), "log\n")
+	write(t, filepath.Join(docketDir, "items", "x", "record.md"), "# x\n")
+	conversation := filepath.Join(f.root, ".claude", "projects", transcript.ClaudeDir(f.bay), "c.jsonl")
+	write(t, conversation, "{}\n")
+
+	r := Restic{
+		Program:         "restic",
+		Repository:      filepath.Join(f.root, "repo"),
+		PasswordCommand: "echo test-password",
+		Env:             map[string]string{"RESTIC_CACHE_DIR": filepath.Join(f.root, "cache")},
+	}
+	if err := r.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	src := Source{Manifest: f.manifest(), ConfigDir: configDir, DataDir: dataDir, DocketDir: docketDir, Home: f.root}
+	res, err := Run(ctx, r, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Snapshot == "" {
+		t.Fatal("no snapshot")
+	}
+	if len(res.Warnings) > 0 {
+		t.Fatalf("warnings: %v", res.Warnings)
+	}
+	// A second copy reads the first as its parent.
+	if _, err := Run(ctx, r, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Forget(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []string{filepath.Join(f.root, "projects"), dataDir, configDir, docketDir, filepath.Join(f.root, ".claude")} {
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: "/elsewhere"}); err == nil {
+		t.Fatal("restored where the home folder differs")
+	}
+	out, err := Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Warnings) > 0 || len(out.Restored) != 1 {
+		t.Fatalf("restored %+v, warnings %v", out.Restored, out.Warnings)
+	}
+	for path, want := range map[string]string{
+		filepath.Join(configDir, "config.toml"):             "default_agent = \"claude\"\n",
+		filepath.Join(docketDir, "items", "x", "record.md"): "# x\n",
+		conversation:                    "{}\n",
+		filepath.Join(f.bay, "a.txt"):   "three\n",
+		filepath.Join(f.bay, "new.txt"): "new\n",
+	} {
+		if got := read(t, path); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "logs")); err == nil {
+		t.Error("logs were copied")
+	}
+}

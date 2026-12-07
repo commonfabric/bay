@@ -5201,3 +5201,21 @@ func TestBayClose_AsksAgainBeforeDeletingABranch(t *testing.T) {
 		t.Errorf("deleted %v", deleted)
 	}
 }
+
+func TestDispatchBackupWorker(t *testing.T) {
+	eng, _ := testEngine(t)
+	var calls [][]string
+	eng.startWorker = func(exe string, args []string) error {
+		calls = append(calls, args)
+		return nil
+	}
+	if err := eng.DispatchBackupWorker(); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("worker starts = %d, want 1", len(calls))
+	}
+	if got := strings.Join(calls[0], " "); !strings.HasSuffix(got, "backup --scheduled") {
+		t.Fatalf("worker args = %q, want them to end with backup --scheduled", got)
+	}
+}

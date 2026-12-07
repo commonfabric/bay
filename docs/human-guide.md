@@ -956,6 +956,62 @@ in a row have failed with no success in between, and shows the last error
 and when the failures began. Failed runs are also logged to
 `~/.local/share/bay/logs/describe.log`.
 
+### Backup to another machine (optional)
+
+Bay can copy its state every hour to an encrypted
+[restic](https://restic.net/) repository, so that a lost machine can be
+replaced. The copy holds:
+
+- bay's config and data folders, including its record of docks and bays;
+- docket's state folder;
+- the Claude and Codex conversations of open bays, so their agents can
+  resume;
+- for each open bay, the work that no remote holds: its commits on no
+  remote and the changes to its files. Files that git ignores are left
+  out.
+
+Install restic (`brew install restic`), then name the repository and the
+command that prints its password:
+
+```toml
+[backup]
+repository = "gs:my-bucket:/bay"     # any restic repository: a cloud bucket, a disk, sftp
+password_command = "security find-generic-password -s bay-backup -w"
+interval_minutes = 60                # default: 60
+paths = ["~/notes"]                  # further files and folders to copy (optional)
+
+[backup.env]                         # added to restic's environment (optional)
+GOOGLE_PROJECT_ID = "my-project"
+```
+
+Then run `bay backup init` once to make the repository. The monitor makes
+a copy every `interval_minutes`, at low priority, and `bay doctor` warns
+when the last copy failed or is more than three intervals old. Keep the
+password somewhere other than this machine as well, such as a password
+manager: without it the copy cannot be read.
+
+Making each bay's record does not change its checkout, index, stash or
+branches. Bay copies the index to a temporary file and writes a commit
+of the bay's files from that copy. The commit is reachable from no
+branch.
+
+On a new machine with the same user name and home folder, install bay,
+git, restic and the agents, log in to GitHub and the agents, then:
+
+```
+bay backup restore --repository gs:my-bucket:/bay --password-command "..."
+bay recover
+```
+
+`bay backup restore` puts the copied folders back at their paths. It then makes
+each open bay's checkout again: it clones the dock's repository if it is
+missing, adds the bay's worktree at its commit, puts back its commits on
+no remote and its changed files, puts it back on its branch, and starts
+its prepare steps. `bay recover` then makes the tmux windows and resumes
+the agents. A copy cannot bring back running programs, files that git
+ignores, branches other than a bay's own that are on no remote, or work
+done after the last copy.
+
 ## Agent integration
 
 ### Bay awareness
@@ -1808,6 +1864,12 @@ bay setup                                   # first-time setup
 bay recover                                 # reconstruct all state after reboot
                                             # (inside a dock: that dock only)
 bay doctor                                  # health checks
+bay backup                                  # copy bay's state to the [backup] repository now
+bay backup --dry-run                        # list what a copy would hold
+bay backup init                             # make the [backup] repository
+bay backup status [--snapshots]             # when copies were last made
+bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]
+                                            # put a copy back on a new machine
 bay monitor start|stop|status               # manage background monitor
 bay prepare [id]                            # show a bay's prepare steps and their status
 bay prepare [id] --wait [--timeout 5m]      # wait until the steps finish

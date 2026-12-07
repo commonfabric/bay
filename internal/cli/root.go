@@ -283,6 +283,8 @@ func NewRootCmd(version string) *cobra.Command {
 	recoverCmd.GroupID = "infra"
 	doctorCmd := newDoctorCmd()
 	doctorCmd.GroupID = "infra"
+	backupCmd := newBackupCmd()
+	backupCmd.GroupID = "infra"
 	monitorCmd := newMonitorCmd()
 	monitorCmd.GroupID = "infra"
 
@@ -332,6 +334,7 @@ func NewRootCmd(version string) *cobra.Command {
 		configCmd,
 		setupCmd,
 		recoverCmd,
+		backupCmd,
 		doctorCmd,
 		monitorCmd,
 		versionCmd,

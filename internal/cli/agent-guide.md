@@ -1403,6 +1403,7 @@ bay ls                 → list bays in current dock
 bay tree               → list everything
 bay pwd                → show current bay context
 bay recover            → reconstruct state after reboot
+bay backup             → copy bay's state to the [backup] repository
 ```
 
 #### `bay edit [bay] [--dock] [--editor CMD] [--window|--split h|v]`
@@ -1670,6 +1671,30 @@ and the error says that the panes may be closed or open. A close run from inside
 record first, because the kill ends it; a refused kill then gives a warning
 that no tmux pane was closed. Closing the home bay and `bay dock close`
 also change the record first.
+
+#### `bay backup [--dry-run]`, `bay backup init`, `bay backup status [--snapshots]`
+
+Copy bay's state to the restic repository that `[backup] repository`
+names: bay's config and data folders, docket's state folder, the Claude
+and Codex conversations of open bays, and, for each open bay, its commits
+on no remote and its changed files (files git ignores are left out). The
+monitor runs it every `interval_minutes` (default 60) once a repository
+is configured. It does not change any checkout, index, stash or branch.
+`--dry-run` lists each bay's unpushed commits and changed files and the
+paths a copy would hold, without copying. `init` makes the repository.
+`status` prints when copies were last made and the last error;
+`--snapshots` also lists the copies in the repository. Exits non-zero
+when no repository is configured.
+
+#### `bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]`
+
+Put a copy back on a new machine with the same home folder: restore the
+copied folders at their paths, then for each open bay clone the dock's
+repository if missing, add the bay's worktree at its commit with its
+unpushed commits and changed files, put it back on its branch, and start
+its prepare steps. A checkout already present is left as it is. Refuses
+when bay already has open bays here, unless `--force`. Run `bay recover`
+afterwards to make the tmux windows and resume the agents.
 
 #### `bay doctor`
 

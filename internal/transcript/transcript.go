@@ -313,6 +313,10 @@ func (m codexMeta) conversational() bool {
 	return source != "exec"
 }
 
+// NewestCodexSession returns the file of the most recent conversational
+// Codex session under root whose folder is cwd, or "" when there is none.
+func NewestCodexSession(root, cwd string) string { return newestCodexSession(root, cwd) }
+
 // newestCodexSession finds the most recent conversational rollout whose
 // line-1 session_meta records the target cwd. Reading only the first
 // line of each file keeps the scan cheap.
