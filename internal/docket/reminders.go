@@ -74,7 +74,8 @@ func WaitText(wait time.Duration) string {
 //   - since that end of turn, ReminderWait has passed, or ReminderWaitSeen
 //     when a terminal has shown one of the item's bay windows since;
 //   - fewer than AgeDays[0] weekdays have passed since it, after which the
-//     age mark speaks for a conversation left that long;
+//     age mark speaks for a conversation left that long, on the items
+//     that show one;
 //   - the person has not dismissed the reminder since it.
 //
 // touches and shown are keyed by dock/bay. dismissed gives, for each

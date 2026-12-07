@@ -129,6 +129,9 @@ type Scanner struct {
 
 	saved  Saved
 	loaded bool
+	// again holds the files to read again from their start for the ends
+	// of turns, each once, when it is next followed.
+	again  map[string]bool
 	codex  map[string]string // each Codex session file, and its worktree
 	walked time.Time
 	now    time.Time // when the current scan started
@@ -141,11 +144,13 @@ func (s *Scanner) Scan(bays []Bay, now time.Time) (map[string]docket.Touch, erro
 	if !s.loaded {
 		s.saved, s.loaded = Load(s.Path), true
 		if !s.saved.Ends {
-			// What was read before has no ends of turns: every file is
-			// read again from its start, keeping the prompts already
-			// judged.
-			for _, f := range s.saved.Files {
-				*f = fileState{Ref: f.Ref, Judged: max(f.Judged, f.Offset), Prompts: f.Prompts}
+			// What was read before has no ends of turns: each file is
+			// read again from its start when it is next followed,
+			// keeping the prompts already judged. A file not followed
+			// keeps its place.
+			s.again = map[string]bool{}
+			for path := range s.saved.Files {
+				s.again[path] = true
 			}
 			s.saved.Ends = true
 		}
@@ -161,7 +166,11 @@ func (s *Scanner) Scan(bays []Bay, now time.Time) (map[string]docket.Touch, erro
 		if f == nil || f.Ref != ref || info.Size() < f.Offset {
 			f = &fileState{Ref: ref}
 			s.saved.Files[path] = f
+		} else if s.again[path] {
+			*f = fileState{Ref: f.Ref, Judged: max(f.Judged, f.Offset), Prompts: f.Prompts}
+			changed = true
 		}
+		delete(s.again, path)
 		if info.Size() == f.Offset {
 			continue
 		}
@@ -207,17 +216,19 @@ func touches(files map[string]*fileState) map[string]docket.Touch {
 		var last time.Time
 		typed, any := false, false
 		for _, p := range f.Prompts {
+			// A message a program sent to several bays is not the
+			// person's, and an answer to it does not wait on the person.
+			last = later(last, p.At)
 			if copied(f.Ref, p) {
 				continue
 			}
 			any = true
-			last = later(last, p.At)
+			t.Person = later(t.Person, p.At)
 			if p.Typed {
 				typed = true
 				t.Typed = later(t.Typed, p.At)
 			}
 		}
-		t.Person = later(t.Person, last)
 		switch {
 		case !f.Ended.After(last):
 		case typed:

@@ -1520,7 +1520,9 @@ session:
     the item's bay windows was shown in a terminal after it, as when the
     right side showed it;
   - fewer than two weekdays have passed since it. After that the
-    conversation is left to the age mark.
+    conversation is left to the age mark, which an open goal at the
+    front level shows; an area, an item at another level and an item on
+    hold have no age mark, so their reminder simply ends.
 
   A reminder goes away when you type a prompt in the item's bay, when you
   dismiss it with `d` (until an agent's turn there ends again), when you

@@ -140,17 +140,22 @@ func (s *Scanner) claudeLine(line []byte, f *fileState) bool {
 			return true
 		}
 		judged := f.Offset < f.Judged
-		if m.From == "person" && source == "typed" && !judged && s.unsettled(m.Timestamp) {
+		if m.From == "person" && !judged && s.unsettled(m.Timestamp) {
 			return false
 		}
 		f.Turn = m.Timestamp
 		if m.From != "person" || judged {
 			return true
 		}
-		// Only text typed into the terminal can have been sent by a program.
+		// Text typed into the terminal can have been sent by a program,
+		// and so can a queued prompt or an accepted suggestion. Only text
+		// typed into the terminal is left out when nobody typed it; any
+		// prompt counts as seen only when keys were pressed as it was sent.
+		counts, seen := s.typed(f.Ref, m.Timestamp)
 		if source != "typed" {
-			f.prompted(m.Timestamp, m.Text, true)
-		} else if counts, seen := s.typed(f.Ref, m.Timestamp); counts {
+			counts = true
+		}
+		if counts {
 			f.prompted(m.Timestamp, m.Text, seen)
 		}
 	}

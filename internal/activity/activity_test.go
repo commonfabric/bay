@@ -194,6 +194,32 @@ func TestTypingKeepsWhenEachBaysWindowWasLastShown(t *testing.T) {
 	}
 }
 
+func queued(at time.Time, text string) string {
+	return fmt.Sprintf(`{"type":"attachment","timestamp":%q,"attachment":{"type":"queued_command","prompt":%q,"origin":{"kind":"human"}}}`+"\n",
+		at.Format(time.RFC3339Nano), text)
+}
+
+func TestAQueuedPromptIsSeenOnlyWhenKeysWerePressed(t *testing.T) {
+	f := newFixture(t)
+	var typing Typing
+	f.s.Typed = typing.Typed
+	for k := range 200 {
+		typing.Sample(fmt.Sprintf("%d\t@1\n%d\t@2", t0.Unix(), t0.Add(5*time.Minute).Unix()),
+			map[string]string{"@1": "d/a", "@2": "d/b"}, t0.Add(time.Duration(k-60)*5*time.Second))
+	}
+	// Sent into a's busy session by another agent: it counts for the age,
+	// and is not seen.
+	f.add("a", queued(t0.Add(5*time.Minute), "Report to b32 by commenting on your Topic")+endTurn(t0.Add(6*time.Minute)))
+	if touch := f.touch("a"); !touch.Person.Equal(t0.Add(5*time.Minute)) || !touch.Typed.IsZero() || !touch.Waits.IsZero() {
+		t.Errorf("queued by a program: %+v", touch)
+	}
+	// Typed while b's session was busy.
+	f.add("b", queued(t0.Add(5*time.Minute), "and also this")+endTurn(t0.Add(6*time.Minute)))
+	if touch := f.touch("b"); !touch.Typed.Equal(t0.Add(5*time.Minute)) || !touch.Waits.Equal(t0.Add(6*time.Minute)) {
+		t.Errorf("queued by the person: %+v", touch)
+	}
+}
+
 func TestReadingAgainForTheEndsOfTurnsKeepsTheJudgedPrompts(t *testing.T) {
 	f := newFixture(t)
 	var typing Typing
@@ -202,19 +228,27 @@ func TestReadingAgainForTheEndsOfTurnsKeepsTheJudgedPrompts(t *testing.T) {
 		typing.Sample(fmt.Sprintf("%d\t@1", t0.Add(5*time.Minute).Unix()), map[string]string{"@1": "d/a"},
 			t0.Add(time.Duration(k-60)*5*time.Second))
 	}
-	// One prompt typed while watched, one sent by a program.
+	// One prompt typed while watched, one sent by a program; b is not
+	// followed after this first read.
 	f.add("a", user(t0.Add(5*time.Minute), "human", "typed", "typed")+user(t0.Add(10*time.Minute), "human", "typed", "sent by a program")+
 		endTurn(t0.Add(11*time.Minute)))
+	f.add("b", user(t0, "human", "suggestion_accepted", "yes")+endTurn(t0.Add(time.Minute)))
 	if touch := f.touch("a"); !touch.Person.Equal(t0.Add(5*time.Minute)) || !touch.Waits.Equal(t0.Add(11*time.Minute)) {
 		t.Fatalf("first read: %+v", touch)
 	}
-	// A program that does not read the ends of turns saves the file
-	// without them, as the installed build does, each time.
+	pathB := filepath.Join(f.home, ".claude2", "projects", "-w-b", "s.jsonl")
+	offsetB := Load(f.s.Path).Files[pathB].Offset
+	// The installed build has no fields for the ends of turns, for
+	// whether a prompt was seen, or for what was judged, and drops them
+	// when it saves. Switch to it and back twice.
 	for range 2 {
 		saved := Load(f.s.Path)
 		saved.Ends = false
 		for _, file := range saved.Files {
-			file.Ended = time.Time{}
+			file.Ended, file.Judged = time.Time{}, 0
+			for k := range file.Prompts {
+				file.Prompts[k].Typed = false
+			}
 		}
 		if err := saved.save(f.s.Path); err != nil {
 			t.Fatal(err)
@@ -225,11 +259,29 @@ func TestReadingAgainForTheEndsOfTurnsKeepsTheJudgedPrompts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if touch := got["d/a"]; !touch.Person.Equal(t0.Add(5*time.Minute)) || !touch.Typed.Equal(t0.Add(5*time.Minute)) || !touch.Waits.Equal(t0.Add(11*time.Minute)) {
+		// The prompt from a program is not judged again, so it does not
+		// become the person's. Whether the person was seen is lost: no
+		// conversation waits until the person types again.
+		if touch := got["d/a"]; !touch.Person.Equal(t0.Add(5*time.Minute)) || !touch.Typed.IsZero() || !touch.Waits.IsZero() {
 			t.Errorf("read again: %+v", touch)
 		}
-		if !Load(f.s.Path).Ends {
+		after := Load(f.s.Path)
+		if !after.Ends {
 			t.Error("the saved file does not say it has the ends of turns")
 		}
+		if got := after.Files[pathB].Offset; got != offsetB {
+			t.Errorf("a file not followed moved from offset %d to %d", offsetB, got)
+		}
+	}
+}
+
+func TestAnAnswerToAMessageSentToTwoBaysDoesNotWait(t *testing.T) {
+	f := newFixture(t)
+	msg := strings.Repeat("the same beginning ", 5)
+	f.add("a", user(t0, "human", "suggestion_accepted", "go on")+user(t0.Add(time.Hour), "human", "typed", msg+"for a")+
+		endTurn(t0.Add(time.Hour+time.Minute)))
+	f.add("b", user(t0.Add(time.Hour), "human", "typed", msg+"for b"))
+	if touch := f.touch("a"); !touch.Person.Equal(t0) || !touch.Waits.IsZero() {
+		t.Errorf("touch %+v", touch)
 	}
 }
