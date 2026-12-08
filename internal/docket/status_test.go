@@ -1606,12 +1606,14 @@ func TestYOnAQuestionWithOptionsRecordsTheOptionTheRecommendationNames(t *testin
 
 func TestATypedAnswerThatBeginsWithAnOptionsLabelRecordsThatOption(t *testing.T) {
 	for answer, want := range map[string]string{
-		"b":                  "b: place in Personal",
-		"(b)":                "b: place in Personal",
-		"b: in Personal":     "b: place in Personal",
-		"b, but only for me": "b: place in Personal",
-		"(a) for now":        "a: no placement",
-		"a; nowhere":         "a: no placement",
+		"b":                   "b: place in Personal",
+		"(b)":                 "b: place in Personal",
+		"b: in Personal":      "b: place in Personal",
+		"b, but only for me":  "b: place in Personal",
+		"(a) for now":         "a: no placement",
+		"a; nowhere":          "a: no placement",
+		"b: a smaller change": "b: place in Personal",
+		"b, a better name":    "b: place in Personal",
 		// No label, or more than one: the view asks.
 		"a better place":   "",
 		"nowhere":          "",
@@ -1655,6 +1657,11 @@ func TestNamedOptionFindsTheOneOptionAnAnswerNames(t *testing.T) {
 		"(b), as (b) says":              "b",
 		"b, but later":                  "b",
 		"a, (c) too":                    "a", // (c) is no option of the question
+		"b: a smaller change":           "b",
+		"b, a better name":              "b",
+		"1. a later step":               "1",
+		"a, or b":                       "",
+		"a/b.":                          "",
 		"a better one":                  "",
 		"ab":                            "",
 		"a/b":                           "",

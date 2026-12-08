@@ -1223,9 +1223,11 @@ var (
 	// stop as in "b", "b: drop it" or "b, but later" (group 2). "Option"
 	// may come before it, and case does not matter, as in "Option B".
 	leadLabelRe = regexp.MustCompile(`(?i)^\s*(?:option\s+)?(?:\(([a-z]|[1-9][0-9]?)\)|([a-z]|[1-9][0-9]?)(?:$|[:,;.)]))`)
-	// nextLabelRe finds a label just after the one an answer begins with,
-	// as in "a, b" or "a and (b)".
-	nextLabelRe = regexp.MustCompile(`(?i)^\s*(?:(?:and|or|plus|&|\+|/)\s*)?\(?([a-z]|[1-9][0-9]?)(?:$|[\s:,;.)/])`)
+	// nextLabelRe finds a bare label just after the one an answer begins
+	// with, as in "a, b" or "a, and b.", where the end or a stop follows
+	// it. A letter followed by a space, as in "b: a smaller change", is
+	// a word, not a label.
+	nextLabelRe = regexp.MustCompile(`(?i)^\s*(?:(?:and|or|plus|&|\+|/)\s*)?([a-z]|[1-9][0-9]?)(?:$|[:,;.)/])`)
 )
 
 // Recommendation returns the words of a question's recommendation, such as
@@ -1288,8 +1290,8 @@ func Recommendation(text string) string {
 // matter, as in "Option B". A bare label followed by a space is not one, since "a"
 // begins many sentences. Text that begins with no label names none. Text
 // that also names another option, by its label in brackets anywhere or by
-// a label just after the first, as in "a, b" or "a or (b)", names more
-// than one.
+// a bare label just after the first and followed by the end or a stop, as
+// in "a, b" or "a or (b)", names more than one.
 func NamedOption(text string, options []Option) (Option, bool) {
 	m := leadLabelRe.FindStringSubmatchIndex(text)
 	if m == nil {
