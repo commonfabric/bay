@@ -1285,17 +1285,15 @@ run for the area first checks, from the session as found afresh, whether
 that message arrived, and gives it only when it can tell it did not. A
 stopped message sent more than ten minutes ago is never given. The
 status page reads that log. It refuses while
-`~/.config/agent-instructions/area-session.md` is missing. The person runs
-it with `t` on an area's status page; docket runs it with `--from docket`
-for `docket report` when the area has `--start-on-report on`.
+`~/.config/agent-instructions/area-session.md` is missing. Docket runs it
+with `--from docket` for `docket report` when the area has
+`--start-on-report on`.
 
 An area's session follows that file. It reads the reports items send it
 with `docket reports <area>`, and marks each one with
 `docket handled <area> <id> "<what was done>"`. An item's session tells its
 area about something that needs it, such as being ready for review or
-stalled, with `docket report <item> "<text>"`. These docket commands, and
-`--start-on-report`, need a docket that has them; until docket's
-`area-reports` branch lands, the installed docket rejects them.
+stalled, with `docket report <item> "<text>"`.
 
 #### `bay docket check [dock/bay...] [--show] [--force]`
 

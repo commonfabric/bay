@@ -15,7 +15,7 @@ type PageView struct {
 	chosen int    // the index of the chosen entry in page.Entries; -1 when there is none
 	top    int    // first line drawn
 	body   int    // lines the last Render had room for
-	typing string // what the line being typed is for: "answer", "reverse", "change", "clear" or "message"; else ""
+	typing string // what the line being typed is for: "answer", "reverse", "change" or "clear"; else ""
 	typed  string // the line typed so far
 	// typingOn is the entry the line being typed is for. It is the entry
 	// chosen when the typing began, whatever is chosen when it ends.
@@ -28,21 +28,7 @@ type PageView struct {
 	request  PageRequest
 	// unfocused is true while the keyboard is in another pane.
 	unfocused bool
-	// tells is true on the page of an area or the desk, where t sends a
-	// message to its session.
-	tells bool
-	// unsent is a message to the session that was not given, which t
-	// offers again.
-	unsent string
 }
-
-// SetUnsent gives the message to the session that was last typed on the
-// page and not given, or "" when there is none. t starts the line with it.
-func (v *PageView) SetUnsent(text string) { v.unsent = text }
-
-// SetTells says whether the page belongs to an area or the desk, whose
-// session t sends a message to.
-func (v *PageView) SetTells(tells bool) { v.tells = tells }
 
 // SetFocused says whether the keyboard is in the page's pane. While it is
 // not, the bar names the key that brings it there in place of the page's
@@ -71,9 +57,6 @@ const (
 	// PageTree asks the caller to send the list the key !, which goes to
 	// the status page for the whole tree, or back from it.
 	PageTree
-	// PageTell asks the caller to give Request().Text to the session of
-	// the page's area or the desk.
-	PageTell
 )
 
 // PageRequest says what a PageAction is about.
@@ -84,7 +67,6 @@ type PageRequest struct {
 	// session that opened it has to act on.
 	Tell  bool
 	Entry PageEntry
-	Text  string // for PageTell, the message
 }
 
 // NewPageView returns the view of the status page of the named item.
@@ -106,7 +88,7 @@ func (v *PageView) SetPage(page Page) {
 	v.page = page
 	// A line being typed is given up when its entry has left the page, as
 	// when another session closed it.
-	if ((v.typing != "" && v.typing != "message") || v.choosing != "") && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
+	if (v.typing != "" || v.choosing != "") && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
 		return e.Item == v.typingOn.Item && e.ID == v.typingOn.ID
 	}) {
 		typed := v.typed
@@ -293,12 +275,6 @@ func (v *PageView) Key(key string) PageAction {
 			break
 		}
 		v.typing, v.typingOn = "clear", entry
-	case "t":
-		if !v.tells {
-			v.notice = "t sends a message to the session of an area or the desk; this page is an item's"
-			break
-		}
-		v.typing, v.typed = "message", v.unsent
 	}
 	return PageNone
 }
@@ -316,11 +292,6 @@ func (v *PageView) typeLine(key string) PageAction {
 		text := strings.TrimSpace(v.typed)
 		if text == "" {
 			return PageNone
-		}
-		if v.typing == "message" {
-			v.request = PageRequest{Text: text}
-			v.typing, v.typed = "", ""
-			return PageTell
 		}
 		// "--" ends docket's options, so that a line that begins with a
 		// dash is taken as text.
@@ -405,7 +376,6 @@ var typingLabels = map[string]string{
 	"reverse": "what to do instead: ",
 	"change":  "what to change: ",
 	"clear":   "what fixed it: ",
-	"message": "to the session: ",
 }
 
 // Render draws the page as height lines of at most width columns. The
@@ -456,9 +426,6 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 			hints = append(hints, "a", "answer", "enter", "its item")
 		default:
 			hints = []string{"j k", "scroll", "enter", "the window"}
-		}
-		if v.tells {
-			hints = append(hints, "t", "tell its session")
 		}
 		hints = append(hints, "o", "record", "s", "window")
 		bar = append([]Span{{" ", ""}}, keyHints(hints...)...)

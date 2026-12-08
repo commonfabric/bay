@@ -2915,42 +2915,14 @@ func TestTheCursorStaysOnARenamedItemsRow(t *testing.T) {
 	}
 }
 
-func TestPageViewTellsOnlyOnAnAreaPage(t *testing.T) {
-	v := NewPageView("search")
-	if v.Key("t") != PageNone || v.typing != "" || !strings.Contains(v.notice, "an area or the desk") {
-		t.Errorf("t on an item's page: typing %q, notice %q", v.typing, v.notice)
+func TestPageViewHasNoKeyToMessageASession(t *testing.T) {
+	v := NewPageView("tooling")
+	if v.Key("t") != PageNone || v.typing != "" || v.notice != "" {
+		t.Errorf("t: typing %q, notice %q", v.typing, v.notice)
 	}
-	v = NewPageView("tooling")
-	v.SetTells(true)
-	v.Key("t")
-	for _, k := range []string{"-", "h", "i"} {
-		v.Key(k)
-	}
-	lines, _ := v.Render(80, 5)
-	if bar := lines[len(lines)-1].String(); !strings.Contains(bar, "to the session: -hi_") {
+	lines, _ := v.Render(120, 5)
+	if bar := lines[len(lines)-1].String(); strings.Contains(bar, "session") {
 		t.Errorf("bar = %q", bar)
-	}
-	if v.Key("enter") != PageTell || v.Request().Text != "-hi" || v.typing != "" {
-		t.Errorf("enter: %+v, typing %q", v.Request(), v.typing)
-	}
-	v.Key("t")
-	v.Key("x")
-	if v.Key("esc") != PageNone || v.typing != "" {
-		t.Error("esc did not abandon the message")
-	}
-	// A message being typed outlasts the page being built again.
-	v.Key("t")
-	v.Key("y")
-	v.SetPage(Page{})
-	if v.typing != "message" || v.typed != "y" {
-		t.Errorf("after a rebuild: typing %q, typed %q", v.typing, v.typed)
-	}
-	v.Key("esc")
-	// A message that was not given is offered again.
-	v.SetUnsent("not given")
-	v.Key("t")
-	if v.typed != "not given" {
-		t.Errorf("t after an unsent message: typed %q", v.typed)
 	}
 }
 

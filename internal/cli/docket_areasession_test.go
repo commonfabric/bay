@@ -208,7 +208,6 @@ func TestAreaSessionLines(t *testing.T) {
 	stopped.PID = 999999
 	unsure.Done, unsure.Unsure, unsure.Note = true, true, "z"
 	fromDocketFailed.Done, fromDocketFailed.From, fromDocketFailed.Note = true, fromDocket, "x"
-	earlier := tellStatus{ID: "m0", Area: "tooling", From: fromMike, At: now.Add(-time.Hour).Unix(), Done: true, Note: "y"}
 	none := tellMessages{}
 	b9 := areaSession{Ref: "bay/b9", Pane: "%1"}
 	cases := []struct {
@@ -220,18 +219,18 @@ func TestAreaSessionLines(t *testing.T) {
 		want    string
 	}{
 		{"tooling", areaSession{}, false, none, 0, "area session: not known yet"},
-		{"tooling", areaSession{}, true, none, 0, "no area session; t starts one"},
-		{"tooling", areaSession{Ref: "bay/b9"}, true, none, 0, "no agent in bay/b9; t starts one"},
+		{"tooling", areaSession{}, true, none, 0, "no area session"},
+		{"tooling", areaSession{Ref: "bay/b9"}, true, none, 0, "no agent in bay/b9"},
 		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Working: true}, true, none, 0, "area session: working"},
 		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Active: now.Add(-2 * time.Hour)}, true, none, 3, "area session: waiting, active 2h ago|3 reports"},
 		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Working: true}, true, tellMessages{Last: given}, 1, "area session: working|message of 10:41: told the session in bay/b9|1 report"},
 		{"tooling", b9, true, tellMessages{Last: pending}, 0, "area session: waiting|message of 10:41: being given"},
 		{"tooling", b9, true, tellMessages{Last: stopped}, 0, "area session: waiting|message of 10:41: the process giving it stopped part-way; whether it arrived is being checked"},
 		{"tooling", b9, true, tellMessages{Last: unsure, Undelivered: 2}, 0, "area session: waiting|message of 10:41 may not have arrived: z|2 other messages of the last day not delivered; they are in " + tellFile("tooling", ".log")},
-		{"tooling", b9, true, tellMessages{Last: failed, Offered: failed}, 0, "area session: waiting|message of 10:41 not given: the session in bay/b9 was not told, because its input box holds typed text; t types it again"},
-		{"tooling", b9, true, tellMessages{Last: fromDocketFailed, Offered: earlier, Undelivered: 1}, 0, "area session: waiting|message of 10:41 not given: x|earlier message of 09:42 not given: y; t types it again|1 other message of the last day not delivered; it is in " + tellFile("tooling", ".log")},
+		{"tooling", b9, true, tellMessages{Last: failed}, 0, "area session: waiting|message of 10:41 not given: the session in bay/b9 was not told, because its input box holds typed text"},
+		{"tooling", b9, true, tellMessages{Last: fromDocketFailed, Undelivered: 1}, 0, "area session: waiting|message of 10:41 not given: x|1 other message of the last day not delivered; it is in " + tellFile("tooling", ".log")},
 		{docket.RootItem, areaSession{Pane: "%7", Active: now.Add(-3 * time.Hour)}, true, none, 0, "desk session: waiting, active 3h ago"},
-		{docket.RootItem, areaSession{}, true, none, 0, "no desk session; t starts one"},
+		{docket.RootItem, areaSession{}, true, none, 0, "no desk session"},
 	}
 	for _, c := range cases {
 		got := strings.Join(areaSessionLines(c.area, c.s, c.found, c.msgs, c.reports, now), "|")
@@ -263,34 +262,26 @@ func TestRunTellKeepsALogOfMessages(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	session := areaSession{Ref: "bay/b9", Pane: "%1", Conversation: "c1", Active: now}
-	sent := tellStatus{ID: "m1", Area: "tooling", Text: "hello", From: fromMike, At: now.Unix()}
-	if m := pageMessages("tooling", sent, now); m.Last.Done || m.Last.Text != "hello" {
-		t.Errorf("before the command writes: %+v", m.Last)
-	}
-	if m := pageMessages("tooling", sent, now.Add(sentSilence+time.Second)); !m.Last.Done || m.Last.OK || m.Offered.ID != "m1" {
-		t.Errorf("long after: %+v", m)
-	}
-
-	// A refused message is offered again, and given again under its id.
+	// A refused message is given again under its id.
 	f := &fakeTeller{found: session, notTold: "its pane is in tmux's copy mode"}
 	te := f.teller(time.Now(), true)
 	if r, err := runTell(te, "tooling", "hello", fromMike, "m1"); err != nil || r.OK {
 		t.Fatalf("runTell: %+v, %v", r, err)
 	}
-	if m := pageMessages("tooling", tellStatus{}, time.Now()); m.Offered.Text != "hello" {
-		t.Errorf("offered = %+v", m.Offered)
+	if m := pageMessages("tooling"); m.Last.Text != "hello" || m.Last.OK {
+		t.Errorf("last = %+v", m.Last)
 	}
 	f.notTold = ""
 	if _, err := runTell(te, "tooling", "a notice", fromDocket, "m2"); err != nil {
 		t.Fatal(err)
 	}
-	if m := pageMessages("tooling", tellStatus{}, time.Now()); m.Offered.ID != "m1" {
-		t.Errorf("offered after a notice = %+v", m.Offered)
+	if m := pageMessages("tooling"); m.Last.ID != "m2" || m.Undelivered != 1 {
+		t.Errorf("after a notice = %+v", m)
 	}
 	if r, err := runTell(te, "tooling", "hello, edited", fromMike, "m1"); err != nil || !r.OK {
 		t.Fatalf("given again: %+v, %v", r, err)
 	}
-	if m := pageMessages("tooling", tellStatus{}, time.Now()); m.Offered.ID != "" || m.Undelivered != 0 {
+	if m := pageMessages("tooling"); m.Undelivered != 0 {
 		t.Errorf("after it was given: %+v", m)
 	}
 
@@ -343,8 +334,8 @@ func TestRunTellNeverTypesAnOldMessage(t *testing.T) {
 	if got := tellLogStates("tooling"); got != "q=not-given r=unsure m=ok" {
 		t.Errorf("log = %s", got)
 	}
-	m := pageMessages("tooling", tellStatus{}, time.Now())
-	if m.Last.ID != "m" || m.Offered.ID != "q" || m.Undelivered != 1 {
+	m := pageMessages("tooling")
+	if m.Last.ID != "m" || m.Undelivered != 2 {
 		t.Errorf("page: %+v", m)
 	}
 	if _, err := os.Stat(tellFile("tooling", ".log.999999.tmp")); err == nil {
@@ -411,34 +402,6 @@ func TestJSONTextMatchesWhatClaudeCodeWrites(t *testing.T) {
 	} {
 		if got := string(jsonText(text)); got != want {
 			t.Errorf("%q: %q, want %q", text, got, want)
-		}
-	}
-}
-
-func TestPageTellsOnlyOnAnAreasOwnPage(t *testing.T) {
-	dir := t.TempDir()
-	for name, kind := range map[string]string{"tooling": "area", "search": "goal"} {
-		p := filepath.Join(dir, "items", name, "item.json")
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(`{"name":"`+name+`","kind":"`+kind+`"}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, c := range []struct {
-		name    string
-		closing bool
-		want    bool
-	}{
-		{"tooling", false, true},
-		{docket.RootItem, false, true},
-		{"search", false, false},
-		{"tooling", true, false},
-		{docket.RootItem, true, false},
-	} {
-		if got := pageTells(dir, c.name, c.closing); got != c.want {
-			t.Errorf("pageTells(%s, closing %v) = %v, want %v", c.name, c.closing, got, c.want)
 		}
 	}
 }
