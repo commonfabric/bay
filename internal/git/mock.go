@@ -2,6 +2,7 @@ package git
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 )
 
@@ -18,16 +19,41 @@ type repoState struct {
 	unpushed         bool
 	branch           string
 	defaultBranch    string
+	unmerged         int
+	dirtyFiles       int
+	head             string
+	ignoredFiles     Ignored
+	logState         string
+	notHeld          bool
+	doing            string
+	otherBranch      string
+	heldErr          error
+	ignoredErr       error
+	submodules       []string
+	submoduleState   string
+	submoduleErr     error
+	otherBase        bool
+	remoteGone       bool
+	prStates         map[string]string
+	fetchErr         error
+	checkErr         error
+	prErr            error
 	ignored          map[string]bool
 	worktrees        map[string]bool
 	prs              map[string]string // branch → PR number
 	recoverableRef   string            // non-empty when dirty tree matches a durable ref
 	mergedPRs        map[string]bool   // PR number → local HEAD is contained in merged PR
+	mergedPRErr      error             // what LocalHeadInMergedPR fails with
+	prHeads          map[string]string // PR number → its head commit
 	merged           map[string]bool   // branch → merged
 	branchExists     map[string]bool   // branch → exists (local or remote)
 	deleteBranchErr  bool              // when true, DeleteBranch returns an error
 	repoRoot         string
 	unlandedBranches map[string]bool
+	leftBehind       []string
+	leftErr          error
+	worktreeListed   bool
+	listErr          error
 	// excludeMatches[excludeFile] → {tracked, untracked}. Set via
 	// SetExcludeMatches for tests exercising .worktreeinclude expansion.
 	excludeMatches map[string]excludeMatch
@@ -48,7 +74,8 @@ type excludeMatch struct {
 // maps they touch are NOT lock-protected beyond the *repoState lookup. All
 // test setup using setters must complete before any concurrent reads begin.
 // In practice this means: configure the mock fully, then call the engine
-// method under test.
+// method under test. A test that changes the mock while another goroutine
+// is already using it makes the change through Change.
 type Mock struct {
 	mu            sync.Mutex
 	calls         []Call
@@ -83,6 +110,16 @@ func (m *Mock) repo(path string) *repoState {
 	return r
 }
 
+// Change runs set, which calls setters, so that every call to the mock that
+// starts after Change returns sees what set changed, from any goroutine.
+// Each call takes the mock's lock before reading its state; Change takes it
+// after set has written.
+func (m *Mock) Change(set func()) {
+	set()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+}
+
 func (m *Mock) record(method string, args ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -113,6 +150,37 @@ func (m *Mock) SetDefaultBranch(repoPath, branch string) {
 func (m *Mock) SetDirty(path string, dirty bool) {
 	m.repo(path).dirty = dirty
 }
+
+// SetUnmerged configures how many commits are not on the default branch.
+func (m *Mock) SetUnmerged(path string, n int) { m.repo(path).unmerged = n }
+
+// SetDirtyFiles configures how many files have uncommitted changes, which
+// also makes the worktree dirty when there are any.
+func (m *Mock) SetDirtyFiles(path string, n int) {
+	m.repo(path).dirtyFiles = n
+	m.repo(path).dirty = n > 0
+}
+
+// SetHead configures the commit HEAD names.
+func (m *Mock) SetHead(path, head string) { m.repo(path).head = head }
+
+// SetPRState configures a PR's state.
+func (m *Mock) SetPRState(path, pr, state string) {
+	r := m.repo(path)
+	if r.prStates == nil {
+		r.prStates = map[string]string{}
+	}
+	r.prStates[pr] = state
+}
+
+// SetFetchErr makes Fetch fail.
+func (m *Mock) SetFetchErr(path string, err error) { m.repo(path).fetchErr = err }
+
+// SetCheckErr makes UnmergedCommits fail.
+func (m *Mock) SetCheckErr(path string, err error) { m.repo(path).checkErr = err }
+
+// SetPRErr makes PRForBranch fail.
+func (m *Mock) SetPRErr(path string, err error) { m.repo(path).prErr = err }
 
 // SetUnpushed configures whether a repo has unpushed commits.
 func (m *Mock) SetUnpushed(path string, unpushed bool) {
@@ -257,6 +325,144 @@ func (m *Mock) HasUnpushedCommits(path string) (bool, error) {
 	return m.repo(path).unpushed, nil
 }
 
+func (m *Mock) UnmergedCommits(path string) (int, error) {
+	m.record("UnmergedCommits", path)
+	if m.repo(path).unpushed && m.repo(path).unmerged == 0 {
+		return 1, m.repo(path).checkErr
+	}
+	return m.repo(path).unmerged, m.repo(path).checkErr
+}
+
+func (m *Mock) StatusCount(path string) (int, error) {
+	m.record("StatusCount", path)
+	return m.repo(path).dirtyFiles, nil
+}
+
+func (m *Mock) Changes(path, rev string) (Changes, error) {
+	m.record("Changes", path, rev)
+	repo := m.repo(path)
+	n := repo.dirtyFiles
+	dirty := repo.dirty
+	if m.globalDirty != nil {
+		dirty = *m.globalDirty
+	}
+	if dirty {
+		n = max(n, 1)
+	}
+	found := Changes{Content: repo.head}
+	for i := range n {
+		found.Names = append(found.Names, fmt.Sprintf("file%d", i+1))
+	}
+	return found, repo.checkErr
+}
+
+func (m *Mock) Head(path string) (string, error) {
+	m.record("Head", path)
+	return m.repo(path).head, nil
+}
+
+func (m *Mock) IgnoredFiles(path string, except Except) (Ignored, error) {
+	m.record("IgnoredFiles", append([]string{path}, except.Patterns...)...)
+	return m.repo(path).ignoredFiles, m.repo(path).ignoredErr
+}
+
+// SetIgnoredFiles configures what IgnoredFiles finds.
+func (m *Mock) SetIgnoredFiles(path string, found Ignored, err error) {
+	m.repo(path).ignoredFiles, m.repo(path).ignoredErr = found, err
+}
+
+func (m *Mock) LeftBehind(path string) ([]string, error) {
+	m.record("LeftBehind", path)
+	return m.repo(path).leftBehind, m.repo(path).leftErr
+}
+
+func (m *Mock) Submodules(path string) ([]string, string, error) {
+	m.record("Submodules", path)
+	r := m.repo(path)
+	return r.submodules, strings.Join(r.submodules, ",") + r.submoduleState, r.submoduleErr
+}
+
+// SetSubmodules configures what Submodules finds.
+func (m *Mock) SetSubmodules(path string, names []string, state string, err error) {
+	r := m.repo(path)
+	r.submodules, r.submoduleState, r.submoduleErr = names, state, err
+}
+
+func (m *Mock) LogState(path string) (string, error) {
+	m.record("LogState", path)
+	return m.repo(path).logState, nil
+}
+
+// SetLogState configures what LogState names.
+func (m *Mock) SetLogState(path, state string) { m.repo(path).logState = state }
+
+func (m *Mock) ForgetRemote() { m.record("ForgetRemote", "") }
+
+func (m *Mock) LocalBranchExists(path, branch string) (bool, error) {
+	m.record("LocalBranchExists", path, branch)
+	return m.repo(path).otherBranch == branch && branch != "", nil
+}
+
+// SetOtherBranch names a local branch that exists and is not checked out.
+func (m *Mock) SetOtherBranch(path, branch string) { m.repo(path).otherBranch = branch }
+
+func (m *Mock) Doing(path string) (string, error) {
+	m.record("Doing", path)
+	return m.repo(path).doing, nil
+}
+
+// SetDoing configures what Doing names.
+func (m *Mock) SetDoing(path, what string) { m.repo(path).doing = what }
+
+func (m *Mock) Held(path, rev string) (bool, error) {
+	m.record("Held", path, rev)
+	return !m.repo(path).notHeld && !(rev == "HEAD" && m.repo(path).unpushed), m.repo(path).heldErr
+}
+
+// SetHeld configures what Held reports, which is true at first.
+func (m *Mock) SetHeld(path string, held bool, err error) {
+	m.repo(path).notHeld, m.repo(path).heldErr = !held, err
+}
+
+// SetLeftBehind configures what LeftBehind finds.
+func (m *Mock) SetLeftBehind(path string, left []string, err error) {
+	m.repo(path).leftBehind, m.repo(path).leftErr = left, err
+}
+
+func (m *Mock) WorktreeListed(repoPath, path string) (bool, error) {
+	m.record("WorktreeListed", repoPath, path)
+	return m.repo(repoPath).worktreeListed, m.repo(repoPath).listErr
+}
+
+// SetWorktreeListed configures what WorktreeListed finds.
+func (m *Mock) SetWorktreeListed(path string, listed bool, err error) {
+	m.repo(path).worktreeListed, m.repo(path).listErr = listed, err
+}
+
+func (m *Mock) PRBaseIsDefault(path, pr string) (bool, error) {
+	m.record("PRBaseIsDefault", path, pr)
+	return !m.repo(path).otherBase, nil
+}
+
+// SetPRBaseOther makes PRs at path be against another branch than the default.
+func (m *Mock) SetPRBaseOther(path string) { m.repo(path).otherBase = true }
+
+func (m *Mock) RemoteHasHead(path string) (bool, error) {
+	m.record("RemoteHasHead", path)
+	return !m.repo(path).remoteGone, nil
+}
+
+// SetRemoteGone makes the remote no longer have the branch checked out.
+func (m *Mock) SetRemoteGone(path string) { m.repo(path).remoteGone = true }
+
+func (m *Mock) PRState(path, pr string) (string, error) {
+	m.record("PRState", path, pr)
+	if state := m.repo(path).prStates[pr]; state != "" {
+		return state, nil
+	}
+	return "", fmt.Errorf("mock: no state for PR %s", pr)
+}
+
 // SetBranchUnlanded configures a branch to hold commits that are nowhere
 // else. SetUnpushed on the path does the same for every branch.
 func (m *Mock) SetBranchUnlanded(path, branch string) {
@@ -280,7 +486,14 @@ func (m *Mock) BranchIsHead(path, branch string) (bool, error) {
 
 func (m *Mock) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 	m.record("LocalHeadInMergedPR", path, pr)
-	return m.repo(path).mergedPRs[pr], nil
+	r := m.repo(path)
+	if r.mergedPRErr != nil {
+		return false, r.mergedPRErr
+	}
+	if head, ok := r.prHeads[pr]; ok {
+		return r.prStates[pr] == "MERGED" && r.head == head, nil
+	}
+	return r.mergedPRs[pr], nil
 }
 
 func (m *Mock) CurrentBranch(path string) (string, error) {
@@ -333,6 +546,9 @@ func (m *Mock) SetDeleteBranchErr(repoPath string, fail bool) {
 
 func (m *Mock) PRForBranch(path, branch string) (string, error) {
 	m.record("PRForBranch", path, branch)
+	if err := m.repo(path).prErr; err != nil {
+		return "", err
+	}
 	pr := m.repo(path).prs[branch]
 	return pr, nil
 }
@@ -348,9 +564,25 @@ func (m *Mock) SetLocalHeadInMergedPR(path, pr string, landed bool) {
 	m.repo(path).mergedPRs[pr] = landed
 }
 
+// SetPRHead configures a PR's head commit. LocalHeadInMergedPR then
+// reports whether the PR's state is MERGED and HEAD is that commit.
+func (m *Mock) SetPRHead(path, pr, head string) {
+	r := m.repo(path)
+	if r.prHeads == nil {
+		r.prHeads = map[string]string{}
+	}
+	r.prHeads[pr] = head
+}
+
+// SetLocalHeadInMergedPRErr makes LocalHeadInMergedPR fail, as it does
+// when GitHub cannot be asked.
+func (m *Mock) SetLocalHeadInMergedPRErr(path string, err error) {
+	m.repo(path).mergedPRErr = err
+}
+
 func (m *Mock) Fetch(path string) error {
 	m.record("Fetch", path)
-	return nil
+	return m.repo(path).fetchErr
 }
 
 func (m *Mock) IsMergedIntoDefault(path, branch string) (bool, error) {

@@ -6,7 +6,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
+
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // DeskRow is the name of the row for the desk, the agent session attached
@@ -48,7 +51,18 @@ type Row struct {
 	Age       int    // the item's level of age, 0 to 4
 	Inside    int    // a folded area: the items its fold hides, areas not counted
 	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
-	HotRow    bool   // the row is the one in the hotlist, not the one in its area
+	Half      bool   // the item is closed and a bay of it is left
+	Closed    bool   // the item is closed and nothing of it is left
+	Note      string // on a half-closed row, why the bay is left; on a closed row, when and how it closed
+	Left      string // on an open item, why its emptied bay could not be closed
+	HotRow    bool   // the row is a copy in the hotlist, pinned or a reminder's, not the one in its area
+	HotHead   bool   // the hotlist's own row
+	Pinned    int    // on the hotlist's own row, how many rows are pinned
+	Reminded  int    // on the hotlist's own row, how many reminders it holds
+	Remind    int    // the level of the item's reminder, 1 to 3; 0 when it has none. On the hotlist's own row, the strongest
+	Wait      string // on a reminder's row, how long the conversation has waited, as 3h
+	More      bool   // the row below the reminders that shows them all, or only the first MaxReminders
+	Hidden    int    // on the "+N more" row, how many reminders are past the first MaxReminders
 	Label     string // a bay's row: the name it shows for the bay
 	review    reviewLine
 }
@@ -63,6 +77,11 @@ type Sidebar struct {
 	renames     map[string]string // each old name of an item, and the item's name now
 	rootOrder   []string          // the order of the items at the top of the tree
 	hotlist     []string          // the names of the rows in the hotlist, in order
+	hotAfter    string            // the item at the top of the tree that the hotlist's section follows; "" when it comes first
+	reminders   []Reminder        // the conversations that wait on the person, the longest wait first
+	remindAt    time.Time         // the time the waits of the reminders are measured at
+	remindOpen  bool              // every reminder is listed, not only the first MaxReminders
+	dismiss     string            // the item whose reminder d asks to dismiss
 	sibling     SiblingMove
 	folded      map[string]bool
 	levels      int             // 0 front; 1 front and back; 2 every level
@@ -80,6 +99,7 @@ type Sidebar struct {
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
 	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@" while a status page sends a name; else ""
 	closing     string            // the item x asks to close; else ""
+	inspect     BayClose          // the bay InspectBay is about
 	bayClose    BayClose          // the bay x or X asks to close; its Ref is "" when none
 	dropping    bool              // the reason for dropping closing is being typed
 	reason      string            // the reason typed so far
@@ -97,26 +117,39 @@ type Sidebar struct {
 	// is on while , and . walk through them, and len(jumps) when
 	// the cursor is not on one of them. walking is set while such a walk
 	// moves the cursor, so that the walk does not add to the list.
-	jumps    []string
-	jumpAt   int
-	walking  bool
-	back     string                  // the key (rowKey) of the row the cursor left on the last jump
-	notice   string                  // what the last key has to tell the user
-	missing  map[string]bool         // the bays, as dock/bay, that do not exist
-	waiting  map[string]bool         // the bays, as dock/bay, whose agent waits for the person
-	states   map[string]string       // for each bay, as dock/bay, that has one, its lifecycle state word
-	reviews  map[string][]reviewLine // the review lines for each bay, as dock/bay
-	ages     map[string]int          // for each item that shows an age, its level
-	problems int                     // the problems docket doctor finds in docket's files
-	cursor   int
-	showing  string // the name of the row the right side was last asked to show
-	moved    bool   // the cursor's row left the list, and the cursor is on another row
-	top      int    // first row drawn
-	bars     int    // lines of bars the last Render drew
-	body     int    // rows the last Render had room for
-	scrolled bool   // the wheel moved the rows since the last key
-	width    int    // columns the last Render had
-	full     int    // columns the last Render had when it was not collapsed
+	jumps      []string
+	jumpAt     int
+	walking    bool
+	back       string                          // the key (rowKey) of the row the cursor left on the last jump
+	notice     string                          // what the last key has to tell the user
+	missing    map[string]bool                 // the bays, as dock/bay, that do not exist
+	waiting    map[string]bool                 // the bays, as dock/bay, whose agent waits for the person
+	states     map[string]string               // for each bay, as dock/bay, that has one, its lifecycle state word
+	reviews    map[string][]reviewLine         // the review lines for each bay, as dock/bay
+	ages       map[string]int                  // for each item that shows an age, its level
+	blocks     map[string]*manifest.CloseBlock // why bay could not close a bay, as dock/bay
+	closedToo  bool                            // items closed lately are listed
+	now        func() time.Time                // the time, in a test
+	keep       bool                            // the close being asked about keeps the bays
+	ignored    []string                        // the open questions and trials it ignores
+	details    []string                        // the lines above the foot while a prompt waits
+	finish     Finish                          // the bays the finish prompt asks to close
+	following  string                          // the item a follow-up is being typed for; else ""
+	loses      bool                            // the bay x or X asks to close would lose something, or was not checked
+	hidden     bool                            // the caller said last that the list is hidden
+	cut        bool                            // the last Render had no room for all of details
+	followText string                          // the follow-up's line so far
+	footAt     int                             // the foot's line in the last Render
+	problems   int                             // the problems docket doctor finds in docket's files
+	cursor     int
+	showing    string // the name of the row the right side was last asked to show
+	moved      bool   // the cursor's row left the list, and the cursor is on another row
+	top        int    // first row drawn
+	bars       int    // lines of bars the last Render drew
+	body       int    // rows the last Render had room for
+	scrolled   bool   // the wheel moved the rows since the last key
+	width      int    // columns the last Render had
+	full       int    // columns the last Render had when it was not collapsed
 }
 
 // NewSidebar returns a sidebar over items with the cursor on the first row.
@@ -287,7 +320,7 @@ func (s *Sidebar) jump(label, name string) Action {
 	}
 	itemName, _, _ := strings.Cut(name, " ")
 	item, ok := s.items[itemName]
-	if !ok || item.Status != "open" {
+	if !ok || (item.Status != "open" && !s.listsClosed(item)) {
 		s.notice = label + ": " + itemName + " is closed or gone"
 		return None
 	}
@@ -300,7 +333,7 @@ func (s *Sidebar) jump(label, name string) Action {
 			delete(s.folded, itemName)
 		},
 		func() {
-			if rank := levelRank(item.Level); item.Kind != "area" && rank > s.levels {
+			if rank := levelRank(item.Level); item.Kind != "area" && item.Status == "open" && rank > s.levels {
 				s.levels = rank
 				s.notice = "now showing " + levelNames[s.levels]
 			}
@@ -384,7 +417,7 @@ func (s *Sidebar) SetAges(ages map[string]int) bool {
 
 // Facts returns what the list knows about the bays.
 func (s *Sidebar) Facts() Facts {
-	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing}
+	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing, Blocks: s.blocks}
 }
 
 // bayWaits reports whether a bay waits for the person: its session
@@ -441,6 +474,10 @@ func (s *Sidebar) SetRootOrder(order []string) {
 // bays contain it, and every item of an area whose name or title contains
 // it; inArea says the item is in such an area.
 func (s *Sidebar) shown(item Item, inArea bool) bool {
+	if item.Status == "closed" {
+		// A half-closed item is listed whatever its level.
+		return s.listsClosed(item) && (s.filter == "" || inArea || s.matches(item))
+	}
 	if item.Status != "open" || levelRank(item.Level) > s.levels {
 		return false
 	}
@@ -481,7 +518,7 @@ func (s *Sidebar) rebuild() {
 	if s.cursor < len(s.rows) {
 		current = renamedRowKey(rowKey(s.rows[s.cursor]), s.renames)
 	}
-	hot := s.hotRows()
+	hot := s.hotSection()
 	tree, tally := s.tree(true)
 	// The desk row stands for the root item: its own entries, the alerts
 	// about the whole tree, and where every shown item stands.
@@ -495,15 +532,26 @@ func (s *Sidebar) rebuild() {
 		Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
 		Alerts: alerts, Problems: s.problems, Tally: tally}}
 	place := map[string]int{}
-	for k, r := range hot {
-		place[r.Name] = k + 1
+	for _, r := range hot {
+		if r.Hot > 0 {
+			place[r.Name] = r.Hot
+		}
+	}
+	remind := map[string]Reminder{}
+	for _, r := range s.shownReminders() {
+		remind[r.Item] = r
 	}
 	for k := range tree {
 		tree[k].Hot = place[tree[k].Name]
+		if r, ok := remind[tree[k].Name]; ok && tree[k].Bay == "" {
+			tree[k].Remind, tree[k].Wait = r.Level(s.remindAt), WaitText(s.remindAt.Sub(r.Since))
+		}
 	}
-	rows = append(rows, hot...)
 	rows = append(rows, s.reviewRows(root.BayRefs(), 0)...)
-	s.rows = append(rows, tree...)
+	split := s.hotPlace(tree)
+	rows = append(rows, tree[:split]...)
+	rows = append(rows, hot...)
+	s.rows = append(rows, tree[split:]...)
 	// The cursor stays on its row. When that row has left the list the
 	// cursor goes to the row the right side shows. When that has left
 	// too, the cursor goes to the first item a filter lists, or else to
@@ -559,6 +607,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				row := Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true, Bays: bays,
 					Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
 					Tally: areaTally}
+				s.markClosed(&row, item)
 				if len(below) == 0 {
 					// An open area at a level shown is listed whatever is
 					// beneath it. It is marked empty when it has no open
@@ -566,7 +615,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 					if !s.shown(item, inArea) {
 						continue
 					}
-					row.Empty = !s.hasOpenChild(item.Name)
+					row.Empty = item.Status == "open" && len(openBeneath(s.items, s.rootOrder, item.Name)) == 0
 				}
 				var reviews []Row
 				if withReviews {
@@ -581,7 +630,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 					}
 				}
 				out = append(out, row)
-				if s.allBays {
+				if s.allBays || (row.Half && len(bays) > 1) {
 					out = append(out, s.bayRows(item, depth)...)
 				}
 				if !row.Folded {
@@ -598,17 +647,21 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 					gone = gone && s.missing[ref]
 				}
 				stand := Stand(item, facts)
-				out = append(out, Row{Name: item.Name, Title: item.Title, Depth: depth,
+				row := Row{Name: item.Name, Title: item.Title, Depth: depth,
 					Level: item.Level, Mark: stand.Mark, Open: stand.Questions,
 					Trials: stand.Trials, Decisions: stand.Decisions, Blocking: stand.Blocking,
-					Bays: bays, Gone: gone, Age: s.ages[item.Name]})
+					Bays: bays, Gone: gone, Age: s.ages[item.Name]}
+				s.markClosed(&row, item)
+				out = append(out, row)
 				if len(bays) > 1 || s.allBays {
 					out = append(out, s.bayRows(item, depth)...)
 				}
 				if withReviews {
 					out = append(out, s.reviewRows(bays, depth)...)
 				}
-				tally.Add(stand)
+				if item.Status == "open" || stand.Mark == MarkNeedsYou {
+					tally.Add(stand)
+				}
 				tally.AddAge(s.ages[item.Name])
 			}
 			out = append(out, below...)
@@ -627,7 +680,7 @@ var levelOrder = []string{"front", "back", "shelved"}
 // the item is already at the last level in that direction.
 func (s *Sidebar) LevelChange(action Action) (item, level string, ok bool) {
 	row := s.Current()
-	if row.Desk || row.Area {
+	if _, closed := s.closedRow(); row.Desk || row.Area || closed {
 		return "", "", false
 	}
 	item, _, _ = strings.Cut(row.Name, " ")
@@ -729,6 +782,12 @@ func (s *Sidebar) did(action Action) Action {
 	if s.treeFrom != "" && !s.Current().Desk {
 		s.treeFrom = ""
 	}
+	s.closeReminders()
+	// The hotlist's own row and its "+N more" row have nothing to show:
+	// the right side stays as it is.
+	if row := s.Current(); (action == Show || action == ShowAndFocus) && (row.HotHead || row.More) {
+		return None
+	}
 	if action == Show || action == ShowAndFocus {
 		s.showing, s.moved = s.Shown().Name, false
 	}
@@ -746,6 +805,9 @@ func (s *Sidebar) FullWidth() int {
 	}
 	return SidebarWidth
 }
+
+// Items returns the items the list was last given.
+func (s *Sidebar) Items() map[string]Item { return s.items }
 
 // Rows returns the rows in display order.
 func (s *Sidebar) Rows() []Row { return s.rows }
@@ -820,6 +882,21 @@ const (
 	// CloseBay asks the caller to close a bay, or to take a bay that no
 	// longer exists off its item. BayCloseRequest says which.
 	CloseBay
+	// InspectBay asks the caller what closing the bay of BayAsked loses,
+	// and to pass that to AskBayClose.
+	InspectBay
+	// ShowOpenEntries asks the caller to show the ClosingPage of the item
+	// Asked names, while the list asks whether to close it.
+	ShowOpenEntries
+	// InspectFinish asks the caller what is left in the bays of the
+	// half-closed item under the cursor, for AskFinish.
+	InspectFinish
+	// FinishClose asks the caller to close the bays FinishRequest names.
+	FinishClose
+	// Reopen asks the caller to reopen the item ReopenRequest names.
+	Reopen
+	// FollowUp asks the caller to make the item FollowUpRequest describes.
+	FollowUp
 	// StartSession asks the caller to start a session for an item.
 	// StartRequest names it.
 	StartSession
@@ -829,6 +906,9 @@ const (
 	// EditOpening asks the caller to have the person edit the opening of the
 	// second session that EditRequest names, and to call OpeningEdited.
 	EditOpening
+	// Dismiss asks the caller to dismiss the reminder of the item that
+	// DismissRequest names.
+	Dismiss
 )
 
 // SiblingMove is a move of an item to just before or just after a sibling.
@@ -842,7 +922,9 @@ type BayClose struct {
 	Item  string // the item that lists the bay
 	Ref   string // the bay, as dock/bay
 	Gone  bool   // the bay no longer exists: take it off the item
-	Force bool   // close it even with uncommitted changes
+	Force bool   // asked with X
+	// Snapshot names the content the bay had when the person was asked.
+	Snapshot string
 }
 
 // move steps the cursor to the next selectable row in the given direction.
@@ -870,7 +952,7 @@ func (s *Sidebar) bayRows(item Item, depth int) []Row {
 	for _, ref := range item.BayRefs() {
 		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
 			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Label: item.BayLabel(ref),
-			Gone: s.missing[ref], Waiting: s.bayWaits(ref)})
+			Gone: s.missing[ref], Waiting: item.Status == "open" && s.bayWaits(ref)})
 	}
 	return rows
 }
@@ -1142,6 +1224,20 @@ func (s *Sidebar) key(key string) Action {
 			s.starting = nil
 		} else if sent == "" && pending == "x" {
 			return s.chooseOutcome(key)
+		} else if sent == "" && pending == "ignore" {
+			if key == "y" {
+				return CloseItem
+			}
+			s.closing = ""
+			return Show
+		} else if sent == "" && pending == "finish" {
+			if key == "y" && s.lossHidden() {
+				s.notice = lossHiddenNotice
+			} else if key == "y" {
+				return FinishClose
+			}
+			s.finish = Finish{}
+			return None
 		} else if sent == "" {
 			return s.mark(pending, key)
 		}
@@ -1167,14 +1263,35 @@ func (s *Sidebar) key(key string) Action {
 		// A key sent from the right side gives up the close.
 		s.dropping, s.closing = false, ""
 	}
+	if s.following != "" {
+		if sent == "" {
+			return s.typeFollowUp(key)
+		}
+		s.following = ""
+	}
 	if s.pending == "" {
-		s.closing, s.bayClose = "", BayClose{}
+		s.closing, s.bayClose, s.finish = "", BayClose{}, Finish{}
+		s.keep, s.ignored, s.details = false, nil, nil
 	}
 	if s.typing && sent == "" {
 		return s.typeFilter(key)
 	}
 	if s.searching && sent == "" {
 		return s.typeSearch(key)
+	}
+	if row := s.Current(); row.HotHead || row.More {
+		switch key {
+		case "enter", " ":
+			if row.More {
+				s.toggleReminders()
+			} else {
+				s.toggleFold()
+			}
+			return None
+		case "x", "X", "S", ">", "<", "R", "N", "m", "o", "s":
+			s.notice = "this row is the hotlist's own; it has no item"
+			return None
+		}
 	}
 	switch key {
 	case "j", "down":
@@ -1242,6 +1359,21 @@ func (s *Sidebar) key(key string) Action {
 		return s.walkJumps(1)
 	case "-":
 		return s.toParent()
+	case "c":
+		s.closedToo = !s.closedToo
+		s.rebuild()
+		s.notice = "closed items are not listed"
+		if s.closedToo {
+			s.notice = fmt.Sprintf("items closed in the last %d days are listed", ClosedDays)
+		}
+	case "R":
+		if _, ok := s.closedRow(); !ok {
+			s.notice = "R reopens a closed item; c lists those"
+			return None
+		}
+		return Reopen
+	case "N":
+		s.startFollowUp()
 	case "B":
 		s.allBays = !s.allBays
 		s.rebuild()
@@ -1256,6 +1388,8 @@ func (s *Sidebar) key(key string) Action {
 		s.pending = key
 	case "*":
 		return s.toggleHot()
+	case "d":
+		return s.dismissReminder()
 	case "o":
 		return s.otherPlace()
 	case "[", "]":
@@ -1268,9 +1402,9 @@ func (s *Sidebar) key(key string) Action {
 		}
 		return action
 	case "x":
-		s.startClose(false)
+		return s.startClose(false)
 	case "X":
-		s.startClose(true)
+		return s.startClose(true)
 	case "S":
 		return s.askStart()
 	case ">":
@@ -1353,83 +1487,82 @@ func (s *Sidebar) StartRequest() StartRequest { return s.start }
 // prompt or typing waits.
 func (s *Sidebar) CanShowStarted(item string) bool {
 	name, _, _ := strings.Cut(s.Current().Name, " ")
-	return name == item && s.pending == "" && s.second == nil && !s.dropping && !s.typing && !s.searching
+	return name == item && s.Idle()
 }
 
 // ShowCurrent records that the caller shows the cursor's row.
 func (s *Sidebar) ShowCurrent() { s.did(Show) }
 
 // startClose asks how the item under the cursor closes, or says why it
-// cannot. An item or area with open items under it is not closed, nor an
-// item that lists more than one bay: the list shows those as rows under
-// it.
-func (s *Sidebar) startClose(force bool) {
+// cannot. An item or area with open items under it, at any depth, is not
+// closed. On a half-closed item it asks the caller what is left in its bays.
+func (s *Sidebar) startClose(force bool) Action {
 	row := s.Current()
 	if row.Desk {
 		s.notice = "the desk cannot be closed"
-		return
+		return None
 	}
 	name, _, _ := strings.Cut(row.Name, " ")
 	if row.Bay != "" {
-		s.bayClose = BayClose{Item: name, Ref: row.Bay, Gone: row.Gone, Force: force && !row.Gone}
-		s.pending = "x"
-		return
+		b := BayClose{Item: name, Ref: row.Bay, Gone: row.Gone, Force: force && !row.Gone}
+		if b.Gone {
+			s.bayClose, s.pending, s.details = b, "x", nil
+			return None
+		}
+		s.inspect = b
+		return InspectBay
 	}
 	if force {
 		s.notice = "X closes a bay; on a bay's row"
-		return
+		return None
 	}
 	item, ok := s.items[name]
 	if !ok {
-		return
+		return None
 	}
-	var open []string
-	for _, kid := range Children(s.items, s.rootOrder, name) {
-		if kid.Status == "open" {
-			open = append(open, kid.Name)
+	if item.Status == "closed" {
+		if len(liveBays(item, s.missing)) == 0 {
+			s.notice = name + " is closed and nothing of it is left; R reopens it"
+			return None
 		}
+		return InspectFinish
 	}
-	switch bays := item.BayRefs(); {
-	case len(open) > 0:
-		s.notice = name + " has open items under it: " + strings.Join(open, ", ")
-	case len(bays) > 1:
-		s.notice = fmt.Sprintf("%s lists %d bays; take all but one off it first", name, len(bays))
-	default:
-		s.closing, s.pending = name, "x"
-	}
-}
-
-// hasOpenChild reports whether an open item is directly under name.
-func (s *Sidebar) hasOpenChild(name string) bool {
-	for _, kid := range Children(s.items, s.rootOrder, name) {
-		if kid.Status == "open" {
-			return true
-		}
-	}
-	return false
+	s.startItemClose(name, item)
+	return None
 }
 
 // chooseOutcome applies the key after x: f closes the item as finished, d
 // asks for the reason it is dropped, and any other key gives up.
 func (s *Sidebar) chooseOutcome(key string) Action {
 	if s.bayClose.Ref != "" {
+		if key == "y" && s.loses && s.lossHidden() {
+			s.notice, s.bayClose = lossHiddenNotice, BayClose{}
+			return None
+		}
 		if key == "y" {
 			return CloseBay
 		}
 		s.bayClose = BayClose{}
 		return None
 	}
+	s.keep = key == "F" || key == "D"
 	switch key {
-	case "f":
-		s.outcome = "finished"
-		return CloseItem
-	case "d":
+	case "f", "F":
+		s.outcome, s.reason = "finished", ""
+		return s.closeChosen()
+	case "d", "D":
 		s.dropping, s.reason = true, ""
 		return None
 	}
 	s.closing = ""
 	return None
 }
+
+const lossHiddenNotice = "the list is too small to show all that would be lost"
+
+// lossHidden reports whether the list does not show all of what the prompt
+// that waits says would be lost.
+func (s *Sidebar) lossHidden() bool { return s.cut || (s.hidden && len(s.details) > 0) }
 
 // typeReason applies one key while the reason for dropping an item is
 // typed.
@@ -1441,7 +1574,7 @@ func (s *Sidebar) typeReason(key string) Action {
 			return None
 		}
 		s.dropping, s.outcome = false, "dropped"
-		return CloseItem
+		return s.closeChosen()
 	case "esc":
 		s.dropping, s.closing = false, ""
 	case "backspace":
@@ -1461,6 +1594,7 @@ func (s *Sidebar) typeReason(key string) Action {
 func (s *Sidebar) CloseRequest() (item, outcome, reason string) {
 	item, outcome, reason = s.closing, s.outcome, strings.TrimSpace(s.reason)
 	s.closing, s.outcome, s.reason = "", "", ""
+	s.keep, s.ignored, s.details = false, nil, nil
 	return item, outcome, reason
 }
 
@@ -1511,7 +1645,7 @@ func (s *Sidebar) typeFilter(key string) Action {
 // searchable reports whether a span of a row holds text that a search looks
 // in and highlights: an item's name, an area's name, or a bay.
 func searchable(span Span) bool {
-	return (span.Style == "" || span.Style == "area" || span.Style == "bay") && strings.TrimSpace(span.Text) != ""
+	return (span.Style == "" || span.Style == "area" || span.Style == "bay" || span.Style == "closed") && strings.TrimSpace(span.Text) != ""
 }
 
 // rowMatches reports whether the search text is in an item's or area's
@@ -1735,13 +1869,19 @@ func (s *Sidebar) stepSibling(dir int) Action {
 		s.notice = edge + " under " + item
 		return None
 	}
+	// The rows inside the hotlist are siblings of each other. The
+	// hotlist's own row is a sibling of the rows at the top of the tree.
+	inner := row.HotRow || row.More
 	for k := s.cursor + dir; k >= 0 && k < len(s.rows); k += dir {
 		r := s.rows[k]
 		if !r.selectable() {
 			continue
 		}
-		if r.Desk || r.HotRow != row.HotRow || r.Depth < row.Depth {
+		if r.Desk || r.Depth < row.Depth || (inner && !(r.HotRow || r.More)) {
 			break
+		}
+		if !inner && (r.HotRow || r.More) {
+			continue
 		}
 		if r.Depth == row.Depth && r.Bay == "" {
 			s.cursor = k
@@ -1757,12 +1897,12 @@ func (s *Sidebar) stepSibling(dir int) Action {
 // deep, or "at the top level".
 func (s *Sidebar) parentLabel() string {
 	row := s.rows[s.cursor]
-	if row.HotRow {
+	if row.HotRow || row.More {
 		return "in the hotlist"
 	}
 	for k := s.cursor - 1; k >= 0; k-- {
 		r := s.rows[k]
-		if r.Desk || r.HotRow {
+		if r.Desk || r.inSection() {
 			break
 		}
 		if r.selectable() && r.Depth < row.Depth && r.Bay == "" {
@@ -1880,7 +2020,7 @@ func (s *Sidebar) click(line, column int) Action {
 	if s.width < CollapsedBelow {
 		return Expand
 	}
-	if line == s.body+s.bars-1 {
+	if line == s.footAt {
 		if column < 2 {
 			return Collapse
 		}
@@ -1894,7 +2034,10 @@ func (s *Sidebar) click(line, column int) Action {
 	// already there; any other click only moves the cursor.
 	wasThere := s.cursor == k
 	s.cursor = k
-	if wasThere && s.rows[k].Area {
+	switch {
+	case wasThere && s.rows[k].More:
+		s.toggleReminders()
+	case wasThere && (s.rows[k].Area || s.rows[k].HotHead):
 		s.toggleFold()
 	}
 	return Show
@@ -1929,7 +2072,7 @@ func (s *Sidebar) SetFolds(names []string) {
 
 func (s *Sidebar) toggleFold() {
 	row := s.Current()
-	if !row.Area || row.HotRow {
+	if !(row.Area || row.HotHead) || row.HotRow {
 		return
 	}
 	s.folded[row.Name] = !s.folded[row.Name]
@@ -1983,6 +2126,7 @@ func (s *Sidebar) Render(width, height int) ([]string, int) {
 func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	s.width = width
 	if width < CollapsedBelow {
+		s.cut = len(s.details) > 0
 		// The mark that expands the sidebar is where the mark that
 		// collapses it was: at the start of the last bar.
 		lines := make([]Line, max(height, 1))
@@ -1995,7 +2139,21 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	if height <= Bars {
 		s.bars = 1
 	}
-	body := height - s.bars
+	var above []Line
+	details := s.details
+	if s.pending == "" && !s.dropping {
+		details = nil
+	}
+	for _, d := range details {
+		for _, l := range Wrap(d, max(1, width-2)) {
+			above = append(above, Line{Spans: []Span{{"  " + l, ""}}, Bar: true})
+		}
+	}
+	s.cut = len(above) > max(0, height-s.bars-1)
+	if s.cut {
+		above = above[:max(0, height-s.bars-1)]
+	}
+	body := height - s.bars - len(above)
 	if body < 1 {
 		body = 1
 	}
@@ -2031,6 +2189,8 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	if s.bars > 1 {
 		lines = append(lines, Line{Spans: s.titleLine(width), Bar: true})
 	}
+	lines = append(lines, above...)
+	s.footAt = len(lines)
 	lines = append(lines, Line{Spans: s.foot(width), Bar: true})
 	return lines, s.cursor - s.top
 }
@@ -2062,6 +2222,10 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 			[]string{"y", "loses changes", "esc", "cancels"}}, true
 	case s.pending == "x" && s.bayClose.Ref != "":
 		return keyQuestion{"close bay " + s.bayClose.Ref + "?", "close bay?", []string{"y", "closes it", "esc", "cancels"}}, true
+	case s.pending == "ignore":
+		return keyQuestion{fmt.Sprintf("ignore %d open?", len(s.ignored)), "ignore?", []string{"y", "ignore, close", "esc", "cancels"}}, true
+	case s.pending == "finish":
+		return keyQuestion{"finish closing " + s.finish.Item + "?", "finish?", []string{"y", "closes it", "esc", "cancels"}}, true
 	case s.pending == "x":
 		return keyQuestion{"close " + s.closing + "?", "close?", []string{"f", "finished", "d", "dropped", "esc", "cancels"}}, true
 	}
@@ -2074,6 +2238,7 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 // it on the terminal's bottom row until the key is pressed. It returns ""
 // when no prompt waits or the foot line shows the keys.
 func (s *Sidebar) PromptMessage(hidden bool) string {
+	s.hidden = hidden
 	question, ok := s.keyPrompt()
 	if !ok {
 		return ""
@@ -2082,7 +2247,7 @@ func (s *Sidebar) PromptMessage(hidden bool) string {
 	if !hidden && !s.Collapsed() && 2+TextWidth(keys) <= s.width {
 		return ""
 	}
-	return question.full + "  " + keys
+	return strings.Join(append([]string{question.full, keys}, s.details...), "  ")
 }
 
 // levelTags says which levels are shown, in the style of the tag after a
@@ -2153,12 +2318,17 @@ func (s *Sidebar) foot(width int) []Span {
 		left = append(left, footPart{keys, 0})
 	case s.dropping:
 		prompt("why drop it: " + tailText(s.reason, width-TextWidth("« why drop it: _")) + "_")
+	case s.following != "":
+		prompt("follow-up: " + tailText(s.followText, width-TextWidth("« follow-up: _")) + "_")
 	case s.typing:
 		prompt("filter: " + tailText(s.filter, width-TextWidth("« filter: _")) + "_")
 	case s.searching:
 		prompt("/" + tailText(s.query, width-TextWidth("« /_")) + "_")
 	default:
 		prompting = false
+		if s.closedToo {
+			add(2, Span{" (closed)", ""})
+		}
 		if s.filter != "" {
 			add(2, Span{" · filter: " + s.filter, ""})
 		}
@@ -2293,12 +2463,39 @@ func (s *Sidebar) marksOf(name string) string {
 // rowSpans draws one row. A row of the hotlist starts with its number; a
 // row in an area that is in the hotlist ends with it.
 func rowSpans(r Row) []Span {
-	spans := baseSpans(r)
 	switch {
-	case r.HotRow:
+	case r.HotHead:
+		return headSpans(r)
+	case r.More:
+		if r.Folded {
+			return []Span{{fmt.Sprintf("  +%d more", r.Hidden), "dim"}}
+		}
+		return []Span{{"  only the first " + fmt.Sprint(MaxReminders), "dim"}}
+	}
+	spans := baseSpans(r)
+	if r.Remind > 0 {
+		spans = append(spans, Span{" " + RemindMark + r.Wait, RemindStyle(r.Remind)})
+	}
+	switch {
+	case r.HotRow && r.Hot > 0:
 		return append([]Span{{fmt.Sprint(r.Hot) + " ", "key"}}, spans...)
+	case r.HotRow:
+		return append([]Span{{"  ", ""}}, spans...)
 	case r.Hot > 0:
 		return append(spans, Span{fmt.Sprintf(" *%d", r.Hot), "key"})
+	}
+	return spans
+}
+
+// headSpans draws the hotlist's own row. Folded, it says how many rows
+// are pinned and how many reminders it holds.
+func headSpans(r Row) []Span {
+	if !r.Folded {
+		return []Span{{"▾ hotlist", "area"}}
+	}
+	spans := []Span{{"▸ hotlist", "area"}, {fmt.Sprintf(" (%d)", r.Pinned), "dim"}}
+	if r.Reminded > 0 {
+		spans = append(spans, Span{fmt.Sprintf(" %s%d", RemindMark, r.Reminded), RemindStyle(r.Remind)})
 	}
 	return spans
 }
@@ -2360,6 +2557,12 @@ func baseSpans(r Row) []Span {
 		if r.Folded {
 			fold = "▸"
 		}
+		if r.Closed {
+			return append([]Span{{indent + fold + " " + r.Name, "closed"}}, closedTail(r)...)
+		}
+		if r.Half {
+			return append(append([]Span{{indent + fold + " ", ""}}, halfSpans(r, r.Name, "area")...), marks...)
+		}
 		if r.Empty {
 			return append([]Span{{indent + fold + " " + r.Name + " (empty)", "dim"}}, marks...)
 		}
@@ -2369,13 +2572,43 @@ func baseSpans(r Row) []Span {
 		}
 		return append(spans, marks...)
 	}
+	switch {
+	case r.Half:
+		return append(append([]Span{{indent, ""}}, halfSpans(r, r.Name, "")...), marks...)
+	case r.Closed:
+		return append([]Span{{indent, ""}, {"× ", "dim"}, {r.Name, "closed"}}, closedTail(r)...)
+	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
 	if r.Gone {
 		spans = append(spans, Span{" (bay gone)", "dim"})
 	}
+	if r.Left != "" {
+		spans = append(spans, Span{" (not closed: " + r.Left + ")", "dim"})
+	}
 	if r.Level != "front" && r.Level != "" {
 		spans = append(spans, Span{" (" + r.Level + ")", "dim"})
+	}
+	return spans
+}
+
+// halfSpans draws a half-closed row after its indent: ▶ when it needs the
+// person, the mark, its name and the reason.
+func halfSpans(r Row, name, style string) []Span {
+	var spans []Span
+	markStyle := "dim"
+	if r.Mark == MarkNeedsYou {
+		markStyle = "waiting"
+		spans = append(spans, Span{WaitingMark, markStyle})
+	}
+	return append(spans, Span{HalfMark + " ", markStyle}, Span{name, style}, Span{"  " + r.Note, "dim"})
+}
+
+// closedTail draws when and how a closed row's item was closed.
+func closedTail(r Row) []Span {
+	spans := []Span{{"  " + r.Note, "dim"}}
+	if r.Decisions > 0 {
+		spans = append(spans, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
 	}
 	return spans
 }
@@ -2439,7 +2672,14 @@ func OtherLegend() []Line {
 		entry(Span{"▇", "oldest"}, "2, 4, 8 or 16 weekdays with no work on it"),
 		entry(Span{"▾ area ▅3", "age"}, "on the desk or a folded area: three items"),
 		entry(Span{"", ""}, "show an age, and the oldest is this old"),
+		entry(Span{RemindMark + "3h", "remind1"}, "a conversation has waited 3 hours on you"),
+		entry(Span{RemindMark + "2d", "remind3"}, "the same, stronger after 4 hours and a day"),
+		entry(Span{"▸ hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
 		entry(Span{"(back)", "dim"}, "the item's level, when it is not front"),
+		entry(Span{HalfMark + " item  3 files", "dim"}, "closed, and a bay is left; why"),
+		entry(Span{WaitingMark + HalfMark + " item", "waiting"}, "the same, and it needs you"),
+		entry(Span{"× item", "dim"}, "closed; c lists those of the last 14 days"),
+		entry(Span{"(not closed: …)", "dim"}, "why its emptied bay could not be closed"),
 		entry(Span{"(bay gone)", "dim"}, "the item's bay no longer exists"),
 		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),
 		entry(Span{"▾ area " + WaitingMark + "3", "waiting"}, "three items in the area need you; with !,"),

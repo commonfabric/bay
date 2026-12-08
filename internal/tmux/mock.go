@@ -49,6 +49,7 @@ type mockPane struct {
 	pid      int
 	active   bool
 	dead     bool   // set by SetPaneDead
+	start    string // the folder it was started in
 	capture  string // content returned by CapturePane
 	cursorY  int
 	options  map[string]string
@@ -233,6 +234,10 @@ type Mock struct {
 	// code. method is "KillPane" / "KillWindow" / "KillSession".
 	OnKill func(method, target string)
 
+	// OnOwned is an optional test hook run at the start of an
+	// owner-checked command, before it reads the session.
+	OnOwned func(method string, o Owner)
+
 	// RespawnPaneErr, when set, is what RespawnPane returns.
 	RespawnPaneErr error
 
@@ -413,6 +418,7 @@ func (m *Mock) NewWindow(session string, name string, cwd string) (string, error
 		windowID: id,
 		pid:      m.nextPID(),
 		active:   true,
+		start:    cwd,
 	}
 	w.layout = newLeaf(paneID)
 	m.windows[id] = w
@@ -488,19 +494,46 @@ func (m *Mock) GetWindowOption(windowID string, option string) (string, error) {
 
 func (m *Mock) WaitingOrBellWindowIDs(session string) (map[string]bool, error) {
 	m.record("WaitingOrBellWindowIDs", session)
+	windows, _, err := m.waitingOrBell(session)
+	return windows, err
+}
+
+func (m *Mock) WaitingOrBellPaneIDs(session string) (map[string]bool, error) {
+	m.record("WaitingOrBellPaneIDs", session)
+	_, panes, err := m.waitingOrBell(session)
+	return panes, err
+}
+
+// waitingOrBell is Real's waitingOrBell for the mock. A window's
+// "@bay-bell" option stands for tmux's bell flag. A window that has no
+// panes in the mock waits by its own options.
+func (m *Mock) waitingOrBell(session string) (windows, panes map[string]bool, err error) {
 	if !m.sessions[session] {
-		return nil, fmt.Errorf("session %q not found", session)
+		return nil, nil, fmt.Errorf("session %q not found", session)
 	}
-	result := make(map[string]bool)
-	for id, w := range m.windows {
-		if w.session != session {
+	windows, panes = map[string]bool{}, map[string]bool{}
+	hasPanes := map[string]bool{}
+	for id, p := range m.panes {
+		w, ok := m.windows[p.windowID]
+		if !ok || w.session != session {
 			continue
 		}
-		if w.options["@bay-waiting"] == "1" || w.options["@bay-bell"] == "1" {
-			result[id] = true
+		hasPanes[p.windowID] = true
+		mark, own := p.options["@bay-waiting"]
+		if !own {
+			mark = w.options["@bay-waiting"]
+		}
+		if mark == "1" || w.options["@bay-bell"] == "1" {
+			windows[p.windowID] = true
+			panes[id] = true
 		}
 	}
-	return result, nil
+	for id, w := range m.windows {
+		if w.session == session && !hasPanes[id] && (w.options["@bay-waiting"] == "1" || w.options["@bay-bell"] == "1") {
+			windows[id] = true
+		}
+	}
+	return windows, panes, nil
 }
 
 func (m *Mock) ListWindows(session string) ([]Window, error) {
@@ -584,6 +617,7 @@ func (m *Mock) SplitWindow(targetID string, dir string, cwd string, before bool)
 		windowID: w.id,
 		pid:      m.nextPID(),
 		active:   false,
+		start:    cwd,
 	}
 	if before {
 		// -fb wraps the entire window's tree in a new split, with the
@@ -629,6 +663,113 @@ func (m *Mock) KillPane(paneID string) error {
 	}
 	delete(m.panes, paneID)
 	return nil
+}
+
+// owned records an owner-checked command and reports whether the session
+// has the owner's ID, or a pane recorded for the window (and for the pane,
+// when paneID is set) is there with its stamp.
+func (m *Mock) owned(method string, o Owner, windowID, paneID string, args ...string) bool {
+	m.record(method, append([]string{o.Session, o.ID}, args...)...)
+	if m.OnOwned != nil {
+		m.OnOwned(method, o)
+	}
+	if !m.sessions[o.Session] {
+		return false
+	}
+	if o.ID != "" && m.sessionOptions[o.Session][SessionIDOption] == o.ID {
+		return true
+	}
+	for _, w := range o.witnesses(windowID, paneID) {
+		if p := m.panes[w.PaneID]; m.paneOf(o, w.WindowID, w.PaneID) && p.options[PaneSurfaceOption] == w.Stamp {
+			return true
+		}
+	}
+	return false
+}
+
+// windowOf returns the window when the owner's session has it.
+func (m *Mock) windowOf(o Owner, windowID string) *mockWindow {
+	if w := m.windows[windowID]; w != nil && w.session == o.Session {
+		return w
+	}
+	return nil
+}
+
+// paneOf reports whether the owner's session has the window and the window
+// has the pane.
+func (m *Mock) paneOf(o Owner, windowID, paneID string) bool {
+	p := m.panes[paneID]
+	return m.windowOf(o, windowID) != nil && p != nil && p.windowID == windowID
+}
+
+func (m *Mock) KillSessionOf(o Owner) error {
+	if !m.owned("KillSessionOf", o, "", "") {
+		return ErrNotOwner
+	}
+	return m.KillSession(o.Session)
+}
+
+func (m *Mock) KillWindowOf(o Owner, windowID string) (bool, error) {
+	if !m.owned("KillWindowOf", o, windowID, "", windowID) {
+		return false, ErrNotOwner
+	}
+	if m.windowOf(o, windowID) == nil {
+		return false, nil
+	}
+	return true, m.KillWindow(windowID)
+}
+
+func (m *Mock) RenameWindowOf(o Owner, windowID string, name string) (bool, error) {
+	if !m.owned("RenameWindowOf", o, windowID, "", windowID, name) {
+		return false, ErrNotOwner
+	}
+	if m.windowOf(o, windowID) == nil {
+		return false, nil
+	}
+	return true, m.RenameWindow(windowID, name)
+}
+
+func (m *Mock) SetWindowOptionOf(o Owner, windowID string, option string, value string) (bool, error) {
+	if !m.owned("SetWindowOptionOf", o, windowID, "", windowID, option, value) {
+		return false, ErrNotOwner
+	}
+	if m.windowOf(o, windowID) == nil {
+		return false, nil
+	}
+	return true, m.SetWindowOption(windowID, option, value)
+}
+
+func (m *Mock) UnsetWindowOptionOf(o Owner, windowID string, option string) (bool, error) {
+	if !m.owned("UnsetWindowOptionOf", o, windowID, "", windowID, option) {
+		return false, ErrNotOwner
+	}
+	if m.windowOf(o, windowID) == nil {
+		return false, nil
+	}
+	return true, m.UnsetWindowOption(windowID, option)
+}
+
+func (m *Mock) KillPaneOf(o Owner, windowID string, paneID string) (bool, error) {
+	if !m.owned("KillPaneOf", o, windowID, paneID, windowID, paneID) {
+		return false, ErrNotOwner
+	}
+	if !m.paneOf(o, windowID, paneID) {
+		return false, nil
+	}
+	return true, m.KillPane(paneID)
+}
+
+func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error) {
+	if !m.owned("SplitWindowOf", o, windowID, paneID, windowID, paneID) {
+		return "", ErrNotOwner
+	}
+	if paneID == "" && m.windowOf(o, windowID) != nil {
+		return m.SplitWindow(windowID, dir, cwd, before)
+	}
+	if !m.paneOf(o, windowID, paneID) {
+		return "", fmt.Errorf("no pane %q in window %q", paneID, windowID)
+	}
+	return m.SplitWindow(paneID, dir, cwd, before)
 }
 
 func (m *Mock) SendKeys(paneID string, keys string) error {
@@ -706,10 +847,11 @@ func (m *Mock) ListPanes(windowID string) ([]Pane, error) {
 	for _, pid := range panesInOrder(w.layout) {
 		p := m.panes[pid]
 		result = append(result, Pane{
-			ID:     p.id,
-			PID:    p.pid,
-			Active: p.active,
-			Dead:   p.dead,
+			ID:        p.id,
+			PID:       p.pid,
+			Active:    p.active,
+			Dead:      p.dead,
+			StartPath: p.start,
 		})
 	}
 	return result, nil
@@ -736,6 +878,20 @@ func (m *Mock) PaneExists(paneID string) (bool, error) {
 	m.record("PaneExists", paneID)
 	_, ok := m.panes[paneID]
 	return ok, nil
+}
+
+func (m *Mock) ListAllPanes() ([]Pane, error) {
+	m.record("ListAllPanes")
+	if len(m.sessions) == 0 {
+		return nil, fmt.Errorf("no server running")
+	}
+	var all []Pane
+	for id, w := range m.windows {
+		for _, pid := range panesInOrder(w.layout) {
+			all = append(all, Pane{ID: pid, WindowID: id})
+		}
+	}
+	return all, nil
 }
 
 func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
@@ -874,6 +1030,11 @@ func (m *Mock) MoveWindowAfterInBackground(session, windowID, afterWindowID stri
 
 func (m *Mock) DisplayPopup(cmd string) error {
 	m.record("DisplayPopup", cmd)
+	return nil
+}
+
+func (m *Mock) Popup(title, cmd string) error {
+	m.record("Popup", title, cmd)
 	return nil
 }
 

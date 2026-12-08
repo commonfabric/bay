@@ -21,8 +21,28 @@ func NewReal() *Real {
 	return &Real{}
 }
 
+// timeout bounds each question to tmux. A var so that tests can set it.
+var timeout = 20 * time.Second
+
+// command is exec.Command for tmux. A question to tmux is stopped when it
+// takes longer than timeout. A command that may wait for the person, such
+// as a popup, is not bounded.
+func command(args ...string) *exec.Cmd {
+	asks := strings.HasPrefix(args[0], "list-") || strings.HasPrefix(args[0], "show") ||
+		args[0] == "has-session" || args[0] == "kill-window" ||
+		(args[0] == "display-message" && slices.Contains(args, "-p"))
+	if !asks {
+		return exec.Command("tmux", args...)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	context.AfterFunc(ctx, cancel)
+	cmd := exec.CommandContext(ctx, "tmux", args...)
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
 func run(args ...string) (string, error) {
-	cmd := exec.Command("tmux", args...)
+	cmd := command(args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("tmux %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -45,7 +65,7 @@ func exactSession(name string) string {
 }
 
 func (r *Real) HasSession(name string) (bool, error) {
-	cmd := exec.Command("tmux", "has-session", "-t", exactSession(name))
+	cmd := command("has-session", "-t", exactSession(name))
 	err := cmd.Run()
 	if err != nil {
 		// tmux returns exit code 1 if the session does not exist; that is not an error for us.
@@ -67,13 +87,7 @@ func (r *Real) NewSession(name string) error {
 // last, because killing it ends the process.
 func (r *Real) KillSession(name string) error {
 	if out, err := run("list-windows", "-t", exactSession(name), "-F", "#{window_id}"); err == nil {
-		ids := strings.Fields(out)
-		if own := ownWindowID(); own != "" {
-			if k := slices.Index(ids, own); k >= 0 {
-				ids = append(append(ids[:k:k], ids[k+1:]...), own)
-			}
-		}
-		for _, id := range ids {
+		for _, id := range ownWindowLast(strings.Fields(out)) {
 			_ = runSilent("kill-window", "-t", sessionWindow(name, id))
 		}
 	}
@@ -111,11 +125,21 @@ func (r *Real) RenameSession(oldName string, newName string) error {
 //
 // Returns "" with nil error when no session of that name exists; the
 // option callers map that to "no marker" semantics.
+// noServer reports whether err is tmux finding no server to ask.
+func noServer(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") ||
+		strings.Contains(msg, "server exited unexpectedly") || strings.Contains(msg, "no sessions")
+}
+
 func resolveSessionTarget(name string) (string, error) {
 	out, err := run("list-sessions", "-F", "#{session_id}\t#{session_name}")
 	if err != nil {
 		// No server / no sessions — propagate as "not found."
-		return "", nil
+		if noServer(err) {
+			return "", nil
+		}
+		return "", err
 	}
 	for _, line := range strings.Split(out, "\n") {
 		parts := strings.SplitN(line, "\t", 2)
@@ -137,21 +161,25 @@ func (r *Real) SetSessionOption(session string, option string, value string) err
 	return runSilent("set-option", "-t", target, option, value)
 }
 
-// GetSessionOption deviates from GetWindowOption's error-propagating
-// shape: tmux exits non-zero when the option is unset (and on some
-// versions also when the session is gone), but for the
-// session-identity caller the empty marker IS the answer, not a
-// failure. Returning ("", nil) keeps the gate decision compact at
-// the cost of conflating "unset" with "session disappeared mid-call"
-// — which is fine because callers guard with HasSession first.
+// GetSessionOption reads an option of a session. An option that is not
+// set, and a session or server that does not exist, read as "". An error
+// is tmux not answering.
 func (r *Real) GetSessionOption(session string, option string) (string, error) {
 	target, err := resolveSessionTarget(session)
-	if err != nil || target == "" {
+	if err != nil {
+		return "", err
+	}
+	if target == "" {
 		return "", nil
 	}
-	out, err := run("show-options", "-t", target, "-v", option)
+	// -q: an option that is not set is read as empty. An error is then
+	// tmux not answering, or the session going while it was read.
+	out, err := run("show-options", "-q", "-t", target, "-v", option)
 	if err != nil {
-		return "", nil
+		if strings.Contains(err.Error(), "can't find session") || noServer(err) {
+			return "", nil
+		}
+		return "", err
 	}
 	return out, nil
 }
@@ -221,22 +249,33 @@ func (r *Real) GetWindowOption(windowID string, option string) (string, error) {
 }
 
 func (r *Real) WaitingOrBellWindowIDs(session string) (map[string]bool, error) {
-	out, err := run("list-windows", "-t", exactSession(session), "-F", "#{window_id}\t#{@bay-waiting}\t#{window_bell_flag}")
+	windows, _, err := waitingOrBell(session)
+	return windows, err
+}
+
+func (r *Real) WaitingOrBellPaneIDs(session string) (map[string]bool, error) {
+	_, panes, err := waitingOrBell(session)
+	return panes, err
+}
+
+// waitingOrBell returns the windows and the panes of the session that wait
+// for user attention, as WaitingOrBellWindowIDs and WaitingOrBellPaneIDs
+// describe them. In a pane's format, tmux reads @bay-waiting from the pane
+// and, when the pane has none, from its window.
+func waitingOrBell(session string) (windows, panes map[string]bool, err error) {
+	out, err := run("list-panes", "-s", "-t", exactSession(session), "-F", "#{window_id}\t#{pane_id}\t#{@bay-waiting}\t#{window_bell_flag}")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	result := make(map[string]bool)
+	windows, panes = map[string]bool{}, map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line == "" {
-			continue
-		}
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) == 3 && (parts[1] == "1" || parts[2] == "1") {
-			result[parts[0]] = true
+		parts := strings.Split(strings.TrimRight(line, "\r"), "\t")
+		if len(parts) == 4 && (parts[2] == "1" || parts[3] == "1") {
+			windows[parts[0]] = true
+			panes[parts[1]] = true
 		}
 	}
-	return result, nil
+	return windows, panes, nil
 }
 
 func (r *Real) ListWindows(session string) ([]Window, error) {
@@ -271,7 +310,7 @@ func (r *Real) ListWindows(session string) ([]Window, error) {
 }
 
 func (r *Real) WindowExists(windowID string) (bool, error) {
-	cmd := exec.Command("tmux", "list-windows", "-t", windowID, "-F", "#{window_id}")
+	cmd := command("list-windows", "-t", windowID, "-F", "#{window_id}")
 	err := cmd.Run()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
@@ -312,6 +351,15 @@ func (r *Real) SelectPane(paneID string) error {
 }
 
 func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool) (string, error) {
+	out, err := run(splitWindowArgs(targetID, dir, cwd, before)...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// splitWindowArgs is the split-window command that prints the new pane's ID.
+func splitWindowArgs(targetID string, dir string, cwd string, before bool) []string {
 	flag := "-v"
 	if dir == "h" {
 		flag = "-h"
@@ -320,12 +368,7 @@ func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool)
 	if before {
 		args = append(args, "-fb")
 	}
-	args = append(args, "-t", targetID, flag, "-c", cwd, "-P", "-F", "#{pane_id}")
-	out, err := run(args...)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
+	return append(args, "-t", targetID, flag, "-c", cwd, "-P", "-F", "#{pane_id}")
 }
 
 func (r *Real) KillPane(paneID string) error {
@@ -374,7 +417,7 @@ func (r *Real) GetPaneOption(paneID string, option string) (string, error) {
 }
 
 func (r *Real) ListPanes(windowID string) ([]Pane, error) {
-	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}")
+	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}\t#{pane_start_path}")
 	if err != nil {
 		return nil, err
 	}
@@ -383,12 +426,17 @@ func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 	}
 	var panes []Pane
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 4)
-		if len(parts) != 4 {
+		// The last pane's path is missing with its tab when it is empty,
+		// because run trims its output.
+		parts := strings.SplitN(line, "\t", 5)
+		if len(parts) == 4 {
+			parts = append(parts, "")
+		}
+		if len(parts) != 5 {
 			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
 		}
 		pid, err := strconv.Atoi(parts[1])
@@ -396,11 +444,28 @@ func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 			return nil, fmt.Errorf("parsing pane PID %q: %w", parts[1], err)
 		}
 		panes = append(panes, Pane{
-			ID:     parts[0],
-			PID:    pid,
-			Active: parts[2] == "1",
-			Dead:   parts[3] == "1",
+			ID:        parts[0],
+			PID:       pid,
+			Active:    parts[2] == "1",
+			Dead:      parts[3] == "1",
+			StartPath: parts[4],
 		})
+	}
+	return panes, nil
+}
+
+func (r *Real) ListAllPanes() ([]Pane, error) {
+	out, err := run("list-panes", "-a", "-F", "#{pane_id} #{window_id}")
+	if err != nil {
+		return nil, err
+	}
+	var panes []Pane
+	for line := range strings.SplitSeq(out, "\n") {
+		id, win, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok {
+			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
+		}
+		panes = append(panes, Pane{ID: id, WindowID: win})
 	}
 	return panes, nil
 }
@@ -683,6 +748,10 @@ func (r *Real) MoveWindowAfterInBackground(session, windowID, afterWindowID stri
 // DisplayPopup opens a tmux popup running the given command.
 func (r *Real) DisplayPopup(cmd string) error {
 	return runSilent("display-popup", "-E", cmd)
+}
+
+func (r *Real) Popup(title, cmd string) error {
+	return runSilent("display-popup", "-E", "-T", title, "-w", "90%", "-h", "90%", cmd)
 }
 
 // ClientWidth returns the width in cells of the attached tmux client.

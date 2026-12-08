@@ -29,7 +29,8 @@ var shouldConfirmLastSurfaceClose = func() bool {
 
 // flashFunc displays a transient status-line message. Mirrors
 // tmux.Interface.DisplayMessage but narrowed so confirmLastSurfaceClose
-// doesn't need the rest of the tmux surface.
+// doesn't need the rest of the tmux surface. msg is shown as it is: a
+// flashFunc writes it as tmux needs.
 type flashFunc func(msg string, durationMs int) error
 
 // tapConfirmed implements the shared double-tap protocol: returns true and
@@ -51,6 +52,57 @@ func tapConfirmed(path string, flash flashFunc, dockName, bayName string, msg fu
 	// is itself the deadline — no need to say "2s" and risk a stale number.
 	_ = flash(msg(), int(closeConfirmWindow/time.Millisecond))
 	return false
+}
+
+// forceCloseReading is the least time between the message of a forced close
+// and the press that agrees to it. A press before that does nothing.
+var forceCloseReading = 700 * time.Millisecond
+
+// refusalShown is how long a key shows why it does not close a bay.
+const refusalShown = 10 * time.Second
+
+// tapPrompt is what the first press of the key that force-closes a bay
+// does: it shows text and waits for a second press, or it asks the person
+// in another way, and waits for no press.
+type tapPrompt struct {
+	text string
+	ask  bool
+}
+
+// forceTapConfirmed is tapConfirmed for the key that force-closes a bay. A
+// press counts as the second only from reading after the first press's
+// message. It reports whether the press confirms, and whether the first
+// press asks in another way.
+func forceTapConfirmed(reading time.Duration, path string, flash flashFunc, dockName, bayName string, msg func() tapPrompt) (confirmed, ask bool) {
+	if d, b, shown, ok := readCloseConfirm(path); ok && d == dockName && b == bayName && since(shown, time.Now()) < reading {
+		return false, false
+	}
+	if recordedRecently(path, dockName, bayName, time.Now()) {
+		_ = os.Remove(path)
+		return true, false
+	}
+	// The time counts from when the message is shown.
+	p := msg()
+	if p.ask {
+		// No second press follows a question asked in another way.
+		return false, true
+	}
+	if err := writeCloseConfirm(path, dockName, bayName, time.Now()); err != nil {
+		_ = flash(fmt.Sprintf("%s:%s is not closed: a second press could not be recorded (%v)", dockName, bayName, err),
+			int(refusalShown/time.Millisecond))
+		return false, false
+	}
+	_ = flash(p.text, int(closeConfirmWindow/time.Millisecond))
+	return false, false
+}
+
+// since is how long ago a record was written. A record dated after now, as
+// after the clock was set back, was written no time ago.
+func since(when, now time.Time) time.Duration {
+	if when.After(now) {
+		return closeConfirmWindow + 1
+	}
+	return now.Sub(when)
 }
 
 // confirmLastSurfaceClose decides whether to proceed with closing the last
@@ -77,11 +129,11 @@ var confirmLastHomeClose = func(flash flashFunc, dockName string) bool {
 // file so a pending Option+w last-surface tap can never be consumed as
 // authorization to force-close a dirty bay; the two keys always require
 // their own second press. The caller supplies msg naming what a confirmed
-// close will discard; it runs only when the first tap flashes.
+// close will do; it runs only on a first tap.
 //
 // Package-level var so tests can substitute a deterministic implementation.
-var confirmBayCloseTap = func(flash flashFunc, dockName, bayID string, msg func() string) bool {
-	return tapConfirmed(bayPaths().ForceCloseConfirm, flash, dockName, bayID, msg)
+var confirmBayCloseTap = func(flash flashFunc, dockName, bayID string, msg func() tapPrompt) (confirmed, ask bool) {
+	return forceTapConfirmed(forceCloseReading, bayPaths().ForceCloseConfirm, flash, dockName, bayID, msg)
 }
 
 func homeCloseConfirmMessage(dockName string) string {
@@ -90,7 +142,8 @@ func homeCloseConfirmMessage(dockName string) string {
 
 // recordedRecently reports whether a close-confirm record exists for
 // (dock, bay) within closeConfirmWindow of now. Missing or unreadable file,
-// mismatched target, or an expired record all return false.
+// mismatched target, an expired record, or one dated after now all return
+// false.
 func recordedRecently(path, dockName, bayName string, now time.Time) bool {
 	d, w, t, ok := readCloseConfirm(path)
 	if !ok {
@@ -99,7 +152,7 @@ func recordedRecently(path, dockName, bayName string, now time.Time) bool {
 	if d != dockName || w != bayName {
 		return false
 	}
-	return now.Sub(t) <= closeConfirmWindow
+	return since(t, now) <= closeConfirmWindow
 }
 
 // File format: a single line "<dock>\t<bay>\t<unix-nanos>\n". Tabs are

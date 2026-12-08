@@ -42,21 +42,31 @@ const KeysHelp = `In the list:
                   the filter and shows the cursor's row. Esc clears the
                   filter and returns the cursor to the row the right side
                   shows
-  *               add the row under the cursor to the end of the
-                  hotlist, the rows listed below the desk, or take it
-                  off. At most nine. The row stays in its area, which
-                  shows its number as *1. The cursor stays where it is;
-                  after taking off the row it is on in the hotlist, it
-                  goes to the row that takes its place, or the one above
-                  when it was the last, or to the desk
-  1 to 9          go to that row of the hotlist
+  *               pin the row under the cursor at the end of the
+                  hotlist's pinned rows, or take it off. At most nine.
+                  The row stays in its area, which shows its number as
+                  *1. Pinning an item takes away its reminder. The
+                  cursor stays where it is; after taking off the row it
+                  is on in the hotlist, it goes to the row that takes its
+                  place, or the one above when it was the last, or to the
+                  hotlist's own row
+  1 to 9          go to that pinned row of the hotlist, unfolding the
+                  hotlist when it is folded
+  d               on a row with a reminder (↺), dismiss the reminder
+                  until an agent's turn in the item's bay ends again
+  Enter, Space    on the hotlist's own row, fold or unfold the hotlist;
+                  on its "+N more" row, list every reminder, or only the
+                  first three. They fold back to three when the cursor
+                  leaves them
   o               on a row of the hotlist, go to the same row in its
                   area, brought into the list as ' does, with the area
                   itself unfolded so that its items are listed below.
                   On a row in an area that is in the hotlist, go to its
                   row in the hotlist. '' goes back. While the cursor
                   is on either row, the other has a dim background
-  [, ]            in the hotlist, move the row up or down. Elsewhere,
+  [, ]            on a pinned row, move it up or down. On the
+                  hotlist's own row, move the hotlist past the row
+                  above or below it at the top of the tree. Elsewhere,
                   move the item up or down among the shown items under
                   the same parent, with docket set --before or --after
   m, then a letter   mark the row under the cursor with that letter; on
@@ -71,9 +81,16 @@ const KeysHelp = `In the list:
   >, <            move the item under the cursor one level away from the
                   front, or one level toward it
   x               close the item or area under the cursor: then f for
-                  finished, or d and a reason for dropped. Not done
-                  while open items are under it, or while it lists
-                  more than one bay. On a bay's row, close the bay
+                  finished, or d and a reason for dropped. Its bays are
+                  named first, and are closed a minute later once each
+                  is clean and merged (for dropped, pushed is enough)
+                  and no session in it works. F and D close the item
+                  and keep the bays. Not done while open items are
+                  under it at any depth. With questions or trials open,
+                  the right side lists them and y withdraws them as
+                  ignored. On a half-closed item (◐), finish closing
+                  it: the list first names what would be lost. On a
+                  bay's row, close the bay
                   (y confirms); a bay with uncommitted changes is
                   refused. A bay that no longer exists is taken off
                   its item. An open area is listed at its level
@@ -113,6 +130,12 @@ const KeysHelp = `In the list:
                   below it shows that bay's window. The desk's page is
                   the page for the whole tree and begins with the
                   alerts
+  c               list, in their places, the items closed in the last 14
+                  days, or stop listing them. The levels are not
+                  changed, and / and F look in what is listed
+  R               on a closed or half-closed item: reopen it
+  N               on a closed or half-closed item: type a line to make
+                  a follow-up beside it, linked to it
   B               show a row for every bay of every item and area,
                   where x closes the bay; B again shows them only for
                   items with more than one bay

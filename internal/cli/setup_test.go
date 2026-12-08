@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1170,13 +1172,22 @@ func TestKeybindingScopePolicy(t *testing.T) {
 // Stubbing is what makes it impossible, and it lets a test assert on
 // whether a reload was offered instead of depending on prompt order to
 // keep from reaching one.
+// appliedTmuxLines records the lines setupTestHome's stub applied to the
+// running tmux server, and serverHooks is that server's hooks: each hook's
+// name with its index, and its command.
+var (
+	appliedTmuxLines []string
+	serverHooks      map[string]string
+)
+
 func setupTestHome(t *testing.T, conf string) (string, *int) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
 	reloads := 0
-	origRunning, origSource := tmuxServerRunningFn, tmuxSourceFileFn
+	origRunning, origSource, origApply, origHooks, origSupports := tmuxServerRunningFn, tmuxSourceFileFn, tmuxApplyLinesFn, tmuxServerHooksFn, tmuxSupportsClearHooksFn
+	tmuxSupportsClearHooksFn = func() bool { return true }
 	tmuxServerRunningFn = func() bool { return true }
 	tmuxSourceFileFn = func(path string) error {
 		if path != filepath.Join(home, ".tmux.conf") {
@@ -1185,7 +1196,33 @@ func setupTestHome(t *testing.T, conf string) (string, *int) {
 		reloads++
 		return nil
 	}
-	t.Cleanup(func() { tmuxServerRunningFn, tmuxSourceFileFn = origRunning, origSource })
+	serverHooks = map[string]string{}
+	tmuxApplyLinesFn = func(lines []string) error {
+		appliedTmuxLines = append(appliedTmuxLines, lines...)
+		for _, line := range lines {
+			if name, ok := strings.CutPrefix(line, "set-hook -gu "); ok {
+				delete(serverHooks, name)
+				continue
+			}
+			shown := tmux.ClearWaitingHookShown(line)
+			name, command, _ := strings.Cut(shown, " ")
+			serverHooks[name] = command
+		}
+		return nil
+	}
+	// The stub server has serverHooks, printed as show-hooks prints them.
+	tmuxServerHooksFn = func() (string, error) {
+		var out string
+		for _, name := range slices.Sorted(maps.Keys(serverHooks)) {
+			out += name + " " + serverHooks[name] + "\n"
+		}
+		return out, nil
+	}
+	appliedTmuxLines = nil
+	t.Cleanup(func() {
+		tmuxServerRunningFn, tmuxSourceFileFn, tmuxApplyLinesFn, tmuxServerHooksFn = origRunning, origSource, origApply, origHooks
+		tmuxSupportsClearHooksFn = origSupports
+	})
 
 	path := filepath.Join(home, ".tmux.conf")
 	if err := os.WriteFile(path, []byte(conf), 0o644); err != nil {
@@ -1291,5 +1328,482 @@ func TestInstallKeybindings_BayKeepPreservesGlobalBinding(t *testing.T) {
 	}
 	if !strings.Contains(string(after), "# bay-keep: M-g") {
 		t.Errorf("bay-keep marker lost:\n%s", after)
+	}
+}
+
+// The select hooks of earlier setups are replaced in tmux.conf, the new
+// ones go after the block's marker, and the ones written are added to the
+// running server. A second run changes nothing.
+func TestWriteTmuxClearHook_ReplacesTheWindowOnlyHook(t *testing.T) {
+	conf := "set -g mouse on\n\n" + bayHooksMarker + "\n" + legacyClearWaitingHook + "\nset -g status on\n"
+	path, _ := setupTestHome(t, conf)
+	_, content := loadTmuxConf()
+	if tmuxClearHooksInstalled(content) {
+		t.Fatal("a conf with the old hook counts as installed")
+	}
+	if err := writeTmuxClearHook(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	want := "set -g mouse on\n\n" + bayHooksMarker + "\n" + strings.Join(bayClearWaitingHooks, "\n") + "\nset -g status on\n"
+	if string(data) != want {
+		t.Errorf("tmux.conf:\n%s\nwant:\n%s", data, want)
+	}
+	if !reflect.DeepEqual(appliedTmuxLines, bayClearWaitingHooks) {
+		t.Errorf("applied to the server: %q", appliedTmuxLines)
+	}
+	if !tmuxClearHooksInstalled(string(data)) {
+		t.Error("not installed after writing")
+	}
+	applied := len(appliedTmuxLines)
+	if err := writeTmuxClearHook(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(path); string(again) != want || len(appliedTmuxLines) != applied {
+		t.Errorf("a second run changed tmux.conf or the server: %q, %q", again, appliedTmuxLines)
+	}
+}
+
+func TestWriteTmuxClearHook_AddsTheBlock(t *testing.T) {
+	path, _ := setupTestHome(t, "set -g mouse on\n")
+	if err := writeTmuxClearHook(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	want := "set -g mouse on\n\n" + bayHooksMarker + "\n" + strings.Join(bayClearWaitingHooks, "\n") + "\n"
+	if string(data) != want {
+		t.Errorf("tmux.conf:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+// The Stop hook of earlier setups is replaced where it stands, and no
+// other byte of settings.json changes.
+func TestWriteClaudeReadyHook_ReplacesTheWindowCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	old, _ := encodeJSON(legacyAgentReadyCommand)
+	escaped := strings.ReplaceAll(string(old), "&", `&`)
+	seed := `{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "notify.sh"}]},
+      {"matcher": "", "hooks": [{"type": "command", "command": ` + escaped + `}]}
+    ]
+  }
+}
+`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if claudeReadyHookConfigured(path) {
+		t.Fatal("settings with the old command count as configured")
+	}
+	if err := writeClaudeReadyHook(path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	updated, _ := encodeJSON(agentReadyCommand)
+	if want := strings.Replace(seed, escaped, string(updated), 1); string(data) != want {
+		t.Errorf("settings.json:\n%s\nwant:\n%s", data, want)
+	}
+	if !claudeReadyHookConfigured(path) || !claudeHookHasCommand(path, "Stop", agentReadyCommand) {
+		t.Error("the new command is not configured")
+	}
+}
+
+// The new-prompt hook is added beside the user's own.
+func TestClaudePromptHook(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	seed := `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := agentHookSpecs["claude"][1]
+	if spec.configured(path) {
+		t.Fatal("configured before it is written")
+	}
+	if err := spec.write(path); err != nil {
+		t.Fatal(err)
+	}
+	if !spec.configured(path) || !claudeHookHasCommand(path, "UserPromptSubmit", "mine.sh") {
+		data, _ := os.ReadFile(path)
+		t.Errorf("settings.json: %s", data)
+	}
+}
+
+// The notify entry of earlier setups is replaced; a notify entry of the
+// user's own is left as it is.
+func TestWriteCodexNotify_ReplacesTheWindowCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	seed := codexNotifyLine(legacyAgentReadyCommand) + "\n\n[profiles.x]\nmodel = \"o\"\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if codexNotifyConfigured(path) {
+		t.Fatal("the old notify entry counts as configured")
+	}
+	if err := writeCodexNotify(path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := codexNotifyLine(agentReadyCommand) + "\n\n[profiles.x]\nmodel = \"o\"\n"; string(data) != want {
+		t.Errorf("config.toml:\n%s\nwant:\n%s", data, want)
+	}
+	if !codexNotifyConfigured(path) {
+		t.Error("not configured after writing")
+	}
+
+	own := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(own, []byte(`notify = ["my-notifier"]`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !codexNotifyConfigured(own) {
+		t.Error("a notify entry of the user's own should count as configured")
+	}
+}
+
+// Antigravity's hook with the old command is not configured, and writing
+// replaces it.
+func TestAntigravityHook_ReplacesTheWindowCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	if err := writeAntigravityHook(path, legacyAgentReadyCommand); err != nil {
+		t.Fatal(err)
+	}
+	if antigravityHookConfigured(path) {
+		t.Fatal("the old command counts as configured")
+	}
+	if err := writeAntigravityHook(path, agentReadyCommand); err != nil {
+		t.Fatal(err)
+	}
+	if !antigravityHookConfigured(path) {
+		t.Error("not configured after writing")
+	}
+}
+
+// A Stop hook that runs the window-marking call with more around it is
+// upgraded in place, and the rest of its command is kept.
+func TestWriteClaudeReadyHook_UpgradesAnEditedCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	edited := legacyAgentReadyCommand + " || true"
+	old, _ := encodeJSON(edited)
+	seed := `{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ` + string(old) + `}]}]}}` + "\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if claudeReadyHookConfigured(path) {
+		t.Fatal("an edited window-marking command counts as configured")
+	}
+	if err := writeClaudeReadyHook(path); err != nil {
+		t.Fatal(err)
+	}
+	want := agentReadyCommand + " || true"
+	if !claudeHookHasCommand(path, "Stop", want) || claudeHookHasCommand(path, "Stop", agentReadyCommand) {
+		data, _ := os.ReadFile(path)
+		t.Errorf("settings.json: %s; want the command %q alone", data, want)
+	}
+	if !claudeReadyHookConfigured(path) {
+		t.Error("not configured after writing")
+	}
+}
+
+// A notify entry that runs the window-marking call with more around it is
+// upgraded in place.
+func TestWriteCodexNotify_UpgradesAnEditedEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	seed := codexNotifyLine(legacyAgentReadyCommand+"; my-notifier") + "\nmodel = \"o\"\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if codexNotifyConfigured(path) {
+		t.Fatal("an edited window-marking entry counts as configured")
+	}
+	if err := writeCodexNotify(path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if want := codexNotifyLine(agentReadyCommand+"; my-notifier") + "\nmodel = \"o\"\n"; string(data) != want {
+		t.Errorf("config.toml:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+// A select hook the user commented out is left off.
+func TestTmuxClearHooksTurnedOff(t *testing.T) {
+	if !tmuxClearHooksTurnedOff("x\n# " + legacyClearWaitingHook + "\n") {
+		t.Error("a commented-out hook of an earlier setup is not seen")
+	}
+	if !tmuxClearHooksTurnedOff("#" + bayClearWaitingHooks[1] + "\n") {
+		t.Error("a commented-out hook of this setup is not seen")
+	}
+	if tmuxClearHooksTurnedOff(legacyClearWaitingHook + "\n") {
+		t.Error("a hook that is on counts as turned off")
+	}
+}
+
+// A tmux.conf with CRLF line ends gets CRLF lines.
+func TestWithTmuxClearHooks_KeepsCRLF(t *testing.T) {
+	conf := "set -g mouse on\r\n\r\n" + bayHooksMarker + "\r\n" + legacyClearWaitingHook + "\r\n"
+	got := withTmuxClearHooks(conf)
+	want := "set -g mouse on\r\n\r\n" + bayHooksMarker + "\r\n" + strings.Join(bayClearWaitingHooks, "\r\n") + "\r\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if got := withTmuxClearHooks("a\r\n"); got != "a\r\n\n"+bayHooksMarker+"\r\n"+strings.Join(bayClearWaitingHooks, "\r\n")+"\r\n" {
+		t.Errorf("a new block: %q", got)
+	}
+}
+
+// With tmux.conf up to date, setup still brings the running server's hooks
+// up to date: it removes the hook of earlier setups, keeps a hook of the
+// user's own, and sets the hooks the server lacks. A second run changes
+// nothing.
+func TestServerHookChanges(t *testing.T) {
+	conf := bayHooksMarker + "\n" + legacyClearWaitingHook + "\n"
+	setupTestHome(t, conf)
+	serverHooks["after-select-window[0]"] = "set-window-option @bay-waiting 0"
+	serverHooks["after-select-window[1]"] = "display-message mine"
+	want := append([]string{"set-hook -gu after-select-window[0]"}, bayClearWaitingHooks...)
+	if got, taken, left := serverHookChanges(conf); !reflect.DeepEqual(got, want) || len(taken) != 0 || len(left) != 0 {
+		t.Errorf("changes %q, taken %q, left %q\nwant %q", got, taken, left, want)
+	}
+	if err := applyServerHookChanges(conf); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := serverHookChanges(conf); len(got) != 0 {
+		t.Errorf("after applying, changes remain: %q", got)
+	}
+	if serverHooks["after-select-window[1]"] != "display-message mine" || len(serverHooks) != 1+len(bayClearWaitingHooks) {
+		t.Errorf("server hooks: %v", serverHooks)
+	}
+}
+
+// A hook line a test build of this change wrote, at no index, is replaced.
+func TestWithTmuxClearHooks_ReplacesOtherBayHooks(t *testing.T) {
+	trial := `set-hook -ag after-select-pane 'if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"'`
+	conf := bayHooksMarker + "\n" + trial + "\n"
+	if tmuxClearHooksInstalled(conf) {
+		t.Fatal("a conf with another bay hook counts as installed")
+	}
+	want := bayHooksMarker + "\n" + strings.Join(bayClearWaitingHooks, "\n") + "\n"
+	if got := withTmuxClearHooks(conf); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// A value after bay's call is part of the call: @bay-waiting 10 is not
+// bay's call.
+func TestUpgradeReadyCommand_MatchesTheWholeCall(t *testing.T) {
+	if _, changed := upgradeReadyCommand(`tmux set-window-option -t "$TMUX_PANE" @bay-waiting 10`); changed {
+		t.Error("@bay-waiting 10 was taken for bay's call")
+	}
+	if got, changed := upgradeReadyCommand(legacyAgentReadyCommand); !changed || got != agentReadyCommand {
+		t.Errorf("bay's command: %q, %v", got, changed)
+	}
+}
+
+// A second run after upgrading an edited Stop command adds nothing.
+func TestWriteClaudeReadyHook_TwiceAddsNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	old, _ := encodeJSON(legacyAgentReadyCommand + " || true")
+	if err := os.WriteFile(path, []byte(`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": `+string(old)+`}]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := writeClaudeReadyHook(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	if n := strings.Count(string(data), "@bay-waiting"); n != 1 {
+		t.Errorf("%d commands mark the pane after two runs: %s", n, data)
+	}
+}
+
+// An edited Antigravity hook is upgraded in place: the rest of its command,
+// other handlers and the file's layout stay, and a second run changes
+// nothing.
+func TestWriteAntigravityReadyHook_UpgradesInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	old, _ := encodeJSON(legacyAgentReadyCommand + " || true")
+	seed := `{
+    "zeta": {"Stop": [{"type": "command", "command": "mine.sh"}]},
+    "` + antigravityBayHookName + `": {"Stop": [{"type": "command", "command": ` + string(old) + `}, {"type": "command", "command": "extra.sh"}]}
+}
+`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if antigravityHookConfigured(path) {
+		t.Fatal("an edited window-marking hook counts as configured")
+	}
+	if err := writeAntigravityReadyHook(path); err != nil {
+		t.Fatal(err)
+	}
+	updated, _ := encodeJSON(agentReadyCommand + " || true")
+	want := strings.Replace(seed, string(old), string(updated), 1)
+	data, _ := os.ReadFile(path)
+	if string(data) != want {
+		t.Errorf("hooks.json:\n%s\nwant:\n%s", data, want)
+	}
+	if !antigravityHookConfigured(path) {
+		t.Error("not configured after writing")
+	}
+	if err := writeAntigravityReadyHook(path); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(path); string(again) != want {
+		t.Errorf("a second run changed hooks.json: %s", again)
+	}
+}
+
+// A config.toml that cannot be read is refused and stays as it is.
+func TestWriteCodexNotify_RefusesAFileItCannotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	seed := "model = \n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCodexNotify(path); err == nil {
+		t.Error("a file that does not parse was accepted")
+	}
+	if data, _ := os.ReadFile(path); string(data) != seed {
+		t.Errorf("config.toml changed: %q", data)
+	}
+}
+
+// Hooks of the person's own that mention @bay-waiting stay, in tmux.conf
+// and in the server, and a commented-out one does not turn bay's off.
+func TestClearHooks_LeaveThePersonsOwnHooks(t *testing.T) {
+	own := []string{
+		`set-hook -g pane-focus-in 'set-option -pu @bay-waiting'`,
+		`set-hook -ag after-select-window 'run-shell "echo @bay-waiting changed by my script"'`,
+	}
+	conf := strings.Join(own, "\n") + "\n# " + own[0] + "\n"
+	if tmuxClearHooksTurnedOff(conf) {
+		t.Error("a commented-out hook of the person's own turned bay's off")
+	}
+	got := withTmuxClearHooks(conf)
+	for _, line := range own {
+		if !strings.Contains(got, line+"\n") {
+			t.Errorf("tmux.conf lost %q:\n%s", line, got)
+		}
+	}
+
+	setupTestHome(t, "")
+	serverHooks["pane-focus-in[0]"] = "set-option -pu @bay-waiting"
+	serverHooks["after-select-window[1]"] = `run-shell "echo @bay-waiting changed by my script"`
+	changes, taken, _ := serverHookChanges("")
+	if !reflect.DeepEqual(changes, bayClearWaitingHooks) || len(taken) != 0 {
+		t.Errorf("changes %q, taken %q; want only bay's four set", changes, taken)
+	}
+}
+
+// A hook of the person's own at bay's index is left to them, in tmux.conf
+// and in the server, and setup does not offer bay's there again.
+func TestClearHooks_LeaveAnOccupiedIndex(t *testing.T) {
+	mine := `set-hook -g after-select-pane[90] 'display-message mine'`
+	conf := bayHooksMarker + "\n" + mine + "\n"
+	got := withTmuxClearHooks(conf)
+	if strings.Contains(got, bayClearWaitingHooks[2]) || !strings.Contains(got, mine) {
+		t.Errorf("tmux.conf:\n%s", got)
+	}
+	if !tmuxClearHooksInstalled(got) {
+		t.Error("with the slot taken, the other three count as not installed, so setup would offer them on every run")
+	}
+
+	setupTestHome(t, "")
+	serverHooks["after-select-pane[90]"] = "display-message mine"
+	changes, taken, _ := serverHookChanges("")
+	if slices.Contains(changes, bayClearWaitingHooks[2]) || !reflect.DeepEqual(taken, []string{"after-select-pane[90]"}) {
+		t.Errorf("changes %q, taken %q", changes, taken)
+	}
+}
+
+func TestClearHooksVersion(t *testing.T) {
+	for v, want := range map[string]bool{
+		"tmux 3.7b": true, "tmux 3.1": true, "tmux 3.1c": true, "tmux next-3.8": true, "tmux master": true,
+		"tmux 3.0a": false, "tmux 3.0": false, "tmux 2.9a": false,
+	} {
+		if got := clearHooksVersion.MatchString(v); got != want {
+			t.Errorf("%s: %v, want %v", v, got, want)
+		}
+	}
+}
+
+// A server that has the current four and a test build's line, which runs
+// the same command at another index, loses only the test build's line,
+// when tmux.conf holds that line.
+func TestServerHookChanges_KeepsTheCurrentHooks(t *testing.T) {
+	setupTestHome(t, "")
+	if err := applyServerHookChanges(""); err != nil {
+		t.Fatal(err)
+	}
+	conf := tmux.StaleClearWaitingHooks[5].Line + "\n" + tmux.StaleClearWaitingHooks[1].Line + "\n"
+	serverHooks["after-select-pane[0]"] = `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`
+	// tmux prints a test build's -wu as -uw.
+	serverHooks["after-select-window[3]"] = "set-option -uw @bay-waiting"
+	changes, _, left := serverHookChanges(conf)
+	if want := []string{"set-hook -gu after-select-pane[0]", "set-hook -gu after-select-window[3]"}; !reflect.DeepEqual(changes, want) || len(left) != 0 {
+		t.Errorf("changes %q, left %q; want %q", changes, left, want)
+	}
+}
+
+// On the running server, a hook that prints as a stale line of bay's is
+// kept, and listed as left, when tmux.conf sets a hook of that name with a
+// line of the person's own, at whatever index, and when tmux.conf does not
+// hold the stale line, as for a hook set at run time.
+func TestServerHookChanges_KeepsHooksTmuxConfDoesNotShowAsBays(t *testing.T) {
+	mine := []string{
+		`set-hook -g after-select-pane[5] 'set-option -pu @bay-waiting'`,
+		`set-hook -t main after-select-window 'set-option -wu @bay-waiting'`,
+	}
+	conf := bayHooksMarker + "\n" + strings.Join(mine, "\n") + "\n" + tmux.StaleClearWaitingHooks[1].Line + "\n"
+	setupTestHome(t, conf)
+	if err := applyServerHookChanges(conf); err != nil {
+		t.Fatal(err)
+	}
+	serverHooks["after-select-pane[5]"] = "set-option -pu @bay-waiting"
+	serverHooks["after-select-window[2]"] = "set-option -uw @bay-waiting"
+	serverHooks["after-kill-pane[7]"] = `if-shell -F "#{window_active_clients}" "set-option -pu @bay-waiting"`
+	changes, _, left := serverHookChanges(conf)
+	if want := []string{"after-kill-pane[7]", "after-select-pane[5]", "after-select-window[2]"}; len(changes) != 0 || !reflect.DeepEqual(left, want) {
+		t.Errorf("changes %q, left %q; want none removed and %q left", changes, left, want)
+	}
+}
+
+// With one copy of a stale line in tmux.conf and two identical hooks on the
+// server, setup removes one and leaves the other.
+func TestServerHookChanges_RemovesAsManyAsTmuxConfHolds(t *testing.T) {
+	conf := legacyClearWaitingHook + "\n"
+	setupTestHome(t, conf)
+	if err := applyServerHookChanges(""); err != nil {
+		t.Fatal(err)
+	}
+	serverHooks["after-select-window[0]"] = "set-window-option @bay-waiting 0"
+	serverHooks["after-select-window[1]"] = "set-window-option @bay-waiting 0"
+	changes, _, left := serverHookChanges(conf)
+	if want := []string{"set-hook -gu after-select-window[0]"}; !reflect.DeepEqual(changes, want) || !reflect.DeepEqual(left, []string{"after-select-window[1]"}) {
+		t.Errorf("changes %q, left %q; want %q and one left", changes, left, want)
+	}
+}
+
+func TestSetHookName(t *testing.T) {
+	for line, want := range map[string]string{
+		`set-hook -g after-select-pane[5] 'x'`:   "after-select-pane",
+		`set-hook -ag -t main pane-focus-in "x"`: "pane-focus-in",
+		`set-hook after-kill-pane 'x'`:           "after-kill-pane",
+	} {
+		if got := setHookName(line); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+}
+
+// Lines that set hooks naming @bay-waiting and that setup does not
+// recognise are listed; bay's lines, current and stale, are not.
+func TestUnrecognisedWaitingHooks(t *testing.T) {
+	odd := "set-hook  -ag after-select-window 'set-window-option @bay-waiting 0'"
+	conf := strings.Join([]string{bayClearWaitingHooks[0], legacyClearWaitingHook, odd, "# " + odd, "set -g mouse on"}, "\n")
+	if got := unrecognisedWaitingHooks(conf); !reflect.DeepEqual(got, []string{odd}) {
+		t.Errorf("got %q", got)
 	}
 }

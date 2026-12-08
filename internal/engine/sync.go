@@ -87,8 +87,8 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		if !exists {
 			continue
 		}
-		marker, _ := e.Tmux.GetSessionOption(dock.Name, sessionIDOption)
-		if marker == "" {
+		marker, err := e.Tmux.GetSessionOption(dock.Name, sessionIDOption)
+		if err == nil && marker == "" {
 			id := newSessionID()
 			if err := e.Tmux.SetSessionOption(dock.Name, sessionIDOption, id); err == nil {
 				legacyBackfill[dock.Name] = id
@@ -268,6 +268,18 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		if stillEmpty, err := e.bayIsEmpty(o.dock, o.bay); err != nil || !stillEmpty {
 			continue
 		}
+		// Cleanup alone decides about the bays of an item that docket
+		// marked when it was closed. While docket cannot be read, a bay
+		// that names an item is left, and is looked at again in the next
+		// pass.
+		marked, err := e.itemMarked(o.dock, o.bay)
+		if err != nil {
+			continue
+		}
+		if marked {
+			e.clearPendingClose(o.dock, o.bay)
+			continue
+		}
 		// A running review keeps the close pending without waiting on
 		// its lock; a later pass tries again.
 		if e.reviewBlocksClose(o.dock, o.bay) {
@@ -275,6 +287,7 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		}
 		if err := e.BayClose(o.dock, o.bay, false); err != nil && !errors.Is(err, headless.ErrCloseBlocked) {
 			e.clearPendingClose(o.dock, o.bay)
+			e.recordRefusedClose(o.dock, o.bay, err)
 		}
 	}
 
@@ -304,6 +317,7 @@ func (e *Engine) probeBaySync(dock *manifest.Dock, bay *manifest.Bay) (baySyncUp
 				update.detachedBranch = bay.Worktree.Branch
 				// Check now (in the probe) so the apply phase doesn't
 				// hold the manifest lock during a shell-out.
+				e.Git.ForgetRemote()
 				if e.branchSafeToDelete(bay, bay.Worktree.Branch) {
 					update.branchSafeToDelete = true
 				}
@@ -391,7 +405,7 @@ func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate) 
 			newName := uniqueBayName(dock, bay, abbreviateBranch(update.branch))
 			if newName != bay.Name {
 				bay.Name = newName
-				e.updateWindowNames(bay, "")
+				e.updateWindowNames(bayOwner(dock, bay), bay, "")
 				changed = true
 			}
 		}

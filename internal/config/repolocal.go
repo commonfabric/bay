@@ -10,9 +10,11 @@ import (
 
 const RepoLocalFilename = ".bay.toml"
 
-// RepoLocalConfig is the checked-in prepare config loaded from .bay.toml.
+// RepoLocalConfig is the checked-in config loaded from .bay.toml.
 type RepoLocalConfig struct {
 	BayPrepare []BayPrepareConfig `toml:"bay_prepare,omitempty"`
+	// Rebuildable is the key that .bayignore replaced; Bayignore refuses it.
+	Rebuildable []string `toml:"rebuildable,omitempty"`
 }
 
 // LoadRepoLocal reads .bay.toml from checkoutRoot. A missing file is not an

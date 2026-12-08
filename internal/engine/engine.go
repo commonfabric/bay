@@ -5,9 +5,12 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"os"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/git"
@@ -29,6 +32,9 @@ type Engine struct {
 	// the record, or "".
 	CleanupProblem string
 
+	// Stderr is where warnings go. Nil is os.Stderr.
+	Stderr io.Writer
+
 	// DocketState is docket's state directory, whose items are read when a
 	// bay number is given out. Empty reads none.
 	DocketState string
@@ -40,10 +46,31 @@ type Engine struct {
 	// processes returns the processes of the machine.
 	processes func() ([]occupant.Process, error)
 
+	// ancestors returns this process and the processes above it.
+	ancestors func() (map[int]bool, error)
+
+	// Losing, when set, is told what a forced close of a bay loses, before
+	// anything is removed.
+	Losing func(dockName, bayID, losses string)
+
+	// FolderLeft, when set, is told of the folder of a worktree that a forced
+	// close of a bay could not remove. The bay is closed all the same.
+	FolderLeft func(dockName, bayID, path string, err error)
+
 	// BaysClosed, when set, is called with the bays other than home that
 	// have been closed, as dock/bay, before their windows are killed. A
 	// command that closes several bays calls it once for all of them.
 	BaysClosed func(refs []string)
+
+	// ItemCleanup, when set, says what docket has of a bay's item: whether
+	// docket marked the item, when it was closed, for cleanup to decide
+	// about its bays. An error says that docket could not be read.
+	ItemCleanup func(item string) (marked bool, err error)
+
+	// ItemOpen, when set, returns an error when a bay that names the item
+	// current is not to be given item, because docket has it as closed. A
+	// bay may be given again the item it has, by any of its names.
+	ItemOpen func(item, current string) error
 
 	// closedBatch holds closed bays for BaysClosed while a command that
 	// closes several bays runs; see batchClosed.
@@ -81,7 +108,7 @@ func (e *Engine) batchClosed() (flush func()) {
 
 // New creates a new Engine.
 func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmux.Interface, g git.Interface) *Engine {
-	return &Engine{
+	e := &Engine{
 		Config:       cfg,
 		configPath:   configPath,
 		manifestPath: manifestPath,
@@ -91,6 +118,14 @@ func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmu
 		startWorker:  startWorkerProcess,
 		processes:    occupant.RealSystem{}.Processes,
 	}
+	e.ancestors = sync.OnceValues(func() (map[int]bool, error) {
+		procs, err := e.processes()
+		if err != nil {
+			return nil, err
+		}
+		return ancestorsOf(os.Getpid(), procs), nil
+	})
+	return e
 }
 
 // LoadManifest loads the manifest, creating an empty one if it doesn't exist.

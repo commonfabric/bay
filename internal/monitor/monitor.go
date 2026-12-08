@@ -12,14 +12,19 @@ package monitor
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -98,12 +103,28 @@ type Monitor struct {
 	cleanupProblem string
 	log            io.Writer // the monitor's error output
 
+	// cleanup, if set, closes the bays of closed items. It runs git and
+	// gh, so it runs apart from the prompt checks, one run at a time.
+	cleanup   func()
+	cleaning  atomic.Bool
+	cleanups  sync.WaitGroup // the cleanup that runs, if one does
+	stopping  atomic.Bool    // set once Run's context is cancelled
+	cleanupAt time.Time
+
+	// lock is the file Lock locked. Holding it here keeps the file from
+	// being closed, and the lock let go, when it is garbage collected.
+	lock *os.File
+
 	// tracked records which windows currently carry the monitor's red
 	// window-status-style, so we skip re-applying the style and know which
 	// windows to clear when their prompt goes away. It does NOT gate the
 	// @bay-waiting flag: that is re-asserted every cycle because the
 	// after-select-window hook clears it behind our back (see setHighlight).
 	tracked map[string]bool
+	// owners has, for each tracked window, the owner it was marked as a
+	// window of. The mark is cleared only while the window is still that
+	// owner's.
+	owners map[string]tmux.Owner
 
 	// cycle counts check cycles for cadence-gated operations.
 	cycle int
@@ -125,6 +146,7 @@ func New(t tmux.Interface, manifestPath, patternsPath, pidPath string, intervalS
 		pidPath:      pidPath,
 		intervalSecs: intervalSecs,
 		tracked:      make(map[string]bool),
+		owners:       make(map[string]tmux.Owner),
 	}
 }
 
@@ -141,6 +163,31 @@ func NewWithGit(t tmux.Interface, g git.Interface, manifestPath, patternsPath, p
 // prompt-waiting detection.
 func (m *Monitor) SetEngine(e *engine.Engine) {
 	m.engine = e
+}
+
+// CleanupInterval is the least time from the start of one cleanup of closed
+// items' bays to the start of the next. It is less than the monitor's tick
+// of 3 seconds, so that with that tick a cleanup can start at every tick.
+const CleanupInterval = 2 * time.Second
+
+// SetCleanup sets what closes the bays of closed items. Nothing does when
+// it is not set.
+func (m *Monitor) SetCleanup(run func()) { m.cleanup = run }
+
+// Stopping reports whether the monitor was asked to stop. A cleanup that
+// runs then begins no further bay.
+func (m *Monitor) Stopping() bool { return m.stopping.Load() }
+
+// dispatchCleanup starts the cleanup unless one runs or ran lately.
+func (m *Monitor) dispatchCleanup(now time.Time) {
+	if m.cleanup == nil || now.Sub(m.cleanupAt) < CleanupInterval || !m.cleaning.CompareAndSwap(false, true) {
+		return
+	}
+	m.cleanupAt = now
+	m.cleanups.Go(func() {
+		defer m.cleaning.Store(false)
+		m.cleanup()
+	})
 }
 
 // logCleanupProblem writes the engine's cleanup problem when it changes.
@@ -166,13 +213,15 @@ func (m *Monitor) SetRuntimeStatus(path, version string) {
 	m.runtimeVersion = version
 }
 
-// Run is the main loop. It periodically checks all windows and exits when ctx is cancelled.
+// Run is the main loop. It periodically checks all windows and exits when
+// ctx is cancelled. A cleanup that runs then begins no further bay, and
+// Run returns once it has finished. The
+// runtime status file is removed only while it names this process.
 func (m *Monitor) Run(ctx context.Context) error {
 	if m.runtimeStatusPath != "" {
-		defer func() {
-			_ = os.Remove(m.runtimeStatusPath)
-		}()
+		defer m.removeOwnRuntimeStatus()
 	}
+	defer m.cleanups.Wait()
 	// Resolve and stash the executable path once. Record the mtime
 	// baseline before the loop so a replacement landing during the
 	// first interval isn't silently adopted as the new baseline.
@@ -188,6 +237,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			m.stopping.Store(true)
 			return ctx.Err()
 		case <-ticker.C:
 			// If the bay binary has been replaced, exec the new one
@@ -197,7 +247,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 			// as their parent but lose the goroutines waiting on them,
 			// and stay defunct once they exit, so hold the exec until
 			// they have been reaped.
-			if exe != "" && m.hasBinaryChanged(exe) && engine.WorkersInFlight() == 0 {
+			if exe != "" && m.hasBinaryChanged(exe) && engine.WorkersInFlight() == 0 && !m.cleaning.Load() {
 				_ = syscall.Exec(exe, os.Args, os.Environ())
 			}
 			// Errors during a check cycle are non-fatal; we log and continue.
@@ -259,6 +309,16 @@ func (m *Monitor) initializeRuntimeStatus(exe string, now time.Time) {
 	_ = m.writeRuntimeStatus(exe, now)
 }
 
+// removeOwnRuntimeStatus removes the runtime status file if it names this
+// process. A file another monitor wrote is left in place.
+func (m *Monitor) removeOwnRuntimeStatus() {
+	status, err := ReadRuntimeStatus(m.runtimeStatusPath)
+	if err != nil || status.PID != os.Getpid() {
+		return
+	}
+	_ = os.Remove(m.runtimeStatusPath)
+}
+
 func (m *Monitor) refreshRuntimeStatusIfDue(exe string, now time.Time) {
 	if m.runtimeStatusPath == "" || exe == "" || m.runtimeStatus.PID == 0 {
 		return
@@ -307,8 +367,13 @@ func (m *Monitor) CheckOnce() error {
 
 	for i := range mf.Docks {
 		dock := &mf.Docks[i]
+		// The recorded window IDs are of the dock's windows only while
+		// its session is the one they were recorded in. Otherwise they
+		// may name windows of other bays, which are not read or marked.
+		held := engine.SessionHolds(m.tmux, dock)
 		for j := range dock.Bays {
 			bay := &dock.Bays[j]
+			owner := engine.OwnerOfBay(dock, bay)
 			for _, s := range bay.Surfaces {
 				if s.Tmux == nil || s.Tmux.WindowID == "" {
 					continue
@@ -316,16 +381,20 @@ func (m *Monitor) CheckOnce() error {
 				if !hasMonitorableSurface(s) {
 					continue
 				}
+				if !held {
+					m.forget(s.Tmux.WindowID)
+					continue
+				}
 
 				visited[s.Tmux.WindowID] = true
 				waiting := m.checkWindow(s.Tmux.WindowID, patterns)
 
 				if waiting {
-					if err := m.setHighlight(s.Tmux.WindowID); err != nil {
+					if err := m.setHighlight(owner, s.Tmux.WindowID); err != nil {
 						continue
 					}
 				} else {
-					if err := m.clearHighlight(s.Tmux.WindowID); err != nil {
+					if err := m.clearHighlight(owner, s.Tmux.WindowID); err != nil {
 						continue
 					}
 				}
@@ -336,9 +405,11 @@ func (m *Monitor) CheckOnce() error {
 	// Clear highlight on windows we previously tracked but no longer appear in manifest.
 	for wid := range m.tracked {
 		if !visited[wid] {
-			_ = m.clearHighlight(wid)
+			_ = m.clearHighlight(m.owners[wid], wid)
 		}
 	}
+
+	m.dispatchCleanup(time.Now())
 
 	// Periodic background tasks (slower cadence than prompt checking).
 	m.cycle++
@@ -649,32 +720,52 @@ func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
 // `bay go --next-waiting`. Re-asserting each cycle keeps the flag in sync with
 // what the pattern still sees. The style is idempotent and gated on tracked
 // purely to avoid a redundant tmux call.
-func (m *Monitor) setHighlight(windowID string) error {
-	if err := m.tmux.SetWindowOption(windowID, waitingOption, "1"); err != nil {
-		return err
+//
+// Each option is set by a tmux command that checks the window is still the
+// owner's. A window that is not is forgotten.
+func (m *Monitor) setHighlight(owner tmux.Owner, windowID string) error {
+	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, waitingOption, "1"); !ok {
+		m.forget(windowID)
+		return notOwnerIsNil(err)
 	}
 	if m.tracked[windowID] {
 		return nil // style already applied
 	}
-	if err := m.tmux.SetWindowOption(windowID, "window-status-style", highlightStyle); err != nil {
-		return err
+	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, "window-status-style", highlightStyle); !ok {
+		return notOwnerIsNil(err)
 	}
 	m.tracked[windowID] = true
+	m.owners[windowID] = owner
 	return nil
 }
 
+// forget drops a window without changing it in tmux.
+func (m *Monitor) forget(windowID string) {
+	delete(m.tracked, windowID)
+	delete(m.owners, windowID)
+}
+
+func notOwnerIsNil(err error) error {
+	if errors.Is(err, tmux.ErrNotOwner) {
+		return nil
+	}
+	return err
+}
+
 // clearHighlight removes the waiting flag and resets the window style.
-func (m *Monitor) clearHighlight(windowID string) error {
+func (m *Monitor) clearHighlight(owner tmux.Owner, windowID string) error {
 	if !m.tracked[windowID] {
 		return nil // not highlighted
 	}
-	if err := m.tmux.SetWindowOption(windowID, waitingOption, "0"); err != nil {
-		return err
+	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, waitingOption, "0"); !ok {
+		m.forget(windowID)
+		return notOwnerIsNil(err)
 	}
-	if err := m.tmux.UnsetWindowOption(windowID, "window-status-style"); err != nil {
-		return err
+	if ok, err := m.tmux.UnsetWindowOptionOf(owner, windowID, "window-status-style"); !ok {
+		m.forget(windowID)
+		return notOwnerIsNil(err)
 	}
-	delete(m.tracked, windowID)
+	m.forget(windowID)
 	return nil
 }
 
@@ -705,8 +796,8 @@ func (m *Monitor) LogPath() string {
 }
 
 // startDetached starts argv[0]=exe with stdin and stdout on /dev/null
-// and stderr on openLog(logPath), then releases it so it outlives the
-// caller.
+// and stderr on openLog(logPath). The child outlives the caller. While the
+// caller runs, it reaps the child when the child exits.
 func startDetached(exe string, argv []string, logPath string) error {
 	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
@@ -728,9 +819,7 @@ func startDetached(exe string, argv []string, logPath string) error {
 	if err != nil {
 		return fmt.Errorf("starting monitor process: %w", err)
 	}
-	if err := proc.Release(); err != nil {
-		return fmt.Errorf("releasing monitor process: %w", err)
-	}
+	go func() { _, _ = proc.Wait() }()
 	return nil
 }
 
@@ -752,44 +841,189 @@ func openLog(path string) *os.File {
 	return f
 }
 
-// Stop reads the PID file, sends SIGTERM, and removes the PID file.
+// StopWait is the longest time Stop waits for the monitor to exit.
+var StopWait = 10 * time.Second
+
+// ErrNotRunning is returned by Stop when no monitor runs.
+var ErrNotRunning = errors.New("the monitor is not running")
+
+// Stop sends SIGINT to the running monitor and waits up to StopWait for it
+// to exit, that is, until Running reports false. It then removes the PID file
+// if the file still names that process. A monitor that has not exited by
+// then keeps its PID file, and Stop returns an error that says so. When no
+// monitor runs, Stop signals nothing, removes a PID file left behind, and
+// returns ErrNotRunning.
 func (m *Monitor) Stop() error {
-	pid, err := ReadPIDFile(m.pidPath)
-	if err != nil {
-		return fmt.Errorf("reading PID file: %w", err)
+	pid, pidErr := ReadPIDFile(m.pidPath)
+	if !Running(m.pidPath) {
+		if pidErr == nil {
+			_ = m.removePIDFileOf(pid)
+		}
+		return ErrNotRunning
 	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return fmt.Errorf("finding process %d: %w", pid, err)
+	if pidErr != nil {
+		return fmt.Errorf("a monitor runs, but its PID file cannot be read: %w", pidErr)
 	}
-	if err := proc.Signal(os.Interrupt); err != nil {
-		// Process may have already exited; try to clean up anyway.
-		_ = RemovePIDFile(m.pidPath)
+	if err := syscall.Kill(pid, syscall.SIGINT); err != nil {
 		return fmt.Errorf("sending signal to process %d: %w", pid, err)
 	}
-	if err := RemovePIDFile(m.pidPath); err != nil {
-		return err
+	deadline := time.Now().Add(StopWait)
+	for Running(m.pidPath) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("monitor (pid %d) was asked to stop and has not exited after %s; "+
+				"run 'bay monitor stop' again to end it at once", pid, StopWait)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return nil
+	return m.removePIDFileOf(pid)
 }
 
-// Status checks whether the monitor is running.
+// removePIDFileOf removes the PID file if it names pid. A file that names
+// another process, such as a monitor started meanwhile, is left in place.
+func (m *Monitor) removePIDFileOf(pid int) error {
+	if current, err := ReadPIDFile(m.pidPath); err != nil || current != pid {
+		return nil
+	}
+	return RemovePIDFile(m.pidPath)
+}
+
+// LockPath is the file a running monitor holds locked, in the same
+// directory as the PID file.
+func (m *Monitor) LockPath() string { return lockPathFor(m.pidPath) }
+
+func lockPathFor(pidPath string) string {
+	return filepath.Join(filepath.Dir(pidPath), "monitor.lock")
+}
+
+// ErrAnotherMonitor is returned by Lock when another monitor holds the
+// lock.
+var ErrAnotherMonitor = errors.New("another monitor is running")
+
+// lockUnsupported reports whether err says the file system cannot lock
+// files.
+func lockUnsupported(err error) bool {
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOLCK)
+}
+
+// Lock takes the lock that only one running monitor holds, waiting up to
+// wait for a monitor that is exiting to let it go. The lock is held until
+// the process exits or execs. Lock returns ErrAnotherMonitor if the lock
+// is still held after wait. Where the file system cannot lock files, Lock
+// writes a line saying so to the monitor's error output and returns nil,
+// and whether a monitor runs is then read from the PID file.
+func (m *Monitor) Lock(wait time.Duration) error {
+	path := m.LockPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("creating lock directory: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", path, err)
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		switch {
+		case err == nil:
+			m.lock = f
+			return nil
+		case lockUnsupported(err):
+			f.Close()
+			w := m.log
+			if w == nil {
+				w = os.Stderr
+			}
+			fmt.Fprintf(w, "%s %s cannot be locked (%v); running without the lock, and the PID file says whether a monitor runs\n",
+				time.Now().Format(time.RFC3339), path, err)
+			return nil
+		case !errors.Is(err, syscall.EWOULDBLOCK):
+			f.Close()
+			return fmt.Errorf("locking %s: %w", path, err)
+		case time.Now().After(deadline):
+			f.Close()
+			return fmt.Errorf("%w: %s is locked", ErrAnotherMonitor, path)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Running reports whether a monitor runs: whether a process holds the lock
+// beside pidPath. The kernel lets the lock go when its holder exits, so a
+// monitor that has exited and not yet been reaped does not count. Where the
+// lock cannot be read, Running reports whether the process the PID file
+// names is alive.
+//
+// A monitor that holds no lock, such as one from a bay that did not take
+// it, or one on a file system that cannot lock files, also counts when the
+// PID file and the runtime status file beside it name the same live
+// process. A monitor removes its status file as it exits.
+func Running(pidPath string) bool {
+	f, err := os.Open(lockPathFor(pidPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return unlockedMonitor(pidPath)
+	}
+	if err != nil {
+		return pidAlive(pidPath)
+	}
+	defer f.Close()
+	// A shared lock does not hold back another check, only a monitor
+	// taking its lock, which retries.
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	switch {
+	case err == nil:
+		return unlockedMonitor(pidPath)
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return true
+	default:
+		return pidAlive(pidPath)
+	}
+}
+
+// StatusPathFor is the runtime status file beside pidPath.
+func StatusPathFor(pidPath string) string {
+	return filepath.Join(filepath.Dir(pidPath), "monitor-status.json")
+}
+
+// startSlack is how much later than the status file's start time a
+// monitor's process may be found to have started. It covers the rounding
+// of the process start time.
+const startSlack = time.Second
+
+// unlockedMonitor reports whether the PID file and the runtime status file
+// beside it name the same live process, and that process started no later
+// than the monitor the status file describes. A process given the PID of a
+// monitor that died without removing its files started later. Where the
+// start of a process cannot be read, the process is not taken for a
+// monitor.
+func unlockedMonitor(pidPath string) bool {
+	pid, err := ReadPIDFile(pidPath)
+	if err != nil {
+		return false
+	}
+	status, err := ReadRuntimeStatus(StatusPathFor(pidPath))
+	if err != nil || status.PID != pid || status.StartedAt.IsZero() {
+		return false
+	}
+	if syscall.Kill(pid, syscall.Signal(0)) != nil {
+		return false
+	}
+	started, err := processStart(pid)
+	return err == nil && !started.After(status.StartedAt.Add(startSlack))
+}
+
+// pidAlive reports whether the process the PID file names is alive.
+func pidAlive(pidPath string) bool {
+	pid, err := ReadPIDFile(pidPath)
+	if err != nil {
+		return false
+	}
+	return syscall.Kill(pid, syscall.Signal(0)) == nil
+}
+
+// Status reports whether a monitor runs, and the PID its PID file names.
 func (m *Monitor) Status() (running bool, pid int, err error) {
-	pid, err = ReadPIDFile(m.pidPath)
-	if err != nil {
-		// No PID file means not running.
-		return false, 0, nil
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false, pid, nil
-	}
-	// On Unix, FindProcess always succeeds. Send signal 0 to check if alive.
-	err = proc.Signal(syscall.Signal(0))
-	if err != nil {
-		return false, pid, nil
-	}
-	return true, pid, nil
+	pid, _ = ReadPIDFile(m.pidPath)
+	return Running(m.pidPath), pid, nil
 }
 
 // StripANSI removes ANSI escape sequences from a string.
@@ -864,4 +1098,39 @@ func ReadPIDFile(path string) (int, error) {
 // RemovePIDFile removes the PID file.
 func RemovePIDFile(path string) error {
 	return os.Remove(path)
+}
+
+// exit ends the process.
+var exit = os.Exit
+
+// CancelOnSignal calls cancel at the first SIGINT or SIGTERM. At a second
+// one it removes the runtime status file if the file names this process,
+// and ends the process at once with status 1. A removal that a second
+// signal cuts short was marked before it began, and a later cleanup pass
+// finishes it. The returned function stops listening for the signals.
+func (m *Monitor) CancelOnSignal(cancel context.CancelFunc, log io.Writer) (stop func()) {
+	ch := make(chan os.Signal, 2)
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+		case <-done:
+			return
+		}
+		cancel()
+		select {
+		case sig := <-ch:
+			fmt.Fprintf(log, "%s %v while stopping: exiting at once\n", time.Now().Format(time.RFC3339), sig)
+			if m.runtimeStatusPath != "" {
+				m.removeOwnRuntimeStatus()
+			}
+			exit(1)
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
 }

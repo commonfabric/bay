@@ -49,12 +49,29 @@ PR, dirty/merged flags). Each bay has three identity concepts:
 
 A bay can record the docket item it works on (`bay item`) and a
 **lifecycle state**: one mark, such as 🦚 for looking after an open PR,
-that says where its work is. The bay's session sets it with `bay state`
-at each change of state.
+that says where its work is. Each agent sets it with `bay state` at each
+change of state. Run in an agent's pane, `bay state` sets that pane's
+state, and the bay's state is worked out from its panes.
 
 A **full reference** is `dock:id` (e.g., `labs:b1`). A bare ID
 (`b1`) resolves to the current dock first; if absent there, falls
 through to a cross-dock search (which errors on ambiguity).
+
+An **item address** names a bay by the docket item it records: `item`
+is the item's primary bay, `item:role` its bay with that role, and
+`item/surface` or `item:role/surface` one surface of that bay (e.g.,
+`collection-naming:review/agent`). Commands that take a bay accept
+`item` and `item:role`, as does `--bay`; commands that take a surface,
+and `bay who`, accept the `/surface` forms. A form with `/` is always an
+item address; otherwise an ID or `dock:id` that names a bay wins, and
+`--dock` turns item addresses off.
+
+Commands that remove a bay, a surface or a bay's work (`bay close`,
+`bay sf close`, `bay tidy`, `bay clean-review`) are stricter. They refuse
+an item address with `--force`; name the bay as `dock:id` instead.
+Without `--force`, they print on stderr the bay or surface the address
+resolved to, before their own checks. They refuse an argument that names
+one bay by its ID and is also an item address; give `--dock` with the ID.
 
 A bay also has a **path** — the on-disk working directory. For
 worktree bays it is a subdir named by the bay's ID (`b1001`, `b1002`,
@@ -115,13 +132,86 @@ deletes the canonical checkout.
 | `cmd` | `tmux-pane` | One-off command |
 | `editor` | `tmux-pane` | Terminal editor (nvim, vim) |
 
-### Headless reviews
+### Headless rounds
 
-A headless review runs one Codex round with read-only access to the bay's
-worktree. It runs outside tmux and can finish after the conversation that
-started it has exited. Bay assigns a number such as `r12`, unique within
-one Bay state directory selected by `XDG_DATA_HOME`. Bay records the
-owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
+A headless round runs outside tmux and can finish after the
+conversation that started it has exited. Bay assigns a number such as
+`r12`, unique within one Bay state directory selected by `XDG_DATA_HOME`.
+Bay records the owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
+The round's program does not get that variable, the parent session's
+messaging variables, or `TMUX`.
+
+Headless rounds run Codex unless another program is named. Name `claude`
+to run a review with Claude Code instead:
+`bay agent claude --headless --brief review.txt`. Bay runs Claude Code in
+print mode with only its Read, Grep and Glob tools, confined to the bay's
+folder, in safe mode (no CLAUDE.md, memory, skills, plugins or hooks),
+with no MCP servers and no user or project settings, and without saving
+the conversation, so a Claude review cannot be resumed. Claude gets only
+the environment variables that locate its login and reach the API:
+`HOME`, `PATH`, the user and locale variables, `TMPDIR`,
+`CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_*`, the
+Bedrock and Vertex login variables, proxy and certificate settings, and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. A `--model` value that
+starts with `-` is refused. Claude uses its default
+login. Bay keeps Claude's event stream and
+writes the text of its final result as the round's result. Headless
+Claude runs reviews only: Claude Code's sandbox lets shell commands
+write Claude's own temporary folder, which other sessions share, so an
+implement round could not be kept to its clone.
+
+A round can also have a name, given after the program:
+`bay agent codex reviewer --headless --brief review.txt`. The name uses
+letters, digits, `-` and `_`, and must not look like a round number.
+Bay refuses a name that a pane of the bay has, or that a round of the
+bay has while it is waiting or running; a finished round's name can be
+given again. The round commands take the name in place of the number:
+`reviewer` in the current bay, or an item address with the name where a
+pane's name would go, such as `my-item/reviewer` or
+`my-item:review/reviewer`. A name means the bay's latest round with that
+name.
+
+A review reads the bay's worktree under a read-only sandbox. An implement
+round starts at the bay's committed HEAD. Codex's repository writes are
+limited to the round's private clone, including its `.git` folder. The
+system's temporary folders are not writable; Codex's `TMPDIR` is a
+folder of the round's own. Local changes in the bay stay in the bay.
+Bay brings back a changed branch tip as a new branch named
+`implement/<round>`, also after a failed or stopped round, and only if
+no branch of that name exists in any letter case, no worktree is on an unborn branch of
+that name, and the repository then holds all of the branch's history.
+A round whose commits could not be
+brought back ends as `failed`. You can close or tidy the bay
+while the round runs.
+
+In the clone, `origin/*` are the repository's remote-tracking branches
+as of the round's start, and `source/*` are the repository's local
+branches. Bay turns off the sandbox's network access: the round cannot
+fetch or push over the network. Pushing
+into the repository from the clone is refused only by Codex's sandbox.
+The clone gets the repository's settings for author, line endings and
+commit encoding, but not its hooks, signing or filters. Bay checks out
+the starting commit with filters off, so Git LFS files appear as
+pointers. `base_dirty` and `dirty_after` do not count changes inside
+submodules.
+
+Once Codex has started, Bay runs no Git command in the clone. It copies
+the clone's objects, refs, reflogs and index as plain files into a
+repository it creates, `snapshot.git` beside the clone, reads the round
+there with its own configuration, and brings the branch back from it.
+The copy takes regular files only, for at most 10 minutes, up to twice
+the size of the repository's object folder (at least 64 MiB, at most
+1 GiB), leaving 10 GiB or 5% of the disk free, whichever is larger. It
+refuses a file of a megabyte or more that takes less than half its size
+on disk. Rounds ending together each read the free space once, so
+together they can leave less free. Bring-back checks the repository's
+disk the same way before fetching. A later copy that lacks the round's commit does not
+replace an earlier one.
+
+Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest.
+Treat it as the round's and inspect it before running Git there. Hooks
+and configuration written during the round can run code on later Git
+commands.
 
 ## Self resolution
 
@@ -236,6 +326,7 @@ Use `bay tree --json` for the global hierarchy:
         {
           "id": "b1",
           "name": "auth-fix",
+          "state": "building",
           "type": "worktree",
           "path": "~/projects/labs-worktrees/b1",
           "branch": "feature/auth-fix",
@@ -259,7 +350,8 @@ Use `bay tree --json` for the global hierarchy:
                 "pid": 4242,
                 "start": 1764489600,
                 "reported_at": 1764489602
-              }
+              },
+              "state": "building"
             },
             {
               "id": 3678569247579011,
@@ -403,7 +495,8 @@ Commands that target a bay take the **ID** as the positional
 (e.g., `bay close b1`). The exception is `bay new [name]`, where
 the positional names the new bay's display Name (or is left
 empty for the auto-fill-from-branch behavior). Surfaces use a
-qualified form: `id:surface-name` or `dock:id:surface-name`.
+qualified form: `id:surface-name` or `dock:id:surface-name`, or an item
+address: `item/surface-name` or `item:role/surface-name`.
 
 | Command | Default target when omitted |
 |---------|-----------------------------|
@@ -491,7 +584,7 @@ checks for uncommitted changes and unlanded commits. Refuses if dirty
 unless `--force` is used, except when bay can verify the dirty tree
 exactly matches a recoverable git ref. In that case the dirty files are
 treated as review changes bay can recreate, and close proceeds. If the
-branch has been pushed, its HEAD is included in a merged PR, or its
+branch has been pushed, its HEAD is included in a PR merged into the default branch, or its
 patches are already on the default branch after a squash merge or
 cherry-pick, bay deletes the local branch on close — no stale branches
 left behind. Pass `self` to close the current bay. `bay close home`
@@ -501,9 +594,37 @@ empty dock uses close confirmation; confirming dismisses the dock tmux
 UI/session while keeping the dock registered and leaving `dock.path`
 untouched.
 
+The close also refuses when it would lose git-ignored files that cannot be
+rebuilt, a commit that was in the worktree and is nowhere else (`old
+commit`), or when git's log of the worktree is not whole, and names them. At
+a terminal it asks instead. Do not answer a refusal with `--force`: save what
+is worth keeping (commit and push, tag and push an old commit, copy a file),
+or tell the owner what would be lost and ask. `--done`, `--clean` and `--all`
+skip such a bay and say why; `bay dock close` refuses. `--force` prints what it
+loses on stderr, or `NOT CHECKED`, and closes without asking. A line beginning
+`Not removed:` names the folder when it could not be removed: the bay is closed,
+and the folder is still there.
+
+Uncommitted files are found by comparing the files with the commit. A file that
+`git status` does not list (`skip-worktree`, `assume-unchanged`,
+`status.showUntrackedFiles=no`) counts, and so does one with a conflict, or
+anything in a folder named `.git` that is not a repository. Git's own variables
+(`GIT_DIR` and the like) do not change which bay is looked at. A bay whose folder
+is missing is refused: `git worktree list` in the dock's checkout shows whether
+git still has a record of it, and `--force` closes it. If the folder was moved, run
+`git worktree repair <new path>` there.
+
 `--tap` holds the close until a second identical invocation within
-1.5 s — it backs the Option+Shift+W force-close keybinding for human
-users. Agents should pass `--force` alone, never `--tap`.
+1.5 s — it backs the Option+Shift+W keybinding for human users. A
+worktree is closed that way only when it would lose nothing; otherwise the
+first invocation opens a tmux popup that asks as `bay close` does at a
+terminal. Agents should pass `--force` alone, never `--tap`.
+
+A repository that removing the worktree deletes, such as a submodule's,
+checked out or not and nested or not, keeps a bay, and is named first in what
+a close would lose: `the submodule <name>: its own commits and files
+were not checked`. Names in that text are printable ASCII; other characters
+are written `\u{hex}`.
 
 Batch flags (without an ID):
 - `--done`: close bays that are not dirty and not pending (have
@@ -540,12 +661,50 @@ agent) can cancel by re-adding a surface; `SurfaceAdd` clears
 surfaces, sync runs `BayClose(force=false)` — clean + landed
 finalizes the teardown; dirty or unlanded clears `PendingCloseAt`
 to stop retries and leaves a permanent orphan for the user to
-resolve manually.
+resolve manually. The reason is recorded as `Bay.CloseBlocked`.
+Git-ignored files that cannot be rebuilt, such as `.env`, also keep the
+bay, with the same exceptions as when an item closes: what the dock's
+bayignore patterns match (in gitignore's syntax, from `bayignore = [...]` in
+bay's config and from the dock checkout's `.bayignore`, which needs no trust
+setting; built in: `.venv/`, `node_modules/`, `__pycache__/`,
+`.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`), and files that
+`.worktreeinclude` matches and that equal the dock checkout's. A matched
+folder that holds a git repository is excepted only when that repository has
+no other worktree, no operation begun, a whole log, no uncommitted file that a
+pattern naming a path inside it does not match, no ignored file the patterns
+do not let go, and no commit on its log or any ref but its remote branches
+that its remote's branches or tags, as the remote reports them when asked,
+do not hold; one with no remote keeps the bay. Its remote is asked over
+https or ssh only, so a nested repository with a remote on this machine (a
+path or `file://`) keeps the bay as `cannot be checked`. A `!` line cannot take back a
+file in a folder an earlier line matched, as in git.
+
+**Closing a docket item closes its bays.** `docket close` marks the item,
+and the monitor then closes each of its bays, at least a minute after the
+later of the close and the time the bay was given the item (10 seconds
+after a close by the owner in the docket view's list, which passes
+`docket close --in-list`; an agent's close always waits the minute),
+when the bay has no rebase, merge, cherry-pick, revert or bisect begun and not ended, no uncommitted files and no git-ignored files that
+cannot be rebuilt or copied again from the dock's checkout, no commit that was checked out in it before and is
+nowhere else, one replaced by an amend, a rebase or a reset included
+(`old commits`; push it first), its commits are on the default branch or in a PR
+merged into it (for a dropped item, on the bay's branch on the remote is
+enough), and nothing runs in its windows but idle shells and idle
+agents. So a session may close its own item: finish the turn, and the bay
+and the session go when the session is idle. Push and merge first, and
+write the record before closing. Otherwise the bay is kept, the item
+stays in the list as half-closed, and `close_blocked` in
+`bay item --all --json` says why. `docket close` refuses an item with
+open questions or trials, and `docket site` refuses a closed item: reopen
+it before resuming its work. A bay of a marked item is not closed when it
+loses its last window; it is left to the monitor. `docket close` also refuses `--ignore-questions` in an agent
+session. That refusal goes by the environment and is not a guarantee: do
+not work around it; ask the owner. `--keep-bays` keeps the bays.
 
 Direct `bay close <id>`, `--done`, `--clean`, `--all`, and
 `bay sf close --force` close immediately (no grace).
 
-**Undo-close interaction.** `bay sf close` (and `Option+W`) and
+**Undo-close interaction.** `bay sf close` (and `Option+w`) and
 sync-discovered tmux pane exits push a surface entry onto the dock's
 undo-close queue regardless of whether the bay survives. When the
 close is the last surface, the surface is queued and `PendingCloseAt`
@@ -667,10 +826,10 @@ bay describe --clear                      # clear current bay's description
 #### `bay item [id] [<name>]`, `bay role [id] [<role>]`
 
 A bay can record the docket item it works on (`item`) and its role in that
-item (`role`). The item with no role is the primary bay; an item has at most
+item (`role`). The bay with the item and no role is the primary bay; an item has at most
 one primary bay across all docks, and bay refuses a second one. Names use
 lower-case letters, digits and hyphens. Bay does not check that docket has
-the item.
+the item, but refuses one that docket has as closed: reopen it first.
 
 `bay item` prints the item (nothing if unset). `bay item <name>` sets it;
 changing an item the bay already has needs `--replace`, which also clears the
@@ -699,9 +858,13 @@ it is fast enough to run on every docket command:
 ```json
 [
   { "dock": "bay", "bay": "b20", "item": "bay-item-link" },
-  { "dock": "loom", "bay": "b42", "item": "people-restart", "role": "helper", "state": "pr" }
+  { "dock": "loom", "bay": "b42", "item": "people-restart", "role": "helper", "state": "pr",
+    "close_blocked": "3 files" }
 ]
 ```
+
+`close_blocked` is why bay could not close the bay, and is omitted when
+nothing is known to stop it.
 
 #### `bay spinoff <name>`
 
@@ -748,6 +911,8 @@ The agent is told to say where the work stands and continue it: to make
 ordinary decisions itself, record the questionable ones with `docket
 decided`, and ask Mike only for a design decision the record does not
 settle, a trial, or a problem that blocks the work.
+On an area, the agent is told to follow `~/.config/agent-instructions/area-session.md`
+when that file exists, and gets the item's instruction otherwise.
 
 ```
 bay start view-search               # create the bay and start the agent
@@ -792,20 +957,37 @@ at each change of state. Give the word or the mark:
 🫖 done       nothing left to do; the bay can be closed
 ```
 
-`bay state` prints the mark and word (nothing if unset); `bay state --clear`
-removes it; any other value is refused. The docket view works out the mark
+Run in a bay's pane with no ID, `bay state <state>` sets the state of that
+pane, and `bay state --clear` removes it. Either one removes any state set
+on the bay itself. A bay with several agents
+keeps one state per agent pane. The bay's state is then the strongest of
+them: first a state that waits for the person (judging, trying), then one
+where an agent works (building, answering, main), then stacked, then the
+landing states (pr, ci, merged, done). Of two equally strong, the pane with
+the lower surface number decides. An item address with a pane, such as
+`collection-naming/agent`, names a pane's state. A bay ID or an item
+address without a pane names the bay: setting the bay's own state is
+refused while a pane has one, and `--clear` on the bay removes the bay's
+state and every pane's.
+
+`bay state` prints the bay's mark and word (nothing if unset), followed by
+one line per pane when more than one pane has a state; `bay state --clear`
+removes the state it would set; any other value is refused. The docket view works out the mark
 on the item's row from it, and shows the mark and word on the item's status
 page. The state stays when the session
 ends, so set the state that remains true after you stop: `judging` while
-the person is to look at the result, `done` when nothing is left. It is
-`state` in `bay show --json`, `bay ls --json`, `bay tree --json` and
-`bay item --all --json` (omitted when unset), and `bay_state` in `--rows`
-output.
+the person is to look at the result, `done` when nothing is left. The bay's
+worked-out state is `state` in `bay show --json`, `bay ls --json`,
+`bay tree --json` and `bay item --all --json` (omitted when unset), and
+`bay_state` in `--rows` output. A pane's own state is `state` on its
+surface in the `--json` output of `bay show`, `bay ls` and `bay tree`, and
+`st` in `bay show`.
 
 ```
 bay state building                        # set current bay's state
 bay state 🦚                              # same as: bay state pr
 bay state b3 judging                      # set by ID
+bay state collection-naming/agent ci      # set a pane's state
 bay state                                 # print: 🦚 pr
 ```
 
@@ -884,8 +1066,10 @@ login it runs under, and the address to reach it with `SendMessage`.
 Read-only.
 
 The address is a bay address: `b100`, `loom:b100`, `b100:agent2`, or
-`loom:b100:agent2`. With two parts, the first is a dock if one has that
-name, otherwise a bay. With no surface:
+`loom:b100:agent2`, or an item address: `collection-naming`,
+`collection-naming:review`, or either with `/agent2`. With two parts, the
+first is a dock if one has that name, otherwise a bay, and then an item
+and role when no bay has that ID. With no surface:
 
 - The surface named `agent` is used when Claude runs in it.
 - Otherwise the one surface in the bay that runs Claude is used. The
@@ -901,6 +1085,7 @@ sign messages.
 ```
 bay who loom:b100            # human-readable
 bay who b100:agent2 --json   # machine-readable
+bay who collection-naming:review/agent   # by item, role and surface
 bay who --json               # your own surface
 ```
 
@@ -984,9 +1169,12 @@ agent has no reason to run it, and must not type into the windows it shows.
 It reads docket's files and bay's manifest. It changes an item's level
 when the person presses `>` or `<`, moves an item among its siblings
 when the person presses `[` or `]`, closes an item or a bay when the
-person presses `x` or `X`, and starts a session for an item, as
-`bay start` does, when the person presses `S`. It keeps its marks and hotlist in
-docket's root item folder (`items/_root/marks.json` and `hotlist.json`),
+person presses `x` or `X`, reopens a closed item on `R`, makes a
+follow-up item on `N`, and starts a session for an item, as `bay start`
+does, when the person presses `S`. It keeps its marks and hotlist in
+docket's root item folder (`items/_root/marks.json`, `hotlist.json`,
+`hotlist-place.json`, and `reminders-dismissed.json` for the reminders
+the person dismissed),
 and the list's width in bay's data folder. The root of docket's tree is the
 item `_root`; the list's first row, the desk, stands for it. An item that
 `docket rename` renamed keeps its old names in `aliases` in its
@@ -1015,20 +1203,40 @@ front (`docket hold --item`) or a date (`docket hold --until`); the count
 starts again when it ends. The view reads the agents' transcripts for this
 and keeps what it found in `docket-activity.json` in bay's data folder.
 
-#### `bay docket status <item>`
+#### `bay docket status <item> [--closing]`
 
-Print the status page of a docket item or area: its mark beside its state
-in words, the State section of its record, the open questions, trials and
-decisions made without the person, each bay with its lifecycle state, what
-is left (`docket set <item> --remaining`), and what finished in the last
-seven days. An area's page gathers the same from the items beneath it, and
-the page of `_root` is the page for the whole tree, which begins with the
-alerts (`docket alert`). In a terminal the page stays open and takes keys;
+With `--closing`, print what closing the item would ignore: its open
+questions and trials in full, and the decisions not yet dismissed.
+
+Print the status page of a docket item or area. The page begins with the
+item's mark beside its state in words, then "Where this stands" (the first
+lines of the State section of its record), "Decide" (each open question,
+whole and in its parts: what is asked, context, options, recommendation),
+"Acknowledge" (each major decision made without the person, and a count of
+the others) and "Try" (each open trial). Each bay with its lifecycle state,
+what is left (`docket set <item> --remaining`) and what finished in the
+last seven days follow. An area's page takes into those sections what each
+child raises: the open questions and trials and the major decisions of the
+child and of the items beneath it, at most five for a child. Under "From
+below" it has one line for each child. A decision is major when it was
+recorded with `docket decided --weight major`, or its text begins
+"EXCEPTION TO A STATED RULE"; one recorded with `--weight minor` is never
+shown on a page. A question is laid out in parts when its text names them
+("Context:", "Options:" with "(a)", "(b)", "Recommendation:"), so write
+questions that way. The page of `_root` is the page for the whole tree,
+which begins with the alerts (`docket alert`). In a terminal the page stays open and takes keys;
 with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on
 the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
 `docket answer`, `a` and `y` run `docket answer`, and `c` runs
-`docket clear`.
+`docket clear`. On a question asked with options
+(`docket ask <item> "<question>" --option a "<words>" --option b "<words>"`),
+the page shows the stored options, and `a` and `y` first ask which option
+the answer chose; `docket answer` records it with
+`--option "<label>: <words>"`, giving the words the page showed, or
+`--no-option`. The page does not look for options in a question's text
+to answer it. Each
+entry's line names its item and id, such as `restart q1`.
 
 After the person answers or reverses an entry on the page, the page types
 one line into the Claude session of the bay the entry came from, or of
@@ -1042,6 +1250,52 @@ it as on an answer given in the session. An answer that accepts a
 recommendation reads `Accepted the recommendation: <its words>`. An entry
 records the bay it came from when it is asked with `docket ask`; for an
 older entry, `docket claim <item> <id>` run from the bay records it.
+
+#### `bay docket tell [--from mike|docket|agent] [--id <id>] <area> <text>`
+
+Give a line to the session of a docket area, or of the desk when the area
+is `_root`. It exits 0 only when exactly one session holds the line, and
+prints what was done. It never closes a session.
+
+- When Claude runs in a pane of the area's primary bay's windows, the
+  line is typed into it. Every pane of those windows counts, whether or
+  not bay records a surface for it. When several run Claude, the one in
+  the surface named `agent` gets it; otherwise it is an error naming the
+  panes. Nothing is typed into a session showing a prompt, an input box
+  holding typed text, a pane in tmux's copy mode, or input in any vim
+  mode but insert mode.
+- When none runs, a session is started with the area's first instruction
+  and the line: an agent surface in the bay, or a new bay with `bay
+  start`. For the desk, `docket desk`. It then waits up to 90 seconds for
+  the session to hold the line. When it does not, nothing is closed, and
+  the outcome says the line may not have arrived.
+- When bay cannot tell whether the area has a session (a recorded pane is
+  not live, or an agent surface runs another program), it refuses and
+  starts nothing.
+
+A line that begins with `/` or `!`, or holds a control character or line
+break, is refused. `--from` says who wrote the line; a new session's first
+instruction says so, and only `mike` is presented as Mike's message.
+Messages to one area are given one at a time. `--id` names a message: a
+rerun of an id that was given, or may have arrived, gives nothing, and a
+rerun of one that was not given gives it again. Each change to a message
+is a JSON line in `~/.local/share/bay/area-tell/<area>.log` (`id`, `area`,
+`text`, `from`, `at`, `pid`, `done`, `ok`, `unsure`, `note`, and `attempt`
+while it is being given); a message's state is its last line, and
+messages leave the log after a day. When a run stopped part-way, the next
+run for the area first checks, from the session as found afresh, whether
+that message arrived, and gives it only when it can tell it did not. A
+stopped message sent more than ten minutes ago is never given. The
+status page reads that log. It refuses while
+`~/.config/agent-instructions/area-session.md` is missing. Docket runs it
+with `--from docket` for `docket report` when the area has
+`--start-on-report on`.
+
+An area's session follows that file. It reads the reports items send it
+with `docket reports <area>`, and marks each one with
+`docket handled <area> <id> "<what was done>"`. An item's session tells its
+area about something that needs it, such as being ready for review or
+stalled, with `docket report <item> "<text>"`.
 
 #### `bay docket check [dock/bay...] [--show] [--force]`
 
@@ -1209,35 +1463,53 @@ bay shell --bay home        # shell in dock checkout
 bay agent codex --bay home  # agent in dock checkout
 ```
 
-### Headless review commands
+### Headless round commands
 
 ```sh
 review=$(bay agent codex --headless --brief review.txt)
+round=$(bay agent codex --headless --role implement --brief implement.txt)
+claude_review=$(bay agent claude --headless --brief review.txt)
 bay agent wait "$review" --timeout 10m --print
-bay agent show "$review" --json
+bay agent show "$round" --json
 bay agent ls --all --json
 bay agent stop "$review"
 ```
 
 Start in the current bay or select one with `--bay ID [--dock DOCK]`.
 Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
-`--role` accepts `review`, the default. Reviews take numbers. The
-start command prints the number when the runner publishes its record.
-`wait`, `show`, `ls`, and `stop` are reserved program names under
+`--role` accepts `review` and `implement`. The default is `review`.
+An implement round requires a commit at HEAD and creates its clone
+after the load gate admits it. The start command prints the round
+number when the runner publishes its record.
+`wait`, `show`, `ls`, `stop`, and `bring-back` are reserved program names under
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 
 `wait` prints the result path if a result file exists. With `--print`,
 it prints the file, including a partial result if one exists.
 The exit code is 0 for `done` and 1 for `failed`, `stopped`,
-`broken-off`, or a timeout. `show`, `wait`, and `stop` use the review
-number across the current Bay state. `ls` lists reviews for the current
-bay unless you pass `--all`, which lists the entire state directory. A
-review awaiting its first record reads as `waiting` while its runner
+`broken-off`, or a timeout. For an implement round, `wait` also lists
+commits in the clone that were not brought back. `show`, `wait`,
+`stop` and `bring-back` take the round number, used across the current
+Bay state, or a name: a bare name in the current bay, or `item/name` or
+`item:role/name`. `ls` lists rounds for the current bay, one per line:
+number, state, dock/bay, role, and name (`-` for none). Pass
+`--all` to list the entire state directory. `ls --clones` lists implement
+rounds whose clone is kept, one per line: number, dock/bay, what the
+clone holds (`brought back as <branch>`, `not brought back`,
+`commits off its branch`, `submodule commits`, `uncommitted changes`,
+`no commits`, or `not checked`), and the clone's path. Commits off its
+branch are those that any ref, reflog or HEAD in the clone reaches and
+that neither the round's branch nor the repository holds. Files the
+clone's `.gitignore` excludes are not counted. `bring-back <number>` brings a
+finished round's commits back as `implement/<round>` when the runner
+could not; it refuses while the round runs and once its branch was
+brought back. Bay does not remove clones. A round awaiting its first
+record reads as `waiting` while its runner
 holds its lock or its folder is under 15 seconds old. After that it
 reads as `broken-off` if the runner still has not published a record.
 
-A live runner holds locks on the worktree and its ancestor folders.
+A live review runner holds locks on the worktree and its ancestor folders.
 Bays that share the same state directory share this protection. Closing
 a bay that would remove one of those folders fails, including with
 `--force`. Batch close skips it and continues. Only a running review
@@ -1247,17 +1519,25 @@ folder is in progress". A close whose bay was removed meanwhile prints
 "closed by another close while this one waited" and exits 0. Use
 `bay agent ls --all` to find reviews started from other bays.
 
-The read-only sandbox covers the commands Codex runs for the review.
+The sandbox covers the commands Codex runs for the round.
 Your own Codex configuration, its MCP server commands and its hooks run
 outside that sandbox, as they do in any Codex session.
 
-`stop` prevents a waiting review from starting Codex. For a running
-review, it sends SIGINT to Codex and sends SIGKILL if Codex is still
+`stop` prevents a waiting round from starting Codex. For a running
+round, it sends SIGINT to Codex and sends SIGKILL if Codex is still
 running after 10 seconds. The command waits up to 15 seconds.
 A program Codex started and left running may continue under the
-read-only sandbox. If the runner is killed outright, an unfinished
-review reads as `broken-off`. Codex may run on, and bay allows
-the worktree to close.
+round's sandbox. If the runner is killed while Codex is running, the
+round reads as `broken-off`. Codex may run on, and Bay allows the
+worktree to close. Work from an implement round remains in its clone.
+
+For implement rounds, `show` reports the starting commit and branch,
+whether the starting bay was dirty, the commits made, and whether the
+round's branch still contains its starting commit. It also gives the clone
+path, any uncommitted changes, where HEAD ended if it left the round's
+branch, commits in the clone that were not brought back, and the branch
+brought back or the import error. Bay leaves any existing
+branch of the same name in place.
 
 `show --json` returns one record. `ls --json` returns an array of these
 records. States are `waiting`, `running`, `done`, `failed`, and
@@ -1269,8 +1549,9 @@ records. States are `waiting`, `running`, `done`, `failed`, and
 {
   "number": 12,
   "program": "codex",
-  "role": "review",
+  "role": "implement",
   "model": "example-model",
+  "name": "implementer",
   "dock": "labs",
   "bay_id": "b1001",
   "worktree": "/worktrees/b1001",
@@ -1285,9 +1566,32 @@ records. States are `waiting`, `running`, `done`, `failed`, and
   "brief_path": "/bay-data/headless/reviews/r12/brief",
   "events_path": "/bay-data/headless/reviews/r12/events.jsonl",
   "stderr_path": "/bay-data/headless/reviews/r12/stderr.log",
-  "result_path": "/bay-data/headless/reviews/r12/result.md"
+  "result_path": "/bay-data/headless/reviews/r12/result.md",
+  "base_commit": "0f101112131415161718191a1b1c1d1e1f202122",
+  "base_branch": "feature",
+  "base_dirty": false,
+  "repository": "/repos/example/.git",
+  "clone": "/bay-data/headless/reviews/r12/clone",
+  "result_commit": "1f202122232425262728292a2b2c2d2e2f303132",
+  "head_on_branch": true,
+  "dirty_after": false,
+  "result_branch": "implement/r12"
 }
 ```
+
+The fields from `base_commit` through `clone` are present in implement
+records. A detached starting HEAD gives an empty `base_branch`. Bay
+adds `result_commit`, `head_on_branch`, `head_after`, `stray_commits`,
+`submodule_commits` and `dirty_after` when it reads those values from
+the finished clone. `submodule_commits` lists the paths at which the
+round's branch records a submodule commit that the starting commit does
+not; such commits may exist only in the clone.
+`name` is present when the round was given a name.
+`settings` lists the repository settings copied into the clone, as key
+and value pairs. `result_branch` names the branch if Bay created it.
+`bring_back_error` records why the commits were not brought back, and
+`inspect_error` records an error from reading the finished clone; an
+inspection error alone does not fail the round. After `bay agent bring-back`, these fields show what it found.
 
 ### Global commands
 
@@ -1339,6 +1643,36 @@ Only single-dock recovery reopens the dock's editor. After recovery of every
 dock in a new tmux session, an editor not reopened meanwhile has no window and stays in `bay tree`
 until that dock is recovered or `bay edit --dock` runs in it.
 
+After tmux has restarted and before recovery has saved, the pane and window
+IDs in the record can name panes of other bays. In that time `bay close`
+and `bay surface close` are refused for a bay or surface whose panes bay
+cannot show to be its own: they exit non-zero with an error that begins
+`not closing`, and change neither tmux nor the record. `bay close --all`,
+`--done` and `--clean` list such a bay as skipped. `bay surface new --split`
+opens a window of its own, and a rename leaves tmux window names alone.
+Run `bay recover`, or wait for it to finish, and close again. A bay made
+after the restart can be closed as usual. When tmux does not answer the
+check, the close is refused in the same way and the error says that tmux
+did not answer; try again.
+
+`bay dock close` checks every bay first and is refused, with nothing
+changed, when one is refused. `bay dock close --force` kills the dock's
+session by name; a bay whose panes bay cannot show to be its own is archived
+with `kept: true` and `kept_holds` (what its worktree holds that is nowhere
+else), its worktree and branch are kept, and a line on stderr names it, its
+worktree path and what it holds.
+
+A close kills the panes before it changes the record, and tmux checks each
+pane again as it kills it. When tmux restarts during the close, the kill is
+refused and the record keeps the bay or surface. For `bay close` the
+worktree has already been removed; the error begins `stopped closing` and
+says so. Run `bay close` again once `bay recover` has run: it finds the
+worktree removed and closes the bay without `--force`. A kill that tmux does not answer stops the close in the same way,
+and the error says that the panes may be closed or open. A close run from inside the pane or window it closes changes the
+record first, because the kill ends it; a refused kill then gives a warning
+that no tmux pane was closed. Closing the home bay and `bay dock close`
+also change the record first.
+
 #### `bay doctor`
 
 Health checks: config validity, dock checkout accessibility, agent availability,
@@ -1347,7 +1681,8 @@ in dock checkouts, and (when `[describe]` is enabled) auto-description
 summarizer health: it warns after three consecutive summarizer failures,
 with the last error. It also warns when bay cannot tell whether a dock's
 session is its own, or cannot read tmux's panes, and so leaves the records of
-closed panes in place. If bay descriptions stop appearing, run this first.
+closed panes in place, and when a dock's tmux session is not the one bay
+recorded. If bay descriptions stop appearing, run this first.
 
 #### `bay prepare [id] [--wait] [--timeout DURATION] [--log] [--follow] [--retry] [--kill]`
 
@@ -1383,6 +1718,25 @@ output with `running`, `pid`, `freshness`, `reason`, `monitor`, and
 `current` fields. `freshness` is one of `not_running`, `current`,
 `stale`, `unknown`, or `different_executable`.
 
+`bay monitor stop` returns once the monitor has exited, waiting up to 10
+seconds. A stopping monitor begins no further bay in a cleanup pass. It
+looks at the bay in hand again just before recording its removal, and
+leaves the bay in place if a stop was asked for; checks under way and a
+removal already recorded are finished. If the monitor is still running after
+10 seconds, `stop` exits non-zero and `monitor.pid` stays; a second
+`bay monitor stop` ends the monitor at once. Only one monitor runs at a
+time. A running monitor holds a lock on `monitor.lock` in bay's data
+directory, and `status`, `start` and the automatic start before other
+commands decide by that lock whether a monitor runs. A monitor that
+holds no lock (one from an earlier bay, or on a file system that cannot
+lock files) counts as running while `monitor.pid` and
+`monitor-status.json` name the same live process and that process
+started no later than the status file's `started_at`; without file locks,
+one monitor at a time is not assured. `bay monitor start`
+prints `Monitor already running (pid N)` and starts nothing when one
+runs. `bay monitor stop` with no monitor running exits non-zero with
+`the monitor is not running`.
+
 The monitor started in the background never holds the caller's stdout,
 so capturing a bay command's output (`x=$(bay ls --json)`) returns when
 that command exits. The monitor's error output goes to `monitor.log` in
@@ -1394,12 +1748,21 @@ Waiting detection uses three mechanisms, all feeding into
 
 - **Bell** — `window_bell_flag` set when an agent sends `\a`. Used by
   Claude Code's `PermissionRequest` hook (installed by `bay setup`).
-- **Turn-complete hooks** — `@bay-waiting=1` set by an agent when it
-  finishes a turn. `bay setup` installs Claude's `Stop` hook in
-  `~/.claude/settings.json`, Antigravity's `Stop` hook in
+- **Turn-complete hooks** — `@bay-waiting=1` set on the agent's tmux
+  pane when it finishes a turn. `bay setup` installs Claude's `Stop`
+  hook in `~/.claude/settings.json`, Antigravity's `Stop` hook in
   `~/.gemini/config/hooks.json`, and Codex's `notify` entry in
-  `~/.codex/config.toml`. The flag auto-clears on window focus via the
-  `after-select-window` tmux hook (also installed by `bay setup`).
+  `~/.codex/config.toml`. The mark is removed when the pane comes into a
+  window a client shows (it is selected, its window or session becomes
+  current while it is the current pane, or the current pane is killed),
+  through the `session-window-changed`, `client-session-changed`,
+  `after-select-pane` and `after-kill-pane` tmux hooks (also installed
+  by `bay setup`); when the docket view shows its window; and when Claude
+  receives a prompt, through its `UserPromptSubmit` hook. `last-pane` and
+  selecting the pane that is already current remove nothing. A pane without a mark of its own reads its
+  window's mark, which the pattern-based monitor sets. A bay waits when
+  any of its panes does, and `bay sf go --next-waiting` goes to the pane
+  that waits.
 - **Pattern-based** (fallback) — the monitor matches the last few
   lines of each agent pane against regexes in
   `~/.config/bay/waiting-patterns.txt`. One regex per line; the monitor

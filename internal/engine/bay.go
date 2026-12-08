@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // BayNewOptions are options for creating a new bay.
@@ -43,6 +45,12 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	dock := m.FindDock(dockName)
 	if dock == nil {
 		return nil, fmt.Errorf("unknown dock %q", dockName)
+	}
+
+	if e.ItemOpen != nil && opts.Item != "" {
+		if err := e.ItemOpen(opts.Item, ""); err != nil {
+			return nil, err
+		}
 	}
 
 	// Determine bay type and path.
@@ -258,6 +266,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		Path:              bayPath,
 		Description:       desc,
 		DescriptionSource: descSource,
+		ItemSince:         itemSince(opts.Item),
 		Item:              opts.Item,
 		Role:              opts.Role,
 		LastActive:        time.Now().Unix(),
@@ -330,6 +339,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	if addedBay == nil {
 		return nil, fmt.Errorf("bay at %q not found after creation", bayPath)
 	}
+	for i := range addedBay.Surfaces {
+		e.stampPane(addedBay.ID, &addedBay.Surfaces[i])
+	}
 
 	// Set up git branch if requested. For existing branches the worktree
 	// was already created on the branch; for new branches we create it now.
@@ -354,7 +366,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 				newName := uniqueBayName(dock, bay, abbreviateBranch(opts.Branch))
 				if newName != bay.Name {
 					bay.Name = newName
-					e.updateWindowNames(bay, "")
+					e.updateWindowNames(bayOwner(dock, bay), bay, "")
 				}
 			}
 			return nil
@@ -393,8 +405,27 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 }
 
 type closeBayResult struct {
-	windowIDs   []string
+	windowIDs []string
+	// owner is the dock's session as it was recorded with windowIDs.
+	owner       tmux.Owner
 	dismissDock bool
+}
+
+// killClosed kills what a closed bay had in tmux: the dock's session when
+// the close dismisses the dock, and the bay's windows otherwise. It warns
+// when they are of another session than the bay was recorded in.
+func (e *Engine) killClosed(dockName, bayID string, result closeBayResult) {
+	why := leftNone
+	if result.dismissDock {
+		why = e.killSessionOf(result.owner)
+	} else {
+		keep := e.ensureHomeIfLastWindow
+		if manifest.IsReservedBayID(bayID) {
+			keep = nil
+		}
+		why = e.killWindowsOf(result.owner, result.windowIDs, keep)
+	}
+	e.warnLeftOpen("the bay "+dockName+":"+bayID, dockName, why)
 }
 
 // closeBayState does the safety checks, worktree removal, archive,
@@ -415,12 +446,40 @@ func (e *Engine) closeBayState(dockName, bayID string, force bool) (closeBayResu
 }
 
 func (e *Engine) closeBayStateWithAdditionalClosingWindows(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (closeBayResult, error) {
-	result, err := e.removeBayState(dockName, bayID, force, additionalClosingWindowIDs)
+	return e.closeBayStateConfirmed(dockName, bayID, force, additionalClosingWindowIDs, removal{})
+}
+
+// removal says how a bay is removed, when it is not by a plain close.
+type removal struct {
+	// confirm runs after the safety checks and immediately before anything
+	// is removed. An error from it stops the close. With it, a worktree
+	// with uncommitted files is removed only when losesFiles is set.
+	confirm func() error
+	// agreed says that the person agreed to lose what the bay holds, which
+	// confirm compares with what they were shown, so that nothing else is
+	// checked.
+	agreed, losesFiles bool
+	// gone says that the worktree was removed before.
+	gone bool
+	// killFirst kills the windows of a bay that is not the home bay before
+	// anything is removed, unless this process runs in one of them. keep
+	// and own are then as for killWindowsOf and bayClose.
+	killFirst bool
+	keep      func(session, windowID string)
+	own       func(windowID string) bool
+}
+
+// closeBayStateConfirmed closes a bay's state in the way how says.
+func (e *Engine) closeBayStateConfirmed(dockName, bayID string, force bool, additionalClosingWindowIDs []string, how removal) (closeBayResult, error) {
+	result, err := e.removeBayState(dockName, bayID, force, additionalClosingWindowIDs, how)
 	if err == nil && !manifest.IsReservedBayID(bayID) {
 		e.reportClosed(dockName + "/" + bayID)
 	}
 	return result, err
 }
+
+// forceProbe is how long a forced close waits to learn what it loses.
+var forceProbe = 3 * time.Second
 
 // ErrBayClosedMeanwhile reports that another close removed the bay while
 // this close waited for it.
@@ -472,7 +531,7 @@ func (e *Engine) checkWorktreeClose(bay *manifest.Bay, dock *manifest.Dock) erro
 	return headless.NewStore(e.manifestPath).CheckClose(path)
 }
 
-func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string) (closeBayResult, error) {
+func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalClosingWindowIDs []string, how removal) (closeBayResult, error) {
 	m, err := e.LoadManifest()
 	if err != nil {
 		return closeBayResult{}, err
@@ -495,59 +554,82 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
-	// Safety checks for worktree bays + determine if the branch
-	// is safe to delete after the worktree is removed. The gate is
-	// HasUnpushedCommits, not git's merge-into-default check: a
-	// pushed-but-unmerged PR branch is safe because the work exists on
-	// the remote, and squash-merged/cherry-picked patches are safe
-	// because HasUnpushedCommits treats patch-equivalent commits on the
-	// default branch as landed.
-	branchSafeToDelete := false
-	forceRemoveWorktree := force
-	if bay.Type == manifest.BayTypeWorktree && !force {
-		if _, statErr := os.Stat(bay.Path); statErr == nil {
-			dirty, blockingDirty, err := e.CheckDirtyChanges(bay)
+	// The close lock is taken before the checks: it can wait, and nothing
+	// that waits comes between what the checks and confirm find and the
+	// removal. It refuses the close only when a review is running there.
+	store := headless.NewStore(e.manifestPath)
+	removes := removesWorktree(bay, dock) && !how.gone
+	if removes {
+		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
+			release, err := store.BeginClose(lockPath)
 			if err != nil {
-				return closeBayResult{}, fmt.Errorf("bay %q has uncommitted changes; %w (use --force to override)", bayID, err)
+				return closeBayResult{}, err
 			}
-			if blockingDirty {
-				return closeBayResult{}, fmt.Errorf("bay %q has uncommitted changes (use --force to override)", bayID)
+			defer release()
+			// Another close of this bay may have finished while this
+			// one waited for it. What is checked is the bay as it is now.
+			current, err := e.LoadManifest()
+			if err != nil {
+				return closeBayResult{}, err
 			}
-			if dirty {
-				forceRemoveWorktree = true
+			d := current.FindDock(dockName)
+			if d == nil || d.FindBayByID(bayID) == nil {
+				return closeBayResult{}, fmt.Errorf("bay %q in dock %q: %w", bayID, dockName, ErrBayClosedMeanwhile)
 			}
+			dock, bay = d, d.FindBayByID(bayID)
+		}
+	}
 
-			unpushed, err := e.HasUnlandedCommits(bay)
-			if err != nil {
-				return closeBayResult{}, fmt.Errorf("bay %q: could not verify push status: %w (use --force to override)", bayID, err)
-			}
-			if unpushed {
-				return closeBayResult{}, fmt.Errorf("bay %q has unlanded commits (use --force to override)", bayID)
-			}
-			// Safety checks passed → branch work exists remotely or has landed.
-			if bay.Worktree != nil && bay.Worktree.Branch != "" {
-				branchSafeToDelete = e.branchSafeToDelete(bay, bay.Worktree.Branch)
-			}
+	// The bay's panes are closed by their recorded IDs, so nothing is
+	// changed when they cannot be shown to be the bay's.
+	if err := e.closeRefusal(dock, bay); err != nil {
+		return closeBayResult{}, err
+	}
+
+	// What decides about a removal is not an answer of some seconds ago.
+	e.Git.ForgetRemote()
+
+	// A bay marked for removal whose folder is missing, and whose worktree
+	// git no longer lists, was removed by an earlier close that stopped
+	// before the record changed. It is not removed again.
+	worktree := bay.Type == manifest.BayTypeWorktree
+	gone := how.gone || (worktree && bay.RemovingSince != 0 && worktreeGone(bay.Path) && e.Removed(dock, bay) == nil)
+	removes = removes && !gone
+
+	// Without force, nothing is removed that closing would lose, except
+	// what the person was shown and agreed to. A worktree whose folder is
+	// missing is closed only when git has no record of it either.
+	forceRemoveWorktree := force
+	if worktree && !force && !gone && !how.agreed {
+		if block := e.CloseReason(dock, bay); block != nil {
+			return closeBayResult{}, &LossRefusal{block}
 		}
-	} else if force && bay.Type == manifest.BayTypeWorktree {
-		// Force close: still check if the branch is pushed (best-effort)
-		// so we can clean it up. Don't block the close if the check
-		// fails — just skip the branch delete.
-		if bay.Worktree != nil && bay.Worktree.Branch != "" {
-			if _, statErr := os.Stat(bay.Path); statErr == nil {
-				branchSafeToDelete = e.branchSafeToDelete(bay, bay.Worktree.Branch)
-			}
+		dirty, _, err := e.CheckDirtyChanges(bay)
+		if err != nil && pathExists(bay.Path) {
+			return closeBayResult{}, fmt.Errorf("bay %q: %w", bayID, err)
 		}
+		forceRemoveWorktree = dirty
+	}
+	// Force says what it loses, and loses it.
+	if worktree && force && e.Losing != nil {
+		if losses := e.Losses(dockName, bayID, forceProbe); losses != "" {
+			e.Losing(dockName, bayID, losses)
+		}
+	}
+	branchSafeToDelete, branchLanded := false, false
+	if worktree && !gone && bay.Worktree != nil && bay.Worktree.Branch != "" && pathExists(bay.Path) {
+		branchSafeToDelete, branchLanded = e.branchSafeBy(bay, bay.Worktree.Branch)
 	}
 
 	// Collect window IDs (deduped) the caller should kill once all
 	// manifest state is persisted.
 	windowIDs := windowIDsForBay(bay)
+	owner := bayOwner(dock, bay)
 
 	if bay.Type == manifest.BayTypeHome {
 		closingWindowIDs := append([]string{}, windowIDs...)
 		closingWindowIDs = append(closingWindowIDs, additionalClosingWindowIDs...)
-		dismissDock, err := e.homeCloseWouldDismissDock(dockName, closingWindowIDs)
+		dismissDock, err := e.homeCloseWouldDismissDock(dock, closingWindowIDs)
 		if err != nil {
 			if !force {
 				return closeBayResult{}, err
@@ -575,47 +657,105 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}); err != nil {
 			return closeBayResult{}, err
 		}
-		return closeBayResult{windowIDs: windowIDs, dismissDock: dismissDock}, nil
+		return closeBayResult{windowIDs: windowIDs, owner: owner, dismissDock: dismissDock}, nil
+	}
+
+	if how.confirm != nil {
+		if err := how.confirm(); err != nil {
+			return closeBayResult{}, err
+		}
+		forceRemoveWorktree = how.losesFiles
 	}
 
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
-	if removesWorktree(bay, dock) {
-		// The close lock is taken here, after the slow safety checks. It
-		// refuses the close only when a review is running there.
-		store := headless.NewStore(e.manifestPath)
-		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
-			release, err := store.BeginClose(lockPath)
-			if err != nil {
+	if removes {
+		// The bay is marked before the removal, so that a later close
+		// knows a missing folder as one that this close removed.
+		marked := bay.RemovingSince == 0
+		if marked {
+			if err := e.markRemoving(dockName, bayID, time.Now().Unix()); err != nil {
 				return closeBayResult{}, err
-			}
-			defer release()
-			// Another close of this bay may have finished while this
-			// one waited for it.
-			if current, err := e.LoadManifest(); err == nil {
-				if d := current.FindDock(dockName); d == nil || d.FindBayByID(bayID) == nil {
-					return closeBayResult{}, fmt.Errorf("bay %q in dock %q: %w", bayID, dockName, ErrBayClosedMeanwhile)
-				}
 			}
 		}
 		repoPath := config.ExpandPath(dock.Path)
 		if err := e.Git.RemoveWorktree(repoPath, bay.Path, forceRemoveWorktree); err != nil {
+			if marked && !worktreeGone(bay.Path) {
+				_ = e.markRemoving(dockName, bayID, 0)
+			}
 			if !force {
 				return closeBayResult{}, fmt.Errorf("removing worktree: %w", err)
+			}
+			if _, statErr := os.Lstat(bay.Path); !errors.Is(statErr, fs.ErrNotExist) && e.FolderLeft != nil {
+				e.FolderLeft(dockName, bayID, bay.Path, err)
 			}
 		}
 		// Delete the local branch now that the worktree is gone.
 		// git refuses to delete a branch checked out in a worktree,
-		// so this must come after RemoveWorktree.
+		// so this must come after RemoveWorktree. What the remote holds is
+		// asked again immediately before, from the dock's checkout.
+		if branchSafeToDelete && branchLanded {
+			e.Git.ForgetRemote()
+			landed, err := e.Git.BranchLanded(repoPath, bay.Worktree.Branch)
+			branchSafeToDelete = err == nil && landed
+		}
 		if branchSafeToDelete {
 			_ = e.Git.DeleteBranch(repoPath, bay.Worktree.Branch)
 		}
 		_ = store.RemoveEmptyFolder(dock.EffectiveWorktreeDir())
 	}
 
-	// Archive the bay. Disambiguate name if it already exists
-	// in the archive (same bay closed and recreated before).
+	// The windows are killed after the worktree is removed and before the
+	// bay leaves the record, so that the record keeps a bay whose windows
+	// tmux finds not to be its own. A close that runs in one of them
+	// changes the record first, because the kill ends it.
+	var killed []string
+	if how.killFirst && len(windowIDs) > 0 && !e.runsIn(windowIDs, "") {
+		for _, id := range windowIDs {
+			if how.own != nil && !how.own(id) {
+				continue
+			}
+			if why := e.killWindowsOf(owner, []string{id}, how.keep); why != leftNone {
+				var done []string
+				if removes {
+					done = append(done, "removed its worktree")
+				}
+				if len(killed) > 0 {
+					done = append(done, "closed some of its windows")
+				}
+				return closeBayResult{}, stopped("the bay "+dockName+":"+bayID, dock, why, done)
+			}
+			killed = append(killed, id)
+		}
+	}
+
+	e.archive(dockName, bay)
+
+	// Remove from manifest atomically in case another command updated the dock.
+	if err := e.withManifest(func(m *manifest.Manifest) error {
+		dock := m.FindDock(dockName)
+		if dock == nil {
+			return fmt.Errorf("unknown dock %q", dockName)
+		}
+		// The windows to kill are those the record has now, with the
+		// session it has now. A recovery may have saved other ones since
+		// the bay was read.
+		if now := dock.FindBayByID(bayID); now != nil {
+			windowIDs, owner = windowIDsForBay(now), bayOwner(dock, now)
+		}
+		return dock.RemoveBay(bayID)
+	}); err != nil {
+		return closeBayResult{}, err
+	}
+	windowIDs = slices.DeleteFunc(windowIDs, func(id string) bool { return slices.Contains(killed, id) })
+	return closeBayResult{windowIDs: windowIDs, owner: owner}, nil
+}
+
+// archive records a closed bay in the archive. A bay whose name the
+// archive already has, from an earlier bay of that name, gets a number.
+// The caller sets Kept and KeptHolds on a bay whose worktree it keeps.
+func (e *Engine) archive(dockName string, bay *manifest.Bay) {
 	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
 		archiveDock := archive.FindDock(dockName)
 		if archiveDock == nil {
@@ -634,33 +774,22 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 		return archiveDock.AddBay(archived)
 	}); err != nil {
-		fmt.Fprintf(os.Stderr, "bay: %s:%s closed, but not recorded in the archive: %v\n", dockName, bayID, err)
+		fmt.Fprintf(os.Stderr, "bay: %s:%s closed, but not recorded in the archive: %v\n", dockName, bay.ID, err)
 	}
-
-	// Remove from manifest atomically in case another command updated the dock.
-	if err := e.withManifest(func(m *manifest.Manifest) error {
-		dock := m.FindDock(dockName)
-		if dock == nil {
-			return fmt.Errorf("unknown dock %q", dockName)
-		}
-		return dock.RemoveBay(bayID)
-	}); err != nil {
-		return closeBayResult{}, err
-	}
-	return closeBayResult{windowIDs: windowIDs}, nil
 }
 
 // HasUnlandedCommits reports whether committed work in bay is not safely
-// recoverable from a remote branch, the default branch, or the bay's
-// merged PR. The PR check handles multi-commit squash merges where per-commit
-// patch comparison cannot prove that the old local stack landed.
+// recoverable from a remote branch, the default branch, or the bay's PR
+// merged into the default branch. The PR check handles multi-commit squash
+// merges where per-commit patch comparison cannot prove that the old local
+// stack landed.
 func (e *Engine) HasUnlandedCommits(bay *manifest.Bay) (bool, error) {
 	if bay == nil || manifest.IsHomeBay(bay) || bay.Worktree == nil || bay.Path == "" {
 		return false, nil
 	}
 	unpushed, err := e.Git.HasUnpushedCommits(bay.Path)
 	if err != nil {
-		if e.localHeadInMergedPR(bay) {
+		if e.inMergedPR(bay) {
 			return false, nil
 		}
 		return false, err
@@ -668,7 +797,7 @@ func (e *Engine) HasUnlandedCommits(bay *manifest.Bay) (bool, error) {
 	if !unpushed {
 		return false, nil
 	}
-	if e.localHeadInMergedPR(bay) {
+	if e.inMergedPR(bay) {
 		return false, nil
 	}
 	return true, nil
@@ -678,11 +807,19 @@ func (e *Engine) HasUnlandedCommits(bay *manifest.Bay) (bool, error) {
 // It tests the branch, because HEAD may be detached or on another branch.
 // The merged PR of a bay vouches only for what is checked out.
 func (e *Engine) branchSafeToDelete(bay *manifest.Bay, branch string) bool {
+	safe, _ := e.branchSafeBy(bay, branch)
+	return safe
+}
+
+// branchSafeBy is branchSafeToDelete, and says whether it is safe because of
+// what the remote or the default branch holds, which can change, and not
+// because of a merged PR, which cannot.
+func (e *Engine) branchSafeBy(bay *manifest.Bay, branch string) (safe, landed bool) {
 	if landed, err := e.Git.BranchLanded(bay.Path, branch); err == nil && landed {
-		return true
+		return true, true
 	}
 	isHead, err := e.Git.BranchIsHead(bay.Path, branch)
-	return err == nil && isHead && e.localHeadInMergedPR(bay)
+	return err == nil && isHead && e.inMergedPR(bay), false
 }
 
 func (e *Engine) localHeadInMergedPR(bay *manifest.Bay) bool {
@@ -693,31 +830,30 @@ func (e *Engine) localHeadInMergedPR(bay *manifest.Bay) bool {
 	return err == nil && landed
 }
 
-// HasBlockingDirtyChanges reports whether a worktree has uncommitted changes
-// that normal close must preserve. Dirty changes are allowed only when the
-// full working tree exactly matches a durable ref that bay can recover later.
-func (e *Engine) HasBlockingDirtyChanges(bay *manifest.Bay) (bool, error) {
-	_, blocking, err := e.CheckDirtyChanges(bay)
-	return blocking, err
-}
-
 // CheckDirtyChanges reports whether a worktree is dirty, and whether those
 // dirty changes should block normal close.
 func (e *Engine) CheckDirtyChanges(bay *manifest.Bay) (dirty bool, blocking bool, err error) {
 	if bay == nil || manifest.IsHomeBay(bay) || bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
 		return false, false, nil
 	}
-	dirty, err = e.Git.IsDirty(bay.Path)
+	changes, err := e.Git.Changes(bay.Path, "HEAD")
 	if err != nil {
 		return false, false, fmt.Errorf("checking bay state: %w", err)
 	}
+	dirty = len(changes.Names) > 0
 	if !dirty {
 		return false, false, nil
 	}
 
-	matches, _, err := e.Git.WorktreeMatchesRecoverableRef(bay.Path)
+	matches, ref, err := e.Git.WorktreeMatchesRecoverableRef(bay.Path)
 	if err != nil {
 		return true, true, fmt.Errorf("could not verify changes against recoverable refs: %w", err)
+	}
+	// The local copy of a remote branch outlives the branch.
+	if matches && strings.HasPrefix(ref, "refs/remotes/") {
+		if matches, err = e.Git.Held(bay.Path, ref); err != nil {
+			return true, true, fmt.Errorf("could not verify changes against the remote: %w", err)
+		}
 	}
 	return true, !matches, nil
 }
@@ -858,11 +994,11 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	// (review changes) because it removes the whole worktree. Tidy keeps the
 	// worktree and detaches it, so any dirt would be carried onto the new
 	// base — block on any dirty state instead.
-	dirty, err := e.Git.IsDirty(bay.Path)
+	changes, err := e.Git.Changes(bay.Path, "HEAD")
 	if err != nil {
 		return TidyResult{}, fmt.Errorf("checking bay state: %w", err)
 	}
-	if dirty {
+	if len(changes.Names) > 0 {
 		return TidyResult{}, fmt.Errorf("bay %q has uncommitted changes; commit or stash before tidying", bayID)
 	}
 	// Never strand commits that exist only locally. HasUnlandedCommits
@@ -882,6 +1018,7 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	_ = e.Git.Fetch(repoPath)
 
 	// Asked while the branch is still checked out.
+	e.Git.ForgetRemote()
 	branchSafe := e.branchSafeToDelete(bay, branch)
 	if err := e.Git.CheckoutDetach(bay.Path, "origin/"+defaultBranch); err != nil {
 		return TidyResult{}, fmt.Errorf("detaching worktree: %w", err)
@@ -928,25 +1065,80 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	return TidyResult{DefaultBranch: defaultBranch, DeletedBranch: deletedBranch}, nil
 }
 
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// BayCloseApproved closes a bay whose loss the person was shown and agreed
+// to. content is what LookAt named when they were asked; a bay that
+// holds something else now is not closed.
+func (e *Engine) BayCloseApproved(dockName, bayID, content string) error {
+	confirm := func() error {
+		m, err := e.LoadManifest()
+		if err != nil {
+			return err
+		}
+		dock := m.FindDock(dockName)
+		if dock == nil || dock.FindBayByID(bayID) == nil {
+			return fmt.Errorf("bay %s/%s no longer exists", dockName, bayID)
+		}
+		e.Git.ForgetRemote()
+		now, err := e.LookAt(dock, dock.FindBayByID(bayID))
+		if err != nil {
+			return fmt.Errorf("what closing it would lose could not be checked: %w", err)
+		}
+		if now.Content != content {
+			return errors.New("it has changed since you were asked; ask again")
+		}
+		return nil
+	}
+	if content == "" {
+		return errors.New("nothing was agreed to")
+	}
+	return e.bayClose(dockName, bayID, false, removal{confirm: confirm, agreed: true, losesFiles: true}, nil)
+}
+
 func (e *Engine) BayClose(dockName, bayID string, force bool) error {
-	result, err := e.closeBayState(dockName, bayID, force)
+	return e.bayClose(dockName, bayID, force, removal{}, nil)
+}
+
+// bayClose closes a bay. With own, which is asked immediately before each
+// kill, only the windows it says are the bay's own are killed, and no
+// window is renamed.
+func (e *Engine) bayClose(dockName, bayID string, force bool, how removal, own func(windowID string) bool) error {
+	how.killFirst, how.own, how.keep = true, own, e.ensureHomeIfLastWindow
+	result, err := e.closeBayStateConfirmed(dockName, bayID, force, nil, how)
 	if err != nil {
 		return err
-	}
-	if result.dismissDock {
-		_ = e.Tmux.KillSession(dockName)
-		return nil
 	}
 	// Manifest is saved. Now kill the windows — bay may die mid-call if
 	// it's running in one of these panes, but the user-visible state is
 	// already correct.
-	for _, id := range result.windowIDs {
-		if !manifest.IsReservedBayID(bayID) {
-			e.ensureHomeIfLastWindow(dockName, id)
+	if own == nil || result.dismissDock {
+		e.killClosed(dockName, bayID, result)
+		if result.dismissDock {
+			return nil
 		}
-		_ = e.Tmux.KillWindow(id)
+	} else {
+		keep := e.ensureHomeIfLastWindow
+		if manifest.IsReservedBayID(bayID) {
+			keep = nil
+		}
+		why := leftNone
+		for _, id := range result.windowIDs {
+			if !own(id) {
+				continue
+			}
+			// The tmux command checks the window again as it kills.
+			why = why.or(e.killWindowsOf(result.owner, []string{id}, keep))
+		}
+		e.warnLeftOpen("the bay "+dockName+":"+bayID, dockName, why)
 	}
 
+	if own != nil {
+		return nil
+	}
 	// Re-evaluate tab name lengths now that bay count changed.
 	e.refreshDockWindowNamesByName(dockName)
 	return nil
@@ -966,7 +1158,7 @@ func (e *Engine) BayCloseClean(dockName string, force, dryRun bool, exclude ...s
 // have no branch at all.
 func (e *Engine) BayCloseDone(dockName string, force, dryRun bool, exclude ...string) ([]string, []string, error) {
 	return e.bayCloseBatch(dockName, force, dryRun, func(bay *manifest.Bay, dn string) string {
-		if bay.Worktree != nil && bay.Worktree.Branch != "" && !bay.IsMerged() && !e.localHeadInMergedPR(bay) {
+		if bay.Worktree != nil && bay.Worktree.Branch != "" && !bay.IsMerged() && !e.inMergedPR(bay) {
 			return "pending"
 		}
 		return ""
@@ -1007,7 +1199,7 @@ func (e *Engine) BayCloseAllWouldDismissDock(dockName string) (bool, error) {
 	if !hasHome {
 		return false, nil
 	}
-	return e.homeCloseWouldDismissDock(dockName, closingWindowIDs)
+	return e.homeCloseWouldDismissDock(dock, closingWindowIDs)
 }
 
 // bayCloseBatch is the shared implementation for batch-close operations.
@@ -1076,12 +1268,8 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 				continue
 			}
 			if bay != nil && bay.Path != "" && !force {
-				if dirty, err := e.HasBlockingDirtyChanges(bay); err == nil && dirty {
-					skipped = append(skipped, label+" (dirty)")
-					continue
-				}
-				if unpushed, err := e.HasUnlandedCommits(bay); err == nil && unpushed {
-					skipped = append(skipped, label+" (unlanded)")
+				if block := e.CloseReason(m.FindDock(t.dock), bay); block != nil {
+					skipped = append(skipped, label+" ("+(&LossRefusal{block}).Error()+")")
 					continue
 				}
 			}
@@ -1094,30 +1282,27 @@ func (e *Engine) bayCloseBatch(dockName string, force, dryRun bool, skip baySkip
 	// closeBayState performs the dirty/unlanded safety checks, so
 	// dirty bays are naturally skipped (added to skipped list).
 	type pendingKill struct {
-		dock      string
-		windowIDs []string
+		dock, id string
+		result   closeBayResult
 	}
 	var pending []pendingKill
 	flush := e.batchClosed()
 	for _, t := range targets {
 		label := t.dock + ":" + t.id
-		result, closeErr := e.closeBayState(t.dock, t.id, force)
+		result, closeErr := e.closeBayStateConfirmed(t.dock, t.id, force, nil, removal{killFirst: true, keep: e.ensureHomeIfLastWindow})
 		if closeErr != nil {
 			skipped = append(skipped, label+" ("+closeErr.Error()+")")
 			continue
 		}
 		closed = append(closed, label)
-		pending = append(pending, pendingKill{dock: t.dock, windowIDs: result.windowIDs})
+		pending = append(pending, pendingKill{dock: t.dock, id: t.id, result: result})
 	}
 	flush()
 
 	// Second pass: kill tmux windows. Safe to die at any point — every
 	// closed-bay's manifest entry is already persisted.
 	for _, p := range pending {
-		for _, id := range p.windowIDs {
-			e.ensureHomeIfLastWindow(p.dock, id)
-			_ = e.Tmux.KillWindow(id)
-		}
+		e.warnLeftOpen("the bay "+p.dock+":"+p.id, p.dock, e.killWindowsOf(p.result.owner, p.result.windowIDs, e.ensureHomeIfLastWindow))
 	}
 	return closed, skipped, nil
 }
@@ -1175,13 +1360,8 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 				continue
 			}
 			if bay != nil && !manifest.IsHomeBay(bay) && bay.Path != "" && !force {
-				if dirty, err := e.HasBlockingDirtyChanges(bay); err == nil && dirty {
-					skipped = append(skipped, label+" (dirty)")
-					nonHomeSkipped[t.dock] = true
-					continue
-				}
-				if unpushed, err := e.HasUnlandedCommits(bay); err == nil && unpushed {
-					skipped = append(skipped, label+" (unlanded)")
+				if block := e.CloseReason(m.FindDock(t.dock), bay); block != nil {
+					skipped = append(skipped, label+" ("+(&LossRefusal{block}).Error()+")")
 					nonHomeSkipped[t.dock] = true
 					continue
 				}
@@ -1192,9 +1372,8 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 	}
 
 	type pendingKill struct {
-		dock        string
-		windowIDs   []string
-		dismissDock bool
+		dock, id string
+		result   closeBayResult
 	}
 	var pending []pendingKill
 	closingByDock := map[string][]string{}
@@ -1213,7 +1392,7 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 			closeForce = force || forceHomeDismiss
 			additionalClosing = closingByDock[t.dock]
 		}
-		result, closeErr := e.closeBayStateWithAdditionalClosingWindows(t.dock, t.id, closeForce, additionalClosing)
+		result, closeErr := e.closeBayStateConfirmed(t.dock, t.id, closeForce, additionalClosing, removal{killFirst: true})
 		if closeErr != nil {
 			skipped = append(skipped, label+" ("+closeErr.Error()+")")
 			if !t.home {
@@ -1222,45 +1401,45 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 			continue
 		}
 		closed = append(closed, label)
-		pending = append(pending, pendingKill{dock: t.dock, windowIDs: result.windowIDs, dismissDock: result.dismissDock})
+		pending = append(pending, pendingKill{dock: t.dock, id: t.id, result: result})
 		closingByDock[t.dock] = append(closingByDock[t.dock], result.windowIDs...)
 	}
 	flush()
 
 	currentWindowID, _ := e.Tmux.CurrentWindowID()
-	dismissDocks := map[string]bool{}
+	dismissOwner := map[string]tmux.Owner{}
 	for _, p := range pending {
-		if p.dismissDock {
-			dismissDocks[p.dock] = true
+		if p.result.dismissDock {
+			dismissOwner[p.dock] = p.result.owner
+		}
+	}
+	warned := map[string]bool{}
+	warn := func(what, dock string, why left) {
+		if why != leftNone && !warned[what] {
+			warned[what] = true
+			e.warnLeftOpen(what, dock, why)
 		}
 	}
 	killedSessions := map[string]bool{}
-	type delayedKill struct {
-		dock     string
-		windowID string
-	}
-	var currentKills []delayedKill
+	// The window this process runs in is killed last, because killing it
+	// ends the process.
+	var currentKills []pendingKill
 	for _, p := range pending {
-		if dismissDocks[p.dock] {
+		if o, dismiss := dismissOwner[p.dock]; dismiss {
 			if !killedSessions[p.dock] {
-				_ = e.Tmux.KillSession(p.dock)
 				killedSessions[p.dock] = true
+				warn("the dock "+p.dock, p.dock, e.killSessionOf(o))
 			}
 			continue
 		}
-		for _, id := range p.windowIDs {
-			if id == currentWindowID {
-				currentKills = append(currentKills, delayedKill{dock: p.dock, windowID: id})
-				continue
-			}
-			_ = e.Tmux.KillWindow(id)
+		others := slices.DeleteFunc(slices.Clone(p.result.windowIDs), func(id string) bool { return id == currentWindowID })
+		if len(others) != len(p.result.windowIDs) {
+			currentKills = append(currentKills, p)
 		}
+		warn("the bay "+p.dock+":"+p.id, p.dock, e.killWindowsOf(p.result.owner, others, nil))
 	}
-	for _, k := range currentKills {
-		if dismissDocks[k.dock] {
-			continue
-		}
-		_ = e.Tmux.KillWindow(k.windowID)
+	for _, p := range currentKills {
+		warn("the bay "+p.dock+":"+p.id, p.dock, e.killWindowsOf(p.result.owner, []string{currentWindowID}, nil))
 	}
 	return closed, skipped, nil
 }
@@ -1295,7 +1474,7 @@ func (e *Engine) BayUpdate(dockName, bayID string, branch, pr *string) error {
 		}
 
 		if nameChanged {
-			e.updateWindowNames(bay, "")
+			e.updateWindowNames(bayOwner(dock, bay), bay, "")
 		}
 
 		return nil
@@ -1366,7 +1545,7 @@ func (e *Engine) BayRename(dockName, bayID, newName string) error {
 
 		bay.Name = newName
 		bay.LastActive = time.Now().Unix()
-		e.updateWindowNames(bay, "")
+		e.updateWindowNames(bayOwner(dock, bay), bay, "")
 
 		return nil
 	})
@@ -1724,7 +1903,7 @@ func bayWindowLabel(bay *manifest.Bay) string {
 //
 // When primaryLabel is empty and no compact label is available, falls back to
 // the bay's ID so the tab still has a stable label.
-func (e *Engine) updateWindowNames(bay *manifest.Bay, primaryLabel string) {
+func (e *Engine) updateWindowNames(owner tmux.Owner, bay *manifest.Bay, primaryLabel string) {
 	if primaryLabel == "" {
 		primaryLabel = bayWindowLabel(bay)
 	}
@@ -1742,9 +1921,9 @@ func (e *Engine) updateWindowNames(bay *manifest.Bay, primaryLabel string) {
 	for _, s := range bay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" && !seen[s.Tmux.WindowID] {
 			if s.Tmux.LayoutGroup <= 1 {
-				_ = e.Tmux.RenameWindow(s.Tmux.WindowID, primaryLabel)
+				_, _ = e.Tmux.RenameWindowOf(owner, s.Tmux.WindowID, primaryLabel)
 			} else if surfName := firstInGroup[s.Tmux.LayoutGroup]; surfName != "" {
-				_ = e.Tmux.RenameWindow(s.Tmux.WindowID, ":"+surfName)
+				_, _ = e.Tmux.RenameWindowOf(owner, s.Tmux.WindowID, ":"+surfName)
 			}
 			seen[s.Tmux.WindowID] = true
 		}
@@ -1801,7 +1980,7 @@ func (e *Engine) refreshDockWindowNames(dock *manifest.Dock) {
 		if truncate {
 			name = TruncateBayCompactLabelWithSiblings(bay, maxLen, commonPrefixes[i])
 		}
-		e.updateWindowNames(bay, name)
+		e.updateWindowNames(bayOwner(dock, bay), bay, name)
 	}
 }
 
@@ -2067,4 +2246,21 @@ func findBayByPath(dock *manifest.Dock, path string) *manifest.Bay {
 		}
 	}
 	return nil
+}
+
+// markRemoving sets, or with 0 clears, the time at which the bay's worktree
+// removal began.
+func (e *Engine) markRemoving(dockName, bayID string, at int64) error {
+	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+		dock := m.FindDock(dockName)
+		if dock == nil {
+			return false, nil
+		}
+		bay := dock.FindBayByID(bayID)
+		if bay == nil || bay.RemovingSince == at {
+			return false, nil
+		}
+		bay.RemovingSince = at
+		return true, nil
+	})
 }

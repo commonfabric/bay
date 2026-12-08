@@ -3,9 +3,11 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
@@ -33,6 +35,7 @@ type SurfaceInfo struct {
 	Status  string `json:"status"`
 
 	Session *manifest.AgentSession `json:"session,omitempty"`
+	State   string                 `json:"state,omitempty"` // the lifecycle state the agent in the surface set
 }
 
 // BayInfo holds summary information about a bay.
@@ -309,30 +312,64 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 		bayIDs = append(bayIDs, bay.ID)
 	}
 
+	// Every bay is checked before any is closed, so that a refusal leaves
+	// the dock as it was. A review running in a bay refuses even a forced
+	// close.
+	for _, bayID := range bayIDs {
+		if err := e.checkWorktreeClose(dock.FindBayByID(bayID), dock); err != nil {
+			return fmt.Errorf("bay %q: %w", bayID, err)
+		}
+	}
+	if !force {
+		for _, bayID := range bayIDs {
+			bay := dock.FindBayByID(bayID)
+			if err := e.closeRefusal(dock, bay); err != nil {
+				return fmt.Errorf("bay %q: %w", bayID, err)
+			}
+			if bay.Type != manifest.BayTypeWorktree {
+				continue
+			}
+			if block := e.CloseReason(dock, bay); block != nil {
+				return fmt.Errorf("bay %q: %w", bayID, &LossRefusal{block})
+			}
+		}
+	}
+
 	// Manifest pass: archive + remove each bay. On the success
 	// path we discard the returned window IDs because DockCloseFinish
 	// kills every window in the session. On a
 	// failure mid-loop we use them to kill just the windows
 	// for bays that *were* removed from the manifest, so we don't
 	// leave orphaned tmux windows with no manifest reference.
-	var killedWindowIDs []string
+	var removed []closeBayResult
+	var closed []string
 	flush := e.batchClosed()
 	for _, bayID := range bayIDs {
 		result, err := e.closeBayState(name, bayID, force)
+		var refused *NotOwnerError
+		if force && errors.As(err, &refused) {
+			// The session is killed by name below. The bay's worktree
+			// and branch are kept.
+			e.keepRefused(dock, bayID)
+			continue
+		}
 		if err != nil {
 			if !force || errors.Is(err, headless.ErrCloseBlocked) {
 				flush()
 				// Sync tmux state with the manifest mutations we already
 				// did before bailing out — otherwise the bays we
 				// closed earlier in the loop would have orphan windows.
-				for _, id := range killedWindowIDs {
-					e.ensurePlaceholderIfLastWindow(name, id)
-					_ = e.Tmux.KillWindow(id)
+				for _, r := range removed {
+					e.killWindowsOf(r.owner, r.windowIDs, e.ensurePlaceholderIfLastWindow)
+				}
+				if len(closed) > 0 {
+					return fmt.Errorf("closed %s, then stopped at bay %q: %w", strings.Join(closed, ", "), bayID, err)
 				}
 				return fmt.Errorf("bay %q: %w", bayID, err)
 			}
 		}
-		killedWindowIDs = append(killedWindowIDs, result.windowIDs...)
+		removed = append(removed, result)
+		closed = append(closed, bayID)
 	}
 	flush()
 
@@ -354,6 +391,35 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	_ = os.RemoveAll(filepath.Join(filepath.Dir(e.manifestPath), "logs", name))
 
 	return nil
+}
+
+// keepRefused archives a bay that a forced dock close could not close, and
+// says where its worktree and branch are kept. The dock's removal from the
+// record removes the bay.
+func (e *Engine) keepRefused(dock *manifest.Dock, bayID string) {
+	found := dock.FindBayByID(bayID)
+	if found == nil {
+		return
+	}
+	bay := *found
+	kept := "is archived"
+	if bay.Type == manifest.BayTypeWorktree && bay.Path != "" {
+		bay.Kept = true
+		bay.KeptHolds = e.Losses(dock.Name, bayID, forceProbe)
+		kept = "is archived, and its worktree " + bay.Path + " is kept"
+		if bay.Worktree != nil && bay.Worktree.Branch != "" {
+			kept += " with the branch " + bay.Worktree.Branch
+		}
+		if bay.KeptHolds != "" {
+			kept += ". It holds " + bay.KeptHolds
+		}
+	}
+	e.archive(dock.Name, &bay)
+	var w io.Writer = os.Stderr
+	if e.Stderr != nil {
+		w = e.Stderr
+	}
+	fmt.Fprintf(w, "bay: %s:%s %s. bay could not tell which tmux panes are its own, so it did not close it as it closes a bay.\n", dock.Name, bayID, kept)
 }
 
 // DockCloseFinish kills the dock's tmux session and its windows. Errors
@@ -434,7 +500,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 		Description:  bay.Description,
 		Item:         bay.Item,
 		Role:         bay.Role,
-		State:        bay.State,
+		State:        bayState(bay),
 		Type:         string(bay.Type),
 		Path:         bay.Path,
 		Branch:       branch,
@@ -466,6 +532,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 			Backend: string(s.Backend),
 			Status:  manifest.SyncStatusOK,
 			Session: s.Session,
+			State:   s.State,
 		}
 		if s.Agent != nil {
 			sInfo.Agent = *s.Agent
@@ -521,4 +588,10 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 	info := e.buildBayInfo(bay, agent, waitingWindows)
 	e.markEnded(&info)
 	return &info, nil
+}
+
+// bayState returns the bay's worked-out lifecycle state.
+func bayState(bay *manifest.Bay) string {
+	word, _ := bay.WorkState()
+	return word
 }

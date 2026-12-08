@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -261,7 +262,7 @@ func checkBranch(ask docket.StartAsk) branchResult {
 // asks nothing of the network. A merge that conflicts counts as a change.
 func unmergedBranch(repo, branch string) bool {
 	run := func(args ...string) (string, error) {
-		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
+		out, err := git.Command(context.Background(), append([]string{"-C", repo}, args...)...).Output()
 		return strings.TrimSpace(string(out)), err
 	}
 	ref := ""
@@ -347,6 +348,46 @@ func startPrompt(item string) string {
 		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item)
 }
 
+// areaRoleFile is the role every area's session follows.
+const areaRoleFile = "~/.config/agent-instructions/area-session.md"
+
+// areaPrompt is the first instruction of the agent started on an area. A
+// message is given with who it is from (fromMike, fromDocket or
+// fromAgent), or is "" when there is none.
+func areaPrompt(area, message, from string) string {
+	text := fmt.Sprintf("You are the session of the docket area %s. Read %s and follow it. "+
+		"Run `docket show %s` and `docket reports %s` (a docket without the reports command has no reports to show), "+
+		"and start from the area's record. ", area, areaRoleFile, area, area)
+	switch {
+	case message == "":
+		return text + "Then say in a few lines where the area stands and what waits on Mike."
+	case from == fromMike:
+		return text + "Then answer Mike's message, which he typed on the area's status page: " + message
+	case from == fromDocket:
+		return text + "Then act on this notice from docket: " + message
+	}
+	return text + "Then answer this message, which another session sent and Mike did not write: " + message
+}
+
+// hasAreaRole reports whether the role file for an area's session exists.
+func hasAreaRole() bool {
+	_, err := os.Stat(config.ExpandPath(areaRoleFile))
+	return err == nil
+}
+
+// firstPrompt is the first instruction of the agent started on item, and
+// a note to print when the instruction is not the one item's kind calls
+// for.
+func firstPrompt(item docket.Item, hasRole bool) (prompt, note string) {
+	if item.Kind != "area" {
+		return startPrompt(item.Name), ""
+	}
+	if !hasRole {
+		return startPrompt(item.Name), fmt.Sprintf("%s is missing, so the session on the area %s is given an item's first instruction.", areaRoleFile, item.Name)
+	}
+	return areaPrompt(item.Name, "", ""), ""
+}
+
 // item returns the item with the given name or old name.
 func (s starter) item(name string) (docket.Item, error) {
 	items, err := docket.LoadItems(s.stateDir)
@@ -371,20 +412,30 @@ func (s starter) show(name string) error {
 	if err != nil {
 		return err
 	}
+	prompt, note := firstPrompt(item, hasAreaRole())
+	if note != "" {
+		fmt.Fprintln(s.out, note)
+	}
 	fmt.Fprintf(s.out, "An agent started with `bay start %s` is given this instruction:\n\n%s\n\nThe record it reads:\n\n%s\n",
-		item.Name, startPrompt(item.Name), strings.TrimSpace(string(record)))
+		item.Name, prompt, strings.TrimSpace(string(record)))
 	return nil
 }
 
 // start creates the item's bay and starts an agent in it. A bay recorded
 // under an old name of the item counts as the item's.
 func (s starter) start(name, dock, agent, branch string) error {
+	return s.startWith(name, dock, agent, branch, "")
+}
+
+// startWith is start with the given first instruction, or the one the
+// item's kind calls for when prompt is "".
+func (s starter) startWith(name, dock, agent, branch, prompt string) error {
 	item, err := s.item(name)
 	if err != nil {
 		return err
 	}
 	if item.Status != "open" {
-		return fmt.Errorf("item %s is closed", item.Name)
+		return fmt.Errorf("docket item %s is closed; reopen it first: docket reopen %s", item.Name, item.Name)
 	}
 	m, err := s.eng.LoadManifest()
 	if err != nil {
@@ -396,7 +447,13 @@ func (s starter) start(name, dock, agent, branch string) error {
 			return fmt.Errorf("item %s already has a bay, %s; open an agent there, or start a second session with --role", item.Name, b.Ref)
 		}
 	}
-	prompt := startPrompt(item.Name)
+	if prompt == "" {
+		var note string
+		prompt, note = firstPrompt(item, hasAreaRole())
+		if note != "" {
+			fmt.Fprintln(s.out, note)
+		}
+	}
 	if branch != "" {
 		d := m.FindDock(dock)
 		if d == nil {

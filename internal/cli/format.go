@@ -385,12 +385,15 @@ func descField(desc string, strMax int, short bool) metaCol {
 // surfaceMetaCols returns fixed-position columns for surface metadata.
 // Column positions: 0=type, 1=agent, 2=command, 3=sync.
 func surfaceMetaCols(s engine.SurfaceInfo, long, short bool) []metaCol {
-	cols := make([]metaCol, 4)
+	cols := make([]metaCol, 5)
 	cols[0] = metaField("ty", s.Type, short)
 	cols[1] = metaField("ag", s.Agent, short)
 	cols[2] = metaField("cm", truncateCommand(s.Command), short)
 	if s.Status != "" && s.Status != manifest.SyncStatusOK {
 		cols[3] = metaField("sy", s.Status, short)
+	}
+	if s.State != "" {
+		cols[4] = metaField("st", manifest.StateMarkOf(s.State)+" "+s.State, short)
 	}
 	return cols
 }

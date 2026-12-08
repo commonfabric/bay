@@ -16,7 +16,7 @@ import (
 
 func TestStart(t *testing.T) {
 	f := newSpinoffFixture(t)
-	if err := f.start("over", "labs", "", ""); err == nil {
+	if err := f.start("over", "labs", "", ""); err == nil || !strings.Contains(err.Error(), "docket reopen over") {
 		t.Error("started a closed item")
 	}
 	if err := f.start("nothing", "labs", "", ""); err == nil {
@@ -463,6 +463,42 @@ func TestStartPromptContinuesTheWork(t *testing.T) {
 	for _, want := range []string{"docket show search", "continue the work", "docket decided", "a design decision the record does not settle, a trial, or a problem that blocks the work"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("an item's first instruction lacks %q", want)
+		}
+	}
+}
+
+func TestFirstPromptByKind(t *testing.T) {
+	goal := docket.Item{Name: "search", Kind: "goal"}
+	area := docket.Item{Name: "tooling", Kind: "area"}
+
+	prompt, note := firstPrompt(goal, true)
+	if prompt != startPrompt("search") || note != "" {
+		t.Errorf("goal: %q, %q", prompt, note)
+	}
+	prompt, note = firstPrompt(area, true)
+	if prompt != areaPrompt("tooling", "", "") || note != "" {
+		t.Errorf("area with role: %q, %q", prompt, note)
+	}
+	for _, want := range []string{areaRoleFile, "docket show tooling", "docket reports tooling", "what waits on Mike"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("an area's first instruction lacks %q", want)
+		}
+	}
+
+	prompt, note = firstPrompt(area, false)
+	if prompt != startPrompt("tooling") || !strings.Contains(note, areaRoleFile) {
+		t.Errorf("area without role: %q, %q", prompt, note)
+	}
+}
+
+func TestAreaPromptSaysWhoTheMessageIsFrom(t *testing.T) {
+	for _, c := range []struct{ from, want string }{
+		{fromMike, "Then answer Mike's message, which he typed on the area's status page: what is stalled?"},
+		{fromDocket, "Then act on this notice from docket: what is stalled?"},
+		{fromAgent, "Then answer this message, which another session sent and Mike did not write: what is stalled?"},
+	} {
+		if prompt := areaPrompt("tooling", "what is stalled?", c.from); !strings.HasSuffix(prompt, c.want) {
+			t.Errorf("from %s: %q", c.from, prompt)
 		}
 	}
 }

@@ -231,7 +231,9 @@ bay agent wait "$review" --print
 ```
 
 Reviews take numbers such as `r12`, unique within your Bay state
-directory. The first command prints the number and returns while the
+directory. You can also name one, as in `bay agent codex reviewer
+--headless --brief review.txt`, and then use `reviewer` or
+`my-item/reviewer` in place of the number. The first command prints the number and returns while the
 review runs outside tmux. Use `bay agent show "$review"` to see its
 status and files.
 
@@ -240,6 +242,28 @@ may continue under the read-only sandbox. If the runner is killed
 outright, the review shows as broken off. Codex may run on, and bay
 allows you to close the worktree. Folder protection applies to bays
 that share your Bay state directory (`XDG_DATA_HOME`).
+
+To ask Codex to implement a change, put your instructions in
+`implement.txt` and ask it to commit its work.
+
+```sh
+round=$(bay agent codex --headless --role implement --brief implement.txt)
+bay agent wait "$round" --print
+bay agent show "$round"
+```
+
+This round starts from your bay's committed HEAD. Codex can write to its
+clone, including the clone's `.git` folder. Its repository writes are
+limited to that clone, and uncommitted files in your bay stay in the bay.
+You can close or tidy the bay while the round runs. If the round changes
+the tip of its branch, Bay brings it back as a new branch such as
+`implement/r12`.
+
+`show` gives you the commit list, the branch name or import error, and the
+clone path. Bay keeps clones at `headless/reviews/<round>/clone` beside
+the manifest in its state directory. Treat the clone as the round's and
+inspect it before running Git there. Hooks and configuration written
+during the round can run code on later Git commands.
 
 ## 6. Inspect
 
@@ -288,7 +312,7 @@ the default branch as an equivalent patch, bay also deletes the local
 git branch — no stale branches left behind. For review bays where PR
 code was applied as dirty files, bay can still close when the whole
 worktree exactly matches a recoverable git ref. Use `--force`
-to skip the safety checks.
+to close it anyway; bay then says what is lost.
 
 Closing an *individual* agent surface (`bay sf close agent`) prompts for
 confirmation, since agents carry valuable conversation context. Use

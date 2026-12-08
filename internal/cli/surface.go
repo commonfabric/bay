@@ -72,6 +72,7 @@ type surfaceNewOpts struct {
 	Command  string // for SurfaceTypeCmd
 	Name     string // surface display name; defaults derived from Type
 	SplitDir string
+	Prompt   string // for SurfaceTypeAgent: the first instruction, or ""
 }
 
 // validateSurfaceName rejects names containing a colon. Users who type
@@ -129,6 +130,7 @@ func runSurfaceNew(eng *engine.Engine, dockName, bayName string, opts surfaceNew
 		Agent:    agent,
 		Command:  opts.Command,
 		SplitDir: opts.SplitDir,
+		Prompt:   opts.Prompt,
 	})
 }
 
@@ -198,17 +200,17 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 		if err != nil {
 			return fmt.Errorf("not in a tmux session")
 		}
-		return eng.DockSurfaceClose(session, sfName)
+		return showNotOwner(eng, eng.DockSurfaceClose(session, sfName))
 	}
 
-	dockName, bayName, sName, err := resolveSurfaceArgOrSelf(eng, args[0], bayFlag, dockFlag)
+	dockName, bayName, sName, err := resolveSurfaceToRemove(eng, args[0], bayFlag, dockFlag, force)
 	if err != nil {
 		return err
 	}
 
 	// bayName == "" means this resolved to a dock surface (via self).
 	if bayName == "" {
-		return eng.DockSurfaceClose(dockName, sName)
+		return showNotOwner(eng, eng.DockSurfaceClose(dockName, sName))
 	}
 
 	// Two protections, neither of which fires with --force:
@@ -247,13 +249,13 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 				}
 			}
 		case len(bay.Surfaces) == 1 && shouldConfirmLastSurfaceClose():
-			if msg, err := lastSurfaceCloseRefusal(eng, bay); err != nil {
+			if msg, err := lastSurfaceCloseRefusal(eng, dockName, bay); err != nil {
 				return err
 			} else if msg != "" {
 				notifyFor(eng, msg, 5000)
 				return nil
 			}
-			if !confirmLastSurfaceClose(eng.Tmux.DisplayMessage, dockName, bayName) {
+			if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bayName) {
 				return nil
 			}
 		case s.Type == manifest.SurfaceTypeAgent:
@@ -264,32 +266,15 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 		}
 	}
 
-	return eng.SurfaceClose(dockName, bayName, sName, closeForce)
+	return showNotOwner(eng, eng.SurfaceClose(dockName, bayName, sName, closeForce))
 }
 
-func lastSurfaceCloseRefusal(eng *engine.Engine, bay *manifest.Bay) (string, error) {
+func lastSurfaceCloseRefusal(eng *engine.Engine, dockName string, bay *manifest.Bay) (string, error) {
 	if bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
 		return "", nil
 	}
-	if _, statErr := os.Stat(bay.Path); statErr != nil {
-		return "", nil
-	}
-
-	dirty, err := eng.HasBlockingDirtyChanges(bay)
-	if err != nil {
-		return "", err
-	}
-	label := engine.BayCompactLabel(bay)
-	if dirty {
-		return fmt.Sprintf("%s: bay kept (local changes may be work in progress). Option+Shift+W discards changes and closes.", label), nil
-	}
-
-	unpushed, err := eng.HasUnlandedCommits(bay)
-	if err != nil {
-		return "", fmt.Errorf("bay %q: could not verify push status: %w (use --force to override)", label, err)
-	}
-	if unpushed {
-		return fmt.Sprintf("%s: bay kept (unlanded commits). Option+Shift+W closes anyway (commits stay on the branch).", label), nil
+	if losses := eng.Losses(dockName, bay.ID, tapProbe); losses != "" {
+		return fmt.Sprintf("%s: bay kept: closing it loses %s. Option+Shift+W closes it anyway.", engine.BayCompactLabel(bay), losses), nil
 	}
 	return "", nil
 }
@@ -388,14 +373,33 @@ func notify(eng *engine.Engine, msg string) {
 	notifyFor(eng, msg, 2500)
 }
 
+// showNotOwner puts a close that was refused on the tmux message line, where
+// a close made from a key is seen. It returns err.
+func showNotOwner(eng *engine.Engine, err error) error {
+	var refused *engine.NotOwnerError
+	if errors.As(err, &refused) {
+		_ = eng.Tmux.DisplayMessageAsync(refused.Short(), 5000)
+	}
+	return err
+}
+
 func notifyFor(eng *engine.Engine, msg string, durationMs int) {
-	_ = eng.Tmux.DisplayMessageAsync(msg, durationMs)
+	_ = eng.Tmux.DisplayMessageAsync(tmuxText(msg), durationMs)
 	fmt.Fprintln(os.Stderr, msg)
 }
 
-func homeCloseFlash(eng *engine.Engine) flashFunc {
+// tmuxFlash shows a message in tmux.
+func tmuxFlash(eng *engine.Engine) flashFunc {
 	return func(msg string, durationMs int) error {
-		_ = eng.Tmux.DisplayMessage(msg, durationMs)
+		return eng.Tmux.DisplayMessage(tmuxText(msg), durationMs)
+	}
+}
+
+// homeCloseFlash shows a message in tmux and on stderr.
+func homeCloseFlash(eng *engine.Engine) flashFunc {
+	show := tmuxFlash(eng)
+	return func(msg string, durationMs int) error {
+		_ = show(msg, durationMs)
 		fmt.Fprintln(os.Stderr, msg)
 		return nil
 	}
@@ -687,8 +691,8 @@ func surfaceGo(eng *engine.Engine, args []string, nextWaiting bool) error {
 	}
 
 	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingWindows, _ := eng.Tmux.WaitingOrBellWindowIDs(dockName)
-	entries := nav.CollectSurfaces(bay, currentPaneID, waitingWindows)
+	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) == 0 {
 		return nil
@@ -738,8 +742,8 @@ func surfaceCycle(eng *engine.Engine, forward bool) error {
 	}
 
 	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingWindows, _ := eng.Tmux.WaitingOrBellWindowIDs(dockName)
-	entries := nav.CollectSurfaces(bay, currentPaneID, waitingWindows)
+	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) < 2 {
 		return nil
@@ -759,17 +763,28 @@ func surfaceCycle(eng *engine.Engine, forward bool) error {
 
 // focusSurface switches focus to a surface and records it as last-focused.
 func focusSurface(eng *engine.Engine, entry *nav.SurfaceEntry, dockName, bayName string) error {
-	if entry.WindowID != "" {
-		if err := eng.Tmux.SelectWindow(dockName, entry.WindowID); err != nil {
-			return err
-		}
-	}
-	if entry.PaneID != "" {
-		if err := eng.Tmux.SelectPane(entry.PaneID); err != nil {
-			return err
-		}
+	if err := selectWindowAndPane(eng, dockName, entry.WindowID, entry.PaneID); err != nil {
+		return err
 	}
 	_ = eng.SetLastFocused(dockName, bayName, entry.ID)
+	return nil
+}
+
+// selectWindowAndPane makes the pane current in its window, then the window
+// current in the session. Either may be empty. The pane is selected first:
+// selecting the window first would make its current pane seen and remove
+// that pane's waiting mark, though the person is taken to another pane.
+func selectWindowAndPane(eng *engine.Engine, session, windowID, paneID string) error {
+	if paneID != "" {
+		if err := eng.Tmux.SelectPane(paneID); err != nil {
+			return err
+		}
+	}
+	if windowID != "" {
+		if err := eng.Tmux.SelectWindow(session, windowID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

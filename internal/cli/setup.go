@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -323,7 +324,7 @@ var bayKeybindings = []bayKeybinding{
 
 	// Utility
 	{key: "M-w", cmd: "bay sf close self", desc: "Option+w: close current surface (or pane)", tmuxVerb: "run-shell"},
-	{key: "M-W", cmd: "bay close self --force --tap", desc: "Option+W: force-close current bay even if dirty (press twice)", tmuxVerb: "run-shell"},
+	{key: "M-W", cmd: "bay close self --force --tap", desc: "Option+W: close current bay (press twice when it holds nothing; otherwise asks in a popup)", tmuxVerb: "run-shell"},
 	{key: "M-z", cmd: "bay sf restore", desc: "Option+z: restore most recently closed surface (undo-close)", tmuxVerb: "run-shell"},
 	{key: "M-/", cmd: "bay show --flash", desc: "Option+/: flash current bay info (first line)", tmuxVerb: "run-shell"},
 	{key: "M-?", cmd: "bay show --popup", desc: "Option+?: popup with full bay description", tmuxVerb: "run-shell"},
@@ -452,12 +453,24 @@ func titleAgent(agent string) string {
 const bayKeybindingsMarker = "# Bay keybindings"
 const bayHooksMarker = "# Bay hooks"
 
-// bayClearWaitingHook clears @bay-waiting when a window is selected,
-// mirroring how tmux's native window_bell_flag self-clears on focus.
-// Stop hooks (Claude/Codex) set the flag; this is what unsets it. The
-// -a flag appends so we don't trample a user-defined after-select-window
-// hook (assuming bay's line in .tmux.conf is sourced after theirs).
-const bayClearWaitingHook = `set-hook -ag after-select-window 'set-window-option @bay-waiting 0'`
+// bayClearWaitingHooks are the select hooks that remove waiting marks.
+var bayClearWaitingHooks = tmux.ClearWaitingHooks
+
+// legacyClearWaitingHook is the select hook that earlier setups wrote. It
+// marks only the window seen, and setup replaces it.
+const legacyClearWaitingHook = `set-hook -ag after-select-window 'set-window-option @bay-waiting 0'`
+
+// staleClearWaitingHooks are the lines of tmux configuration that bay has
+// written to remove waiting marks and no longer writes
+// (tmux.StaleClearWaitingHooks). Setup replaces these lines, and only
+// these, in tmux.conf and in the running server.
+var staleClearWaitingHooks = func() []string {
+	var lines []string
+	for _, h := range tmux.StaleClearWaitingHooks {
+		lines = append(lines, h.Line)
+	}
+	return lines
+}()
 
 // bayStatusLineMarker tags the tmux status-right block bay installs.
 const bayStatusLineMarker = "# Bay status line"
@@ -1179,7 +1192,48 @@ func installKeybindings(reader *bufio.Reader) {
 var (
 	tmuxServerRunningFn = tmuxServerRunning
 	tmuxSourceFileFn    = tmuxSourceFile
+	tmuxApplyLinesFn    = tmuxApplyLines
+	tmuxServerHooksFn   = tmuxServerHooks
+	// tmuxSupportsClearHooksFn reports whether tmux can run
+	// bayClearWaitingHooks.
+	tmuxSupportsClearHooksFn = tmuxSupportsClearHooks
 )
+
+// minClearHooksTmux is the oldest tmux whose hooks are lists set by index,
+// that has the after-kill-pane hook, and whose formats have
+// #{window_active_clients}.
+const minClearHooksTmux = "3.1"
+
+// clearHooksVersion matches the versions of tmux, as `tmux -V` prints
+// them, from minClearHooksTmux on.
+var clearHooksVersion = regexp.MustCompile(`^tmux (master|(next-|openbsd-)?([4-9]|[1-9][0-9]+|3\.([1-9]|[1-9][0-9]+))([^0-9].*)?)$`)
+
+// tmuxSupportsClearHooks reports whether the installed tmux is
+// minClearHooksTmux or later and, when a server runs, whether the server,
+// which can be older, gives the format #{window_active_clients} that the
+// hooks test.
+func tmuxSupportsClearHooks() bool {
+	out, err := exec.Command("tmux", "-V").Output()
+	if err != nil || !clearHooksVersion.MatchString(strings.TrimSpace(string(out))) {
+		return false
+	}
+	if !tmuxServerRunningFn() {
+		return true
+	}
+	clients, err := exec.Command("tmux", "display-message", "-p", "#{window_active_clients}").Output()
+	if err != nil {
+		return false
+	}
+	_, err = strconv.Atoi(strings.TrimSpace(string(clients)))
+	return err == nil
+}
+
+// tmuxServerHooks is the running tmux server's global hooks, as show-hooks
+// prints them.
+func tmuxServerHooks() (string, error) {
+	out, err := exec.Command("tmux", "show-hooks", "-g").Output()
+	return string(out), err
+}
 
 // tmuxServerRunning reports whether a tmux server is reachable. We use
 // this to gate the reload prompt — there's nothing to reload if no
@@ -1191,6 +1245,17 @@ func tmuxServerRunning() bool {
 // tmuxSourceFile applies a conf file to the running tmux server.
 func tmuxSourceFile(path string) error {
 	return exec.Command("tmux", "source-file", path).Run()
+}
+
+// tmuxApplyLines runs lines of tmux configuration in the running tmux
+// server.
+func tmuxApplyLines(lines []string) error {
+	cmd := exec.Command("tmux", "source-file", "-")
+	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("tmux source-file: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // promptTmuxReload offers to source ~/.tmux.conf so newly written
@@ -1471,10 +1536,45 @@ func installClaudeHooks(reader *bufio.Reader) {
 }
 
 // agentReadyCommand is the shell snippet every supported agent runs at
-// turn-complete. Sets @bay-waiting on the current tmux window so Option-R
-// finds it. The after-select-window hook (also installed by setup) clears
-// the flag on focus.
-const agentReadyCommand = `[ -n "$TMUX" ] && tmux set-window-option -t "$TMUX_PANE" @bay-waiting 1 2>/dev/null`
+// turn-complete. It sets @bay-waiting on the agent's tmux pane, so that
+// Option-R and the docket view find it. The select hooks that setup
+// installs remove the mark when the pane is selected.
+const agentReadyCommand = `[ -n "$TMUX" ] && tmux set-option -p -t "$TMUX_PANE" @bay-waiting 1 2>/dev/null`
+
+// legacyAgentReadyCommand is the turn-complete command that earlier setups
+// wrote. It marks the agent's window, and setup replaces it.
+const legacyAgentReadyCommand = `[ -n "$TMUX" ] && tmux set-window-option -t "$TMUX_PANE" @bay-waiting 1 2>/dev/null`
+
+// legacyWindowMark is the tmux call in legacyAgentReadyCommand that marks
+// the window, and paneMark the call in agentReadyCommand that marks the
+// pane. A hook command that contains legacyWindowMark, whatever else it
+// runs, is an earlier setup's, and setup replaces the call in it.
+const (
+	legacyWindowMark = `tmux set-window-option -t "$TMUX_PANE" @bay-waiting 1`
+	paneMark         = `tmux set-option -p -t "$TMUX_PANE" @bay-waiting 1`
+)
+
+// legacyWindowMarkRE and paneMarkRE match the calls as whole calls: a
+// value such as 10 after them does not match.
+var (
+	legacyWindowMarkRE = regexp.MustCompile(regexp.QuoteMeta(legacyWindowMark) + `\b`)
+	paneMarkRE         = regexp.MustCompile(regexp.QuoteMeta(paneMark) + `\b`)
+)
+
+// upgradeReadyCommand is a hook command with each call that marks the
+// window made a call that marks the pane, and whether it had one.
+func upgradeReadyCommand(command string) (string, bool) {
+	if !legacyWindowMarkRE.MatchString(command) {
+		return command, false
+	}
+	return legacyWindowMarkRE.ReplaceAllLiteralString(command, paneMark), true
+}
+
+// agentPromptCommand is the hook for Claude's UserPromptSubmit. It removes
+// the waiting mark of the agent's pane when the agent receives a prompt,
+// which can happen without the pane being selected again. It prints
+// nothing, so it adds nothing to the prompt, and it always succeeds.
+const agentPromptCommand = `[ -z "$TMUX" ] || tmux set-option -pu -t "$TMUX_PANE" @bay-waiting 2>/dev/null || true`
 
 // agentSessionCommand is the hook for Claude's SessionStart or SessionEnd. A
 // failure never reaches the conversation.
@@ -1500,29 +1600,39 @@ type agentHookSpec struct {
 	write      func(path string) error
 }
 
-// agentHookSpecs lists agents whose turn-complete event bay knows how
-// to wire. Iterated against config.KnownAgents — agents that aren't in
-// KnownAgents are ignored, and KnownAgents entries with no spec here
-// are silently skipped (e.g., a future agent without a hook system).
-var agentHookSpecs = map[string]agentHookSpec{
+// agentHookSpecs lists, for each agent, the hooks bay knows how to wire
+// for its waiting mark: the turn-complete hook that sets it, and, where
+// the agent has one, a new-prompt hook that removes it. Iterated against
+// config.KnownAgents — agents that aren't in KnownAgents are ignored, and
+// KnownAgents entries with no spec here are silently skipped (e.g., a
+// future agent without a hook system).
+var agentHookSpecs = map[string][]agentHookSpec{
 	"claude": {
-		label:      "Claude Stop hook",
-		relPath:    ".claude/settings.json",
-		configured: func(p string) bool { return claudeStyleHookConfigured(p, "Stop") },
-		write:      func(p string) error { return writeClaudeStyleHook(p, "Stop", agentReadyCommand) },
+		{
+			label:      "Claude Stop hook",
+			relPath:    ".claude/settings.json",
+			configured: claudeReadyHookConfigured,
+			write:      writeClaudeReadyHook,
+		},
+		{
+			label:      "Claude UserPromptSubmit hook",
+			relPath:    ".claude/settings.json",
+			configured: func(p string) bool { return claudeHookHasCommand(p, "UserPromptSubmit", agentPromptCommand) },
+			write:      func(p string) error { return writeClaudeStyleHook(p, "UserPromptSubmit", agentPromptCommand) },
+		},
 	},
-	"antigravity": {
+	"antigravity": {{
 		label:      "Antigravity Stop hook",
 		relPath:    ".gemini/config/hooks.json",
 		configured: antigravityHookConfigured,
-		write:      func(p string) error { return writeAntigravityHook(p, agentReadyCommand) },
-	},
-	"codex": {
+		write:      writeAntigravityReadyHook,
+	}},
+	"codex": {{
 		label:      "Codex notify entry",
 		relPath:    ".codex/config.toml",
 		configured: codexNotifyConfigured,
 		write:      writeCodexNotify,
-	},
+	}},
 }
 
 // installReadySignaling bundles the turn-complete signal: hooks for any
@@ -1545,28 +1655,51 @@ func installReadySignaling(reader *bufio.Reader) {
 	// Iterate KnownAgents in sorted order so the prompt's bullet list is
 	// stable across runs (Go map iteration is non-deterministic).
 	for _, name := range config.KnownAgentNames() {
-		spec, ok := agentHookSpecs[name]
+		specs, ok := agentHookSpecs[name]
 		if !ok {
 			continue
 		}
 		if _, err := exec.LookPath(config.KnownAgents[name].Command); err != nil {
 			continue
 		}
-		path := filepath.Join(home, spec.relPath)
-		if spec.configured(path) {
-			continue
+		for _, spec := range specs {
+			path := filepath.Join(home, spec.relPath)
+			if spec.configured(path) {
+				continue
+			}
+			pending = append(pending, item{
+				label: spec.label + " → " + path,
+				write: func() error { return spec.write(path) },
+			})
 		}
-		pending = append(pending, item{
-			label: spec.label + " → " + path,
-			write: func() error { return spec.write(path) },
-		})
 	}
 
 	tmuxPath, tmuxContent := loadTmuxConf()
-	if !hasMarkerLine(tmuxContent, bayHooksMarker) {
+	serverChanges, serverTaken, serverLeft := serverHookChanges(tmuxContent)
+	if len(serverLeft) > 0 {
+		fmt.Printf("The running tmux server has hooks that run the commands of bay's old hooks, and setup leaves them, because %s does not set them with bay's old lines, or sets a hook of that name with a line of your own: %s. They go when the tmux server restarts.\n", tmuxPath, strings.Join(serverLeft, ", "))
+	}
+	if taken := slices.Concat(confHookConflicts(tmuxContent), serverTaken); len(taken) > 0 {
+		slices.Sort(taken)
+		fmt.Printf("Other hooks are set at the index bay uses (%s), so setup leaves them and does not set bay's there: %s. If one is bay's own line written differently, delete it and run setup again.\n", strconv.Itoa(tmux.ClearWaitingHookIndex), strings.Join(slices.Compact(taken), ", "))
+	}
+	if other := unrecognisedWaitingHooks(tmuxContent); len(other) > 0 {
+		fmt.Printf("These lines in %s set hooks that change @bay-waiting, and setup leaves them as they are, and leaves the running tmux server's hooks of those names. If one is an old hook of bay's written differently, remove it:\n  %s\n", tmuxPath, strings.Join(other, "\n  "))
+	}
+	switch {
+	case !tmuxSupportsClearHooksFn():
+		fmt.Printf("bay's tmux hooks that remove waiting marks need tmux %s or later, with the format #{window_active_clients}; setup leaves them off.\n", minClearHooksTmux)
+	case tmuxClearHooksTurnedOff(tmuxContent):
+		fmt.Printf("A hook of bay's that removes waiting marks is commented out in %s, so setup leaves those hooks off. A waiting mark then stays until the docket view shows its window or, for Claude, a prompt arrives.\n", tmuxPath)
+	case !tmuxClearHooksInstalled(tmuxContent):
 		pending = append(pending, item{
-			label: "tmux auto-clear hook → " + tmuxPath,
+			label: "tmux auto-clear hooks → " + tmuxPath,
 			write: writeTmuxClearHook,
+		})
+	case len(serverChanges) > 0:
+		pending = append(pending, item{
+			label: "tmux auto-clear hooks → the running tmux server",
+			write: func() error { return applyServerHookChanges(tmuxContent) },
 		})
 	}
 
@@ -1575,7 +1708,7 @@ func installReadySignaling(reader *bufio.Reader) {
 	}
 
 	fmt.Println()
-	fmt.Println("Install agent-ready signaling? Sets a tmux flag bay reads for Option+R when an agent finishes a turn.")
+	fmt.Println("Install agent-ready signaling? Sets a tmux flag on the agent's pane, which bay reads for Option+R, when an agent finishes a turn.")
 	for _, it := range pending {
 		fmt.Printf("  - %s\n", it.label)
 	}
@@ -2026,8 +2159,135 @@ func writeClaudeStyleHook(settingsPath, eventName, command string) error {
 	return addClaudeHook(settingsPath, eventName, command, 0)
 }
 
+// claudeReadyHookConfigured reports whether settings.json has a Stop hook
+// and none of its Stop hooks marks the window, as earlier setups' did.
+func claudeReadyHookConfigured(settingsPath string) bool {
+	if !claudeStyleHookConfigured(settingsPath, "Stop") {
+		return false
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return false
+	}
+	_, changed, err := rewriteHookCommands(data, "Stop", upgradeReadyCommand)
+	return err == nil && !changed
+}
+
+// writeClaudeReadyHook makes each Stop hook that marks the window mark the
+// pane instead, or adds agentReadyCommand when no Stop hook marks the pane.
+func writeClaudeReadyHook(settingsPath string) error {
+	data, err := os.ReadFile(settingsPath)
+	if err == nil {
+		marksPane := false
+		updated, changed, err := rewriteHookCommands(data, "Stop", func(command string) (string, bool) {
+			command, changed := upgradeReadyCommand(command)
+			marksPane = marksPane || paneMarkRE.MatchString(command)
+			return command, changed
+		})
+		if err != nil {
+			return fmt.Errorf("%s: %w", settingsPath, err)
+		}
+		if changed {
+			return replaceFile(settingsPath, updated)
+		}
+		if marksPane {
+			return nil
+		}
+	}
+	return writeClaudeStyleHook(settingsPath, "Stop", agentReadyCommand)
+}
+
+// rewriteHookCommands is settings.json with each command of the event's
+// hooks given the command rewrite returns for it, and whether any changed.
+// No other byte changes.
+func rewriteHookCommands(data []byte, event string, rewrite func(string) (string, bool)) ([]byte, bool, error) {
+	settings, err := scanJSON(data, 0, len(data), '{')
+	if err != nil {
+		return nil, false, err
+	}
+	var edits []jsonEdit
+	hooks, ok := innerJSON(data, settings, "hooks", '{')
+	if !ok {
+		return data, false, nil
+	}
+	groups, ok := innerJSON(data, hooks, event, '[')
+	if !ok {
+		return data, false, nil
+	}
+	for _, g := range groups.parts {
+		group, err := scanJSON(data, g.value, g.end, '{')
+		if err != nil {
+			continue
+		}
+		if list, ok := innerJSON(data, group, "hooks", '['); ok {
+			more, err := commandEdits(data, list, rewrite)
+			if err != nil {
+				return nil, false, err
+			}
+			edits = append(edits, more...)
+		}
+	}
+	return applyJSONEdits(data, edits)
+}
+
+// jsonEdit replaces data[from:to] with text.
+type jsonEdit struct {
+	from, to int
+	text     string
+}
+
+// innerJSON is the object or list, as bracket says, under key in span.
+func innerJSON(data []byte, span jsonSpan, key string, bracket json.Delim) (jsonSpan, bool) {
+	part, ok := span.find(key)
+	if !ok || part.isNull(data) {
+		return jsonSpan{}, false
+	}
+	s, err := scanJSON(data, part.value, part.end, bracket)
+	return s, err == nil
+}
+
+// commandEdits are the edits that give each "command" of the handler
+// objects in list the command rewrite returns for it, where it changes.
+func commandEdits(data []byte, list jsonSpan, rewrite func(string) (string, bool)) ([]jsonEdit, error) {
+	var edits []jsonEdit
+	for _, h := range list.parts {
+		hook, err := scanJSON(data, h.value, h.end, '{')
+		if err != nil {
+			continue
+		}
+		part, ok := hook.find("command")
+		var command string
+		if !ok || json.Unmarshal(data[part.value:part.end], &command) != nil {
+			continue
+		}
+		updated, changed := rewrite(command)
+		if !changed {
+			continue
+		}
+		text, err := encodeJSON(updated)
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, jsonEdit{part.value, part.end, string(text)})
+	}
+	return edits, nil
+}
+
+// applyJSONEdits applies edits, given in order of position, and reports
+// whether there were any.
+func applyJSONEdits(data []byte, edits []jsonEdit) ([]byte, bool, error) {
+	for i := len(edits) - 1; i >= 0; i-- {
+		data = splice(data, edits[i].from, edits[i].to, edits[i].text)
+	}
+	if !json.Valid(data) {
+		return nil, false, fmt.Errorf("replacing the hook would break it")
+	}
+	return data, len(edits) > 0, nil
+}
+
 // antigravityHookConfigured reports whether Antigravity's hooks.json
-// already carries bay's named Stop hook. Antigravity loads hooks from
+// carries bay's named Stop hook marking the pane, and no Stop hook that
+// marks the window, as earlier setups' did. Antigravity loads hooks from
 // hooks.json files (not settings.json) as a top-level map of named
 // hooks, each keyed by event — there is no "hooks" wrapper object.
 func antigravityHookConfigured(hooksPath string) bool {
@@ -2035,16 +2295,58 @@ func antigravityHookConfigured(hooksPath string) bool {
 	if err != nil {
 		return false
 	}
-	var hooks map[string]any
-	if err := json.Unmarshal(data, &hooks); err != nil {
-		return false
+	marksPane := false
+	_, legacy, err := rewriteAntigravityStop(data, func(name, command string) (string, bool) {
+		marksPane = marksPane || (name == antigravityBayHookName && paneMarkRE.MatchString(command))
+		return upgradeReadyCommand(command)
+	})
+	return err == nil && marksPane && !legacy
+}
+
+// rewriteAntigravityStop is hooks.json with each command of each named
+// hook's Stop handlers given the command rewrite returns for it, and
+// whether any changed. No other byte changes.
+func rewriteAntigravityStop(data []byte, rewrite func(name, command string) (string, bool)) ([]byte, bool, error) {
+	root, err := scanJSON(data, 0, len(data), '{')
+	if err != nil {
+		return nil, false, err
 	}
-	hook, ok := hooks[antigravityBayHookName].(map[string]any)
-	if !ok {
-		return false
+	var edits []jsonEdit
+	for _, named := range root.parts {
+		hook, err := scanJSON(data, named.value, named.end, '{')
+		if err != nil {
+			continue
+		}
+		if stop, ok := innerJSON(data, hook, "Stop", '['); ok {
+			more, err := commandEdits(data, stop, func(command string) (string, bool) { return rewrite(named.key, command) })
+			if err != nil {
+				return nil, false, err
+			}
+			edits = append(edits, more...)
+		}
 	}
-	_, ok = hook["Stop"]
-	return ok
+	return applyJSONEdits(data, edits)
+}
+
+// writeAntigravityReadyHook makes each Stop hook in hooks.json that marks
+// the window mark the pane instead, changing no other byte. When there is
+// none to change, it adds bay's named Stop hook.
+func writeAntigravityReadyHook(hooksPath string) error {
+	if data, err := os.ReadFile(hooksPath); err == nil && len(bytes.TrimSpace(data)) > 0 {
+		updated, changed, err := rewriteAntigravityStop(data, func(_, command string) (string, bool) {
+			return upgradeReadyCommand(command)
+		})
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", hooksPath, err)
+		}
+		if changed {
+			return replaceFile(hooksPath, updated)
+		}
+		if antigravityHookConfigured(hooksPath) {
+			return nil
+		}
+	}
+	return writeAntigravityHook(hooksPath, agentReadyCommand)
 }
 
 // writeAntigravityHook merges bay's named Stop hook into Antigravity's
@@ -2081,6 +2383,15 @@ func writeAntigravityHook(hooksPath, command string) error {
 	return os.WriteFile(hooksPath, append(data, '\n'), 0o644)
 }
 
+// codexNotifyLine is the notify entry setup writes for a turn-complete
+// command.
+func codexNotifyLine(command string) string {
+	return fmt.Sprintf(`notify = ["sh", "-c", %q]`, command)
+}
+
+// codexNotifyConfigured reports whether config.toml has a notify entry
+// that does not mark the window, as earlier setups' did. A notify entry of
+// the user's own is left as it is.
 func codexNotifyConfigured(configPath string) bool {
 	data, err := os.ReadFile(configPath)
 	if err != nil || len(data) == 0 {
@@ -2090,13 +2401,52 @@ func codexNotifyConfigured(configPath string) bool {
 	if _, err := toml.Decode(string(data), &parsed); err != nil {
 		return false
 	}
-	_, ok := parsed["notify"]
-	return ok
+	notify, ok := parsed["notify"]
+	return ok && !slices.ContainsFunc(tomlStrings(notify), legacyWindowMarkRE.MatchString)
 }
 
+// tomlStrings is a decoded TOML list of strings, or nil.
+func tomlStrings(v any) []string {
+	list, _ := v.([]any)
+	var out []string
+	for _, x := range list {
+		s, ok := x.(string)
+		if !ok {
+			return nil
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// writeCodexNotify adds bay's notify entry to config.toml. In a notify
+// entry that marks the window, as earlier setups' did, it makes the call
+// mark the pane instead, when the entry is on one line in a basic string
+// as setup wrote it. An entry in another form is an error, and the file
+// stays unchanged.
 func writeCodexNotify(configPath string) error {
 	existing, _ := os.ReadFile(configPath)
-	notifyLine := fmt.Sprintf(`notify = ["sh", "-c", %q]`, agentReadyCommand)
+	notifyLine := codexNotifyLine(agentReadyCommand)
+	var parsed map[string]any
+	if _, err := toml.Decode(string(existing), &parsed); err != nil && len(bytes.TrimSpace(existing)) > 0 {
+		return fmt.Errorf("%s cannot be read as TOML (%v); correct it, then run setup again", configPath, err)
+	}
+	if parsed["notify"] != nil {
+		quoted := func(s string) string { q := strconv.Quote(s); return q[1 : len(q)-1] }
+		legacy := regexp.MustCompile(regexp.QuoteMeta(quoted(legacyWindowMark)) + `\b`)
+		lines := strings.Split(string(existing), "\n")
+		for i, line := range lines {
+			if strings.HasPrefix(strings.TrimSpace(line), "notify") && legacy.MatchString(line) {
+				lines[i] = legacy.ReplaceAllLiteralString(line, quoted(paneMark))
+				updated := strings.Join(lines, "\n")
+				if _, err := toml.Decode(updated, &parsed); err != nil {
+					break
+				}
+				return os.WriteFile(configPath, []byte(updated), 0o644)
+			}
+		}
+		return fmt.Errorf("%s: edit its notify entry by hand, changing %s to %s", configPath, legacyWindowMark, paneMark)
+	}
 
 	// Top-level TOML keys must precede any [section] header, so prepending
 	// is always syntactically safe.
@@ -2112,13 +2462,231 @@ func writeCodexNotify(configPath string) error {
 	return os.WriteFile(configPath, []byte(newContent), 0o644)
 }
 
+// staleTmuxClearHook reports whether a line of tmux.conf is one of
+// staleClearWaitingHooks.
+func staleTmuxClearHook(line string) bool {
+	return slices.Contains(staleClearWaitingHooks, strings.TrimSpace(line))
+}
+
+// tmuxClearHooksInstalled reports whether the tmux.conf text has bay's
+// hooks block with each of bayClearWaitingHooks that it can hold, and none
+// of staleClearWaitingHooks.
+func tmuxClearHooksInstalled(content string) bool {
+	if !hasMarkerLine(content, bayHooksMarker) {
+		return false
+	}
+	taken := confHookConflicts(content)
+	for _, hook := range bayClearWaitingHooks {
+		if !hasMarkerLine(content, hook) && !slices.Contains(taken, hookSlot(hook)) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(strings.Split(content, "\n"), staleTmuxClearHook)
+}
+
+// tmuxClearHooksTurnedOff reports whether the tmux.conf text has one of the
+// hooks bay writes, or has written, to remove waiting marks commented out.
+// Setup then leaves those hooks off.
+func tmuxClearHooksTurnedOff(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		text, commented := strings.CutPrefix(strings.TrimSpace(line), "#")
+		text = strings.TrimSpace(text)
+		if commented && (slices.Contains(bayClearWaitingHooks, text) || slices.Contains(staleClearWaitingHooks, text)) {
+			return true
+		}
+	}
+	return false
+}
+
+// unrecognisedWaitingHooks are the lines of the tmux.conf text, not
+// commented out, that set a hook naming @bay-waiting and are neither
+// bayClearWaitingHooks nor staleClearWaitingHooks: hooks of the person's
+// own, or bay's lines written differently.
+func unrecognisedWaitingHooks(content string) []string {
+	var other []string
+	for _, line := range strings.Split(content, "\n") {
+		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "set-hook") && strings.Contains(text, "@bay-waiting") &&
+			!slices.Contains(bayClearWaitingHooks, text) && !slices.Contains(staleClearWaitingHooks, text) {
+			other = append(other, text)
+		}
+	}
+	return other
+}
+
+// hookSlot is the hook name and index, such as after-select-pane[90], that
+// a line of bayClearWaitingHooks sets.
+func hookSlot(line string) string {
+	slot, _, _ := strings.Cut(tmux.ClearWaitingHookShown(line), " ")
+	return slot
+}
+
+// confHookConflicts are the slots of bayClearWaitingHooks that another line
+// of the tmux.conf text sets: a hook of the person's own at bay's index.
+// tmux.conf would set it after bay's, or bay's after it, so setup leaves
+// those slots to the person.
+func confHookConflicts(content string) []string {
+	var taken []string
+	for _, hook := range bayClearWaitingHooks {
+		slot := hookSlot(hook)
+		for _, line := range strings.Split(content, "\n") {
+			text := strings.TrimSpace(line)
+			if strings.HasPrefix(text, "set-hook") && text != hook && slices.Contains(strings.Fields(text), slot) {
+				taken = append(taken, slot)
+				break
+			}
+		}
+	}
+	return taken
+}
+
+// withTmuxClearHooks is the tmux.conf text with bay's hooks block holding
+// bayClearWaitingHooks. Other lines that set a hook changing @bay-waiting
+// are removed, the missing hooks go after the block's marker, and a text
+// without the block gets it at the end. Lines end as the text's lines do.
+func withTmuxClearHooks(content string) string {
+	cr := ""
+	if strings.Contains(content, "\r\n") {
+		cr = "\r"
+	}
+	taken := confHookConflicts(content)
+	var missing []string
+	for _, hook := range bayClearWaitingHooks {
+		if !hasMarkerLine(content, hook) && !slices.Contains(taken, hookSlot(hook)) {
+			missing = append(missing, hook+cr)
+		}
+	}
+	var out []string
+	placed := false
+	for _, line := range strings.Split(content, "\n") {
+		if staleTmuxClearHook(line) {
+			continue
+		}
+		out = append(out, line)
+		if strings.TrimSpace(line) == bayHooksMarker && !placed {
+			out = append(out, missing...)
+			placed = true
+		}
+	}
+	content = strings.Join(out, "\n")
+	if !placed {
+		// Blank line ahead of the marker so extractBayBlock (keybindings)
+		// won't slurp these lines if hooks land adjacent to the keybindings
+		// block.
+		block := append([]string{"", bayHooksMarker + cr}, missing...)
+		content += strings.Join(block, "\n") + "\n"
+	}
+	return content
+}
+
+// writeTmuxClearHook writes bay's select hooks into tmux.conf, then brings
+// the running tmux server's hooks up to date.
 func writeTmuxClearHook() error {
 	path, content := loadTmuxConf()
-	// Blank line ahead of the marker so extractBayBlock (keybindings)
-	// won't slurp these lines if hooks land adjacent to the keybindings
-	// block.
-	block := "\n" + bayHooksMarker + "\n" + bayClearWaitingHook + "\n"
-	return os.WriteFile(path, []byte(content+block), 0o644)
+	if err := os.WriteFile(path, []byte(withTmuxClearHooks(content)), 0o644); err != nil {
+		return err
+	}
+	return applyServerHookChanges(content)
+}
+
+// setHookName is the name of the hook that a set-hook line sets, without
+// its index.
+func setHookName(line string) string {
+	fields := strings.Fields(line)
+	for i := 1; i < len(fields); i++ {
+		switch {
+		case fields[i] == "-t":
+			i++
+		case strings.HasPrefix(fields[i], "-"):
+		default:
+			name, _, _ := strings.Cut(fields[i], "[")
+			return name
+		}
+	}
+	return ""
+}
+
+// serverHookChanges are the lines of tmux configuration that bring the
+// running tmux server's hooks up to date, given the tmux.conf text as setup
+// read it before writing it. A hook that one of staleClearWaitingHooks set
+// is removed by its index only as far as that text holds the line: for
+// each line, at most as many hooks as the text has copies of it, the first
+// the server shows. None is removed of a name that a line of
+// unrecognisedWaitingHooks in the text sets, since that line's hook can
+// print as a stale line's does. Such hooks setup leaves are returned in
+// left. Each of bayClearWaitingHooks the server lacks is set. A hook of the
+// person's own at bay's index is returned in taken, and bay's hook is then
+// not set there. All are none when no server runs or its hooks cannot be
+// read.
+func serverHookChanges(conf string) (changes, taken, left []string) {
+	if !tmuxServerRunningFn() {
+		return nil, nil, nil
+	}
+	hooks, err := tmuxServerHooksFn()
+	if err != nil {
+		return nil, nil, nil
+	}
+	// A stale line sets its hook at no index; the server shows it at one.
+	shownAs := map[string]string{}
+	for _, h := range tmux.StaleClearWaitingHooks {
+		shownAs[h.Line] = h.Name + " " + h.Command
+	}
+	removable := map[string]int{}
+	for _, line := range strings.Split(conf, "\n") {
+		if key, ok := shownAs[strings.TrimSpace(line)]; ok {
+			removable[key]++
+		}
+	}
+	stale := map[string]bool{}
+	for _, key := range shownAs {
+		stale[key] = true
+	}
+	current := map[string]bool{}
+	for _, line := range bayClearWaitingHooks {
+		current[tmux.ClearWaitingHookShown(line)] = true
+	}
+	kept := map[string]bool{}
+	for _, line := range unrecognisedWaitingHooks(conf) {
+		kept[setHookName(line)] = true
+	}
+	shown := map[string]string{} // slot to command
+	for _, line := range strings.Split(hooks, "\n") {
+		line = strings.TrimSpace(line)
+		slot, command, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
+		}
+		shown[slot] = command
+		name, _, _ := strings.Cut(slot, "[")
+		key := name + " " + command
+		switch {
+		case !stale[key] || current[line]:
+		case removable[key] > 0 && !kept[name]:
+			removable[key]--
+			changes = append(changes, "set-hook -gu "+slot)
+		default:
+			left = append(left, slot)
+		}
+	}
+	for _, line := range bayClearWaitingHooks {
+		slot, command, _ := strings.Cut(tmux.ClearWaitingHookShown(line), " ")
+		switch have, ok := shown[slot]; {
+		case !ok:
+			changes = append(changes, line)
+		case have != command:
+			taken = append(taken, slot)
+		}
+	}
+	return changes, taken, left
+}
+
+// applyServerHookChanges applies serverHookChanges to the running tmux
+// server, given the tmux.conf text as setup read it before writing it.
+func applyServerHookChanges(conf string) error {
+	if changes, _, _ := serverHookChanges(conf); len(changes) > 0 {
+		return tmuxApplyLinesFn(changes)
+	}
+	return nil
 }
 
 func installBaySkill() {

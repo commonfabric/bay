@@ -607,6 +607,31 @@ func TestIntegration_KillSessionFromInsideKillsEveryWindow(t *testing.T) {
 	t.Fatalf("the session survived: %s", s.mustCmd("list-windows", "-a", "-F", "#{session_name}:#{window_index} #{pane_current_command}"))
 }
 
+// TestIntegration_ListPanesReportsStartPath pins Pane.StartPath to the
+// folder a pane was started in, which stays when its shell changes folder.
+func TestIntegration_ListPanesReportsStartPath(t *testing.T) {
+	s, winID, rootPaneID := setupSession(t)
+	dir := t.TempDir() // holds no tab
+	pane := s.mustCmd("split-window", "-t", rootPaneID, "-c", dir, "-P", "-F", "#{pane_id}", "cd / && exec sleep 60")
+	r := s.realImplementation(t)
+	panes, err := r.ListPanes(winID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range panes {
+		if p.ID == pane {
+			found = true
+			if p.StartPath != dir {
+				t.Errorf("StartPath = %q, want %q", p.StartPath, dir)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("pane %s is not in %+v", pane, panes)
+	}
+}
+
 // TestIntegration_PaneStateWhenServerIsGone pins the difference between a
 // pane that is gone and a server that does not answer.
 func TestIntegration_PaneStateWhenServerIsGone(t *testing.T) {
@@ -783,5 +808,600 @@ func TestIntegration_PaneRecovery(t *testing.T) {
 	}
 	if took := time.Since(begin); took > 5*time.Second {
 		t.Errorf("took %s", took)
+	}
+}
+
+// TestIntegration_WaitingMarkOfAPane pins how a pane's waiting mark is
+// read and removed: a pane's own mark hides its window's, a pane without
+// one reads its window's, and the select hooks remove the marks of what
+// is selected.
+func TestIntegration_WaitingMarkOfAPane(t *testing.T) {
+	s, win, p := setupSession(t)
+	r := s.realImplementation(t)
+	q := s.split(p, "h", false)
+	waiting := func() (map[string]bool, map[string]bool) {
+		t.Helper()
+		windows, err := r.WaitingOrBellWindowIDs("test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		panes, err := r.WaitingOrBellPaneIDs("test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return windows, panes
+	}
+
+	if windows, panes := waiting(); len(windows) != 0 || len(panes) != 0 {
+		t.Fatalf("with no mark: windows %v, panes %v", windows, panes)
+	}
+
+	// A mark on one pane: that pane and its window wait.
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "1")
+	if windows, panes := waiting(); !windows[win] || !panes[q] || panes[p] {
+		t.Errorf("a mark on %s: windows %v, panes %v", q, windows, panes)
+	}
+
+	// A mark on the window: each pane without its own reads it.
+	s.mustCmd("set-option", "-pu", "-t", q, "@bay-waiting")
+	s.mustCmd("set-option", "-w", "-t", win, "@bay-waiting", "1")
+	if windows, panes := waiting(); !windows[win] || !panes[p] || !panes[q] {
+		t.Errorf("a mark on %s: windows %v, panes %v", win, windows, panes)
+	}
+
+	// A pane's own value hides its window's.
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "0")
+	if _, panes := waiting(); !panes[p] || panes[q] {
+		t.Errorf("%s set to 0 under a marked window: panes %v", q, panes)
+	}
+	s.mustCmd("set-option", "-wu", "-t", win, "@bay-waiting")
+	s.mustCmd("set-option", "-pu", "-t", q, "@bay-waiting")
+
+	// The select hooks remove marks only in a window that a client shows.
+	cmd := exec.Command("tmux", "-S", s.socketPath, "source-file", "-")
+	cmd.Stdin = strings.NewReader(strings.Join(ClearWaitingHooks, "\n") + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("source-file: %v: %s", err, out)
+	}
+	other := s.mustCmd("new-window", "-d", "-t", "test", "-P", "-F", "#{window_id}")
+	x := s.mustCmd("list-panes", "-t", other, "-F", "#{pane_id}")
+	y := s.split(x, "h", false) // the other window's current pane is now y
+	s.mustCmd("set-option", "-p", "-t", x, "@bay-waiting", "1")
+	s.mustCmd("select-pane", "-t", x)
+	if _, panes := waiting(); !panes[x] {
+		t.Errorf("selecting %s with no client removed its mark: %v", x, panes)
+	}
+	s.mustCmd("select-pane", "-t", y)
+
+	client := exec.Command("tmux", "-S", s.socketPath, "-C", "attach", "-t", "test")
+	stdin, err := client.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = client.Wait() })
+	for i := 0; s.mustCmd("display-message", "-p", "-t", win, "#{window_active_clients}") == "0"; i++ {
+		if i == 50 {
+			t.Fatal("the control client did not attach")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Selecting a pane, in the window the client shows.
+	s.mustCmd("select-pane", "-t", p)
+	s.mustCmd("set-option", "-p", "-t", p, "@bay-waiting", "1")
+	s.mustCmd("set-option", "-p", "-t", q, "@bay-waiting", "1")
+	s.mustCmd("select-pane", "-t", q)
+	if _, panes := waiting(); !panes[p] || panes[q] {
+		t.Errorf("after selecting %s: panes %v; want only %s", q, panes, p)
+	}
+
+	// Selecting a pane of a window the client does not show keeps its mark;
+	// the pane is then current there.
+	if _, panes := waiting(); !panes[x] {
+		t.Fatalf("%s lost its mark: %v", x, panes)
+	}
+	s.mustCmd("select-pane", "-t", x)
+	if _, panes := waiting(); !panes[x] {
+		t.Errorf("selecting %s in a window nobody shows removed its mark", x)
+	}
+
+	// Changing to that window removes its mark and its current pane's.
+	s.mustCmd("set-option", "-w", "-t", other, "@bay-waiting", "1")
+	s.mustCmd("next-window", "-t", "test")
+	if windows, panes := waiting(); panes[x] || panes[y] || windows[other] {
+		t.Errorf("after next-window to %s: windows %v, panes %v", other, windows, panes)
+	}
+	if v := s.mustCmd("show-options", "-wqv", "-t", other, "@bay-waiting"); v != "" {
+		t.Errorf("the window's mark after changing to it: %q", v)
+	}
+
+	// Killing the current pane removes the mark of the pane that is then
+	// current.
+	s.mustCmd("set-option", "-p", "-t", y, "@bay-waiting", "1")
+	s.mustCmd("kill-pane", "-t", x)
+	if _, panes := waiting(); panes[y] {
+		t.Errorf("after killing the current pane, %s keeps its mark", y)
+	}
+
+	// Changing the client to another session removes the marks of the
+	// window it then shows and of that window's current pane.
+	s.newDetachedSession("second")
+	sw := s.firstWindowID("second")
+	sp := s.listPaneIDs(sw)[0]
+	s.mustCmd("set-option", "-p", "-t", sp, "@bay-waiting", "1")
+	s.mustCmd("set-option", "-w", "-t", sw, "@bay-waiting", "1")
+	name := s.mustCmd("list-clients", "-F", "#{client_name}")
+	s.mustCmd("switch-client", "-c", name, "-t", "second")
+	for i := 0; s.mustCmd("show-options", "-pqv", "-t", sp, "@bay-waiting") != ""; i++ {
+		if i == 50 {
+			t.Fatalf("after switching the client to %s, its pane keeps its mark", "second")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if v := s.mustCmd("show-options", "-wqv", "-t", sw, "@bay-waiting"); v != "" {
+		t.Errorf("after switching the client, the window's mark is %q", v)
+	}
+}
+
+// Real tmux prints the hook each stale line sets as StaleClearWaitingHooks
+// records it, and each current line's hook as ClearWaitingHookShown gives
+// it, so that setup can find them on a running server.
+func TestIntegration_StaleClearWaitingHooksAsShown(t *testing.T) {
+	s, _, _ := setupSession(t)
+	var lines []string
+	for _, h := range StaleClearWaitingHooks {
+		lines = append(lines, h.Line)
+	}
+	cmd := exec.Command("tmux", "-S", s.socketPath, "source-file", "-")
+	cmd.Stdin = strings.NewReader(strings.Join(append(lines, ClearWaitingHooks...), "\n") + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("source-file: %v: %s", err, out)
+	}
+	shown := map[string]bool{}
+	for _, line := range strings.Split(s.mustCmd("show-hooks", "-g"), "\n") {
+		slot, command, _ := strings.Cut(strings.TrimSpace(line), " ")
+		name, _, _ := strings.Cut(slot, "[")
+		shown[name+" "+command] = true
+		shown[slot+" "+command] = true
+	}
+	for _, h := range StaleClearWaitingHooks {
+		if !shown[h.Name+" "+h.Command] {
+			t.Errorf("tmux does not show %q as %q", h.Line, h.Name+" "+h.Command)
+		}
+	}
+	for _, line := range ClearWaitingHooks {
+		if !shown[ClearWaitingHookShown(line)] {
+			t.Errorf("tmux does not show %q as %q", line, ClearWaitingHookShown(line))
+		}
+	}
+}
+
+// The owner-checked commands act only on a window or pane of a session that
+// has the owner's ID, and the Mock answers as tmux does.
+func TestIntegration_OwnerChecked(t *testing.T) {
+	s := startTmux(t)
+	s.newDetachedSession("dock")
+	s.newDetachedSession("other")
+	s.mustCmd("set-option", "-t", "=dock:", SessionIDOption, "id-1")
+	first := s.firstWindowID("dock")
+	win := s.mustCmd("new-window", "-d", "-t", "=dock:", "-P", "-F", "#{window_id}")
+	root := s.listPaneIDs(win)[0]
+	second := s.split(root, "v", false)
+	foreign := s.firstWindowID("other")
+	foreignPane := s.listPaneIDs(foreign)[0]
+	r := s.realImplementation(t)
+
+	m := NewMock()
+	_ = m.NewSession("dock")
+	_ = m.NewSession("other")
+	_ = m.SetSessionOption("dock", SessionIDOption, "id-1")
+	mFirst, _ := m.FindWindowByName("dock", "")
+	mWin, _ := m.NewWindow("dock", "w", "/tmp")
+	mPanes, _ := m.ListPanes(mWin)
+	mRoot := mPanes[0].ID
+	mSecond, _ := m.SplitWindow(mRoot, "v", "/tmp", false)
+	mForeign, _ := m.FindWindowByName("other", "")
+	mForeignPanes, _ := m.ListPanes(mForeign)
+	mForeignPane := mForeignPanes[0].ID
+
+	owner := Owner{Session: "dock", ID: "id-1"}
+	panes := func() string { return s.mustCmd("list-panes", "-a", "-F", "#{pane_id}") }
+	before := panes()
+	unchanged := func(what string) {
+		t.Helper()
+		if now := panes(); now != before {
+			t.Errorf("%s: panes = %q, want %q", what, now, before)
+		}
+	}
+
+	type ids struct{ first, win, root, second, foreign, foreignPane string }
+	real, mock := ids{first, win, root, second, foreign, foreignPane}, ids{mFirst, mWin, mRoot, mSecond, mForeign, mForeignPane}
+	refused := []struct {
+		name string
+		o    Owner
+		run  func(Interface, Owner, ids) (bool, error)
+		want error
+	}{
+		{"another ID", Owner{Session: "dock", ID: "id-2"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
+		{"no ID", Owner{Session: "dock", ID: ""}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
+		{"an ID that is not plain text", Owner{Session: "dock", ID: "id-1}"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.second) }, ErrNotOwner},
+		{"a session with no ID", Owner{Session: "other", ID: ""}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, x.foreign) }, ErrNotOwner},
+		{"no such session", Owner{Session: "gone", ID: "id-1"}, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, x.win) }, ErrNotOwner},
+		{"a window of another session", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, x.foreign) }, nil},
+		{"a pane of another session", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.foreign, x.foreignPane) }, nil},
+		{"a pane of another session, with a window of this one", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, x.foreignPane) }, nil},
+		{"a pane of another window of the session", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.first, x.second) }, nil},
+		{"no window ID", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, "", x.second) }, nil},
+		{"no pane ID", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillPaneOf(o, x.win, "") }, nil},
+		{"a window that is gone", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, "@9999") }, nil},
+		{"renaming a window of another session", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.RenameWindowOf(o, x.foreign, "taken") }, nil},
+		{"renaming with another ID", Owner{Session: "dock", ID: "id-2"}, func(i Interface, o Owner, x ids) (bool, error) { return i.RenameWindowOf(o, x.win, "taken") }, ErrNotOwner},
+	}
+	for _, c := range refused {
+		for name, impl := range map[string]struct {
+			i Interface
+			x ids
+		}{"tmux": {r, real}, "mock": {m, mock}} {
+			did, err := c.run(impl.i, c.o, impl.x)
+			if did || err != c.want {
+				t.Errorf("%s, %s: %v, %v; want false, %v", c.name, name, did, err, c.want)
+			}
+		}
+		unchanged(c.name)
+	}
+	if name := s.mustCmd("display-message", "-t", foreign, "-p", "#{window_name}"); name == "taken" {
+		t.Errorf("the other session's window was renamed")
+	}
+
+	// A split of another session's pane, and one with another ID, make no pane.
+	for name, impl := range map[string]struct {
+		i Interface
+		x ids
+	}{"tmux": {r, real}, "mock": {m, mock}} {
+		if id, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.foreignPane, "v", "/tmp", false); err == nil || err == ErrNotOwner {
+			t.Errorf("split of another session's pane, %s: %q, %v", name, id, err)
+		}
+		if id, err := impl.i.SplitWindowOf(Owner{Session: "dock", ID: "id-2"}, impl.x.win, impl.x.root, "v", "/tmp", false); err != ErrNotOwner {
+			t.Errorf("split with another ID, %s: %q, %v", name, id, err)
+		}
+	}
+	unchanged("refused splits")
+
+	// The same commands with the owner's ID act.
+	// rename-window expands formats in a name however it is run, so the
+	// name has none.
+	odd := `it's; %1 %% "q" {x}`
+	for name, impl := range map[string]struct {
+		i Interface
+		x ids
+	}{"tmux": {r, real}, "mock": {m, mock}} {
+		if did, err := impl.i.RenameWindowOf(owner, impl.x.win, odd); !did || err != nil {
+			t.Errorf("rename, %s: %v, %v", name, did, err)
+		}
+		if id, err := impl.i.FindWindowByName("dock", odd); id != impl.x.win {
+			t.Errorf("rename, %s: the window named %q is %q, %v; want %s", name, odd, id, err, impl.x.win)
+		}
+		made, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.root, "v", "/tmp", false)
+		if err != nil || !strings.HasPrefix(made, "%") {
+			t.Fatalf("split, %s: %q, %v", name, made, err)
+		}
+		list, _ := impl.i.ListPanes(impl.x.win)
+		if len(list) != 3 || list[1].ID != made {
+			t.Errorf("split, %s: panes %v, want %s second of 3", name, list, made)
+		}
+		if did, err := impl.i.KillPaneOf(owner, impl.x.win, impl.x.second); !did || err != nil {
+			t.Errorf("kill pane, %s: %v, %v", name, did, err)
+		}
+		if ok, _ := impl.i.PaneExists(impl.x.second); ok {
+			t.Errorf("kill pane, %s: the pane is still there", name)
+		}
+		if did, err := impl.i.KillWindowOf(owner, impl.x.win); !did || err != nil {
+			t.Errorf("kill window, %s: %v, %v", name, did, err)
+		}
+		if ok, _ := impl.i.WindowExists(impl.x.win); ok {
+			t.Errorf("kill window, %s: the window is still there", name)
+		}
+	}
+	if name := s.mustCmd("display-message", "-t", first, "-p", "#{window_name}"); name == odd {
+		t.Errorf("the wrong window was renamed")
+	}
+
+	// A window option of the current window is read before the session's.
+	s.mustCmd("set-option", "-w", "-t", "=dock:"+first, SessionIDOption, "id-9")
+	if did, err := r.KillWindowOf(owner, first); did || err != ErrNotOwner {
+		t.Errorf("with a window option: %v, %v", did, err)
+	}
+}
+
+// KillSessionOf kills a session that has the owner's ID, with every window,
+// and no other.
+func TestIntegration_KillSessionOf(t *testing.T) {
+	s := startTmux(t)
+	s.newDetachedSession("dock")
+	s.mustCmd("new-window", "-d", "-t", "=dock:")
+	s.mustCmd("new-window", "-d", "-t", "=dock:")
+	s.newDetachedSession("other")
+	s.mustCmd("set-option", "-t", "=dock:", SessionIDOption, "id-1")
+	r := s.realImplementation(t)
+
+	for _, o := range []Owner{{Session: "dock", ID: "id-2"}, {Session: "dock"}, {Session: "other", ID: "id-1"}, {Session: "gone", ID: "id-1"}} {
+		if err := r.KillSessionOf(o); err != ErrNotOwner {
+			t.Errorf("%v: %v, want ErrNotOwner", o, err)
+		}
+	}
+	if got := s.mustCmd("list-windows", "-a", "-F", "#{session_name}"); got != "dock\ndock\ndock\nother" {
+		t.Fatalf("windows after refused kills: %q", got)
+	}
+	if err := r.KillSessionOf(Owner{Session: "dock", ID: "id-1"}); err != nil {
+		t.Fatalf("KillSessionOf: %v", err)
+	}
+	if got := s.mustCmd("list-windows", "-a", "-F", "#{session_name}"); got != "other" {
+		t.Errorf("windows after the kill: %q", got)
+	}
+}
+
+// A pane that has its surface's stamp shows itself, and its window, to be the
+// owner's when the session does not have the owner's ID. Real tmux and the
+// mock give the same answers.
+func TestIntegration_OwnerByStamp(t *testing.T) {
+	s := startTmux(t)
+	s.newDetachedSession("dock")
+	s.newDetachedSession("other")
+	// tmux renames a window for the program that runs in it, which would
+	// show as a change in the state compared below.
+	s.mustCmd("set-option", "-g", "automatic-rename", "off")
+	s.mustCmd("set-option", "-t", "=dock:", SessionIDOption, "id-1")
+	first := s.firstWindowID("dock")
+	win := s.mustCmd("new-window", "-d", "-t", "=dock:", "-P", "-F", "#{window_id}")
+	root := s.listPaneIDs(win)[0]
+	second := s.split(root, "v", false)
+	foreign := s.firstWindowID("other")
+	foreignPane := s.listPaneIDs(foreign)[0]
+	s.mustCmd("set-option", "-p", "-t", root, PaneSurfaceOption, "b1/5")
+	s.mustCmd("set-option", "-p", "-t", foreignPane, PaneSurfaceOption, "b1/5")
+	r := s.realImplementation(t)
+
+	m := NewMock()
+	_ = m.NewSession("dock")
+	_ = m.NewSession("other")
+	_ = m.SetSessionOption("dock", SessionIDOption, "id-1")
+	mFirst, _ := m.FindWindowByName("dock", "")
+	mWin, _ := m.NewWindow("dock", "w", "/tmp")
+	mPanes, _ := m.ListPanes(mWin)
+	mRoot := mPanes[0].ID
+	mSecond, _ := m.SplitWindow(mRoot, "v", "/tmp", false)
+	mForeign, _ := m.FindWindowByName("other", "")
+	mForeignPanes, _ := m.ListPanes(mForeign)
+	mForeignPane := mForeignPanes[0].ID
+	_ = m.SetPaneOption(mRoot, PaneSurfaceOption, "b1/5")
+	_ = m.SetPaneOption(mForeignPane, PaneSurfaceOption, "b1/5")
+
+	state := func() string {
+		return s.mustCmd("list-panes", "-a", "-F", "#{session_name} #{window_id} #{pane_id} #{window_name} #{@mark}")
+	}
+	before := state()
+	type ids struct{ first, win, root, second, foreign, foreignPane string }
+	real, mock := ids{first, win, root, second, foreign, foreignPane}, ids{mFirst, mWin, mRoot, mSecond, mForeign, mForeignPane}
+	owner := func(session, id string, panes ...RecordedPane) Owner {
+		return Owner{Session: session, ID: id, Panes: panes}
+	}
+	refused := []struct {
+		name string
+		run  func(Interface, ids) (bool, error)
+	}{
+		{"a pane without a stamp", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.win, x.second, "b1/7"}), x.win, x.second)
+		}},
+		{"a pane with another stamp", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "", RecordedPane{x.win, x.root, "b1/6"}), x.win, x.root)
+		}},
+		{"a pane recorded in another window", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.first, x.root, "b1/5"}), x.first, x.root)
+		}},
+		{"a pane of another session", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.foreign, x.foreignPane, "b1/5"}), x.foreign, x.foreignPane)
+		}},
+		{"a stamped pane, asked for another pane", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.win, x.second)
+		}},
+		{"a window whose recorded pane has no stamp", func(i Interface, x ids) (bool, error) {
+			return i.KillWindowOf(owner("dock", "id-2", RecordedPane{x.win, x.second, "b1/5"}), x.win)
+		}},
+		{"a window whose recorded pane is gone", func(i Interface, x ids) (bool, error) {
+			return i.KillWindowOf(owner("dock", "id-2", RecordedPane{x.win, "%99", "b1/5"}), x.win)
+		}},
+		{"a window with no recorded pane", func(i Interface, x ids) (bool, error) {
+			return i.RenameWindowOf(owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.first, "renamed")
+		}},
+		{"an option on such a window", func(i Interface, x ids) (bool, error) {
+			return i.SetWindowOptionOf(owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.first, "@mark", "1")
+		}},
+		{"a stamp that is not plain", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5}"}), x.win, x.root)
+		}},
+		{"no stamp", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("dock", "id-2", RecordedPane{x.win, x.second, ""}), x.win, x.second)
+		}},
+		{"a session that is gone", func(i Interface, x ids) (bool, error) {
+			return i.KillPaneOf(owner("gone", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.win, x.root)
+		}},
+		{"another session with the pane's window ID", func(i Interface, x ids) (bool, error) {
+			return i.KillWindowOf(owner("other", "id-2", RecordedPane{x.win, x.root, "b1/5"}), x.win)
+		}},
+	}
+	for _, c := range refused {
+		for name, impl := range map[string]struct {
+			i Interface
+			x ids
+		}{"real": {r, real}, "mock": {m, mock}} {
+			if ran, err := c.run(impl.i, impl.x); ran || err != ErrNotOwner {
+				t.Errorf("%s, %s: ran = %v, err = %v, want ErrNotOwner", c.name, name, ran, err)
+			}
+		}
+		if now := state(); now != before {
+			t.Fatalf("%s: tmux has %q, had %q", c.name, now, before)
+		}
+	}
+
+	for name, impl := range map[string]struct {
+		i Interface
+		x ids
+	}{"real": {r, real}, "mock": {m, mock}} {
+		x := impl.x
+		// The session has another ID for the first owner and the record
+		// has none for the second.
+		o := owner("dock", "id-2", RecordedPane{x.win, x.root, "b1/5"})
+		none := owner("dock", "", RecordedPane{x.win, x.root, "b1/5"})
+		if ran, err := impl.i.RenameWindowOf(o, x.win, "it's; %1 \"q\""); !ran || err != nil {
+			t.Errorf("%s: rename: %v, %v", name, ran, err)
+		}
+		if ran, err := impl.i.SetWindowOptionOf(none, x.win, "@mark", "1"); !ran || err != nil {
+			t.Errorf("%s: set option: %v, %v", name, ran, err)
+		}
+		if got, _ := impl.i.GetWindowOption(x.win, "@mark"); got != "1" {
+			t.Errorf("%s: @mark = %q", name, got)
+		}
+		if ran, err := impl.i.UnsetWindowOptionOf(o, x.win, "@mark"); !ran || err != nil {
+			t.Errorf("%s: unset option: %v, %v", name, ran, err)
+		}
+		if got, _ := impl.i.GetWindowOption(x.win, "@mark"); got != "" {
+			t.Errorf("%s: @mark after unset = %q", name, got)
+		}
+		made, err := impl.i.SplitWindowOf(none, x.win, x.root, "h", "/tmp", false)
+		if err != nil || made == "" {
+			t.Fatalf("%s: split: %q, %v", name, made, err)
+		}
+		if ran, err := impl.i.KillPaneOf(o, x.win, made); ran || err != ErrNotOwner {
+			t.Errorf("%s: kill of the new pane before it has a stamp: %v, %v", name, ran, err)
+		}
+		_ = impl.i.SetPaneOption(made, PaneSurfaceOption, "b1/8")
+		o.Panes = append(o.Panes, RecordedPane{x.win, made, "b1/8"})
+		if ran, err := impl.i.KillPaneOf(o, x.win, made); !ran || err != nil {
+			t.Errorf("%s: kill of the new pane: %v, %v", name, ran, err)
+		}
+		if ok, _ := impl.i.PaneExists(made); ok {
+			t.Errorf("%s: the new pane still runs", name)
+		}
+		if ran, err := impl.i.KillWindowOf(none, x.win); !ran || err != nil {
+			t.Errorf("%s: kill window: %v, %v", name, ran, err)
+		}
+		if ok, _ := impl.i.WindowExists(x.win); ok {
+			t.Errorf("%s: the window is still there", name)
+		}
+		if ok, _ := impl.i.PaneExists(x.foreignPane); !ok {
+			t.Errorf("%s: the other session's pane with the same stamp is gone", name)
+		}
+	}
+	if got := s.mustCmd("list-windows", "-t", "=dock:", "-F", "#{window_id}"); got != first {
+		t.Errorf("the session's windows after the kill: %q, want %q", got, first)
+	}
+
+	// A session is killed on the word of one stamped pane.
+	s.mustCmd("new-window", "-d", "-t", "=dock:")
+	last := s.mustCmd("new-window", "-d", "-t", "=dock:", "-P", "-F", "#{window_id} #{pane_id}")
+	w, p, _ := strings.Cut(last, " ")
+	if err := r.KillSessionOf(owner("dock", "id-2", RecordedPane{w, p, "b1/9"})); err != ErrNotOwner {
+		t.Errorf("KillSessionOf before the pane has a stamp: %v", err)
+	}
+	s.mustCmd("set-option", "-p", "-t", p, PaneSurfaceOption, "b1/9")
+	if err := r.KillSessionOf(owner("dock", "id-2", RecordedPane{w, p, "b1/9"})); err != nil {
+		t.Errorf("KillSessionOf: %v", err)
+	}
+	if got := s.mustCmd("list-windows", "-a", "-F", "#{session_name}"); got != "other" {
+		t.Errorf("windows after the kill: %q", got)
+	}
+}
+
+// A session option reads as empty, with no error, when the server has gone.
+func TestIntegration_SessionOptionWithNoServer(t *testing.T) {
+	s := startTmux(t)
+	s.newDetachedSession("gone")
+	r := s.realImplementation(t)
+	s.killServer()
+	if got, err := r.GetSessionOption("gone", "@bay-test-marker"); err != nil || got != "" {
+		t.Fatalf("GetSessionOption = %q, err=%v; want empty and no error", got, err)
+	}
+}
+
+// drawnScreen is what a person sees on a client of a tmux server: a
+// second tmux server runs the client in a pane, and that pane is read.
+type drawnScreen struct {
+	inner, outer *integrationServer
+	client       string
+}
+
+func attachClient(t *testing.T, inner *integrationServer) *drawnScreen {
+	t.Helper()
+	outer := startTmux(t)
+	for _, opt := range [][]string{{"status", "on"}, {"status-position", "bottom"}, {"display-time", "10000"}} {
+		inner.mustCmd("set-option", "-g", opt[0], opt[1])
+	}
+	outer.mustCmd("new-session", "-d", "-s", "outer", "-x", "200", "-y", "20",
+		"tmux -S "+inner.socketPath+" attach -t test")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if c := inner.mustCmd("list-clients", "-F", "#{client_name}"); c != "" {
+			return &drawnScreen{inner: inner, outer: outer, client: strings.Split(c, "\n")[0]}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("no client attached")
+	return nil
+}
+
+// find waits until a row of the screen holds QQ…ZZ and returns what is
+// between them.
+func (d *drawnScreen) find(t *testing.T) string {
+	t.Helper()
+	var screen string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		screen = d.outer.mustCmd("capture-pane", "-p", "-t", "outer")
+		if i := strings.Index(screen, "QQ"); i >= 0 {
+			if j := strings.Index(screen[i:], "ZZ"); j >= 0 {
+				return screen[i+2 : i+j]
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("QQ…ZZ is not on the screen:\n%s", screen)
+	return ""
+}
+
+// textForTmux holds what FormatText and MessageText write: runs of # before
+// other characters, formats, styles, commands, times and control and
+// format characters.
+const textForTmux = "a#b a##b a###b a####b #[fg=red]x ##[y #{session_name} ##{x} #(true) #T 100% %H:%M 50%% esc\x1b[31m rlo\u202e end#"
+
+// drawnForTmux is how tmux draws textForTmux, written.
+const drawnForTmux = "a#b a##b a###b a####b #[fg=red]x ##[y #{session_name} ##{x} #(true) #T 100% %H:%M 50%% esc\\u{1b}[31m rlo\\u{202e} end#"
+
+// TestIntegration_MessageTextIsDrawnAsItIs shows a message written by
+// MessageText on a client and reads it from the client's screen.
+func TestIntegration_MessageTextIsDrawnAsItIs(t *testing.T) {
+	s, _, _ := setupSession(t)
+	d := attachClient(t, s)
+	s.mustCmd("display-message", "-c", d.client, "-d", "10000", MessageText("QQ"+textForTmux+"ZZ"))
+	if got := d.find(t); got != drawnForTmux {
+		t.Errorf("drawn %q\n want %q", got, drawnForTmux)
+	}
+}
+
+// TestIntegration_FormatTextIsDrawnAsItIs opens a popup whose title
+// FormatText writes, and reads the title from the client's screen.
+func TestIntegration_FormatTextIsDrawnAsItIs(t *testing.T) {
+	s, _, _ := setupSession(t)
+	d := attachClient(t, s)
+	popup := exec.Command("tmux", "-S", s.socketPath, "display-popup", "-c", d.client,
+		"-T", FormatText("QQ"+textForTmux+"ZZ"), "-w", "190", "-h", "5", "sleep 10")
+	if err := popup.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = popup.Process.Kill(); _ = popup.Wait() })
+	if got := d.find(t); got != drawnForTmux {
+		t.Errorf("drawn %q\n want %q", got, drawnForTmux)
 	}
 }

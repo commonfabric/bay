@@ -193,6 +193,7 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 		panes, _ := e.Tmux.ListPanes(winID)
 		if len(panes) > 0 {
 			s.Tmux.PaneID = panes[0].ID
+			e.stampPane("", s)
 			if s.Command != nil && *s.Command != "" {
 				_ = e.Tmux.RespawnPane(panes[0].ID, cwd, *s.Command)
 			}
@@ -274,6 +275,10 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 				continue
 			}
 		}
+		if beingClosed(bay) {
+			outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: %v", BayCompactLabel(bay), manifest.ErrBayClosing))
+			continue
+		}
 		cwd, ok := recoverBayCWD(dock, bay)
 		if !ok {
 			continue
@@ -346,6 +351,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 						}
 						s.Tmux.PaneID = panes[0].ID
 						outcome.paneCreated(s)
+						e.stampPane(bay.ID, s)
 						e.setPaneAddress(dock.Name, bay, s, s.Tmux.PaneID, outcome.read)
 						if err := e.recoverSurfaceLaunch(dock.Name, s, s.Tmux.PaneID, cwd, m, true); err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
@@ -368,6 +374,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 						}
 						s.Tmux.PaneID = newPaneID
 						outcome.paneCreated(s)
+						e.stampPane(bay.ID, s)
 						e.setPaneAddress(dock.Name, bay, s, newPaneID, outcome.read)
 						if err := e.recoverSurfaceLaunch(dock.Name, s, newPaneID, cwd, m, true); err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
@@ -445,6 +452,7 @@ func (e *Engine) reconcileSurfaces(dockName, tmuxWindowID, cwd string, bay *mani
 		}
 		s.Tmux.PaneID = newPaneID
 		outcome.paneCreated(s)
+		e.stampPane(bay.ID, s)
 		changed = true
 		e.setPaneAddress(dockName, bay, s, newPaneID, outcome.read)
 		if err := e.recoverSurfaceLaunch(dockName, s, newPaneID, cwd, m, true); err != nil {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
@@ -181,5 +182,91 @@ func TestHeadlessCloseReportsBayClosedMeanwhile(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("close did not finish after the other close released the folder")
+	}
+}
+
+// A close that waits for the close lock decides on what the bay holds once
+// it has the lock: a file that appears while it waits stops it, for a close
+// the person agreed to and for a plain close alike.
+func TestACloseThatWaitsForTheLockChecksAfterIt(t *testing.T) {
+	for name, appear := range map[string]func(g *git.Mock, path string){
+		"agreed": func(g *git.Mock, path string) { g.SetDirtyFiles(path, 2) },
+		"plain": func(g *git.Mock, path string) {
+			g.SetIgnoredFiles(path, git.Ignored{Count: 1, Names: []string{"late.log"}}, nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			g := eng.Git.(*git.Mock)
+			m, _ := eng.LoadManifest()
+			dock := m.FindDock("labs")
+			agreed := ""
+			if name == "agreed" {
+				g.SetDirtyFiles(bay.Path, 1)
+				look, err := eng.LookAt(dock, dock.FindBayByID(bay.ID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				agreed = look.Content
+			}
+			lockPath, err := worktreeLockPath(dock.FindBayByID(bay.ID), dock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release, err := headless.NewStore(eng.manifestPath).BeginClose(lockPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				if agreed != "" {
+					done <- eng.BayCloseApproved("labs", bay.ID, agreed)
+				} else {
+					done <- eng.BayClose("labs", bay.ID, false)
+				}
+			}()
+			time.Sleep(500 * time.Millisecond)
+			g.Change(func() { appear(g, bay.Path) })
+			release()
+			if err := <-done; err == nil || len(g.RemovedWorktrees()) != 0 {
+				t.Errorf("closed what appeared while it waited: %v, %d removed", err, len(g.RemovedWorktrees()))
+			}
+		})
+	}
+}
+
+// A dock close, forced or not, finds a review running in any of its bays
+// before it closes one, and closes none.
+func TestDockCloseWithAReviewInALaterBayClosesNothing(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprint("force ", force), func(t *testing.T) {
+			eng, dir := testEngine(t)
+			if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+				t.Fatal(err)
+			}
+			later, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reviewFolderLock(t, dir, later.Path)
+			record := recordOf(t, eng)
+			err = eng.DockClose("labs", force)
+			if !errors.Is(err, headless.ErrCloseBlocked) || strings.Contains(err.Error(), "closed ") {
+				t.Errorf("DockClose: %v", err)
+			}
+			if now := recordOf(t, eng); now != record {
+				t.Errorf("the record was %s, and after the close %s", record, now)
+			}
+			if removed := eng.Git.(*git.Mock).RemovedWorktrees(); len(removed) != 0 {
+				t.Errorf("worktrees removed: %v", removed)
+			}
+		})
 	}
 }

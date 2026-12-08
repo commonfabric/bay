@@ -128,20 +128,35 @@ func (s *Scanner) claudeLine(line []byte, f *fileState) bool {
 	switch {
 	case bytes.Contains(line, []byte(`"isSidechain":true`)):
 	case bytes.Contains(line, []byte(`"type":"assistant"`)):
-		f.worked(lastStamp(line))
+		at := lastStamp(line)
+		f.worked(at)
+		if bytes.Contains(line, []byte(`"stop_reason":"end_turn"`)) {
+			f.Ended = later(f.Ended, at)
+		}
 	case bytes.Contains(line, []byte(`"tool_use_id"`)):
 	case bytes.Contains(line, []byte(`"type":"user"`)), bytes.Contains(line, []byte(`"queued_command"`)):
 		m, source, ok := transcript.ClaudePrompt(line)
 		if !ok {
 			return true
 		}
-		if m.From == "person" && source == "typed" && s.unsettled(m.Timestamp) {
+		judged := f.Offset < f.Judged
+		if m.From == "person" && !judged && s.unsettled(m.Timestamp) {
 			return false
 		}
 		f.Turn = m.Timestamp
-		// Only text typed into the terminal can have been sent by a program.
-		if m.From == "person" && (source != "typed" || s.typed(f.Ref, m.Timestamp)) {
-			f.prompted(m.Timestamp, m.Text)
+		if m.From != "person" || judged {
+			return true
+		}
+		// Text typed into the terminal can have been sent by a program,
+		// and so can a queued prompt or an accepted suggestion. Only text
+		// typed into the terminal is left out when nobody typed it; any
+		// prompt counts as seen only when keys were pressed as it was sent.
+		counts, seen := s.typed(f.Ref, m.Timestamp)
+		if source != "typed" {
+			counts = true
+		}
+		if counts {
+			f.prompted(m.Timestamp, m.Text, seen)
 		}
 	}
 	return true
@@ -159,33 +174,39 @@ func (s *Scanner) codexLine(line []byte, f *fileState) bool {
 		return true
 	}
 	if text, ok := transcript.CodexPrompt(line); ok {
-		if s.unsettled(e.Timestamp) {
+		judged := f.Offset < f.Judged
+		if !judged && s.unsettled(e.Timestamp) {
 			return false
 		}
 		f.Turn = e.Timestamp
-		if s.typed(f.Ref, e.Timestamp) {
-			f.prompted(e.Timestamp, text)
+		if counts, seen := s.typed(f.Ref, e.Timestamp); counts && !judged {
+			f.prompted(e.Timestamp, text, seen)
 		}
 		return true
 	}
-	if e.Payload.Type == "task_started" {
+	switch e.Payload.Type {
+	case "task_started":
 		f.Turn = e.Timestamp
+	case "task_complete":
+		f.Ended = later(f.Ended, e.Timestamp)
 	}
 	f.worked(e.Timestamp)
 	return true
 }
 
-// typed reports whether a prompt was the person's, as far as is known.
-func (s *Scanner) typed(ref string, at time.Time) bool {
+// typed reports whether a prompt counts as the person's, as far as is
+// known, and whether the person was seen typing it. A prompt sent while
+// nobody watched the window counts, and was not seen.
+func (s *Scanner) typed(ref string, at time.Time) (counts, seen bool) {
 	if s.Typed == nil {
-		return true
+		return true, false
 	}
 	typed, known := s.Typed(ref, at)
-	return typed || !known
+	return typed || !known, typed && known
 }
 
-func (f *fileState) prompted(at time.Time, text string) {
-	f.Prompts = append(f.Prompts, prompt{At: at, Hash: hash(text)})
+func (f *fileState) prompted(at time.Time, text string, seen bool) {
+	f.Prompts = append(f.Prompts, prompt{At: at, Hash: hash(text), Typed: seen})
 	if n := len(f.Prompts); n > keptPrompts {
 		f.Prompts = append([]prompt(nil), f.Prompts[n-keptPrompts:]...)
 	}

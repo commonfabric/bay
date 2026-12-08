@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -40,6 +42,8 @@ func testEngine(t *testing.T) (*Engine, string) {
 	mockGit.SetGlobalIgnored(true) // default: config files are gitignored
 
 	eng := New(cfg, configPath, manifestPath, archivePath, mockTmux, mockGit)
+	// The test runs in none of the stand-in's panes.
+	eng.ancestors = func() (map[int]bool, error) { return map[int]bool{}, nil }
 
 	// Set up docks in the manifest (they now own their checkout path).
 	manifesttest.Save(manifestPath, &manifest.Manifest{
@@ -1205,11 +1209,69 @@ func TestBayClose_RefusesCommitsAfterMergedPR(t *testing.T) {
 	mockGit.SetLocalHeadInMergedPR(bay.Path, "123", false)
 
 	err = eng.BayClose("labs", bay.ID, false)
-	if err == nil || !strings.Contains(err.Error(), "unlanded commits") {
+	if err == nil || !strings.Contains(err.Error(), "1 commit that only the local branch fix/continued has") {
 		t.Fatalf("expected unlanded refusal, got %v", err)
 	}
 	if deleted := mockGit.DeletedBranches(); len(deleted) != 0 {
 		t.Fatalf("branch should not be deleted after refusal, got %v", deleted)
+	}
+}
+
+// bay tidy and bay close --done count a merged PR only when it was merged
+// into the default branch.
+func TestTidyAndDoneAskWhatThePRWasMergedInto(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Branch: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.MkdirAll(bay.Path, 0o755)
+		if err := eng.withManifest(func(m *manifest.Manifest) error {
+			m.FindDock("labs").FindBayByID(bay.ID).Worktree.PR = "7"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		bay.Worktree.PR = "7"
+		mock := eng.Git.(*git.Mock)
+		mock.SetUnpushed(bay.Path, true)
+		mock.SetLocalHeadInMergedPR(bay.Path, "7", true)
+		if other {
+			mock.SetPRBaseOther(bay.Path)
+		}
+		if unlanded, err := eng.HasUnlandedCommits(bay); err != nil || unlanded != other {
+			t.Errorf("merged into another branch %v: unlanded %v, %v", other, unlanded, err)
+		}
+		_, skipped, err := eng.BayCloseDone("labs", false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pending := slices.ContainsFunc(skipped, func(s string) bool { return strings.Contains(s, bay.ID+" (pending)") }); pending != other {
+			t.Errorf("merged into another branch %v: skipped %q", other, skipped)
+		}
+	}
+}
+
+// squashedGit is a repository whose commits are on the default branch as one
+// squash: no branch of the remote has them, and they are held.
+type squashedGit struct{ *git.Mock }
+
+func (squashedGit) HasUnpushedCommits(string) (bool, error) { return true, nil }
+
+// What decides is whether the commits are held, not whether they are pushed.
+func TestBayClose_AcceptsASquash(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Branch: "fix/squashed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	eng.Git = squashedGit{eng.Git.(*git.Mock)}
+	if err := eng.BayClose("labs", bay.ID, false); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -1823,58 +1885,97 @@ func withZeroGrace() func() {
 // at the start of every kill call; the assertion is that the manifest on
 // disk already reflects the removal at that moment.
 
-func TestSurfaceClose_PersistsManifestBeforeKill(t *testing.T) {
-	eng, _ := testEngine(t)
-	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew: %v", err)
+// runIn makes the engine run in the pane, as a close started from a shell in
+// it does.
+func runIn(t *testing.T, eng *Engine, paneID string) {
+	t.Helper()
+	pid, err := eng.Tmux.GetPanePID(paneID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
-		t.Fatalf("SurfaceAdd: %v", err)
-	}
+	eng.ancestors = func() (map[int]bool, error) { return map[int]bool{pid: true}, nil }
+}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
-	mockTmux.OnKill = func(method, target string) {
-		m, err := manifest.Load(eng.manifestPath)
-		if err != nil {
-			t.Errorf("loading manifest in kill hook: %v", err)
-			return
-		}
-		bay := m.FindDock("labs").FindBayByID("b1001")
-		if bay == nil {
-			t.Errorf("bay gone from manifest at kill time (unexpected)")
-			return
-		}
-		if bay.FindSurface("shell-2") != nil {
-			t.Errorf("manifest still references surface 'shell-2' at the moment of %s(%s) — kill happened before manifest update", method, target)
-		}
-	}
-
-	if err := eng.SurfaceClose("labs", "b1001", "shell-2", false); err != nil {
-		t.Fatalf("SurfaceClose: %v", err)
+// A surface close kills the pane before the surface leaves the record, so
+// that a kill that tmux refuses changes nothing. A close that runs in the
+// pane changes the record first, because the kill ends it.
+func TestSurfaceClose_KillsBeforeTheRecordUnlessItRunsInThePane(t *testing.T) {
+	for name, inside := range map[string]bool{"outside the pane": false, "inside the pane": true} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+				t.Fatalf("BayNew: %v", err)
+			}
+			if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-2", SplitDir: "v"}); err != nil {
+				t.Fatalf("SurfaceAdd: %v", err)
+			}
+			if inside {
+				m, _ := eng.LoadManifest()
+				runIn(t, eng, m.FindDock("labs").FindBayByID("b1001").FindSurface("shell-2").Tmux.PaneID)
+			}
+			mockTmux := eng.Tmux.(*tmux.Mock)
+			kills := 0
+			mockTmux.OnKill = func(method, target string) {
+				kills++
+				m, err := manifest.Load(eng.manifestPath)
+				if err != nil {
+					t.Errorf("loading manifest in kill hook: %v", err)
+					return
+				}
+				recorded := m.FindDock("labs").FindBayByID("b1001").FindSurface("shell-2") != nil
+				if recorded == inside {
+					t.Errorf("at %s(%s) the surface is recorded: %v", method, target, recorded)
+				}
+			}
+			if err := eng.SurfaceClose("labs", "b1001", "shell-2", false); err != nil {
+				t.Fatalf("SurfaceClose: %v", err)
+			}
+			if kills != 1 {
+				t.Errorf("%d kills, want 1", kills)
+			}
+		})
 	}
 }
 
-func TestBayClose_PersistsManifestBeforeKill(t *testing.T) {
-	eng, _ := testEngine(t)
-	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew: %v", err)
-	}
-
-	mockTmux := eng.Tmux.(*tmux.Mock)
-	mockTmux.OnKill = func(method, target string) {
-		m, err := manifest.Load(eng.manifestPath)
-		if err != nil {
-			t.Errorf("loading manifest in kill hook: %v", err)
-			return
-		}
-		dock := m.FindDock("labs")
-		if dock != nil && dock.FindBayByID("b1001") != nil {
-			t.Errorf("manifest still references bay 'b1001' at the moment of %s(%s) — kill happened before manifest update", method, target)
-		}
-	}
-
-	if err := eng.BayClose("labs", "b1001", true); err != nil {
-		t.Fatalf("BayClose: %v", err)
+// A bay close kills its windows after its worktree is removed and before the
+// bay leaves the record. A close that runs in one of them changes the record
+// first.
+func TestBayClose_KillsBeforeTheRecordUnlessItRunsInAWindow(t *testing.T) {
+	for name, inside := range map[string]bool{"outside the windows": false, "inside a window": true} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+				t.Fatalf("BayNew: %v", err)
+			}
+			if inside {
+				m, _ := eng.LoadManifest()
+				runIn(t, eng, m.FindDock("labs").FindBayByID("b1001").Surfaces[0].Tmux.PaneID)
+			}
+			mockTmux := eng.Tmux.(*tmux.Mock)
+			mockGit := eng.Git.(*git.Mock)
+			kills := 0
+			mockTmux.OnKill = func(method, target string) {
+				kills++
+				m, err := manifest.Load(eng.manifestPath)
+				if err != nil {
+					t.Errorf("loading manifest in kill hook: %v", err)
+					return
+				}
+				recorded := m.FindDock("labs").FindBayByID("b1001") != nil
+				if recorded == inside {
+					t.Errorf("at %s(%s) the bay is recorded: %v", method, target, recorded)
+				}
+				if len(mockGit.Calls("RemoveWorktree")) == 0 {
+					t.Errorf("at %s(%s) the worktree is not removed", method, target)
+				}
+			}
+			if err := eng.BayClose("labs", "b1001", true); err != nil {
+				t.Fatalf("BayClose: %v", err)
+			}
+			if kills == 0 {
+				t.Errorf("no kill")
+			}
+		})
 	}
 }
 
@@ -1906,11 +2007,10 @@ func TestDockClose_PersistsManifestBeforeKill(t *testing.T) {
 	}
 }
 
-// On a non-force DockClose that fails partway through, bays that
-// were already removed from the manifest must also have their tmux
-// windows killed — otherwise we leave orphan windows alive in the dock
-// session that no manifest entry refers to.
-func TestDockClose_NonForceFailure_KillsAlreadyRemovedBayWindows(t *testing.T) {
+// A dock close without force checks every bay before it closes any. One
+// bay that would lose something refuses the close, and the other bays are
+// left as they were.
+func TestDockClose_NonForceRefusalClosesNothing(t *testing.T) {
 	eng, _ := testEngine(t)
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew b1001: %v", err)
@@ -1918,99 +2018,68 @@ func TestDockClose_NonForceFailure_KillsAlreadyRemovedBayWindows(t *testing.T) {
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew b1002: %v", err)
 	}
-
-	// Capture b1001's tmux window ID before close (so we can verify it
-	// gets killed even though the loop bails out on b1002).
 	pre, _ := eng.LoadManifest()
-	b1 := pre.FindDock("labs").FindBayByID("b1001")
-	if b1 == nil || len(b1.Surfaces) == 0 || b1.Surfaces[0].Tmux == nil {
-		t.Fatalf("b1001 missing tmux surface")
-	}
-	b1WindowID := b1.Surfaces[0].Tmux.WindowID
-
-	// Make b1002 fail the safety check: the worktree dir must exist on
-	// disk (closeBayState skips dirty checks if !exists), and
-	// the git mock must report it dirty.
 	b2 := pre.FindDock("labs").FindBayByID("b1002")
-	if b2 == nil {
-		t.Fatalf("b1002 missing")
-	}
 	if err := os.MkdirAll(b2.Path, 0o755); err != nil {
 		t.Fatalf("mkdir b1002.Path: %v", err)
 	}
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetDirty(b2.Path, true)
-
-	if err := eng.DockClose("labs", false); err == nil {
-		t.Fatalf("DockClose succeeded; expected dirty-b1002 failure")
-	}
-
-	// b1001 must be gone from the manifest (already-removed in the loop).
-	post, _ := eng.LoadManifest()
-	dock := post.FindDock("labs")
-	if dock == nil {
-		t.Fatalf("dock 'labs' unexpectedly removed on non-force failure")
-	}
-	if dock.FindBayByID("b1001") != nil {
-		t.Errorf("b1001 still in manifest; expected it to be removed before b1002 failed")
-	}
-	if dock.FindBayByID("b1002") == nil {
-		t.Errorf("b1002 missing from manifest; expected it to remain after its failed close")
-	}
-
-	// b1001's window must have been killed — otherwise it's an orphan
-	// tmux window with no manifest entry.
 	mockTmux := eng.Tmux.(*tmux.Mock)
-	killed := false
-	for _, c := range mockTmux.Calls {
-		if c.Method == "KillWindow" && len(c.Args) == 1 && c.Args[0] == b1WindowID {
-			killed = true
-			break
-		}
-	}
-	if !killed {
-		t.Errorf("b1001's window %s was not killed; expected sync after partial DockClose failure", b1WindowID)
-	}
+	before := tmuxState(t, mockTmux, "labs")
+	record := recordOf(t, eng)
 
-	// And we must NOT have killed the dock session — that would
-	// destroy b1002's pane (which still has dirty work).
-	for _, c := range mockTmux.Calls {
-		if c.Method == "KillSession" {
-			t.Errorf("KillSession called on non-force partial failure: %v", c)
-		}
+	err := eng.DockClose("labs", false)
+	var loss *LossRefusal
+	if !errors.As(err, &loss) {
+		t.Fatalf("DockClose: %v", err)
+	}
+	if now := recordOf(t, eng); now != record {
+		t.Errorf("the record was %s, and after the close %s", record, now)
+	}
+	if after := tmuxState(t, mockTmux, "labs"); !slices.Equal(before, after) {
+		t.Errorf("tmux had %v, and after the close %v", before, after)
+	}
+	if removed := mockGit.RemovedWorktrees(); len(removed) != 0 {
+		t.Errorf("worktrees removed: %v", removed)
 	}
 }
 
-func TestBayCloseClean_PersistsAllManifestsBeforeAnyKill(t *testing.T) {
+// A close of several bays kills each bay's windows while that bay is still
+// recorded, except the bay whose window this process runs in, which leaves
+// the record first.
+func TestBayCloseClean_KillsEachBayBeforeItLeavesTheRecord(t *testing.T) {
 	eng, _ := testEngine(t)
-	// Two clean bays (new, no changes).
-	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew: %v", err)
+	for range 2 {
+		if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+			t.Fatalf("BayNew: %v", err)
+		}
 	}
-	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
-		t.Fatalf("BayNew: %v", err)
+	m, _ := eng.LoadManifest()
+	windowOf := map[string]string{}
+	for _, bay := range m.FindDock("labs").Bays {
+		if len(bay.Surfaces) > 0 {
+			windowOf[bay.Surfaces[0].Tmux.WindowID] = bay.ID
+		}
 	}
+	runIn(t, eng, m.FindDock("labs").FindBayByID("b1002").Surfaces[0].Tmux.PaneID)
 
 	mockTmux := eng.Tmux.(*tmux.Mock)
+	killed := map[string]bool{}
 	mockTmux.OnKill = func(method, target string) {
-		// By the time the FIRST kill fires, both bays must already
-		// be removed from the manifest. This catches a regression where
-		// per-target killing got interleaved with per-target manifest
-		// mutation.
+		bayID := windowOf[target]
+		if bayID == "" {
+			return
+		}
+		killed[bayID] = true
 		m, err := manifest.Load(eng.manifestPath)
 		if err != nil {
 			t.Errorf("loading manifest in kill hook: %v", err)
 			return
 		}
-		dock := m.FindDock("labs")
-		if dock == nil {
-			return
-		}
-		if dock.FindBayByID("b1001") != nil {
-			t.Errorf("manifest still references b1001 at the moment of %s(%s)", method, target)
-		}
-		if dock.FindBayByID("b1002") != nil {
-			t.Errorf("manifest still references b1002 at the moment of %s(%s)", method, target)
+		recorded := m.FindDock("labs").FindBayByID(bayID) != nil
+		if want := bayID == "b1001"; recorded != want {
+			t.Errorf("at %s(%s) %s is recorded: %v, want %v", method, target, bayID, recorded, want)
 		}
 	}
 
@@ -2018,8 +2087,8 @@ func TestBayCloseClean_PersistsAllManifestsBeforeAnyKill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayCloseClean: %v", err)
 	}
-	if len(closed) != 2 {
-		t.Errorf("closed = %v, want 2 bays", closed)
+	if len(closed) != 2 || !killed["b1001"] || !killed["b1002"] {
+		t.Errorf("closed = %v, killed = %v, want both", closed, killed)
 	}
 }
 
@@ -3577,6 +3646,16 @@ func TestSyncAll_KeepsOrphanedDirtyBay(t *testing.T) {
 	if got.PendingCloseAt != 0 {
 		t.Errorf("expected PendingCloseAt cleared after gate refusal, got %d", got.PendingCloseAt)
 	}
+	// The refused close is recorded, until the bay has a window again.
+	if got.CloseBlocked == nil {
+		t.Fatal("the refused close was not recorded")
+	}
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeShell}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := eng.BayShow("labs", bay.ID); got.CloseBlocked != nil {
+		t.Errorf("the reason is still recorded: %+v", got.CloseBlocked)
+	}
 }
 
 // Unpushed commits are the other BayClose gate — orphan must
@@ -4478,14 +4557,15 @@ func TestUpdateWindowNames_FallsBackToID(t *testing.T) {
 			},
 		},
 	}
-	eng.updateWindowNames(bay, "")
+	owner := tmux.Owner{Session: "labs", ID: "id-1"}
+	eng.updateWindowNames(owner, bay, "")
 
 	for _, c := range mockTmux.Calls {
-		if c.Method == "RenameWindow" && len(c.Args) == 2 && c.Args[0] == "@42" && c.Args[1] == "w7" {
+		if c.Method == "RenameWindowOf" && slices.Equal(c.Args, []string{"labs", "id-1", "@42", "w7"}) {
 			return
 		}
 	}
-	t.Errorf("expected RenameWindow(@42, w7) (ID fallback); got calls: %v", mockTmux.Calls)
+	t.Errorf("expected RenameWindowOf(labs, id-1, @42, w7) (ID fallback); got calls: %v", mockTmux.Calls)
 }
 
 // TestSyncRename_ReplacesPlaceholder covers the placeholder fill: an
@@ -4520,5 +4600,604 @@ func TestValidateDockNameReservesALeadingUnderscore(t *testing.T) {
 		if err := ValidateDockName(name); (err == nil) != ok {
 			t.Errorf("ValidateDockName(%q) = %v", name, err)
 		}
+	}
+}
+
+func TestSyncAll_IgnoredFilesKeepAnEmptiedBay(t *testing.T) {
+	for _, item := range []string{"job", ""} {
+		for name, c := range map[string]struct {
+			found  git.Ignored
+			err    error
+			pushed bool // commits that are pushed and not merged
+			kind   string
+		}{
+			"ignored":            {git.Ignored{Count: 2, Names: []string{".env", "x"}}, nil, false, manifest.BlockIgnored},
+			"ignored and pushed": {git.Ignored{Count: 2, Names: []string{".env", "x"}}, nil, true, manifest.BlockIgnored},
+			"unreadable":         {git.Ignored{}, errors.New("cannot be read"), false, manifest.BlockError},
+			"none":               {git.Ignored{}, nil, false, ""},
+		} {
+			t.Run(name+" "+item, func(t *testing.T) {
+				defer withZeroGrace()()
+				eng, _ := testEngine(t)
+				bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Item: item})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				eng.ItemCleanup = func(string) (bool, error) { return false, nil }
+				mock := eng.Git.(*git.Mock)
+				mock.SetIgnoredFiles(bay.Path, c.found, c.err)
+				if c.pushed {
+					mock.SetUnmerged(bay.Path, 1)
+				}
+				if err := eng.SurfaceClose("labs", bay.ID, bay.Surfaces[0].Name, false); err != nil {
+					t.Fatal(err)
+				}
+				eng.SyncAll()
+				m, _ := eng.LoadManifest()
+				now := m.FindDock("labs").FindBayByID(bay.ID)
+				removed := len(mock.Calls("RemoveWorktree"))
+				if c.kind == "" {
+					if now != nil || removed != 1 {
+						t.Fatalf("%+v %d", now, removed)
+					}
+					return
+				}
+				if now == nil || removed != 0 {
+					t.Fatal("the bay was closed")
+				}
+				b := now.CloseBlocked
+				if b == nil || b.Kind != c.kind || b.Ignored != c.found.Count || now.PendingCloseAt != 0 {
+					t.Fatalf("%+v %+v", now, b)
+				}
+				if c.kind == manifest.BlockIgnored && b.Short() != "2 ignored files" {
+					t.Error(b.Short())
+				}
+				if err := eng.BayClose("labs", bay.ID, false); err == nil {
+					t.Error("closed by hand, unforced")
+				}
+				if err := eng.BayClose("labs", bay.ID, true); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+}
+
+// Every way an emptied bay is checked passes the dock's checkout.
+type seesExcept struct {
+	*git.Mock
+	got *git.Except
+}
+
+func (s seesExcept) IgnoredFiles(path string, r git.Except) (git.Ignored, error) {
+	*s.got = r
+	return s.Mock.IgnoredFiles(path, r)
+}
+
+func TestIgnored_ComparesWithTheDocksCheckout(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got git.Except
+	eng.Git = seesExcept{eng.Git.(*git.Mock), &got}
+	m, _ := eng.LoadManifest()
+	dock := m.FindDock("labs")
+	if _, err := eng.Ignored(dock, bay, false); err != nil {
+		t.Fatal(err)
+	}
+	if got.Checkout != dock.Path || got.Checkout == "" || got.Include != ".worktreeinclude" {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestCloseReason(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(m *git.Mock, path string)
+		want string
+	}{
+		"nothing":                     {func(*git.Mock, string) {}, ""},
+		"old commits":                 {func(m *git.Mock, p string) { m.SetLeftBehind(p, []string{"abc"}, nil) }, manifest.BlockLeft},
+		"no log":                      {func(m *git.Mock, p string) { m.SetLeftBehind(p, []string{git.NoLog}, nil) }, manifest.BlockLeft},
+		"pushed":                      {func(m *git.Mock, p string) { m.SetUnmerged(p, 1) }, ""},
+		"pushed, and no longer":       {func(m *git.Mock, p string) { m.SetUnmerged(p, 1); m.SetHeld(p, false, nil) }, manifest.BlockCommits},
+		"pushed, and cannot be told":  {func(m *git.Mock, p string) { m.SetUnmerged(p, 1); m.SetHeld(p, true, errors.New("offline")) }, manifest.BlockError},
+		"not pushed":                  {func(m *git.Mock, p string) { m.SetUnmerged(p, 1); m.SetUnpushed(p, true) }, manifest.BlockCommits},
+		"files":                       {func(m *git.Mock, p string) { m.SetDirtyFiles(p, 1); m.SetDirty(p, true) }, manifest.BlockFiles},
+		"files a pushed branch holds": {func(m *git.Mock, p string) { m.SetDirtyFiles(p, 1); m.SetWorktreeMatchesRecoverableRef(p, "origin/x") }, ""},
+		"cannot be read":              {func(m *git.Mock, p string) { m.SetLeftBehind(p, nil, errors.New("no")) }, manifest.BlockError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer withZeroGrace()()
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(bay.Path, 0o755)
+			c.do(eng.Git.(*git.Mock), bay.Path)
+			m, _ := eng.LoadManifest()
+			dock := m.FindDock("labs")
+			got := ""
+			if b := eng.CloseReason(dock, dock.FindBayByID(bay.ID)); b != nil {
+				got = b.Kind
+			}
+			if got != c.want {
+				t.Errorf("%q, want %q", got, c.want)
+			}
+			// The automatic close goes by it.
+			if err := eng.SurfaceClose("labs", bay.ID, bay.Surfaces[0].Name, false); err != nil {
+				t.Fatal(err)
+			}
+			eng.SyncAll()
+			m, _ = eng.LoadManifest()
+			now := m.FindDock("labs").FindBayByID(bay.ID)
+			if (now != nil) != (c.want != "") {
+				t.Fatalf("stays: %v", now != nil)
+			}
+			if now != nil && (now.CloseBlocked == nil || now.CloseBlocked.Kind != c.want) {
+				t.Errorf("recorded %+v", now.CloseBlocked)
+			}
+		})
+	}
+}
+
+// The reason recorded is what stopped the close, though it is gone by the
+// time it is recorded.
+func TestARefusedCloseRecordsWhatStoppedIt(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := &manifest.CloseBlock{Kind: manifest.BlockIgnored, Ignored: 2, IgnoredNames: ".env\nx"}
+	eng.recordRefusedClose("labs", bay.ID, &LossRefusal{block})
+	m, _ := eng.LoadManifest()
+	if got := m.FindDock("labs").FindBayByID(bay.ID).CloseBlocked; !got.Same(block) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Each way to close by hand asks the same, and --force does not.
+func TestClosingByHandAsksWhatIsLost(t *testing.T) {
+	ways := map[string]func(e *Engine, id string, force bool) error{
+		"bay close": func(e *Engine, id string, force bool) error { return e.BayClose("labs", id, force) },
+		"bay close --clean": func(e *Engine, _ string, force bool) error {
+			_, _, err := e.BayCloseClean("labs", force, false)
+			return err
+		},
+		"bay close --done": func(e *Engine, _ string, force bool) error {
+			_, _, err := e.BayCloseDone("labs", force, false)
+			return err
+		},
+		"bay close --all": func(e *Engine, _ string, force bool) error {
+			_, _, err := e.BayCloseAll("labs", force, force, false)
+			return err
+		},
+		"dock close": func(e *Engine, _ string, force bool) error { return e.DockCloseState("labs", force) },
+	}
+	for way, do := range ways {
+		for loss, set := range map[string]func(m *git.Mock, p string){
+			"":                    func(*git.Mock, string) {},
+			"old commit (abc)":    func(m *git.Mock, p string) { m.SetLeftBehind(p, []string{"abc"}, nil) },
+			"ignored file (.env)": func(m *git.Mock, p string) { m.SetIgnoredFiles(p, git.Ignored{Count: 1, Names: []string{".env"}}, nil) },
+			"no full log":         func(m *git.Mock, p string) { m.SetLeftBehind(p, []string{git.NoLog}, nil) },
+		} {
+			for _, force := range []bool{false, true} {
+				eng, _ := testEngine(t)
+				bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = os.MkdirAll(bay.Path, 0o755)
+				mock := eng.Git.(*git.Mock)
+				set(mock, bay.Path)
+				_, skipped, _ := eng.BayCloseClean("labs", force, true)
+				if dry := strings.Join(skipped, " "); (dry != "") != (loss != "" && !force) || !strings.Contains(dry, loss) && !force {
+					t.Errorf("%s, %s, force %v: dry run skipped %q", way, loss, force, dry)
+				}
+				err = do(eng, bay.ID, force)
+				removed := len(mock.Calls("RemoveWorktree")) > 0
+				if want := force || loss == ""; removed != want {
+					t.Errorf("%s, %q, force %v: removed %v, %v", way, loss, force, removed, err)
+				}
+				if !removed && err != nil && !strings.Contains(err.Error(), loss) {
+					t.Errorf("%s: %v does not name %q", way, err, loss)
+				}
+			}
+		}
+	}
+}
+
+func TestBayCloseApproved(t *testing.T) {
+	for _, changes := range []bool{false, true} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.MkdirAll(bay.Path, 0o755)
+		mock := eng.Git.(*git.Mock)
+		mock.SetLeftBehind(bay.Path, []string{"abc"}, nil)
+		m, _ := eng.LoadManifest()
+		dock := m.FindDock("labs")
+		look, err := eng.LookAt(dock, dock.FindBayByID(bay.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changes {
+			mock.SetLogState(bay.Path, "another")
+		}
+		err = eng.BayCloseApproved("labs", bay.ID, look.Content)
+		if removed := len(mock.Calls("RemoveWorktree")) > 0; removed == changes || (err != nil) != changes {
+			t.Errorf("changed %v: removed %v, %v", changes, removed, err)
+		}
+	}
+}
+
+func TestEachLossOfAWorktreeIsAReason(t *testing.T) {
+	for name, c := range map[string]struct {
+		do     func(m *git.Mock, p string, b *manifest.Bay)
+		kind   string
+		losses string
+	}{
+		"a rebase": {func(m *git.Mock, p string, _ *manifest.Bay) { m.SetDoing(p, "rebase") }, manifest.BlockDoing, "a rebase that was begun and not ended"},
+		"a recorded branch that is not checked out": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.Branch = "work"
+			m.SetOtherBranch(p, "work")
+			m.SetBranchUnlanded(p, "work")
+		}, manifest.BlockLeft, "1 old commit (branch work)"},
+		"a recorded branch that has landed": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.Branch = "work"
+			m.SetOtherBranch(p, "work")
+		}, "", ""},
+		"a recorded branch that is gone": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.Branch = "work"
+			m.SetBranchUnlanded(p, "work")
+		}, "", ""},
+		"in a PR merged into the default branch": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetUnmerged(p, 1)
+			m.SetHeld(p, false, nil)
+			b.Worktree.PR = "7"
+			m.SetLocalHeadInMergedPR(p, "7", true)
+		}, "", ""},
+		"in a PR merged into another branch": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetUnmerged(p, 1)
+			m.SetHeld(p, false, nil)
+			b.Worktree.PR = "7"
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetPRBaseOther(p)
+		}, manifest.BlockCommits, "1 commit that nothing else has"},
+		"files that only a copy of a deleted remote branch has": {func(m *git.Mock, p string, _ *manifest.Bay) {
+			m.SetDirtyFiles(p, 1)
+			m.SetWorktreeMatchesRecoverableRef(p, "refs/remotes/origin/x")
+			m.SetHeld(p, false, nil)
+		}, manifest.BlockFiles, "1 uncommitted file (file1)"},
+		"files that a remote branch has": {func(m *git.Mock, p string, _ *manifest.Bay) {
+			m.SetDirtyFiles(p, 1)
+			m.SetWorktreeMatchesRecoverableRef(p, "refs/remotes/origin/x")
+		}, "", ""},
+		"five old commits": {func(m *git.Mock, p string, _ *manifest.Bay) {
+			m.SetLeftBehind(p, []string{"a", "b", "c", "d", "e"}, nil)
+		}, manifest.BlockLeft, "5 or more old commits (a, b, c, d, e)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(bay.Path, 0o755)
+			m, _ := eng.LoadManifest()
+			dock := m.FindDock("labs")
+			b := dock.FindBayByID(bay.ID)
+			if b.Worktree == nil {
+				b.Worktree = &manifest.WorktreeAttrs{}
+			}
+			c.do(eng.Git.(*git.Mock), b.Path, b)
+			kind, losses := "", ""
+			if block := eng.CloseReason(dock, b); block != nil {
+				kind, losses = block.Kind, strings.Join(block.Losses(), "; ")
+			}
+			if kind != c.kind || losses != c.losses {
+				t.Errorf("%q %q, want %q %q", kind, losses, c.kind, c.losses)
+			}
+			if c.kind != "" {
+				return
+			}
+			if inMerged := strings.HasPrefix(name, "in a PR merged into the default"); eng.inMergedPR(b) != inMerged {
+				t.Errorf("inMergedPR is not %v", inMerged)
+			}
+		})
+	}
+}
+
+// Commits in a PR merged into the default branch, as by squashing, are not
+// what a closed item's bay holds. Any other answer about the PR, or none,
+// leaves them counted.
+func TestCommitsInAMergedPRAreMerged(t *testing.T) {
+	// pr gives PR 7 a state and a head, and the bay a HEAD.
+	pr := func(m *git.Mock, p, state, prHead, head string) {
+		m.SetPRState(p, "7", state)
+		m.SetPRHead(p, "7", prHead)
+		m.SetHead(p, head)
+	}
+	for name, c := range map[string]struct {
+		do      func(m *git.Mock, p string, b *manifest.Bay)
+		commits int
+		kind    string
+	}{
+		"merged by squashing": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "MERGED", "c2", "c2")
+		}, 0, ""},
+		"merged, and a file changed since": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "MERGED", "c2", "c2")
+			m.SetDirtyFiles(p, 1)
+		}, 0, manifest.BlockFiles},
+		"merged, and committed to since": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "MERGED", "c2", "c3")
+		}, 2, manifest.BlockCommits},
+		"closed without merging": {func(m *git.Mock, p string, b *manifest.Bay) {
+			pr(m, p, "CLOSED", "c2", "c2")
+		}, 2, manifest.BlockCommits},
+		"merged into another branch": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetPRBaseOther(p)
+		}, 2, manifest.BlockCommits},
+		"GitHub cannot be asked": {func(m *git.Mock, p string, b *manifest.Bay) {
+			m.SetLocalHeadInMergedPR(p, "7", true)
+			m.SetLocalHeadInMergedPRErr(p, errors.New("gh not installed"))
+		}, 2, manifest.BlockCommits},
+		"no PR": {func(m *git.Mock, p string, b *manifest.Bay) {
+			b.Worktree.PR = ""
+			m.SetLocalHeadInMergedPR(p, "", true)
+		}, 2, manifest.BlockCommits},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = os.MkdirAll(bay.Path, 0o755)
+			m, _ := eng.LoadManifest()
+			dock := m.FindDock("labs")
+			b := dock.FindBayByID(bay.ID)
+			b.Worktree = &manifest.WorktreeAttrs{Branch: "work", PR: "7"}
+			mock := eng.Git.(*git.Mock)
+			mock.SetUnmerged(b.Path, 2)
+			c.do(mock, b.Path, b)
+			block := eng.InspectClose(dock, b)
+			commits, kind := 0, ""
+			if block != nil {
+				commits, kind = block.Commits, block.Kind
+			}
+			if commits != c.commits || kind != c.kind {
+				t.Errorf("%d commits, %q; want %d, %q", commits, kind, c.commits, c.kind)
+			}
+		})
+	}
+}
+
+// A branch in a PR that was merged into another branch is not deleted.
+func TestBranchSafeToDelete_AsksWhatThePRWasMergedInto(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mock := eng.Git.(*git.Mock)
+		mock.SetUnpushed(bay.Path, true)
+		bay.Worktree = &manifest.WorktreeAttrs{Branch: "work", PR: "7"}
+		mock.SetLocalHeadInMergedPR(bay.Path, "7", true)
+		if other {
+			mock.SetPRBaseOther(bay.Path)
+		}
+		if eng.branchSafeToDelete(bay, "work") == other {
+			t.Errorf("merged into another branch %v", other)
+		}
+	}
+}
+
+// changing is a worktree whose content differs each time it is read.
+type changing struct {
+	*git.Mock
+	reads *int
+}
+
+func (c changing) Changes(string, string) (git.Changes, error) {
+	*c.reads++
+	return git.Changes{Content: strconv.Itoa(*c.reads)}, nil
+}
+
+func TestLookAt_AChangingWorktreeIsAnError(t *testing.T) {
+	eng, _ := testEngine(t)
+	g := eng.Git.(*git.Mock)
+	dock := &manifest.Dock{Name: "labs", Path: t.TempDir()}
+	bay := &manifest.Bay{ID: "b1001", Type: manifest.BayTypeWorktree, Path: t.TempDir()}
+	eng.Git = changing{g, new(int)}
+	if look, err := eng.LookAt(dock, bay); err == nil || !strings.Contains(err.Error(), "changing") || look.Content != "" {
+		t.Errorf("%+v %v", look, err)
+	}
+}
+
+// Force says what it loses before it removes anything, and only then.
+func TestForceSaysWhatItLoses(t *testing.T) {
+	for _, way := range []string{"close", "last surface", "clean", "all"} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.MkdirAll(bay.Path, 0o755)
+		mock := eng.Git.(*git.Mock)
+		mock.SetDirtyFiles(bay.Path, 2)
+		var said []string
+		eng.Losing = func(dock, id, losses string) {
+			if len(mock.Calls("RemoveWorktree")) > 0 {
+				t.Errorf("%s: said after the removal", way)
+			}
+			said = append(said, dock+"/"+id+": "+losses)
+		}
+		switch way {
+		case "close":
+			err = eng.BayClose("labs", bay.ID, true)
+		case "last surface":
+			err = eng.SurfaceClose("labs", bay.ID, bay.Surfaces[0].Name, true)
+		case "clean":
+			_, _, err = eng.BayCloseClean("labs", true, false)
+		default:
+			_, _, err = eng.BayCloseAll("labs", true, true, false)
+		}
+		if err != nil || len(said) != 1 || !strings.Contains(said[0], "2 uncommitted files (file1, file2)") {
+			t.Errorf("%s: %q %v", way, said, err)
+		}
+	}
+}
+
+// Force says which folder it could not remove, when there is one.
+func TestForceSaysWhichFolderItLeft(t *testing.T) {
+	for _, there := range []bool{true, false} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(bay.Path)
+		if there {
+			_ = os.MkdirAll(bay.Path, 0o755)
+		}
+		eng.Git = noRemoval{eng.Git.(*git.Mock)}
+		var said []string
+		eng.FolderLeft = func(dock, id, path string, err error) {
+			said = append(said, dock+"/"+id+" "+path+" "+err.Error())
+		}
+		var want []string
+		if there {
+			want = []string{"labs/" + bay.ID + " " + bay.Path + " permission denied"}
+		}
+		if err := eng.BayClose("labs", bay.ID, true); err != nil || !slices.Equal(said, want) {
+			t.Errorf("there %v: %q %v", there, said, err)
+		}
+		if _, err := eng.BayShow("labs", bay.ID); err == nil {
+			t.Errorf("there %v: not closed", there)
+		}
+	}
+}
+
+type noRemoval struct{ *git.Mock }
+
+func (noRemoval) RemoveWorktree(string, string, bool) error { return errors.New("permission denied") }
+
+// A folder that is missing is not a worktree with nothing in it while git
+// still has a record of it.
+func TestAMissingFolderIsClosedOnlyWhenGitForgotIt(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		eng, _ := testEngine(t)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(bay.Path)
+		m, _ := eng.LoadManifest()
+		eng.Git.(*git.Mock).SetWorktreeListed(m.FindDock("labs").Path, listed, nil)
+		if err := eng.BayClose("labs", bay.ID, false); (err != nil) != listed {
+			t.Errorf("listed %v: %v", listed, err)
+		}
+	}
+}
+
+// Whatever deletes a branch first forgets what the remote answered.
+func TestABranchIsDeletedOnAFreshAnswer(t *testing.T) {
+	for _, way := range []string{"tidy", "sync"} {
+		eng, _ := testEngine(t)
+		path := seedWorktreeBay(t, eng, "labs", "w1", "feature/old")
+		_ = os.MkdirAll(path, 0o755)
+		mock := eng.Git.(*git.Mock)
+		mock.SetDefaultBranch(path, "main")
+		mock.SetBranch(path, "feature/old")
+		if way == "tidy" {
+			if _, err := eng.BayTidy("labs", "w1"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			mock.SetBranch(path, "")
+			eng.SyncAll()
+		}
+		if len(mock.Calls("ForgetRemote")) == 0 {
+			t.Errorf("%s: an old answer was used", way)
+		}
+	}
+}
+
+// A submodule's repository keeps a bay. What was not checked is named
+// first, and never left out for a count.
+func TestASubmoduleKeepsABayAndIsNamedFirst(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mock := eng.Git.(*git.Mock)
+	var names []string
+	names = append(names, "a\x1b[8mb")
+	for i := range 39 {
+		names = append(names, fmt.Sprintf("a%02d.log", i))
+	}
+	mock.SetIgnoredFiles(bay.Path, git.Ignored{Count: 40, Names: names}, nil)
+	mock.SetSubmodules(bay.Path, []string{"sub", "z\x1b#"}, "", nil)
+	m, _ := eng.LoadManifest()
+	dock := m.FindDock("labs")
+	b := dock.FindBayByID(bay.ID)
+	for what, block := range map[string]*manifest.CloseBlock{
+		"inspect": eng.InspectClose(dock, b), "reason": eng.CloseReason(dock, b), "check": eng.CheckClose(dock, b, true),
+	} {
+		if block == nil || block.Kind != manifest.BlockUnchecked {
+			t.Fatalf("%s: %+v", what, block)
+		}
+		losses := block.Losses()
+		if want := []string{
+			"the submodule sub: its own commits and files were not checked",
+			`the submodule z\u{1b}#: its own commits and files were not checked`,
+		}; !slices.Equal(losses[:2], want) || !strings.Contains(losses[2], "and 10 more") || !strings.Contains(losses[2], `a\u{1b}[8mb`) {
+			t.Errorf("%s: %q", what, losses)
+		}
+	}
+	look, err := eng.LookAt(dock, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.SetSubmodules(bay.Path, []string{"sub", "z\x1b#"}, "a commit", nil)
+	if again, _ := eng.LookAt(dock, b); again.Content == look.Content {
+		t.Error("a commit in a submodule does not change the content")
+	}
+}
+
+// Whether the remote holds a branch is asked again immediately before the
+// branch is deleted, from the dock's checkout.
+func TestBayClose_AsksAgainBeforeDeletingABranch(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Branch: "fix/cleanup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(bay.Path, 0o755)
+	m, _ := eng.LoadManifest()
+	mockGit := eng.Git.(*git.Mock)
+	// The remote deleted the branch after the bay was checked.
+	mockGit.SetBranchUnlanded(m.FindDock("labs").Path, "fix/cleanup")
+	if err := eng.BayClose("labs", bay.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if deleted := mockGit.DeletedBranches(); len(deleted) != 0 {
+		t.Errorf("deleted %v", deleted)
 	}
 }

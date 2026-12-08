@@ -180,7 +180,7 @@ func TestTheCursorReturnsToTheShownRowWhenItsOwnRowLeavesTheList(t *testing.T) {
 	s.Key("j")          // restart again
 	items := tree()
 	gone := items["restart"]
-	gone.Status = "closed"
+	gone.Status, gone.Sites = "closed", nil
 	items["restart"] = gone
 	s.SetItems(items)
 	if s.Current().Name == "restart" {
@@ -509,7 +509,7 @@ type fakeTmux struct {
 	stuck   map[string]bool   // ids unlink-window refuses to remove
 	bell    map[string]bool   // "=session:window" targets whose tab has the bell flag
 	oldAux  bool              // the right pane's client was started for the session's old name
-	waiting map[string]string // "=session:window" targets and their @bay-waiting value
+	waiting map[string]string // "-w =session:window" or "-p =session:window" and the window's or its current pane's own @bay-waiting
 	dead    map[string]bool   // ids of panes in the view window whose program has ended
 }
 
@@ -527,10 +527,12 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 			return "0\n", nil
 		case "#{window_id}":
 			return "@3\n", nil
-		case "#{@bay-waiting}":
-			return f.waiting[args[3]] + "\n", nil
 		}
 		return "/dev/ttys9\n", nil
+	case "show-options":
+		if args[len(args)-1] == "@bay-waiting" {
+			return f.waiting[strings.TrimSuffix(args[1], "qv")+" "+args[3]] + "\n", nil
+		}
 	case "has-session":
 		for target := range f.exists {
 			if strings.HasPrefix(target, args[2]+":") {
@@ -568,6 +570,11 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 		}
 		return out, nil
 	case "list-panes":
+		if len(args) > 2 && strings.HasPrefix(args[2], "=loom:@") {
+			// A dock window's panes: two, named after the window.
+			w := strings.TrimPrefix(args[2], "=loom:@")
+			return "%" + w + "1\n%" + w + "2\n", nil
+		}
 		// The sidebar's pane may have been started by another copy of bay.
 		started := []string{"%1\t\"/other/bay docket sidebar\"", "%2\t\"env -u TMUX tmux -S \"${TMUX%%,*}\" attach-session -t '=_docket-aux'\""}
 		if f.oldAux {
@@ -924,9 +931,9 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 	// While the view shows status pages, a row with a window shows its
 	// page, and the window is not marked as seen.
 	v.Page = true
-	seen := f.ran("set-window-option -t =loom:@7 @bay-waiting 0")
+	seen := f.ran("set-option -wu -t =loom:@7 @bay-waiting")
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil ||
-		f.ran("respawn-window -k -t =_docket-aux:record bay docket status restart") != 1 || f.ran("set-window-option -t =loom:@7 @bay-waiting 0") != seen {
+		f.ran("respawn-window -k -t =_docket-aux:record bay docket status restart") != 1 || f.ran("set-option -wu -t =loom:@7 @bay-waiting") != seen {
 		t.Errorf("the page of a row with a window: %v", f.calls)
 	}
 	if _, err := v.Show(Row{Name: DeskRow, Desk: true}, false); err != nil ||
@@ -945,7 +952,8 @@ func TestShowClearsTheWaitingMarkAndTheDocksBellFlag(t *testing.T) {
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if f.ran("set-window-option -t =loom:@7 @bay-waiting 0") != 1 || f.ran("select-window") != 0 {
+	if f.ran("set-option -wu -t =loom:@7 @bay-waiting") != 1 || f.ran("set-option -pu -t %71 @bay-waiting") != 1 ||
+		f.ran("set-option -pu -t %72 @bay-waiting") != 1 || f.ran("select-window") != 0 {
 		t.Errorf("calls: %v", f.calls)
 	}
 
@@ -1534,7 +1542,11 @@ func TestBookmarkKeysFromTheRightSideActWhileAFilterIsTyped(t *testing.T) {
 }
 
 func TestXClosesAnItemOnlyWithNothingListedUnderIt(t *testing.T) {
-	s := NewSidebar(tree())
+	items := tree()
+	restart := items["restart"]
+	restart.Questions = nil
+	items["restart"] = restart
+	s := NewSidebar(items)
 	press := func(keys ...string) (a Action) {
 		for _, k := range keys {
 			a = s.Key(k)
@@ -1575,10 +1587,10 @@ func TestXClosesAnItemOnlyWithNothingListedUnderIt(t *testing.T) {
 	}
 	// sidebar lists two bays, shown as rows under it.
 	press("j")
-	if press("x"); s.Notice() != "sidebar lists 2 bays; take all but one off it first" {
-		t.Errorf("sidebar: %q", s.Notice())
+	if a := press("x"); a != None || s.Notice() != "" || s.pending != "x" {
+		t.Errorf("sidebar: %v %q", a, s.Notice())
 	}
-	press("g")
+	press("esc", "g")
 	if press("x"); s.Notice() != "the desk cannot be closed" {
 		t.Errorf("desk: %q", s.Notice())
 	}
@@ -1606,19 +1618,30 @@ func TestXAndShiftXCloseTheBayOnABayRow(t *testing.T) {
 		t.Errorf("X on an item: %q", s.Notice())
 	}
 	at("sidebar bay/b8")
-	if a := press("x", "y"); a != CloseBay {
+	ask := func(key string) Action {
+		t.Helper()
+		if a := press(key); a != InspectBay {
+			t.Fatalf("%s: %v", key, a)
+		}
+		s.AskBayClose(s.BayAsked(), FinishBay{Ref: s.BayAsked().Ref})
+		return None
+	}
+	ask("x")
+	if a := press("y"); a != CloseBay {
 		t.Fatalf("x y: %v", a)
 	}
 	if b := s.BayCloseRequest(); b != (BayClose{Item: "sidebar", Ref: "bay/b8"}) {
 		t.Errorf("x: %+v", b)
 	}
-	if a := press("X", "y"); a != CloseBay {
+	ask("X")
+	if a := press("y"); a != CloseBay {
 		t.Fatalf("X y: %v", a)
 	}
 	if b := s.BayCloseRequest(); b != (BayClose{Item: "sidebar", Ref: "bay/b8", Force: true}) {
 		t.Errorf("X: %+v", b)
 	}
-	if a := press("x", "n"); a != None || s.BayCloseRequest().Ref != "" {
+	ask("x")
+	if a := press("n"); a != None || s.BayCloseRequest().Ref != "" {
 		t.Errorf("x n: %v", a)
 	}
 	// A bay that no longer exists is taken off its item, never forced.
@@ -1801,9 +1824,10 @@ func TestShiftBShowsARowForEveryBayWhereXClosesIt(t *testing.T) {
 	}
 
 	toRow(s, "restart loom/b7")
-	if a := s.Key("x"); a != None {
+	if a := s.Key("x"); a != InspectBay {
 		t.Fatalf("x: %v", a)
 	}
+	s.AskBayClose(s.BayAsked(), FinishBay{Ref: "loom/b7"})
 	if a := s.Key("y"); a != CloseBay || s.BayCloseRequest() != (BayClose{Item: "restart", Ref: "loom/b7"}) {
 		t.Errorf("x y on a single bay's row: %v %+v", a, s.BayCloseRequest())
 	}
@@ -1890,7 +1914,7 @@ func TestSetupKeepsARightPaneStartedForTheOldSessionName(t *testing.T) {
 func selectsIn(calls []string) string {
 	var selects []string
 	for _, c := range calls {
-		if strings.HasPrefix(c, "select-window") || strings.HasPrefix(c, "set-window-option") {
+		if strings.HasPrefix(c, "select-window") || (strings.HasPrefix(c, "set-option") && strings.Contains(c, "@bay-waiting")) {
 			selects = append(selects, c)
 		}
 	}
@@ -1899,12 +1923,13 @@ func selectsIn(calls []string) string {
 
 func TestShowKeepsTheWaitingMarkOfTheWindowItSelectsAgain(t *testing.T) {
 	f := &fakeTmux{exists: map[string]bool{"@9": true, recordTarget: true}, panes: 2, clients: "/dev/ttys9\n",
-		bell: map[string]bool{"=loom:@9": true}, waiting: map[string]string{"=loom:@3": "1"}}
+		bell: map[string]bool{"=loom:@9": true}, waiting: map[string]string{"-w =loom:@3": "1", "-p =loom:@3": "1"}}
 	v := newFakeView(f)
 	if _, err := v.Show(Row{Name: "other", Bays: []string{"loom/b9"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "set-window-option -t =loom:@9 @bay-waiting 0|select-window -t =loom:@9|select-window -t =loom:@3|set-window-option -t =loom:@3 @bay-waiting 1"
+	want := "set-option -wu -t =loom:@9 @bay-waiting|set-option -pu -t %91 @bay-waiting|set-option -pu -t %92 @bay-waiting|select-window -t =loom:@9|select-window -t =loom:@3|" +
+		"set-option -w -t =loom:@3 @bay-waiting 1|set-option -p -t =loom:@3 @bay-waiting 1"
 	if got := selectsIn(f.calls); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -1918,7 +1943,7 @@ func TestShowClearsTheBellOfTheDocksCurrentWindow(t *testing.T) {
 	if _, err := v.Show(Row{Name: "current", Bays: []string{"loom/b3"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "set-window-option -t =loom:@3 @bay-waiting 0|select-window -t =loom:@9|select-window -t =loom:@3"
+	want := "set-option -wu -t =loom:@3 @bay-waiting|set-option -pu -t %31 @bay-waiting|set-option -pu -t %32 @bay-waiting|select-window -t =loom:@9|select-window -t =loom:@3"
 	if got := selectsIn(f.calls); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -2026,17 +2051,20 @@ func TestStarAddsTheRowToTheHotlistAndTakesItOff(t *testing.T) {
 	}
 	s.Key("j") // tooling
 	s.Key("*")
-	if got := names(s); got != DeskRow+",restart,tooling,people,restart,tooling,sidebar,sidebar bay/b8,sidebar loom/b19" {
-		t.Fatalf("rows = %s", got)
+	if got := names(s); got != DeskRow+","+hotHeadName+",restart,tooling,people,restart,tooling,sidebar,sidebar bay/b8,sidebar loom/b19" {
+		t.Fatalf("rows = %q", got)
 	}
 	if s.Current().Name != "tooling" || s.Current().HotRow {
 		t.Errorf("the cursor left its row: %+v", s.Current())
 	}
 	lines, _ := s.RenderLines(30, 14)
-	if got := lines[1].String(); !strings.HasPrefix(got, "1 ") {
+	if got := lines[1].String(); got != "▾ hotlist" {
+		t.Errorf("the hotlist's own row = %q", got)
+	}
+	if got := lines[2].String(); !strings.HasPrefix(got, "1 ") {
 		t.Errorf("hotlist row 1 = %q", got)
 	}
-	if got := lines[5].String(); !strings.HasSuffix(got, "*2") {
+	if got := lines[6].String(); !strings.HasSuffix(got, "*2") {
 		t.Errorf("the area row of tooling = %q", got)
 	}
 	// * on the row in the hotlist takes it off; the cursor goes to the
@@ -2693,7 +2721,9 @@ func toRow(s *Sidebar, name string) {
 func TestNAndPKeepTheHotlistApartFromTheTree(t *testing.T) {
 	s := NewSidebar(tree())
 	s.SetHotlist([]string{"restart", "tooling"})
-	// Rows: the desk, the hotlist's restart and tooling, then the tree.
+	// Rows: the desk, the hotlist's own row, its restart and tooling, then
+	// the tree.
+	s.Key("j")
 	s.Key("j")
 	for _, c := range []struct {
 		key, row string
@@ -2706,7 +2736,9 @@ func TestNAndPKeepTheHotlistApartFromTheTree(t *testing.T) {
 		{"p", "restart", true, "first in the hotlist"},
 		{"j", "tooling", true, ""},
 		{"j", "people", false, ""},
-		{"p", "people", false, "first at the top level"},
+		{"p", hotHeadName, false, ""},
+		{"p", hotHeadName, false, "first at the top level"},
+		{"n", "people", false, ""},
 	} {
 		if row, _, notice := press(s, c.key); row != c.row || s.Current().HotRow != c.hot || notice != c.notice {
 			t.Errorf("%s: on %s (hotlist %v), %q; want %s (hotlist %v), %q", c.key, row, s.Current().HotRow, notice, c.row, c.hot, c.notice)
@@ -2880,5 +2912,40 @@ func TestTheCursorStaysOnARenamedItemsRow(t *testing.T) {
 	s.SetItems(items)
 	if got := s.Current().Name; got != "survive" {
 		t.Errorf("cursor on %q, want survive", got)
+	}
+}
+
+func TestPageViewHasNoKeyToMessageASession(t *testing.T) {
+	v := NewPageView("tooling")
+	if v.Key("t") != PageNone || v.typing != "" || v.notice != "" {
+		t.Errorf("t: typing %q, notice %q", v.typing, v.notice)
+	}
+	lines, _ := v.Render(120, 5)
+	if bar := lines[len(lines)-1].String(); strings.Contains(bar, "session") {
+		t.Errorf("bar = %q", bar)
+	}
+}
+
+func TestUnhandledReports(t *testing.T) {
+	dir := t.TempDir()
+	if n, err := UnhandledReports(dir, "tooling"); n != 0 || err != nil {
+		t.Errorf("no file: %d, %v", n, err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "items", "tooling"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"event": "report", "id": "r1", "at": 1, "text": "a"}
+{"event": "report", "id": "r2", "at": 1, "text": "b"}
+{"event": "handled", "id": "r1", "at": 2, "text": "done"}
+{"event": "handled", "id": "r9", "at": 2, "text": "none such"}
+{"event": "later-kind", "id": "r3"}
+not json
+{"event": "report", "id": "r3", "at": 3, "text": "c"}
+{"event": "rep`
+	if err := os.WriteFile(filepath.Join(dir, "items", "tooling", "reports.jsonl"), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := UnhandledReports(dir, "tooling"); n != 2 || err != nil {
+		t.Errorf("got %d, %v; want 2", n, err)
 	}
 }

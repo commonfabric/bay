@@ -242,6 +242,25 @@ func TestAStatusPageSaysWhenSInTheListStartsASession(t *testing.T) {
 	}
 }
 
+// Neither a started session nor the prompt of S comes over what is being
+// typed or asked.
+func TestAStartWaitsForNoPrompt(t *testing.T) {
+	for name, busy := range map[string]func(s *Sidebar){
+		"a follow-up":     func(s *Sidebar) { s.following = "cache" },
+		"a close":         func(s *Sidebar) { s.pending, s.closing = "x", "cache" },
+		"a finished look": func(s *Sidebar) { s.AskBayClose(BayClose{Ref: "labs/b1"}, FinishBay{Ref: "labs/b1"}) },
+	} {
+		s := startList(t, "cache")
+		s.startAsk = StartAsk{Item: "cache", Docks: []string{"labs"}, Offered: true}
+		busy(s)
+		pending := s.pending
+		s.BranchChecked(s.startAsk, true)
+		if s.CanShowStarted("cache") || s.starting != nil || s.pending != pending {
+			t.Errorf("%s: %v %q", name, s.starting, s.pending)
+		}
+	}
+}
+
 func TestASessionIsShownOnlyWhileTheCursorIsOnItsRow(t *testing.T) {
 	s := startList(t, "cache")
 	if !s.CanShowStarted("cache") || s.CanShowStarted("rules") {

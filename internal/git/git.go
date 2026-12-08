@@ -22,6 +22,7 @@ type Interface interface {
 	CheckoutDetach(path, ref string) error
 
 	// State checks
+	// IsDirty is for display: git status can be told to hide files.
 	IsDirty(path string) (bool, error)
 	// WorktreeMatchesRecoverableRef reports whether the current working tree
 	// content exactly matches a commit reachable from a durable ref that bay
@@ -63,6 +64,51 @@ type Interface interface {
 	// Merge detection
 	Fetch(path string) error
 	IsMergedIntoDefault(path, branch string) (bool, error)
+
+	// UnmergedCommits counts the commits of HEAD that are not on the
+	// remote default branch, by history or as equal patches. Being pushed
+	// to another branch does not count as merged.
+	UnmergedCommits(path string) (int, error)
+	// Changes compares a worktree with a commit. Whatever decides that a
+	// removal loses no file asks it.
+	Changes(path, rev string) (Changes, error)
+	// StatusCount counts what git status lists. It is only a hint that
+	// something changed: git status can be told to hide files.
+	StatusCount(path string) (int, error)
+	// Head returns the commit HEAD names.
+	Head(path string) (string, error)
+	// IgnoredFiles finds what git ignores in a worktree, apart from what
+	// may be deleted.
+	IgnoredFiles(path string, except Except) (Ignored, error)
+	// LeftBehind names the commits and local branches that were checked out
+	// at path, that HEAD is no longer on, and whose work is nowhere else.
+	// It names NoLog when git has no log to tell from.
+	LeftBehind(path string) ([]string, error)
+	// Doing names an operation, such as a rebase, that git has begun at
+	// path and not ended.
+	Doing(path string) (string, error)
+	// LogState names the content of the logs LeftBehind reads.
+	LogState(path string) (string, error)
+	// Submodules names the submodule repositories that removing the
+	// worktree at path deletes, checked out or not, and names their state.
+	Submodules(path string) (names []string, state string, err error)
+	// ForgetRemote makes the next question to a remote ask it anew.
+	ForgetRemote()
+	// LocalBranchExists reports whether a local branch exists.
+	LocalBranchExists(path, branch string) (bool, error)
+	// Held reports whether every commit of rev is on a branch that the
+	// remote has now, or on the default branch in other commits.
+	Held(path, rev string) (bool, error)
+	// WorktreeListed reports whether the repository still has a record of a
+	// worktree at path, which may not exist.
+	WorktreeListed(repoPath, path string) (bool, error)
+	// PRBaseIsDefault reports whether a PR is against the default branch.
+	PRBaseIsDefault(path, pr string) (bool, error)
+	// RemoteHasHead asks the remote whether the branch checked out, or the
+	// one it tracks, is there now and contains HEAD. A detached HEAD is not.
+	RemoteHasHead(path string) (bool, error)
+	// PRState returns a PR's state as gh reports it: OPEN, MERGED or CLOSED.
+	PRState(path, pr string) (string, error)
 
 	// BranchLanded reports whether every commit of a local branch is on a
 	// remote branch, or is on the remote default branch as an equal patch.
