@@ -2051,17 +2051,20 @@ func TestStarAddsTheRowToTheHotlistAndTakesItOff(t *testing.T) {
 	}
 	s.Key("j") // tooling
 	s.Key("*")
-	if got := names(s); got != DeskRow+",restart,tooling,people,restart,tooling,sidebar,sidebar bay/b8,sidebar loom/b19" {
-		t.Fatalf("rows = %s", got)
+	if got := names(s); got != DeskRow+","+hotHeadName+",restart,tooling,people,restart,tooling,sidebar,sidebar bay/b8,sidebar loom/b19" {
+		t.Fatalf("rows = %q", got)
 	}
 	if s.Current().Name != "tooling" || s.Current().HotRow {
 		t.Errorf("the cursor left its row: %+v", s.Current())
 	}
 	lines, _ := s.RenderLines(30, 14)
-	if got := lines[1].String(); !strings.HasPrefix(got, "1 ") {
+	if got := lines[1].String(); got != "▾ hotlist" {
+		t.Errorf("the hotlist's own row = %q", got)
+	}
+	if got := lines[2].String(); !strings.HasPrefix(got, "1 ") {
 		t.Errorf("hotlist row 1 = %q", got)
 	}
-	if got := lines[5].String(); !strings.HasSuffix(got, "*2") {
+	if got := lines[6].String(); !strings.HasSuffix(got, "*2") {
 		t.Errorf("the area row of tooling = %q", got)
 	}
 	// * on the row in the hotlist takes it off; the cursor goes to the
@@ -2718,7 +2721,9 @@ func toRow(s *Sidebar, name string) {
 func TestNAndPKeepTheHotlistApartFromTheTree(t *testing.T) {
 	s := NewSidebar(tree())
 	s.SetHotlist([]string{"restart", "tooling"})
-	// Rows: the desk, the hotlist's restart and tooling, then the tree.
+	// Rows: the desk, the hotlist's own row, its restart and tooling, then
+	// the tree.
+	s.Key("j")
 	s.Key("j")
 	for _, c := range []struct {
 		key, row string
@@ -2731,7 +2736,9 @@ func TestNAndPKeepTheHotlistApartFromTheTree(t *testing.T) {
 		{"p", "restart", true, "first in the hotlist"},
 		{"j", "tooling", true, ""},
 		{"j", "people", false, ""},
-		{"p", "people", false, "first at the top level"},
+		{"p", hotHeadName, false, ""},
+		{"p", hotHeadName, false, "first at the top level"},
+		{"n", "people", false, ""},
 	} {
 		if row, _, notice := press(s, c.key); row != c.row || s.Current().HotRow != c.hot || notice != c.notice {
 			t.Errorf("%s: on %s (hotlist %v), %q; want %s (hotlist %v), %q", c.key, row, s.Current().HotRow, notice, c.row, c.hot, c.notice)

@@ -1150,8 +1150,8 @@ func TestMinusGoesToTheRowsParentAndTwoQuotesGoBack(t *testing.T) {
 	to := func(name string) {
 		t.Helper()
 		s.Key("g")
-		for s.Current().Name != name {
-			if a := s.Key("j"); a == None {
+		for k := 0; s.Current().Name != name; k++ {
+			if s.Key("j"); k > len(s.Rows()) {
 				t.Fatalf("no row named %s", name)
 			}
 		}
@@ -1189,9 +1189,7 @@ func TestMinusGoesToTheRowsParentAndTwoQuotesGoBack(t *testing.T) {
 	s.Key("*")
 	to("restart")
 	s.Key("*")
-	s.Key("g")
-	s.Key("j")
-	s.Key("j")
+	s.Key("2")
 	if cur := s.Current(); cur.Name != "restart" || !cur.HotRow {
 		t.Fatalf("on %+v, want restart in the hotlist", cur)
 	}
@@ -1350,8 +1348,8 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 	to := func(s *Sidebar, name string) {
 		t.Helper()
 		s.Key("g")
-		for s.Current().Name != name {
-			if a := s.Key("j"); a == None {
+		for k := 0; s.Current().Name != name; k++ {
+			if s.Key("j"); k > len(s.Rows()) {
 				t.Fatalf("no row named %s", name)
 			}
 		}

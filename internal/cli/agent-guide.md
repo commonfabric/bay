@@ -1170,7 +1170,9 @@ when the person presses `[` or `]`, closes an item or a bay when the
 person presses `x` or `X`, reopens a closed item on `R`, makes a
 follow-up item on `N`, and starts a session for an item, as `bay start`
 does, when the person presses `S`. It keeps its marks and hotlist in
-docket's root item folder (`items/_root/marks.json` and `hotlist.json`),
+docket's root item folder (`items/_root/marks.json`, `hotlist.json`,
+`hotlist-place.json`, and `reminders-dismissed.json` for the reminders
+the person dismissed),
 and the list's width in bay's data folder. The root of docket's tree is the
 item `_root`; the list's first row, the desk, stands for it. An item that
 `docket rename` renamed keeps its old names in `aliases` in its
