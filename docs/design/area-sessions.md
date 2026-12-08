@@ -161,6 +161,11 @@ is recorded as a decision for Mike to see.
 
 ## 2. The input line
 
+Removed on 2026-12-07. Mike found no use for typing to an area's session
+from its page: he talks to a session in its own window. The page keeps its
+session lines. `bay docket tell` stays, for reports and for use from a
+shell.
+
 On the status page of an area and of the desk, `t` (tell) opens a typed
 line labelled `to the session:`. `m` and `M` are not used, because they
 set marks in the list, and `M` works while the keyboard is in the right

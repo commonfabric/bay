@@ -41,7 +41,7 @@ const deskTarget = "_docket-desk:desk"
 // Who a message to an area's session is from. The first instruction of a
 // session started with it says so.
 const (
-	fromMike   = "mike"   // typed on the area's status page
+	fromMike   = "mike"   // typed by the person
 	fromDocket = "docket" // a notice docket sends, such as new reports
 	fromAgent  = "agent"  // anything else
 )
@@ -833,7 +833,7 @@ When Claude runs in a pane of the area's bay, the line is typed into it.
 When none runs, a session is started from the area's record with the
 line. It never closes a session.
 
---from says who the line is from: mike (the area's status page), docket
+--from says who the line is from: mike (typed by the person), docket
 (a notice), or agent (the default). A new session's first instruction
 says so. Messages to one area are given one at a time; --id names a
 message, so that running it again does not give it twice.`,
@@ -878,27 +878,11 @@ message, so that running it again does not give it twice.`,
 // errNoSessionTold is the error of a tell that no session took.
 var errNoSessionTold = errors.New("no session holds the message")
 
-// sendTell starts bay docket tell for a message, in a process of its own
-// that the page's ending does not stop.
-func sendTell(area, text, id, from string) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(self, "docket", "tell", "--from", from, "--id", id, "--", area, text)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
-}
-
 // --- The lines the status page shows ---
 
 // areaSessionLines are the lines an area's page or the desk's page shows
-// about its session, its last message, the message t offers again when
-// that is an earlier one, the count of other messages not delivered, and
-// its reports.
+// about its session, its last message, the count of other messages not
+// delivered, and its reports.
 func areaSessionLines(area string, s areaSession, found bool, msgs tellMessages, reports int, now time.Time) []string {
 	desk := area == docket.RootItem
 	who := "area session: "
@@ -910,11 +894,11 @@ func areaSessionLines(area string, s areaSession, found bool, msgs tellMessages,
 	case !found:
 		state = who + "not known yet"
 	case s.Pane == "" && desk:
-		state = "no desk session; t starts one"
+		state = "no desk session"
 	case s.Pane == "" && s.Ref == "":
-		state = "no area session; t starts one"
+		state = "no area session"
 	case s.Pane == "":
-		state = "no agent in " + s.Ref + "; t starts one"
+		state = "no agent in " + s.Ref
 	case s.Working:
 		state = who + "working"
 	case s.Active.IsZero():
@@ -927,21 +911,16 @@ func areaSessionLines(area string, s areaSession, found bool, msgs tellMessages,
 		at := time.Unix(last.At, 0).Format("15:04")
 		switch {
 		case last.stopped():
-			lines = append(lines, "message of "+at+": the process giving it stopped part-way; whether it arrived is being checked")
+			lines = append(lines, "message of "+at+": the process giving it stopped part-way; the next bay docket tell to this area settles it")
 		case !last.Done:
 			lines = append(lines, "message of "+at+": being given")
 		case last.OK:
 			lines = append(lines, "message of "+at+": "+last.Note)
 		case last.Unsure:
 			lines = append(lines, "message of "+at+" may not have arrived: "+last.Note)
-		case last.ID == msgs.Offered.ID:
-			lines = append(lines, "message of "+at+" not given: "+last.Note+"; t types it again")
 		default:
 			lines = append(lines, "message of "+at+" not given: "+last.Note)
 		}
-	}
-	if o := msgs.Offered; o.ID != "" && o.ID != msgs.Last.ID {
-		lines = append(lines, "earlier message of "+time.Unix(o.At, 0).Format("15:04")+" not given: "+o.Note+"; t types it again")
 	}
 	switch {
 	case msgs.Undelivered == 1:
@@ -965,74 +944,39 @@ func (st tellStatus) stopped() bool {
 }
 
 // pageSessionLines are the session lines of the page of name, or nil when
-// it is not an area's page or the desk's. sent is the message the page
-// last gave to the session, if any.
-func pageSessionLines(stateDir string, items map[string]docket.Item, name string, sent tellStatus) []string {
+// it is not an area's page or the desk's.
+func pageSessionLines(stateDir string, items map[string]docket.Item, name string) []string {
 	if item, ok := items[name]; !ok || item.Kind != "area" && name != docket.RootItem {
 		return nil
 	}
 	s, found := areaSessions.get(name)
 	reports, _ := docket.UnhandledReports(stateDir, name)
-	return areaSessionLines(name, s, found, pageMessages(name, sent, time.Now()), reports, time.Now())
+	return areaSessionLines(name, s, found, pageMessages(name), reports, time.Now())
 }
-
-// sentSilence is how long a page waits to hear of a message it gave
-// before it says that nothing was heard.
-var sentSilence = tellLockWait + aliveWait + time.Minute
 
 // tellMessages is what a page shows of the messages to an area.
 type tellMessages struct {
 	Last tellStatus // the message sent last
-	// Offered is the last message from the page that was not given, which
-	// t offers again; a message that may have arrived is never offered.
-	Offered tellStatus
 	// Undelivered counts the other messages in the log that were not
 	// given or may not have arrived.
 	Undelivered int
 }
 
-// pageMessages reads the area's log, with sent, the message this page
-// gave, standing in for itself while the log does not name it yet.
-func pageMessages(area string, sent tellStatus, now time.Time) tellMessages {
+// pageMessages reads what a page shows from the area's log.
+func pageMessages(area string) tellMessages {
 	msgs := readTellLog(area)
-	if sent.ID != "" && sent.Area == area {
-		if st, ok := findTell(msgs, sent.ID); !ok || st.At < sent.At {
-			if now.Sub(time.Unix(sent.At, 0)) > sentSilence {
-				sent.Done, sent.Note = true, "bay docket tell has said nothing of it"
-			}
-			msgs = slices.DeleteFunc(msgs, func(st tellStatus) bool { return st.ID == sent.ID })
-			msgs = append(msgs, sent)
-		}
-	}
 	var m tellMessages
 	for _, st := range msgs {
 		if st.At >= m.Last.At {
 			m.Last = st
 		}
-		if st.Done && !st.OK && !st.Unsure && st.From == fromMike && st.At >= m.Offered.At {
-			m.Offered = st
-		}
 	}
 	for _, st := range msgs {
-		if st.Done && !st.OK && st.ID != m.Last.ID && st.ID != m.Offered.ID {
+		if st.Done && !st.OK && st.ID != m.Last.ID {
 			m.Undelivered++
 		}
 	}
 	return m
-}
-
-// continueStopped starts bay docket tell again for the area when a message
-// in its log was being given by a process that has ended, so that the run
-// settles it. continued holds the messages already continued, so that each
-// is continued once.
-func continueStopped(area string, continued map[string]bool) {
-	for _, st := range readTellLog(area) {
-		if st.stopped() && !continued[st.ID] {
-			continued[st.ID] = true
-			_ = sendTell(area, st.Text, st.ID, st.From)
-			return
-		}
-	}
 }
 
 // areaSessionCache looks for each area's session in the background and
@@ -1076,44 +1020,6 @@ func (c *areaSessionCache) get(area string) (areaSession, bool) {
 	}
 	s, ok := c.found[area]
 	return s, ok
-}
-
-// forget makes the next get look for the area's session again.
-func (c *areaSessionCache) forget(area string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.at, area)
-}
-
-// pageTells reports whether the page of the named item offers t, which
-// types a message to the session of its area. The page that shows what
-// closing an item would ignore does not offer it.
-func pageTells(stateDir, name string, closing bool) bool {
-	return !closing && isAreaPage(stateDir, name)
-}
-
-// isAreaPage reports whether the page of name belongs to an area or the
-// desk.
-func isAreaPage(stateDir, name string) bool {
-	if name == docket.RootItem {
-		return true
-	}
-	items, err := docket.LoadItems(stateDir)
-	if err != nil {
-		return false
-	}
-	item, ok := items[docket.Renamed(name, docket.Renames(items))]
-	return ok && item.Kind == "area"
-}
-
-// pageRenames reads the old names of docket's items, for a page whose
-// item may have been renamed since it opened.
-func pageRenames(stateDir string) map[string]string {
-	items, err := docket.LoadItems(stateDir)
-	if err != nil {
-		return nil
-	}
-	return docket.Renames(items)
 }
 
 // processRecord is what Claude Code writes for a running process in
