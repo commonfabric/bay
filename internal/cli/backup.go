@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -151,36 +152,41 @@ func backupSource(cfg config.BackupConfig) (backup.Source, error) {
 	p := bayPaths()
 	m, err := manifest.Load(p.ManifestFile)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return backup.Source{}, err
+		return backup.Source{}, fmt.Errorf("loading bay's record: %w", err)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return backup.Source{}, err
 	}
-	docketDir, _ := docket.StateDir()
+	docketDir, err := docket.StateDir()
+	if err != nil {
+		return backup.Source{}, fmt.Errorf("finding docket's state folder: %w", err)
+	}
 	paths := make([]string, len(cfg.Paths))
 	for i, path := range cfg.Paths {
 		paths[i] = config.ExpandPath(path)
 	}
 	return backup.Source{
-		Manifest:  m,
-		ConfigDir: filepath.Dir(p.ConfigFile),
-		DataDir:   p.DataDir,
-		DocketDir: docketDir,
-		Paths:     paths,
-		Home:      home,
+		Manifest:     m,
+		ManifestFile: p.ManifestFile,
+		ConfigDir:    filepath.Dir(p.ConfigFile),
+		DataDir:      p.DataDir,
+		DocketDir:    docketDir,
+		Paths:        paths,
+		Home:         home,
 	}, nil
 }
+
+// errHeld reports that the gate command held a scheduled copy.
+var errHeld = errors.New("the gate command held the copy")
 
 func runBackup(ctx context.Context, out io.Writer, scheduled bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	dataDir := bayPaths().DataDir
 	cfg, err := loadBackupConfig()
-	if err != nil {
-		return err
-	}
-	if !cfg.Enabled() {
+	if err == nil && !cfg.Enabled() {
 		if scheduled {
 			return nil
 		}
@@ -191,58 +197,125 @@ func runBackup(ctx context.Context, out io.Writer, scheduled bool) error {
 		// programs in use.
 		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10)
 		out = io.Discard
-	}
-	r := resticFor(cfg, nil, nil)
-	src, err := backupSource(cfg)
-	if err != nil {
-		return err
+		if err == nil {
+			if err = gate(ctx, cfg.Gate); errors.Is(err, errHeld) {
+				// The monitor tries again at its next round.
+				return nil
+			}
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, cfg.EffectiveTimeout())
+		defer cancel()
 	}
 
 	now := time.Now()
-	st, _ := backup.ReadStatus(src.DataDir)
+	st, _ := backup.ReadStatus(dataDir)
 	st.LastAttempt = now
-	_ = backup.WriteStatus(src.DataDir, st)
+	_ = backup.WriteStatus(dataDir, st)
 
-	res, err := backup.Run(ctx, r, src)
+	var res backup.Result
+	if err == nil {
+		res, err = makeBackup(ctx, cfg, scheduled)
+	}
 	if errors.Is(err, backup.ErrBusy) {
 		fmt.Fprintln(out, "Another backup is running.")
 		return nil
 	}
 	st.Warnings = res.Warnings
 	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			err = fmt.Errorf("stopped after %s: %w", cfg.EffectiveTimeout(), err)
+		}
 		st.LastError = err.Error()
-		_ = backup.WriteStatus(src.DataDir, st)
+		if scheduled {
+			st.AlertID = raiseBackupAlert(st)
+		}
+		_ = backup.WriteStatus(dataDir, st)
 		return err
 	}
 	st.LastError = ""
 	st.LastSuccess = time.Now()
 	st.LastSnapshot = res.Snapshot
 	st.Bays = len(res.Work)
+	if st.AlertID != "" {
+		clearBackupAlert(st.AlertID)
+		st.AlertID = ""
+	}
 	if st.PruneDue(now) {
+		r := resticFor(cfg, nil, nil)
+		r.Background = scheduled
 		if err := r.Forget(ctx); err != nil {
 			st.Warnings = append(st.Warnings, fmt.Sprintf("dropping old copies: %v", err))
 		} else {
 			st.LastPrune = now
 		}
 	}
-	if err := backup.WriteStatus(src.DataDir, st); err != nil {
+	if err := backup.WriteStatus(dataDir, st); err != nil {
 		return err
 	}
 
-	unpushed, changed := 0, 0
+	commits, changed := 0, 0
 	for _, w := range res.Work {
-		if w.Unpushed > 0 {
-			unpushed++
+		if w.Commits > 0 {
+			commits++
 		}
 		if w.Changed {
 			changed++
 		}
 	}
-	fmt.Fprintf(out, "Copied snapshot %s: %d bays (%d with commits on no remote, %d with changed files), %d paths.\n", res.Snapshot, len(res.Work), unpushed, changed, len(res.Paths))
+	fmt.Fprintf(out, "Copied snapshot %s: %d bays (%d with commits not on their origin's default branch, %d with changed files), %d paths.\n", res.Snapshot, len(res.Work), commits, changed, len(res.Paths))
 	for _, w := range st.Warnings {
 		fmt.Fprintf(out, "warning: %s\n", w)
 	}
 	return nil
+}
+
+// makeBackup makes a copy in the repository cfg names.
+func makeBackup(ctx context.Context, cfg config.BackupConfig, scheduled bool) (backup.Result, error) {
+	src, err := backupSource(cfg)
+	if err != nil {
+		return backup.Result{}, err
+	}
+	r := resticFor(cfg, nil, nil)
+	r.Background = scheduled
+	return backup.Run(ctx, r, src)
+}
+
+// gate runs the gate command, if one is configured. It returns errHeld
+// when the command exits other than 0.
+func gate(ctx context.Context, command []string) error {
+	if len(command) == 0 {
+		return nil
+	}
+	err := exec.CommandContext(ctx, command[0], command[1:]...).Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return errHeld
+	}
+	if err != nil {
+		return fmt.Errorf("running the gate command %s: %w", command[0], err)
+	}
+	return nil
+}
+
+// raiseBackupAlert tells docket that the scheduled copy failed, once for
+// each run of failures, and returns the alert's ID.
+func raiseBackupAlert(st backup.Status) string {
+	if st.AlertID != "" || !usesOwnState() {
+		return st.AlertID
+	}
+	id, err := runDocket("alert", "bay backup failed: "+st.LastError+" (run `bay backup` to see it)")
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+// clearBackupAlert clears the alert raiseBackupAlert raised.
+func clearBackupAlert(id string) {
+	if usesOwnState() {
+		_, _ = runDocket("clear", id, "bay backup made a copy")
+	}
 }
 
 func runBackupDryRun(ctx context.Context, out io.Writer) error {
@@ -262,7 +335,7 @@ func runBackupDryRun(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	for _, w := range res.Work {
-		fmt.Fprintf(out, "bay %-8s %-10s %d commits on no remote, changed files: %t\n", w.Bay, w.Dock, w.Unpushed, w.Changed)
+		fmt.Fprintf(out, "bay %-8s %-10s %d commits not on origin's default branch, changed files: %t\n", w.Bay, w.Dock, w.Commits, w.Changed)
 	}
 	fmt.Fprintln(out, "\nPaths:")
 	for _, p := range res.Paths {
@@ -288,10 +361,13 @@ the commit it was at, and put back its commits on no remote and its
 changed files. A checkout that is already there is left as it is.
 
 The machine must have the same home folder as the one the copy was made
-on. Run ` + "`bay recover`" + ` afterwards to make the tmux windows and resume the
-agents.
+on. On a new machine, name the repository with --repository and
+--password-command rather than writing bay's config first. Run
+` + "`bay recover`" + ` afterwards to make the tmux windows and resume the agents.
 
-Refuses when bay already has open bays here, unless --force.`,
+Refuses, unless --force, when bay already has open bays here, or when a
+file here that the copy would write over changed after the copy was made.
+Exits with an error when a bay's checkout could not be made again.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadBackupConfig()
@@ -313,7 +389,7 @@ Refuses when bay already has open bays here, unless --force.`,
 	cmd.Flags().StringVar(&repository, "repository", "", "restic repository to restore from (default: [backup] repository)")
 	cmd.Flags().StringVar(&passwordCommand, "password-command", "", "command that prints the repository's password (default: [backup] password_command)")
 	cmd.Flags().StringVar(&snapshot, "snapshot", "", "snapshot to restore (default: the latest)")
-	cmd.Flags().BoolVar(&force, "force", false, "restore over the bay state already on this machine")
+	cmd.Flags().BoolVar(&force, "force", false, "restore over open bays and newer files on this machine: bay's state, docket's state, the config and the conversations")
 	return cmd
 }
 
@@ -332,11 +408,11 @@ func runRestore(ctx context.Context, out, errOut io.Writer, cfg config.BackupCon
 		return err
 	}
 	r := resticFor(cfg, out, errOut)
-	res, err := backup.Restore(ctx, r, backup.RestoreTarget{DataDir: p.DataDir, Home: home, Snapshot: snapshot})
+	res, err := backup.Restore(ctx, r, backup.RestoreTarget{DataDir: p.DataDir, Home: home, Snapshot: snapshot, Force: force})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Restored the copy made on %s at %s.\n", res.Index.Host, res.Index.Made)
+	fmt.Fprintf(out, "Restored copy %s, made on %s at %s.\n", res.Snapshot.ShortID, res.Index.Host, res.Index.Made)
 	for _, d := range res.Cloned {
 		fmt.Fprintf(out, "Cloned dock %s.\n", d)
 	}
@@ -344,7 +420,7 @@ func runRestore(ctx context.Context, out, errOut io.Writer, cfg config.BackupCon
 		fmt.Fprintf(out, "Made bay %s in dock %s at %s.\n", w.Bay, w.Dock, w.Path)
 	}
 	for _, w := range res.Present {
-		fmt.Fprintf(out, "Left bay %s in dock %s as it is: %s was already there.\n", w.Bay, w.Dock, w.Path)
+		fmt.Fprintf(out, "Left bay %s in dock %s as it is: %s was already there, and may not match the copy.\n", w.Bay, w.Dock, w.Path)
 	}
 	for _, w := range res.Warnings {
 		fmt.Fprintf(errOut, "warning: %s\n", w)
@@ -370,6 +446,9 @@ func runRestore(ctx context.Context, out, errOut io.Writer, cfg config.BackupCon
 		}
 	}
 	fmt.Fprintln(out, "\nRun `bay recover` to make the tmux windows and resume the agents.")
+	if res.Failed > 0 {
+		return fmt.Errorf("%d of %d bays could not be made again; the warnings above say why", res.Failed, len(res.Index.Work))
+	}
 	return nil
 }
 

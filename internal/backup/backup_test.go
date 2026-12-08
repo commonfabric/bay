@@ -3,11 +3,13 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/transcript"
@@ -57,11 +59,13 @@ func read(t *testing.T, path string) string {
 	return string(data)
 }
 
-// fixture is a dock whose checkout was cloned from origin, with one
-// worktree bay that holds a commit on no remote, a changed file, a new
-// file and an ignored file.
+// fixture is a dock whose checkout was cloned from origin, with two
+// worktree bays. b1 holds a commit on no remote, a changed file, a new
+// file and an ignored file. b2 holds a commit that was pushed to a branch
+// since deleted on origin, whose remote-tracking ref is still here, as
+// after a pull request is merged and its branch deleted.
 type fixture struct {
-	root, origin, dock, bay string
+	root, origin, url, dock, bay, bay2 string
 }
 
 func newFixture(t *testing.T) fixture {
@@ -75,9 +79,13 @@ func newFixture(t *testing.T) fixture {
 		origin: filepath.Join(root, "origin.git"),
 		dock:   filepath.Join(root, "projects", "app"),
 		bay:    filepath.Join(root, "projects", "app-worktrees", "b1"),
+		bay2:   filepath.Join(root, "projects", "app-worktrees", "b2"),
 	}
+	// A file:// URL makes clone fetch only what origin's refs reach, as
+	// over a network, and not copy every object as a local path would.
+	f.url = "file://" + f.origin
 	run(t, root, "git", "init", "-q", "--bare", f.origin)
-	run(t, root, "git", "clone", "-q", f.origin, f.dock)
+	run(t, root, "git", "clone", "-q", f.url, f.dock)
 	write(t, filepath.Join(f.dock, "a.txt"), "one\n")
 	write(t, filepath.Join(f.dock, ".gitignore"), "ignored/\n")
 	run(t, f.dock, "git", "add", "-A")
@@ -90,6 +98,14 @@ func newFixture(t *testing.T) fixture {
 	write(t, filepath.Join(f.bay, "a.txt"), "three\n")
 	write(t, filepath.Join(f.bay, "new.txt"), "new\n")
 	write(t, filepath.Join(f.bay, "ignored", "big.bin"), "ignored\n")
+
+	run(t, f.dock, "git", "worktree", "add", "-q", "-b", "f2", f.bay2, "main")
+	write(t, filepath.Join(f.bay2, "b.txt"), "pushed\n")
+	run(t, f.bay2, "git", "add", "-A")
+	run(t, f.bay2, "git", "commit", "-q", "-m", "pushed, then deleted")
+	run(t, f.bay2, "git", "push", "-q", "origin", "f2")
+	run(t, f.origin, "git", "branch", "-q", "-D", "f2")
+	run(t, f.origin, "git", "gc", "-q", "--prune=now")
 	return f
 }
 
@@ -97,13 +113,30 @@ func (f fixture) manifest() *manifest.Manifest {
 	return &manifest.Manifest{Docks: []manifest.Dock{{
 		Name: "app",
 		Path: f.dock,
-		Bays: []manifest.Bay{{ID: "b1", Type: manifest.BayTypeWorktree, Path: f.bay}},
+		Bays: []manifest.Bay{
+			{ID: "b1", Type: manifest.BayTypeWorktree, Path: f.bay},
+			{ID: "b2", Type: manifest.BayTypeWorktree, Path: f.bay2},
+		},
 	}}}
+}
+
+// objects lists the files of a repository's object store.
+func objects(t *testing.T, repo string) string {
+	t.Helper()
+	var out []string
+	_ = filepath.WalkDir(filepath.Join(repo, ".git", "objects"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			out = append(out, p)
+		}
+		return nil
+	})
+	return strings.Join(out, "\n")
 }
 
 func TestStageRecordsWorkWithoutChangingTheCheckout(t *testing.T) {
 	f := newFixture(t)
 	before := run(t, f.bay, "git", "status", "--porcelain")
+	objectsBefore := objects(t, f.dock)
 	dataDir := filepath.Join(f.root, "data")
 
 	res, err := Stage(context.Background(), Source{Manifest: f.manifest(), DataDir: dataDir, Home: f.root})
@@ -113,15 +146,23 @@ func TestStageRecordsWorkWithoutChangingTheCheckout(t *testing.T) {
 	if len(res.Warnings) > 0 {
 		t.Fatalf("warnings: %v", res.Warnings)
 	}
-	if len(res.Work) != 1 {
-		t.Fatalf("work = %+v, want one bay", res.Work)
+	if len(res.Work) != 2 {
+		t.Fatalf("work = %+v, want two bays", res.Work)
 	}
 	w := res.Work[0]
-	if w.Unpushed != 1 || !w.Changed || w.Branch != "feature" {
-		t.Errorf("work = %+v, want one unpushed commit, changed files, branch feature", w)
+	if w.Commits != 1 || !w.Changed || w.Branch != "feature" {
+		t.Errorf("work = %+v, want one commit copied, changed files, branch feature", w)
+	}
+	// The remote-tracking ref origin/f2 still names b2's commit, which
+	// origin no longer has.
+	if w2 := res.Work[1]; w2.Commits != 1 || w2.Changed {
+		t.Errorf("work = %+v, want the commit of the deleted branch copied", w2)
 	}
 	if after := run(t, f.bay, "git", "status", "--porcelain"); after != before {
 		t.Errorf("status changed:\nbefore %q\nafter  %q", before, after)
+	}
+	if after := objects(t, f.dock); after != objectsBefore {
+		t.Errorf("the repository's object store changed:\nbefore %s\nafter  %s", objectsBefore, after)
 	}
 	if stash := run(t, f.bay, "git", "stash", "list"); stash != "" {
 		t.Errorf("stash list = %q, want empty", stash)
@@ -131,8 +172,8 @@ func TestStageRecordsWorkWithoutChangingTheCheckout(t *testing.T) {
 	if err := json.Unmarshal([]byte(read(t, filepath.Join(dataDir, WorkDir, IndexFile))), &idx); err != nil {
 		t.Fatal(err)
 	}
-	if len(idx.Docks) != 1 || idx.Docks[0].Origin != f.origin {
-		t.Errorf("docks = %+v, want app from %s", idx.Docks, f.origin)
+	if len(idx.Docks) != 1 || idx.Docks[0].Origin != f.url {
+		t.Errorf("docks = %+v, want app from %s", idx.Docks, f.url)
 	}
 	if idx.Home != f.root {
 		t.Errorf("home = %q, want %q", idx.Home, f.root)
@@ -176,8 +217,11 @@ func TestRestoreWorkMakesTheCheckoutAgain(t *testing.T) {
 	if len(res.Warnings) > 0 {
 		t.Fatalf("warnings: %v", res.Warnings)
 	}
-	if len(res.Cloned) != 1 || len(res.Restored) != 1 {
-		t.Fatalf("cloned %v, restored %+v", res.Cloned, res.Restored)
+	if len(res.Cloned) != 1 || len(res.Restored) != 2 || res.Failed != 0 {
+		t.Fatalf("cloned %v, restored %+v, failed %d", res.Cloned, res.Restored, res.Failed)
+	}
+	if msg := run(t, f.bay2, "git", "log", "-1", "--format=%s"); msg != "pushed, then deleted" {
+		t.Errorf("b2's HEAD = %q, want the commit of the deleted branch", msg)
 	}
 	if got := read(t, filepath.Join(f.bay, "a.txt")); got != "three\n" {
 		t.Errorf("a.txt = %q, want the changed file", got)
@@ -213,7 +257,7 @@ func TestRestoreWorkLeavesAPresentCheckout(t *testing.T) {
 
 	var res RestoreResult
 	RestoreWork(context.Background(), idx, filepath.Join(dataDir, WorkDir), nil, &res)
-	if len(res.Present) != 1 || len(res.Restored) != 0 {
+	if len(res.Present) != 2 || len(res.Restored) != 0 {
 		t.Fatalf("present %+v, restored %+v", res.Present, res.Restored)
 	}
 	if got := read(t, filepath.Join(f.bay, "a.txt")); got != "later\n" {
@@ -237,8 +281,18 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 	write(t, filepath.Join(dataDir, "manifest.json"), "{}\n")
 	write(t, filepath.Join(dataDir, "logs", "x.log"), "log\n")
 	write(t, filepath.Join(docketDir, "items", "x", "record.md"), "# x\n")
+	write(t, filepath.Join(docketDir, ".lock"), "")
 	conversation := filepath.Join(f.root, ".claude", "projects", transcript.ClaudeDir(f.bay), "c.jsonl")
 	write(t, conversation, "{}\n")
+	unreadable := filepath.Join(f.root, ".claude", "projects", transcript.ClaudeDir(f.bay), "unreadable.jsonl")
+	write(t, unreadable, "{}\n")
+	unreadableState := filepath.Join(docketDir, "items", "x", "unreadable")
+	write(t, unreadableState, "x\n")
+	for _, p := range []string{unreadable, unreadableState} {
+		if err := os.Chmod(p, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	r := Restic{
 		Program:         "restic",
@@ -249,7 +303,7 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 	if err := r.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	src := Source{Manifest: f.manifest(), ConfigDir: configDir, DataDir: dataDir, DocketDir: docketDir, Home: f.root}
+	src := Source{Manifest: f.manifest(), ManifestFile: filepath.Join(dataDir, "manifest.json"), ConfigDir: configDir, DataDir: dataDir, DocketDir: docketDir, Home: f.root}
 	res, err := Run(ctx, r, src)
 	if err != nil {
 		t.Fatal(err)
@@ -257,8 +311,12 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 	if res.Snapshot == "" {
 		t.Fatal("no snapshot")
 	}
-	if len(res.Warnings) > 0 {
-		t.Fatalf("warnings: %v", res.Warnings)
+	// The two unreadable files are left out, and the copy is made.
+	if len(res.Warnings) != 2 || !strings.Contains(strings.Join(res.Warnings, "\n"), "unreadable.jsonl") || !strings.Contains(strings.Join(res.Warnings, "\n"), unreadableState) {
+		t.Fatalf("warnings = %v, want one for each unreadable file", res.Warnings)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, WorkDir)); err == nil {
+		t.Error("the copy's files were left in the data folder")
 	}
 	// A second copy reads the first as its parent.
 	if _, err := Run(ctx, r, src); err != nil {
@@ -281,8 +339,8 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Warnings) > 0 || len(out.Restored) != 1 {
-		t.Fatalf("restored %+v, warnings %v", out.Restored, out.Warnings)
+	if len(out.Warnings) > 0 || len(out.Restored) != 2 || out.Failed != 0 {
+		t.Fatalf("restored %+v, failed %d, warnings %v", out.Restored, out.Failed, out.Warnings)
 	}
 	for path, want := range map[string]string{
 		filepath.Join(configDir, "config.toml"):             "default_agent = \"claude\"\n",
@@ -297,5 +355,29 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "logs")); err == nil {
 		t.Error("logs were copied")
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, RestoreDir)); err == nil {
+		t.Error("the restore's staging folder was left")
+	}
+
+	// A file changed here after the copy was made is not written over.
+	record := filepath.Join(docketDir, "items", "x", "record.md")
+	write(t, record, "# newer\n")
+	future := time.Now().Add(time.Minute)
+	if err := os.Chtimes(record, future, future); err != nil {
+		t.Fatal(err)
+	}
+	var newer *ErrNewer
+	if _, err := Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root}); !errors.As(err, &newer) || len(newer.Files) != 1 || newer.Files[0] != record {
+		t.Fatalf("restore over a newer file: %v, want it refused naming %s", err, record)
+	}
+	if got := read(t, record); got != "# newer\n" {
+		t.Errorf("%s = %q, want it left as it is", record, got)
+	}
+	if _, err := Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, record); got != "# x\n" {
+		t.Errorf("%s = %q after a forced restore, want the copy's", record, got)
 	}
 }

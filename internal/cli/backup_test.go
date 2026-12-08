@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ func TestCheckBackup(t *testing.T) {
 		{"never made", on, nil, false, "no copy has been made yet"},
 		{"failed", on, &backup.Status{LastSuccess: now.Add(-time.Hour), LastError: "restic backup: boom"}, false, "the last copy failed: restic backup: boom"},
 		{"old", on, &backup.Status{LastSuccess: now.Add(-4 * time.Hour)}, false, "the last copy is 4h0m0s old"},
+		{"warnings", on, &backup.Status{LastSuccess: now.Add(-20 * time.Minute), Warnings: []string{"not copied: x"}}, false, "has warnings, such as: not copied: x"},
 		{"recent", on, &backup.Status{LastSuccess: now.Add(-20 * time.Minute)}, true, "[OK] backup: last copy 20m0s ago"},
 	}
 	for _, c := range cases {
@@ -42,5 +45,21 @@ func TestCheckBackup(t *testing.T) {
 				t.Errorf("output %q, want it to contain %q", out.String(), c.want)
 			}
 		})
+	}
+}
+
+func TestGate(t *testing.T) {
+	ctx := context.Background()
+	if err := gate(ctx, nil); err != nil {
+		t.Errorf("no gate: %v, want nil", err)
+	}
+	if err := gate(ctx, []string{"true"}); err != nil {
+		t.Errorf("gate exits 0: %v, want nil", err)
+	}
+	if err := gate(ctx, []string{"sh", "-c", "exit 75"}); !errors.Is(err, errHeld) {
+		t.Errorf("gate exits 75: %v, want errHeld", err)
+	}
+	if err := gate(ctx, []string{"/no/such/gate"}); err == nil || errors.Is(err, errHeld) {
+		t.Errorf("missing gate: %v, want an error other than errHeld", err)
 	}
 }

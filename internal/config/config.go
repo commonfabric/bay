@@ -467,7 +467,7 @@ func (d DescribeConfig) EffectiveCommand() []string {
 }
 
 // BackupConfig configures the encrypted copy of bay's state that `bay
-// backup` writes and `bay restore` reads. See
+// backup` writes and `bay backup restore` reads. See
 // docs/design/recover-on-another-host.md.
 type BackupConfig struct {
 	// Repository is the restic repository the copy goes to, such as
@@ -486,6 +486,13 @@ type BackupConfig struct {
 	Env map[string]string `toml:"env,omitempty"`
 	// Restic is the restic program. Default "restic".
 	Restic string `toml:"restic,omitempty"`
+	// TimeoutMinutes bounds a scheduled copy, and the daily dropping of
+	// old copies. Default 120.
+	TimeoutMinutes int `toml:"timeout_minutes,omitempty"`
+	// Gate is a command run before each scheduled copy, such as a check
+	// of the machine's load. The copy is made when it exits 0, and is
+	// otherwise tried again at the monitor's next round.
+	Gate []string `toml:"gate,omitempty"`
 }
 
 // Enabled reports whether a repository is configured.
@@ -497,6 +504,14 @@ func (b BackupConfig) EffectiveInterval() time.Duration {
 		return time.Hour
 	}
 	return time.Duration(b.IntervalMinutes) * time.Minute
+}
+
+// EffectiveTimeout returns how long a scheduled copy may take.
+func (b BackupConfig) EffectiveTimeout() time.Duration {
+	if b.TimeoutMinutes <= 0 {
+		return 2 * time.Hour
+	}
+	return time.Duration(b.TimeoutMinutes) * time.Minute
 }
 
 // EffectiveRestic returns the restic program.

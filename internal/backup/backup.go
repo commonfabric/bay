@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
@@ -23,14 +24,19 @@ import (
 	"github.com/commonfabric/bay/internal/transcript"
 )
 
-// WorkDir is the folder, in bay's data folder, where a copy's record of
-// each bay's work is written before restic reads it.
+// WorkDir is the folder, in bay's data folder, where a copy's files are
+// written before restic reads them: the record of each bay's work, and
+// copies of the state folders taken under their locks. It is removed once
+// the copy is made.
 const WorkDir = "backup-work"
+
+// StateDir is the folder, in WorkDir, of the copies of the state folders.
+const StateDir = "state"
 
 // IndexFile is the record, in WorkDir, of the docks and bays a copy holds.
 const IndexFile = "index.json"
 
-// Index is the record of the docks and bays a copy holds.
+// Index is the record of what a copy holds.
 type Index struct {
 	Version int    `json:"version"`
 	Made    string `json:"made"`
@@ -38,9 +44,21 @@ type Index struct {
 	// Home is the home folder of the machine the copy was made on. Paths
 	// in bay's record and in the agents' conversations are under it, so a
 	// copy is restored only where the home folder is the same.
-	Home  string      `json:"home"`
+	Home string `json:"home"`
+	// State are the folders copied into WorkDir under their locks.
+	State []StateCopy `json:"state"`
+	// Paths are the files and folders copied where they are: the agents'
+	// conversations and the further paths the config names.
+	Paths []string    `json:"paths"`
 	Docks []DockIndex `json:"docks"`
 	Work  []Work      `json:"work"`
+}
+
+// StateCopy is a folder of state that a copy holds, copied into
+// WorkDir/StateDir/Name under the lock that its owner takes.
+type StateCopy struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
 }
 
 // DockIndex records where a dock's checkout is, and where it was cloned
@@ -53,9 +71,12 @@ type DockIndex struct {
 
 // Source says what a copy holds.
 type Source struct {
-	Manifest  *manifest.Manifest
-	ConfigDir string
-	DataDir   string
+	Manifest *manifest.Manifest
+	// ManifestFile is bay's record, whose lock is held while bay's data
+	// folder is copied.
+	ManifestFile string
+	ConfigDir    string
+	DataDir      string
 	// DocketDir is docket's state folder; empty when there is none.
 	DocketDir string
 	// Paths are further files and folders to copy.
@@ -85,6 +106,7 @@ func Run(ctx context.Context, r Restic, src Source) (Result, error) {
 		return Result{}, err
 	}
 	defer unlock()
+	defer os.RemoveAll(filepath.Join(src.DataDir, WorkDir))
 
 	res, err := Stage(ctx, src)
 	if err != nil {
@@ -96,24 +118,30 @@ func Run(ctx context.Context, r Restic, src Source) (Result, error) {
 	} else if len(snaps) > 0 {
 		parent = snaps[len(snaps)-1].ID
 	}
-	res.Snapshot, err = r.Backup(ctx, res.Paths, Excludes(src.DataDir), parent)
+	var unread []string
+	res.Snapshot, unread, err = r.Backup(ctx, res.Paths, Excludes(), parent)
+	res.Warnings = append(res.Warnings, unread...)
 	return res, err
 }
 
-// DryRun writes the record of each open bay's work, as Run does, and
-// returns what a copy would hold, without copying it.
+// DryRun records each open bay's work, as Run does, and returns what a
+// copy would hold, without copying it.
 func DryRun(ctx context.Context, src Source) (Result, error) {
 	unlock, err := lock(src.DataDir)
 	if err != nil {
 		return Result{}, err
 	}
 	defer unlock()
+	defer os.RemoveAll(filepath.Join(src.DataDir, WorkDir))
 	return Stage(ctx, src)
 }
 
-// Stage writes the record of each open bay's work into the data folder's
-// WorkDir, and returns the paths a copy reads. The caller holds the lock
-// that Run and DryRun take.
+// stateLockWait bounds the wait for docket's or bay's lock.
+const stateLockWait = 30 * time.Second
+
+// Stage writes into the data folder's WorkDir the record of each open
+// bay's work and copies of the state folders, and returns the paths a
+// copy reads. The caller holds the lock that Run and DryRun take.
 func Stage(ctx context.Context, src Source) (Result, error) {
 	var res Result
 	dir := filepath.Join(src.DataDir, WorkDir)
@@ -124,22 +152,56 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 		return res, err
 	}
 	host, _ := os.Hostname()
-	idx := Index{Version: 1, Made: time.Now().UTC().Format(time.RFC3339), Host: host, Home: src.Home}
+	idx := Index{Version: 2, Made: time.Now().UTC().Format(time.RFC3339), Host: host, Home: src.Home}
+
+	stateDir := filepath.Join(dir, StateDir)
+	manifestLock := ""
+	if src.ManifestFile != "" {
+		manifestLock = src.ManifestFile + ".lock"
+	}
+	copies := []struct {
+		name, path, lock string
+		skip             func(rel string) bool
+	}{
+		{"config", src.ConfigDir, "", nil},
+		{"bay", src.DataDir, manifestLock, skipData},
+		{"docket", src.DocketDir, filepath.Join(src.DocketDir, ".lock"), func(rel string) bool { return filepath.Base(rel) == ".lock" }},
+	}
+	warn := func(w string) { res.Warnings = append(res.Warnings, w) }
+	for _, c := range copies {
+		if c.path == "" || !exists(c.path) {
+			continue
+		}
+		if err := copyUnderLock(c.lock, c.path, filepath.Join(stateDir, c.name), c.skip, warn); err != nil {
+			return res, fmt.Errorf("copying %s: %w", c.path, err)
+		}
+		idx.State = append(idx.State, StateCopy{Name: c.name, Path: c.path})
+	}
 
 	var conversations []string
 	if src.Manifest != nil {
 		for _, dock := range src.Manifest.Docks {
 			di := DockIndex{Name: dock.Name, Path: config.ExpandPath(dock.Path)}
 			if di.Path != "" {
-				di.Origin, _ = gitOut(ctx, nil, di.Path, "remote", "get-url", "origin")
+				di.Origin, _ = gitOut(ctx, quietConfig, di.Path, "remote", "get-url", "origin")
 			}
 			idx.Docks = append(idx.Docks, di)
+			base, baseErr := "", error(nil)
+			baseKnown := false
 			for _, bay := range dock.Bays {
 				if !copiesWork(bay) {
 					continue
 				}
+				if !baseKnown {
+					base, baseErr = remoteBase(ctx, bay.Path)
+					baseKnown = true
+				}
+				if baseErr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("bay %s in dock %s: its work is not copied: %v", bay.ID, dock.Name, baseErr))
+					continue
+				}
 				pack := filepath.Join(dir, dock.Name+"-"+bay.ID+".pack")
-				w, err := snapshotWork(ctx, bay.Path, pack)
+				w, err := snapshotWork(ctx, bay.Path, base, pack)
 				if err != nil {
 					res.Warnings = append(res.Warnings, fmt.Sprintf("bay %s in dock %s: %v", bay.ID, dock.Name, err))
 					_ = os.Remove(pack)
@@ -153,6 +215,13 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 	}
 	res.Work = idx.Work
 
+	for _, p := range src.Paths {
+		if !exists(p) {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s, named under [backup] paths, does not exist", p))
+		}
+	}
+	idx.Paths = existing(append(append([]string{}, src.Paths...), conversations...))
+
 	data, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
 		return res, err
@@ -160,12 +229,21 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 	if err := os.WriteFile(filepath.Join(dir, IndexFile), append(data, '\n'), 0o600); err != nil {
 		return res, err
 	}
-
-	paths := []string{src.ConfigDir, src.DataDir, src.DocketDir}
-	paths = append(paths, src.Paths...)
-	paths = append(paths, conversations...)
-	res.Paths = existing(paths)
+	res.Paths = existing(append([]string{dir}, idx.Paths...))
 	return res, nil
+}
+
+// skipData reports whether a file of bay's data folder, by its path
+// within the folder, is left out of a copy: the copy's own folders, and
+// the files of the running monitor and of locks and logs, which mean
+// nothing on another machine.
+func skipData(rel string) bool {
+	first := strings.Split(rel, string(filepath.Separator))[0]
+	switch first {
+	case WorkDir, RestoreDir, "logs", "locks", "monitor.pid", "monitor.log", "monitor-status.json", StatusFile, "backup.lock":
+		return true
+	}
+	return strings.HasSuffix(rel, ".lock")
 }
 
 // copiesWork reports whether a copy records a bay's work: a bay with a
@@ -216,18 +294,10 @@ func Conversations(home string, bay manifest.Bay) []string {
 	return out
 }
 
-// Excludes are the parts of bay's data folder a copy leaves out: logs,
-// locks, and the monitor's own files, which mean nothing on another
-// machine.
-func Excludes(dataDir string) []string {
-	return []string{
-		filepath.Join(dataDir, "logs"),
-		filepath.Join(dataDir, "locks"),
-		filepath.Join(dataDir, "*.lock"),
-		filepath.Join(dataDir, "monitor.pid"),
-		filepath.Join(dataDir, "monitor.log"),
-		filepath.Join(dataDir, "monitor-status.json"),
-	}
+// Excludes are what restic leaves out of the paths a copy reads: lock
+// files, which mean nothing on another machine.
+func Excludes() []string {
+	return []string{"*.lock"}
 }
 
 // existing returns the paths that exist, each once, in order.

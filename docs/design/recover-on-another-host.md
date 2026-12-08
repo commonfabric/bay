@@ -209,30 +209,49 @@ windows, notifications and browser work make it a separate project.
 
 ## How option A is built
 
-- `bay backup` writes, for each open bay, a record of its work into
-  `backup-work/` in bay's data folder, then runs `restic backup` over bay's
-  config and data folders, docket's state folder, that record, and the
-  conversation files of open bays. The monitor starts it as a detached
-  program every `interval_minutes`, at low priority.
-- A bay's work is recorded without changing its checkout. Bay copies the
-  index to a temporary file, runs `git add -A` against the copy, and
-  writes a commit of the resulting tree whose parent is HEAD. The commit
-  takes HEAD's dates and a fixed author, so a checkout that has not
-  changed gives the same commit each hour. The objects of that commit
-  that no remote-tracking ref reaches are written to a pack file with
-  `git pack-objects`. No ref, stash entry or index in the repository is
-  changed.
+- `bay backup` writes into `backup-work/` in bay's data folder a record
+  of each open bay's work, and copies of bay's config folder, bay's data
+  folder and docket's state folder. Bay's data folder is copied while
+  bay's record's lock is held, and docket's folder while docket's lock is
+  held, so that no change that spans several files is copied half made.
+  Restic then copies that folder and the conversation files of open bays,
+  and the folder is removed. The monitor starts the copy as a detached
+  program every `interval_minutes`, at low CPU and disk priority. When
+  `[backup] gate` names a command, such as `load-gate --check`, the
+  monitor runs it first and makes the copy only when it exits 0. A copy is
+  stopped after `timeout_minutes`.
+- A bay's work is recorded without changing its checkout or its
+  repository. Bay copies the index to a temporary file, runs `git add -A`
+  against the copy, and writes a commit of the resulting tree whose parent
+  is HEAD. Git writes these objects to a temporary object folder, which
+  reads the repository's own objects as an alternate. The commit takes
+  HEAD's dates and a fixed author, so a checkout that has not changed
+  gives the same commit each hour. The objects of that commit that the
+  default branch of the dock's origin does not reach are written to a pack
+  file with `git pack-objects`. Other remote-tracking refs are not used,
+  because a branch can be deleted or rewritten on the remote while its
+  local ref stays: after a pull request is merged, for example. The
+  default branch is assumed not to be rewritten.
+- A file that cannot be read is left out with a warning, and the copy is
+  still made. Restic reports this with exit code 3.
 - Restic finds each copy's predecessor through `--parent`, because the
   list of paths changes as bays open and close. For the same reason,
   `restic forget` groups snapshots by tag, not by host and paths.
-- `bay backup restore` reads the record from the snapshot first, and
-  refuses when the home folder differs. It then runs `restic restore
-  --target /`. For each bay it loads the pack, adds the worktree at the
-  snapshot commit, resets the index to HEAD so the changes show as
-  unstaged, switches back to the branch, clears the record of prepare
-  steps, and starts them.
-- Measured on 2026-12-07 with `bay backup --dry-run`: recording the work
-  of 74 bays took 20 seconds and wrote 6.9 MB of packs. A first copy reads
+- `bay backup restore` finds the snapshot once, among those tagged `bay`.
+  It reads the record from that snapshot first, and refuses when the home
+  folder differs. It then refuses, unless `--force`, when a file here that
+  the copy would write over changed after the copy was made. It restores
+  the snapshot into a folder in bay's data folder and moves the files into
+  place. For each bay it loads the pack, adds the worktree at the snapshot
+  commit, resets the index to HEAD so the changes show as unstaged,
+  switches back to the branch, clears the record of prepare steps, and
+  starts them. It exits with an error when a bay could not be made again.
+- A scheduled copy that fails raises a docket alert, which the next copy
+  made clears. `bay doctor` warns when the last copy failed, had warnings,
+  or is old.
+- Measured on 2026-12-07 with `bay backup --dry-run`, before the change to
+  copy every commit not on the default branch: recording the work of 74
+  bays took 20 seconds and wrote 6.9 MB of packs. A first copy reads
   3.8 GB in all.
 
 Known gaps:
@@ -240,4 +259,7 @@ Known gaps:
 - Local branches other than the one a bay has checked out are not copied
   when they are on no remote.
 - A new file that git does not ignore is copied whatever its size.
+- Commits in submodules, and files stored with Git LFS, are not copied.
+- A checkout already present when restoring is left as it is, and may
+  not match the copy.
 - Files written after the last copy are lost.

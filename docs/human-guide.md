@@ -966,9 +966,10 @@ replaced. The copy holds:
 - docket's state folder;
 - the Claude and Codex conversations of open bays, so their agents can
   resume;
-- for each open bay, the work that no remote holds: its commits on no
-  remote and the changes to its files. Files that git ignores are left
-  out.
+- for each open bay, the work that its origin's default branch does not
+  hold: its other commits and the changes to its files. Files that git
+  ignores are left out. A commit pushed to a branch is still copied,
+  since the branch can be deleted on the remote once it is merged.
 
 Install restic (`brew install restic`), then name the repository and the
 command that prints its password:
@@ -979,21 +980,37 @@ repository = "gs:my-bucket:/bay"     # any restic repository: a cloud bucket, a 
 password_command = "security find-generic-password -s bay-backup -w"
 interval_minutes = 60                # default: 60
 paths = ["~/notes"]                  # further files and folders to copy (optional)
+timeout_minutes = 120                # default: 120
+gate = ["load-gate", "--check", "--label", "bay backup"]  # optional, see below
 
 [backup.env]                         # added to restic's environment (optional)
 GOOGLE_PROJECT_ID = "my-project"
 ```
 
 Then run `bay backup init` once to make the repository. The monitor makes
-a copy every `interval_minutes`, at low priority, and `bay doctor` warns
-when the last copy failed or is more than three intervals old. Keep the
-password somewhere other than this machine as well, such as a password
-manager: without it the copy cannot be read.
+a copy every `interval_minutes`, at low CPU and disk priority. When
+`gate` is set, the monitor runs that command first and makes the copy
+only when it exits 0; otherwise it tries again at its next round, about
+five minutes later. A copy that takes longer than `timeout_minutes` is
+stopped. Keep the password somewhere other than this machine as well,
+such as a password manager: without it the copy cannot be read.
 
-Making each bay's record does not change its checkout, index, stash or
-branches. Bay copies the index to a temporary file and writes a commit
-of the bay's files from that copy. The commit is reachable from no
-branch.
+When a scheduled copy fails, bay raises a docket alert, and clears it
+when a copy is next made. `bay doctor` warns when the last copy failed,
+had warnings, or is more than three intervals old. A file that cannot be
+read, or that is removed while the copy is made, is left out with a
+warning, and the copy is still made. `bay backup status` lists the
+warnings.
+
+Bay's and docket's state folders are copied under their locks into a
+folder in bay's data folder, so that no change that spans several files
+is copied half made. That folder is removed once the copy is made.
+
+Making each bay's record does not change its checkout, index, stash,
+branches or object store. Bay copies the index to a temporary file,
+writes a commit of the bay's files from that copy into a temporary
+object folder, and copies from there the objects that the default branch
+of the dock's origin does not reach.
 
 On a new machine with the same user name and home folder, install bay,
 git, restic and the agents, log in to GitHub and the agents, then:
@@ -1003,14 +1020,21 @@ bay backup restore --repository gs:my-bucket:/bay --password-command "..."
 bay recover
 ```
 
-`bay backup restore` puts the copied folders back at their paths. It then makes
-each open bay's checkout again: it clones the dock's repository if it is
-missing, adds the bay's worktree at its commit, puts back its commits on
-no remote and its changed files, puts it back on its branch, and starts
-its prepare steps. `bay recover` then makes the tmux windows and resumes
+Name the repository with the flags, as above, rather than writing bay's
+config first. `bay backup restore` refuses when a file it would write
+over changed after the copy was made, and lists those files; `--force`
+writes over them. Files here that the copy does not hold are kept.
+
+`bay backup restore` writes the copy into a folder in bay's data folder,
+then moves its files into place. It then makes each open bay's checkout
+again: it clones the dock's repository if it is missing, adds the bay's
+worktree at its commit, puts back its commits and its changed files,
+puts it back on its branch, and starts its prepare steps. It exits with
+an error when any bay could not be made again. `bay recover` then makes the tmux windows and resumes
 the agents. A copy cannot bring back running programs, files that git
-ignores, branches other than a bay's own that are on no remote, or work
-done after the last copy.
+ignores, branches other than a bay's own that are on no remote, commits
+in submodules, files stored with Git LFS, or work done after the last
+copy.
 
 ## Agent integration
 

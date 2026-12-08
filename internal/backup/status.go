@@ -22,6 +22,9 @@ type Status struct {
 	LastSnapshot string   `json:"last_snapshot,omitempty"`
 	Bays         int      `json:"bays,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
+	// AlertID names the docket alert raised for the failures since the
+	// last copy made; empty when none is raised.
+	AlertID string `json:"alert_id,omitempty"`
 }
 
 // ReadStatus reads the status in dataDir. A missing file is an empty

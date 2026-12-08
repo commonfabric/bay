@@ -29,12 +29,13 @@ type Work struct {
 	// file of the checkout that git does not ignore, as it was when the
 	// copy was made.
 	Snapshot string `json:"snapshot"`
-	// Unpushed counts the commits of Head on no remote.
-	Unpushed int `json:"unpushed"`
+	// Commits counts the commits of Head that the copy holds: those not
+	// on the default branch of the repository's origin.
+	Commits int `json:"commits"`
 	// Changed reports whether the checkout's files differ from Head.
 	Changed bool `json:"changed"`
 	// Pack names the file, beside the index, that holds every object of
-	// Snapshot that no remote holds.
+	// Snapshot that the default branch of origin does not reach.
 	Pack string `json:"pack"`
 }
 
@@ -48,56 +49,104 @@ var snapshotIdentity = []string{
 	"GIT_COMMITTER_EMAIL=bay-backup@localhost",
 }
 
-// snapshotWork records the checkout at path and writes the pack of its
-// objects that no remote holds to packPath. It does not change the
-// checkout, its index or its refs.
-func snapshotWork(ctx context.Context, path, packPath string) (Work, error) {
+// snapshotWork records the checkout at path and writes to packPath the
+// pack of its objects that base does not reach. base is a commit on the
+// default branch of the repository's origin; empty packs every object.
+// It does not change the checkout, its index, its refs or its object
+// store: the objects it makes go to a temporary folder.
+func snapshotWork(ctx context.Context, path, base, packPath string) (Work, error) {
 	w := Work{Path: path}
-	head, err := gitOut(ctx, nil, path, "rev-parse", "--verify", "HEAD")
+	objects, err := gitOut(ctx, nil, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return w, err
+	}
+	tmpObjects, err := os.MkdirTemp("", "bay-backup-objects-*")
+	if err != nil {
+		return w, err
+	}
+	defer os.RemoveAll(tmpObjects)
+	env := append([]string{
+		"GIT_OBJECT_DIRECTORY=" + tmpObjects,
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + filepath.Join(objects, "objects"),
+	}, quietConfig...)
+
+	head, err := gitOut(ctx, env, path, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return w, err
 	}
 	w.Head = head
-	w.Branch, _ = gitOut(ctx, nil, path, "symbolic-ref", "--short", "-q", "HEAD")
+	w.Branch, _ = gitOut(ctx, env, path, "symbolic-ref", "--short", "-q", "HEAD")
 
-	tree, err := worktreeTree(ctx, path)
+	tree, err := worktreeTree(ctx, env, path)
 	if err != nil {
 		return w, err
 	}
-	headTree, err := gitOut(ctx, nil, path, "rev-parse", head+"^{tree}")
+	headTree, err := gitOut(ctx, env, path, "rev-parse", head+"^{tree}")
 	if err != nil {
 		return w, err
 	}
 	w.Changed = tree != headTree
 
-	date, err := gitOut(ctx, nil, path, "log", "-1", "--format=%cI", head)
+	date, err := gitOut(ctx, env, path, "log", "-1", "--format=%cI", head)
 	if err != nil {
 		return w, err
 	}
-	env := append([]string{"GIT_AUTHOR_DATE=" + date, "GIT_COMMITTER_DATE=" + date}, snapshotIdentity...)
-	w.Snapshot, err = gitOut(ctx, env, path, "commit-tree", tree, "-p", head, "-m", "bay backup")
+	commitEnv := append(append([]string{"GIT_AUTHOR_DATE=" + date, "GIT_COMMITTER_DATE=" + date}, snapshotIdentity...), env...)
+	w.Snapshot, err = gitOut(ctx, commitEnv, path, "commit-tree", tree, "-p", head, "-m", "bay backup")
 	if err != nil {
 		return w, err
 	}
 
-	count, err := gitOut(ctx, nil, path, "rev-list", "--count", head, "--not", "--remotes")
+	not := []string{}
+	if base != "" {
+		not = []string{"--not", base}
+	}
+	count, err := gitOut(ctx, env, path, append([]string{"rev-list", "--count", head}, not...)...)
 	if err != nil {
 		return w, err
 	}
-	w.Unpushed, _ = strconv.Atoi(count)
+	w.Commits, _ = strconv.Atoi(count)
 
-	if err := writePack(ctx, path, w.Snapshot, packPath); err != nil {
+	if err := writePack(ctx, env, path, w.Snapshot, not, packPath); err != nil {
 		return w, err
 	}
 	w.Pack = filepath.Base(packPath)
 	return w, nil
 }
 
+// quietConfig keeps the commands that record a bay's work from starting
+// the repository's file system monitor or hooks.
+var quietConfig = []string{
+	"GIT_CONFIG_COUNT=2",
+	"GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false",
+	"GIT_CONFIG_KEY_1=core.hooksPath", "GIT_CONFIG_VALUE_1=" + os.DevNull,
+	"GIT_TERMINAL_PROMPT=0",
+}
+
+// remoteBase returns the commit that the repository at path holds as the
+// tip of its origin's default branch: the branch origin/HEAD names, or
+// else origin/main or origin/master. A copy leaves out what that commit
+// reaches. Other remote-tracking refs are not used, since a branch can be
+// deleted or rewritten on the remote while the local ref stays.
+func remoteBase(ctx context.Context, path string) (string, error) {
+	var candidates []string
+	if ref, err := gitOut(ctx, quietConfig, path, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"); err == nil && ref != "" {
+		candidates = append(candidates, ref)
+	}
+	candidates = append(candidates, "refs/remotes/origin/main", "refs/remotes/origin/master")
+	for _, ref := range candidates {
+		if sha, err := gitOut(ctx, quietConfig, path, "rev-parse", "-q", "--verify", ref+"^{commit}"); err == nil && sha != "" {
+			return sha, nil
+		}
+	}
+	return "", fmt.Errorf("the repository has no origin/HEAD, origin/main or origin/master")
+}
+
 // worktreeTree writes the tree of every file in the checkout that git does
 // not ignore, using a copy of the checkout's index so that the index
 // itself is left as it is.
-func worktreeTree(ctx context.Context, path string) (string, error) {
-	indexPath, err := gitOut(ctx, nil, path, "rev-parse", "--path-format=absolute", "--git-path", "index")
+func worktreeTree(ctx context.Context, env []string, path string) (string, error) {
+	indexPath, err := gitOut(ctx, env, path, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
 		return "", err
 	}
@@ -118,7 +167,7 @@ func worktreeTree(ctx context.Context, path string) (string, error) {
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	env := []string{"GIT_INDEX_FILE=" + tmpPath}
+	env = append([]string{"GIT_INDEX_FILE=" + tmpPath}, env...)
 	if fi, err := os.Stat(tmpPath); err == nil && fi.Size() == 0 {
 		// An empty file is not an index; git makes one when the file is
 		// missing.
@@ -131,21 +180,23 @@ func worktreeTree(ctx context.Context, path string) (string, error) {
 }
 
 // writePack writes to packPath a pack of every object reachable from
-// commit that no remote-tracking ref reaches.
-func writePack(ctx context.Context, path, commit, packPath string) error {
-	list := git.Command(ctx, "-C", path, "rev-list", "--objects", commit, "--not", "--remotes")
+// commit and not from the commits after not's "--not".
+func writePack(ctx context.Context, env []string, path, commit string, not []string, packPath string) error {
+	list := git.Command(ctx, append([]string{"-C", path, "rev-list", "--objects", commit}, not...)...)
+	list.Env = append(list.Env, env...)
 	var listErr bytes.Buffer
 	list.Stderr = &listErr
 	objects, err := list.StdoutPipe()
 	if err != nil {
 		return err
 	}
-	out, err := os.Create(packPath)
+	out, err := os.OpenFile(packPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	defer out.Close()
 	pack := git.Command(ctx, "-C", path, "pack-objects", "-q", "--stdout")
+	pack.Env = append(pack.Env, env...)
 	pack.Stdin = objects
 	pack.Stdout = out
 	var packErr bytes.Buffer
@@ -187,6 +238,11 @@ func restoreWork(ctx context.Context, w Work, repoPath, packPath string) (note s
 		}
 	default:
 		if err := os.MkdirAll(filepath.Dir(w.Path), 0o755); err != nil {
+			return "", err
+		}
+		// A worktree whose folder is gone is still registered until pruned,
+		// and git refuses to add another at its path.
+		if _, err := gitOut(ctx, nil, repoPath, "worktree", "prune"); err != nil {
 			return "", err
 		}
 		if _, err := gitOut(ctx, nil, repoPath, "worktree", "add", "-q", "--detach", w.Path, w.Snapshot); err != nil {

@@ -451,6 +451,9 @@ func checkBackup(w io.Writer, cfg config.BackupConfig, dataDir string, now time.
 	case now.Sub(st.LastSuccess) > 3*cfg.EffectiveInterval():
 		fmt.Fprintf(w, "[WARN] backup: the last copy is %s old\n", now.Sub(st.LastSuccess).Round(time.Minute))
 		return false
+	case len(st.Warnings) > 0:
+		fmt.Fprintf(w, "[WARN] backup: the last copy has warnings, such as: %s (run `bay backup status` to see all)\n", st.Warnings[0])
+		return false
 	}
 	fmt.Fprintf(w, "[OK] backup: last copy %s ago\n", now.Sub(st.LastSuccess).Round(time.Minute))
 	return true

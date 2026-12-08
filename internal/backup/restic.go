@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -25,10 +26,23 @@ type Restic struct {
 	// Stdout and Stderr receive the output of the commands that are not
 	// read by bay, such as init and restore. Nil discards it.
 	Stdout, Stderr io.Writer
+	// Background runs restic with the disk priority of background work,
+	// on macOS, so that its reads and writes give way to those of the
+	// programs in use.
+	Background bool
 }
 
 func (r Restic) command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, r.Program, args...)
+	program := r.Program
+	if r.Background && runtime.GOOS == "darwin" {
+		if taskpolicy, err := exec.LookPath("taskpolicy"); err == nil {
+			if resolved, err := exec.LookPath(program); err == nil {
+				args = append([]string{"-d", "throttle", resolved}, args...)
+				program = taskpolicy
+			}
+		}
+	}
+	cmd := exec.CommandContext(ctx, program, args...)
 	env := append(os.Environ(), "RESTIC_REPOSITORY="+r.Repository)
 	if r.PasswordCommand != "" {
 		env = append(env, "RESTIC_PASSWORD_COMMAND="+r.PasswordCommand)
@@ -77,10 +91,21 @@ func resticError(sub, stderr string, err error) error {
 		return fmt.Errorf("restic is not installed (brew install restic): %w", err)
 	}
 	if msg := lastLine(stderr); msg != "" {
+		// With --json, restic writes its last error as a JSON line.
+		var exit struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal([]byte(msg), &exit) == nil && exit.Message != "" {
+			msg = strings.Join(strings.Fields(exit.Message), " ")
+		}
 		return fmt.Errorf("restic %s: %s: %w", sub, msg, err)
 	}
 	return fmt.Errorf("restic %s: %w", sub, err)
 }
+
+// exitUnread is restic backup's exit code when it made the snapshot but
+// could not read some of the files.
+const exitUnread = 3
 
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
@@ -117,8 +142,9 @@ func (r Restic) Snapshots(ctx context.Context) ([]Snapshot, error) {
 // Backup copies paths into a new snapshot, leaving out what excludes
 // match, and returns the snapshot's ID. A parent, when given, is the
 // snapshot that restic compares files with, so that it reads only the
-// files that changed since.
-func (r Restic) Backup(ctx context.Context, paths, excludes []string, parent string) (string, error) {
+// files that changed since. unread names the files that restic could not
+// read; the snapshot is made without them.
+func (r Restic) Backup(ctx context.Context, paths, excludes []string, parent string) (id string, unread []string, err error) {
 	args := []string{"backup", "--tag", Tag, "--json", "--quiet"}
 	for _, e := range excludes {
 		args = append(args, "--exclude", e)
@@ -128,21 +154,41 @@ func (r Restic) Backup(ctx context.Context, paths, excludes []string, parent str
 	}
 	args = append(args, "--")
 	args = append(args, paths...)
-	out, err := r.output(ctx, args...)
-	if err != nil {
-		return "", err
+	cmd := r.command(ctx, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	var exitErr *exec.ExitError
+	if runErr != nil && !(errors.As(runErr, &exitErr) && exitErr.ExitCode() == exitUnread) {
+		return "", nil, resticError("backup", stderr.String(), runErr)
+	}
+	for _, line := range bytes.Split(stderr.Bytes(), []byte("\n")) {
+		var msg struct {
+			MessageType string `json:"message_type"`
+			Error       struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			Item string `json:"item"`
+		}
+		if json.Unmarshal(line, &msg) == nil && msg.MessageType == "error" {
+			unread = append(unread, "not copied: "+msg.Error.Message)
+		}
+	}
+	if runErr != nil && len(unread) == 0 {
+		unread = append(unread, "restic could not read some files")
 	}
 	// The last line is the summary, which names the snapshot.
 	var summary struct {
 		MessageType string `json:"message_type"`
 		SnapshotID  string `json:"snapshot_id"`
 	}
-	for _, line := range bytes.Split(bytes.TrimSpace(out), []byte("\n")) {
+	for _, line := range bytes.Split(bytes.TrimSpace(stdout.Bytes()), []byte("\n")) {
 		if json.Unmarshal(line, &summary) == nil && summary.MessageType == "summary" {
-			return summary.SnapshotID, nil
+			return summary.SnapshotID, unread, nil
 		}
 	}
-	return "", nil
+	return "", unread, errors.New("restic backup printed no summary naming the snapshot")
 }
 
 // Forget drops the snapshots that the keep policy does not keep, and
@@ -159,8 +205,8 @@ func (r Restic) Dump(ctx context.Context, snapshot, path string) ([]byte, error)
 	return r.output(ctx, "dump", snapshot, path)
 }
 
-// Restore writes a snapshot's files back at the paths they were copied
-// from.
-func (r Restic) Restore(ctx context.Context, snapshot string) error {
-	return r.run(ctx, "restore", snapshot, "--target", "/")
+// Restore writes a snapshot's files under the folder target, each at its
+// path there: a file copied from /a/b is written to target/a/b.
+func (r Restic) Restore(ctx context.Context, snapshot, target string) error {
+	return r.run(ctx, "restore", snapshot, "--target", target)
 }
