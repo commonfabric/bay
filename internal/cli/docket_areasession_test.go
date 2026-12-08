@@ -225,7 +225,7 @@ func TestAreaSessionLines(t *testing.T) {
 		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Active: now.Add(-2 * time.Hour)}, true, none, 3, "area session: waiting, active 2h ago|3 reports"},
 		{"tooling", areaSession{Ref: "bay/b9", Pane: "%1", Working: true}, true, tellMessages{Last: given}, 1, "area session: working|message of 10:41: told the session in bay/b9|1 report"},
 		{"tooling", b9, true, tellMessages{Last: pending}, 0, "area session: waiting|message of 10:41: being given"},
-		{"tooling", b9, true, tellMessages{Last: stopped}, 0, "area session: waiting|message of 10:41: the process giving it stopped part-way; whether it arrived is being checked"},
+		{"tooling", b9, true, tellMessages{Last: stopped}, 0, "area session: waiting|message of 10:41: the process giving it stopped part-way; the next bay docket tell to this area settles it"},
 		{"tooling", b9, true, tellMessages{Last: unsure, Undelivered: 2}, 0, "area session: waiting|message of 10:41 may not have arrived: z|2 other messages of the last day not delivered; they are in " + tellFile("tooling", ".log")},
 		{"tooling", b9, true, tellMessages{Last: failed}, 0, "area session: waiting|message of 10:41 not given: the session in bay/b9 was not told, because its input box holds typed text"},
 		{"tooling", b9, true, tellMessages{Last: fromDocketFailed, Undelivered: 1}, 0, "area session: waiting|message of 10:41 not given: x|1 other message of the last day not delivered; it is in " + tellFile("tooling", ".log")},

@@ -911,7 +911,7 @@ func areaSessionLines(area string, s areaSession, found bool, msgs tellMessages,
 		at := time.Unix(last.At, 0).Format("15:04")
 		switch {
 		case last.stopped():
-			lines = append(lines, "message of "+at+": the process giving it stopped part-way; whether it arrived is being checked")
+			lines = append(lines, "message of "+at+": the process giving it stopped part-way; the next bay docket tell to this area settles it")
 		case !last.Done:
 			lines = append(lines, "message of "+at+": being given")
 		case last.OK:
