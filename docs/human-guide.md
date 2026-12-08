@@ -319,8 +319,10 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 #### Starting a session for an item
 
 `bay start <item>` creates a bay for an open item or area that has no
-primary bay, and starts an agent that begins from the item's record.
-An agent started on an area is told to follow the role in
+primary bay, and starts an agent that begins from the item's record. The
+agent is told to say where the work stands, continue it, and ask you only
+for a design decision the record does not settle, a trial, or a problem
+that blocks it. An agent started on an area is told to follow the role in
 `~/.config/agent-instructions/area-session.md`; while that file is missing,
 it gets an item's first instruction and `bay start` says so. The
 window you are in stays. It also works for an item whose last bay was
