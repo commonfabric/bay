@@ -1560,9 +1560,9 @@ those first sections is cut short. The page of an item has, from the top:
   keys that answer it. A question asked with options shows the options
   docket stored for it, and says when a restate changed them. A question that leaves out a part `docket ask`
   wants is shown as it was asked, with a line that says what it lacks. The
-  questions that stop all work come first, then the oldest first. The
-  first three are whole. The others are listed by what they ask, and are
-  whole further down under "The other questions, whole";
+  questions that stop all work come first, then the oldest first. Every
+  open question is shown whole here, however many there are, and each
+  takes the keys that act on it;
 - **Acknowledge**: each major decision made without you, with what was
   decided, why, and the keys that let it stand or reverse it; then a line
   that counts the others. A decision is major when its session recorded
