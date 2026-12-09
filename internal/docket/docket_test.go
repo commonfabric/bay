@@ -206,7 +206,7 @@ func TestLevelKeysNameTheItemAndItsNewLevel(t *testing.T) {
 		t.Errorf("on an area: %q %v", item, ok)
 	}
 	s.Key("j")
-	if item, level, ok := s.LevelChange(Deeper); item != "restart" || level != "back" || !ok {
+	if item, level, ok := s.LevelChange(Deeper); item != "restart" || level != LevelPaused || !ok {
 		t.Errorf("deeper from front: %s %s %v", item, level, ok)
 	}
 	if a := s.Key("<"); a != Nearer {
@@ -217,7 +217,7 @@ func TestLevelKeysNameTheItemAndItsNewLevel(t *testing.T) {
 	}
 	// A bay's row stands for its item.
 	s.Key("G")
-	if item, level, ok := s.LevelChange(Deeper); item != "sidebar" || level != "back" || !ok {
+	if item, level, ok := s.LevelChange(Deeper); item != "sidebar" || level != LevelPaused || !ok {
 		t.Errorf("on a bay row: %s %s %v", item, level, ok)
 	}
 }

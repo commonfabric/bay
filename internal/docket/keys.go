@@ -78,8 +78,9 @@ const KeysHelp = `In the list:
   ', then a digit    go to that row of the hotlist, as the digit does
   ''              go back to the row the last ' left
                   A mark is forgotten when its item is closed or deleted.
-  >, <            move the item under the cursor one level away from the
-                  front, or one level toward it
+  >, <            > pauses a front item, and makes a paused item an
+                  idea; < brings an item on any other level to the
+                  front
   x               close the item or area under the cursor: then f for
                   finished, or d and a reason for dropped. Its bays are
                   named first, and are closed a minute later once each
@@ -116,9 +117,10 @@ const KeysHelp = `In the list:
                   bay's row, which an area has only while B shows all
                   bays. An item whose last bay was
                   closed can be started again
-  a               show more levels: front, then front + back, then
-                  front + back + shelved; the line at the foot shows
-                  (fb) or (fbs) when it is more than front
+  a               show more levels: front, then front + paused +
+                  back, then every level, ideas and shelved too; the
+                  line at the foot shows (fb) or (fbs) when it is
+                  more than front
   s               switch the right side between each row's window and
                   its status page: the row's mark beside its state in
                   words, the picture, what needs you, what is in
