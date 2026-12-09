@@ -35,8 +35,10 @@ func parkedTree(now time.Time) map[string]Item {
 func TestAreaLoadsCountTheGoalsWhoseNearestAreaItIs(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	items := parkedTree(now)
-	// A goal under a goal counts for the area above them both.
+	// A goal under a goal counts for the area above them both, except
+	// toward the front limit, which counts the goals directly beneath it.
 	items["sub"] = Item{Name: "sub", Kind: "goal", Parent: ptr("export"), Status: "open", Level: LevelIdea}
+	items["deep"] = Item{Name: "deep", Kind: "goal", Parent: ptr("g0"), Status: "open", Level: "front"}
 	loads := AreaLoads(items, now)
 	if got, want := loads["people"], (AreaLoad{Front: 1, Ideas: 3, Paused: 1, Due: 3}); got != want {
 		t.Errorf("people: %+v, want %+v", got, want)

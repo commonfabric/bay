@@ -51,9 +51,9 @@ func NearestArea(items map[string]Item, name string) string {
 	return ""
 }
 
-// AreaLoad counts the open goals whose nearest area is one area: those at
-// the front, the ideas, the paused items, and how many of the ideas and
-// paused items are due for review.
+// AreaLoad counts an area's open goals: the front goals directly beneath
+// it, and, of the goals whose nearest area it is, the ideas, the paused
+// items, and how many of those are due for review.
 type AreaLoad struct {
 	Front, Ideas, Paused, Due int
 }
@@ -75,7 +75,9 @@ func AreaLoads(items map[string]Item, now time.Time) map[string]AreaLoad {
 		l := loads[area]
 		switch it.Level {
 		case "front", "":
-			l.Front++
+			if it.Parent != nil && *it.Parent == area {
+				l.Front++
+			}
 		case LevelIdea:
 			l.Ideas++
 		case LevelPaused:

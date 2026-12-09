@@ -878,8 +878,8 @@ const (
 	// SiblingRequest names it.
 	MoveSibling
 	// Deeper and Nearer ask the caller to move the item under the cursor
-	// one level away from the front or toward it. LevelChange names the
-	// item and its new level.
+	// away from the front (front to paused, paused to idea) or to it.
+	// LevelChange names the item and its new level.
 	Deeper
 	Nearer
 	// ResetWidth asks the caller to give the sidebar the width
