@@ -78,8 +78,9 @@ const KeysHelp = `In the list:
   ', then a digit    go to that row of the hotlist, as the digit does
   ''              go back to the row the last ' left
                   A mark is forgotten when its item is closed or deleted.
-  >, <            move the item under the cursor one level away from the
-                  front, or one level toward it
+  >, <            > pauses a front item, and makes a paused item an
+                  idea; < brings an item on any other level to the
+                  front
   x               close the item or area under the cursor: then f for
                   finished, or d and a reason for dropped. Its bays are
                   named first, and are closed a minute later once each
@@ -116,9 +117,10 @@ const KeysHelp = `In the list:
                   bay's row, which an area has only while B shows all
                   bays. An item whose last bay was
                   closed can be started again
-  a               show more levels: front, then front + back, then
-                  front + back + shelved; the line at the foot shows
-                  (fb) or (fbs) when it is more than front
+  a               show more levels: front, then front + paused +
+                  back, then every level, ideas and shelved too; the
+                  line at the foot shows (fb) or (fbs) when it is
+                  more than front
   s               switch the right side between each row's window and
                   its status page: the row's mark beside its state in
                   words, the picture, what needs you, what is in
@@ -207,9 +209,12 @@ Every other key, including the tmux prefix, goes to the window on the
 right.
 
 On a status page:
-  j, k            choose the next or previous entry under "Needs you" (a
-                  question, a trial, a decision made without you, an
-                  alert); with no entry to move to, scroll one line
+  j, k            choose the next or previous entry: a question, a
+                  trial, a decision made without you, an alert, or an
+                  idea or paused item under Review; with no entry to
+                  move to, scroll one line. Keys typed while docket
+                  runs are dropped, so none acts on the entry that
+                  takes the place of one that left the page
   Space, g, G     scroll down a screen, to the top, to the end; the
                   wheel scrolls too
   d               on a decision made without you: dismiss it, which lets
@@ -230,6 +235,17 @@ On a status page:
                   typed, or when it waits on a prompt; the bar says so
   c               on an alert: type what fixed it and clear the alert
                   (docket clear)
+  p               under Review: promote the item to the front (docket
+                  promote)
+  l               under Review: keep it; it is due again in 28 days
+                  (docket keep)
+  x               under Review: type why and drop it (docket drop). An
+                  item with bays is closed in the list instead, as x
+                  there does, and the keyboard moves to the list: it
+                  names the bays and what closing them loses, and
+                  offers to keep them
+  y               under Review: do what is recommended; a drop of an
+                  item with bays goes to the list as x does
   Enter           go to the entry's item in the list and show its window;
                   on an alert, the item
                   that owns the fix; with no entry, the page's own item

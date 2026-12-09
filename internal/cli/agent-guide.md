@@ -1167,7 +1167,9 @@ separate `docket` tool on the left, and on the right the bay window of the
 item chosen in the list. It is a view for the person at the terminal. An
 agent has no reason to run it, and must not type into the windows it shows.
 It reads docket's files and bay's manifest. It changes an item's level
-when the person presses `>` or `<`, moves an item among its siblings
+when the person presses `>` or `<`, runs `docket promote`, `docket keep`
+or `docket drop` when the person reviews an idea or paused item on an
+area's status page, moves an item among its siblings
 when the person presses `[` or `]`, closes an item or a bay when the
 person presses `x` or `X`, reopens a closed item on `R`, makes a
 follow-up item on `N`, and starts a session for an item, as `bay start`

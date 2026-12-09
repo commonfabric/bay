@@ -293,7 +293,10 @@ func (s *Sidebar) closedRow() (Item, bool) {
 // has.
 func (s *Sidebar) ReopenRequest() (item, level string) {
 	it, _ := s.closedRow()
-	return it.Name, levelOrder[levelRank(it.Level)]
+	if it.Level == "" {
+		return it.Name, "front"
+	}
+	return it.Name, it.Level
 }
 
 // startFollowUp begins typing the line that names a follow-up of the item

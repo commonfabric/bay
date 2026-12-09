@@ -1428,7 +1428,10 @@ session:
   | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
   | violet `↺3h` | A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
   | `▸ hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
-  | dim `(back)` | The item's level, when it is not front |
+  | dim `(paused)` | The item's level, when it is not front |
+  | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
+  | dim `◇3 □2` on an area's row | The area holds three ideas and two paused items. The list shows them only at more levels (`a`) |
+  | yellow `↻2` on an area's row | Two of the area's ideas and paused items are due for review on its status page |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
   Rows show names: an item's or an area's row shows its name, the word that
@@ -1445,8 +1448,8 @@ session:
   keyboard is elsewhere. So only the pane that takes what you type shows
   its keys. This needs tmux's `focus-events` option to be on; with it
   off, both panes always show their keys. The line also says the list's mode only when that is not the default: `(fb)`
-  when the front and back levels are shown and `(fbs)` when shelved items
-  are shown too, a filter, a search (`/text 2 of 5`), or that every area
+  when paused and back items are shown and `(fbs)` when every level is
+  shown, ideas and shelved items too, a filter, a search (`/text 2 of 5`), or that every area
   is unfolded. At its right end it repeats what the desk's row says, so
   that it is seen wherever the list is scrolled: the dim `▶7` for the
   whole tree whenever some row needs you, and before it `▲1` and `✗2` in a
@@ -1603,6 +1606,16 @@ After "Try" the page has:
 - **A session stopped, with nothing asked of you**: one line for each
   child that is marked `▶` only because its session stopped and waits for
   input, with what its record says is left;
+- **Review**: when the area holds more than seven front goals, a line that
+  says so; then how many ideas and paused items it holds and how many are
+  due for review, and the first three that are due, the one reviewed
+  longest ago first. Each shows its title, why it matters (its Purpose),
+  the recommendation the area's session wrote with `docket recommend`,
+  and its keys. An idea is a placeholder for work not started; paused
+  work was started and stopped. An item is due when it has not been
+  reviewed since it became an idea or paused, or 28 days after its last
+  review. An area with no ideas, no paused items and no more than seven
+  front goals has no Review section;
 - **In this area**: counts of the items at every level, and the Purpose
   section of the area's record;
 - the items in progress, waiting outside and landing, the items that are
@@ -1619,7 +1632,7 @@ Keys on a status page:
 
 | Key | Action |
 |-----|--------|
-| `j` / `k` | Choose the next / previous question, trial or decision. With no entry to move to, scroll one line |
+| `j` / `k` | Choose the next / previous question, trial, decision or item under Review. With no entry to move to, scroll one line. Keys typed while docket runs for a key are dropped, so that none acts on the entry that takes the place of one that left the page |
 | `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
 | `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
 | `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
@@ -1627,6 +1640,10 @@ Keys on a status page:
 | `y` | On a trial: accept it (`docket answer <item> <id> accepted`). On a question that gives a recommendation, which the bar shows: accept it (`docket answer <item> <id> "Accepted the recommendation: ..."`) |
 | option's label, `n` | On a question asked with options (`docket ask --option a "<words>" --option b "<words>"`): after `a` and `Enter`, or `y`, the bar shows each option's label and words and waits for one key. The option's label records the answer with that option (`docket answer --option "<label>: <words>"`, with the words shown; docket refuses them if the question's options are no longer those words); `n` records that the answer chose none of them (`--no-option`); `Esc` records nothing and shows the answer in a notice. When the question is closed elsewhere first, or reworded so that its options change, nothing is recorded and a notice says so |
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
+| `p` | On an item under Review: promote it to the front (`docket promote`) |
+| `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
+| `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does, and the keyboard moves to the list: the list names its bays and what closing them loses, and `D` keeps them |
+| `y` | On an item under Review with a recommendation: do what it recommends. A recommendation to drop an item with bays goes to the list, as `x` does |
 | `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
@@ -1759,7 +1776,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `u` | Unfold every area; `u` again puts the folds back as they were, dropping folds made in between. The areas above the cursor's row stay unfolded |
 | `/` | Search the names and titles of items and areas, and the bay on a bay's own row, in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted, a match in a title on the title line. `Esc` clears the search |
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
-| `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
+| `>` / `<` | `>` pauses a front item, and makes a paused item an idea (docket refuses an idea that has a bay or an open question); it moves an item on `back` to paused and one on `shelved` to idea. `<` brings an item on any other level to the front. An item that leaves the levels shown leaves the list |
 | `x` | Close the item or area under the cursor: the lines above the foot name its bays and what goes. `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it; its bays are closed afterwards (see [Closing a docket item](#closing-a-docket-item)). `F` and `D` do the same and keep the bays. Esc gives up. When questions or trials are open, the right side lists each in full and `y` closes the item and withdraws them as ignored. On a half-closed item (`□`), `x` names what closing its bays now would lose, and `y` closes them. An item or area with open items under it is not closed, at any depth and including items at levels not shown. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
 | `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
@@ -1774,7 +1791,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `[` and `]` | On a pinned row of the hotlist, move the row up or down. On the hotlist's own row, move the whole section past the row above or below it at the top of the tree; its place is kept in `items/_root/hotlist-place.json` in docket's folder. Reminders keep the order of how long they have waited. On any other row, move the item up or down among the shown items under the same parent, by running `docket set <item> --before <sibling>` or `--after <sibling>`; an item does not move to another parent |
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
-| `a` | Show more levels: front, then front + back, then front + back + shelved |
+| `a` | Show more levels: front, then front + paused + back, then every level, ideas and shelved too |
 | `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page, and so does the row of an item with more than one bay |
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
