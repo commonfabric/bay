@@ -1421,7 +1421,7 @@ func TestRowsAreStyledByKindAndTheLastLineIsABar(t *testing.T) {
 		symbol string
 		style  string
 	}{{MarkNeedsYou, "▶", "waiting"}, {MarkWorking, "●", "dim"}, {MarkOutside, "‖", "dim"},
-		{MarkLanding, "✓", "dim"}, {MarkIdle, "○", "dim"}, {MarkNoBay, "·", "dim"}} {
+		{MarkLanding, "✓", "dim"}, {MarkIdle, "○", "dim"}, {MarkNoBay, "▷", "dim"}} {
 		if symbol, style := c.mark.Symbol(); symbol != c.symbol || style != c.style {
 			t.Errorf("Symbol of %v = %q %q", c.mark, symbol, style)
 		}

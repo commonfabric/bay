@@ -83,14 +83,14 @@ func TestAHalfClosedItemStaysInItsPlaceWithTheReason(t *testing.T) {
 		cleanup, kind, row string
 		needs              bool
 	}{
-		{"wanted", manifest.BlockFiles, "  ▶◐ half  3 files", true},
-		{"wanted", manifest.BlockCommits, "  ▶◐ half  41 commits", true},
-		{"wanted", manifest.BlockPR, "  ◐ half  PR open", false},
-		{"wanted", manifest.BlockSession, "  ◐ half  session working", false},
-		{"wanted", manifest.BlockError, "  ◐ half  check failed", false},
-		{"wanted", "", "  ◐ half  closing", false},
-		{"kept", "", "  ◐ half  kept by you", false},
-		{"", "", "  ◐ half  not cleaned up", false},
+		{"wanted", manifest.BlockFiles, "  ▶ half  3 files", true},
+		{"wanted", manifest.BlockCommits, "  ▶ half  41 commits", true},
+		{"wanted", manifest.BlockPR, "  □ half  PR open", false},
+		{"wanted", manifest.BlockSession, "  □ half  session working", false},
+		{"wanted", manifest.BlockError, "  □ half  check failed", false},
+		{"wanted", "", "  □ half  closing", false},
+		{"kept", "", "  □ half  kept by you", false},
+		{"", "", "  □ half  not cleaned up", false},
 	} {
 		s := closedList()
 		items := closedTree()
@@ -173,7 +173,7 @@ func TestCListsTheItemsClosedLately(t *testing.T) {
 	}
 	pressKeys(s, "c")
 	goTo(t, s, "lately")
-	if got := (Line{Spans: rowSpans(s.Current())}).String(); got != "  × lately  11-28 dropped +1" {
+	if got := (Line{Spans: rowSpans(s.Current())}).String(); got != "  ■ lately  11-28 dropped +1" {
 		t.Errorf("%q", got)
 	}
 	if s.rowNamed("long") >= 0 || s.rowNamed("old") >= 0 {
@@ -433,7 +433,7 @@ func TestPageOfAHalfClosedItem(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
 	}
-	if got := text("tooling"); !strings.Contains(got, "◐ half: PR open") {
+	if got := text("tooling"); !strings.Contains(got, "□ half: PR open") {
 		t.Error(got)
 	}
 	if got := text("lately"); !strings.Contains(got, "Nothing of it is left") {
@@ -551,6 +551,36 @@ func TestAClosedOrHalfClosedAreaIsDrawnByName(t *testing.T) {
 		text := Line{Spans: baseSpans(r)}.String()
 		if !strings.Contains(text, "area-name") || strings.Contains(text, "The title") {
 			t.Error(text)
+		}
+	}
+}
+
+// A half-closed row's name starts in the column where the same row's name
+// starts when it is open, whether or not the item needs the person.
+func TestAHalfClosedRowsNameLinesUpWithItsNeighbours(t *testing.T) {
+	for _, c := range []struct {
+		row  Row
+		want string
+	}{
+		{Row{Depth: 1, Mark: MarkNeedsYou}, "  ▶ half  3 files"},
+		{Row{Depth: 1}, "  □ half  3 files"},
+		{Row{Mark: MarkNeedsYou}, "▶ half  3 files"},
+		{Row{}, "□ half  3 files"},
+		{Row{HotRow: true, Hot: 2, Mark: MarkNeedsYou}, "2 ▶ half  3 files"},
+		{Row{Area: true, Mark: MarkNeedsYou}, "▾ half ▶  3 files"},
+		{Row{Area: true, Depth: 1}, "  ▾ half  3 files"},
+	} {
+		half, open := c.row, c.row
+		half.Name, half.Half, half.Note = "half", true, "3 files"
+		open.Name, open.Mark = "half", MarkWorking
+		got := Line{Spans: rowSpans(half)}.String()
+		if got != c.want {
+			t.Errorf("%+v: %q, want %q", c.row, got, c.want)
+		}
+		neighbour := Line{Spans: rowSpans(open)}.String()
+		at := func(text string) int { return TextWidth(text[:strings.Index(text, "half")]) }
+		if at(got) != at(neighbour) {
+			t.Errorf("%q: name at %d, its neighbour %q at %d", got, at(got), neighbour, at(neighbour))
 		}
 	}
 }

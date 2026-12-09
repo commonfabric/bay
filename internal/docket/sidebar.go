@@ -2561,7 +2561,11 @@ func baseSpans(r Row) []Span {
 			return append([]Span{{indent + fold + " " + r.Name, "closed"}}, closedTail(r)...)
 		}
 		if r.Half {
-			return append(append([]Span{{indent + fold + " ", ""}}, halfSpans(r, r.Name, "area")...), marks...)
+			spans := []Span{{indent + fold + " " + r.Name, "closed"}}
+			if r.Mark == MarkNeedsYou {
+				spans = append(spans, Span{" " + WaitingMark, "waiting"})
+			}
+			return append(append(spans, Span{"  " + r.Note, "dim"}), marks...)
 		}
 		if r.Empty {
 			return append([]Span{{indent + fold + " " + r.Name + " (empty)", "dim"}}, marks...)
@@ -2574,9 +2578,9 @@ func baseSpans(r Row) []Span {
 	}
 	switch {
 	case r.Half:
-		return append(append([]Span{{indent, ""}}, halfSpans(r, r.Name, "")...), marks...)
+		return append(halfSpans(r, indent), marks...)
 	case r.Closed:
-		return append([]Span{{indent, ""}, {"× ", "dim"}, {r.Name, "closed"}}, closedTail(r)...)
+		return append([]Span{{indent, ""}, {ClosedMark + " ", "dim"}, {r.Name, "closed"}}, closedTail(r)...)
 	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
@@ -2592,16 +2596,15 @@ func baseSpans(r Row) []Span {
 	return spans
 }
 
-// halfSpans draws a half-closed row after its indent: ▶ when it needs the
-// person, the mark, its name and the reason.
-func halfSpans(r Row, name, style string) []Span {
-	var spans []Span
-	markStyle := "dim"
+// halfSpans draws a half-closed item's row: ▶ in the mark column when the
+// item needs the person and □ otherwise, then its name, dim as a closed
+// item's, and the reason a bay is left.
+func halfSpans(r Row, indent string) []Span {
+	mark := Span{ClosingMark, "dim"}
 	if r.Mark == MarkNeedsYou {
-		markStyle = "waiting"
-		spans = append(spans, Span{WaitingMark, markStyle})
+		mark = Span{WaitingMark, "waiting"}
 	}
-	return append(spans, Span{HalfMark + " ", markStyle}, Span{name, style}, Span{"  " + r.Note, "dim"})
+	return []Span{{indent, ""}, mark, {" " + r.Name, "closed"}, {"  " + r.Note, "dim"}}
 }
 
 // closedTail draws when and how a closed row's item was closed.
@@ -2650,7 +2653,7 @@ func MarkLegend() []Line {
 		item(MarkOutside, "waits on something outside, such as a hold"),
 		item(MarkLanding, "done and landing: its PR is open or merged"),
 		item(MarkIdle, "idle: nothing is moving and nothing is asked"),
-		item(MarkNoBay, "it has no bay"),
+		item(MarkNoBay, "no bay yet: yours to start"),
 	}
 }
 
@@ -2676,9 +2679,10 @@ func OtherLegend() []Line {
 		entry(Span{RemindMark + "2d", "remind3"}, "the same, stronger after 4 hours and a day"),
 		entry(Span{"▸ hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
 		entry(Span{"(back)", "dim"}, "the item's level, when it is not front"),
-		entry(Span{HalfMark + " item  3 files", "dim"}, "closed, and a bay is left; why"),
-		entry(Span{WaitingMark + HalfMark + " item", "waiting"}, "the same, and it needs you"),
-		entry(Span{"× item", "dim"}, "closed; c lists those of the last 14 days"),
+		entry(Span{ClosingMark + " item  3 files", "dim"}, "closing: closed, and a bay is left; why"),
+		entry(Span{WaitingMark + " item  3 files", "waiting"}, "the same, and the bay needs you"),
+		entry(Span{"▾ area " + WaitingMark + "  3 files", "closed"}, "a closing area whose bay needs you"),
+		entry(Span{ClosedMark + " item", "dim"}, "closed; c lists those of the last 14 days"),
 		entry(Span{"(not closed: …)", "dim"}, "why its emptied bay could not be closed"),
 		entry(Span{"(bay gone)", "dim"}, "the item's bay no longer exists"),
 		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),

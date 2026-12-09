@@ -13,8 +13,12 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
-// HalfMark is drawn at the start of the row of a half-closed item.
-const HalfMark = "◐"
+// ClosedMark is the mark of a closed item: it is stopped. ClosingMark is
+// the mark of a half-closed item: it is closed and a bay of it is left.
+const (
+	ClosedMark  = "■"
+	ClosingMark = "□"
+)
 
 // ClosedDays is how many days a closed item stays in the list while closed
 // items are listed.
@@ -520,7 +524,7 @@ func (b *pageBuilder) halfBeneath(area Item) {
 	for _, name := range names {
 		item := b.src.Items[name]
 		if reason, _, half := HalfClosed(item, b.src.Facts); half && under(b.src.Items, name, area.Name) {
-			lines = append(lines, fmt.Sprintf("%s %s: %s", HalfMark, name, reason))
+			lines = append(lines, fmt.Sprintf("%s %s: %s", ClosingMark, name, reason))
 		}
 	}
 	if len(lines) == 0 {

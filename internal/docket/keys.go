@@ -88,7 +88,7 @@ const KeysHelp = `In the list:
                   and keep the bays. Not done while open items are
                   under it at any depth. With questions or trials open,
                   the right side lists them and y withdraws them as
-                  ignored. On a half-closed item (◐), finish closing
+                  ignored. On a half-closed item (□), finish closing
                   it: the list first names what would be lost. On a
                   bay's row, close the bay
                   (y confirms); a bay with uncommitted changes is

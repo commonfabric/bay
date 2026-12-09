@@ -57,7 +57,7 @@ func (m Mark) Symbol() (symbol, style string) {
 	case MarkIdle:
 		return "○", "dim"
 	}
-	return "·", "dim"
+	return "▷", "dim"
 }
 
 // Meaning says in a few words what the mark means.

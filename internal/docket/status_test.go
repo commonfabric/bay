@@ -237,7 +237,7 @@ func TestTheLegendBeginsWithTheSixMarks(t *testing.T) {
 	if len(first) != 6 {
 		t.Fatalf("%d marks", len(first))
 	}
-	for k, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "· item"} {
+	for k, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "▷ item"} {
 		if got := legend[k].String(); !strings.Contains(got, want) || got != first[k].String() {
 			t.Errorf("legend line %d = %q, want %q", k, got, want)
 		}
@@ -374,7 +374,7 @@ func TestTheLegendExplainsEveryMark(t *testing.T) {
 		text = append(text, line.String())
 	}
 	all := strings.Join(text, "\n")
-	for _, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "· item", "?2", TrialMark, "+3",
+	for _, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "▷ item", "?2", TrialMark, "+3",
 		"▾ area ▶3", "▾ area ●", AlertMark + "1", ProblemMark + "2", "(fb)"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the legend lacks %q", want)
@@ -573,7 +573,7 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"· no bay: nobody is working on it", "The record has no State section.",
+	for _, want := range []string{"▷ no bay: nobody is working on it", "The record has no State section.",
 		"No question waits for you.", "Nothing decided without you waits here.", "Nothing waits for you to try.",
 		"No bay works on this item.", "docket set images --remaining", "Nothing in the last 7 days."} {
 		if !strings.Contains(pageText(page), want) {
@@ -762,11 +762,11 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
        Keys: y accepts it. r says what to change.
 
  From below
-   · decided: raises a major decision; a decision to acknowledge on its page. Title of decided
+   ▷ decided: raises a major decision; a decision to acknowledge on its page. Title of decided
    ▶ judged: its session is waiting for the person to judge the result. The report is written.
    ▶ asked: raises 4 questions and a trial; 3 more in asked. Title of asked
    ▶ restart: raises a question and a trial; a decision to acknowledge on its page. PR open.
-   · images (back): Person images
+   ▷ images (back): Person images
 
  A session stopped, with nothing asked of you
    ▶ stopped: a decision to acknowledge on its page. Left: the trial
@@ -840,7 +840,7 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
 	src.Items["people"] = people
 	page, _ = StatusPage(src, "people", 200)
 	for _, want := range []string{"No question waits for you.", "Nothing decided without you waits here.",
-		"Nothing waits for you to try.", "Nothing is raised from below.\n   · images (back): Person images"} {
+		"Nothing waits for you to try.", "Nothing is raised from below.\n   ▷ images (back): Person images"} {
 		if !strings.Contains(pageText(page), want) {
 			t.Errorf("the page of an area in which nothing waits lacks %q:\n%s", want, pageText(page))
 		}
