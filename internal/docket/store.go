@@ -26,7 +26,7 @@ type Item struct {
 	Parent    *string    `json:"parent"`
 	Order     []string   `json:"order"`
 	Status    string     `json:"status"` // "open" or "closed"
-	Level     string     `json:"level"`  // "front", "back" or "shelved"
+	Level     string     `json:"level"`  // "front", "paused", "idea", "back" or "shelved"
 	Work      string     `json:"work"`   // "running", "ready" or "held"
 	Created   string     `json:"created"`
 	Questions []Question `json:"questions"`
@@ -42,10 +42,28 @@ type Item struct {
 	Links     []string   `json:"links"`
 	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
 
+	// An idea or paused item is reviewed in turn. Parked is when it took
+	// that level; Reviewed is its last review, or nil; Kept counts the
+	// reviews that kept it; Advice is the recommendation for its next
+	// review, or nil.
+	Parked   string  `json:"parked"`
+	Reviewed *string `json:"reviewed"`
+	Kept     int     `json:"kept"`
+	Advice   *Advice `json:"recommendation"`
+
 	// Roles gives the role bay records for each of the item's bays, by
 	// dock/bay. The primary bay is in it with an empty role. It is nil when
 	// the bays were not read from bay's manifest.
 	Roles map[string]string `json:"-"`
+}
+
+// Advice is the recommendation for an idea's or paused item's next
+// review: the action, promote, keep or drop, and why. By is "docket" when
+// docket wrote it, as it does for an idea kept twice.
+type Advice struct {
+	Action string `json:"action"`
+	Text   string `json:"text"`
+	By     string `json:"by"`
 }
 
 // ClosedBy says who closed an item.
