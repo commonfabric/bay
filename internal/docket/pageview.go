@@ -1,6 +1,7 @@
 package docket
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -67,6 +68,9 @@ type PageRequest struct {
 	// session that opened it has to act on.
 	Tell  bool
 	Entry PageEntry
+	// Done is, for a PageRun, the notice to show when docket succeeds, or
+	// "".
+	Done string
 }
 
 // NewPageView returns the view of the status page of the named item.
@@ -210,6 +214,11 @@ func (v *PageView) Key(key string) PageAction {
 		return PageNone
 	}
 	entry, chosen := v.entry()
+	if chosen && entry.Kind == KindReview {
+		if action, ok := v.reviewKey(key, entry); ok {
+			return action
+		}
+	}
 	switch key {
 	case "o":
 		return PageRecord
@@ -311,6 +320,8 @@ func (v *PageView) typeLine(key string) PageAction {
 			v.request.Args = []string{"answer", "--", entry.Item, entry.ID, text}
 		case "clear":
 			v.request.Args = []string{"clear", "--", entry.ID, text}
+		case "drop":
+			v.request = reviewRequest("drop", entry, text)
 		}
 		v.typing, v.typed = "", ""
 		return PageRun
@@ -376,6 +387,50 @@ var typingLabels = map[string]string{
 	"reverse": "what to do instead: ",
 	"change":  "what to change: ",
 	"clear":   "what fixed it: ",
+	"drop":    "why drop it: ",
+}
+
+// reviewKey handles a key on an item offered for review: p promotes it, l
+// keeps it, x types why it is dropped, and y does what its recommendation
+// says. ok is false for any other key, which is handled as on any entry.
+func (v *PageView) reviewKey(key string, entry PageEntry) (PageAction, bool) {
+	switch key {
+	case "p":
+		v.request = reviewRequest("promote", entry, "")
+	case "l":
+		v.request = reviewRequest("keep", entry, "")
+	case "x":
+		v.typing, v.typingOn = "drop", entry
+		return PageNone, true
+	case "y":
+		if entry.Advice == nil {
+			v.notice = "nothing is recommended for " + entry.Item + " yet; p promotes, l keeps, x drops"
+			return PageNone, true
+		}
+		v.request = reviewRequest(entry.Advice.Action, entry, entry.Advice.Text)
+		if v.request.Args == nil {
+			v.notice = "the recommendation for " + entry.Item + " is " + entry.Advice.Action + ", which the view cannot do"
+			return PageNone, true
+		}
+	default:
+		return PageNone, false
+	}
+	return PageRun, true
+}
+
+// reviewRequest returns the request that reviews an item: promote, keep,
+// or drop with why. Args is nil for any other action.
+func reviewRequest(action string, entry PageEntry, why string) PageRequest {
+	switch action {
+	case "promote":
+		return PageRequest{Args: []string{"promote", "--", entry.Item}, Done: entry.Item + " is now at the front"}
+	case "keep":
+		return PageRequest{Args: []string{"keep", "--", entry.Item},
+			Done: fmt.Sprintf("%s is kept; it is due again in %d days", entry.Item, ReviewDays)}
+	case "drop":
+		return PageRequest{Args: []string{"drop", "--in-list", "--", entry.Item, why}, Done: entry.Item + " is dropped"}
+	}
+	return PageRequest{}
 }
 
 // Render draws the page as height lines of at most width columns. The
@@ -420,6 +475,10 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 			hints = append(hints, "y", "accept", "r", "say what to change", "enter", "its item")
 		case chosen && entry.Kind == KindAlert:
 			hints = append(hints, "c", "clear", "enter", "the item that owns the fix")
+		case chosen && entry.Kind == KindReview && entry.Advice != nil:
+			hints = append(hints, "y", entry.Advice.Action, "p", "promote", "l", "keep", "x", "drop")
+		case chosen && entry.Kind == KindReview:
+			hints = append(hints, "p", "promote", "l", "keep", "x", "drop", "enter", "its item")
 		case chosen && entry.Recommended != "":
 			hints = append(hints, "a", "answer", "y", "accept: "+short(entry.Recommended, 30), "enter", "its item")
 		case chosen:

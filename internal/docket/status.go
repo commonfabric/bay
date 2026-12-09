@@ -35,6 +35,9 @@ type PageEntry struct {
 	// Options are, on a question, the options it was asked with, as
 	// docket stored them.
 	Options []Option
+	// Advice is, on an item offered for review, the recommendation for
+	// its review, or nil.
+	Advice *Advice
 }
 
 // Option is one lettered or numbered option of a question: its label,
@@ -1027,6 +1030,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 		}
 	}
 
+	b.review(area)
 	b.later(normal)
 	if cut {
 		b.heading("State, whole")
@@ -1219,4 +1223,80 @@ func recommendationWords(words string) string {
 	}
 	words = strings.TrimSpace(confidenceRe.ReplaceAllString(words, ""))
 	return strings.TrimRight(words, ",;: ")
+}
+
+// review adds an area's Review section: whether the area holds more front
+// goals than FrontLimit, how many ideas and paused items it holds, and the
+// first MaxReviewed of those due for review, each with its recommendation.
+// It adds nothing to an area with none of these, nor to the root.
+func (b *pageBuilder) review(area Item) {
+	if area.Name == RootItem {
+		return
+	}
+	load := AreaLoads(b.src.Items, b.src.Now)[area.Name]
+	if load.Ideas+load.Paused == 0 && !load.Over() {
+		return
+	}
+	b.heading("Review")
+	if load.Over() {
+		b.text("blocking", fmt.Sprintf("%d front goals, over the limit of %d. Pause one (> in the list), make one "+
+			"an idea, or drop one.", load.Front, FrontLimit))
+	}
+	if load.Ideas+load.Paused == 0 {
+		return
+	}
+	b.text("dim", fmt.Sprintf("%s and %s; %d due for review.", plural(load.Ideas, "idea", "ideas"),
+		plural(load.Paused, "paused item", "paused items"), load.Due))
+	due := DueForReview(b.src.Items, area.Name, b.src.Now)
+	for _, it := range due[:min(len(due), MaxReviewed)] {
+		parts := []string{it.Level}
+		if it.Reviewed != nil {
+			parts = append(parts, "reviewed "+b.ago(*it.Reviewed))
+		} else if ago := b.ago(it.reviewedSince()); ago != "" {
+			parts = append(parts, "not reviewed, "+it.Level+" since "+ago)
+		}
+		switch {
+		case it.Kept == 1:
+			parts = append(parts, "kept once")
+		case it.Kept > 1:
+			parts = append(parts, fmt.Sprintf("kept %d times", it.Kept))
+		}
+		b.page.Entries = append(b.page.Entries, PageEntry{Line: len(b.page.Lines), Item: it.Name, Kind: KindReview,
+			ItemBays: it.BayRefs(), Advice: it.Advice})
+		b.line("question", "  "+it.Name+"  "+strings.Join(parts, " · "))
+		b.indented("", entryIndent, it.Title)
+		purpose, _ := recordSection(filepath.Join(b.src.StateDir, "items", it.Name, "record.md"), "Purpose")
+		if purpose = strings.TrimSpace(purpose); purpose != "" && purpose != it.Title {
+			b.indented("", entryIndent, "Why: "+purpose)
+		}
+		if it.Advice != nil {
+			by := ""
+			if it.Advice.By == "docket" {
+				by = " by docket"
+			}
+			b.indented("", entryIndent, "Recommended"+by+": "+it.Advice.Action+", "+it.Advice.Text)
+		} else {
+			b.indented("dim", entryIndent, "No recommendation yet; the area's session writes one.")
+		}
+		text := fmt.Sprintf("Keys: p promotes it to the front. l keeps it for %d days. x drops it: you type why.",
+			ReviewDays)
+		if it.Advice != nil {
+			text += " y does what is recommended."
+		}
+		b.indented("dim", entryIndent, text)
+	}
+	if more := len(due) - MaxReviewed; more > 0 {
+		b.text("dim", fmt.Sprintf("%d more due; docket review %s lists them.", more, area.Name))
+	}
+	if len(due) == 0 {
+		b.text("dim", "None is due for review.")
+	}
+}
+
+// plural returns "1 one" when n is 1, and otherwise n and many.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }

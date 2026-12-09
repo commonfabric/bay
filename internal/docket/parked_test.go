@@ -2,6 +2,9 @@ package docket
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +48,14 @@ func TestAreaLoadsCountTheGoalsWhoseNearestAreaItIs(t *testing.T) {
 	}
 	if got := loads["tooling"]; got.Front != 9 || !got.Over() {
 		t.Errorf("tooling: %+v", got)
+	}
+	var due []string
+	for _, it := range DueForReview(items, "people", now) {
+		due = append(due, it.Name)
+	}
+	// Never reviewed counts from when it became an idea or paused.
+	if got := strings.Join(due, ","); got != "colour,sub,export" && got != "sub,colour,export" {
+		t.Errorf("due: %s", got)
 	}
 }
 
@@ -96,5 +107,111 @@ func TestDeeperPausesFrontWorkThenMakesItAnIdeaAndNearerBringsItToTheFront(t *te
 		if item != c.row || level != c.level || ok != c.ok {
 			t.Errorf("%s %v: %s %q %v, want %q %v", c.row, c.action, item, level, ok, c.level, c.ok)
 		}
+	}
+}
+
+func reviewSource(t *testing.T) PageSource {
+	t.Helper()
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "items", "colour")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	record := "# Colour the marks\n\n## Purpose\n\nThe marks are hard to tell apart.\n"
+	if err := os.WriteFile(filepath.Join(path, "record.md"), []byte(record), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return PageSource{StateDir: dir, Items: parkedTree(now), Now: now}
+}
+
+func TestAnAreasPageOffersItsDueIdeasAndPausedItemsForReview(t *testing.T) {
+	src := reviewSource(t)
+	page, err := StatusPage(src, "people", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := pageText(page)
+	for _, want := range []string{
+		" Review\n   2 ideas and 1 paused item; 2 due for review.",
+		"   colour  idea · not reviewed, idea since 40d ago · kept 2 times",
+		"       Why: The marks are hard to tell apart.",
+		"       Recommended by docket: drop, kept twice without being promoted",
+		"   export  paused · not reviewed, paused since 7d ago",
+		"       Recommended: keep, picks up after the restart work",
+		"Keys: p promotes it to the front. l keeps it for 28 days. x drops it: you type why. y does\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the page lacks %q:\n%s", want, text)
+		}
+	}
+	review, _, _ := strings.Cut(text[strings.Index(text, " Review\n"):], "\n\n")
+	if strings.Contains(review, "theme") {
+		t.Errorf("theme is not due and is offered:\n%s", text)
+	}
+	if got := entryNames(page); !strings.HasSuffix(got, "colour ,export ") {
+		t.Errorf("entries: %q", got)
+	}
+	over, err := StatusPage(src, "tooling", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := pageText(over); !strings.Contains(text, "9 front goals, over the limit of 7.") ||
+		strings.Contains(text, "due for review") {
+		t.Errorf("tooling:\n%s", text)
+	}
+	plain, err := StatusPage(PageSource{StateDir: src.StateDir, Items: tree(), Now: src.Now}, "people", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(pageText(plain), "Review") {
+		t.Errorf("an area with no ideas or paused items has a Review section:\n%s", pageText(plain))
+	}
+}
+
+func TestTheReviewKeysPromoteKeepDropOrDoWhatIsRecommended(t *testing.T) {
+	src := reviewSource(t)
+	page, err := StatusPage(src, "people", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choose := func(item string) *PageView {
+		v := NewPageView("people")
+		v.SetPage(page)
+		for v.chosen = 0; v.chosen < len(page.Entries) && page.Entries[v.chosen].Item != item; v.chosen++ {
+		}
+		return v
+	}
+	for _, c := range []struct {
+		item, key string
+		args      []string
+	}{
+		{"export", "p", []string{"promote", "--", "export"}},
+		{"export", "l", []string{"keep", "--", "export"}},
+		{"export", "y", []string{"keep", "--", "export"}},
+		{"colour", "y", []string{"drop", "--in-list", "--", "colour", "kept twice without being promoted"}},
+	} {
+		v := choose(c.item)
+		if a := v.Key(c.key); a != PageRun || !slices.Equal(v.Request().Args, c.args) || v.Request().Tell {
+			t.Errorf("%s %s: %v %q", c.item, c.key, a, v.Request().Args)
+		}
+		if v.Request().Done == "" {
+			t.Errorf("%s %s: no notice for when it is done", c.item, c.key)
+		}
+	}
+	v := choose("export")
+	if a := v.Key("x"); a != PageNone {
+		t.Fatalf("x: %v", a)
+	}
+	for _, k := range []string{"o", "l", "d"} {
+		v.Key(k)
+	}
+	if a := v.Key("enter"); a != PageRun ||
+		!slices.Equal(v.Request().Args, []string{"drop", "--in-list", "--", "export", "old"}) {
+		t.Errorf("x then a reason: %v %q", a, v.Request().Args)
+	}
+	lines, _ := v.Render(200, 40)
+	if bar := lines[len(lines)-1].String(); !strings.Contains(bar, "y keep") || !strings.Contains(bar, "p promote") {
+		t.Errorf("bar: %q", bar)
 	}
 }

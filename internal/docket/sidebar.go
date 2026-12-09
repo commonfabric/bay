@@ -2718,7 +2718,7 @@ func OtherLegend() []Line {
 		entry(Span{"(paused)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"▾ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
 		entry(Span{"▾ area " + IdeaMark + "3 " + PausedMark + "2", "dim"}, "three ideas and two paused items in it"),
-		entry(Span{"▾ area " + DueMark + "2", "question"}, "two of them are due for review"),
+		entry(Span{"▾ area " + DueMark + "2", "question"}, "two of them are due for review; see s"),
 		entry(Span{HalfMark + " item  3 files", "dim"}, "closed, and a bay is left; why"),
 		entry(Span{WaitingMark + HalfMark + " item", "waiting"}, "the same, and it needs you"),
 		entry(Span{"× item", "dim"}, "closed; c lists those of the last 14 days"),
