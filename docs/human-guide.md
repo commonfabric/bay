@@ -1628,7 +1628,7 @@ Keys on a status page:
 
 | Key | Action |
 |-----|--------|
-| `j` / `k` | Choose the next / previous question, trial, decision or item under Review. With no entry to move to, scroll one line |
+| `j` / `k` | Choose the next / previous question, trial, decision or item under Review. With no entry to move to, scroll one line. Keys typed while docket runs for a key are dropped, so that none acts on the entry that takes the place of one that left the page |
 | `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
 | `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
 | `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
@@ -1638,8 +1638,8 @@ Keys on a status page:
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
 | `p` | On an item under Review: promote it to the front (`docket promote`) |
 | `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
-| `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped |
-| `y` | On an item under Review with a recommendation: do what it recommends |
+| `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does: the list names its bays and what closing them loses, and `D` keeps them |
+| `y` | On an item under Review with a recommendation: do what it recommends. A recommendation to drop an item with bays goes to the list, as `x` does |
 | `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |

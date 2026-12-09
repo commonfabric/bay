@@ -199,7 +199,12 @@ func TestTheReviewKeysPromoteKeepDropOrDoWhatIsRecommended(t *testing.T) {
 			t.Errorf("%s %s: no notice for when it is done", c.item, c.key)
 		}
 	}
+	// export has a bay: x goes to the list's close, which names the bay.
 	v := choose("export")
+	if a := v.Key("x"); a != PageClose || v.Request().Item != "export" {
+		t.Errorf("x on an item with a bay: %v %q", a, v.Request().Item)
+	}
+	v = choose("colour")
 	if a := v.Key("x"); a != PageNone {
 		t.Fatalf("x: %v", a)
 	}
@@ -207,11 +212,47 @@ func TestTheReviewKeysPromoteKeepDropOrDoWhatIsRecommended(t *testing.T) {
 		v.Key(k)
 	}
 	if a := v.Key("enter"); a != PageRun ||
-		!slices.Equal(v.Request().Args, []string{"drop", "--in-list", "--", "export", "old"}) {
+		!slices.Equal(v.Request().Args, []string{"drop", "--in-list", "--", "colour", "old"}) {
 		t.Errorf("x then a reason: %v %q", a, v.Request().Args)
 	}
-	lines, _ := v.Render(200, 40)
-	if bar := lines[len(lines)-1].String(); !strings.Contains(bar, "y keep") || !strings.Contains(bar, "p promote") {
+	// While a reason is typed, the item leaves the review elsewhere.
+	v = choose("colour")
+	v.Key("x")
+	v.Key("n")
+	v.SetPage(Page{})
+	if !strings.Contains(v.notice, "colour left the review") {
+		t.Errorf("notice: %q", v.notice)
+	}
+	// y on a recommendation to drop an item with a bay goes to the list too.
+	items := parkedTree(src.Now)
+	export := items["export"]
+	export.Advice = &Advice{Action: "drop", Text: "superseded"}
+	items["export"] = export
+	src.Items = items
+	page, err = StatusPage(src, "people", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := choose("export").Key("y"); a != PageClose {
+		t.Errorf("y on a drop of an item with a bay: %v", a)
+	}
+	lines, _ := choose("export").Render(200, 40)
+	if bar := lines[len(lines)-1].String(); !strings.Contains(bar, "y drop") || !strings.Contains(bar, "p promote") {
 		t.Errorf("bar: %q", bar)
+	}
+}
+
+func TestAStatusPageAsksTheListToCloseAnItemOnItsOwnRow(t *testing.T) {
+	s := NewSidebar(tree())
+	// sidebar has two bays; @ would end on its first bay's row, and % must
+	// not, so that x's close is the item's and not a bay's.
+	for _, key := range []string{"f12", "%", "s", "i", "d", "e", "b", "a", "r", "enter"} {
+		s.Key(key)
+	}
+	if s.Current().Name != "sidebar" || s.closing != "sidebar" || s.pending != "x" {
+		t.Errorf("on %q, closing %q, pending %q", s.Current().Name, s.closing, s.pending)
+	}
+	if !strings.Contains(strings.Join(s.details, "\n"), "bay/b8") {
+		t.Errorf("the close does not name the bays: %q", s.details)
 	}
 }

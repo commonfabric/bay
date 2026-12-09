@@ -329,7 +329,15 @@ func runStatus(name string, closing bool) error {
 			switch view.Key(key) {
 			case docket.PageRun:
 				req := view.Request()
-				if out, err := runDocket(req.Args...); err != nil {
+				out, err := runDocket(req.Args...)
+				// The entry acted on may have left the page, and the keys
+				// typed while docket ran were meant for what was drawn.
+				if focus, quit := discardTyped(keys); quit {
+					return nil
+				} else if focus != "" {
+					view.SetFocused(focus == "focus-in")
+				}
+				if err != nil {
 					view.SetNotice("docket " + req.Args[0] + ": " + out)
 				} else if req.Tell {
 					view.SetNotice(tellSession(tellBay(req.Entry), tellLine(req.Entry, tellVerb(req.Args)), findSessionPane, realTmux))
@@ -341,6 +349,11 @@ func runStatus(name string, closing bool) error {
 				item := view.Request().Item
 				if !toList([]string{"F12", "@"}, []string{"-l", item}, []string{"Enter"}) {
 					view.SetNotice("this page is not in the docket view; " + item + " is the item to go to")
+				}
+			case docket.PageClose:
+				item := view.Request().Item
+				if !toList([]string{"F12", "%"}, []string{"-l", item}, []string{"Enter"}) {
+					view.SetNotice("this page is not in the docket view; close " + item + " from the list with x")
 				}
 			case docket.PageTree:
 				if !toList([]string{"F12", "!"}) {
@@ -373,4 +386,24 @@ func inDocketView() bool {
 	}
 	out, err := realTmux("display-message", "-p", "-t", pane, "#{session_name}")
 	return err == nil && strings.TrimSpace(out) == docket.AuxSession
+}
+
+// discardTyped empties keys of what was typed while a command ran, so that
+// no key acts on a page that was not drawn when it was typed. It returns
+// the last change of focus among them, "focus-in" or "focus-out", or "",
+// and whether one of them ends the page.
+func discardTyped(keys <-chan string) (focus string, quit bool) {
+	for {
+		select {
+		case key, ok := <-keys:
+			switch {
+			case !ok || key == "ctrl-c":
+				return focus, true
+			case key == "focus-in" || key == "focus-out":
+				focus = key
+			}
+		default:
+			return focus, false
+		}
+	}
 }

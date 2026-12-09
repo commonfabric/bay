@@ -1173,13 +1173,17 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	// A status page asks the list to go to an item and show its window:
-	// it sends F12, @, the item's name and Enter.
-	if s.pending == "@" {
+	// it sends F12, @, the item's name and Enter. With % in place of @,
+	// the list goes to the item's own row and starts closing it, as x does.
+	if s.pending == "@" || s.pending == "%" {
 		switch {
 		case key == "enter":
-			name := s.target
+			name, closing := s.target, s.pending == "%"
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
+				if closing {
+					return s.startClose(false)
+				}
 				// The window of an item with more than one bay is on
 				// the row of its first bay.
 				if s.Current().severalBays() && s.listsBays(s.cursor) {
@@ -1194,8 +1198,8 @@ func (s *Sidebar) key(key string) Action {
 		}
 		return None
 	}
-	if s.command && key == "@" {
-		s.command, s.pending, s.target, s.second = false, "@", "", nil
+	if s.command && (key == "@" || key == "%") {
+		s.command, s.pending, s.target, s.second = false, key, "", nil
 		return None
 	}
 	sent := map[string]string{"f5": "j", "f6": "k", "f7": " ", "f8": "s", "f9": "n", "f10": "p", "f11": "b"}[key]

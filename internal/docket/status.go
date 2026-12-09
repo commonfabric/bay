@@ -1250,8 +1250,10 @@ func (b *pageBuilder) review(area Item) {
 	due := DueForReview(b.src.Items, area.Name, b.src.Now)
 	for _, it := range due[:min(len(due), MaxReviewed)] {
 		parts := []string{it.Level}
-		if it.Reviewed != nil {
-			parts = append(parts, "reviewed "+b.ago(*it.Reviewed))
+		if ago := ""; it.Reviewed != nil {
+			if ago = b.ago(*it.Reviewed); ago != "" {
+				parts = append(parts, "reviewed "+ago)
+			}
 		} else if ago := b.ago(it.reviewedSince()); ago != "" {
 			parts = append(parts, "not reviewed, "+it.Level+" since "+ago)
 		}
@@ -1280,6 +1282,10 @@ func (b *pageBuilder) review(area Item) {
 		}
 		text := fmt.Sprintf("Keys: p promotes it to the front. l keeps it for %d days. x drops it: you type why.",
 			ReviewDays)
+		if len(it.BayRefs()) > 0 {
+			text = fmt.Sprintf("Keys: p promotes it to the front. l keeps it for %d days. x closes it in the list, "+
+				"which names its bays and what closing them loses.", ReviewDays)
+		}
 		if it.Advice != nil {
 			text += " y does what is recommended."
 		}

@@ -55,6 +55,10 @@ const (
 	// PageRecord asks the caller to give the item's whole record to
 	// ShowRecord.
 	PageRecord
+	// PageClose asks the caller to have the list go to the item
+	// Request().Item and start closing it, as x does there: the list names
+	// the item's bays and what closing them loses, and offers to keep them.
+	PageClose
 	// PageTree asks the caller to send the list the key !, which goes to
 	// the status page for the whole tree, or back from it.
 	PageTree
@@ -99,7 +103,11 @@ func (v *PageView) SetPage(page Page) {
 		if v.choosing != "" {
 			typed = v.choosing
 		}
-		v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere; the line you typed was not used: " + typed
+		gone := v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere"
+		if v.typingOn.Kind == KindReview {
+			gone = v.typingOn.Item + " left the review, kept, promoted or dropped elsewhere"
+		}
+		v.notice = gone + "; the line you typed was not used: " + typed
 		v.typing, v.typed, v.choosing = "", "", ""
 	}
 	// An option is asked for by the words shown. When the question was
@@ -392,7 +400,9 @@ var typingLabels = map[string]string{
 
 // reviewKey handles a key on an item offered for review: p promotes it, l
 // keeps it, x types why it is dropped, and y does what its recommendation
-// says. ok is false for any other key, which is handled as on any entry.
+// says. To drop an item that has bays, x and y go to the list's close,
+// which names the bays and what closing them loses. ok is false for any
+// other key, which is handled as on any entry.
 func (v *PageView) reviewKey(key string, entry PageEntry) (PageAction, bool) {
 	switch key {
 	case "p":
@@ -400,12 +410,20 @@ func (v *PageView) reviewKey(key string, entry PageEntry) (PageAction, bool) {
 	case "l":
 		v.request = reviewRequest("keep", entry, "")
 	case "x":
+		if len(entry.ItemBays) > 0 {
+			v.request.Item = entry.Item
+			return PageClose, true
+		}
 		v.typing, v.typingOn = "drop", entry
 		return PageNone, true
 	case "y":
 		if entry.Advice == nil {
 			v.notice = "nothing is recommended for " + entry.Item + " yet; p promotes, l keeps, x drops"
 			return PageNone, true
+		}
+		if entry.Advice.Action == "drop" && len(entry.ItemBays) > 0 {
+			v.request.Item = entry.Item
+			return PageClose, true
 		}
 		v.request = reviewRequest(entry.Advice.Action, entry, entry.Advice.Text)
 		if v.request.Args == nil {
@@ -476,7 +494,7 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 		case chosen && entry.Kind == KindAlert:
 			hints = append(hints, "c", "clear", "enter", "the item that owns the fix")
 		case chosen && entry.Kind == KindReview && entry.Advice != nil:
-			hints = append(hints, "y", entry.Advice.Action, "p", "promote", "l", "keep", "x", "drop")
+			hints = append(hints, "y", entry.Advice.Action, "p", "promote", "l", "keep", "x", "drop", "enter", "its item")
 		case chosen && entry.Kind == KindReview:
 			hints = append(hints, "p", "promote", "l", "keep", "x", "drop", "enter", "its item")
 		case chosen && entry.Recommended != "":
