@@ -38,7 +38,9 @@ read its files. The view changes an item's level, by running
 running 'docket close', when x is pressed. On a status page its keys
 dismiss or reverse a decision made without you, answer a trial and clear
 an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
-and 'docket clear'. It keeps its marks and the list's width in files of
+and 'docket clear', and on an area's page they review its ideas and
+paused items, by running 'docket promote', 'docket keep' and
+'docket drop'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
 	}
 	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketCheckCmd(), newDocketTellCmd())

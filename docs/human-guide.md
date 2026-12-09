@@ -1427,7 +1427,7 @@ session:
   | dim `(paused)` | The item's level, when it is not front |
   | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
   | dim `◇3 □2` on an area's row | The area holds three ideas and two paused items. The list shows them only at more levels (`a`) |
-  | yellow `↻2` on an area's row | Two of the area's ideas and paused items are due for review (`docket review <area>`) |
+  | yellow `↻2` on an area's row | Two of the area's ideas and paused items are due for review on its status page |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
   Rows show names: an item's or an area's row shows its name, the word that
@@ -1602,6 +1602,16 @@ After "Try" the page has:
 - **A session stopped, with nothing asked of you**: one line for each
   child that is marked `▶` only because its session stopped and waits for
   input, with what its record says is left;
+- **Review**: when the area holds more than seven front goals, a line that
+  says so; then how many ideas and paused items it holds and how many are
+  due for review, and the first three that are due, the one reviewed
+  longest ago first. Each shows its title, why it matters (its Purpose),
+  the recommendation the area's session wrote with `docket recommend`,
+  and its keys. An idea is a placeholder for work not started; paused
+  work was started and stopped. An item is due when it has not been
+  reviewed since it became an idea or paused, or 28 days after its last
+  review. An area with no ideas, no paused items and no more than seven
+  front goals has no Review section;
 - **In this area**: counts of the items at every level, and the Purpose
   section of the area's record;
 - the items in progress, waiting outside and landing, the items that are
@@ -1618,7 +1628,7 @@ Keys on a status page:
 
 | Key | Action |
 |-----|--------|
-| `j` / `k` | Choose the next / previous question, trial or decision. With no entry to move to, scroll one line |
+| `j` / `k` | Choose the next / previous question, trial, decision or item under Review. With no entry to move to, scroll one line. Keys typed while docket runs for a key are dropped, so that none acts on the entry that takes the place of one that left the page |
 | `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
 | `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
 | `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
@@ -1626,6 +1636,10 @@ Keys on a status page:
 | `y` | On a trial: accept it (`docket answer <item> <id> accepted`). On a question that gives a recommendation, which the bar shows: accept it (`docket answer <item> <id> "Accepted the recommendation: ..."`) |
 | option's label, `n` | On a question asked with options (`docket ask --option a "<words>" --option b "<words>"`): after `a` and `Enter`, or `y`, the bar shows each option's label and words and waits for one key. The option's label records the answer with that option (`docket answer --option "<label>: <words>"`, with the words shown; docket refuses them if the question's options are no longer those words); `n` records that the answer chose none of them (`--no-option`); `Esc` records nothing and shows the answer in a notice. When the question is closed elsewhere first, or reworded so that its options change, nothing is recorded and a notice says so |
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
+| `p` | On an item under Review: promote it to the front (`docket promote`) |
+| `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
+| `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does, and the keyboard moves to the list: the list names its bays and what closing them loses, and `D` keeps them |
+| `y` | On an item under Review with a recommendation: do what it recommends. A recommendation to drop an item with bays goes to the list, as `x` does |
 | `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |

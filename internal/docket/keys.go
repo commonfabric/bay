@@ -209,9 +209,12 @@ Every other key, including the tmux prefix, goes to the window on the
 right.
 
 On a status page:
-  j, k            choose the next or previous entry under "Needs you" (a
-                  question, a trial, a decision made without you, an
-                  alert); with no entry to move to, scroll one line
+  j, k            choose the next or previous entry: a question, a
+                  trial, a decision made without you, an alert, or an
+                  idea or paused item under Review; with no entry to
+                  move to, scroll one line. Keys typed while docket
+                  runs are dropped, so none acts on the entry that
+                  takes the place of one that left the page
   Space, g, G     scroll down a screen, to the top, to the end; the
                   wheel scrolls too
   d               on a decision made without you: dismiss it, which lets
@@ -232,6 +235,17 @@ On a status page:
                   typed, or when it waits on a prompt; the bar says so
   c               on an alert: type what fixed it and clear the alert
                   (docket clear)
+  p               under Review: promote the item to the front (docket
+                  promote)
+  l               under Review: keep it; it is due again in 28 days
+                  (docket keep)
+  x               under Review: type why and drop it (docket drop). An
+                  item with bays is closed in the list instead, as x
+                  there does, and the keyboard moves to the list: it
+                  names the bays and what closing them loses, and
+                  offers to keep them
+  y               under Review: do what is recommended; a drop of an
+                  item with bays goes to the list as x does
   Enter           go to the entry's item in the list and show its window;
                   on an alert, the item
                   that owns the fix; with no entry, the page's own item

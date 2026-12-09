@@ -1173,13 +1173,17 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	// A status page asks the list to go to an item and show its window:
-	// it sends F12, @, the item's name and Enter.
-	if s.pending == "@" {
+	// it sends F12, @, the item's name and Enter. With % in place of @,
+	// the list goes to the item's own row and starts closing it, as x does.
+	if s.pending == "@" || s.pending == "%" {
 		switch {
 		case key == "enter":
-			name := s.target
+			name, closing := s.target, s.pending == "%"
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
+				if closing {
+					return s.startClose(false)
+				}
 				// The window of an item with more than one bay is on
 				// the row of its first bay.
 				if s.Current().severalBays() && s.listsBays(s.cursor) {
@@ -1194,8 +1198,10 @@ func (s *Sidebar) key(key string) Action {
 		}
 		return None
 	}
-	if s.command && key == "@" {
-		s.command, s.pending, s.target, s.second = false, "@", "", nil
+	if s.command && (key == "@" || key == "%") {
+		// A line being typed or a question asked in the list is given up.
+		s.command, s.pending, s.target, s.second = false, key, "", nil
+		s.dropping, s.following, s.closing = false, "", ""
 		return None
 	}
 	sent := map[string]string{"f5": "j", "f6": "k", "f7": " ", "f8": "s", "f9": "n", "f10": "p", "f11": "b"}[key]
@@ -2718,7 +2724,7 @@ func OtherLegend() []Line {
 		entry(Span{"(paused)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"▾ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
 		entry(Span{"▾ area " + IdeaMark + "3 " + PausedMark + "2", "dim"}, "three ideas and two paused items in it"),
-		entry(Span{"▾ area " + DueMark + "2", "question"}, "two of them are due for review"),
+		entry(Span{"▾ area " + DueMark + "2", "question"}, "two of them are due for review; see s"),
 		entry(Span{HalfMark + " item  3 files", "dim"}, "closed, and a bay is left; why"),
 		entry(Span{WaitingMark + HalfMark + " item", "waiting"}, "the same, and it needs you"),
 		entry(Span{"× item", "dim"}, "closed; c lists those of the last 14 days"),

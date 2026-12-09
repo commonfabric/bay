@@ -1,6 +1,9 @@
 package docket
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // The levels of an idea and of paused work. Their items are kept out of
 // the list's front level and reviewed in turn, a few at a time, on their
@@ -10,6 +13,10 @@ const (
 	LevelPaused = "paused"
 )
 
+// KindReview is the kind of a status page's entry that offers an idea or
+// paused item for review.
+const KindReview = "review"
+
 // FrontLimit is how many open front goals an area holds before its row is
 // marked as over its limit.
 const FrontLimit = 7
@@ -17,6 +24,10 @@ const FrontLimit = 7
 // ReviewDays is how long after a review an idea or paused item is due for
 // review again.
 const ReviewDays = 28
+
+// MaxReviewed is how many due items an area's status page offers for
+// review at a time.
+const MaxReviewed = 3
 
 // InReview reports whether the item is an open idea or paused item, which
 // is reviewed in turn.
@@ -32,6 +43,18 @@ func (it Item) Due(now time.Time) bool {
 	}
 	at, err := time.Parse(time.RFC3339, *it.Reviewed)
 	return err != nil || now.Sub(at) >= ReviewDays*24*time.Hour
+}
+
+// reviewedSince is when the item was last reviewed, or else when it became
+// an idea or paused, or else when it was made.
+func (it Item) reviewedSince() string {
+	switch {
+	case it.Reviewed != nil:
+		return *it.Reviewed
+	case it.Parked != "":
+		return it.Parked
+	}
+	return it.Created
 }
 
 // NearestArea returns the nearest area above the item, or "" when there
@@ -89,4 +112,23 @@ func AreaLoads(items map[string]Item, now time.Time) map[string]AreaLoad {
 		loads[area] = l
 	}
 	return loads
+}
+
+// DueForReview returns the area's ideas and paused items that are due for
+// review, the one reviewed longest ago first.
+func DueForReview(items map[string]Item, area string, now time.Time) []Item {
+	var due []Item
+	for name, it := range items {
+		if it.InReview() && it.Due(now) && NearestArea(items, name) == area {
+			due = append(due, it)
+		}
+	}
+	sort.Slice(due, func(i, j int) bool {
+		a, b := due[i].reviewedSince(), due[j].reviewedSince()
+		if a != b {
+			return a < b
+		}
+		return due[i].Name < due[j].Name
+	})
+	return due
 }
