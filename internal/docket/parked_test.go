@@ -256,3 +256,14 @@ func TestAStatusPageAsksTheListToCloseAnItemOnItsOwnRow(t *testing.T) {
 		t.Errorf("the close does not name the bays: %q", s.details)
 	}
 }
+
+func TestAPageRequestGivesUpALineBeingTypedInTheList(t *testing.T) {
+	s := NewSidebar(tree())
+	s.dropping, s.closing, s.following = true, "restart", "restart"
+	for _, key := range []string{"f12", "%", "s", "i", "d", "e", "b", "a", "r", "enter"} {
+		s.Key(key)
+	}
+	if s.dropping || s.following != "" || s.closing != "sidebar" || s.pending != "x" {
+		t.Errorf("dropping %v, following %q, closing %q, pending %q", s.dropping, s.following, s.closing, s.pending)
+	}
+}

@@ -1638,7 +1638,7 @@ Keys on a status page:
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
 | `p` | On an item under Review: promote it to the front (`docket promote`) |
 | `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
-| `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does: the list names its bays and what closing them loses, and `D` keeps them |
+| `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does, and the keyboard moves to the list: the list names its bays and what closing them loses, and `D` keeps them |
 | `y` | On an item under Review with a recommendation: do what it recommends. A recommendation to drop an item with bays goes to the list, as `x` does |
 | `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
 | `o` | Show the item's whole record; `o` again returns |

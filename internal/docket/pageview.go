@@ -105,7 +105,7 @@ func (v *PageView) SetPage(page Page) {
 		}
 		gone := v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere"
 		if v.typingOn.Kind == KindReview {
-			gone = v.typingOn.Item + " left the review, kept, promoted or dropped elsewhere"
+			gone = v.typingOn.Item + " left the review"
 		}
 		v.notice = gone + "; the line you typed was not used: " + typed
 		v.typing, v.typed, v.choosing = "", "", ""

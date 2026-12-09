@@ -1199,7 +1199,9 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	if s.command && (key == "@" || key == "%") {
+		// A line being typed or a question asked in the list is given up.
 		s.command, s.pending, s.target, s.second = false, key, "", nil
+		s.dropping, s.following, s.closing = false, "", ""
 		return None
 	}
 	sent := map[string]string{"f5": "j", "f6": "k", "f7": " ", "f8": "s", "f9": "n", "f10": "p", "f11": "b"}[key]

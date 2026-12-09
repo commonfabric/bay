@@ -241,8 +241,9 @@ On a status page:
                   (docket keep)
   x               under Review: type why and drop it (docket drop). An
                   item with bays is closed in the list instead, as x
-                  there does: it names the bays and what closing them
-                  loses, and offers to keep them
+                  there does, and the keyboard moves to the list: it
+                  names the bays and what closing them loses, and
+                  offers to keep them
   y               under Review: do what is recommended; a drop of an
                   item with bays goes to the list as x does
   Enter           go to the entry's item in the list and show its window;

@@ -307,6 +307,16 @@ func runStatus(name string, closing bool) error {
 		return true
 	}
 
+	// toListPane moves the keyboard to the view's list.
+	toListPane := func() bool {
+		dv, err := newDocketView()
+		if err != nil {
+			return false
+		}
+		_, err = realTmux("select-pane", "-t", dv.ListTarget())
+		return err == nil
+	}
+
 	keys := make(chan string, 64)
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
@@ -330,13 +340,6 @@ func runStatus(name string, closing bool) error {
 			case docket.PageRun:
 				req := view.Request()
 				out, err := runDocket(req.Args...)
-				// The entry acted on may have left the page, and the keys
-				// typed while docket ran were meant for what was drawn.
-				if focus, quit := discardTyped(keys); quit {
-					return nil
-				} else if focus != "" {
-					view.SetFocused(focus == "focus-in")
-				}
 				if err != nil {
 					view.SetNotice("docket " + req.Args[0] + ": " + out)
 				} else if req.Tell {
@@ -345,6 +348,14 @@ func runStatus(name string, closing bool) error {
 					view.SetNotice(req.Done)
 				}
 				build()
+				// The entry acted on may have left the page, and the keys
+				// typed while docket ran, the session was told and the page
+				// was built were meant for the page that was drawn.
+				if focus, quit := discardTyped(keys); quit {
+					return nil
+				} else if focus != "" {
+					view.SetFocused(focus == "focus-in")
+				}
 			case docket.PageGo:
 				item := view.Request().Item
 				if !toList([]string{"F12", "@"}, []string{"-l", item}, []string{"Enter"}) {
@@ -352,7 +363,9 @@ func runStatus(name string, closing bool) error {
 				}
 			case docket.PageClose:
 				item := view.Request().Item
-				if !toList([]string{"F12", "%"}, []string{"-l", item}, []string{"Enter"}) {
+				// The list asks how to close the item, so the keyboard
+				// moves there.
+				if !toList([]string{"F12", "%"}, []string{"-l", item}, []string{"Enter"}) || !toListPane() {
 					view.SetNotice("this page is not in the docket view; close " + item + " from the list with x")
 				}
 			case docket.PageTree:
