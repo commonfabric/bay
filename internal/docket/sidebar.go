@@ -2643,7 +2643,7 @@ func loadSpans(l AreaLoad) []Span {
 }
 
 // halfSpans draws a half-closed item's row: ▶ in the mark column when the
-// item needs the person and □ otherwise, then its name, dim as a closed
+// item needs the person and ⊡ otherwise, then its name, dim as a closed
 // item's, and the reason a bay is left.
 func halfSpans(r Row, indent string) []Span {
 	mark := Span{ClosingMark, "dim"}

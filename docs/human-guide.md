@@ -674,13 +674,13 @@ can be started in it. The close is never forced. `F` and `D` in the view, or
 `docket close --keep-bays`, close the item and keep its bays.
 
 A closed item with a bay left is half-closed. Its row stays in its place
-at any level, as `□ name  41 commits`: `□` (closing) in the mark column,
+at any level, as `⊡ name  41 commits`: `⊡` (closing) in the mark column,
 the name dim as a closed item's, and why a bay is left. A closed item
 with nothing left is marked `■` (closed). The reasons are uncommitted files,
 commits not merged, ignored files, old commits, `no log`, `PR open`, `session working`, `kept by you`,
 `closing`, `check failed`, and `not cleaned up` for an item closed before
 bay closed items' bays. Uncommitted files, ignored files, unmerged commits and old commits need you:
-the mark column shows `▶` in place of `□` (on an area, `▶` follows its name) and `r` stops there. The item's page
+the mark column shows `▶` in place of `⊡` (on an area, `▶` follows its name) and `r` stops there. The item's page
 (`bay docket status <item>`) names each uncommitted file, ignored file and
 old commit on a line of its own. `docket reopen` stops the cleanup. `x` on such a row closes the
 bay as it was shown: a change since then, or a window that is not shown to
@@ -1388,7 +1388,7 @@ session:
   | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
   | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
   | dim `▷` | No bay | Nobody has started it: yours to start |
-  | dim `□` | Closing | The item is closed and a bay of it is left; the reason follows the name |
+  | dim `⊡` | Closing | The item is closed and a bay of it is left; the reason follows the name |
   | dim `■` | Closed | Listed while `c` shows the items closed in the last 14 days |
 
   Only `▶` is drawn in a strong colour, so that the rows that need you
@@ -1777,7 +1777,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `/` | Search the names and titles of items and areas, and the bay on a bay's own row, in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted, a match in a title on the title line. `Esc` clears the search |
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
 | `>` / `<` | `>` pauses a front item, and makes a paused item an idea (docket refuses an idea that has a bay or an open question); it moves an item on `back` to paused and one on `shelved` to idea. `<` brings an item on any other level to the front. An item that leaves the levels shown leaves the list |
-| `x` | Close the item or area under the cursor: the lines above the foot name its bays and what goes. `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it; its bays are closed afterwards (see [Closing a docket item](#closing-a-docket-item)). `F` and `D` do the same and keep the bays. Esc gives up. When questions or trials are open, the right side lists each in full and `y` closes the item and withdraws them as ignored. On a half-closed item (`□`), `x` names what closing its bays now would lose, and `y` closes them. An item or area with open items under it is not closed, at any depth and including items at levels not shown. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
+| `x` | Close the item or area under the cursor: the lines above the foot name its bays and what goes. `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it; its bays are closed afterwards (see [Closing a docket item](#closing-a-docket-item)). `F` and `D` do the same and keep the bays. Esc gives up. When questions or trials are open, the right side lists each in full and `y` closes the item and withdraws them as ignored. On a half-closed item (`⊡`), `x` names what closing its bays now would lose, and `y` closes them. An item or area with open items under it is not closed, at any depth and including items at levels not shown. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
 | `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |

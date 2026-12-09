@@ -1189,7 +1189,7 @@ row; the status page of `_root` lists them.
 Each item's row begins with one mark that says who has the next move:
 `▶` needs the person, `●` an agent is working, `‖` waits on something
 outside, `✓` done and landing, `○` idle, `▷` no bay (yours to start).
-A closed item shows `■`, and a half-closed one `□` (or `▶` when its bay
+A closed item shows `■`, and a half-closed one `⊡` (or `▶` when its bay
 needs the person). The view works the
 mark out from docket's questions, trials, holds and work state, from each
 bay's lifecycle state (`bay state`), and from bay's waiting mark on the

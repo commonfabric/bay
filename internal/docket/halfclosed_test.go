@@ -85,12 +85,12 @@ func TestAHalfClosedItemStaysInItsPlaceWithTheReason(t *testing.T) {
 	}{
 		{"wanted", manifest.BlockFiles, "  ▶ half  3 files", true},
 		{"wanted", manifest.BlockCommits, "  ▶ half  41 commits", true},
-		{"wanted", manifest.BlockPR, "  □ half  PR open", false},
-		{"wanted", manifest.BlockSession, "  □ half  session working", false},
-		{"wanted", manifest.BlockError, "  □ half  check failed", false},
-		{"wanted", "", "  □ half  closing", false},
-		{"kept", "", "  □ half  kept by you", false},
-		{"", "", "  □ half  not cleaned up", false},
+		{"wanted", manifest.BlockPR, "  ⊡ half  PR open", false},
+		{"wanted", manifest.BlockSession, "  ⊡ half  session working", false},
+		{"wanted", manifest.BlockError, "  ⊡ half  check failed", false},
+		{"wanted", "", "  ⊡ half  closing", false},
+		{"kept", "", "  ⊡ half  kept by you", false},
+		{"", "", "  ⊡ half  not cleaned up", false},
 	} {
 		s := closedList()
 		items := closedTree()
@@ -433,7 +433,7 @@ func TestPageOfAHalfClosedItem(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
 	}
-	if got := text("tooling"); !strings.Contains(got, "□ half: PR open") {
+	if got := text("tooling"); !strings.Contains(got, "⊡ half: PR open") {
 		t.Error(got)
 	}
 	if got := text("lately"); !strings.Contains(got, "Nothing of it is left") {
@@ -563,9 +563,9 @@ func TestAHalfClosedRowsNameLinesUpWithItsNeighbours(t *testing.T) {
 		want string
 	}{
 		{Row{Depth: 1, Mark: MarkNeedsYou}, "  ▶ half  3 files"},
-		{Row{Depth: 1}, "  □ half  3 files"},
+		{Row{Depth: 1}, "  ⊡ half  3 files"},
 		{Row{Mark: MarkNeedsYou}, "▶ half  3 files"},
-		{Row{}, "□ half  3 files"},
+		{Row{}, "⊡ half  3 files"},
 		{Row{HotRow: true, Hot: 2, Mark: MarkNeedsYou}, "2 ▶ half  3 files"},
 		{Row{Area: true, Mark: MarkNeedsYou}, "▾ half ▶  3 files"},
 		{Row{Area: true, Depth: 1}, "  ▾ half  3 files"},

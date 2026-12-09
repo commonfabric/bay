@@ -17,7 +17,7 @@ import (
 // the mark of a half-closed item: it is closed and a bay of it is left.
 const (
 	ClosedMark  = "■"
-	ClosingMark = "□"
+	ClosingMark = "⊡"
 )
 
 // ClosedDays is how many days a closed item stays in the list while closed
