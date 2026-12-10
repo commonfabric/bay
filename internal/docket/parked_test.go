@@ -64,10 +64,10 @@ func TestAnAreaRowShowsItsIdeasPausedItemsDueReviewsAndALimitPassed(t *testing.T
 	s := NewSidebar(parkedTree(now))
 	s.SetReminders(nil, now)
 	got := drawn(s)
-	if want := "▾ people ▶1! ◇2 □1 ↻2"; got["people"] != want {
+	if want := "⌄ people ▶1! ◇2 □1 ↻2"; got["people"] != want {
 		t.Errorf("people drawn as %q, want %q", got["people"], want)
 	}
-	if !strings.HasPrefix(got["tooling"], "▾ tooling ") || !strings.Contains(got["tooling"], " 9/7") {
+	if !strings.HasPrefix(got["tooling"], "⌄ tooling ") || !strings.Contains(got["tooling"], " 9/7") {
 		t.Errorf("tooling drawn as %q", got["tooling"])
 	}
 	// Ideas and paused items are not listed at the front level.

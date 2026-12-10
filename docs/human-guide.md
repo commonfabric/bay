@@ -1503,7 +1503,7 @@ session:
 
   | Mark | Meaning |
   |------|---------|
-  | `▾` / `▸` in bold light blue | An area, unfolded / folded |
+  | `⌄` / `›` in bold light blue | An area, unfolded / folded |
   | dim `(12)` after a folded area's name | The fold hides twelve items, at the levels and with the filter the list shows. Areas beneath it are not counted; their items are |
   | orange `▶3` after an area's name | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
   | dim `●`, `‖` or `✓` after an area's name | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
@@ -1518,7 +1518,7 @@ session:
   | amber `▁` `▃` `▅`, red `▇` | You could advance the item, and nobody has worked on it for 2, 4, 8 or 16 weekdays |
   | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
   | violet `↺3h` | A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
-  | `▸ hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
+  | `› hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
   | dim `(paused)` | The item's level, when it is not front |
   | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
   | dim `◇3 □2` on an area's row | The area holds three ideas and two paused items. The list shows them only at more levels (`a`) |
@@ -1594,7 +1594,7 @@ session:
   shows its status page.
   When `B` lists the one bay of an item and the cursor is on the item, the
   bay's row is shaded grey: it is the row that the right side shows.
-  The hotlist is a section of the list with a row of its own, `▾ hotlist`,
+  The hotlist is a section of the list with a row of its own, `⌄ hotlist`,
   which is first below the desk unless you move it. Under that row come
   the rows you pinned with `*`, numbered, and then up to three reminders:
   items whose conversation waits on you, the longest wait first. When

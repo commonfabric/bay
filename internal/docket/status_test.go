@@ -134,8 +134,8 @@ func TestARowDrawsOneMarkAndWhatNeedsThePersonAfterItsName(t *testing.T) {
 		"sidebar":          "  ▶ sidebar +3",
 		"sidebar bay/b8":   "    ↳ bay/b8",
 		"sidebar loom/b19": "    ▶ loom/b19",
-		"people":           "▾ people ▶1!",
-		"tooling":          "▾ tooling ▶1",
+		"people":           "⌄ people ▶1!",
+		"tooling":          "⌄ tooling ▶1",
 		DeskRow:            "◆ the desk ▶2!",
 	} {
 		if got[name] != want {
@@ -147,7 +147,7 @@ func TestARowDrawsOneMarkAndWhatNeedsThePersonAfterItsName(t *testing.T) {
 	if !s.SetStates(map[string]string{"loom/b3": "pr", "bay/b8": "building"}) {
 		t.Error("SetStates reported no change")
 	}
-	if got := drawn(s); got["sidebar"] != "  ● sidebar +3" || got["tooling"] != "▾ tooling ●" {
+	if got := drawn(s); got["sidebar"] != "  ● sidebar +3" || got["tooling"] != "⌄ tooling ●" {
 		t.Errorf("sidebar %q, tooling %q", got["sidebar"], got["tooling"])
 	}
 }
@@ -375,7 +375,7 @@ func TestTheLegendExplainsEveryMark(t *testing.T) {
 	}
 	all := strings.Join(text, "\n")
 	for _, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "▷ item", "?2", TrialMark, "+3",
-		"▾ area ▶3", "▾ area ●", AlertMark + "1", ProblemMark + "2", "(fb)"} {
+		"⌄ area ▶3", "⌄ area ●", AlertMark + "1", ProblemMark + "2", "(fb)"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the legend lacks %q", want)
 		}
@@ -1141,7 +1141,7 @@ func TestRStopsOnAnAreaAndTheDeskThatNeedThePersonThemselves(t *testing.T) {
 	s := NewSidebar(items)
 	got := drawn(s)
 	// An area and the desk show their own entries after the token.
-	if got["people"] != "▾ people ▶1 ?1 +1" || got[DeskRow] != "◆ the desk ▶2 ✋" || got["tooling"] != "▾ tooling ●" {
+	if got["people"] != "⌄ people ▶1 ?1 +1" || got[DeskRow] != "◆ the desk ▶2 ✋" || got["tooling"] != "⌄ tooling ●" {
 		t.Errorf("people %q, desk %q, tooling %q", got["people"], got[DeskRow], got["tooling"])
 	}
 	if a := s.Key("r"); a != Show || s.Current().Name != "people" {

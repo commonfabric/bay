@@ -426,7 +426,7 @@ func TestMovingTheCursorAsksForTheRowToBeShownAndSpaceFoldsAnArea(t *testing.T) 
 	if got := names(s); strings.Contains(got, "restart") {
 		t.Errorf("a folded area still lists its items: %s", got)
 	}
-	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "▸ people (1) ▶1!" {
+	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "› people (1) ▶1!" {
 		t.Errorf("a folded area draws %q", got)
 	}
 }
@@ -1411,7 +1411,7 @@ func TestRowsAreStyledByKindAndTheLastLineIsABar(t *testing.T) {
 		}
 		return "not drawn"
 	}
-	for text, want := range map[string]string{"the desk": "desk", "▾": "area", "↳": "bay", "?1": "question", "!": "blocking", " restart": ""} {
+	for text, want := range map[string]string{"the desk": "desk", "⌄": "area", "↳": "bay", "?1": "question", "!": "blocking", " restart": ""} {
 		if got := styleOf(text); got != want {
 			t.Errorf("%q is drawn as %q, want %q", text, got, want)
 		}
@@ -1697,7 +1697,7 @@ func TestAWaitingBayMarksItsRowItsItemAndItsArea(t *testing.T) {
 	for _, r := range s.Rows() {
 		text := Line{Spans: rowSpans(r)}.String()
 		want := map[string]string{"sidebar": "▶ sidebar", "sidebar loom/b19": "▶ loom/b19", "sidebar bay/b8": "↳ bay/b8",
-			"tooling": "▾ tooling ▶1"}[r.Name]
+			"tooling": "⌄ tooling ▶1"}[r.Name]
 		if want != "" && !strings.Contains(text, want) {
 			t.Errorf("row %s drawn as %q, want %q", r.Name, text, want)
 		}
@@ -1727,7 +1727,7 @@ func TestAnAreaWithABayOfItsOwnCountsItselfAmongTheItemsThatNeedThePerson(t *tes
 	if area.Tally.Need != 2 || !area.Tally.Blocking || len(area.Bays) != 1 {
 		t.Errorf("area row = %+v", area)
 	}
-	if text := (Line{Spans: rowSpans(area)}).String(); text != "▾ tooling ▶2! ?2" {
+	if text := (Line{Spans: rowSpans(area)}).String(); text != "⌄ tooling ▶2! ?2" {
 		t.Errorf("area drawn as %q", text)
 	}
 	if token, _ := quiet.Tally.Token(); token != "" || len(quiet.Bays) != 1 {
@@ -2058,7 +2058,7 @@ func TestStarAddsTheRowToTheHotlistAndTakesItOff(t *testing.T) {
 		t.Errorf("the cursor left its row: %+v", s.Current())
 	}
 	lines, _ := s.RenderLines(30, 14)
-	if got := lines[1].String(); got != "▾ hotlist" {
+	if got := lines[1].String(); got != "⌄ hotlist" {
 		t.Errorf("the hotlist's own row = %q", got)
 	}
 	if got := lines[2].String(); !strings.HasPrefix(got, "1 ") {
@@ -2391,12 +2391,12 @@ func TestAnAreaDrawsItsTokenFoldedOrNot(t *testing.T) {
 		t.Fatal("no people row")
 		return ""
 	}
-	if text := draw(); text != "▾ people ▶1!" {
+	if text := draw(); text != "⌄ people ▶1!" {
 		t.Errorf("unfolded: %q", text)
 	}
 	s.Key("j")
 	s.Key(" ")
-	if text := draw(); text != "▸ people (1) ▶1!" {
+	if text := draw(); text != "› people (1) ▶1!" {
 		t.Errorf("folded: %q", text)
 	}
 }
