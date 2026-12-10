@@ -3,6 +3,7 @@ package docket
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -29,6 +30,9 @@ type PageView struct {
 	request  PageRequest
 	// unfocused is true while the keyboard is in another pane.
 	unfocused bool
+	// pressed is where the left mouse button was last pressed, as
+	// "line:column" on the screen, until it is released; else "".
+	pressed string
 }
 
 // SetFocused says whether the keyboard is in the page's pane. While it is
@@ -182,6 +186,44 @@ func (v *PageView) choose(delta int) {
 	}
 }
 
+// click chooses the entry drawn at the screen position at, given as
+// "line:column". A click on a line that belongs to no entry, or on the
+// bar, chooses nothing.
+func (v *PageView) click(at string) {
+	text, _, _ := strings.Cut(at, ":")
+	line, err := strconv.Atoi(text)
+	if err != nil || line < 0 || line >= v.body || v.record != nil {
+		return
+	}
+	if k := v.entryAt(v.top + line); k >= 0 {
+		v.chosen = k
+	}
+}
+
+// entryAt returns the index of the entry that the page line belongs to,
+// or -1 when it belongs to none. An entry's lines run from its first line
+// to the line before the next blank line or the next entry.
+func (v *PageView) entryAt(line int) int {
+	if line >= len(v.page.Lines) {
+		return -1
+	}
+	found := -1
+	for k, e := range v.page.Entries {
+		if e.Line <= line && (found < 0 || e.Line > v.page.Entries[found].Line) {
+			found = k
+		}
+	}
+	if found < 0 {
+		return -1
+	}
+	for l := v.page.Entries[found].Line; l <= line; l++ {
+		if strings.TrimSpace(v.page.Lines[l].String()) == "" {
+			return -1
+		}
+	}
+	return found
+}
+
 // Key handles one key, named as ParseKeys names it.
 func (v *PageView) Key(key string) PageAction {
 	v.notice = ""
@@ -191,6 +233,19 @@ func (v *PageView) Key(key string) PageAction {
 	}
 	if v.typing != "" {
 		return v.typeLine(key)
+	}
+	// A click is a press and a release at the same place. A release
+	// elsewhere ends a drag, which selects text and chooses nothing.
+	if at, ok := strings.CutPrefix(key, "click:"); ok {
+		v.pressed = at
+		return PageNone
+	}
+	if at, ok := strings.CutPrefix(key, "release:"); ok {
+		if at == v.pressed {
+			v.click(at)
+		}
+		v.pressed = ""
+		return PageNone
 	}
 	switch key {
 	case "j", "down":

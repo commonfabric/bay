@@ -1649,3 +1649,69 @@ func TestAStatusPageShowsTheLinesAboutItsSessionUnderTheMark(t *testing.T) {
 		}
 	}
 }
+
+func TestAClickOnAStatusPageChoosesTheEntryUnderItAndADragChoosesNothing(t *testing.T) {
+	page, err := StatusPage(statusState(t), "restart", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) < 3 {
+		t.Fatalf("the page has %d entries, want at least 3", len(page.Entries))
+	}
+	v := NewPageView("restart")
+	v.SetPage(page)
+	cursor := func() int {
+		_, c := v.Render(200, 40)
+		return c
+	}
+	click := func(line, column int) {
+		at := fmt.Sprintf("%d:%d", line, column)
+		if a := v.Key("click:" + at); a != PageNone {
+			t.Errorf("press at %s: %v", at, a)
+		}
+		if a := v.Key("release:" + at); a != PageNone {
+			t.Errorf("release at %s: %v", at, a)
+		}
+	}
+	cursor()
+	second, third := page.Entries[1].Line, page.Entries[2].Line
+	click(second, 3)
+	if got := cursor(); got != second {
+		t.Errorf("a click on the second entry's first line put the cursor at %d, want %d", got, second)
+	}
+	// A line of an entry's text below its first line chooses the entry.
+	if strings.TrimSpace(page.Lines[third+1].String()) == "" {
+		t.Fatalf("the third entry has one line: %q", page.Lines[third].String())
+	}
+	click(third+1, 10)
+	if got := cursor(); got != third {
+		t.Errorf("a click on the third entry's text put the cursor at %d, want %d", got, third)
+	}
+	// A drag, a release where there was no press, a blank line, a section
+	// heading and the bar choose nothing.
+	v.Key(fmt.Sprintf("click:%d:3", second))
+	v.Key(fmt.Sprintf("release:%d:9", second))
+	v.Key(fmt.Sprintf("release:%d:3", second))
+	blank := -1
+	for k := range page.Lines {
+		if strings.TrimSpace(page.Lines[k].String()) == "" {
+			blank = k
+			break
+		}
+	}
+	click(blank, 0)
+	click(0, 2)
+	click(39, 2)
+	if got := cursor(); got != third {
+		t.Errorf("after a drag and clicks on no entry the cursor is at %d, want %d", got, third)
+	}
+	// A click counts from the first line drawn.
+	for range second - 2 {
+		v.Key("wheeldown")
+	}
+	v.Render(200, 10)
+	click(2, 3)
+	if _, got := v.Render(200, 10); got != 2 {
+		t.Errorf("a click on the third line drawn of a scrolled page put the cursor at %d, want 2", got)
+	}
+}

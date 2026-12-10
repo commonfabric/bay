@@ -306,6 +306,14 @@ func (v *View) Setup() error {
 		// passed on to that pane. The backslash keeps both commands in
 		// the binding; a bare ";" would end the bind-key command.
 		{"MouseDown1Pane", "select-pane", "-t", "=", "\\;", "send-keys", "-M"},
+		// A drag on the right side, while it shows the record window and
+		// the program there asked for presses but not for drags, as a
+		// status page does, starts tmux's copy mode in the right pane.
+		// The selection is then copied as in any tmux pane, by the
+		// terminal's own client, so it reaches the system clipboard. Any
+		// other drag is passed on to the pane under it.
+		{"MouseDrag1Pane", "if-shell", "-F", "-t", "=", "#{pane_at_left}", "send-keys -M",
+			"if-shell -F -t '" + auxTarget + "' '" + recordDragsCopy + "' 'copy-mode -M' 'send-keys -M'"},
 	}
 	for d := '1'; d <= '9'; d++ {
 		binds = append(binds, append([]string{"M-" + string(d)}, "send-keys", "-t", pane, "F12", string(d)))
@@ -328,6 +336,11 @@ func (v *View) Setup() error {
 	}
 	return v.setAux()
 }
+
+// recordDragsCopy is true, in the right pane's session, while its window
+// is the record window and the program there is not in a tmux mode and
+// did not ask for reports of the mouse moving with a button held.
+const recordDragsCopy = "#{&&:#{==:#{window_name}," + RecordWindow + "},#{!:#{||:#{pane_in_mode},#{mouse_button_flag},#{mouse_all_flag}}}}"
 
 // The key tables of the client in the right pane.
 const (
