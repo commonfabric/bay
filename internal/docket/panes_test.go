@@ -84,6 +84,7 @@ func TestStatusPageNamesThePanes(t *testing.T) {
 		{Name: "review", Waiting: true},
 		{Name: "helper", State: "building", OutOfQuota: "until Nov 6 at 2am (weekly limit)"},
 	}}
+	src.Facts.Waiting["loom/b7"] = true
 	page, err := StatusPage(src, "restart", 200)
 	if err != nil {
 		t.Fatal(err)
@@ -97,8 +98,14 @@ func TestStatusPageNamesThePanes(t *testing.T) {
 		t.Errorf("the page lacks:\n%s\npage:\n%s", want, text)
 	}
 
+	// A bell that no pane is known to have rung is said of the bay.
+	src.Facts.Panes = map[string][]PaneFacts{"loom/b7": {{Name: "agent"}, {Name: "review"}}}
+	page, _ = StatusPage(src, "restart", 200)
+	if text := pageText(page); !strings.Contains(text, "   loom/b7: 🦚 pr, looking after an open PR; its session stopped and waits for input\n") {
+		t.Errorf("a bell no pane rang:\n%s", text)
+	}
+
 	src.Facts.Panes = map[string][]PaneFacts{"loom/b7": {{Name: "agent", Waiting: true, OutOfQuota: "until 3pm (weekly limit)"}}}
-	src.Facts.Waiting["loom/b7"] = true
 	page, _ = StatusPage(src, "restart", 200)
 	if text := pageText(page); !strings.Contains(text, "   loom/b7: 🦚 pr, looking after an open PR; its session is out of quota until 3pm (weekly limit)\n") ||
 		strings.Contains(text, "loom/b7/agent") {

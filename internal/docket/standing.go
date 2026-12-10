@@ -2,6 +2,7 @@ package docket
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/commonfabric/bay/internal/manifest"
@@ -130,11 +131,10 @@ func bayNeeds(ref, session string, f Facts) []string {
 		return nil
 	}
 	var needs []string
-	statesOnPanes, waitingOnPane := false, false
+	statesOnPanes := false
 	for _, p := range panes {
 		who := sessionInPane(ref, session, p.Name)
 		statesOnPanes = statesOnPanes || p.State != ""
-		waitingOnPane = waitingOnPane || p.Waiting || p.OutOfQuota != ""
 		switch {
 		case p.OutOfQuota != "":
 			needs = append(needs, who+" is out of quota "+p.OutOfQuota)
@@ -147,10 +147,16 @@ func bayNeeds(ref, session string, f Facts) []string {
 	if state := f.States[ref]; !statesOnPanes && lifecycle[state] == MarkNeedsYou {
 		needs = append(needs, session+" is "+stateMeaning(state))
 	}
-	if f.Waiting[ref] && !waitingOnPane {
+	if f.Waiting[ref] && !paneWaits(panes) {
 		needs = append(needs, session+" stopped and waits for input")
 	}
 	return needs
+}
+
+// paneWaits says whether an agent pane among panes waits for input or is
+// out of quota.
+func paneWaits(panes []PaneFacts) bool {
+	return slices.ContainsFunc(panes, func(p PaneFacts) bool { return p.Waiting || p.OutOfQuota != "" })
 }
 
 // sessionInPane is the words for the session in one pane of a bay, given

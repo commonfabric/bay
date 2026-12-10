@@ -228,7 +228,9 @@ func (b *pageBuilder) ages(items []Item) {
 }
 
 // bays adds a line for each of the item's bays: its lifecycle mark, word
-// and meaning, and whether its session waits for input.
+// and meaning, and whether its session waits for input. When the bay has
+// several agent panes, a line follows for each, and the bay's line says
+// its session waits only when no pane's line does.
 func (b *pageBuilder) bays(item Item) bool {
 	refs := item.BayRefs()
 	for _, ref := range refs {
@@ -246,7 +248,7 @@ func (b *pageBuilder) bays(item Item) bool {
 		switch {
 		case len(panes) == 1 && panes[0].OutOfQuota != "":
 			text += "; its session is out of quota " + panes[0].OutOfQuota
-		case b.src.Facts.Waiting[ref]:
+		case b.src.Facts.Waiting[ref] && !(b.src.Facts.paneNamed(ref) && paneWaits(panes)):
 			text += "; its session stopped and waits for input"
 		}
 		if block := b.src.Facts.Blocks[ref]; block != nil && item.Status != "closed" {
