@@ -366,7 +366,7 @@ const LaunchedPaneOption = "@bay-launched"
 // Used by bay creation and surface add operations. When resume is
 // true and the surface is an agent, the agent is launched with its
 // configured resume_args so the prior session is picked up.
-func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType manifest.SurfaceType, agent, cmd, cwd string, agentArgs, launchArgs []string, prompt string, resume bool) (manifest.Surface, error) {
+func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType manifest.SurfaceType, agent, account, cmd, cwd string, agentArgs, launchArgs []string, prompt string, resume bool) (manifest.Surface, error) {
 	s := manifest.Surface{
 		Type:    surfaceType,
 		Backend: manifest.SurfaceBackendTmux,
@@ -379,11 +379,16 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 	switch surfaceType {
 	case manifest.SurfaceTypeAgent:
 		s.Agent = &agent
+		s.Account = account
 		agentCmd, err := e.buildAgentCommand(agent, agentArgs, launchArgs, prompt, resume)
 		if err != nil {
 			return manifest.Surface{}, err
 		}
-		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, agentCmd, e.agentEnv(agent)); err != nil {
+		env, err := e.launchEnv(agent, account)
+		if err != nil {
+			return manifest.Surface{}, err
+		}
+		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, agentCmd, env); err != nil {
 			return manifest.Surface{}, fmt.Errorf("starting the agent: %w", err)
 		}
 	case manifest.SurfaceTypeCmd:

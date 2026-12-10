@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -109,6 +110,41 @@ func (e *Engine) agentEnv(agentName string) []string {
 	return env
 }
 
+// launchEnv returns the environment an agent starts with: its configured
+// environment, and, when account is not empty, the variable that selects
+// that login in place of the same variable in the agent's own
+// environment. The default login sets no variable.
+func (e *Engine) launchEnv(agentName, account string) ([]string, error) {
+	env := e.agentEnv(agentName)
+	if account == "" {
+		return env, nil
+	}
+	key, value, err := e.Config.AccountEnv(account, agentName)
+	if err != nil {
+		return nil, err
+	}
+	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, key+"=") })
+	if value != "" {
+		env = append(env, key+"="+value)
+		sort.Strings(env)
+	}
+	return env, nil
+}
+
+// checkAccount says why the agent agentName cannot start under account:
+// there is no agent, or the account does not fit it. It is nil when
+// account is empty.
+func (e *Engine) checkAccount(agentName, account string) error {
+	if account == "" {
+		return nil
+	}
+	if agentName == "" {
+		return fmt.Errorf("an account is for an agent pane; this pane starts no agent")
+	}
+	_, _, err := e.Config.AccountEnv(account, agentName)
+	return err
+}
+
 // envPrefix renders env as an `env` command prefix, for the resume path
 // where the command is typed into a live shell instead of being handed
 // to tmux (which takes -e and needs no quoting).
@@ -176,8 +212,9 @@ func (e *Engine) takesPrompt(agentName string) bool {
 }
 
 // CanStartAgent reports, as an error, why an agent cannot be started with
-// a first instruction in a new bay of the dock.
-func (e *Engine) CanStartAgent(dockName, requested string) error {
+// a first instruction in a new bay of the dock, under account when it is
+// not empty.
+func (e *Engine) CanStartAgent(dockName, requested, account string) error {
 	m, err := e.LoadManifest()
 	if err != nil {
 		return err
@@ -196,5 +233,5 @@ func (e *Engine) CanStartAgent(dockName, requested string) error {
 	if !e.takesPrompt(agent) {
 		return fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agent)
 	}
-	return nil
+	return e.checkAccount(agent, account)
 }

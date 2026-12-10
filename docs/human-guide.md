@@ -860,6 +860,42 @@ credentials. Values beginning with `~/` are expanded. An agent that
 resumed without its `env` would silently reattach to your default
 account, so bay replays it on every launch path.
 
+### Logins (accounts)
+
+An account is one login of an agent program: the folder the program
+keeps that login's credentials and settings in. Name each login you use
+in an `[accounts]` table, and give `--account` to start an agent under
+it:
+
+```toml
+[accounts.second]
+program = "claude"          # claude or codex
+config_dir = "~/.claude2"   # the login's folder; ~/ is expanded
+```
+
+```
+bay agent claude --account second            # a pane in this bay
+bay sf new agent claude review --account second
+bay new --agent=claude --account second      # a new bay's first agent
+bay start <item> --account second            # also bay spinoff
+```
+
+The account belongs to the pane, so two agents in one bay can run under
+two logins. Bay sets `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME`
+(Codex) to the account's folder when it starts the agent, and records the
+account on the pane. Every later start of that pane uses it: recovery
+after a tmux restart, and `bay sf restore` after a close. When the
+account's folder is the program's own default (`~/.claude`, `~/.codex`),
+bay leaves the variable unset, because Claude started with
+`CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there. With
+no `--account`, the agent uses the program's default login.
+
+Bay refuses, before it makes anything, an account that is not
+configured, one for another program than the agent runs, and one whose
+folder does not exist. `bay sf list` shows a pane's account as `ac=`, and
+its JSON as `account`. The login an agent actually runs under, as its
+start hook reports it, is the pane's `session.login`.
+
 Each list element is one argument. Bay shell-quotes elements
 containing spaces or other special characters, so a multi-word value
 (e.g. an initial prompt) reaches the agent as a single argument;
@@ -1226,6 +1262,7 @@ create in the dock you're looking at.
 bay new [name]                           # new bay (positional sets the display Name)
 bay new [name] --agent                   # first surface is agent, not shell
 bay new [name] --agent=codex             # specific agent type
+bay new [name] --agent --account <a>     # agent under a login from [accounts]
 bay new [name] --dock <d>                # target a specific dock
 bay new [name] --branch <b>              # checkout or create branch
 bay new [name] --dir <path>              # external bay
@@ -1318,6 +1355,7 @@ bay shell --bay home            # shell in dock checkout
 bay agent [type]                # agent as split pane
 bay agent --window              # agent in new window
 bay agent codex --bay home      # agent in dock checkout
+bay agent claude --account <a>  # agent under a login from [accounts]
 bay edit [id]                   # open bay in editor (default)
 bay edit --bay home             # edit dock checkout
 bay edit --editor vim           # use a specific editor this time

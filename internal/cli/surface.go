@@ -73,6 +73,7 @@ type surfaceNewOpts struct {
 	Name     string // surface display name; defaults derived from Type
 	SplitDir string
 	Prompt   string // for SurfaceTypeAgent: the first instruction, or ""
+	Account  string // for SurfaceTypeAgent: the login, or "" for the default
 }
 
 // validateSurfaceName rejects names containing a colon. Users who type
@@ -128,6 +129,7 @@ func runSurfaceNew(eng *engine.Engine, dockName, bayName string, opts surfaceNew
 		Type:     opts.Type,
 		Name:     name,
 		Agent:    agent,
+		Account:  opts.Account,
 		Command:  opts.Command,
 		SplitDir: opts.SplitDir,
 		Prompt:   opts.Prompt,

@@ -15,15 +15,16 @@ import (
 
 // Config represents the top-level bay configuration.
 type Config struct {
-	DefaultAgent     string                  `toml:"default_agent,omitempty"`
-	DefaultEditor    string                  `toml:"default_editor,omitempty"`
-	TrustRepoBayToml *bool                   `toml:"trust_repo_bay_toml,omitempty"`
-	Agents           map[string]AgentConfig  `toml:"agents,omitempty"`
-	Editors          map[string]EditorConfig `toml:"editors,omitempty"`
-	Docks            map[string]DockConfig   `toml:"docks,omitempty"`
-	Monitor          MonitorConfig           `toml:"monitor,omitempty"`
-	Describe         DescribeConfig          `toml:"describe,omitempty"`
-	Backup           BackupConfig            `toml:"backup,omitempty"`
+	DefaultAgent     string                   `toml:"default_agent,omitempty"`
+	DefaultEditor    string                   `toml:"default_editor,omitempty"`
+	TrustRepoBayToml *bool                    `toml:"trust_repo_bay_toml,omitempty"`
+	Agents           map[string]AgentConfig   `toml:"agents,omitempty"`
+	Accounts         map[string]AccountConfig `toml:"accounts,omitempty"`
+	Editors          map[string]EditorConfig  `toml:"editors,omitempty"`
+	Docks            map[string]DockConfig    `toml:"docks,omitempty"`
+	Monitor          MonitorConfig            `toml:"monitor,omitempty"`
+	Describe         DescribeConfig           `toml:"describe,omitempty"`
+	Backup           BackupConfig             `toml:"backup,omitempty"`
 }
 
 // EditorConfig allows marking a custom editor as GUI.
@@ -672,7 +673,7 @@ func (c *Config) Validate() []string {
 		source := fmt.Sprintf("docks.%s.bay_prepare", name)
 		errs = append(errs, ValidatePrepareSource(source, dock.BayPrepare)...)
 	}
-	return errs
+	return append(errs, c.validateAccounts()...)
 }
 
 // ResolvedDockAgent returns the effective agent for a dock.

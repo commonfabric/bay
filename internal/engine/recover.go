@@ -506,7 +506,11 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, s *manifest.Surface, tmux
 		if err != nil {
 			return err
 		}
-		if err := e.Tmux.SendKeys(tmuxPaneID, envPrefix(e.agentEnv(agentName))+agentCmd); err != nil {
+		env, err := e.launchEnv(agentName, s.Account)
+		if err != nil {
+			return err
+		}
+		if err := e.Tmux.SendKeys(tmuxPaneID, envPrefix(env)+agentCmd); err != nil {
 			return err
 		}
 	case manifest.SurfaceTypeCmd:

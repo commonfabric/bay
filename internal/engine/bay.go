@@ -23,6 +23,7 @@ type BayNewOptions struct {
 	Name         string // display name override
 	Description  string // short free-form label shown in picker/ls/tree
 	Agent        string // agent override
+	Account      string // login the agent starts under, from the config's accounts; empty for the default
 	RequireAgent bool   // fail if no agent can be resolved
 	Shell        bool   // open shell instead of agent
 	Branch       string // git branch to checkout (creates it if new)
@@ -99,6 +100,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	}
 	if opts.Prompt != "" && !e.takesPrompt(agentName) {
 		return nil, fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agentName)
+	}
+	if err := e.checkAccount(agentName, opts.Account); err != nil {
+		return nil, err
 	}
 
 	if opts.Dir != "" {
@@ -240,7 +244,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		surfaceName = "shell"
 	}
 
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, "", bayPath, agentArgs, launchArgs, opts.Prompt, false)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, opts.Account, "", bayPath, agentArgs, launchArgs, opts.Prompt, false)
 	if err != nil {
 		rollbackWindow()
 		return nil, err

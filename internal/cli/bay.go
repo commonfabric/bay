@@ -110,6 +110,7 @@ func newBayNewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.Dir, "dir", "", "external directory (creates external bay)")
 	cmd.Flags().StringVar(&opts.Agent, "agent", "", "agent type (bare --agent uses dock default; use --agent=TYPE for a specific type)")
 	cmd.Flags().BoolVar(&shell, "shell", false, "open shell instead of agent")
+	cmd.Flags().StringVar(&opts.Account, "account", "", accountFlagUsage)
 	cmd.Flags().StringVar(&opts.Branch, "branch", "", "git branch to checkout (creates it if new)")
 	cmd.Flags().StringVar(&opts.Description, "description", "", "short description shown in picker/ls/tree (~40 chars)")
 	cmd.Flags().StringVar(&opts.Item, "item", "", "docket item the bay works on")

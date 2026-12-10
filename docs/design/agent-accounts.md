@@ -1,8 +1,10 @@
 # Per-account agent launching — design plan
 
-Captured 2026-08-31. No code has been written. This doc specifies how bay
-selects which Claude account an agent launches against — a capability bay
-does not have today in any form.
+Captured 2026-08-31. Revised 2026-12-10, when it was built: the account
+belongs to the pane, not to the bay or the dock (decided 2026-11-29), and
+an account names its program, so Codex logins work the same way. The
+sections "Config surface", "Resolution order" and "The account is stored
+on the pane" state the design as built; the rest is as captured.
 
 Related:
 - `agent-addressing.md` — accounts shard the Claude session registry,
@@ -56,16 +58,19 @@ Accounts are an orthogonal axis, not agent profiles:
 
 ```toml
 [accounts.work]
+program = "claude"        # claude or codex
 config_dir = "~/.claude-work"
-
-[docks.labs]
-account = "work"          # default for every bay in this dock
 ```
 
-with `--account` on `bay new` / `bay agent` for the exception.
-`DockConfig` (`config.go:366`) already carries `Agent` and `AgentArgs`,
-so `Account` sits beside them with no new precedent. Values run through
-`config.ExpandPath`, so `~` works.
+with `--account` on every command that starts an agent: `bay new`,
+`bay agent`, `bay surface new agent`, `bay start` and `bay spinoff`.
+There is no dock default: the account belongs to the pane, so two agents
+in one bay can run under two logins. Claude's variable is
+`CLAUDE_CONFIG_DIR` and Codex's `CODEX_HOME`. When `config_dir` is the
+program's own default folder, the variable is left unset, because Claude
+started with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept
+there (measured 2026-11-30). Values run through `config.ExpandPath`, so
+`~` works.
 
 **Why not `extends` profiles.** The obvious move is
 `[agents.work] extends = "claude", env = {...}`, and it holds up until
@@ -74,9 +79,7 @@ a base that itself extends, so `work-opus extends work extends claude`
 does not resolve. Restating the pin on every account profile rebuilds
 exactly the matrix `model-profiles.md` set out to avoid, now with an
 accounts dimension. As an orthogonal axis, an account composes with any
-agent and any model profile, and the dock-level default matches how this
-is actually used — this dock is the work repo, so it uses the work
-account.
+agent and any model profile.
 
 **The general escape hatch.** An `env` map on `AgentConfig` covers
 everything an account isn't:
@@ -93,16 +96,20 @@ one env var that matters most, not the only way to set env.
 
 Highest first:
 
-1. `--account` passed to the command
-2. `Bay.Account` stored in the manifest
-3. the parent dock's configured `account`
-4. nothing — no env injected; the agent uses whatever `~/.claude` is
-   logged into
+1. `--account` passed to the command that starts the pane
+2. `Surface.Account` stored in the manifest, for every later start
+3. nothing — no env injected; the agent uses the program's default login
 
-## The account is stored on the bay
+An account's variable takes the place of the same variable in the
+agent's own `env`.
 
-A new optional `Bay.Account` field (additive, `omitempty`, no manifest
-version bump needed) records what the bay was created against.
+## The account is stored on the pane
+
+An optional `Surface.Account` field (additive, `omitempty`, no manifest
+version bump needed) records the account the pane was started under, and
+a closed pane's record keeps it for `bay surface restore`. The login an
+agent actually runs under is recorded apart from it, in `Surface.Session`,
+by the agent's start hook, so a wrong login shows as itself.
 
 **The resume paths must read it.** `recover.go:417` and undo-close
 rebuild the agent command long after creation, and a recovered agent that
@@ -157,19 +164,21 @@ matter:
 
 ## Validation and visibility
 
-- An `account` naming no `[accounts.*]` entry is a config error, caught
-  where `Validate` already checks `DefaultAgent` (`config.go:538`).
-- A missing or unreadable `config_dir` fails at launch with the account
-  name in the message. It must not silently fall back — a silent fallback
+- An `--account` naming no `[accounts.*]` entry, or one for another
+  program than the agent runs, is refused before any window is made.
+  `Validate` checks each entry's `program` and `config_dir`.
+- A missing `config_dir` fails at launch with the account name in the
+  message. It must not silently fall back — a silent fallback
   spends the wrong account's quota, which is the failure users will find
   hardest to diagnose.
-- `bay show` and `bay ls --json` carry the resolved account, so "which
-  account is this bay on" never requires reading config.
+- `bay surface list` (`ac=`) and the JSON of `bay ls` carry each pane's
+  account, so "which account is this pane on" never requires reading
+  config.
 
 ## Documentation
 
-- `docs/human-guide.md` — the `[accounts]` table, the dock-level default,
-  and `--account` on `bay new` (new config options and new CLI flags both
+- `docs/human-guide.md` — the `[accounts]` table and `--account` on the
+  commands that start an agent (new config options and new CLI flags both
   land here per the docs rules).
 - `internal/cli/agent-guide.md` — the `account` field in `bay ls --json`,
   and the note that an agent cannot reach a peer on another account.
@@ -180,10 +189,11 @@ matter:
 
 1. `env` on `AgentConfig` + injection on both launch paths. Independently
    useful and the foundation for everything else here.
-2. The `[accounts]` table, `DockConfig.Account`, `--account`, and
-   validation.
-3. `Bay.Account` + the resume paths + the resume test.
-4. Visibility in `bay show` / `bay ls --json`, and the docs.
+2. The `[accounts]` table, `--account`, and validation.
+3. `Surface.Account` + the resume paths + the resume test.
+4. Visibility in `bay surface list` and its JSON, and the docs.
+
+Steps 2 to 4 were built together.
 
 ## Open questions
 

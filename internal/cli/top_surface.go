@@ -17,10 +17,12 @@ type topNewCmdSpec struct {
 	long      string
 	args      cobra.PositionalArgs
 	buildOpts func(args []string, splitDir string, window, pane bool) (surfaceNewOpts, error)
+	// account adds the --account flag, for commands that start an agent.
+	account bool
 }
 
 func newTopNewSurfaceCmd(spec topNewCmdSpec) *cobra.Command {
-	var bayFlag, dockFlag, splitDir string
+	var bayFlag, dockFlag, splitDir, account string
 	var window, pane bool
 
 	cmd := &cobra.Command{
@@ -33,6 +35,7 @@ func newTopNewSurfaceCmd(spec topNewCmdSpec) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			opts.Account = account
 			eng, err := newEngine()
 			if err != nil {
 				return err
@@ -50,9 +53,16 @@ func newTopNewSurfaceCmd(spec topNewCmdSpec) *cobra.Command {
 	cmd.Flags().StringVar(&splitDir, "split", "", "split direction (h or v)")
 	cmd.Flags().BoolVar(&pane, "pane", false, "split into current window (default; shorthand for --split v)")
 	cmd.Flags().BoolVar(&window, "window", false, "open as a new tmux window")
+	if spec.account {
+		cmd.Flags().StringVar(&account, "account", "", accountFlagUsage)
+	}
 
 	return cmd
 }
+
+// accountFlagUsage describes the --account flag of the commands that start
+// an agent.
+const accountFlagUsage = "login the agent starts under, from the config's [accounts] (default: the program's own)"
 
 // shellSurfaceOpts builds surfaceNewOpts for shell-creation commands. Shared
 // by `bay surface new shell` and the top-level `bay shell` shortcut.
@@ -109,9 +119,11 @@ uses the dock's default agent.
   bay surface new agent claude                 specific agent
   bay surface new agent codex codex-debug      specific agent with custom name
   bay surface new agent --bay b1               in another bay
-  bay surface new agent --window               as a new tmux window`,
+  bay surface new agent --window               as a new tmux window
+  bay surface new agent claude --account work  under the login [accounts.work]`,
 		args:      cobra.MaximumNArgs(2),
 		buildOpts: agentSurfaceOpts,
+		account:   true,
 	})
 }
 
