@@ -1681,7 +1681,8 @@ not on its origin's default branch and its changed files (files git
 ignores are left out). Docket's and bay's state folders are copied under
 their locks first. The monitor runs it every `interval_minutes` (default
 60) once a repository is configured, after the `gate` command exits 0
-when one is set, and stops it after `timeout_minutes` (default 120). It
+when one is set, and stops it after `timeout_minutes` (default 120; a
+copy run by hand has no time limit). It
 does not change any checkout, index, stash, branch or object store. A
 file that cannot be read is left out with a warning; the copy is still
 made. `--dry-run` lists each bay's copied commits and changed files and
@@ -1689,7 +1690,10 @@ the paths a copy would hold, without copying. `init` makes the
 repository. `status` prints when copies were last made, the last error
 and the last copy's warnings; `--snapshots` also lists the copies in the
 repository. A scheduled copy that fails raises a docket alert, cleared by
-the next copy made. Exits non-zero when no repository is configured or
+the next copy made; an alert cleared by hand is raised again at the next
+failure. The same alert is raised when the gate has held every copy and
+none has been made for three intervals. A repository on this machine's
+own disk is lost with the machine. Exits non-zero when no repository is configured or
 the copy fails.
 
 #### `bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]`
@@ -1697,12 +1701,13 @@ the copy fails.
 Put a copy back on a new machine with the same home folder: restore the
 copied folders at their paths, then for each open bay clone the dock's
 repository if missing, add the bay's worktree at its commit with its
-unpushed commits and changed files, put it back on its branch, and start
+commits not on the origin's default branch and its changed files, put it back on its branch, and start
 its prepare steps. A checkout already present is left as it is. Refuses,
 unless `--force`, when bay already has open bays here, or when a file
 here that the copy would write over changed after the copy was made (the
-error lists them). Exits non-zero when any bay's checkout could not be
-made again. Run `bay recover` afterwards to make the tmux windows and
+error lists them). Holds the backup lock throughout, so no copy is made
+while it runs, and does not start the monitor. Exits non-zero when any
+bay's checkout could not be made again. Run `bay recover` afterwards to make the tmux windows and
 resume the agents.
 
 #### `bay doctor`

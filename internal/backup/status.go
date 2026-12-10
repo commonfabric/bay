@@ -22,6 +22,10 @@ type Status struct {
 	LastSnapshot string   `json:"last_snapshot,omitempty"`
 	Bays         int      `json:"bays,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
+	// HeldSince is when the gate command began to hold the scheduled
+	// copies; zero when the last one was not held.
+	HeldSince time.Time `json:"held_since,omitzero"`
+	LastHeld  time.Time `json:"last_held,omitzero"`
 	// AlertID names the docket alert raised for the failures since the
 	// last copy made; empty when none is raised.
 	AlertID string `json:"alert_id,omitempty"`

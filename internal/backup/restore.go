@@ -124,6 +124,38 @@ func placements(idx Index, dataDir, staging string) (from, to []string) {
 	return from, to
 }
 
+// stateLocks returns, for each state folder of the copy, the lock that its
+// owner takes while it writes there.
+func stateLocks(idx Index, dataDir string) map[string]string {
+	locks := map[string]string{}
+	for _, c := range idx.State {
+		switch c.Name {
+		case "bay":
+			locks[c.Path] = filepath.Join(dataDir, "manifest.json.lock")
+		case "docket":
+			locks[c.Path] = filepath.Join(c.Path, ".lock")
+		}
+	}
+	return locks
+}
+
+// place moves the copy's files at from into place at to, holding the
+// flock on lockPath when it is not empty.
+func place(from, to, lockPath string) error {
+	if lockPath == "" {
+		return moveTree(from, to)
+	}
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		return err
+	}
+	unlock, err := flockWait(lockPath, stateLockWait)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return moveTree(from, to)
+}
+
 // newerHere returns the files on this machine, at the places the copy's
 // files go, that changed after the copy was made.
 func newerHere(idx Index, dataDir string, made time.Time) ([]string, error) {
@@ -134,7 +166,8 @@ func newerHere(idx Index, dataDir string, made time.Time) ([]string, error) {
 		if !exists(p) {
 			continue
 		}
-		var skip func(string) bool
+		// Lock files hold nothing, and the restore takes some itself.
+		skip := func(rel string) bool { return strings.HasSuffix(rel, ".lock") }
 		if p == dataDir {
 			// Bay's record is guarded by the refusal to restore over open
 			// bays, and is written by every bay command, including the
@@ -159,6 +192,16 @@ func newerHere(idx Index, dataDir string, made time.Time) ([]string, error) {
 // the copy's files go changed after the copy was made.
 func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, error) {
 	var res RestoreResult
+	// No copy is made while the restore runs: one made now would leave
+	// out the bays not yet made again, and become the latest.
+	if err := os.MkdirAll(t.DataDir, 0o755); err != nil {
+		return res, err
+	}
+	unlock, err := lock(t.DataDir)
+	if err != nil {
+		return res, err
+	}
+	defer unlock()
 	snap, err := FindSnapshot(ctx, r, t.Snapshot)
 	if err != nil {
 		return res, err
@@ -170,7 +213,9 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 	}
 	res.Index = idx
 	if !t.Force {
-		made, err := time.Parse(time.RFC3339Nano, snap.Time)
+		// The copy's record is written before the state is copied, and
+		// the snapshot's own time is when restic began, later.
+		made, err := time.Parse(time.RFC3339, idx.Made)
 		if err != nil {
 			return res, fmt.Errorf("reading the time of copy %s: %w", snap.ShortID, err)
 		}
@@ -195,12 +240,13 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 		return res, err
 	}
 	from, to := placements(idx, t.DataDir, staging)
+	locks := stateLocks(idx, t.DataDir)
 	for i := range from {
 		if !exists(from[i]) {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%s is not in the copy", to[i]))
 			continue
 		}
-		if err := moveTree(from[i], to[i]); err != nil {
+		if err := place(from[i], to[i], locks[to[i]]); err != nil {
 			return res, fmt.Errorf("putting back %s: %w", to[i], err)
 		}
 	}

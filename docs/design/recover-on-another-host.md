@@ -238,16 +238,25 @@ windows, notifications and browser work make it a separate project.
   list of paths changes as bays open and close. For the same reason,
   `restic forget` groups snapshots by tag, not by host and paths.
 - `bay backup restore` finds the snapshot once, among those tagged `bay`.
-  It reads the record from that snapshot first, and refuses when the home
-  folder differs. It then refuses, unless `--force`, when a file here that
-  the copy would write over changed after the copy was made. It restores
+  It holds the backup lock throughout, so that no scheduled copy is made
+  mid-restore, and does not start the monitor. It reads the record from
+  that snapshot first, and refuses when the home folder differs. It then
+  refuses, unless `--force`, when a file here that the copy would write
+  over changed after the copy began. "Began" is the time in the copy's
+  record, taken before the state folders are copied, not the snapshot's
+  time, which is when restic started. Bay's and docket's folders are moved
+  into place under their owners' locks. Where one side holds a file and
+  the other a folder at the same path, restore stops rather than delete
+  either. It restores
   the snapshot into a folder in bay's data folder and moves the files into
   place. For each bay it loads the pack, adds the worktree at the snapshot
   commit, resets the index to HEAD so the changes show as unstaged,
   switches back to the branch, clears the record of prepare steps, and
   starts them. It exits with an error when a bay could not be made again.
 - A scheduled copy that fails raises a docket alert, which the next copy
-  made clears. `bay doctor` warns when the last copy failed, had warnings,
+  made clears. An alert cleared by hand is raised again at the next
+  failure. A copy held by the gate is recorded in the status, and raises
+  the same alert once no copy has been made for three intervals. `bay doctor` warns when the last copy failed, had warnings,
   or is old.
 - Measured on 2026-12-07 with `bay backup --dry-run`, before the change to
   copy every commit not on the default branch: recording the work of 74
@@ -260,6 +269,10 @@ Known gaps:
   when they are on no remote.
 - A new file that git does not ignore is copied whatever its size.
 - Commits in submodules, and files stored with Git LFS, are not copied.
+  Clean filters, such as Git LFS's, still run when a bay's work is
+  recorded.
+- The work of bays in a dock with no origin is not copied; a warning
+  says so. Restore could not clone such a dock.
 - A checkout already present when restoring is left as it is, and may
   not match the copy.
 - Files written after the last copy are lost.

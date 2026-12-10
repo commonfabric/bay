@@ -380,4 +380,41 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 	if got := read(t, record); got != "# x\n" {
 		t.Errorf("%s = %q after a forced restore, want the copy's", record, got)
 	}
+
+	// A file changed after the state was copied, and before restic began,
+	// is newer than what the copy holds.
+	afterStage = func() { write(t, record, "# changed in the window\n") }
+	_, err = Run(ctx, r, src)
+	afterStage = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root}); !errors.As(err, &newer) || len(newer.Files) != 1 || newer.Files[0] != record {
+		t.Fatalf("restore over a file changed while the copy was made: %v, want it refused naming %s", err, record)
+	}
+
+	// No copy is made while a restore runs, and no restore runs while a
+	// copy is made.
+	unlock, err := lock(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root, Force: true})
+	unlock()
+	if !errors.Is(err, ErrBusy) {
+		t.Fatalf("restore while a copy is made: %v, want ErrBusy", err)
+	}
+}
+
+func TestMoveTreeRefusesAFileWhereAFolderIs(t *testing.T) {
+	root := t.TempDir()
+	src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+	write(t, filepath.Join(src, "x"), "file\n")
+	write(t, filepath.Join(dst, "x", "keep"), "kept\n")
+	if err := moveTree(src, dst); err == nil {
+		t.Fatal("moveTree put a file where a folder is")
+	}
+	if got := read(t, filepath.Join(dst, "x", "keep")); got != "kept\n" {
+		t.Errorf("the folder's file = %q, want it kept", got)
+	}
 }

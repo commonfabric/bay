@@ -112,6 +112,9 @@ func Run(ctx context.Context, r Restic, src Source) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	if afterStage != nil {
+		afterStage()
+	}
 	parent := ""
 	if snaps, err := r.Snapshots(ctx); err != nil {
 		return res, err
@@ -123,6 +126,10 @@ func Run(ctx context.Context, r Restic, src Source) (Result, error) {
 	res.Warnings = append(res.Warnings, unread...)
 	return res, err
 }
+
+// afterStage, when not nil, is called between Stage and restic. Tests
+// use it to change files in that window.
+var afterStage func()
 
 // DryRun records each open bay's work, as Run does, and returns what a
 // copy would hold, without copying it.

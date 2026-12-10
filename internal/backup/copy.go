@@ -136,7 +136,8 @@ func copyFile(src, dst string) error {
 
 // moveTree puts every file of the folder src at the same place under dst,
 // replacing a file that is there and keeping the files of dst that src
-// does not have. It moves files where it can, and copies them where src
+// does not have. It refuses where one holds a file and the other a folder
+// at the same path. It moves files where it can, and copies them where src
 // and dst are on different disks.
 func moveTree(src, dst string) error {
 	if _, err := os.Lstat(dst); errors.Is(err, fs.ErrNotExist) {
@@ -158,9 +159,7 @@ func moveTree(src, dst string) error {
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
 			if fi, err := os.Lstat(target); err == nil && !fi.IsDir() {
-				if err := os.Remove(target); err != nil {
-					return err
-				}
+				return fmt.Errorf("%s is a file here and a folder in the copy", target)
 			}
 			mode := fs.FileMode(0o755)
 			if fi, err := d.Info(); err == nil {
@@ -169,9 +168,7 @@ func moveTree(src, dst string) error {
 			return os.MkdirAll(target, mode)
 		}
 		if fi, err := os.Lstat(target); err == nil && fi.IsDir() {
-			if err := os.RemoveAll(target); err != nil {
-				return err
-			}
+			return fmt.Errorf("%s is a folder here and a file in the copy", target)
 		}
 		if err := os.Rename(path, target); err == nil {
 			return nil

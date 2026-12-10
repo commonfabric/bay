@@ -449,7 +449,11 @@ func checkBackup(w io.Writer, cfg config.BackupConfig, dataDir string, now time.
 		fmt.Fprintln(w, "[WARN] backup: no copy has been made yet (run `bay backup init`, then `bay backup`)")
 		return false
 	case now.Sub(st.LastSuccess) > 3*cfg.EffectiveInterval():
-		fmt.Fprintf(w, "[WARN] backup: the last copy is %s old\n", now.Sub(st.LastSuccess).Round(time.Minute))
+		held := ""
+		if !st.HeldSince.IsZero() {
+			held = fmt.Sprintf("; the gate command has held copies since %s", st.HeldSince.Local().Format(time.DateTime))
+		}
+		fmt.Fprintf(w, "[WARN] backup: the last copy is %s old%s\n", now.Sub(st.LastSuccess).Round(time.Minute), held)
 		return false
 	case len(st.Warnings) > 0:
 		fmt.Fprintf(w, "[WARN] backup: the last copy has warnings, such as: %s (run `bay backup status` to see all)\n", st.Warnings[0])

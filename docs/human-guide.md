@@ -987,17 +987,27 @@ gate = ["load-gate", "--check", "--label", "bay backup"]  # optional, see below
 GOOGLE_PROJECT_ID = "my-project"
 ```
 
+A repository on this machine's own disk guards against state that is
+deleted or damaged, but it is lost with the machine. To recover on
+another machine, the repository must be somewhere else: a cloud bucket,
+another machine, or a disk kept apart from this one.
+
 Then run `bay backup init` once to make the repository. The monitor makes
-a copy every `interval_minutes`, at low CPU and disk priority. When
-`gate` is set, the monitor runs that command first and makes the copy
-only when it exits 0; otherwise it tries again at its next round, about
-five minutes later. A copy that takes longer than `timeout_minutes` is
-stopped. Keep the password somewhere other than this machine as well,
-such as a password manager: without it the copy cannot be read.
+a copy every `interval_minutes`, at low CPU priority; restic, which reads
+and writes most of the data, also runs at low disk priority on macOS.
+When `gate` is set, the monitor runs that command first and makes the
+copy only when it exits 0; otherwise it tries again at its next round,
+about five minutes later. A scheduled copy that takes longer than
+`timeout_minutes` is stopped; a copy run by hand has no time limit. Keep
+the password somewhere other than this machine as well, such as a
+password manager: without it the copy cannot be read.
 
 When a scheduled copy fails, bay raises a docket alert, and clears it
-when a copy is next made. `bay doctor` warns when the last copy failed,
-had warnings, or is more than three intervals old. A file that cannot be
+when a copy is next made. An alert cleared by hand is raised again at
+the next failure. Bay raises the same alert when the gate command has
+held every copy and none has been made for three intervals. `bay doctor`
+warns when the last copy failed, had warnings, or is more than three
+intervals old, and says when the gate command has been holding copies. A file that cannot be
 read, or that is removed while the copy is made, is left out with a
 warning, and the copy is still made. `bay backup status` lists the
 warnings.
@@ -1021,7 +1031,8 @@ bay recover
 ```
 
 Name the repository with the flags, as above, rather than writing bay's
-config first. `bay backup restore` refuses when a file it would write
+config first. No copy is made while the restore runs, and `bay backup
+restore` does not start the monitor; `bay recover` does. `bay backup restore` refuses when a file it would write
 over changed after the copy was made, and lists those files; `--force`
 writes over them. Files here that the copy does not hold are kept.
 

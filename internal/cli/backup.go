@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -200,7 +201,7 @@ func runBackup(ctx context.Context, out io.Writer, scheduled bool) error {
 		if err == nil {
 			if err = gate(ctx, cfg.Gate); errors.Is(err, errHeld) {
 				// The monitor tries again at its next round.
-				return nil
+				return recordHeld(dataDir, cfg, time.Now())
 			}
 		}
 		var cancel context.CancelFunc
@@ -211,6 +212,7 @@ func runBackup(ctx context.Context, out io.Writer, scheduled bool) error {
 	now := time.Now()
 	st, _ := backup.ReadStatus(dataDir)
 	st.LastAttempt = now
+	st.HeldSince = time.Time{}
 	_ = backup.WriteStatus(dataDir, st)
 
 	var res backup.Result
@@ -228,7 +230,7 @@ func runBackup(ctx context.Context, out io.Writer, scheduled bool) error {
 		}
 		st.LastError = err.Error()
 		if scheduled {
-			st.AlertID = raiseBackupAlert(st)
+			st.AlertID = raiseBackupAlert(st.AlertID, "bay backup failed: "+st.LastError+" (run `bay backup` to see it)")
 		}
 		_ = backup.WriteStatus(dataDir, st)
 		return err
@@ -298,23 +300,84 @@ func gate(ctx context.Context, command []string) error {
 	return nil
 }
 
-// raiseBackupAlert tells docket that the scheduled copy failed, once for
-// each run of failures, and returns the alert's ID.
-func raiseBackupAlert(st backup.Status) string {
-	if st.AlertID != "" || !usesOwnState() {
-		return st.AlertID
+// recordHeld records that the gate command held a scheduled copy at now.
+// Once no copy has been made for three intervals, it raises a docket
+// alert, as a failure does.
+func recordHeld(dataDir string, cfg config.BackupConfig, now time.Time) error {
+	st, _ := backup.ReadStatus(dataDir)
+	if st.HeldSince.IsZero() {
+		st.HeldSince = now
 	}
-	id, err := runDocket("alert", "bay backup failed: "+st.LastError+" (run `bay backup` to see it)")
+	st.LastHeld = now
+	if heldTooLong(st, cfg.EffectiveInterval(), now) {
+		st.AlertID = raiseBackupAlert(st.AlertID, fmt.Sprintf("bay backup: the gate command has held every copy since %s; the last copy was made %s", st.HeldSince.Local().Format(time.DateTime), lastCopyText(st)))
+	}
+	return backup.WriteStatus(dataDir, st)
+}
+
+// heldTooLong reports whether the gate command has held copies while no
+// copy was made for three intervals.
+func heldTooLong(st backup.Status, interval time.Duration, now time.Time) bool {
+	if st.HeldSince.IsZero() {
+		return false
+	}
+	since := st.LastSuccess
+	if since.IsZero() || st.HeldSince.Before(since) {
+		since = st.HeldSince
+	}
+	return now.Sub(since) > 3*interval
+}
+
+func lastCopyText(st backup.Status) string {
+	if st.LastSuccess.IsZero() {
+		return "never"
+	}
+	return "at " + st.LastSuccess.Local().Format(time.DateTime)
+}
+
+// docketRun runs docket, and alertsOn reports whether bay raises docket
+// alerts; tests replace both.
+var (
+	docketRun = runDocket
+	alertsOn  = usesOwnState
+)
+
+// raiseBackupAlert raises a docket alert with text, unless the alert that
+// id names is still open, and returns the ID of the alert that is open.
+// An alert cleared by hand is raised again at the next failure.
+func raiseBackupAlert(id, text string) string {
+	if !alertsOn() {
+		return id
+	}
+	if id != "" && alertOpen(id) {
+		return id
+	}
+	newID, err := docketRun("alert", text)
 	if err != nil {
 		return ""
 	}
-	return id
+	return newID
+}
+
+// alertOpen reports whether the desk's alert id is still open. When
+// docket cannot say, the alert is taken to be open.
+func alertOpen(id string) bool {
+	out, err := docketRun("ids", docket.RootItem, "alerts")
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, id+":") {
+			return true
+		}
+	}
+	return false
 }
 
 // clearBackupAlert clears the alert raiseBackupAlert raised.
 func clearBackupAlert(id string) {
-	if usesOwnState() {
-		_, _ = runDocket("clear", id, "bay backup made a copy")
+	if alertsOn() {
+		_, _ = docketRun("clear", id, "bay backup made a copy")
 	}
 }
 
@@ -353,6 +416,9 @@ func newBackupRestoreCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "restore",
 		Short: "Put a copy made by bay backup back on this machine",
+		// The monitor would make scheduled copies, and write bay's record,
+		// while the restore puts both back. `bay recover` starts it.
+		Annotations: map[string]string{noMonitorAutostartAnnotation: "true"},
 		Long: `Put a copy made by ` + "`bay backup`" + ` back on this machine: bay's config
 and data folders, docket's state and the agent conversations, at the
 paths they were copied from. Then make each open bay's checkout again:
