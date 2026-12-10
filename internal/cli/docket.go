@@ -327,6 +327,74 @@ func waitingBays(windows map[string][]string, marks *tmuxMarks) map[string]bool 
 	return waiting
 }
 
+// busyAgents is what the records Claude Code keeps say about which
+// agents are in the middle of a turn.
+type busyAgents struct {
+	bays  map[string]bool // the bays, as dock/bay, with such an agent in one of their windows
+	panes map[string]bool // the panes, by tmux pane id, in which such an agent runs
+}
+
+// readBusy reads which Claude Code processes in the windows of bays are
+// in the middle of a turn.
+func readBusy(windows map[string][]string) busyAgents {
+	return busyIn(windows, runningRecords())
+}
+
+// busyIn works out busyAgents from records. A window and a pane are each
+// matched by their id alone, which tmux keeps for their life whatever
+// session they are in.
+func busyIn(windows map[string][]string, records []processRecord) busyAgents {
+	busy := busyAgents{bays: map[string]bool{}, panes: map[string]bool{}}
+	for _, rec := range records {
+		if rec.Status != "busy" {
+			continue
+		}
+		_, place, ok := strings.Cut(rec.Tmux, ":")
+		window, pane, _ := strings.Cut(place, ".")
+		if !ok || window == "" {
+			continue
+		}
+		if pane != "" {
+			busy.panes[pane] = true
+		}
+		for ref, ids := range windows {
+			for _, id := range ids {
+				if _, w, _ := strings.Cut(id, "\t"); w == window {
+					busy.bays[ref] = true
+				}
+			}
+		}
+	}
+	return busy
+}
+
+// runningRecords returns the records Claude Code keeps, in each login
+// folder, for its processes that still run. A record whose process has
+// ended is left behind when Claude Code does not exit cleanly.
+func runningRecords() []processRecord {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	files, _ := filepath.Glob(filepath.Join(home, ".claude*", "sessions", "*.json"))
+	var records []processRecord
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var rec processRecord
+		if json.Unmarshal(data, &rec) != nil || rec.PID <= 0 {
+			continue
+		}
+		if err := syscall.Kill(rec.PID, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+			continue
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
 // waiting is waitingBays for the bays of b, and also the bays in which a
 // Claude that took a conversation over waits for the person to let it go on.
 func (b *bayWindows) waiting(marks *tmuxMarks) map[string]bool {
@@ -1274,8 +1342,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 	sidebar.SetMissing(missingBays(items))
 	var windows bayWindows
 	marks := readTmuxMarks()
+	busy := readBusy(windows.load())
 	sidebar.SetWaiting(windows.waiting(marks))
-	sidebar.SetPanes(windows.paneFacts(marks, time.Now()))
+	sidebar.SetPanes(windows.paneFacts(marks, busy.panes, time.Now()))
+	sidebar.SetBusy(busy.bays)
 	sidebar.SetStates(windows.states)
 	sidebar.SetBlocks(windows.blocks)
 	// The marks are kept in a file so that they outlast the list. A mark
@@ -1743,8 +1813,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 				flash("the right side showed " + session + "; it shows the item's window again")
 			}
 			marks := readTmuxMarks()
+			busy := readBusy(windows.load())
 			changed := sidebar.SetWaiting(windows.waiting(marks))
-			changed = sidebar.SetPanes(windows.paneFacts(marks, time.Now())) || changed
+			changed = sidebar.SetPanes(windows.paneFacts(marks, busy.panes, time.Now())) || changed
+			changed = sidebar.SetBusy(busy.bays) || changed
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
 			// The list starts on the row the right side showed before. At

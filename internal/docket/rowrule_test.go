@@ -50,6 +50,20 @@ func TestABayRowMarksFollowTheBaysOwnState(t *testing.T) {
 	if got := StandBay(item, "d/b1", Facts{Waiting: map[string]bool{"d/b1": true}}); got.Mark != MarkNeedsYou {
 		t.Errorf("a waiting session: mark %v", got.Mark)
 	}
+	for _, state := range []string{"", "pr", "ci", "merged", "review", "stacked"} {
+		got := StandBay(item, "d/b1", Facts{States: map[string]string{"d/b1": state}, Busy: map[string]bool{"d/b1": true}})
+		if got.Mark != MarkWorking || !strings.HasPrefix(got.Why, "its agent is in the middle of a turn") {
+			t.Errorf("a busy agent in state %q: mark %v, %q", state, got.Mark, got.Why)
+		}
+	}
+	busy := Facts{States: map[string]string{"d/b1": "building"}, Busy: map[string]bool{"d/b1": true}}
+	if got := StandBay(item, "d/b1", busy); got.Why != stateMeaning("building") {
+		t.Errorf("a busy agent that is building: %q", got.Why)
+	}
+	busy = Facts{States: map[string]string{"d/b1": "judging"}, Busy: map[string]bool{"d/b1": true}}
+	if got := StandBay(item, "d/b1", busy); got.Mark != MarkNeedsYou {
+		t.Errorf("a busy agent that is judging: mark %v", got.Mark)
+	}
 }
 
 func TestABayRowOfAClosedItemShowsNoMark(t *testing.T) {
