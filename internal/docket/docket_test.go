@@ -768,6 +768,13 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 	if f.ran(`bind-key -T docket MouseDown1Pane select-pane -t = \; send-keys -M`) != 1 {
 		t.Errorf("the mouse press is not bound to both commands: %v", f.calls)
 	}
+	// A drag over the record window, when its program asked for presses
+	// only, starts copy mode in the right pane; any other drag is passed on.
+	drag := "bind-key -T docket MouseDrag1Pane if-shell -F -t = #{pane_at_left} send-keys -M " +
+		"if-shell -F -t '=_docket-aux:' '#{&&:#{==:#{window_name},record},#{!:#{||:#{pane_in_mode},#{mouse_button_flag},#{mouse_all_flag}}}}' 'copy-mode -M' 'send-keys -M'"
+	if f.ran(drag) != 1 {
+		t.Errorf("the mouse drag is not bound as %q: %v", drag, f.calls)
+	}
 	for _, c := range f.calls {
 		if c == "bind-key -T docket M-D if-shell -F #{client_last_session} switch-client -l detach-client" {
 			leaveBound = true
@@ -1233,7 +1240,8 @@ func TestParseKeysNamesKeysAndKeepsAnUnfinishedKeyForTheNextRead(t *testing.T) {
 		{"\x1b[A\x1bOB", "up down", ""},
 		{"é/", "é /", ""},
 		{"\x1b[<0;5;7M", "click:6:4", ""},
-		{"\x1b[<0;5;7m", "", ""}, // the button's release
+		{"\x1b[<0;5;7m", "release:6:4", ""},
+		{"\x1b[<2;5;7m", "", ""}, // another button's release
 		{"\x1b[<64;5;7M" + wheel, "wheelup wheeldown", ""},
 		{"\x1b[<2;5;7M\x1b[1;5C\x1bj", "", ""},                           // another button, another key, Option-j
 		{"\x1b[15~\x1b[20~\x1b[21~\x1b[24~\x1b[2~", "f5 f9 f10 f12", ""}, // Insert has no name

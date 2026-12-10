@@ -1383,6 +1383,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 				draw()
 				continue
 			}
+			// The list acts on a mouse press, so its release does nothing.
+			if strings.HasPrefix(key, "release:") {
+				continue
+			}
 			if key == "ctrl-c" {
 				// The view's tmux keys send keys to this pane, so the list
 				// keeps running.

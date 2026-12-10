@@ -1752,6 +1752,8 @@ Keys on a status page:
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
+| Click | Choose the question, trial, decision or alert under the mouse: a click on any line of its text chooses it. The page acts when the button is released where it was pressed |
+| Drag | In the docket view: select text, as in any tmux pane. Releasing the button copies the selection as tmux does in any pane: to its paste buffer, and to the system clipboard when tmux's `set-clipboard` option allows. A drag chooses nothing |
 
 `bay docket status <item> --closing` shows what closing an item would
 ignore: its open questions and trials in full.
