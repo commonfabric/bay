@@ -907,9 +907,11 @@ original and when its item closes; longer conversations are fine.
 
 Start a session for a docket item: create its bay, without leaving the
 current window, and start an agent that begins from the item's record.
-The agent says where the work stands and continues it, asking Mike only for
-a design decision the record does not settle, a trial, or a blocker. On an
-area, the agent is told to follow `~/.config/agent-instructions/area-session.md`
+The agent is told to say where the work stands and continue it: to make
+ordinary decisions itself, record the questionable ones with `docket
+decided`, and ask Mike only for a design decision the record does not
+settle, a trial, or a problem that blocks the work.
+On an area, the agent is told to follow `~/.config/agent-instructions/area-session.md`
 when that file exists, and gets the item's instruction otherwise.
 
 ```
@@ -1165,12 +1167,16 @@ separate `docket` tool on the left, and on the right the bay window of the
 item chosen in the list. It is a view for the person at the terminal. An
 agent has no reason to run it, and must not type into the windows it shows.
 It reads docket's files and bay's manifest. It changes an item's level
-when the person presses `>` or `<`, moves an item among its siblings
+when the person presses `>` or `<`, runs `docket promote`, `docket keep`
+or `docket drop` when the person reviews an idea or paused item on an
+area's status page, moves an item among its siblings
 when the person presses `[` or `]`, closes an item or a bay when the
 person presses `x` or `X`, reopens a closed item on `R`, makes a
 follow-up item on `N`, and starts a session for an item, as `bay start`
 does, when the person presses `S`. It keeps its marks and hotlist in
-docket's root item folder (`items/_root/marks.json` and `hotlist.json`),
+docket's root item folder (`items/_root/marks.json`, `hotlist.json`,
+`hotlist-place.json`, and `reminders-dismissed.json` for the reminders
+the person dismissed),
 and the list's width in bay's data folder. The root of docket's tree is the
 item `_root`; the list's first row, the desk, stands for it. An item that
 `docket rename` renamed keeps its old names in `aliases` in its
@@ -1182,7 +1188,9 @@ row; the status page of `_root` lists them.
 
 Each item's row begins with one mark that says who has the next move:
 `▶` needs the person, `●` an agent is working, `‖` waits on something
-outside, `✓` done and landing, `○` idle, `·` no bay. The view works the
+outside, `✓` done and landing, `○` idle, `▷` no bay (yours to start).
+A closed item shows `■`, and a half-closed one `⊡` (or `▶` when its bay
+needs the person). The view works the
 mark out from docket's questions, trials, holds and work state, from each
 bay's lifecycle state (`bay state`), and from bay's waiting mark on the
 bay's window. Keeping `bay state` current is what makes a row read `✓`
@@ -1283,17 +1291,15 @@ run for the area first checks, from the session as found afresh, whether
 that message arrived, and gives it only when it can tell it did not. A
 stopped message sent more than ten minutes ago is never given. The
 status page reads that log. It refuses while
-`~/.config/agent-instructions/area-session.md` is missing. The person runs
-it with `t` on an area's status page; docket runs it with `--from docket`
-for `docket report` when the area has `--start-on-report on`.
+`~/.config/agent-instructions/area-session.md` is missing. Docket runs it
+with `--from docket` for `docket report` when the area has
+`--start-on-report on`.
 
 An area's session follows that file. It reads the reports items send it
 with `docket reports <area>`, and marks each one with
 `docket handled <area> <id> "<what was done>"`. An item's session tells its
 area about something that needs it, such as being ready for review or
-stalled, with `docket report <item> "<text>"`. These docket commands, and
-`--start-on-report`, need a docket that has them; until docket's
-`area-reports` branch lands, the installed docket rejects them.
+stalled, with `docket report <item> "<text>"`.
 
 #### `bay docket check [dock/bay...] [--show] [--force]`
 

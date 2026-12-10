@@ -34,6 +34,8 @@ The docket view shows this page on its right side. In a terminal the page
 stays open and follows docket's changes. j and k choose an entry under
 "Needs you"; d dismisses a decision made without you, r reverses it, y
 accepts a trial, r on a trial says what to change, and c clears an alert.
+On an area's page, under Review, p promotes an idea or paused item, l
+keeps it, x drops it, and y does what is recommended.
 o shows the item's whole record. Without a terminal the page is printed.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -97,9 +99,8 @@ func findInBays(item docket.Item, missing, open map[string]bool, blocks map[stri
 }
 
 // statusPage builds the status page of the named item from docket's
-// files, bay's state file and tmux. sent is the message this page last
-// gave to the session of its area, if any.
-func statusPage(stateDir, name string, width int, closing bool, sent tellStatus) (docket.Page, error) {
+// files, bay's state file and tmux.
+func statusPage(stateDir, name string, width int, closing bool) (docket.Page, error) {
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
 		return docket.Page{}, err
@@ -132,7 +133,7 @@ func statusPage(stateDir, name string, width int, closing bool, sent tellStatus)
 	if closing {
 		return docket.ClosingPage(src, name, width)
 	}
-	src.Session = pageSessionLines(stateDir, items, name, sent)
+	src.Session = pageSessionLines(stateDir, items, name)
 	return docket.StatusPage(src, name, width)
 }
 
@@ -217,7 +218,7 @@ func runStatus(name string, closing bool) error {
 	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
-		page, err := statusPage(stateDir, name, 100, closing, tellStatus{})
+		page, err := statusPage(stateDir, name, 100, closing)
 		if err != nil {
 			return err
 		}
@@ -235,15 +236,6 @@ func runStatus(name string, closing bool) error {
 	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
 	view := docket.NewPageView(name)
-	tells := pageTells(stateDir, name, closing)
-	view.SetTells(tells)
-	// sent is the message this page last gave to the area's session. What
-	// came of it is read from the status bay docket tell writes.
-	var sent tellStatus
-	// offered is the message not given that t offers again. What is sent
-	// from the line t opens takes its place, under its id.
-	var offered tellStatus
-	continued := map[string]bool{}
 	// In the docket view the page's bar shows its keys only while the
 	// keyboard is on the right side, so the page asks for reports of the
 	// pane gaining and losing the keyboard.
@@ -263,17 +255,11 @@ func runStatus(name string, closing bool) error {
 	// at the next change.
 	build := func() {
 		width, _ := size()
-		page, err := statusPage(stateDir, name, width, closing, sent)
+		page, err := statusPage(stateDir, name, width, closing)
 		if err != nil {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}
 		view.SetPage(page)
-		if tells {
-			area := docket.Renamed(name, pageRenames(stateDir))
-			continueStopped(area, continued)
-			offered = pageMessages(area, sent, time.Now()).Offered
-			view.SetUnsent(offered.Text)
-		}
 	}
 	last := ""
 	draw := func() {
@@ -321,6 +307,16 @@ func runStatus(name string, closing bool) error {
 		return true
 	}
 
+	// toListPane moves the keyboard to the view's list.
+	toListPane := func() bool {
+		dv, err := newDocketView()
+		if err != nil {
+			return false
+		}
+		_, err = realTmux("select-pane", "-t", dv.ListTarget())
+		return err == nil
+	}
+
 	keys := make(chan string, 64)
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
@@ -343,16 +339,34 @@ func runStatus(name string, closing bool) error {
 			switch view.Key(key) {
 			case docket.PageRun:
 				req := view.Request()
-				if out, err := runDocket(req.Args...); err != nil {
+				out, err := runDocket(req.Args...)
+				if err != nil {
 					view.SetNotice("docket " + req.Args[0] + ": " + out)
 				} else if req.Tell {
 					view.SetNotice(tellSession(tellBay(req.Entry), tellLine(req.Entry, tellVerb(req.Args)), findSessionPane, realTmux))
+				} else if req.Done != "" {
+					view.SetNotice(req.Done)
 				}
 				build()
+				// The entry acted on may have left the page, and the keys
+				// typed while docket ran, the session was told and the page
+				// was built were meant for the page that was drawn.
+				if focus, quit := discardTyped(keys); quit {
+					return nil
+				} else if focus != "" {
+					view.SetFocused(focus == "focus-in")
+				}
 			case docket.PageGo:
 				item := view.Request().Item
 				if !toList([]string{"F12", "@"}, []string{"-l", item}, []string{"Enter"}) {
 					view.SetNotice("this page is not in the docket view; " + item + " is the item to go to")
+				}
+			case docket.PageClose:
+				item := view.Request().Item
+				// The list asks how to close the item, so the keyboard
+				// moves there.
+				if !toList([]string{"F12", "%"}, []string{"-l", item}, []string{"Enter"}) || !toListPane() {
+					view.SetNotice("this page is not in the docket view; close " + item + " from the list with x")
 				}
 			case docket.PageTree:
 				if !toList([]string{"F12", "!"}) {
@@ -366,22 +380,6 @@ func runStatus(name string, closing bool) error {
 				width, _ := size()
 				out, _ := runDocket("show", name)
 				view.ShowRecord(plainLines(out, width-2))
-			case docket.PageTell:
-				// The message is given by a process of its own, so that
-				// the page's ending, as when another row is chosen, does
-				// not stop it part-way.
-				area := docket.Renamed(name, pageRenames(stateDir))
-				text := view.Request().Text
-				id := offered.ID
-				if id == "" || offered.Area != area {
-					id = newTellID()
-				}
-				sent = tellStatus{ID: id, Area: area, Text: text, From: fromMike, At: time.Now().Unix()}
-				if err := sendTell(area, text, sent.ID, fromMike); err != nil {
-					sent.Done, sent.Note = true, "bay docket tell could not be started: "+err.Error()
-				}
-				areaSessions.forget(area)
-				build()
 			}
 		case <-resized:
 			build()
@@ -401,4 +399,24 @@ func inDocketView() bool {
 	}
 	out, err := realTmux("display-message", "-p", "-t", pane, "#{session_name}")
 	return err == nil && strings.TrimSpace(out) == docket.AuxSession
+}
+
+// discardTyped empties keys of what was typed while a command ran, so that
+// no key acts on a page that was not drawn when it was typed. It returns
+// the last change of focus among them, "focus-in" or "focus-out", or "",
+// and whether one of them ends the page.
+func discardTyped(keys <-chan string) (focus string, quit bool) {
+	for {
+		select {
+		case key, ok := <-keys:
+			switch {
+			case !ok || key == "ctrl-c":
+				return focus, true
+			case key == "focus-in" || key == "focus-out":
+				focus = key
+			}
+		default:
+			return focus, false
+		}
+	}
 }

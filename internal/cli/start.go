@@ -343,8 +343,9 @@ func startedBay(output string) string {
 func startPrompt(item string) string {
 	return fmt.Sprintf("Take over the docket item %s. Run `docket show %s` and start from its record: "+
 		"State says where the work stands, History how it got there, and Handoff what an earlier session or conversation left for you, if there was one. "+
-		"Begin by saying in a few lines where it stands and what you would ask first. "+
-		"Unless the record says the work is approved, this is a design discussion: do not build anything yet.", item, item)
+		"Say in a few lines where it stands, then continue the work. "+
+		"Make ordinary decisions yourself and record the questionable ones with `docket decided`. "+
+		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item)
 }
 
 // areaRoleFile is the role every area's session follows.

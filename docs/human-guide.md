@@ -319,8 +319,10 @@ when that is a goal, unless `--under <item>` or `--top` is given.
 #### Starting a session for an item
 
 `bay start <item>` creates a bay for an open item or area that has no
-primary bay, and starts an agent that begins from the item's record.
-An agent started on an area is told to follow the role in
+primary bay, and starts an agent that begins from the item's record. The
+agent is told to say where the work stands, continue it, and ask you only
+for a design decision the record does not settle, a trial, or a problem
+that blocks it. An agent started on an area is told to follow the role in
 `~/.config/agent-instructions/area-session.md`; while that file is missing,
 it gets an item's first instruction and `bay start` says so. The
 window you are in stays. It also works for an item whose last bay was
@@ -672,11 +674,13 @@ can be started in it. The close is never forced. `F` and `D` in the view, or
 `docket close --keep-bays`, close the item and keep its bays.
 
 A closed item with a bay left is half-closed. Its row stays in its place
-at any level, as `◐ name  41 commits`. The reasons are uncommitted files,
+at any level, as `⊡ name  41 commits`: `⊡` (closing) in the mark column,
+the name dim as a closed item's, and why a bay is left. A closed item
+with nothing left is marked `■` (closed). The reasons are uncommitted files,
 commits not merged, ignored files, old commits, `no log`, `PR open`, `session working`, `kept by you`,
 `closing`, `check failed`, and `not cleaned up` for an item closed before
 bay closed items' bays. Uncommitted files, ignored files, unmerged commits and old commits need you:
-the row starts with `▶` and `r` stops there. The item's page
+the mark column shows `▶` in place of `⊡` (on an area, `▶` follows its name) and `r` stops there. The item's page
 (`bay docket status <item>`) names each uncommitted file, ignored file and
 old commit on a line of its own. `docket reopen` stops the cleanup. `x` on such a row closes the
 bay as it was shown: a change since then, or a window that is not shown to
@@ -1474,7 +1478,9 @@ session:
   | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` |
   | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
   | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
-  | dim `·` | No bay | Nobody is working on it |
+  | dim `▷` | No bay | Nobody has started it: yours to start |
+  | dim `⊡` | Closing | The item is closed and a bay of it is left; the reason follows the name |
+  | dim `■` | Closed | Listed while `c` shows the items closed in the last 14 days |
 
   Only `▶` is drawn in a strong colour, so that the rows that need you
   stand out. The lifecycle states are the ones a bay's session sets with `bay state`.
@@ -1511,7 +1517,12 @@ session:
   | red `✗2` on the desk's row | `docket doctor` finds two problems in docket's files; the status page for the whole tree lists them |
   | amber `▁` `▃` `▅`, red `▇` | You could advance the item, and nobody has worked on it for 2, 4, 8 or 16 weekdays |
   | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
-  | dim `(back)` | The item's level, when it is not front |
+  | violet `↺3h` | A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
+  | `▸ hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
+  | dim `(paused)` | The item's level, when it is not front |
+  | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
+  | dim `◇3 □2` on an area's row | The area holds three ideas and two paused items. The list shows them only at more levels (`a`) |
+  | yellow `↻2` on an area's row | Two of the area's ideas and paused items are due for review on its status page |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
 
   Rows show names: an item's or an area's row shows its name, the word that
@@ -1528,8 +1539,8 @@ session:
   keyboard is elsewhere. So only the pane that takes what you type shows
   its keys. This needs tmux's `focus-events` option to be on; with it
   off, both panes always show their keys. The line also says the list's mode only when that is not the default: `(fb)`
-  when the front and back levels are shown and `(fbs)` when shelved items
-  are shown too, a filter, a search (`/text 2 of 5`), or that every area
+  when paused and back items are shown and `(fbs)` when every level is
+  shown, ideas and shelved items too, a filter, a search (`/text 2 of 5`), or that every area
   is unfolded. At its right end it repeats what the desk's row says, so
   that it is seen wherever the list is scrolled: the dim `▶7` for the
   whole tree whenever some row needs you, and before it `▲1` and `✗2` in a
@@ -1583,6 +1594,46 @@ session:
   shows its status page.
   When `B` lists the one bay of an item and the cursor is on the item, the
   bay's row is shaded grey: it is the row that the right side shows.
+  The hotlist is a section of the list with a row of its own, `▾ hotlist`,
+  which is first below the desk unless you move it. Under that row come
+  the rows you pinned with `*`, numbered, and then up to three reminders:
+  items whose conversation waits on you, the longest wait first. When
+  there are more than three, a `+N more` row follows them; `Enter` or
+  `Space` there lists every reminder in place, and they fold back to three
+  when the cursor leaves them or you press the key again. `Space` or
+  `Enter` on the hotlist's own row folds the section to that one row,
+  which then shows its counts. `[` and `]` on that row move the section
+  past the row above or below it at the top of the tree. The right side
+  does not change while the cursor is on the hotlist's own row or on the
+  `+N more` row. The section is left out while it holds no row.
+
+  An item gets a reminder when all of these hold:
+  - an agent's turn ended in a session of one of its bays after your last
+    prompt in that session, and the list saw you type a prompt there (a
+    prompt sent while nobody watched the window, as one agent sends to
+    another, does not count). Or the item was made by the session of a
+    bay where the list saw you type (docket records that bay on the
+    item's `created` line in its log), and an agent's turn ended in a
+    session of the item's bays that has no prompt of yours;
+  - you typed no prompt in any of the item's bays since;
+  - an hour has passed since that end of turn, or four hours when one of
+    the item's bay windows was shown in a terminal after it, as when the
+    right side showed it;
+  - fewer than two weekdays have passed since it. After that the
+    conversation is left to the age mark, which an open goal at the
+    front level shows; an area, an item at another level and an item on
+    hold have no age mark, so their reminder simply ends.
+
+  A reminder goes away when you type a prompt in the item's bay, when you
+  dismiss it with `d` (until an agent's turn there ends again), when you
+  pin the item, when the item closes, or after two weekdays. The item's
+  row in the tree shows the same `↺` mark. An agent that ended its turn
+  to wait on something else, such as CI, gets a reminder too; dismiss it
+  with `d`. The
+  list reads the agents' transcripts every 15 seconds, so a reminder
+  appears or goes away within about that time. Reminders are not sent
+  anywhere outside the view.
+
   When the cursor is on a row of the hotlist, the row in the tree that `o`
   goes to has a dim grey background. When the cursor is on a row in the tree
   that is in the hotlist, its hotlist row has it. A row that is not in the
@@ -1609,9 +1660,9 @@ those first sections is cut short. The page of an item has, from the top:
   keys that answer it. A question asked with options shows the options
   docket stored for it, and says when a restate changed them. A question that leaves out a part `docket ask`
   wants is shown as it was asked, with a line that says what it lacks. The
-  questions that stop all work come first, then the oldest first. The
-  first three are whole. The others are listed by what they ask, and are
-  whole further down under "The other questions, whole";
+  questions that stop all work come first, then the oldest first. Every
+  open question is shown whole here, however many there are, and each
+  takes the keys that act on it;
 - **Acknowledge**: each major decision made without you, with what was
   decided, why, and the keys that let it stand or reverse it; then a line
   that counts the others. A decision is major when its session recorded
@@ -1646,6 +1697,16 @@ After "Try" the page has:
 - **A session stopped, with nothing asked of you**: one line for each
   child that is marked `▶` only because its session stopped and waits for
   input, with what its record says is left;
+- **Review**: when the area holds more than seven front goals, a line that
+  says so; then how many ideas and paused items it holds and how many are
+  due for review, and the first three that are due, the one reviewed
+  longest ago first. Each shows its title, why it matters (its Purpose),
+  the recommendation the area's session wrote with `docket recommend`,
+  and its keys. An idea is a placeholder for work not started; paused
+  work was started and stopped. An item is due when it has not been
+  reviewed since it became an idea or paused, or 28 days after its last
+  review. An area with no ideas, no paused items and no more than seven
+  front goals has no Review section;
 - **In this area**: counts of the items at every level, and the Purpose
   section of the area's record;
 - the items in progress, waiting outside and landing, the items that are
@@ -1662,7 +1723,7 @@ Keys on a status page:
 
 | Key | Action |
 |-----|--------|
-| `j` / `k` | Choose the next / previous question, trial or decision. With no entry to move to, scroll one line |
+| `j` / `k` | Choose the next / previous question, trial, decision or item under Review. With no entry to move to, scroll one line. Keys typed while docket runs for a key are dropped, so that none acts on the entry that takes the place of one that left the page |
 | `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
 | `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
 | `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
@@ -1670,11 +1731,14 @@ Keys on a status page:
 | `y` | On a trial: accept it (`docket answer <item> <id> accepted`). On a question that gives a recommendation, which the bar shows: accept it (`docket answer <item> <id> "Accepted the recommendation: ..."`) |
 | option's label, `n` | On a question asked with options (`docket ask --option a "<words>" --option b "<words>"`): after `a` and `Enter`, or `y`, the bar shows each option's label and words and waits for one key. The option's label records the answer with that option (`docket answer --option "<label>: <words>"`, with the words shown; docket refuses them if the question's options are no longer those words); `n` records that the answer chose none of them (`--no-option`); `Esc` records nothing and shows the answer in a notice. When the question is closed elsewhere first, or reworded so that its options change, nothing is recorded and a notice says so |
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
+| `p` | On an item under Review: promote it to the front (`docket promote`) |
+| `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
+| `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does, and the keyboard moves to the list: the list names its bays and what closing them loses, and `D` keeps them |
+| `y` | On an item under Review with a recommendation: do what it recommends. A recommendation to drop an item with bays goes to the list, as `x` does |
 | `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
-| `t` | On an area's page or the desk's: type a message to its session, as `bay docket tell` does. `Esc` gives up the line |
 
 `bay docket status <item> --closing` shows what closing an item would
 ignore: its open questions and trials in full.
@@ -1706,8 +1770,9 @@ handled:
     area session: waiting, active 4m ago
     3 reports
 
-`t` on the page, or `bay docket tell <area> "<text>"` anywhere, gives the
-session a message. It never closes a session:
+`bay docket tell <area> "<text>"` gives the session a message. Docket runs
+it for a report when the area has `--start-on-report on`. It never closes a
+session:
 
 - when Claude runs in a pane of the area's bay (in a surface of any
   type, or a pane split by hand), the message is typed into it, as an
@@ -1715,7 +1780,7 @@ session a message. It never closes a session:
   text, a pane in tmux's copy mode, input in any vim mode but insert
   mode, or a session showing a question. When several panes run Claude,
   the one in the surface named `agent` gets it;
-- when none runs, a session is started with your message: an agent in
+- when none runs, a session is started with the message: an agent in
   the area's bay, or a new bay in the dock `bay start` would offer;
 - the desk is told when its window exists, and started when it does not;
 - when bay cannot tell whether the area has a session (a pane that is
@@ -1723,29 +1788,23 @@ session a message. It never closes a session:
 
 An old session is told like any other; the page shows how long ago it was
 last active. To start afresh instead, close the old session by hand (for
-example `bay surface close agent --bay <bay>`), then press `t`.
+example `bay surface close agent --bay <bay>`), then tell it again.
 
 A message that begins with `/` or `!` is refused, because the session
 would run it as a command. So is a message with a control character or a
 line break.
 
-Each message is given by a `bay docket tell` process of its own, so
-choosing another row while it runs does not stop it. If that process is
-stopped part-way, the page starts it again. The new run checks whether
-the message arrived before giving it, so the message is not given
-twice. Messages to one area
-are given one at a time. Under the session's line the page shows what
-came of the last message, such as `message of 10:42: told the session in
-bay/b12`, or `message of 10:42 not given: ...; t types it again`. In that
-case `t` starts the line with the message, so it is not lost, and what you
-send from it takes that message's place. A message that may have arrived
-(`may not have arrived: ...`) is not offered again: look at the session
-first. The page also counts other messages of the last day that were not
-delivered; they are listed in `~/.local/share/bay/area-tell/<area>.log`. While the
-role file is missing, `t` sends nothing and says where the draft is.
+Messages to one area are given one at a time. When a `bay docket tell`
+is stopped part-way, the next one for the area first checks whether that
+message arrived, so a message is not given twice. Under the session's line
+the page shows what came of the last message, such as `message of 10:42:
+told the session in bay/b12`, or `message of 10:42 may not have arrived:
+...`. The page also counts other messages of the last day that were not
+delivered; they are listed in `~/.local/share/bay/area-tell/<area>.log`.
+While the role file is missing, `bay docket tell` sends nothing and says
+where the draft is.
 
-Reports need a docket that has the `report` command (on docket's
-`area-reports` branch until it lands). Items tell their area about something that needs it with `docket report
+Items tell their area about something that needs it with `docket report
 <item> "<text>"`; the area's session reads them with `docket reports
 <area>`. `docket set <area> --start-on-report on` makes each report run
 `bay docket tell` for the area, so that a session starts; it is off by
@@ -1808,20 +1867,22 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `u` | Unfold every area; `u` again puts the folds back as they were, dropping folds made in between. The areas above the cursor's row stay unfolded |
 | `/` | Search the names and titles of items and areas, and the bay on a bay's own row, in the levels shown, folded areas included. The cursor moves to the first match as you type and the right side stays as it is. `Enter` keeps the search, shows the cursor's row and makes `n` / `p` go between matches; `Esc` while typing puts the cursor and the folds back. A match in a folded area unfolds it. The line at the foot shows `/text 2 of 5`, and how many more matches the levels not shown hold. `n` and `p` wrap at the ends and say so. An item and its bay rows are one match. Matches are highlighted, a match in a title on the title line. `Esc` clears the search |
 | `F` | Filter the list by name, title or bay in the levels shown; an area that matches lists all its items. The right side stays as it is while you type. `Enter` keeps the filter and shows the cursor's row. `Esc` clears the filter and returns the cursor to the row the right side shows |
-| `>` / `<` | Move the item under the cursor one level away from the front / toward it. An item that leaves the levels shown leaves the list |
-| `x` | Close the item or area under the cursor: the lines above the foot name its bays and what goes. `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it; its bays are closed afterwards (see [Closing a docket item](#closing-a-docket-item)). `F` and `D` do the same and keep the bays. Esc gives up. When questions or trials are open, the right side lists each in full and `y` closes the item and withdraws them as ignored. On a half-closed item (`◐`), `x` names what closing its bays now would lose, and `y` closes them. An item or area with open items under it is not closed, at any depth and including items at levels not shown. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
+| `>` / `<` | `>` pauses a front item, and makes a paused item an idea (docket refuses an idea that has a bay or an open question); it moves an item on `back` to paused and one on `shelved` to idea. `<` brings an item on any other level to the front. An item that leaves the levels shown leaves the list |
+| `x` | Close the item or area under the cursor: the lines above the foot name its bays and what goes. `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it; its bays are closed afterwards (see [Closing a docket item](#closing-a-docket-item)). `F` and `D` do the same and keep the bays. Esc gives up. When questions or trials are open, the right side lists each in full and `y` closes the item and withdraws them as ignored. On a half-closed item (`⊡`), `x` names what closing its bays now would lose, and `y` closes them. An item or area with open items under it is not closed, at any depth and including items at levels not shown. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. On a bay's row, `x` then `y` closes the bay with `bay close`, which refuses a bay with uncommitted changes; a bay that no longer exists is taken off its item instead |
 | `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
 | `X` | On a bay's row, the same as `x`: the prompt names all that closing the bay loses, and `y` closes it only while the bay holds what was shown. `y` does nothing while the list is too small, or too narrow, to show all of it. When what it would lose cannot be checked, neither key closes the bay; the notice names the `bay close` command to run in a terminal, where `--force` closes it anyway |
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the cursor goes to the new bay's row, which an area has only while `B` shows all bays |
-| `*` | Add the row under the cursor to the end of the hotlist, the rows listed below the desk, or take it off. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
-| `1` to `9` | Go to that row of the hotlist. Numbers are positions, so they close up when a row leaves |
+| `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
+| `1` to `9` | Go to that pinned row of the hotlist, and unfold the hotlist when it is folded. Numbers are positions, so they close up when a row leaves |
+| `d` | On a row with a reminder (`↺`), in the hotlist or in the tree, dismiss the reminder. It comes back when an agent's turn in the item's bay ends again. Dismissals are kept in `items/_root/reminders-dismissed.json` in docket's folder |
+| `Enter`, `Space` on the hotlist's rows | On the hotlist's own row, fold or unfold the hotlist. On its `+N more` row, list every reminder, or only the first three |
 | `o` | On a row of the hotlist, go to the same row in its area. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On a row in an area that is in the hotlist, go to its row in the hotlist. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
-| `[` and `]` | In the hotlist, move the row up or down. On any other row, move the item up or down among the shown items under the same parent, by running `docket set <item> --before <sibling>` or `--after <sibling>`; an item does not move to another parent |
+| `[` and `]` | On a pinned row of the hotlist, move the row up or down. On the hotlist's own row, move the whole section past the row above or below it at the top of the tree; its place is kept in `items/_root/hotlist-place.json` in docket's folder. Reminders keep the order of how long they have waited. On any other row, move the item up or down among the shown items under the same parent, by running `docket set <item> --before <sibling>` or `--after <sibling>`; an item does not move to another parent |
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
-| `a` | Show more levels: front, then front + back, then front + back + shelved |
+| `a` | Show more levels: front, then front + paused + back, then every level, ideas and shelved too |
 | `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page, and so does the row of an item with more than one bay |
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
