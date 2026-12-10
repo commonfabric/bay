@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/commonfabric/bay/internal/backup"
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
@@ -196,6 +197,10 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 		default:
 			fmt.Fprintf(w, "[OK] %s\n", lowerFirst(formatMonitorStatusOneLine(assessment)))
 		}
+	}
+
+	if !checkBackup(w, eng.Config.Backup, bayPaths().DataDir, time.Now()) {
+		ok = false
 	}
 
 	if !ok {
@@ -423,4 +428,37 @@ func checkManifestConsistency(m *manifest.Manifest, cfg *config.Config) []string
 	}
 
 	return warnings
+}
+
+// checkBackup reports, when a backup repository is configured, whether
+// the last copy failed or is more than three intervals old. It returns
+// false when it warns.
+func checkBackup(w io.Writer, cfg config.BackupConfig, dataDir string, now time.Time) bool {
+	if !cfg.Enabled() {
+		return true
+	}
+	st, err := backup.ReadStatus(dataDir)
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "[WARN] backup: reading its status: %v\n", err)
+		return false
+	case st.LastError != "":
+		fmt.Fprintf(w, "[WARN] backup: the last copy failed: %s (run `bay backup` to see it)\n", st.LastError)
+		return false
+	case st.LastSuccess.IsZero():
+		fmt.Fprintln(w, "[WARN] backup: no copy has been made yet (run `bay backup init`, then `bay backup`)")
+		return false
+	case now.Sub(st.LastSuccess) > 3*cfg.EffectiveInterval():
+		held := ""
+		if !st.HeldSince.IsZero() {
+			held = fmt.Sprintf("; the gate command has held copies since %s", st.HeldSince.Local().Format(time.DateTime))
+		}
+		fmt.Fprintf(w, "[WARN] backup: the last copy is %s old%s\n", now.Sub(st.LastSuccess).Round(time.Minute), held)
+		return false
+	case len(st.Warnings) > 0:
+		fmt.Fprintf(w, "[WARN] backup: the last copy has warnings, such as: %s (run `bay backup status` to see all)\n", st.Warnings[0])
+		return false
+	}
+	fmt.Fprintf(w, "[OK] backup: last copy %s ago\n", now.Sub(st.LastSuccess).Round(time.Minute))
+	return true
 }

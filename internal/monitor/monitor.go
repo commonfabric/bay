@@ -28,6 +28,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/commonfabric/bay/internal/backup"
+	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
@@ -426,9 +428,31 @@ func (m *Monitor) CheckOnce() error {
 	if m.engine != nil && m.cycle%DescribeCheckCycles == 0 {
 		_ = m.engine.ReloadConfig()
 		m.dispatchDescribeWorkers(mf, time.Now().Unix())
+		m.dispatchBackupIfDue(time.Now())
 	}
 
 	return nil
+}
+
+// dispatchBackupIfDue starts a copy of bay's state when a repository is
+// configured and the last attempt is an interval old.
+func (m *Monitor) dispatchBackupIfDue(now time.Time) {
+	if m.engine == nil || m.engine.Config == nil || m.manifestPath == "" {
+		return
+	}
+	if backupDue(m.engine.Config.Backup, filepath.Dir(m.manifestPath), now) {
+		_ = m.engine.DispatchBackupWorker()
+	}
+}
+
+// backupDue reports whether a copy is due: a repository is configured and
+// the last attempt is an interval old.
+func backupDue(cfg config.BackupConfig, dataDir string, now time.Time) bool {
+	if !cfg.Enabled() {
+		return false
+	}
+	st, err := backup.ReadStatus(dataDir)
+	return err == nil && st.Due(now, cfg.EffectiveInterval())
 }
 
 // dispatchDescribeWorkers fires detached describe workers for eligible

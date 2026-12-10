@@ -51,6 +51,11 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Install restic
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq restic
+
       - name: Test
         run: go test ./... -race
 

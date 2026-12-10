@@ -19,6 +19,7 @@ bay recover        # rebuild docks/bays/surfaces after a reboot
 ## What it does
 
 - **Worktree lifecycle** — create, close, rename, and **tidy** (reset a merged worktree back to a clean base for reuse) bays backed by git worktrees or external directories. Safety checks on close (dirty files, unlanded commits). Each bay is an isolated checkout.
+- **Backup and restore** — `bay backup` copies bay's state, docket's state, the agents' conversations and each open bay's work not on its default branch to an encrypted restic repository every hour; `bay backup restore` puts it back on a new machine and remakes each bay's worktree, so `bay recover` can resume the agents there.
 - **Prepare steps** — repo-defined setup commands (install deps, build, warm caches) run in the background the moment a bay is created, so a fresh worktree is ready without blocking creation.
 - **Surface model** — each bay contains one or more **surfaces** (agent panes, shell panes, command panes, terminal editors). Bay tracks them all and recovers them after reboot. GUI editors open with `bay edit` but are not tracked as surfaces.
 - **Home checkout surfaces** — `bay home` and `--bay home` open shells, agents, editors, or command panes in the dock's canonical checkout without giving it worktree cleanup behavior.

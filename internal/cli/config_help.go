@@ -98,6 +98,20 @@ AUTO-DESCRIPTIONS (optional)
              "--ephemeral", "-c", "model_reasoning_effort=low",
              "-m", "gpt-6-luna", "-o", "{out}"]
 
+BACKUP (optional)
+
+  [backup]
+  repository = "gs:my-bucket:/bay"   # restic repository; unset = no copies
+  password_command = "security find-generic-password -s bay-backup -w"
+  interval_minutes = 60              # default: 60; the monitor makes the copies
+  paths = ["~/notes"]                # further files and folders to copy
+  restic = "restic"                  # default: restic on PATH
+  timeout_minutes = 120              # default: 120; a scheduled copy is stopped after this
+  gate = ["load-gate", "--check", "--label", "bay backup"]
+                                     # run before each scheduled copy; non-zero = wait
+  [backup.env]                       # added to restic's environment
+  GOOGLE_PROJECT_ID = "my-project"
+
 EXAMPLE MINIMAL CONFIG
 
   An empty file works — bay auto-detects agents and editors.

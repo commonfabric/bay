@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -22,6 +23,7 @@ type Config struct {
 	Docks            map[string]DockConfig   `toml:"docks,omitempty"`
 	Monitor          MonitorConfig           `toml:"monitor,omitempty"`
 	Describe         DescribeConfig          `toml:"describe,omitempty"`
+	Backup           BackupConfig            `toml:"backup,omitempty"`
 }
 
 // EditorConfig allows marking a custom editor as GUI.
@@ -462,6 +464,62 @@ func (d DescribeConfig) EffectiveCommand() []string {
 		src = DefaultDescribeCommand
 	}
 	return append([]string(nil), src...)
+}
+
+// BackupConfig configures the encrypted copy of bay's state that `bay
+// backup` writes and `bay backup restore` reads. See
+// docs/design/recover-on-another-host.md.
+type BackupConfig struct {
+	// Repository is the restic repository the copy goes to, such as
+	// "gs:my-bucket:/bay" or "/Volumes/Backup/bay". Empty turns the
+	// copy off.
+	Repository string `toml:"repository,omitempty"`
+	// PasswordCommand prints the repository's password, such as
+	// "security find-generic-password -s bay-backup -w".
+	PasswordCommand string `toml:"password_command,omitempty"`
+	// IntervalMinutes is how often the monitor makes a copy. Default 60.
+	IntervalMinutes int `toml:"interval_minutes,omitempty"`
+	// Paths are further files and folders to copy.
+	Paths []string `toml:"paths,omitempty"`
+	// Env is added to restic's environment, for the settings a storage
+	// service needs, such as GOOGLE_PROJECT_ID.
+	Env map[string]string `toml:"env,omitempty"`
+	// Restic is the restic program. Default "restic".
+	Restic string `toml:"restic,omitempty"`
+	// TimeoutMinutes bounds a scheduled copy, and the daily dropping of
+	// old copies. Default 120.
+	TimeoutMinutes int `toml:"timeout_minutes,omitempty"`
+	// Gate is a command run before each scheduled copy, such as a check
+	// of the machine's load. The copy is made when it exits 0, and is
+	// otherwise tried again at the monitor's next round.
+	Gate []string `toml:"gate,omitempty"`
+}
+
+// Enabled reports whether a repository is configured.
+func (b BackupConfig) Enabled() bool { return b.Repository != "" }
+
+// EffectiveInterval returns how often the monitor makes a copy.
+func (b BackupConfig) EffectiveInterval() time.Duration {
+	if b.IntervalMinutes <= 0 {
+		return time.Hour
+	}
+	return time.Duration(b.IntervalMinutes) * time.Minute
+}
+
+// EffectiveTimeout returns how long a scheduled copy may take.
+func (b BackupConfig) EffectiveTimeout() time.Duration {
+	if b.TimeoutMinutes <= 0 {
+		return 2 * time.Hour
+	}
+	return time.Duration(b.TimeoutMinutes) * time.Minute
+}
+
+// EffectiveRestic returns the restic program.
+func (b BackupConfig) EffectiveRestic() string {
+	if b.Restic == "" {
+		return "restic"
+	}
+	return b.Restic
 }
 
 // DefaultConfig returns an empty config with initialized maps.
