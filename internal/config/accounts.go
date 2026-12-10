@@ -12,8 +12,8 @@ import (
 type AccountConfig struct {
 	// Program is the agent program the login is for: "claude" or "codex".
 	Program string `toml:"program"`
-	// ConfigDir is the login's folder, such as "~/.claude2". A leading ~/
-	// is expanded.
+	// ConfigDir is the login's folder, such as "~/.claude2": an absolute
+	// path, or one that starts with ~/, which is expanded.
 	ConfigDir string `toml:"config_dir"`
 }
 
@@ -54,6 +54,9 @@ func (c *Config) AccountEnv(accountName, agentName string) (key, value string, e
 	}
 	p := accountPrograms[account.Program]
 	dir := filepath.Clean(ExpandPath(account.ConfigDir))
+	if !filepath.IsAbs(dir) {
+		return "", "", fmt.Errorf("account %q: config_dir %q is not an absolute path or one that starts with ~/", accountName, account.ConfigDir)
+	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return "", "", fmt.Errorf("account %q: its folder %s does not exist", accountName, dir)
 	}
@@ -76,8 +79,11 @@ func (c *Config) validateAccounts() []string {
 		if _, ok := accountPrograms[a.Program]; !ok {
 			errs = append(errs, fmt.Sprintf("account %q has program %q; it must be claude or codex", name, a.Program))
 		}
-		if a.ConfigDir == "" {
+		switch {
+		case a.ConfigDir == "":
 			errs = append(errs, fmt.Sprintf("account %q has no config_dir", name))
+		case !filepath.IsAbs(ExpandPath(a.ConfigDir)):
+			errs = append(errs, fmt.Sprintf("account %q has config_dir %q; give an absolute path, or one that starts with ~/", name, a.ConfigDir))
 		}
 	}
 	return errs

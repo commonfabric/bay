@@ -22,6 +22,7 @@ func TestAccountEnv(t *testing.T) {
 			"second": {Program: "claude", ConfigDir: "~/.claude2"},
 			"cx":     {Program: "codex", ConfigDir: "~/.codex"},
 			"gone":   {Program: "claude", ConfigDir: "~/.claude3"},
+			"rel":    {Program: "claude", ConfigDir: ".claude2"},
 		},
 	}
 	for _, tc := range []struct {
@@ -35,6 +36,9 @@ func TestAccountEnv(t *testing.T) {
 		{"nope", "claude", "", "", `account "nope" is not configured`},
 		{"cx", "claude", "", "", `account "cx" is a codex login, and agent "claude" runs "claude"`},
 		{"gone", "claude", "", "", "does not exist"},
+		// A relative folder would be read from wherever bay runs, and the
+		// agent starts in the worktree.
+		{"rel", "claude", "", "", `config_dir ".claude2" is not an absolute path`},
 	} {
 		key, value, err := c.AccountEnv(tc.account, tc.agent)
 		if tc.err != "" {
@@ -54,9 +58,10 @@ func TestValidateAccounts(t *testing.T) {
 		"ok":    {Program: "codex", ConfigDir: "~/.codex2"},
 		"bad":   {Program: "gemini", ConfigDir: "~/.gemini"},
 		"empty": {Program: "claude"},
+		"rel":   {Program: "claude", ConfigDir: ".claude2"},
 	}}
 	got := strings.Join(c.Validate(), "\n")
-	for _, want := range []string{`account "bad" has program "gemini"`, `account "empty" has no config_dir`} {
+	for _, want := range []string{`account "bad" has program "gemini"`, `account "empty" has no config_dir`, `account "rel" has config_dir ".claude2"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Validate() = %q, want %q", got, want)
 		}

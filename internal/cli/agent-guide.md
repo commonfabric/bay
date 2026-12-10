@@ -1356,12 +1356,15 @@ bay surface new agent claude --account second  # under a login from [accounts]
 `--account NAME` (agent only, also on `bay agent`, `bay new`, `bay start`
 and `bay spinoff`) starts the agent under a login named in the config's
 `[accounts]` table, each with a `program` (claude or codex) and a
-`config_dir`. Bay sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME` for it, leaves
-the variable unset when the folder is the program's default, and records
-the account on the pane, so recovery and `bay sf restore` start the pane
-under the same login. An account that is not configured, is for another
-program, or whose folder is missing is refused before anything is made.
-Without it the agent uses the program's default login. A surface's JSON
+`config_dir` (absolute, or starting with `~/`). Bay sets
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` for it, removes the variable when the
+folder is the program's default, and records the account on the pane, so
+recovery and `bay sf restore` start the pane under the same login. An
+account that is not configured, is for another program, or whose folder
+is not absolute or is missing is refused before anything is made.
+`bay spinoff --wait` refuses `--account`, since it starts no agent.
+Without `--account` the agent keeps what the tmux server's environment
+has: normally no such variable, so the program's default login. A surface's JSON
 then carries `"account": "second"`; the login its agent actually runs
 under is `session.login`.
 

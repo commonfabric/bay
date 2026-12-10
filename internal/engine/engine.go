@@ -388,7 +388,7 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 		if err != nil {
 			return manifest.Surface{}, err
 		}
-		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, agentCmd, env); err != nil {
+		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, unsetPrefix(env.unset)+agentCmd, env.set); err != nil {
 			return manifest.Surface{}, fmt.Errorf("starting the agent: %w", err)
 		}
 	case manifest.SurfaceTypeCmd:

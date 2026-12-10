@@ -110,25 +110,47 @@ func (e *Engine) agentEnv(agentName string) []string {
 	return env
 }
 
+// launchEnvironment is what an agent's start changes in the environment
+// it inherits from the tmux server: variables set, as KEY=VALUE, and
+// variables removed.
+type launchEnvironment struct {
+	set   []string
+	unset []string
+}
+
 // launchEnv returns the environment an agent starts with: its configured
 // environment, and, when account is not empty, the variable that selects
 // that login in place of the same variable in the agent's own
-// environment. The default login sets no variable.
-func (e *Engine) launchEnv(agentName, account string) ([]string, error) {
-	env := e.agentEnv(agentName)
+// environment. An account in the program's default folder removes the
+// variable, also when the tmux server has it. With no account the agent
+// keeps what it inherits.
+func (e *Engine) launchEnv(agentName, account string) (launchEnvironment, error) {
+	env := launchEnvironment{set: e.agentEnv(agentName)}
 	if account == "" {
 		return env, nil
 	}
 	key, value, err := e.Config.AccountEnv(account, agentName)
 	if err != nil {
-		return nil, err
+		return launchEnvironment{}, err
 	}
-	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, key+"=") })
-	if value != "" {
-		env = append(env, key+"="+value)
-		sort.Strings(env)
+	env.set = slices.DeleteFunc(env.set, func(kv string) bool { return strings.HasPrefix(kv, key+"=") })
+	if value == "" {
+		env.unset = []string{key}
+		return env, nil
 	}
+	env.set = append(env.set, key+"="+value)
+	sort.Strings(env.set)
 	return env, nil
+}
+
+// unsetPrefix renders the variables to remove as an `env -u` command
+// prefix, or "" when there are none. tmux's -e can set a variable but not
+// remove one.
+func unsetPrefix(unset []string) string {
+	if len(unset) == 0 {
+		return ""
+	}
+	return "env -u " + strings.Join(unset, " -u ") + " "
 }
 
 // checkAccount says why the agent agentName cannot start under account:
@@ -154,14 +176,19 @@ func (e *Engine) checkAccount(agentName, account string) error {
 // this line is typed into whatever interactive shell the pane happens to
 // be running. Only the value is quoted: quoting the whole KEY=VALUE word
 // would make the shell read it as a command name, not an assignment.
-func envPrefix(env []string) string {
-	parts := make([]string, 0, len(env))
-	for _, kv := range env {
+// Every value is quoted, so the shell expands nothing in it, as tmux's
+// -e does not.
+func envPrefix(env launchEnvironment) string {
+	var parts []string
+	for _, key := range env.unset {
+		parts = append(parts, "-u", key)
+	}
+	for _, kv := range env.set {
 		key, value, found := strings.Cut(kv, "=")
 		if !found || key == "" {
 			continue
 		}
-		parts = append(parts, key+"="+quoteArgs([]string{value})[0])
+		parts = append(parts, key+"="+shellQuoteAlways(value))
 	}
 	if len(parts) == 0 {
 		return ""

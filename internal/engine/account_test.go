@@ -83,8 +83,8 @@ func TestLaunchEnv_AccountReplacesAgentEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"CLAUDE_CONFIG_DIR=" + dir, "ZED=z"}; !slices.Equal(env, want) {
-		t.Errorf("launchEnv = %v, want %v", env, want)
+	if want := []string{"CLAUDE_CONFIG_DIR=" + dir, "ZED=z"}; !slices.Equal(env.set, want) || env.unset != nil {
+		t.Errorf("launchEnv = %+v, want set %v", env, want)
 	}
 
 	home := t.TempDir()
@@ -97,8 +97,21 @@ func TestLaunchEnv_AccountReplacesAgentEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"ZED=z"}; !slices.Equal(env, want) {
-		t.Errorf("default login: launchEnv = %v, want %v", env, want)
+	if want := []string{"ZED=z"}; !slices.Equal(env.set, want) || !slices.Equal(env.unset, []string{"CLAUDE_CONFIG_DIR"}) {
+		t.Errorf("default login: launchEnv = %+v, want set %v and CLAUDE_CONFIG_DIR removed", env, want)
+	}
+	// The pane's command removes the variable, which tmux's -e cannot.
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude", Account: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+		if c.Method == "RespawnPane" && len(c.Args) >= 3 && strings.HasPrefix(c.Args[2], "env -u CLAUDE_CONFIG_DIR claude") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("default login: no start began with env -u CLAUDE_CONFIG_DIR; calls=%+v", eng.Tmux.(*tmux.Mock).Calls)
 	}
 }
 
@@ -147,7 +160,7 @@ func TestRecover_Account(t *testing.T) {
 	if _, err := eng.Recover(); err != nil {
 		t.Fatal(err)
 	}
-	want := "env CLAUDE_CONFIG_DIR=" + dir + " claude"
+	want := "env CLAUDE_CONFIG_DIR='" + dir + "' claude"
 	for _, c := range mock.Calls {
 		if c.Method == "SendKeys" && len(c.Args) >= 2 && strings.HasPrefix(c.Args[1], want) {
 			return

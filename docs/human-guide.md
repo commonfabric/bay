@@ -870,7 +870,7 @@ it:
 ```toml
 [accounts.second]
 program = "claude"          # claude or codex
-config_dir = "~/.claude2"   # the login's folder; ~/ is expanded
+config_dir = "~/.claude2"   # the login's folder: absolute, or starting with ~/
 ```
 
 ```
@@ -886,13 +886,15 @@ two logins. Bay sets `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME`
 account on the pane. Every later start of that pane uses it: recovery
 after a tmux restart, and `bay sf restore` after a close. When the
 account's folder is the program's own default (`~/.claude`, `~/.codex`),
-bay leaves the variable unset, because Claude started with
-`CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there. With
-no `--account`, the agent uses the program's default login.
+bay starts the agent with the variable removed, because Claude started
+with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there.
+With no `--account`, the agent keeps whatever the tmux server's
+environment has: normally no such variable, and so the program's default
+login.
 
 Bay refuses, before it makes anything, an account that is not
 configured, one for another program than the agent runs, and one whose
-folder does not exist. `bay sf list` shows a pane's account as `ac=`, and
+folder is not an absolute path or does not exist. `bay sf list` shows a pane's account as `ac=`, and
 its JSON as `account`. The login an agent actually runs under, as its
 start hook reports it, is the pane's `session.login`.
 

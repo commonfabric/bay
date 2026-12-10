@@ -187,6 +187,9 @@ func (s spinoff) create(o spinoffOptions) error {
 	if err != nil {
 		return err
 	}
+	if o.Wait && o.Account != "" {
+		return fmt.Errorf("--account is for the agent, and --wait starts none; give --account to bay start when the item starts")
+	}
 	if !o.Wait {
 		if err := s.eng.CanStartAgent(o.Dock, o.Agent, o.Account); err != nil {
 			return err

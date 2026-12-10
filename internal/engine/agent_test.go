@@ -113,13 +113,15 @@ func TestEnvPrefix_QuotesValueNotAssignment(t *testing.T) {
 	// Quoting the whole word ('K=v') would make the shell treat it as a
 	// command name and the agent would never launch. The leading `env`
 	// keeps the line valid in fish, which rejects bare K=V assignments.
-	got := envPrefix([]string{"K=two words", "PLAIN=/tmp/x"})
-	want := `env K='two words' PLAIN=/tmp/x `
+	got := envPrefix(launchEnvironment{set: []string{"K=two words", "PLAIN=/tmp/x", "TILDE=a:~/b"}, unset: []string{"GONE"}})
+	// Every value is quoted, so the shell expands no ~ in it, as tmux's -e
+	// does not.
+	want := `env -u GONE K='two words' PLAIN='/tmp/x' TILDE='a:~/b' `
 	if got != want {
 		t.Errorf("envPrefix = %q, want %q", got, want)
 	}
-	if envPrefix(nil) != "" {
-		t.Errorf("envPrefix(nil) = %q, want empty", envPrefix(nil))
+	if got := envPrefix(launchEnvironment{}); got != "" {
+		t.Errorf("envPrefix of nothing = %q, want empty", got)
 	}
 }
 
@@ -186,7 +188,7 @@ func TestRecover_EnvReplayed(t *testing.T) {
 			continue
 		}
 		if strings.Contains(c.Args[1], "claude --continue") &&
-			strings.HasPrefix(c.Args[1], "env CLAUDE_CONFIG_DIR=/tmp/acct ") {
+			strings.HasPrefix(c.Args[1], "env CLAUDE_CONFIG_DIR='/tmp/acct' ") {
 			resumedWithEnv = true
 		}
 	}

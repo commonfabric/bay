@@ -67,9 +67,12 @@ with `--account` on every command that starts an agent: `bay new`,
 There is no dock default: the account belongs to the pane, so two agents
 in one bay can run under two logins. Claude's variable is
 `CLAUDE_CONFIG_DIR` and Codex's `CODEX_HOME`. When `config_dir` is the
-program's own default folder, the variable is left unset, because Claude
-started with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept
-there (measured 2026-11-30). Values run through `config.ExpandPath`, so
+program's own default folder, the agent starts with the variable removed
+(`env -u`, since tmux's `-e` can only set one), because Claude started
+with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there
+(measured 2026-11-30). `config_dir` must be absolute after `~/` is
+expanded: a relative one would be checked where bay runs and read where
+the agent starts. Values run through `config.ExpandPath`, so
 `~` works.
 
 **Why not `extends` profiles.** The obvious move is
@@ -98,7 +101,8 @@ Highest first:
 
 1. `--account` passed to the command that starts the pane
 2. `Surface.Account` stored in the manifest, for every later start
-3. nothing — no env injected; the agent uses the program's default login
+3. nothing — no env injected; the agent keeps what the tmux server's
+   environment has, normally the program's default login
 
 An account's variable takes the place of the same variable in the
 agent's own `env`.

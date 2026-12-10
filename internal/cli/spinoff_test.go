@@ -205,6 +205,8 @@ func TestSpinoffRefusalsChangeNothing(t *testing.T) {
 		"no such dock":           func(_ *spinoffFixture, o *spinoffOptions) { o.Dock = "nowhere" },
 		"agent without a prompt": func(_ *spinoffFixture, o *spinoffOptions) { o.Agent = "antigravity" },
 		"no session":             func(f *spinoffFixture, _ *spinoffOptions) { f.sessionID = "" },
+		"unknown account":        func(_ *spinoffFixture, o *spinoffOptions) { o.Account = "nope" },
+		"account with --wait":    func(_ *spinoffFixture, o *spinoffOptions) { o.Account, o.Wait = "nope", true },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
