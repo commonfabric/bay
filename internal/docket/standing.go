@@ -82,6 +82,7 @@ func (m Mark) Meaning() string {
 type Facts struct {
 	States  map[string]string               // the lifecycle state word the bay's session set
 	Waiting map[string]bool                 // the bay's session has stopped and waits for input
+	Busy    map[string]bool                 // an agent in one of the bay's windows is in the middle of a turn
 	Missing map[string]bool                 // the bay no longer exists
 	Blocks  map[string]*manifest.CloseBlock // why bay could not close the bay
 	Windows map[string]bool                 // bays that have a window
@@ -174,8 +175,9 @@ var lifecycle = func() map[string]Mark {
 //     (judging, trying), or a bay whose session has stopped and waits
 //     for input.
 //  4. An agent is working: a bay is building, answering or fixing main;
-//     or the primary bay has set no lifecycle state and docket's work
-//     state is running.
+//     an agent in one of the item's bays is in the middle of a turn,
+//     whatever its bay's lifecycle state; or the primary bay has set no
+//     lifecycle state and docket's work state is running.
 //  5. Waits on something outside: the item's work state is held, or its
 //     primary bay is stacked on unmerged work.
 //  6. Done and landing: the primary bay looks after an open PR, watches
@@ -261,6 +263,18 @@ func Stand(item Item, f Facts) Standing {
 	for _, ref := range bays {
 		if state := f.States[ref]; lifecycle[state] == MarkWorking {
 			s.Mark, s.Why = MarkWorking, stateMeaning(state)
+			return s
+		}
+	}
+	for _, ref := range bays {
+		if f.Busy[ref] {
+			s.Mark, s.Why = MarkWorking, "its agent is in the middle of a turn"
+			if len(bays) > 1 {
+				s.Why = "the agent in " + ref + " is in the middle of a turn"
+			}
+			if state := f.States[ref]; state != "" {
+				s.Why += "; the bay's state is " + stateMeaning(state)
+			}
 			return s
 		}
 	}

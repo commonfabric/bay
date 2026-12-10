@@ -51,6 +51,36 @@ func TestStandFollowsTheFirstRuleThatMatches(t *testing.T) {
 			Facts{States: map[string]string{"bay/b1": "stacked"}}, MarkOutside,
 			"waits on something outside: 📚 stacked on unmerged work"},
 		{"held by hand", Item{Work: "held"}, Facts{}, MarkOutside, "waits on something outside"},
+		{"a busy agent in a bay that looks after a PR", Item{Work: "running", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "pr"}, Busy: map[string]bool{"bay/b1": true}}, MarkWorking,
+			"an agent is working: its agent is in the middle of a turn; the bay's state is 🦚 looking after an open PR"},
+		{"a busy agent in a bay that watches CI", Item{Work: "ready", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "ci"}, Busy: map[string]bool{"bay/b1": true}}, MarkWorking,
+			"an agent is working: its agent is in the middle of a turn; the bay's state is 👀 watching CI"},
+		{"a busy agent in a bay that has merged", Item{Work: "ready", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "merged"}, Busy: map[string]bool{"bay/b1": true}}, MarkWorking,
+			"an agent is working: its agent is in the middle of a turn; the bay's state is 🪻 merged and doing follow-ups"},
+		{"a busy agent in a stacked bay", Item{Work: "ready", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "stacked"}, Busy: map[string]bool{"bay/b1": true}}, MarkWorking,
+			"an agent is working: its agent is in the middle of a turn; the bay's state is 📚 stacked on unmerged work"},
+		{"a busy agent in a bay with no state", Item{Work: "ready", Sites: bay},
+			Facts{Busy: map[string]bool{"bay/b1": true}}, MarkWorking, "an agent is working: its agent is in the middle of a turn"},
+		{"a busy agent in the second bay", Item{Work: "ready", Sites: two},
+			Facts{States: map[string]string{"bay/b1": "pr"}, Busy: map[string]bool{"bay/b2": true}}, MarkWorking,
+			"an agent is working: the agent in bay/b2 is in the middle of a turn"},
+		{"a bay that is building names its state over a busy agent", Item{Work: "ready", Sites: two},
+			Facts{States: map[string]string{"bay/b1": "pr", "bay/b2": "building"}, Busy: map[string]bool{"bay/b1": true}}, MarkWorking,
+			"an agent is working: 🧱 building"},
+		{"a question wins over a busy agent", Item{Work: "running", Sites: bay, Questions: []Question{{}}},
+			Facts{States: map[string]string{"bay/b1": "pr"}, Busy: map[string]bool{"bay/b1": true}}, MarkNeedsYou, "needs you: a question"},
+		{"a bay waiting for a judgement wins over a busy agent", Item{Work: "running", Sites: two},
+			Facts{States: map[string]string{"bay/b2": "judging"}, Busy: map[string]bool{"bay/b1": true}}, MarkNeedsYou,
+			"needs you: the session in bay/b2 is 🐤 waiting for the person to judge the result"},
+		{"a hold wins over a busy agent", Item{Work: "held", Sites: bay, Holds: []Hold{{On: "a review"}}},
+			Facts{States: map[string]string{"bay/b1": "pr"}, Busy: map[string]bool{"bay/b1": true}}, MarkOutside,
+			"waits on something outside: a review"},
+		{"a busy agent in a bay that is gone", Item{Work: "ready", Sites: bay},
+			Facts{Missing: map[string]bool{"bay/b1": true}, Busy: map[string]bool{"bay/b1": true}}, MarkNoBay, "no bay: nobody is working on it"},
 		{"a PR, though docket says running", Item{Work: "running", Sites: bay},
 			Facts{States: map[string]string{"bay/b1": "pr"}}, MarkLanding, "done and landing: 🦚 looking after an open PR"},
 		{"only the primary bay lands the item", Item{Work: "ready", Sites: two},
@@ -578,6 +608,26 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
 		"No bay works on this item.", "docket set images --remaining", "Nothing in the last 7 days."} {
 		if !strings.Contains(pageText(page), want) {
 			t.Errorf("the page of an empty item lacks %q:\n%s", want, pageText(page))
+		}
+	}
+}
+
+func TestAStatusPageSaysWhenABaysAgentIsInTheMiddleOfATurn(t *testing.T) {
+	src := statusState(t)
+	restart := src.Items["restart"]
+	restart.Questions, restart.Holds = nil, nil
+	src.Items["restart"] = restart
+	src.Facts.Busy = map[string]bool{"loom/b7": true}
+	page, err := StatusPage(src, "restart", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"● an agent is working: its agent is in the middle of a turn; the bay's state is 🦚 looking after an open PR",
+		"loom/b7: 🦚 pr, looking after an open PR; its agent is in the middle of a turn",
+	} {
+		if !strings.Contains(pageText(page), want) {
+			t.Errorf("the page lacks %q:\n%s", want, pageText(page))
 		}
 	}
 }

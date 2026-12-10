@@ -108,6 +108,7 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 	order, _ := docket.LoadRootOrder(stateDir)
 	var windows bayWindows
 	waiting := waitingBays(windows.load())
+	busy := busyBays(windows.windows)
 	name = docket.Renamed(name, docket.Renames(items))
 	// The page for the whole tree lists what docket doctor finds.
 	var problems []docket.DoctorFinding
@@ -126,7 +127,7 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,
-		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missing, Blocks: windows.blocks, Windows: open},
+		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Busy: busy, Missing: missing, Blocks: windows.blocks, Windows: open},
 		Now:       time.Now(),
 		Found:     findInBays(items[name], missing, open, windows.blocks),
 	}
