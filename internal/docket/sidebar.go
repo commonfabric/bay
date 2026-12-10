@@ -44,19 +44,27 @@ type Row struct {
 	Problems  int  // on the desk, the problems docket doctor finds in docket's files
 	Blocking  bool // an open question or trial holds up all work
 	Bays      []string
-	Bay       string // set on a row that stands for one bay of an item with several
-	Gone      bool   // none of the row's bays exists
-	Waiting   bool   // on a bay's row, the bay waits for the person
-	Empty     bool   // an area with no open items at any level
-	Age       int    // the item's level of age, 0 to 4
-	Inside    int    // a folded area: the items its fold hides, areas not counted
-	Hot       int    // the row's place in the hotlist, counted from 1; 0 when it is not in it
-	Half      bool   // the item is closed and a bay of it is left
-	Closed    bool   // the item is closed and nothing of it is left
-	Note      string // on a half-closed row, why the bay is left; on a closed row, when and how it closed
-	Left      string // on an open item, why its emptied bay could not be closed
-	HotRow    bool   // the row is the one in the hotlist, not the one in its area
-	Label     string // a bay's row: the name it shows for the bay
+	Bay       string   // set on a row that stands for one bay of an item with several
+	Gone      bool     // none of the row's bays exists
+	Waiting   bool     // on a bay's row, the bay waits for the person
+	Empty     bool     // an area with no open items at any level
+	Age       int      // the item's level of age, 0 to 4
+	Inside    int      // a folded area: the items its fold hides, areas not counted
+	Hot       int      // the row's place in the hotlist, counted from 1; 0 when it is not in it
+	Half      bool     // the item is closed and a bay of it is left
+	Closed    bool     // the item is closed and nothing of it is left
+	Note      string   // on a half-closed row, why the bay is left; on a closed row, when and how it closed
+	Left      string   // on an open item, why its emptied bay could not be closed
+	HotRow    bool     // the row is a copy in the hotlist, pinned or a reminder's, not the one in its area
+	HotHead   bool     // the hotlist's own row
+	Pinned    int      // on the hotlist's own row, how many rows are pinned
+	Reminded  int      // on the hotlist's own row, how many reminders it holds
+	Remind    int      // the level of the item's reminder, 1 to 3; 0 when it has none. On the hotlist's own row, the strongest
+	Wait      string   // on a reminder's row, how long the conversation has waited, as 3h
+	More      bool     // the row below the reminders that shows them all, or only the first MaxReminders
+	Hidden    int      // on the "+N more" row, how many reminders are past the first MaxReminders
+	Label     string   // a bay's row: the name it shows for the bay
+	Load      AreaLoad // on an area: its front goals, ideas and paused items, and how many are due for review
 	review    reviewLine
 }
 
@@ -70,6 +78,11 @@ type Sidebar struct {
 	renames     map[string]string // each old name of an item, and the item's name now
 	rootOrder   []string          // the order of the items at the top of the tree
 	hotlist     []string          // the names of the rows in the hotlist, in order
+	hotAfter    string            // the item at the top of the tree that the hotlist's section follows; "" when it comes first
+	reminders   []Reminder        // the conversations that wait on the person, the longest wait first
+	remindAt    time.Time         // the time the waits of the reminders are measured at
+	remindOpen  bool              // every reminder is listed, not only the first MaxReminders
+	dismiss     string            // the item whose reminder d asks to dismiss
 	sibling     SiblingMove
 	folded      map[string]bool
 	levels      int             // 0 front; 1 front and back; 2 every level
@@ -499,19 +512,20 @@ func (s *Sidebar) matches(item Item) bool {
 	return strings.Contains(text, strings.ToLower(s.filter))
 }
 
-// levelRank orders the levels: front 0, back 1, shelved and any other value 2.
+// levelRank orders the levels by which setting of Sidebar.levels shows
+// them: front 0, paused and back 1, idea, shelved and any other value 2.
 func levelRank(level string) int {
 	switch level {
 	case "front", "":
 		return 0
-	case "back":
+	case LevelPaused, "back":
 		return 1
 	}
 	return 2
 }
 
 // levelNames says which levels each setting of Sidebar.levels shows.
-var levelNames = []string{"front", "front + back", "front + back + shelved"}
+var levelNames = []string{"front", "front + paused + back", "every level"}
 
 // CollapsedWidth is the width of the sidebar's pane while it is collapsed.
 // A pane narrower than CollapsedBelow is drawn as collapsed.
@@ -527,7 +541,7 @@ func (s *Sidebar) rebuild() {
 	if s.cursor < len(s.rows) {
 		current = renamedRowKey(rowKey(s.rows[s.cursor]), s.renames)
 	}
-	hot := s.hotRows()
+	hot := s.hotSection()
 	tree, tally := s.tree(true)
 	// The desk row stands for the root item: its own entries, the alerts
 	// about the whole tree, and where every shown item stands.
@@ -541,15 +555,26 @@ func (s *Sidebar) rebuild() {
 		Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
 		Alerts: alerts, Problems: s.problems, Tally: tally}}
 	place := map[string]int{}
-	for k, r := range hot {
-		place[r.Name] = k + 1
+	for _, r := range hot {
+		if r.Hot > 0 {
+			place[r.Name] = r.Hot
+		}
+	}
+	remind := map[string]Reminder{}
+	for _, r := range s.shownReminders() {
+		remind[r.Item] = r
 	}
 	for k := range tree {
 		tree[k].Hot = place[tree[k].Name]
+		if r, ok := remind[tree[k].Name]; ok && tree[k].Bay == "" {
+			tree[k].Remind, tree[k].Wait = r.Level(s.remindAt), WaitText(s.remindAt.Sub(r.Since))
+		}
 	}
-	rows = append(rows, hot...)
 	rows = append(rows, s.reviewRows(root.BayRefs(), 0)...)
-	s.rows = append(rows, tree...)
+	split := s.hotPlace(tree)
+	rows = append(rows, tree[:split]...)
+	rows = append(rows, hot...)
+	s.rows = append(rows, tree[split:]...)
 	// The cursor stays on its row. When that row has left the list the
 	// cursor goes to the row the right side shows. When that has left
 	// too, the cursor goes to the first item a filter lists, or else to
@@ -584,6 +609,7 @@ func (s *Sidebar) rebuild() {
 // the levels and the folds show them.
 func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 	facts := s.Facts()
+	loads := AreaLoads(s.items, s.remindAt)
 	var walk func(parent string, depth int, inArea bool) ([]Row, Tally)
 	walk = func(parent string, depth int, inArea bool) ([]Row, Tally) {
 		var out []Row
@@ -604,7 +630,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				// the token for everything in it.
 				row := Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true, Bays: bays,
 					Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
-					Tally: areaTally}
+					Tally: areaTally, Load: loads[item.Name]}
 				s.markClosed(&row, item)
 				if len(below) == 0 {
 					// An open area at a level shown is listed whatever is
@@ -670,28 +696,33 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 	return walk("", 0, false)
 }
 
-// levelOrder lists the levels from the front.
-var levelOrder = []string{"front", "back", "shelved"}
+// deeperLevel is the level Deeper moves an item to from each level:
+// front work is paused, and paused work becomes an idea. An item still on
+// back or shelved, the levels from before paused and idea, moves to the
+// one of those two shown with it.
+var deeperLevel = map[string]string{
+	"front": LevelPaused, "": LevelPaused, LevelPaused: LevelIdea, "back": LevelPaused, "shelved": LevelIdea,
+}
 
 // LevelChange returns the item under the cursor and the level that Deeper
-// or Nearer moves it to. ok is false on the desk, on an area, and when
-// the item is already at the last level in that direction.
+// or Nearer moves it to. Nearer moves an item on any other level to the
+// front. ok is false on the desk, on an area, and when the item is already
+// at the last level in that direction.
 func (s *Sidebar) LevelChange(action Action) (item, level string, ok bool) {
 	row := s.Current()
 	if _, closed := s.closedRow(); row.Desk || row.Area || closed {
 		return "", "", false
 	}
 	item, _, _ = strings.Cut(row.Name, " ")
-	rank := levelRank(s.items[item].Level)
+	now := s.items[item].Level
 	if action == Deeper {
-		rank++
-	} else {
-		rank--
+		level, ok = deeperLevel[now]
+		return item, level, ok
 	}
-	if rank < 0 || rank >= len(levelOrder) {
+	if now == "front" || now == "" {
 		return item, "", false
 	}
-	return item, levelOrder[rank], true
+	return item, "front", true
 }
 
 // rowNamed returns the index of the row with the given name, or -1.
@@ -780,6 +811,12 @@ func (s *Sidebar) did(action Action) Action {
 	if s.treeFrom != "" && !s.Current().Desk {
 		s.treeFrom = ""
 	}
+	s.closeReminders()
+	// The hotlist's own row and its "+N more" row have nothing to show:
+	// the right side stays as it is.
+	if row := s.Current(); (action == Show || action == ShowAndFocus) && (row.HotHead || row.More) {
+		return None
+	}
 	if action == Show || action == ShowAndFocus {
 		s.showing, s.moved = s.Shown().Name, false
 	}
@@ -797,6 +834,9 @@ func (s *Sidebar) FullWidth() int {
 	}
 	return SidebarWidth
 }
+
+// Items returns the items the list was last given.
+func (s *Sidebar) Items() map[string]Item { return s.items }
 
 // Rows returns the rows in display order.
 func (s *Sidebar) Rows() []Row { return s.rows }
@@ -859,8 +899,8 @@ const (
 	// SiblingRequest names it.
 	MoveSibling
 	// Deeper and Nearer ask the caller to move the item under the cursor
-	// one level away from the front or toward it. LevelChange names the
-	// item and its new level.
+	// away from the front (front to paused, paused to idea) or to it.
+	// LevelChange names the item and its new level.
 	Deeper
 	Nearer
 	// ResetWidth asks the caller to give the sidebar the width
@@ -895,6 +935,9 @@ const (
 	// EditOpening asks the caller to have the person edit the opening of the
 	// second session that EditRequest names, and to call OpeningEdited.
 	EditOpening
+	// Dismiss asks the caller to dismiss the reminder of the item that
+	// DismissRequest names.
+	Dismiss
 )
 
 // SiblingMove is a move of an item to just before or just after a sibling.
@@ -1151,13 +1194,17 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	// A status page asks the list to go to an item and show its window:
-	// it sends F12, @, the item's name and Enter.
-	if s.pending == "@" {
+	// it sends F12, @, the item's name and Enter. With % in place of @,
+	// the list goes to the item's own row and starts closing it, as x does.
+	if s.pending == "@" || s.pending == "%" {
 		switch {
 		case key == "enter":
-			name := s.target
+			name, closing := s.target, s.pending == "%"
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
+				if closing {
+					return s.startClose(false)
+				}
 				// The window of an item with more than one bay is on
 				// the row of its first bay.
 				if s.Current().severalBays() && s.listsBays(s.cursor) {
@@ -1172,8 +1219,10 @@ func (s *Sidebar) key(key string) Action {
 		}
 		return None
 	}
-	if s.command && key == "@" {
-		s.command, s.pending, s.target, s.second = false, "@", "", nil
+	if s.command && (key == "@" || key == "%") {
+		// A line being typed or a question asked in the list is given up.
+		s.command, s.pending, s.target, s.second = false, key, "", nil
+		s.dropping, s.following, s.closing = false, "", ""
 		return None
 	}
 	sent := map[string]string{"f5": "j", "f6": "k", "f7": " ", "f8": "s", "f9": "n", "f10": "p", "f11": "b"}[key]
@@ -1264,6 +1313,20 @@ func (s *Sidebar) key(key string) Action {
 	}
 	if s.searching && sent == "" {
 		return s.typeSearch(key)
+	}
+	if row := s.Current(); row.HotHead || row.More {
+		switch key {
+		case "enter", " ":
+			if row.More {
+				s.toggleReminders()
+			} else {
+				s.toggleFold()
+			}
+			return None
+		case "x", "X", "S", ">", "<", "R", "N", "m", "o", "s":
+			s.notice = "this row is the hotlist's own; it has no item"
+			return None
+		}
 	}
 	switch key {
 	case "j", "down":
@@ -1360,6 +1423,8 @@ func (s *Sidebar) key(key string) Action {
 		s.pending = key
 	case "*":
 		return s.toggleHot()
+	case "d":
+		return s.dismissReminder()
 	case "o":
 		return s.otherPlace()
 	case "[", "]":
@@ -1839,13 +1904,19 @@ func (s *Sidebar) stepSibling(dir int) Action {
 		s.notice = edge + " under " + item
 		return None
 	}
+	// The rows inside the hotlist are siblings of each other. The
+	// hotlist's own row is a sibling of the rows at the top of the tree.
+	inner := row.HotRow || row.More
 	for k := s.cursor + dir; k >= 0 && k < len(s.rows); k += dir {
 		r := s.rows[k]
 		if !r.selectable() {
 			continue
 		}
-		if r.Desk || r.HotRow != row.HotRow || r.Depth < row.Depth {
+		if r.Desk || r.Depth < row.Depth || (inner && !(r.HotRow || r.More)) {
 			break
+		}
+		if !inner && (r.HotRow || r.More) {
+			continue
 		}
 		if r.Depth == row.Depth && r.Bay == "" {
 			s.cursor = k
@@ -1861,12 +1932,12 @@ func (s *Sidebar) stepSibling(dir int) Action {
 // deep, or "at the top level".
 func (s *Sidebar) parentLabel() string {
 	row := s.rows[s.cursor]
-	if row.HotRow {
+	if row.HotRow || row.More {
 		return "in the hotlist"
 	}
 	for k := s.cursor - 1; k >= 0; k-- {
 		r := s.rows[k]
-		if r.Desk || r.HotRow {
+		if r.Desk || r.inSection() {
 			break
 		}
 		if r.selectable() && r.Depth < row.Depth && r.Bay == "" {
@@ -1998,7 +2069,10 @@ func (s *Sidebar) click(line, column int) Action {
 	// already there; any other click only moves the cursor.
 	wasThere := s.cursor == k
 	s.cursor = k
-	if wasThere && s.rows[k].Area {
+	switch {
+	case wasThere && s.rows[k].More:
+		s.toggleReminders()
+	case wasThere && (s.rows[k].Area || s.rows[k].HotHead):
 		s.toggleFold()
 	}
 	return Show
@@ -2033,7 +2107,7 @@ func (s *Sidebar) SetFolds(names []string) {
 
 func (s *Sidebar) toggleFold() {
 	row := s.Current()
-	if !row.Area || row.HotRow {
+	if !(row.Area || row.HotHead) || row.HotRow {
 		return
 	}
 	s.folded[row.Name] = !s.folded[row.Name]
@@ -2213,7 +2287,7 @@ func (s *Sidebar) PromptMessage(hidden bool) string {
 
 // levelTags says which levels are shown, in the style of the tag after a
 // row that is not at the front: nothing for front alone, (fb) for front
-// and back, (fbs) for all three.
+// with paused and back, (fbs) for every level.
 var levelTags = []string{"", "(fb)", "(fbs)"}
 
 // ListFocusHint and PageFocusHint are what the foot of the list and the
@@ -2424,12 +2498,39 @@ func (s *Sidebar) marksOf(name string) string {
 // rowSpans draws one row. A row of the hotlist starts with its number; a
 // row in an area that is in the hotlist ends with it.
 func rowSpans(r Row) []Span {
-	spans := baseSpans(r)
 	switch {
-	case r.HotRow:
+	case r.HotHead:
+		return headSpans(r)
+	case r.More:
+		if r.Folded {
+			return []Span{{fmt.Sprintf("  +%d more", r.Hidden), "dim"}}
+		}
+		return []Span{{"  only the first " + fmt.Sprint(MaxReminders), "dim"}}
+	}
+	spans := baseSpans(r)
+	if r.Remind > 0 {
+		spans = append(spans, Span{" " + RemindMark + r.Wait, RemindStyle(r.Remind)})
+	}
+	switch {
+	case r.HotRow && r.Hot > 0:
 		return append([]Span{{fmt.Sprint(r.Hot) + " ", "key"}}, spans...)
+	case r.HotRow:
+		return append([]Span{{"  ", ""}}, spans...)
 	case r.Hot > 0:
 		return append(spans, Span{fmt.Sprintf(" *%d", r.Hot), "key"})
+	}
+	return spans
+}
+
+// headSpans draws the hotlist's own row. Folded, it says how many rows
+// are pinned and how many reminders it holds.
+func headSpans(r Row) []Span {
+	if !r.Folded {
+		return []Span{{"▾ hotlist", "area"}}
+	}
+	spans := []Span{{"▸ hotlist", "area"}, {fmt.Sprintf(" (%d)", r.Pinned), "dim"}}
+	if r.Reminded > 0 {
+		spans = append(spans, Span{fmt.Sprintf(" %s%d", RemindMark, r.Reminded), RemindStyle(r.Remind)})
 	}
 	return spans
 }
@@ -2477,6 +2578,9 @@ func baseSpans(r Row) []Span {
 		mark, style := AgeMark(r.Tally.Oldest)
 		marks = append(marks, Span{fmt.Sprintf(" %s%d", mark, r.Tally.Aged), style})
 	}
+	if r.Area && !r.Closed {
+		marks = append(marks, loadSpans(r.Load)...)
+	}
 	switch {
 	case r.Desk:
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
@@ -2495,7 +2599,11 @@ func baseSpans(r Row) []Span {
 			return append([]Span{{indent + fold + " " + r.Name, "closed"}}, closedTail(r)...)
 		}
 		if r.Half {
-			return append(append([]Span{{indent + fold + " ", ""}}, halfSpans(r, r.Name, "area")...), marks...)
+			spans := []Span{{indent + fold + " " + r.Name, "closed"}}
+			if r.Mark == MarkNeedsYou {
+				spans = append(spans, Span{" " + WaitingMark, "waiting"})
+			}
+			return append(append(spans, Span{"  " + r.Note, "dim"}), marks...)
 		}
 		if r.Empty {
 			return append([]Span{{indent + fold + " " + r.Name + " (empty)", "dim"}}, marks...)
@@ -2508,9 +2616,9 @@ func baseSpans(r Row) []Span {
 	}
 	switch {
 	case r.Half:
-		return append(append([]Span{{indent, ""}}, halfSpans(r, r.Name, "")...), marks...)
+		return append(halfSpans(r, indent), marks...)
 	case r.Closed:
-		return append([]Span{{indent, ""}, {"× ", "dim"}, {r.Name, "closed"}}, closedTail(r)...)
+		return append([]Span{{indent, ""}, {ClosedMark + " ", "dim"}, {r.Name, "closed"}}, closedTail(r)...)
 	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
@@ -2526,16 +2634,44 @@ func baseSpans(r Row) []Span {
 	return spans
 }
 
-// halfSpans draws a half-closed row after its indent: ▶ when it needs the
-// person, the mark, its name and the reason.
-func halfSpans(r Row, name, style string) []Span {
+// The marks after an area's name for the goals it holds: how many front
+// goals it holds when they are over FrontLimit, then its ideas and paused
+// items, and how many of those are due for review.
+const (
+	IdeaMark   = "◇"
+	PausedMark = "□"
+	DueMark    = "↻"
+)
+
+// loadSpans draws an area's load: 9/7 when it holds nine front goals, then
+// ◇3 for three ideas, □2 for two paused items, and ↻1 for one of them due
+// for review.
+func loadSpans(l AreaLoad) []Span {
 	var spans []Span
-	markStyle := "dim"
-	if r.Mark == MarkNeedsYou {
-		markStyle = "waiting"
-		spans = append(spans, Span{WaitingMark, markStyle})
+	if l.Over() {
+		spans = append(spans, Span{fmt.Sprintf(" %d/%d", l.Front, FrontLimit), "blocking"})
 	}
-	return append(spans, Span{HalfMark + " ", markStyle}, Span{name, style}, Span{"  " + r.Note, "dim"})
+	if l.Ideas > 0 {
+		spans = append(spans, Span{fmt.Sprintf(" %s%d", IdeaMark, l.Ideas), "dim"})
+	}
+	if l.Paused > 0 {
+		spans = append(spans, Span{fmt.Sprintf(" %s%d", PausedMark, l.Paused), "dim"})
+	}
+	if l.Due > 0 {
+		spans = append(spans, Span{fmt.Sprintf(" %s%d", DueMark, l.Due), "question"})
+	}
+	return spans
+}
+
+// halfSpans draws a half-closed item's row: ▶ in the mark column when the
+// item needs the person and ⊡ otherwise, then its name, dim as a closed
+// item's, and the reason a bay is left.
+func halfSpans(r Row, indent string) []Span {
+	mark := Span{ClosingMark, "dim"}
+	if r.Mark == MarkNeedsYou {
+		mark = Span{WaitingMark, "waiting"}
+	}
+	return []Span{{indent, ""}, mark, {" " + r.Name, "closed"}, {"  " + r.Note, "dim"}}
 }
 
 // closedTail draws when and how a closed row's item was closed.
@@ -2584,7 +2720,7 @@ func MarkLegend() []Line {
 		item(MarkOutside, "waits on something outside, such as a hold"),
 		item(MarkLanding, "done and landing: its PR is open or merged"),
 		item(MarkIdle, "idle: nothing is moving and nothing is asked"),
-		item(MarkNoBay, "it has no bay"),
+		item(MarkNoBay, "no bay yet: yours to start"),
 	}
 }
 
@@ -2606,10 +2742,17 @@ func OtherLegend() []Line {
 		entry(Span{"▇", "oldest"}, "2, 4, 8 or 16 weekdays with no work on it"),
 		entry(Span{"▾ area ▅3", "age"}, "on the desk or a folded area: three items"),
 		entry(Span{"", ""}, "show an age, and the oldest is this old"),
-		entry(Span{"(back)", "dim"}, "the item's level, when it is not front"),
-		entry(Span{HalfMark + " item  3 files", "dim"}, "closed, and a bay is left; why"),
-		entry(Span{WaitingMark + HalfMark + " item", "waiting"}, "the same, and it needs you"),
-		entry(Span{"× item", "dim"}, "closed; c lists those of the last 14 days"),
+		entry(Span{RemindMark + "3h", "remind1"}, "a conversation has waited 3 hours on you"),
+		entry(Span{RemindMark + "2d", "remind3"}, "the same, stronger after 4 hours and a day"),
+		entry(Span{"▸ hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
+		entry(Span{"(paused)", "dim"}, "the item's level, when it is not front"),
+		entry(Span{"▾ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
+		entry(Span{"▾ area " + IdeaMark + "3 " + PausedMark + "2", "dim"}, "three ideas and two paused items in it"),
+		entry(Span{"▾ area " + DueMark + "2", "question"}, "two of them are due for review; see s"),
+		entry(Span{ClosingMark + " item  3 files", "dim"}, "closing: closed, and a bay is left; why"),
+		entry(Span{WaitingMark + " item  3 files", "waiting"}, "the same, and the bay needs you"),
+		entry(Span{"▾ area " + WaitingMark + "  3 files", "closed"}, "a closing area whose bay needs you"),
+		entry(Span{ClosedMark + " item", "dim"}, "closed; c lists those of the last 14 days"),
 		entry(Span{"(not closed: …)", "dim"}, "why its emptied bay could not be closed"),
 		entry(Span{"(bay gone)", "dim"}, "the item's bay no longer exists"),
 		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),
@@ -2625,8 +2768,8 @@ func OtherLegend() []Line {
 		entry(Span{"", ""}, "the whole tree, such as a failing main"),
 		entry(Span{ProblemMark + "2", "blocking"}, "on the desk and at the foot: docket doctor"),
 		entry(Span{"", ""}, "finds two problems in docket's files"),
-		entry(Span{"(fb)", ""}, "at the foot: front and back levels are"),
-		entry(Span{"", ""}, "shown; (fbs): shelved too"),
+		entry(Span{"(fb)", ""}, "at the foot: paused and back items are"),
+		entry(Span{"", ""}, "shown; (fbs): every level, ideas too"),
 		entry(Span{"match", "match"}, "text the search found"),
 		entry(Span{"'a", "key"}, "a mark on the row; type 'a to go to it"),
 		entry(Span{"*2", "key"}, "row 2 of the hotlist; type 2 to go to it"),

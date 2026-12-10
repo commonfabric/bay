@@ -1,6 +1,7 @@
 package docket
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -15,7 +16,7 @@ type PageView struct {
 	chosen int    // the index of the chosen entry in page.Entries; -1 when there is none
 	top    int    // first line drawn
 	body   int    // lines the last Render had room for
-	typing string // what the line being typed is for: "answer", "reverse", "change", "clear" or "message"; else ""
+	typing string // what the line being typed is for: "answer", "reverse", "change" or "clear"; else ""
 	typed  string // the line typed so far
 	// typingOn is the entry the line being typed is for. It is the entry
 	// chosen when the typing began, whatever is chosen when it ends.
@@ -28,21 +29,7 @@ type PageView struct {
 	request  PageRequest
 	// unfocused is true while the keyboard is in another pane.
 	unfocused bool
-	// tells is true on the page of an area or the desk, where t sends a
-	// message to its session.
-	tells bool
-	// unsent is a message to the session that was not given, which t
-	// offers again.
-	unsent string
 }
-
-// SetUnsent gives the message to the session that was last typed on the
-// page and not given, or "" when there is none. t starts the line with it.
-func (v *PageView) SetUnsent(text string) { v.unsent = text }
-
-// SetTells says whether the page belongs to an area or the desk, whose
-// session t sends a message to.
-func (v *PageView) SetTells(tells bool) { v.tells = tells }
 
 // SetFocused says whether the keyboard is in the page's pane. While it is
 // not, the bar names the key that brings it there in place of the page's
@@ -68,12 +55,13 @@ const (
 	// PageRecord asks the caller to give the item's whole record to
 	// ShowRecord.
 	PageRecord
+	// PageClose asks the caller to have the list go to the item
+	// Request().Item and start closing it, as x does there: the list names
+	// the item's bays and what closing them loses, and offers to keep them.
+	PageClose
 	// PageTree asks the caller to send the list the key !, which goes to
 	// the status page for the whole tree, or back from it.
 	PageTree
-	// PageTell asks the caller to give Request().Text to the session of
-	// the page's area or the desk.
-	PageTell
 )
 
 // PageRequest says what a PageAction is about.
@@ -84,7 +72,9 @@ type PageRequest struct {
 	// session that opened it has to act on.
 	Tell  bool
 	Entry PageEntry
-	Text  string // for PageTell, the message
+	// Done is, for a PageRun, the notice to show when docket succeeds, or
+	// "".
+	Done string
 }
 
 // NewPageView returns the view of the status page of the named item.
@@ -106,14 +96,18 @@ func (v *PageView) SetPage(page Page) {
 	v.page = page
 	// A line being typed is given up when its entry has left the page, as
 	// when another session closed it.
-	if ((v.typing != "" && v.typing != "message") || v.choosing != "") && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
+	if (v.typing != "" || v.choosing != "") && !slices.ContainsFunc(page.Entries, func(e PageEntry) bool {
 		return e.Item == v.typingOn.Item && e.ID == v.typingOn.ID
 	}) {
 		typed := v.typed
 		if v.choosing != "" {
 			typed = v.choosing
 		}
-		v.notice = v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere; the line you typed was not used: " + typed
+		gone := v.typingOn.Item + " " + v.typingOn.ID + " was closed elsewhere"
+		if v.typingOn.Kind == KindReview {
+			gone = v.typingOn.Item + " left the review"
+		}
+		v.notice = gone + "; the line you typed was not used: " + typed
 		v.typing, v.typed, v.choosing = "", "", ""
 	}
 	// An option is asked for by the words shown. When the question was
@@ -228,6 +222,11 @@ func (v *PageView) Key(key string) PageAction {
 		return PageNone
 	}
 	entry, chosen := v.entry()
+	if chosen && entry.Kind == KindReview {
+		if action, ok := v.reviewKey(key, entry); ok {
+			return action
+		}
+	}
 	switch key {
 	case "o":
 		return PageRecord
@@ -293,12 +292,6 @@ func (v *PageView) Key(key string) PageAction {
 			break
 		}
 		v.typing, v.typingOn = "clear", entry
-	case "t":
-		if !v.tells {
-			v.notice = "t sends a message to the session of an area or the desk; this page is an item's"
-			break
-		}
-		v.typing, v.typed = "message", v.unsent
 	}
 	return PageNone
 }
@@ -316,11 +309,6 @@ func (v *PageView) typeLine(key string) PageAction {
 		text := strings.TrimSpace(v.typed)
 		if text == "" {
 			return PageNone
-		}
-		if v.typing == "message" {
-			v.request = PageRequest{Text: text}
-			v.typing, v.typed = "", ""
-			return PageTell
 		}
 		// "--" ends docket's options, so that a line that begins with a
 		// dash is taken as text.
@@ -340,6 +328,8 @@ func (v *PageView) typeLine(key string) PageAction {
 			v.request.Args = []string{"answer", "--", entry.Item, entry.ID, text}
 		case "clear":
 			v.request.Args = []string{"clear", "--", entry.ID, text}
+		case "drop":
+			v.request = reviewRequest("drop", entry, text)
 		}
 		v.typing, v.typed = "", ""
 		return PageRun
@@ -405,7 +395,60 @@ var typingLabels = map[string]string{
 	"reverse": "what to do instead: ",
 	"change":  "what to change: ",
 	"clear":   "what fixed it: ",
-	"message": "to the session: ",
+	"drop":    "why drop it: ",
+}
+
+// reviewKey handles a key on an item offered for review: p promotes it, l
+// keeps it, x types why it is dropped, and y does what its recommendation
+// says. To drop an item that has bays, x and y go to the list's close,
+// which names the bays and what closing them loses. ok is false for any
+// other key, which is handled as on any entry.
+func (v *PageView) reviewKey(key string, entry PageEntry) (PageAction, bool) {
+	switch key {
+	case "p":
+		v.request = reviewRequest("promote", entry, "")
+	case "l":
+		v.request = reviewRequest("keep", entry, "")
+	case "x":
+		if len(entry.ItemBays) > 0 {
+			v.request.Item = entry.Item
+			return PageClose, true
+		}
+		v.typing, v.typingOn = "drop", entry
+		return PageNone, true
+	case "y":
+		if entry.Advice == nil {
+			v.notice = "nothing is recommended for " + entry.Item + " yet; p promotes, l keeps, x drops"
+			return PageNone, true
+		}
+		if entry.Advice.Action == "drop" && len(entry.ItemBays) > 0 {
+			v.request.Item = entry.Item
+			return PageClose, true
+		}
+		v.request = reviewRequest(entry.Advice.Action, entry, entry.Advice.Text)
+		if v.request.Args == nil {
+			v.notice = "the recommendation for " + entry.Item + " is " + entry.Advice.Action + ", which the view cannot do"
+			return PageNone, true
+		}
+	default:
+		return PageNone, false
+	}
+	return PageRun, true
+}
+
+// reviewRequest returns the request that reviews an item: promote, keep,
+// or drop with why. Args is nil for any other action.
+func reviewRequest(action string, entry PageEntry, why string) PageRequest {
+	switch action {
+	case "promote":
+		return PageRequest{Args: []string{"promote", "--", entry.Item}, Done: entry.Item + " is now at the front"}
+	case "keep":
+		return PageRequest{Args: []string{"keep", "--", entry.Item},
+			Done: fmt.Sprintf("%s is kept; it is due again in %d days", entry.Item, ReviewDays)}
+	case "drop":
+		return PageRequest{Args: []string{"drop", "--in-list", "--", entry.Item, why}, Done: entry.Item + " is dropped"}
+	}
+	return PageRequest{}
 }
 
 // Render draws the page as height lines of at most width columns. The
@@ -450,15 +493,16 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 			hints = append(hints, "y", "accept", "r", "say what to change", "enter", "its item")
 		case chosen && entry.Kind == KindAlert:
 			hints = append(hints, "c", "clear", "enter", "the item that owns the fix")
+		case chosen && entry.Kind == KindReview && entry.Advice != nil:
+			hints = append(hints, "y", entry.Advice.Action, "p", "promote", "l", "keep", "x", "drop", "enter", "its item")
+		case chosen && entry.Kind == KindReview:
+			hints = append(hints, "p", "promote", "l", "keep", "x", "drop", "enter", "its item")
 		case chosen && entry.Recommended != "":
 			hints = append(hints, "a", "answer", "y", "accept: "+short(entry.Recommended, 30), "enter", "its item")
 		case chosen:
 			hints = append(hints, "a", "answer", "enter", "its item")
 		default:
 			hints = []string{"j k", "scroll", "enter", "the window"}
-		}
-		if v.tells {
-			hints = append(hints, "t", "tell its session")
 		}
 		hints = append(hints, "o", "record", "s", "window")
 		bar = append([]Span{{" ", ""}}, keyHints(hints...)...)

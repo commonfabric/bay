@@ -206,7 +206,7 @@ func TestLevelKeysNameTheItemAndItsNewLevel(t *testing.T) {
 		t.Errorf("on an area: %q %v", item, ok)
 	}
 	s.Key("j")
-	if item, level, ok := s.LevelChange(Deeper); item != "restart" || level != "back" || !ok {
+	if item, level, ok := s.LevelChange(Deeper); item != "restart" || level != LevelPaused || !ok {
 		t.Errorf("deeper from front: %s %s %v", item, level, ok)
 	}
 	if a := s.Key("<"); a != Nearer {
@@ -217,7 +217,7 @@ func TestLevelKeysNameTheItemAndItsNewLevel(t *testing.T) {
 	}
 	// A bay's row stands for its item.
 	s.Key("G")
-	if item, level, ok := s.LevelChange(Deeper); item != "sidebar" || level != "back" || !ok {
+	if item, level, ok := s.LevelChange(Deeper); item != "sidebar" || level != LevelPaused || !ok {
 		t.Errorf("on a bay row: %s %s %v", item, level, ok)
 	}
 }
@@ -1421,7 +1421,7 @@ func TestRowsAreStyledByKindAndTheLastLineIsABar(t *testing.T) {
 		symbol string
 		style  string
 	}{{MarkNeedsYou, "▶", "waiting"}, {MarkWorking, "●", "dim"}, {MarkOutside, "‖", "dim"},
-		{MarkLanding, "✓", "dim"}, {MarkIdle, "○", "dim"}, {MarkNoBay, "·", "dim"}} {
+		{MarkLanding, "✓", "dim"}, {MarkIdle, "○", "dim"}, {MarkNoBay, "▷", "dim"}} {
 		if symbol, style := c.mark.Symbol(); symbol != c.symbol || style != c.style {
 			t.Errorf("Symbol of %v = %q %q", c.mark, symbol, style)
 		}
@@ -2051,17 +2051,20 @@ func TestStarAddsTheRowToTheHotlistAndTakesItOff(t *testing.T) {
 	}
 	s.Key("j") // tooling
 	s.Key("*")
-	if got := names(s); got != DeskRow+",restart,tooling,people,restart,tooling,sidebar,sidebar bay/b8,sidebar loom/b19" {
-		t.Fatalf("rows = %s", got)
+	if got := names(s); got != DeskRow+","+hotHeadName+",restart,tooling,people,restart,tooling,sidebar,sidebar bay/b8,sidebar loom/b19" {
+		t.Fatalf("rows = %q", got)
 	}
 	if s.Current().Name != "tooling" || s.Current().HotRow {
 		t.Errorf("the cursor left its row: %+v", s.Current())
 	}
 	lines, _ := s.RenderLines(30, 14)
-	if got := lines[1].String(); !strings.HasPrefix(got, "1 ") {
+	if got := lines[1].String(); got != "▾ hotlist" {
+		t.Errorf("the hotlist's own row = %q", got)
+	}
+	if got := lines[2].String(); !strings.HasPrefix(got, "1 ") {
 		t.Errorf("hotlist row 1 = %q", got)
 	}
-	if got := lines[5].String(); !strings.HasSuffix(got, "*2") {
+	if got := lines[6].String(); !strings.HasSuffix(got, "*2") {
 		t.Errorf("the area row of tooling = %q", got)
 	}
 	// * on the row in the hotlist takes it off; the cursor goes to the
@@ -2718,7 +2721,9 @@ func toRow(s *Sidebar, name string) {
 func TestNAndPKeepTheHotlistApartFromTheTree(t *testing.T) {
 	s := NewSidebar(tree())
 	s.SetHotlist([]string{"restart", "tooling"})
-	// Rows: the desk, the hotlist's restart and tooling, then the tree.
+	// Rows: the desk, the hotlist's own row, its restart and tooling, then
+	// the tree.
+	s.Key("j")
 	s.Key("j")
 	for _, c := range []struct {
 		key, row string
@@ -2731,7 +2736,9 @@ func TestNAndPKeepTheHotlistApartFromTheTree(t *testing.T) {
 		{"p", "restart", true, "first in the hotlist"},
 		{"j", "tooling", true, ""},
 		{"j", "people", false, ""},
-		{"p", "people", false, "first at the top level"},
+		{"p", hotHeadName, false, ""},
+		{"p", hotHeadName, false, "first at the top level"},
+		{"n", "people", false, ""},
 	} {
 		if row, _, notice := press(s, c.key); row != c.row || s.Current().HotRow != c.hot || notice != c.notice {
 			t.Errorf("%s: on %s (hotlist %v), %q; want %s (hotlist %v), %q", c.key, row, s.Current().HotRow, notice, c.row, c.hot, c.notice)
@@ -2908,42 +2915,14 @@ func TestTheCursorStaysOnARenamedItemsRow(t *testing.T) {
 	}
 }
 
-func TestPageViewTellsOnlyOnAnAreaPage(t *testing.T) {
-	v := NewPageView("search")
-	if v.Key("t") != PageNone || v.typing != "" || !strings.Contains(v.notice, "an area or the desk") {
-		t.Errorf("t on an item's page: typing %q, notice %q", v.typing, v.notice)
+func TestPageViewHasNoKeyToMessageASession(t *testing.T) {
+	v := NewPageView("tooling")
+	if v.Key("t") != PageNone || v.typing != "" || v.notice != "" {
+		t.Errorf("t: typing %q, notice %q", v.typing, v.notice)
 	}
-	v = NewPageView("tooling")
-	v.SetTells(true)
-	v.Key("t")
-	for _, k := range []string{"-", "h", "i"} {
-		v.Key(k)
-	}
-	lines, _ := v.Render(80, 5)
-	if bar := lines[len(lines)-1].String(); !strings.Contains(bar, "to the session: -hi_") {
+	lines, _ := v.Render(120, 5)
+	if bar := lines[len(lines)-1].String(); strings.Contains(bar, "session") {
 		t.Errorf("bar = %q", bar)
-	}
-	if v.Key("enter") != PageTell || v.Request().Text != "-hi" || v.typing != "" {
-		t.Errorf("enter: %+v, typing %q", v.Request(), v.typing)
-	}
-	v.Key("t")
-	v.Key("x")
-	if v.Key("esc") != PageNone || v.typing != "" {
-		t.Error("esc did not abandon the message")
-	}
-	// A message being typed outlasts the page being built again.
-	v.Key("t")
-	v.Key("y")
-	v.SetPage(Page{})
-	if v.typing != "message" || v.typed != "y" {
-		t.Errorf("after a rebuild: typing %q, typed %q", v.typing, v.typed)
-	}
-	v.Key("esc")
-	// A message that was not given is offered again.
-	v.SetUnsent("not given")
-	v.Key("t")
-	if v.typed != "not given" {
-		t.Errorf("t after an unsent message: typed %q", v.typed)
 	}
 }
 

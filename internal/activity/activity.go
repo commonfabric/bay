@@ -33,15 +33,23 @@ const (
 type prompt struct {
 	At   time.Time `json:"at"`
 	Hash uint64    `json:"hash,omitempty"` // of how the text begins; 0 when it is too short to compare
+	// Typed is set when the person was seen to send the prompt. It is
+	// unset when nobody watched the window as it was sent.
+	Typed bool `json:"typed,omitempty"`
 }
 
 // fileState is what is known of one transcript, up to Offset.
 type fileState struct {
-	Ref     string    `json:"ref"` // the bay, as dock/bay
-	Offset  int64     `json:"offset"`
-	Turn    time.Time `json:"turn"`  // when the current turn started
-	Agent   time.Time `json:"agent"` // the last time in a turn that counts
-	Prompts []prompt  `json:"prompts,omitempty"`
+	Ref    string    `json:"ref"` // the bay, as dock/bay
+	Offset int64     `json:"offset"`
+	Turn   time.Time `json:"turn"`  // when the current turn started
+	Agent  time.Time `json:"agent"` // the last time in a turn that counts
+	Ended  time.Time `json:"ended"` // the last end of an agent's turn
+	// Judged is the offset before which the prompts were judged at an
+	// earlier read. Reading the file again from its start keeps Prompts
+	// for that part and does not judge its prompts a second time.
+	Judged  int64    `json:"judged,omitempty"`
+	Prompts []prompt `json:"prompts,omitempty"`
 }
 
 // Saved is what is kept between scans.
@@ -49,6 +57,10 @@ type Saved struct {
 	Version int                     `json:"version"`
 	Files   map[string]*fileState   `json:"files"`
 	Bays    map[string]docket.Touch `json:"bays"` // keyed by dock/bay
+	// Ends is set once the files have been read for the ends of the
+	// agents' turns too. Programs that do not read them keep the same
+	// version, and drop this field when they save.
+	Ends bool `json:"ends,omitempty"`
 }
 
 // version changes when what the files are read for changes, so that they
@@ -117,6 +129,9 @@ type Scanner struct {
 
 	saved  Saved
 	loaded bool
+	// again holds the files to read again from their start for the ends
+	// of turns, each once, when it is next followed.
+	again  map[string]bool
 	codex  map[string]string // each Codex session file, and its worktree
 	walked time.Time
 	now    time.Time // when the current scan started
@@ -128,6 +143,17 @@ type Scanner struct {
 func (s *Scanner) Scan(bays []Bay, now time.Time) (map[string]docket.Touch, error) {
 	if !s.loaded {
 		s.saved, s.loaded = Load(s.Path), true
+		if !s.saved.Ends {
+			// What was read before has no ends of turns: each file is
+			// read again from its start when it is next followed,
+			// keeping the prompts already judged. A file not followed
+			// keeps its place.
+			s.again = map[string]bool{}
+			for path := range s.saved.Files {
+				s.again[path] = true
+			}
+			s.saved.Ends = true
+		}
 	}
 	s.now = now
 	changed := false
@@ -140,7 +166,11 @@ func (s *Scanner) Scan(bays []Bay, now time.Time) (map[string]docket.Touch, erro
 		if f == nil || f.Ref != ref || info.Size() < f.Offset {
 			f = &fileState{Ref: ref}
 			s.saved.Files[path] = f
+		} else if s.again[path] {
+			*f = fileState{Ref: f.Ref, Judged: max(f.Judged, f.Offset), Prompts: f.Prompts}
+			changed = true
 		}
+		delete(s.again, path)
 		if info.Size() == f.Offset {
 			continue
 		}
@@ -182,17 +212,40 @@ func touches(files map[string]*fileState) map[string]docket.Touch {
 	bays := map[string]docket.Touch{}
 	for _, f := range files {
 		t := bays[f.Ref]
-		if f.Agent.After(t.Agent) {
-			t.Agent = f.Agent
-		}
+		t.Agent = later(t.Agent, f.Agent)
+		var last time.Time
+		typed, any := false, false
 		for _, p := range f.Prompts {
-			if p.At.After(t.Person) && !copied(f.Ref, p) {
-				t.Person = p.At
+			// A message a program sent to several bays is not the
+			// person's, and an answer to it does not wait on the person.
+			last = later(last, p.At)
+			if copied(f.Ref, p) {
+				continue
 			}
+			any = true
+			t.Person = later(t.Person, p.At)
+			if p.Typed {
+				typed = true
+				t.Typed = later(t.Typed, p.At)
+			}
+		}
+		switch {
+		case !f.Ended.After(last):
+		case typed:
+			t.Waits = later(t.Waits, f.Ended)
+		case !any:
+			t.Unasked = later(t.Unasked, f.Ended)
 		}
 		bays[f.Ref] = t
 	}
 	return bays
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func hash(text string) uint64 {

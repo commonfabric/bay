@@ -237,7 +237,7 @@ func TestTheLegendBeginsWithTheSixMarks(t *testing.T) {
 	if len(first) != 6 {
 		t.Fatalf("%d marks", len(first))
 	}
-	for k, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "· item"} {
+	for k, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "▷ item"} {
 		if got := legend[k].String(); !strings.Contains(got, want) || got != first[k].String() {
 			t.Errorf("legend line %d = %q, want %q", k, got, want)
 		}
@@ -374,7 +374,7 @@ func TestTheLegendExplainsEveryMark(t *testing.T) {
 		text = append(text, line.String())
 	}
 	all := strings.Join(text, "\n")
-	for _, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "· item", "?2", TrialMark, "+3",
+	for _, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "▷ item", "?2", TrialMark, "+3",
 		"▾ area ▶3", "▾ area ●", AlertMark + "1", ProblemMark + "2", "(fb)"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the legend lacks %q", want)
@@ -481,6 +481,34 @@ func entryNames(page Page) string {
 	return strings.Join(out, ",")
 }
 
+// keysWithoutEntry returns the lines of a page that say which keys act on
+// an entry, when no entry of the page is the one above them.
+func keysWithoutEntry(page Page) []string {
+	var out []string
+	next := 0
+	for k, line := range page.Lines {
+		for next < len(page.Entries) && page.Entries[next].Line <= k {
+			next++
+		}
+		if !strings.Contains(line.String(), "Keys: ") {
+			continue
+		}
+		if next == 0 || next > len(page.Entries) {
+			out = append(out, line.String())
+			continue
+		}
+		// The entry above this line must not already have its keys.
+		last := page.Entries[next-1].Line
+		for _, between := range page.Lines[last+1 : k] {
+			if strings.Contains(between.String(), "Keys: ") {
+				out = append(out, line.String())
+				break
+			}
+		}
+	}
+	return out
+}
+
 func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
 	src := statusState(t)
 	page, err := StatusPage(src, "restart", 200)
@@ -545,7 +573,7 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"· no bay: nobody is working on it", "The record has no State section.",
+	for _, want := range []string{"▷ no bay: nobody is working on it", "The record has no State section.",
 		"No question waits for you.", "Nothing decided without you waits here.", "Nothing waits for you to try.",
 		"No bay works on this item.", "docket set images --remaining", "Nothing in the last 7 days."} {
 		if !strings.Contains(pageText(page), want) {
@@ -554,7 +582,7 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
 	}
 }
 
-func TestAQuestionIsShownWholeInItsPartsAndOnlyTheFirstThreeAreWhole(t *testing.T) {
+func TestEveryQuestionIsShownWholeInItsPartsUnderDecide(t *testing.T) {
 	src := statusState(t)
 	restart := src.Items["restart"]
 	long := strings.Repeat("The list is rebuilt from the log on each start. ", 12)
@@ -577,7 +605,7 @@ func TestAQuestionIsShownWholeInItsPartsAndOnlyTheFirstThreeAreWhole(t *testing.
 	}
 	text := pageText(page)
 	// The question that stops all work is first, then the oldest first.
-	// The fourth is listed by what it asks and is whole further down.
+	// Every question is whole under "Decide", the fourth as well.
 	if got := entryNames(page); got != "restart q3,restart q2,restart q1,restart q4,restart d5,restart d6,restart d8" {
 		t.Errorf("entries = %s", got)
 	}
@@ -588,13 +616,14 @@ func TestAQuestionIsShownWholeInItsPartsAndOnlyTheFirstThreeAreWhole(t *testing.
 			"       Keys: a types an answer. y accepts the recommendation: (b). Enter goes to its item.",
 		"       Which port?\n       This question does not give context, options, a recommendation and a confidence. It is shown\n" +
 			"       as it was asked.\n       Keys: a types an answer. Enter goes to its item.",
-		"   a question more, each whole further down under \"The other questions, whole\":\n   restart q4  question · 2h ago\n       Rename the file?\n\n Acknowledge",
+		"   restart q4  question · 2h ago\n       Rename the file?\n       Context: two scripts read it.\n" +
+			"       This question does not give options, a recommendation and a confidence. It is shown as it\n" +
+			"       was asked.\n       Keys: a types an answer. Enter goes to its item.\n\n Acknowledge",
 		"   restart d5  decided without you, major\n       What: Wrote during a read\n       Why: the rule cannot hold here\n" +
 			"       Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead.",
 		"   restart d6  decided without you, major\n",
 		"   3 decisions not yet acknowledged: 2 major, shown above; 1 further down under \"Decided without\n   you\".",
 		"   1 minor, recorded and not shown here: docket show restart\n",
-		" The other questions, whole\n   restart q4\n       Rename the file?\n       Context: two scripts read it.\n",
 		" Decided without you\n   restart d8  decided without you\n       What: Kept the name\n",
 	} {
 		if !strings.Contains(text, want) {
@@ -605,6 +634,23 @@ func TestAQuestionIsShownWholeInItsPartsAndOnlyTheFirstThreeAreWhole(t *testing.
 	if strings.Count(strings.Join(strings.Fields(text), " "), "The list is rebuilt from the log on each start.") != 12 || strings.Contains(text, "…") ||
 		strings.Contains(text, "Named the helper") {
 		t.Errorf("the page cuts a question or shows a minor decision:\n%s", text)
+	}
+	if lost := keysWithoutEntry(page); len(lost) > 0 {
+		t.Errorf("keys shown on entries the keys cannot act on: %q", lost)
+	}
+	// Each question under "Decide" takes the keys: y on q2, and a on q4.
+	v := NewPageView("restart")
+	v.SetPage(page)
+	v.Key("j")
+	if a := v.Key("y"); a != PageRun || strings.Join(v.Request().Args, "|") != "answer|--|restart|q2|Accepted the recommendation: (b)" {
+		t.Errorf("y on q2: %v %+v", a, v.Request())
+	}
+	v.Key("j")
+	v.Key("j")
+	v.Key("a")
+	v.Key("x")
+	if a := v.Key("enter"); a != PageRun || strings.Join(v.Request().Args, "|") != "answer|--|restart|q4|x" {
+		t.Errorf("an answer to q4: %v %+v", a, v.Request())
 	}
 }
 
@@ -690,11 +736,14 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
        Question 2?
        This question does not give context, options, a recommendation and a confidence. It is shown as it was asked.
        Keys: a types an answer. Enter goes to its item.
-   2 questions more, each whole further down under "The other questions, whole":
    asked q3  question · 5d ago
        Question 3?
+       This question does not give context, options, a recommendation and a confidence. It is shown as it was asked.
+       Keys: a types an answer. Enter goes to its item.
    asked q4  question · 4d ago
        Question 4?
+       This question does not give context, options, a recommendation and a confidence. It is shown as it was asked.
+       Keys: a types an answer. Enter goes to its item.
 
  Acknowledge
    decided d2  decided without you, major
@@ -713,16 +762,14 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
        Keys: y accepts it. r says what to change.
 
  From below
-   · decided: raises a major decision; a decision to acknowledge on its page. Title of decided
+   ▷ decided: raises a major decision; a decision to acknowledge on its page. Title of decided
    ▶ judged: its session is waiting for the person to judge the result. The report is written.
    ▶ asked: raises 4 questions and a trial; 3 more in asked. Title of asked
    ▶ restart: raises a question and a trial; a decision to acknowledge on its page. PR open.
-   · images (back): Person images
+   ▷ images (back): Person images
 
  A session stopped, with nothing asked of you
    ▶ stopped: a decision to acknowledge on its page. Left: the trial
-
- The other questions, whole
 `
 	if !strings.HasPrefix(text, want) {
 		t.Errorf("page:\n%s\nwant it to begin:\n%s", text, want)
@@ -740,6 +787,21 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
 	v.Key("x")
 	if a := v.Key("enter"); a != PageRun || strings.Join(v.Request().Args, "|") != "answer|--|asked|q1|x" {
 		t.Errorf("an answer on the area's page: %v %+v", a, v.Request())
+	}
+	if lost := keysWithoutEntry(page); len(lost) > 0 {
+		t.Errorf("keys shown on entries the keys cannot act on: %q", lost)
+	}
+	// The last question under "Decide" takes the keys as the first does.
+	v.Key("j")
+	v.Key("j")
+	v.Key("j")
+	if a := v.Key("enter"); a != PageGo || v.Request().Item != "asked" {
+		t.Errorf("Enter on asked q4: %v %+v", a, v.Request())
+	}
+	v.Key("a")
+	v.Key("x")
+	if a := v.Key("enter"); a != PageRun || strings.Join(v.Request().Args, "|") != "answer|--|asked|q4|x" {
+		t.Errorf("an answer to asked q4: %v %+v", a, v.Request())
 	}
 	for _, want := range []string{" In this area\n", "   Purpose: The people list is correct.",
 		" Decided without you\n   people d1  decided without you\n"} {
@@ -778,7 +840,7 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
 	src.Items["people"] = people
 	page, _ = StatusPage(src, "people", 200)
 	for _, want := range []string{"No question waits for you.", "Nothing decided without you waits here.",
-		"Nothing waits for you to try.", "Nothing is raised from below.\n   · images (back): Person images"} {
+		"Nothing waits for you to try.", "Nothing is raised from below.\n   ▷ images (back): Person images"} {
 		if !strings.Contains(pageText(page), want) {
 			t.Errorf("the page of an area in which nothing waits lacks %q:\n%s", want, pageText(page))
 		}
@@ -1150,8 +1212,8 @@ func TestMinusGoesToTheRowsParentAndTwoQuotesGoBack(t *testing.T) {
 	to := func(name string) {
 		t.Helper()
 		s.Key("g")
-		for s.Current().Name != name {
-			if a := s.Key("j"); a == None {
+		for k := 0; s.Current().Name != name; k++ {
+			if s.Key("j"); k > len(s.Rows()) {
 				t.Fatalf("no row named %s", name)
 			}
 		}
@@ -1189,9 +1251,7 @@ func TestMinusGoesToTheRowsParentAndTwoQuotesGoBack(t *testing.T) {
 	s.Key("*")
 	to("restart")
 	s.Key("*")
-	s.Key("g")
-	s.Key("j")
-	s.Key("j")
+	s.Key("2")
 	if cur := s.Current(); cur.Name != "restart" || !cur.HotRow {
 		t.Fatalf("on %+v, want restart in the hotlist", cur)
 	}
@@ -1350,8 +1410,8 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 	to := func(s *Sidebar, name string) {
 		t.Helper()
 		s.Key("g")
-		for s.Current().Name != name {
-			if a := s.Key("j"); a == None {
+		for k := 0; s.Current().Name != name; k++ {
+			if s.Key("j"); k > len(s.Rows()) {
 				t.Fatalf("no row named %s", name)
 			}
 		}

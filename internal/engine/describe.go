@@ -32,3 +32,21 @@ func (e *Engine) DispatchDescribeWorker(dockName, bayID string) error {
 	}
 	return startWorker(exe, args)
 }
+
+// DispatchBackupWorker starts a detached `bay backup --scheduled`.
+func (e *Engine) DispatchBackupWorker() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("finding executable: %w", err)
+	}
+	args := []string{}
+	if e.configPath != "" {
+		args = append(args, "--config", e.configPath)
+	}
+	args = append(args, "backup", "--scheduled")
+	startWorker := e.startWorker
+	if startWorker == nil {
+		startWorker = startWorkerProcess
+	}
+	return startWorker(exe, args)
+}

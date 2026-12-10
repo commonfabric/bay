@@ -38,7 +38,9 @@ read its files. The view changes an item's level, by running
 running 'docket close', when x is pressed. On a status page its keys
 dismiss or reverse a decision made without you, answer a trial and clear
 an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
-and 'docket clear'. It keeps its marks and the list's width in files of
+and 'docket clear', and on an area's page they review its ideas and
+paused items, by running 'docket promote', 'docket keep' and
+'docket drop'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
 	}
 	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketCheckCmd(), newDocketTellCmd())
@@ -227,6 +229,9 @@ var styles = map[string]string{
 	"closed":   "\x1b[2m",
 	"age":      "\x1b[38;5;214m",
 	"oldest":   "\x1b[1;31m",
+	"remind1":  "\x1b[38;5;147m",
+	"remind2":  "\x1b[38;5;177m",
+	"remind3":  "\x1b[1;38;5;201m",
 }
 
 // bayWindows maps each bay, as dock/bay, to the ids of its windows, and
@@ -411,6 +416,11 @@ const (
 	oldMarksName   = "view-marks.json"
 	hotlistName    = "hotlist.json"
 	oldHotlistName = "view-hotlist.json"
+	// hotlistPlaceName keeps where the hotlist's section is in the list,
+	// and dismissedName when each item's reminder was last dismissed.
+	// Neither had an earlier copy in docket's folder.
+	hotlistPlaceName = "hotlist-place.json"
+	dismissedName    = "reminders-dismissed.json"
 )
 
 // rootFile is the path of a file in the root item's folder.
@@ -419,10 +429,11 @@ func rootFile(stateDir, name string) string {
 }
 
 // loadViewData reads a file the list keeps in the root item's folder into
-// v, or the file's old copy in docket's folder when the new one is missing.
+// v, or the file's old copy in docket's folder when the new one is missing
+// and oldName names one.
 func loadViewData(stateDir, name, oldName string, v any) {
 	data, err := os.ReadFile(rootFile(stateDir, name))
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && oldName != "" {
 		data, err = os.ReadFile(filepath.Join(stateDir, oldName))
 	}
 	if err == nil {
@@ -441,14 +452,27 @@ func saveViewData(stateDir, name, oldName string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0o644)
+	}
+	if err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Join(stateDir, oldName))
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	if oldName != "" {
+		_ = os.Remove(filepath.Join(stateDir, oldName))
+	}
 	return nil
 }
 
@@ -478,6 +502,55 @@ func loadHotlist(stateDir string) []string {
 
 func saveHotlist(stateDir string, names []string) error {
 	return saveViewData(stateDir, hotlistName, oldHotlistName, names)
+}
+
+// hotlistPlace is where the hotlist's section is: after the item at the
+// top of the tree that After names, or first when After is "".
+type hotlistPlace struct {
+	After string `json:"after"`
+}
+
+func loadHotlistPlace(stateDir string) string {
+	var place hotlistPlace
+	loadViewData(stateDir, hotlistPlaceName, "", &place)
+	return place.After
+}
+
+func saveHotlistPlace(stateDir, after string) error {
+	return saveViewData(stateDir, hotlistPlaceName, "", hotlistPlace{After: after})
+}
+
+// loadDismissed reads when each item's reminder was last dismissed.
+func loadDismissed(stateDir string) map[string]time.Time {
+	dismissed := map[string]time.Time{}
+	loadViewData(stateDir, dismissedName, "", &dismissed)
+	return dismissed
+}
+
+// mergeDismissed adds to dismissed the dismissals in the file that are
+// later than its own, so that the dismissals of another view running at
+// the same time are kept.
+func mergeDismissed(stateDir string, dismissed map[string]time.Time) {
+	for name, at := range loadDismissed(stateDir) {
+		if at.After(dismissed[name]) {
+			dismissed[name] = at
+		}
+	}
+}
+
+// saveDismissed merges dismissed with the file, then keeps the dismissals
+// of the items that are still open, under each item's name now.
+func saveDismissed(stateDir string, dismissed map[string]time.Time, items map[string]docket.Item) error {
+	mergeDismissed(stateDir, dismissed)
+	renames := docket.Renames(items)
+	kept := map[string]time.Time{}
+	for name, at := range dismissed {
+		name = docket.Renamed(name, renames)
+		if items[name].Status == "open" && at.After(kept[name]) {
+			kept[name] = at
+		}
+	}
+	return saveViewData(stateDir, dismissedName, "", kept)
 }
 
 // oldWidthFile is where the list's width was kept before it moved to bay's
@@ -1124,9 +1197,16 @@ func runSidebar(view *docket.View, stateDir string) error {
 	}
 	forgetMarks()
 	sidebar.SetHotlist(loadHotlist(stateDir))
+	sidebar.SetHotlistPlace(loadHotlistPlace(stateDir))
+	saveHot := func() error {
+		if err := saveHotlist(stateDir, sidebar.Hotlist()); err != nil {
+			return err
+		}
+		return saveHotlistPlace(stateDir, sidebar.HotlistPlace())
+	}
 	forgetHotlist := func() {
 		if sidebar.ForgetHotlist() {
-			_ = saveHotlist(stateDir, sidebar.Hotlist())
+			_ = saveHot()
 		}
 	}
 	forgetHotlist()
@@ -1153,11 +1233,18 @@ func runSidebar(view *docket.View, stateDir string) error {
 	check()
 	// When each bay was last worked in is read from the transcripts in the
 	// background, and the ages are worked out after each scan and load.
+	// The reminders are worked out with the ages, and the waits are
+	// measured again after each scan.
 	watch := newAgeWatch(stateDir)
 	watch.follow(items, missingBays(items))
 	go watch.run()
+	dismissed := loadDismissed(stateDir)
 	showAges := func() bool {
-		return sidebar.SetAges(docket.Levels(watch.ages(time.Now())))
+		now := time.Now()
+		mergeDismissed(stateDir, dismissed)
+		ages, reminders := watch.ages(now, dismissed)
+		changed := sidebar.SetAges(docket.Levels(ages))
+		return sidebar.SetReminders(reminders, now) || changed
 	}
 	showAges()
 	// The list starts with the areas folded that were folded before, on
@@ -1353,7 +1440,13 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case docket.MarksChanged:
 				err = saveMarks(stateDir, sidebar.Marks())
 			case docket.HotlistChanged:
-				err = saveHotlist(stateDir, sidebar.Hotlist())
+				err = saveHot()
+			case docket.Dismiss:
+				item := sidebar.DismissRequest()
+				dismissed[item] = time.Now()
+				err = saveDismissed(stateDir, dismissed, sidebar.Items())
+				showAges()
+				note = item + "'s reminder is dismissed until an agent's turn there ends again"
 			case docket.MoveSibling:
 				item, flag, sibling := sidebar.SiblingRequest()
 				out, runErr := exec.Command("docket", "set", item, flag, sibling).CombinedOutput()

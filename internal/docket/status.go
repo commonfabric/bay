@@ -35,6 +35,9 @@ type PageEntry struct {
 	// Options are, on a question, the options it was asked with, as
 	// docket stored them.
 	Options []Option
+	// Advice is, on an item offered for review, the recommendation for
+	// its review, or nil.
+	Advice *Advice
 }
 
 // Option is one lettered or numbered option of a question: its label,
@@ -439,11 +442,6 @@ func (b *pageBuilder) title(item Item) {
 	}
 }
 
-// WholeQuestions is how many questions a page shows whole under
-// "Decide". It lists the others by what they ask and shows them whole
-// further down.
-const WholeQuestions = 3
-
 // RaisedPerChild is the most entries an area's page takes from one of its
 // children and the items beneath that child.
 const RaisedPerChild = 5
@@ -666,34 +664,18 @@ func (b *pageBuilder) body(q Question) {
 	}
 }
 
-// decide adds the "Decide" section: the open questions, those that stop
-// all work first and then the oldest first. The first WholeQuestions are
-// shown whole, and the others by what they ask. It returns the others.
-func (b *pageBuilder) decide(questions []raised) []raised {
+// decide adds the "Decide" section: each open question whole, with its
+// keys, those that stop all work first and then the oldest first.
+func (b *pageBuilder) decide(questions []raised) {
 	b.heading("Decide")
 	if len(questions) == 0 {
 		b.text("dim", "No question waits for you.")
-		return nil
-	}
-	rest := questions
-	if len(rest) > WholeQuestions {
-		questions, rest = rest[:WholeQuestions], rest[WholeQuestions:]
-	} else {
-		rest = nil
+		return
 	}
 	for _, r := range questions {
 		b.header(r)
 		b.whole(r.q)
 	}
-	if len(rest) > 0 {
-		b.text("dim", fmt.Sprintf("%s more, each whole further down under \"The other questions, whole\":",
-			count(len(rest), "question")))
-		for _, r := range rest {
-			b.header(r)
-			b.indented("", entryIndent, QuestionParts(r.q.Text).Ask)
-		}
-	}
-	return rest
 }
 
 // acknowledge adds the "Acknowledge" section: the major decisions made
@@ -747,22 +729,15 @@ func (b *pageBuilder) try(trials []raised) {
 	}
 }
 
-// later adds, further down the page, the questions the "Decide" section
-// listed by what they ask, whole, and the decisions that are not major.
-func (b *pageBuilder) later(rest, normal []raised) {
-	if len(rest) > 0 {
-		b.heading("The other questions, whole")
-		for _, r := range rest {
-			b.line("question", "  "+r.item.Name+" "+r.q.ID)
-			b.whole(r.q)
-		}
+// later adds, further down the page, the decisions that are not major.
+func (b *pageBuilder) later(normal []raised) {
+	if len(normal) == 0 {
+		return
 	}
-	if len(normal) > 0 {
-		b.heading("Decided without you")
-		for _, r := range normal {
-			b.header(r)
-			b.whole(r.q)
-		}
+	b.heading("Decided without you")
+	for _, r := range normal {
+		b.header(r)
+		b.whole(r.q)
 	}
 }
 
@@ -835,10 +810,10 @@ func (b *pageBuilder) item(item Item, state, history string) {
 	inOrder(open)
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
-	rest := b.decide(only(open, isKind(KindQuestion)))
+	b.decide(only(open, isKind(KindQuestion)))
 	b.acknowledge(item, major, len(normal), 0)
 	b.try(only(open, isKind(KindTrial)))
-	b.later(rest, normal)
+	b.later(normal)
 	if cut {
 		b.heading("State, whole")
 		b.text("", state)
@@ -1083,7 +1058,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	inOrder(open)
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
-	rest := b.decide(only(open, isKind(KindQuestion)))
+	b.decide(only(open, isKind(KindQuestion)))
 	b.acknowledge(area, major, len(normal), below)
 	b.try(only(open, isKind(KindTrial)))
 
@@ -1114,7 +1089,8 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 		}
 	}
 
-	b.later(rest, normal)
+	b.review(area)
+	b.later(normal)
 	if cut {
 		b.heading("State, whole")
 		b.text("", state)
@@ -1306,4 +1282,86 @@ func recommendationWords(words string) string {
 	}
 	words = strings.TrimSpace(confidenceRe.ReplaceAllString(words, ""))
 	return strings.TrimRight(words, ",;: ")
+}
+
+// review adds an area's Review section: whether the area holds more front
+// goals than FrontLimit, how many ideas and paused items it holds, and the
+// first MaxReviewed of those due for review, each with its recommendation.
+// It adds nothing to an area with none of these, nor to the root.
+func (b *pageBuilder) review(area Item) {
+	if area.Name == RootItem {
+		return
+	}
+	load := AreaLoads(b.src.Items, b.src.Now)[area.Name]
+	if load.Ideas+load.Paused == 0 && !load.Over() {
+		return
+	}
+	b.heading("Review")
+	if load.Over() {
+		b.text("blocking", fmt.Sprintf("%d front goals, over the limit of %d. Pause one (> in the list), make one "+
+			"an idea, or drop one.", load.Front, FrontLimit))
+	}
+	if load.Ideas+load.Paused == 0 {
+		return
+	}
+	b.text("dim", fmt.Sprintf("%s and %s; %d due for review.", plural(load.Ideas, "idea", "ideas"),
+		plural(load.Paused, "paused item", "paused items"), load.Due))
+	due := DueForReview(b.src.Items, area.Name, b.src.Now)
+	for _, it := range due[:min(len(due), MaxReviewed)] {
+		parts := []string{it.Level}
+		if ago := ""; it.Reviewed != nil {
+			if ago = b.ago(*it.Reviewed); ago != "" {
+				parts = append(parts, "reviewed "+ago)
+			}
+		} else if ago := b.ago(it.reviewedSince()); ago != "" {
+			parts = append(parts, "not reviewed, "+it.Level+" since "+ago)
+		}
+		switch {
+		case it.Kept == 1:
+			parts = append(parts, "kept once")
+		case it.Kept > 1:
+			parts = append(parts, fmt.Sprintf("kept %d times", it.Kept))
+		}
+		b.page.Entries = append(b.page.Entries, PageEntry{Line: len(b.page.Lines), Item: it.Name, Kind: KindReview,
+			ItemBays: it.BayRefs(), Advice: it.Advice})
+		b.line("question", "  "+it.Name+"  "+strings.Join(parts, " · "))
+		b.indented("", entryIndent, it.Title)
+		purpose, _ := recordSection(filepath.Join(b.src.StateDir, "items", it.Name, "record.md"), "Purpose")
+		if purpose = strings.TrimSpace(purpose); purpose != "" && purpose != it.Title {
+			b.indented("", entryIndent, "Why: "+purpose)
+		}
+		if it.Advice != nil {
+			by := ""
+			if it.Advice.By == "docket" {
+				by = " by docket"
+			}
+			b.indented("", entryIndent, "Recommended"+by+": "+it.Advice.Action+", "+it.Advice.Text)
+		} else {
+			b.indented("dim", entryIndent, "No recommendation yet; the area's session writes one.")
+		}
+		text := fmt.Sprintf("Keys: p promotes it to the front. l keeps it for %d days. x drops it: you type why.",
+			ReviewDays)
+		if len(it.BayRefs()) > 0 {
+			text = fmt.Sprintf("Keys: p promotes it to the front. l keeps it for %d days. x closes it in the list, "+
+				"which names its bays and what closing them loses.", ReviewDays)
+		}
+		if it.Advice != nil {
+			text += " y does what is recommended."
+		}
+		b.indented("dim", entryIndent, text)
+	}
+	if more := len(due) - MaxReviewed; more > 0 {
+		b.text("dim", fmt.Sprintf("%d more due; docket review %s lists them.", more, area.Name))
+	}
+	if len(due) == 0 {
+		b.text("dim", "None is due for review.")
+	}
+}
+
+// plural returns "1 one" when n is 1, and otherwise n and many.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
