@@ -312,8 +312,8 @@ func (v *PageView) Key(key string) PageAction {
 		case chosen && entry.Kind == KindTrial:
 			v.request.Args = []string{"answer", entry.Item, entry.ID, "accepted"}
 		case chosen && entry.Kind == KindQuestion && entry.Recommended != "" && len(entry.Options) > 0:
-			v.choosing, v.typingOn = "Accepted the recommendation: "+entry.Recommended, entry
-			return PageNone
+			v.typingOn = entry
+			return v.answerWithOption("Accepted the recommendation: "+entry.Recommended, entry.Recommended)
 		case chosen && entry.Kind == KindQuestion && entry.Recommended != "":
 			v.request.Args = []string{"answer", "--", entry.Item, entry.ID,
 				"Accepted the recommendation: " + entry.Recommended}
@@ -372,9 +372,9 @@ func (v *PageView) typeLine(key string) PageAction {
 		switch v.typing {
 		case "answer":
 			if len(entry.Options) > 0 {
-				v.typing, v.typed, v.choosing = "", "", text
+				v.typing, v.typed = "", ""
 				v.request = PageRequest{}
-				return PageNone
+				return v.answerWithOption(text, text)
 			}
 			v.request.Args = []string{"answer", "--", entry.Item, entry.ID, text}
 		case "reverse":
@@ -396,11 +396,35 @@ func (v *PageView) typeLine(key string) PageAction {
 	return PageNone
 }
 
+// answerWithOption records answer to v.typingOn, a question that offers
+// options, with the option that names picks out. When names picks out no
+// option, or more than one, the view asks which option the answer chose.
+func (v *PageView) answerWithOption(answer, names string) PageAction {
+	if o, ok := NamedOption(names, v.typingOn.Options); ok {
+		v.recordOption(answer, o)
+		return PageRun
+	}
+	v.choosing = answer
+	return PageNone
+}
+
+// recordOption asks the caller to record answer to v.typingOn with the
+// option o. The view sends the label with the words it showed, so that
+// docket refuses the answer when the question's options are no longer
+// those words, as when another session reworded it.
+func (v *PageView) recordOption(answer string, o Option) {
+	entry := v.typingOn
+	option := o.Label
+	if o.Words != "" {
+		option += ": " + o.Words
+	}
+	v.request = PageRequest{Args: []string{"answer", "--option", option, "--",
+		entry.Item, entry.ID, answer}, Tell: true, Entry: entry}
+}
+
 // chooseOption handles a key while the view waits for the option an
 // answer chose: the option's label, n when it chose none, or Esc, which
-// records nothing. The view sends the label with the words it showed, so
-// that docket refuses the answer when the question's options are no longer
-// those words, as when another session reworded it.
+// records nothing.
 func (v *PageView) chooseOption(key string) PageAction {
 	entry, answer := v.typingOn, v.choosing
 	if key == "esc" {
@@ -411,12 +435,7 @@ func (v *PageView) chooseOption(key string) PageAction {
 	for _, o := range entry.Options {
 		if key == o.Label {
 			v.choosing = ""
-			option := o.Label
-			if o.Words != "" {
-				option += ": " + o.Words
-			}
-			v.request = PageRequest{Args: []string{"answer", "--option", option, "--",
-				entry.Item, entry.ID, answer}, Tell: true, Entry: entry}
+			v.recordOption(answer, o)
 			return PageRun
 		}
 	}
