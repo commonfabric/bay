@@ -231,7 +231,9 @@ func (b *pageBuilder) ages(items []Item) {
 }
 
 // bays adds a line for each of the item's bays: its lifecycle mark, word
-// and meaning, and whether its session waits for input.
+// and meaning, and whether its session waits for input. When the bay has
+// several agent panes, a line follows for each, and the bay's line says
+// its session waits only when no pane's line does.
 func (b *pageBuilder) bays(item Item) bool {
 	refs := item.BayRefs()
 	for _, ref := range refs {
@@ -245,7 +247,11 @@ func (b *pageBuilder) bays(item Item) bool {
 			mark, meaning, _ := strings.Cut(stateMeaning(state), " ")
 			text += mark + " " + state + ", " + meaning
 		}
-		if b.src.Facts.Waiting[ref] {
+		panes := b.src.Facts.Panes[ref]
+		switch {
+		case len(panes) == 1 && panes[0].OutOfQuota != "":
+			text += "; its session is out of quota " + panes[0].OutOfQuota
+		case b.src.Facts.Waiting[ref] && !(b.src.Facts.paneNamed(ref) && paneWaits(panes)):
 			text += "; its session stopped and waits for input"
 		}
 		if block := b.src.Facts.Blocks[ref]; block != nil && item.Status != "closed" {
@@ -255,8 +261,33 @@ func (b *pageBuilder) bays(item Item) bool {
 			}
 		}
 		b.text("bay", text)
+		if b.src.Facts.paneNamed(ref) && !b.src.Facts.Missing[ref] {
+			for _, p := range panes {
+				b.indented("bay", "    ", paneLine(ref, p))
+			}
+		}
 	}
 	return len(refs) > 0
+}
+
+// paneLine says in one line where one agent pane of a bay stands: its
+// lifecycle state, and whether its agent waits for input or is out of
+// quota.
+func paneLine(ref string, p PaneFacts) string {
+	var parts []string
+	if p.State == "" {
+		parts = append(parts, "its agent has set no state")
+	} else {
+		mark, meaning, _ := strings.Cut(stateMeaning(p.State), " ")
+		parts = append(parts, mark+" "+p.State+", "+meaning)
+	}
+	switch {
+	case p.OutOfQuota != "":
+		parts = append(parts, "out of quota "+p.OutOfQuota)
+	case p.Waiting:
+		parts = append(parts, "stopped and waits for input")
+	}
+	return ref + "/" + p.Name + ": " + strings.Join(parts, "; ")
 }
 
 // beneath lists the open items under parent, in the tree's order, with
@@ -867,13 +898,41 @@ func (b *pageBuilder) childOf(item Item) child {
 	}
 	refs := item.BayRefs()
 	for _, ref := range refs {
-		if state := b.src.Facts.States[ref]; !b.src.Facts.Missing[ref] && lifecycle[state] == MarkNeedsYou {
-			_, meaning, _ := strings.Cut(stateMeaning(state), " ")
-			// The bay is named only when the item has several.
-			if len(refs) > 1 {
-				meaning += " in " + ref
+		if b.src.Facts.Missing[ref] {
+			continue
+		}
+		// The bay is named only when the item has several, and the pane
+		// only when the bay has several agent panes.
+		where := func(pane string) string {
+			switch {
+			case pane != "" && len(refs) > 1:
+				return " in " + ref + "/" + pane
+			case pane != "":
+				return " in pane " + pane
+			case len(refs) > 1:
+				return " in " + ref
 			}
-			c.waits = append(c.waits, meaning)
+			return ""
+		}
+		f := b.src.Facts
+		onPanes := false
+		for _, p := range f.Panes[ref] {
+			onPanes = onPanes || p.State != ""
+			pane := ""
+			if f.paneNamed(ref) {
+				pane = p.Name
+			}
+			switch {
+			case p.OutOfQuota != "":
+				c.waits = append(c.waits, "out of quota "+p.OutOfQuota+where(pane))
+			case lifecycle[p.State] == MarkNeedsYou:
+				_, meaning, _ := strings.Cut(stateMeaning(p.State), " ")
+				c.waits = append(c.waits, meaning+where(pane))
+			}
+		}
+		if state := f.States[ref]; !onPanes && lifecycle[state] == MarkNeedsYou {
+			_, meaning, _ := strings.Cut(stateMeaning(state), " ")
+			c.waits = append(c.waits, meaning+where(""))
 		}
 	}
 	stand := Stand(item, b.src.Facts)

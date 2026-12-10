@@ -1,0 +1,192 @@
+package transcript
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Limit is a usage limit that stopped a Claude conversation: the last
+// message of the conversation is Claude's notice that the login has hit
+// it.
+type Limit struct {
+	// Kind names the limit as Claude does, such as "weekly" or the name of
+	// a model.
+	Kind string
+	// Resets is when the limit resets, as Claude wrote it, such as
+	// "Nov 6 at 2am (America/Los_Angeles)".
+	Resets string
+	// Until is when the limit resets. It is zero when Resets cannot be
+	// read.
+	Until time.Time
+	// At is when Claude wrote the notice. It is zero when the transcript
+	// does not say.
+	At time.Time
+}
+
+// LongestLimit is the longest time a usage limit lasts. The longest of
+// Claude's limits is weekly.
+const LongestLimit = 7 * 24 * time.Hour
+
+// End is when the limit no longer holds: Until, or, when Until cannot be
+// read, LongestLimit after the notice. It is zero when neither is known.
+func (l *Limit) End() time.Time {
+	if !l.Until.IsZero() || l.At.IsZero() {
+		return l.Until
+	}
+	return l.At.Add(LongestLimit)
+}
+
+// limitTailBytes bounds how much of a transcript's end LastLimit reads
+// to find its last message.
+const limitTailBytes = 8 << 20
+
+// limitChunk is how much LastLimit reads at a time, from the end back.
+const limitChunk = 64 << 10
+
+// limitText is Claude's notice of a usage limit, such as "You've hit your
+// weekly limit · resets Nov 6 at 2am (America/Los_Angeles)".
+var limitText = regexp.MustCompile(`hit your (.+?) limit · resets (.+?)\s*$`)
+
+// limitReset is the time in limitText's Resets: "2am", "3:30pm", or
+// "Nov 6 at 2am", then the time zone in parentheses.
+var limitReset = regexp.MustCompile(`^(?:([A-Z][a-z]{2} \d{1,2}) at )?(\d{1,2}(?::\d{2})?[ap]m)(?: \(([^)]+)\))?$`)
+
+// LastLimit returns the usage limit that stopped the Claude conversation
+// whose transcript is at path, when the conversation's last message, from
+// the person or from Claude, is Claude's notice of one. It returns nil
+// when it is not, when the file cannot be read, and when no message is
+// found in its last limitTailBytes. A notice dated after now is taken as
+// written now.
+func LastLimit(path string, now time.Time) *Limit {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	var limit *Limit
+	eachLineBackward(f, info.Size(), func(line []byte) bool {
+		var entry struct {
+			Type      string `json:"type"`
+			Error     string `json:"error"`
+			Timestamp string `json:"timestamp"`
+			Message   struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &entry) != nil || (entry.Type != "user" && entry.Type != "assistant") {
+			return true
+		}
+		if entry.Type == "assistant" && entry.Error == "rate_limit" {
+			at := parseTime(entry.Timestamp)
+			if at.After(now) {
+				at = now
+			}
+			limit = parseLimit(claudeText(entry.Message.Content), at)
+		}
+		return false
+	})
+	return limit
+}
+
+// eachLineBackward calls fn with each whole line of the file's last
+// limitTailBytes, the last line first, until fn returns false. It reads
+// limitChunk bytes at a time. A line cut by the start of that span is not
+// given.
+func eachLineBackward(r io.ReaderAt, size int64, fn func([]byte) bool) {
+	floor := max(size-limitTailBytes, 0)
+	// rest is the end of a line whose beginning is not read yet, as the
+	// pieces read, first to last. They are joined once the line is whole.
+	var rest [][]byte
+	for pos := size; pos > floor; {
+		start := max(pos-limitChunk, floor)
+		chunk := make([]byte, pos-start)
+		if _, err := r.ReadAt(chunk, start); err != nil && err != io.EOF {
+			return
+		}
+		pos = start
+		for {
+			i := bytes.LastIndexByte(chunk, '\n')
+			if i < 0 {
+				break
+			}
+			line := chunk[i+1:]
+			if len(rest) > 0 {
+				line = bytes.Join(append([][]byte{line}, rest...), nil)
+				rest = nil
+			}
+			if len(line) > 0 && !fn(line) {
+				return
+			}
+			chunk = chunk[:i]
+		}
+		rest = append([][]byte{chunk}, rest...)
+	}
+	if floor == 0 {
+		if line := bytes.Join(rest, nil); len(line) > 0 {
+			fn(line)
+		}
+	}
+}
+
+// parseLimit reads Claude's notice of a usage limit, written at the time
+// at. A notice of another form is still a limit, with its text as Resets.
+func parseLimit(text string, at time.Time) *Limit {
+	m := limitText.FindStringSubmatch(strings.TrimSpace(text))
+	if m == nil {
+		return &Limit{Resets: strings.TrimSpace(text), At: at}
+	}
+	return &Limit{Kind: m[1], Resets: m[2], Until: resetTime(m[2], at), At: at}
+}
+
+// resetTime is the first time at or after at that the Resets text names,
+// read in its time zone, or in the local one when it names none. It is
+// zero when the text cannot be read or at is zero.
+func resetTime(resets string, at time.Time) time.Time {
+	m := limitReset.FindStringSubmatch(resets)
+	if m == nil || at.IsZero() {
+		return time.Time{}
+	}
+	zone := time.Local
+	if m[3] != "" {
+		z, err := time.LoadLocation(m[3])
+		if err != nil {
+			return time.Time{}
+		}
+		zone = z
+	}
+	at = at.In(zone)
+	layout := "3pm"
+	if strings.Contains(m[2], ":") {
+		layout = "3:04pm"
+	}
+	clock, err := time.Parse(layout, m[2])
+	if err != nil {
+		return time.Time{}
+	}
+	year, month, day := at.Date()
+	if m[1] != "" {
+		date, err := time.Parse("Jan 2", m[1])
+		if err != nil {
+			return time.Time{}
+		}
+		month, day = date.Month(), date.Day()
+	}
+	t := time.Date(year, month, day, clock.Hour(), clock.Minute(), 0, 0, zone)
+	for t.Before(at.Add(-time.Minute)) {
+		if m[1] != "" {
+			t = t.AddDate(1, 0, 0)
+		} else {
+			t = t.AddDate(0, 0, 1)
+		}
+	}
+	return t
+}
