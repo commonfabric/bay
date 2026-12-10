@@ -125,6 +125,7 @@ type Sidebar struct {
 	notice     string                          // what the last key has to tell the user
 	missing    map[string]bool                 // the bays, as dock/bay, that do not exist
 	waiting    map[string]bool                 // the bays, as dock/bay, whose agent waits for the person
+	busy       map[string]bool                 // the bays, as dock/bay, with an agent in the middle of a turn
 	states     map[string]string               // for each bay, as dock/bay, that has one, its lifecycle state word
 	reviews    map[string][]reviewLine         // the review lines for each bay, as dock/bay
 	ages       map[string]int                  // for each item that shows an age, its level
@@ -382,6 +383,17 @@ func (s *Sidebar) SetWaiting(waiting map[string]bool) bool {
 	return true
 }
 
+// SetBusy tells the list which bays, as dock/bay, have an agent in the
+// middle of a turn, and reports whether that changed anything.
+func (s *Sidebar) SetBusy(busy map[string]bool) bool {
+	if maps.Equal(s.busy, busy) {
+		return false
+	}
+	s.busy = busy
+	s.rebuild()
+	return true
+}
+
 // SetStates tells the list each bay's lifecycle state word, keyed by
 // dock/bay. It reports whether that changed what the list shows.
 func (s *Sidebar) SetStates(states map[string]string) bool {
@@ -418,7 +430,7 @@ func (s *Sidebar) SetAges(ages map[string]int) bool {
 
 // Facts returns what the list knows about the bays.
 func (s *Sidebar) Facts() Facts {
-	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing, Blocks: s.blocks}
+	return Facts{States: s.states, Waiting: s.waiting, Busy: s.busy, Missing: s.missing, Blocks: s.blocks}
 }
 
 // bayWaits reports whether a bay waits for the person: its session
@@ -2695,7 +2707,7 @@ func MarkLegend() []Line {
 	}
 	return []Line{
 		item(MarkNeedsYou, "needs you: a question, a trial, a session"),
-		item(MarkWorking, "an agent is working"),
+		item(MarkWorking, "an agent is busy, whatever the bay's state"),
 		item(MarkOutside, "waits on something outside, such as a hold"),
 		item(MarkLanding, "done and landing: its PR is open or merged"),
 		item(MarkIdle, "idle: nothing is moving and nothing is asked"),

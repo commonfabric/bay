@@ -1028,6 +1028,7 @@ type processRecord struct {
 	PID          int    `json:"pid"`
 	Status       string `json:"status"`    // "idle", "busy", or "shell" while background shells run
 	Conversation string `json:"sessionId"` // the conversation's id
+	Tmux         string `json:"tmux"`      // the pane it runs in, as session:@window.%pane
 }
 
 // processRecordOf returns the record Claude Code keeps for the process

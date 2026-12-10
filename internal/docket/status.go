@@ -231,7 +231,8 @@ func (b *pageBuilder) ages(items []Item) {
 }
 
 // bays adds a line for each of the item's bays: its lifecycle mark, word
-// and meaning, and whether its session waits for input.
+// and meaning, whether its session waits for input, and whether its agent
+// is in the middle of a turn.
 func (b *pageBuilder) bays(item Item) bool {
 	refs := item.BayRefs()
 	for _, ref := range refs {
@@ -247,6 +248,9 @@ func (b *pageBuilder) bays(item Item) bool {
 		}
 		if b.src.Facts.Waiting[ref] {
 			text += "; its session stopped and waits for input"
+		}
+		if b.src.Facts.Busy[ref] {
+			text += "; its agent is in the middle of a turn"
 		}
 		if block := b.src.Facts.Blocks[ref]; block != nil && item.Status != "closed" {
 			text += "; bay could not close it: " + block.Short()

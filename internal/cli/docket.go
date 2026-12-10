@@ -298,6 +298,65 @@ func waitingBays(windows map[string][]string) map[string]bool {
 	return waiting
 }
 
+// busyBays returns the bays, as dock/bay, with a window in which a Claude
+// Code process is in the middle of a turn, as the record Claude Code
+// keeps for each running process says.
+func busyBays(windows map[string][]string) map[string]bool {
+	return busyIn(windows, runningRecords())
+}
+
+// busyIn returns the bays, as dock/bay, with a window in which one of
+// records is busy. A window is matched by its id alone, which tmux keeps
+// for the window's life whatever session it is in.
+func busyIn(windows map[string][]string, records []processRecord) map[string]bool {
+	busy := map[string]bool{}
+	for _, rec := range records {
+		if rec.Status != "busy" {
+			continue
+		}
+		_, pane, ok := strings.Cut(rec.Tmux, ":")
+		window, _, _ := strings.Cut(pane, ".")
+		if !ok || window == "" {
+			continue
+		}
+		for ref, ids := range windows {
+			for _, id := range ids {
+				if _, w, _ := strings.Cut(id, "\t"); w == window {
+					busy[ref] = true
+				}
+			}
+		}
+	}
+	return busy
+}
+
+// runningRecords returns the records Claude Code keeps, in each login
+// folder, for its processes that still run. A record whose process has
+// ended is left behind when Claude Code does not exit cleanly.
+func runningRecords() []processRecord {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	files, _ := filepath.Glob(filepath.Join(home, ".claude*", "sessions", "*.json"))
+	var records []processRecord
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var rec processRecord
+		if json.Unmarshal(data, &rec) != nil || rec.PID <= 0 {
+			continue
+		}
+		if err := syscall.Kill(rec.PID, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+			continue
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
 // flaggedWindows returns the windows, as session and window id joined by a
 // tab, that rang the terminal bell or that have a pane bay marks as
 // waiting. A pane with no mark of its own reads its window's. It returns
@@ -1188,6 +1247,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	sidebar.SetMissing(missingBays(items))
 	var windows bayWindows
 	sidebar.SetWaiting(waitingBays(windows.load()))
+	sidebar.SetBusy(busyBays(windows.windows))
 	sidebar.SetStates(windows.states)
 	sidebar.SetBlocks(windows.blocks)
 	// The marks are kept in a file so that they outlast the list. A mark
@@ -1631,6 +1691,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			}
 		case <-tick.C:
 			changed := sidebar.SetWaiting(waitingBays(windows.load()))
+			changed = sidebar.SetBusy(busyBays(windows.windows)) || changed
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
 			if itemsChanged.stale() {

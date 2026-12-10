@@ -1192,9 +1192,11 @@ outside, `✓` done and landing, `○` idle, `▷` no bay (yours to start).
 A closed item shows `■`, and a half-closed one `⊡` (or `▶` when its bay
 needs the person). The view works the
 mark out from docket's questions, trials, holds and work state, from each
-bay's lifecycle state (`bay state`), and from bay's waiting mark on the
-bay's window. Keeping `bay state` current is what makes a row read `✓`
-once its PR is open.
+bay's lifecycle state (`bay state`), from bay's waiting mark on the
+bay's window, and from whether a Claude Code session in one of the bay's
+windows is in the middle of a turn. Keeping `bay state` current is what
+makes a row read `✓` once its PR is open; while the bay's agent is in the
+middle of a turn the row reads `●` whatever the state.
 
 An open goal in front shows an age (`▁` `▃` `▅` `▇`) once nobody has worked
 on it for 2, 4, 8 or 16 weekdays. The count starts at the last of: a prompt
