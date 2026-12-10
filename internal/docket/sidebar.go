@@ -2526,9 +2526,9 @@ func rowSpans(r Row) []Span {
 // are pinned and how many reminders it holds.
 func headSpans(r Row) []Span {
 	if !r.Folded {
-		return []Span{{"▾ hotlist", "area"}}
+		return []Span{{FoldOpen + " hotlist", "area"}}
 	}
-	spans := []Span{{"▸ hotlist", "area"}, {fmt.Sprintf(" (%d)", r.Pinned), "dim"}}
+	spans := []Span{{FoldFolded + " hotlist", "area"}, {fmt.Sprintf(" (%d)", r.Pinned), "dim"}}
 	if r.Reminded > 0 {
 		spans = append(spans, Span{fmt.Sprintf(" %s%d", RemindMark, r.Reminded), RemindStyle(r.Remind)})
 	}
@@ -2591,9 +2591,9 @@ func baseSpans(r Row) []Span {
 	case r.Bay != "":
 		return []Span{{indent + "↳ " + r.bayText(), "bay"}}
 	case r.Area:
-		fold := "▾"
+		fold := FoldOpen
 		if r.Folded {
-			fold = "▸"
+			fold = FoldFolded
 		}
 		if r.Closed {
 			return append([]Span{{indent + fold + " " + r.Name, "closed"}}, closedTail(r)...)
@@ -2633,6 +2633,13 @@ func baseSpans(r Row) []Span {
 	}
 	return spans
 }
+
+// The marks before an area's name, and before the hotlist's own row:
+// FoldOpen when its rows are shown, FoldFolded when they are hidden.
+const (
+	FoldOpen   = "⌄"
+	FoldFolded = "›"
+)
 
 // The marks after an area's name for the goals it holds: how many front
 // goals it holds when they are over FrontLimit, then its ideas and paused
@@ -2740,26 +2747,26 @@ func OtherLegend() []Line {
 		entry(Span{"+3", "dim"}, "three decisions made without you; see s"),
 		entry(Span{"▁ ▃ ▅", "age"}, "you could advance it, and it has gone"),
 		entry(Span{"▇", "oldest"}, "2, 4, 8 or 16 weekdays with no work on it"),
-		entry(Span{"▾ area ▅3", "age"}, "on the desk or a folded area: three items"),
+		entry(Span{"⌄ area ▅3", "age"}, "on the desk or a folded area: three items"),
 		entry(Span{"", ""}, "show an age, and the oldest is this old"),
 		entry(Span{RemindMark + "3h", "remind1"}, "a conversation has waited 3 hours on you"),
 		entry(Span{RemindMark + "2d", "remind3"}, "the same, stronger after 4 hours and a day"),
-		entry(Span{"▸ hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
+		entry(Span{"› hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
 		entry(Span{"(paused)", "dim"}, "the item's level, when it is not front"),
-		entry(Span{"▾ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
-		entry(Span{"▾ area " + IdeaMark + "3 " + PausedMark + "2", "dim"}, "three ideas and two paused items in it"),
-		entry(Span{"▾ area " + DueMark + "2", "question"}, "two of them are due for review; see s"),
+		entry(Span{"⌄ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
+		entry(Span{"⌄ area " + IdeaMark + "3 " + PausedMark + "2", "dim"}, "three ideas and two paused items in it"),
+		entry(Span{"⌄ area " + DueMark + "2", "question"}, "two of them are due for review; see s"),
 		entry(Span{ClosingMark + " item  3 files", "dim"}, "closing: closed, and a bay is left; why"),
 		entry(Span{WaitingMark + " item  3 files", "waiting"}, "the same, and the bay needs you"),
-		entry(Span{"▾ area " + WaitingMark + "  3 files", "closed"}, "a closing area whose bay needs you"),
+		entry(Span{"⌄ area " + WaitingMark + "  3 files", "closed"}, "a closing area whose bay needs you"),
 		entry(Span{ClosedMark + " item", "dim"}, "closed; c lists those of the last 14 days"),
 		entry(Span{"(not closed: …)", "dim"}, "why its emptied bay could not be closed"),
 		entry(Span{"(bay gone)", "dim"}, "the item's bay no longer exists"),
-		entry(Span{"▾ area", "area"}, "an area; ▸ when it is folded"),
-		entry(Span{"▾ area " + WaitingMark + "3", "waiting"}, "three items in the area need you; with !,"),
+		entry(Span{"⌄ area", "area"}, "an area; "+FoldFolded+" when it is folded"),
+		entry(Span{"⌄ area " + WaitingMark + "3", "waiting"}, "three items in the area need you; with !,"),
 		entry(Span{"", ""}, "all work is stopped on one; ?2 and +3"),
 		entry(Span{"", ""}, "after it are the area's own"),
-		entry(Span{"▾ area ●", "dim"}, "nothing in it needs you; its strongest"),
+		entry(Span{"⌄ area ●", "dim"}, "nothing in it needs you; its strongest"),
 		entry(Span{"", ""}, "mark: ● before "+OutsideMark+" before ✓"),
 		entry(Span{"↳ dock/bay", "bay"}, "one bay of an item that has several"),
 		entry(Span{WaitingMark + " dock/bay", "waiting"}, "that bay waits for you"),
