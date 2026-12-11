@@ -1441,3 +1441,22 @@ func TestIntegration_RespawnPaneSetsEnv(t *testing.T) {
 		t.Errorf("BAY_TEST_VAR in respawned pane = %q, want %q", string(got), want)
 	}
 }
+
+// TestIntegration_ServerRunning pins ServerRunning to a real server: true
+// while it has a session, and false, with no error, once it has gone or
+// before it has started.
+func TestIntegration_ServerRunning(t *testing.T) {
+	s := startTmux(t)
+	r := s.realImplementation(t)
+	if running, err := r.ServerRunning(); err != nil || running {
+		t.Fatalf("ServerRunning before start = %v, %v; want false, nil", running, err)
+	}
+	s.newDetachedSession("test")
+	if running, err := r.ServerRunning(); err != nil || !running {
+		t.Fatalf("ServerRunning with a session = %v, %v; want true, nil", running, err)
+	}
+	s.killServer()
+	if running, err := r.ServerRunning(); err != nil || running {
+		t.Fatalf("ServerRunning after kill-server = %v, %v; want false, nil", running, err)
+	}
+}

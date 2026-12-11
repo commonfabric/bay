@@ -107,7 +107,7 @@ func newDocketView() (*docket.View, error) {
 	return &docket.View{
 		Width:          width,
 		Tmux:           realTmux,
-		SidebarCommand: shellQuote(self) + " docket sidebar",
+		SidebarCommand: shellQuote(self) + configShellArgs() + " docket sidebar",
 		TmuxCommand:    "tmux",
 		BayWindow: func(ref string) (string, bool) {
 			dockName, _, _ := strings.Cut(ref, "/")
@@ -717,7 +717,7 @@ func popup(title, width, height, command string) error {
 	if err != nil {
 		return err
 	}
-	_, err = realTmux("display-popup", "-E", "-T", tmux.FormatText(" "+title+" "), "-w", width, "-h", height, shellQuote(self)+" docket "+command)
+	_, err = realTmux("display-popup", "-E", "-T", tmux.FormatText(" "+title+" "), "-w", width, "-h", height, shellQuote(self)+configShellArgs()+" docket "+command)
 	return err
 }
 
@@ -1105,7 +1105,7 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := boundedCommand(closeTimeout, self, "close", bayID, "--dock", dock)
+	out, err := boundedCommand(closeTimeout, self, append(configArgs(), "close", bayID, "--dock", dock)...)
 	if err != nil {
 		return "", fmt.Errorf("bay close %s: %s", b.Ref, strings.TrimSpace(string(out)))
 	}

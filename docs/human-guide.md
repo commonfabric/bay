@@ -2437,6 +2437,16 @@ monitor did. A process that was later given the PID of a monitor that
 died is therefore not taken for it. `bay monitor stop` stops a monitor
 from an earlier bay, and nothing starts a second monitor beside it.
 
+The monitor ends itself when tmux has reported no server for two
+minutes, and says so in `monitor.log`. The next bay command starts it
+again. A monitor whose tmux server has gone, such as one started for a
+trial on a private tmux server, therefore does not outlive that server.
+
+A monitor that bay starts, and every other bay command that bay starts
+in the background or in a tmux popup, uses the config file of the
+command that started it. A command run as `bay --config <file>` passes
+that file on as an absolute path.
+
 On a file system that cannot lock files, the monitor runs without the
 lock, says so once in `monitor.log`, and bay reads those two files
 instead. One monitor at a time is then not assured: two

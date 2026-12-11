@@ -882,6 +882,13 @@ func (m *Mock) PaneExists(paneID string) (bool, error) {
 	return ok, nil
 }
 
+// ServerRunning reports whether the mock has a session, as a tmux server
+// ends with its last session.
+func (m *Mock) ServerRunning() (bool, error) {
+	m.record("ServerRunning")
+	return len(m.sessions) > 0, nil
+}
+
 func (m *Mock) ListAllPanes() ([]Pane, error) {
 	m.record("ListAllPanes")
 	if len(m.sessions) == 0 {
