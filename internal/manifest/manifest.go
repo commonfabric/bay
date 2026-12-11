@@ -503,7 +503,11 @@ type Surface struct {
 	Backend SurfaceBackend `json:"backend"` // interaction model: tmux-pane, gui-app
 
 	// Type-specific. Nil when the type doesn't use them.
-	Agent   *string `json:"agent,omitempty"`   // type=agent: agent config key
+	Agent *string `json:"agent,omitempty"` // type=agent: agent config key
+	// Account is the login the agent was started under, a key of the
+	// config's accounts table; empty for the program's default login.
+	// Every start of the agent in this pane uses it, resumes included.
+	Account string  `json:"account,omitempty"`
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
 	// Session is the agent conversation that last reported itself for the
@@ -593,6 +597,7 @@ type ClosedSurface struct {
 	Name        string      `json:"name"`                   // user-facing surface name
 	Type        SurfaceType `json:"type"`                   // agent / shell / cmd / editor
 	Agent       string      `json:"agent,omitempty"`        // type=agent
+	Account     string      `json:"account,omitempty"`      // type=agent: the login, as Surface.Account
 	Command     string      `json:"command,omitempty"`      // type=cmd or type=editor
 	SplitDir    string      `json:"split_dir,omitempty"`    // "" = root pane, "h"/"v" = split
 	LayoutGroup int         `json:"layout_group,omitempty"` // original tmux window membership; restore re-joins siblings if any survive

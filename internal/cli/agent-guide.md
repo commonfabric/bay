@@ -341,6 +341,7 @@ Use `bay tree --json` for the global hierarchy:
               "type": "agent",
               "backend": "tmux-pane",
               "agent": "claude",
+              "account": "second",
               "status": "ok",
               "session": {
                 "program": "claude",
@@ -385,6 +386,8 @@ Field semantics:
   (worktree directory gone).
 - `waiting` — true if any surface in the bay has an agent
   waiting for input.
+- `account` — on an agent surface, the login it was started under with
+  `--account` (absent for the default login).
 - `session` — on a surface, the Claude conversation that reported itself
   in the pane (also in `bay show --json`). Absent when none has. `ended`
   is true when its process is no longer running. `start` and `reported_at`
@@ -463,6 +466,8 @@ Surface fields:
 - `type` — `agent`, `editor`, `shell`, or `cmd`.
 - `backend` — `tmux-pane`.
 - `agent` — agent config key (present when type is `agent`).
+- `account` — the login the agent was started under, a key of the
+  config's `[accounts]` (absent for the program's default login).
 - `command` — shell command (present when type is `cmd`).
 - `status` — `ok` or `stale`.
 
@@ -933,7 +938,8 @@ shell, where an apostrophe takes four; put a long one in a file and write
 
 It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last
-fetched, or with `--branch <branch>` at a branch that a closed bay left. `--agent` names the agent.
+fetched, or with `--branch <branch>` at a branch that a closed bay left. `--agent` names the agent,
+and `--account` the login it runs under (see `bay surface new`).
 Without `--dock`, the dock is that of the item's last closed bay, or the
 first recommended for the item (`docket site <item> dock <dock>`; an item
 can have several), or the one all bays of its area are in, or the current
@@ -1348,7 +1354,23 @@ bay surface new shell --window              # shell in new tmux window
 bay surface new shell --bay b1               # in a different bay
 bay surface new cmd "git pull --ff-only" --bay home
 bay sf new edit                             # editor surface
+bay surface new agent claude --account second  # under a login from [accounts]
 ```
+
+`--account NAME` (agent only, also on `bay agent`, `bay new`, `bay start`
+and `bay spinoff`) starts the agent under a login named in the config's
+`[accounts]` table, each with a `program` (claude or codex) and a
+`config_dir` (absolute, or starting with `~/`). Bay sets
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` for it, removes the variable when the
+folder is the program's default, and records the account on the pane, so
+recovery and `bay sf restore` start the pane under the same login. An
+account that is not configured, is for another program, or whose folder
+is not absolute or is missing is refused before anything is made.
+`bay spinoff --wait` refuses `--account`, since it starts no agent.
+Without `--account` the agent keeps what the tmux server's environment
+has: normally no such variable, so the program's default login. A surface's JSON
+then carries `"account": "second"`; the login its agent actually runs
+under is `session.login`.
 
 #### `bay surface close <name> [--bay BAY] [--dock DOCK] [--force]`
 

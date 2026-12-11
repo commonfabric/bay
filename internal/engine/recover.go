@@ -195,7 +195,7 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 			s.Tmux.PaneID = panes[0].ID
 			e.stampPane("", s)
 			if s.Command != nil && *s.Command != "" {
-				_ = e.Tmux.RespawnPane(panes[0].ID, cwd, *s.Command)
+				_ = e.Tmux.RespawnPane(panes[0].ID, cwd, *s.Command, nil)
 			}
 		}
 		s.Tmux.WindowID = winID
@@ -506,7 +506,11 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, s *manifest.Surface, tmux
 		if err != nil {
 			return err
 		}
-		if err := e.Tmux.SendKeys(tmuxPaneID, agentCmd); err != nil {
+		env, err := e.launchEnv(agentName, s.Account)
+		if err != nil {
+			return err
+		}
+		if err := e.Tmux.SendKeys(tmuxPaneID, envPrefix(env)+agentCmd); err != nil {
 			return err
 		}
 	case manifest.SurfaceTypeCmd:
@@ -519,7 +523,7 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, s *manifest.Surface, tmux
 		// No command needed.
 	case manifest.SurfaceTypeEditor:
 		if s.Command != nil && *s.Command != "" {
-			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, *s.Command); err != nil {
+			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, *s.Command, nil); err != nil {
 				return err
 			}
 		}

@@ -73,7 +73,11 @@ type Interface interface {
 	SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error)
 	SendKeys(paneID string, keys string) error
 	CapturePane(paneID string, lines int) (string, error)
-	RespawnPane(paneID string, cwd string, command string) error
+	// RespawnPane replaces the pane's process with command. env holds
+	// KEY=VALUE strings passed to tmux as -e, which sets them in the
+	// respawned process directly rather than through shell quoting;
+	// pass nil for surfaces that need no environment of their own.
+	RespawnPane(paneID string, cwd string, command string, env []string) error
 	ListPanes(windowID string) ([]Pane, error)
 	GetPanePID(paneID string) (int, error)
 	SetPaneOption(paneID string, option string, value string) error

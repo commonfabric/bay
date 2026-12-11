@@ -14,6 +14,8 @@ omitted, uses the dock's default agent.
   bay agent codex my-codex     specific agent with custom name
   bay agent --window           as a new tmux window
   bay agent --bay b1           target a different bay
+  bay agent claude --account work
+                               under the login [accounts.work]
   bay agent codex --headless --brief review.txt
                                start a numbered read-only review
   bay agent codex --headless --role implement --brief implement.txt
@@ -27,6 +29,7 @@ omitted, uses the dock's default agent.
 			return cobra.MaximumNArgs(2)(cmd, args)
 		},
 		buildOpts: agentSurfaceOpts,
+		account:   true,
 	})
 	addHeadlessCommands(cmd)
 	return cmd

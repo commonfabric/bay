@@ -61,6 +61,7 @@ func closedEntryForSurface(bayID string, s *manifest.Surface, closedAt int64) (m
 	}
 	if s.Agent != nil {
 		entry.Surface.Agent = *s.Agent
+		entry.Surface.Account = s.Account
 	}
 	if s.Command != nil {
 		entry.Surface.Command = *s.Command
@@ -122,6 +123,9 @@ type SurfaceAddOptions struct {
 	Type     manifest.SurfaceType
 	Name     string
 	Agent    string
+	// Account is the login an agent surface starts under, a key of the
+	// config's accounts table, or "" for the program's default login.
+	Account  string
 	Command  string
 	SplitDir string
 
@@ -155,6 +159,13 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	agent := opts.Agent
 	cmd := opts.Command
 	splitDir := opts.SplitDir
+	accountAgent := agent
+	if surfaceType != manifest.SurfaceTypeAgent {
+		accountAgent = ""
+	}
+	if err := e.checkAccount(accountAgent, opts.Account); err != nil {
+		return err
+	}
 	m, err := e.LoadManifest()
 	if err != nil {
 		return err
@@ -300,7 +311,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m2)
 
 	// Launch the surface process.
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, cmd, cwd, agentArgs, launchArgs, opts.Prompt, opts.Resume)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, opts.Account, cmd, cwd, agentArgs, launchArgs, opts.Prompt, opts.Resume)
 	if err != nil {
 		rollbackSurface()
 		return err
@@ -868,6 +879,7 @@ func (e *Engine) restoreSurfaceEntry(dockName string, entry *manifest.ClosedEntr
 		Type:               cs.Type,
 		Name:               cs.Name,
 		Agent:              cs.Agent,
+		Account:            cs.Account,
 		Command:            cs.Command,
 		SplitDir:           cs.SplitDir,
 		RestoreLayoutGroup: cs.LayoutGroup,

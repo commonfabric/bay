@@ -177,9 +177,9 @@ type startWatcher struct {
 	check func(pane string)
 }
 
-func (w startWatcher) RespawnPane(pane, cwd, command string) error {
+func (w startWatcher) RespawnPane(pane, cwd, command string, env []string) error {
 	w.check(pane)
-	return w.Interface.RespawnPane(pane, cwd, command)
+	return w.Interface.RespawnPane(pane, cwd, command, env)
 }
 
 func (w startWatcher) SendKeys(pane, keys string) error {

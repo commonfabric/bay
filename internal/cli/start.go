@@ -28,6 +28,9 @@ type starter struct {
 	archive  string // the file of bay's closed bays
 	// docket runs docket with args, and stdin as its input.
 	docket func(stdin string, args ...string) error
+	// account is the login the agents it starts run under, or "" for the
+	// program's default.
+	account string
 }
 
 func newStarter(out io.Writer) (starter, error) {
@@ -57,7 +60,7 @@ func runDocketInput(stdin string, args ...string) error {
 }
 
 func newStartCmd() *cobra.Command {
-	var dock, agent, branch, role, prompt, promptFile string
+	var dock, agent, branch, role, prompt, promptFile, account string
 	var show bool
 	cmd := &cobra.Command{
 		Use:   "start <item>",
@@ -95,6 +98,7 @@ Without --dock, the bay goes in the primary bay's dock.
 			if err != nil {
 				return err
 			}
+			s.account = account
 			if role != "" {
 				if prompt, err = readOpening(cmd, prompt, promptFile); err != nil {
 					return err
@@ -127,6 +131,7 @@ Without --dock, the bay goes in the primary bay's dock.
 	f := cmd.Flags()
 	f.StringVar(&dock, "dock", "", "dock for the bay (default: the item's last or recommended one, its area's, or the current one)")
 	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
+	f.StringVar(&account, "account", "", accountFlagUsage)
 	f.StringVar(&branch, "branch", "", "existing branch to start on (default: the default branch)")
 	f.StringVar(&role, "role", "", "start a second session, in a bay with this role, on an item that has a bay")
 	f.StringVar(&prompt, "prompt", "", "with --role: the first instruction, in place of the default one")
@@ -471,6 +476,7 @@ func (s starter) startWith(name, dock, agent, branch, prompt string) error {
 // records the bay on the item.
 func (s starter) launch(item string, opts engine.BayNewOptions) error {
 	opts.Item, opts.RequireAgent, opts.Background = item, true, true
+	opts.Account = s.account
 	bay, err := s.eng.BayNew(opts)
 	if bay == nil {
 		return err

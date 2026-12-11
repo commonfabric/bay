@@ -31,6 +31,7 @@ type SurfaceInfo struct {
 	Type    string `json:"type"`
 	Backend string `json:"backend"`
 	Agent   string `json:"agent,omitempty"`
+	Account string `json:"account,omitempty"` // the login the agent was started under; empty for the default
 	Command string `json:"command,omitempty"`
 	Status  string `json:"status"`
 
@@ -536,6 +537,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 		}
 		if s.Agent != nil {
 			sInfo.Agent = *s.Agent
+			sInfo.Account = s.Account
 		}
 		if s.Command != nil {
 			sInfo.Command = *s.Command

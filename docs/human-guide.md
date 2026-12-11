@@ -834,6 +834,7 @@ args = ["--flag"]                              # args on every invocation
 launch_args = ["--profile", "work"]            # args on fresh launch only
 resume_args = "--resume"
 project_file = ".my-agent.md"
+env = { MY_AGENT_HOME = "~/.my-agent" }        # environment for the agent process
 ```
 
 `args` apply to every invocation, including resume (recover,
@@ -841,6 +842,61 @@ undo-close restore). `launch_args` apply only to fresh launches —
 that's where session-start flags like `--model` belong. Claude Code
 restores a resumed session's own model, so a `--model` replayed on
 resume would override any model you switched to inside the session.
+
+`env` sets environment variables for the agent process. It applies to
+every invocation, including resume — like `args`, and for a stronger
+reason: environment usually carries *identity* rather than preference.
+The motivating case is `CLAUDE_CONFIG_DIR`, which selects which Claude
+account the agent authenticates as:
+
+```toml
+[agents.work]
+extends = "claude"
+env = { CLAUDE_CONFIG_DIR = "~/.claude-work" }
+```
+
+`bay new --agent work` then launches Claude against that account's
+credentials. Values beginning with `~/` are expanded. An agent that
+resumed without its `env` would silently reattach to your default
+account, so bay replays it on every launch path.
+
+### Logins (accounts)
+
+An account is one login of an agent program: the folder the program
+keeps that login's credentials and settings in. Name each login you use
+in an `[accounts]` table, and give `--account` to start an agent under
+it:
+
+```toml
+[accounts.second]
+program = "claude"          # claude or codex
+config_dir = "~/.claude2"   # the login's folder: absolute, or starting with ~/
+```
+
+```
+bay agent claude --account second            # a pane in this bay
+bay sf new agent claude review --account second
+bay new --agent=claude --account second      # a new bay's first agent
+bay start <item> --account second            # also bay spinoff
+```
+
+The account belongs to the pane, so two agents in one bay can run under
+two logins. Bay sets `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME`
+(Codex) to the account's folder when it starts the agent, and records the
+account on the pane. Every later start of that pane uses it: recovery
+after a tmux restart, and `bay sf restore` after a close. When the
+account's folder is the program's own default (`~/.claude`, `~/.codex`),
+bay starts the agent with the variable removed, because Claude started
+with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there.
+With no `--account`, the agent keeps whatever the tmux server's
+environment has: normally no such variable, and so the program's default
+login.
+
+Bay refuses, before it makes anything, an account that is not
+configured, one for another program than the agent runs, and one whose
+folder is not an absolute path or does not exist. `bay sf list` shows a pane's account as `ac=`, and
+its JSON as `account`. The login an agent actually runs under, as its
+start hook reports it, is the pane's `session.login`.
 
 Each list element is one argument. Bay shell-quotes elements
 containing spaces or other special characters, so a multi-word value
@@ -873,14 +929,16 @@ extends = "claude"
 launch_args = ["--model", "fable", "--fast"]
 ```
 
-A profile inherits the base's command, args, `resume_args`, and
-`project_file`; its `args`/`launch_args` are appended to the base's,
-and other fields it sets override. Only one level — a profile can't
+A profile inherits the base's command, args, `resume_args`,
+`project_file`, and `env`; its `args`/`launch_args` are appended to the
+base's, its `env` is merged key by key over the base's (so a profile
+that pins a model keeps the base's account), and other fields it sets
+override. Only one level — a profile can't
 extend another profile (including the built-in ones; extend `claude`
 directly instead).
 
 Built-in profiles are yours to adjust: a same-named config entry that
-sets only args/launch_args/resume_args/project_file tweaks the
+sets only args/launch_args/resume_args/project_file/env tweaks the
 profile (fields you set win, the rest keep the profile's defaults);
 one that sets `command` or `extends` replaces it entirely; and
 `disabled = true` removes it:
@@ -1206,6 +1264,7 @@ create in the dock you're looking at.
 bay new [name]                           # new bay (positional sets the display Name)
 bay new [name] --agent                   # first surface is agent, not shell
 bay new [name] --agent=codex             # specific agent type
+bay new [name] --agent --account <a>     # agent under a login from [accounts]
 bay new [name] --dock <d>                # target a specific dock
 bay new [name] --branch <b>              # checkout or create branch
 bay new [name] --dir <path>              # external bay
@@ -1298,6 +1357,7 @@ bay shell --bay home            # shell in dock checkout
 bay agent [type]                # agent as split pane
 bay agent --window              # agent in new window
 bay agent codex --bay home      # agent in dock checkout
+bay agent claude --account <a>  # agent under a login from [accounts]
 bay edit [id]                   # open bay in editor (default)
 bay edit --bay home             # edit dock checkout
 bay edit --editor vim           # use a specific editor this time

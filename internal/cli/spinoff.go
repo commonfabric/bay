@@ -22,7 +22,7 @@ type spinoffOptions struct {
 	ParentSet, Top, Wait               bool
 	Since                              string
 	NoMessages                         bool
-	Dock, Agent                        string
+	Dock, Agent, Account               string
 	Recommended                        bool // Dock was named, so it is recorded on the item
 }
 
@@ -74,6 +74,7 @@ To start a session for an item that is already there, use bay start.`,
 			if err != nil {
 				return err
 			}
+			st.account = o.Account
 			eng := st.eng
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -148,6 +149,7 @@ To start a session for an item that is already there, use bay start.`,
 	f.BoolVar(&o.Wait, "wait", false, "save the item without a bay or an agent")
 	f.StringVar(&o.Dock, "dock", "", "dock for the bay (defaults to the current one); recorded on the item as the recommended one, also with --wait")
 	f.StringVar(&o.Agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
+	f.StringVar(&o.Account, "account", "", accountFlagUsage)
 	f.StringVar(&start, "start", "", "same as bay start")
 	f.StringVar(&show, "show", "", "same as bay start --show")
 	// Records of items made earlier name these two flags.
@@ -185,8 +187,11 @@ func (s spinoff) create(o spinoffOptions) error {
 	if err != nil {
 		return err
 	}
+	if o.Wait && o.Account != "" {
+		return fmt.Errorf("--account is for the agent, and --wait starts none; give --account to bay start when the item starts")
+	}
 	if !o.Wait {
-		if err := s.eng.CanStartAgent(o.Dock, o.Agent); err != nil {
+		if err := s.eng.CanStartAgent(o.Dock, o.Agent, o.Account); err != nil {
 			return err
 		}
 	}
