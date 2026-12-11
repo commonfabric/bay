@@ -615,7 +615,7 @@ func (b *pageBuilder) keys(q Question) {
 			text += " y accepts the recommendation: " + rec + "."
 		}
 		if len(q.Options) > 0 {
-			text += " Then a key names the option chosen."
+			text += " An answer that begins with one option's label, such as \"b: ...\", records that option; otherwise a key names it."
 		}
 		text += " Enter goes to its item."
 	}
@@ -1218,6 +1218,16 @@ var (
 	recommendLeadRe = regexp.MustCompile(`(?i)(?:\b(my|our)|\b(we)|(\((?:[a-z]|[1-9][0-9]?)\)))\s*$`)
 	// optionLabelRe finds an option's label, such as "(b)".
 	optionLabelRe = regexp.MustCompile(`\((?:[a-z]|[1-9][0-9]?)\)`)
+	// leadLabelRe finds the label an answer begins with, in brackets as
+	// in "(b) drop it" (group 1), or bare and followed by the end or a
+	// stop as in "b", "b: drop it" or "b, but later" (group 2). "Option"
+	// may come before it, and case does not matter, as in "Option B".
+	leadLabelRe = regexp.MustCompile(`(?i)^\s*(?:option\s+)?(?:\(([a-z]|[1-9][0-9]?)\)|([a-z]|[1-9][0-9]?)(?:$|[:,;.)]))`)
+	// nextLabelRe finds a bare label just after the one an answer begins
+	// with, as in "a, b" or "a, and b.", where the end or a stop follows
+	// it. A letter followed by a space, as in "b: a smaller change", is
+	// a word, not a label.
+	nextLabelRe = regexp.MustCompile(`(?i)^\s*(?:(?:and|or|plus|&|\+|/)\s*)?([a-z]|[1-9][0-9]?)(?:$|[:,;.)/])`)
 )
 
 // Recommendation returns the words of a question's recommendation, such as
@@ -1270,6 +1280,53 @@ func Recommendation(text string) string {
 		return "the option marked recommended"
 	}
 	return ""
+}
+
+// NamedOption returns the option that text names, when it names exactly
+// one of options. Text names an option when it begins with the option's
+// label: "(b)" followed by anything, or "b" alone or followed by a colon,
+// comma, semicolon, full stop or closing bracket, as in "b: drop it" or
+// "b, but later". "Option" may come before the label, and case does not
+// matter, as in "Option B". A bare label followed by a space is not one, since "a"
+// begins many sentences. Text that begins with no label names none. Text
+// that also names another option, by its label in brackets anywhere or by
+// a bare label just after the first and followed by the end or a stop, as
+// in "a, b" or "a or (b)", names more than one.
+func NamedOption(text string, options []Option) (Option, bool) {
+	m := leadLabelRe.FindStringSubmatchIndex(text)
+	if m == nil {
+		return Option{}, false
+	}
+	var label string
+	if m[2] >= 0 {
+		label = text[m[2]:m[3]]
+	} else {
+		label = text[m[4]:m[5]]
+	}
+	label = strings.ToLower(label)
+	rest := strings.ToLower(text[m[1]:])
+	named := []string{label}
+	if n := nextLabelRe.FindStringSubmatch(rest); n != nil {
+		named = append(named, n[1])
+	}
+	for _, l := range optionLabelRe.FindAllString(rest, -1) {
+		named = append(named, strings.Trim(l, "()"))
+	}
+	var found Option
+	ok := false
+	for _, o := range options {
+		if !slices.Contains(named, o.Label) {
+			continue
+		}
+		if ok {
+			return Option{}, false // more than one
+		}
+		found, ok = o, true
+	}
+	if !ok || found.Label != label {
+		return Option{}, false
+	}
+	return found, true
 }
 
 // recommendationWords returns a recommendation's words without its

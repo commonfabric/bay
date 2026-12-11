@@ -225,7 +225,7 @@ func TestTheHotlistFoldsToOneRowWithItsCounts(t *testing.T) {
 		t.Fatalf("space on the hotlist's row: %v, %s", a, sectionNames(s))
 	}
 	lines, _ := s.RenderLines(40, 20)
-	if got := lines[1].String(); got != "▸ hotlist (2) "+RemindMark+"1" {
+	if got := lines[1].String(); got != "› hotlist (2) "+RemindMark+"1" {
 		t.Errorf("folded = %q", got)
 	}
 	if got := s.Folds(); len(got) != 1 || got[0] != hotHeadName {

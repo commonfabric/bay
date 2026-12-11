@@ -1571,7 +1571,7 @@ session:
 
   | Mark | Meaning |
   |------|---------|
-  | `▾` / `▸` in bold light blue | An area, unfolded / folded |
+  | `⌄` / `›` in bold light blue | An area, unfolded / folded |
   | dim `(12)` after a folded area's name | The fold hides twelve items, at the levels and with the filter the list shows. Areas beneath it are not counted; their items are |
   | orange `▶3` after an area's name | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
   | dim `●`, `‖` or `✓` after an area's name | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
@@ -1586,7 +1586,7 @@ session:
   | amber `▁` `▃` `▅`, red `▇` | You could advance the item, and nobody has worked on it for 2, 4, 8 or 16 weekdays |
   | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
   | violet `↺3h` | A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
-  | `▸ hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
+  | `› hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
   | dim `(paused)` | The item's level, when it is not front |
   | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
   | dim `◇3 □2` on an area's row | The area holds three ideas and two paused items. The list shows them only at more levels (`a`) |
@@ -1662,7 +1662,7 @@ session:
   shows its status page.
   When `B` lists the one bay of an item and the cursor is on the item, the
   bay's row is shaded grey: it is the row that the right side shows.
-  The hotlist is a section of the list with a row of its own, `▾ hotlist`,
+  The hotlist is a section of the list with a row of its own, `⌄ hotlist`,
   which is first below the desk unless you move it. Under that row come
   the rows you pinned with `*`, numbered, and then up to three reminders:
   items whose conversation waits on you, the longest wait first. When
@@ -1802,7 +1802,7 @@ Keys on a status page:
 | `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
 | `a` | On a question: type your answer under it (`docket answer`). `Esc` gives up the line |
 | `y` | On a trial: accept it (`docket answer <item> <id> accepted`). On a question that gives a recommendation, which the bar shows: accept it (`docket answer <item> <id> "Accepted the recommendation: ..."`) |
-| option's label, `n` | On a question asked with options (`docket ask --option a "<words>" --option b "<words>"`): after `a` and `Enter`, or `y`, the bar shows each option's label and words and waits for one key. The option's label records the answer with that option (`docket answer --option "<label>: <words>"`, with the words shown; docket refuses them if the question's options are no longer those words); `n` records that the answer chose none of them (`--no-option`); `Esc` records nothing and shows the answer in a notice. When the question is closed elsewhere first, or reworded so that its options change, nothing is recorded and a notice says so |
+| option's label, `n` | On a question asked with options (`docket ask --option a "<words>" --option b "<words>"`): an answer that names exactly one option records it at once. A typed answer names an option when it begins with the option's label: `(b)` followed by anything, or `b` alone or followed by `:`, `,`, `;`, `.` or `)`, as in `b: in Personal` or `b, but later`; `Option B` counts as well. `y` names the option its recommendation begins with, as in `Recommended: (a)`. An answer that also names another option, as in `a, b` or `b, as (a) said`, names more than one. When the answer names no option or more than one, after `a` and `Enter`, or `y`, the bar shows each option's label and words and waits for one key. The option's label records the answer with that option (`docket answer --option "<label>: <words>"`, with the words shown; docket refuses them if the question's options are no longer those words); `n` records that the answer chose none of them (`--no-option`); `Esc` records nothing and shows the answer in a notice. When the question is closed elsewhere first, or reworded so that its options change, nothing is recorded and a notice says so |
 | `c` | On an alert: type what fixed it and clear the alert (`docket clear`) |
 | `p` | On an item under Review: promote it to the front (`docket promote`) |
 | `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
@@ -1812,6 +1812,8 @@ Keys on a status page:
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
+| Click | Choose the question, trial, decision or alert under the mouse: a click on any line of its text chooses it. The page acts when the button is released where it was pressed |
+| Drag | In the docket view: select text, as in any tmux pane. Releasing the button copies the selection as tmux does in any pane: to its paste buffer, and to the system clipboard when tmux's `set-clipboard` option allows. A drag chooses nothing |
 
 `bay docket status <item> --closing` shows what closing an item would
 ignore: its open questions and trials in full.

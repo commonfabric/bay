@@ -22,11 +22,11 @@ func TestAFoldedAreaShowsHowManyItemsItHides(t *testing.T) {
 	s.folded["tooling"], s.folded["people"] = true, true
 	s.rebuild()
 	// tooling holds one open item, with two bay rows that are not counted.
-	if got := text("tooling"); !strings.Contains(got, "▸ tooling (1)") {
+	if got := text("tooling"); !strings.Contains(got, "› tooling (1)") {
 		t.Errorf("folded tooling drawn as %q", got)
 	}
 	// people holds one item at the front; the one at the back is not shown.
-	if got := text("people"); !strings.Contains(got, "▸ people (1)") {
+	if got := text("people"); !strings.Contains(got, "› people (1)") {
 		t.Errorf("folded people drawn as %q", got)
 	}
 }

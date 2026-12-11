@@ -1243,8 +1243,12 @@ the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
 `docket answer`, `a` and `y` run `docket answer`, and `c` runs
 `docket clear`. On a question asked with options
 (`docket ask <item> "<question>" --option a "<words>" --option b "<words>"`),
-the page shows the stored options, and `a` and `y` first ask which option
-the answer chose; `docket answer` records it with
+the page shows the stored options. When the answer typed after `a`
+begins with exactly one option's label (`(b) ...`, `b`, `b: ...`,
+`b, ...`), or the recommendation `y` accepts begins with one
+(`Recommended: (a)`), the page records that option at once. Otherwise
+`a` and `y` first ask which option the answer chose. `docket answer`
+records it with
 `--option "<label>: <words>"`, giving the words the page showed, or
 `--no-option`. The page does not look for options in a question's text
 to answer it. Each

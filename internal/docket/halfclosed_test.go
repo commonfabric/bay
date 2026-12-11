@@ -567,8 +567,8 @@ func TestAHalfClosedRowsNameLinesUpWithItsNeighbours(t *testing.T) {
 		{Row{Mark: MarkNeedsYou}, "▶ half  3 files"},
 		{Row{}, "⊡ half  3 files"},
 		{Row{HotRow: true, Hot: 2, Mark: MarkNeedsYou}, "2 ▶ half  3 files"},
-		{Row{Area: true, Mark: MarkNeedsYou}, "▾ half ▶  3 files"},
-		{Row{Area: true, Depth: 1}, "  ▾ half  3 files"},
+		{Row{Area: true, Mark: MarkNeedsYou}, "⌄ half ▶  3 files"},
+		{Row{Area: true, Depth: 1}, "  ⌄ half  3 files"},
 	} {
 		half, open := c.row, c.row
 		half.Name, half.Half, half.Note = "half", true, "3 files"

@@ -426,7 +426,7 @@ func TestMovingTheCursorAsksForTheRowToBeShownAndSpaceFoldsAnArea(t *testing.T) 
 	if got := names(s); strings.Contains(got, "restart") {
 		t.Errorf("a folded area still lists its items: %s", got)
 	}
-	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "▸ people (1) ▶1!" {
+	if got := (Line{Spans: rowSpans(s.Rows()[1])}).String(); got != "› people (1) ▶1!" {
 		t.Errorf("a folded area draws %q", got)
 	}
 }
@@ -767,6 +767,13 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 	}()
 	if f.ran(`bind-key -T docket MouseDown1Pane select-pane -t = \; send-keys -M`) != 1 {
 		t.Errorf("the mouse press is not bound to both commands: %v", f.calls)
+	}
+	// A drag over the record window, when its program asked for presses
+	// only, starts copy mode in the right pane; any other drag is passed on.
+	drag := "bind-key -T docket MouseDrag1Pane if-shell -F -t = #{pane_at_left} send-keys -M " +
+		"if-shell -F -t '=_docket-aux:' '#{&&:#{==:#{window_name},record},#{!:#{||:#{pane_in_mode},#{mouse_button_flag},#{mouse_all_flag}}}}' 'copy-mode -M' 'send-keys -M'"
+	if f.ran(drag) != 1 {
+		t.Errorf("the mouse drag is not bound as %q: %v", drag, f.calls)
 	}
 	for _, c := range f.calls {
 		if c == "bind-key -T docket M-D if-shell -F #{client_last_session} switch-client -l detach-client" {
@@ -1233,7 +1240,8 @@ func TestParseKeysNamesKeysAndKeepsAnUnfinishedKeyForTheNextRead(t *testing.T) {
 		{"\x1b[A\x1bOB", "up down", ""},
 		{"é/", "é /", ""},
 		{"\x1b[<0;5;7M", "click:6:4", ""},
-		{"\x1b[<0;5;7m", "", ""}, // the button's release
+		{"\x1b[<0;5;7m", "release:6:4", ""},
+		{"\x1b[<2;5;7m", "", ""}, // another button's release
 		{"\x1b[<64;5;7M" + wheel, "wheelup wheeldown", ""},
 		{"\x1b[<2;5;7M\x1b[1;5C\x1bj", "", ""},                           // another button, another key, Option-j
 		{"\x1b[15~\x1b[20~\x1b[21~\x1b[24~\x1b[2~", "f5 f9 f10 f12", ""}, // Insert has no name
@@ -1411,7 +1419,7 @@ func TestRowsAreStyledByKindAndTheLastLineIsABar(t *testing.T) {
 		}
 		return "not drawn"
 	}
-	for text, want := range map[string]string{"the desk": "desk", "▾": "area", "↳": "bay", "?1": "question", "!": "blocking", " restart": ""} {
+	for text, want := range map[string]string{"the desk": "desk", "⌄": "area", "↳": "bay", "?1": "question", "!": "blocking", " restart": ""} {
 		if got := styleOf(text); got != want {
 			t.Errorf("%q is drawn as %q, want %q", text, got, want)
 		}
@@ -1697,7 +1705,7 @@ func TestAWaitingBayMarksItsRowItsItemAndItsArea(t *testing.T) {
 	for _, r := range s.Rows() {
 		text := Line{Spans: rowSpans(r)}.String()
 		want := map[string]string{"sidebar": "▶ sidebar", "sidebar loom/b19": "▶ loom/b19", "sidebar bay/b8": "↳ bay/b8",
-			"tooling": "▾ tooling ▶1"}[r.Name]
+			"tooling": "⌄ tooling ▶1"}[r.Name]
 		if want != "" && !strings.Contains(text, want) {
 			t.Errorf("row %s drawn as %q, want %q", r.Name, text, want)
 		}
@@ -1727,7 +1735,7 @@ func TestAnAreaWithABayOfItsOwnCountsItselfAmongTheItemsThatNeedThePerson(t *tes
 	if area.Tally.Need != 2 || !area.Tally.Blocking || len(area.Bays) != 1 {
 		t.Errorf("area row = %+v", area)
 	}
-	if text := (Line{Spans: rowSpans(area)}).String(); text != "▾ tooling ▶2! ?2" {
+	if text := (Line{Spans: rowSpans(area)}).String(); text != "⌄ tooling ▶2! ?2" {
 		t.Errorf("area drawn as %q", text)
 	}
 	if token, _ := quiet.Tally.Token(); token != "" || len(quiet.Bays) != 1 {
@@ -2058,7 +2066,7 @@ func TestStarAddsTheRowToTheHotlistAndTakesItOff(t *testing.T) {
 		t.Errorf("the cursor left its row: %+v", s.Current())
 	}
 	lines, _ := s.RenderLines(30, 14)
-	if got := lines[1].String(); got != "▾ hotlist" {
+	if got := lines[1].String(); got != "⌄ hotlist" {
 		t.Errorf("the hotlist's own row = %q", got)
 	}
 	if got := lines[2].String(); !strings.HasPrefix(got, "1 ") {
@@ -2391,12 +2399,12 @@ func TestAnAreaDrawsItsTokenFoldedOrNot(t *testing.T) {
 		t.Fatal("no people row")
 		return ""
 	}
-	if text := draw(); text != "▾ people ▶1!" {
+	if text := draw(); text != "⌄ people ▶1!" {
 		t.Errorf("unfolded: %q", text)
 	}
 	s.Key("j")
 	s.Key(" ")
-	if text := draw(); text != "▸ people (1) ▶1!" {
+	if text := draw(); text != "› people (1) ▶1!" {
 		t.Errorf("folded: %q", text)
 	}
 }

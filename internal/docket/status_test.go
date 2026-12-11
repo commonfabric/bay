@@ -134,8 +134,8 @@ func TestARowDrawsOneMarkAndWhatNeedsThePersonAfterItsName(t *testing.T) {
 		"sidebar":          "  ▶ sidebar +3",
 		"sidebar bay/b8":   "    ↳ bay/b8",
 		"sidebar loom/b19": "    ▶ loom/b19",
-		"people":           "▾ people ▶1!",
-		"tooling":          "▾ tooling ▶1",
+		"people":           "⌄ people ▶1!",
+		"tooling":          "⌄ tooling ▶1",
 		DeskRow:            "◆ the desk ▶2!",
 	} {
 		if got[name] != want {
@@ -147,7 +147,7 @@ func TestARowDrawsOneMarkAndWhatNeedsThePersonAfterItsName(t *testing.T) {
 	if !s.SetStates(map[string]string{"loom/b3": "pr", "bay/b8": "building"}) {
 		t.Error("SetStates reported no change")
 	}
-	if got := drawn(s); got["sidebar"] != "  ● sidebar +3" || got["tooling"] != "▾ tooling ●" {
+	if got := drawn(s); got["sidebar"] != "  ● sidebar +3" || got["tooling"] != "⌄ tooling ●" {
 		t.Errorf("sidebar %q, tooling %q", got["sidebar"], got["tooling"])
 	}
 }
@@ -375,7 +375,7 @@ func TestTheLegendExplainsEveryMark(t *testing.T) {
 	}
 	all := strings.Join(text, "\n")
 	for _, want := range []string{"▶ item", "● item", "‖ item", "✓ item", "○ item", "▷ item", "?2", TrialMark, "+3",
-		"▾ area ▶3", "▾ area ●", AlertMark + "1", ProblemMark + "2", "(fb)"} {
+		"⌄ area ▶3", "⌄ area ●", AlertMark + "1", ProblemMark + "2", "(fb)"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the legend lacks %q", want)
 		}
@@ -1141,7 +1141,7 @@ func TestRStopsOnAnAreaAndTheDeskThatNeedThePersonThemselves(t *testing.T) {
 	s := NewSidebar(items)
 	got := drawn(s)
 	// An area and the desk show their own entries after the token.
-	if got["people"] != "▾ people ▶1 ?1 +1" || got[DeskRow] != "◆ the desk ▶2 ✋" || got["tooling"] != "▾ tooling ●" {
+	if got["people"] != "⌄ people ▶1 ?1 +1" || got[DeskRow] != "◆ the desk ▶2 ✋" || got["tooling"] != "⌄ tooling ●" {
 		t.Errorf("people %q, desk %q, tooling %q", got["people"], got[DeskRow], got["tooling"])
 	}
 	if a := s.Key("r"); a != Show || s.Current().Name != "people" {
@@ -1511,7 +1511,7 @@ func TestAQuestionAskedWithOptionsShowsTheStoredOptions(t *testing.T) {
 	text := pageText(page)
 	for _, want := range []string{
 		"       Options:\n         (a) keep the cache\n         (b) drop the cache\n       Its options were changed 2h ago.\n",
-		"       Keys: a types an answer. y accepts the recommendation: (b). Then a key names the option\n       chosen.",
+		"       Keys: a types an answer. y accepts the recommendation: (b). An answer that begins with one\n       option's label, such as \"b: ...\", records that option; otherwise a key names it.",
 		// A question asked without options shows the options of its text
 		// and has no option step.
 		"       Options:\n         (a) now;\n         (b) later.\n       This question does not give context",
@@ -1585,28 +1585,120 @@ func TestAnAnswerToAQuestionWithOptionsAsksWhichOptionItChose(t *testing.T) {
 	}
 }
 
-func TestYOnAQuestionWithOptionsAsksWhichOptionTheRecommendationIs(t *testing.T) {
+func TestYOnAQuestionWithOptionsRecordsTheOptionTheRecommendationNames(t *testing.T) {
 	v := optionsView()
+	if a := v.Key("y"); a != PageRun ||
+		strings.Join(v.Request().Args, "|") != "answer|--option|a: no placement|--|restart|q2|Accepted the recommendation: (a)" ||
+		!v.Request().Tell || v.Request().Entry.ID != "q2" {
+		t.Errorf("y: %v %+v", a, v.Request())
+	}
+	// A recommendation that names no option asks which option it is.
+	v = optionsView()
+	v.page.Entries[0].Recommended = "keep it as it is"
 	if a := v.Key("y"); a != PageNone || len(v.Request().Args) != 0 {
 		t.Fatalf("y ran docket before the option was chosen: %v %+v", a, v.Request())
 	}
-	if a := v.Key("a"); a != PageRun ||
-		strings.Join(v.Request().Args, "|") != "answer|--option|a: no placement|--|restart|q2|Accepted the recommendation: (a)" {
-		t.Errorf("y then a: %v %+v", a, v.Request())
+	if a := v.Key("b"); a != PageRun ||
+		strings.Join(v.Request().Args, "|") != "answer|--option|b: place in Personal|--|restart|q2|Accepted the recommendation: keep it as it is" {
+		t.Errorf("y then b: %v %+v", a, v.Request())
+	}
+}
+
+func TestATypedAnswerThatBeginsWithAnOptionsLabelRecordsThatOption(t *testing.T) {
+	for answer, want := range map[string]string{
+		"b":                   "b: place in Personal",
+		"(b)":                 "b: place in Personal",
+		"b: in Personal":      "b: place in Personal",
+		"b, but only for me":  "b: place in Personal",
+		"(a) for now":         "a: no placement",
+		"a; nowhere":          "a: no placement",
+		"b: a smaller change": "b: place in Personal",
+		"b, a better name":    "b: place in Personal",
+		// No label, or more than one: the view asks.
+		"a better place":   "",
+		"nowhere":          "",
+		"a, b":             "",
+		"(a) or (b)":       "",
+		"b: as (a) said":   "",
+		"c: somewhere new": "",
+	} {
+		v := optionsView()
+		v.Key("a")
+		for _, r := range answer {
+			v.Key(string(r))
+		}
+		a := v.Key("enter")
+		got := strings.Join(v.Request().Args, "|")
+		lines, _ := v.Render(200, 6)
+		asks := strings.Contains(lines[len(lines)-1].String(), "which option?")
+		switch {
+		case want == "" && (a != PageNone || got != "" || !asks):
+			t.Errorf("%q: want the view to ask which option, got %v %q", answer, a, got)
+		case want != "" && (a != PageRun || got != "answer|--option|"+want+"|--|restart|q2|"+answer || asks ||
+			!v.Request().Tell || v.Request().Entry.ID != "q2"):
+			t.Errorf("%q: got %v %q, want option %q", answer, a, got, want)
+		}
+	}
+}
+
+func TestNamedOptionFindsTheOneOptionAnAnswerNames(t *testing.T) {
+	options := []Option{{"a", "keep"}, {"b", "drop"}, {"1", "now"}}
+	for text, want := range map[string]string{
+		"a":                             "a",
+		"(a)":                           "a",
+		"  (b) drop it":                 "b",
+		"b.":                            "b",
+		"b)":                            "b",
+		"B":                             "b",
+		"Option B":                      "b",
+		"option (a), surely":            "a",
+		"1":                             "1",
+		"1: today":                      "1",
+		"(b), as (b) says":              "b",
+		"b, but later":                  "b",
+		"a, (c) too":                    "a", // (c) is no option of the question
+		"b: a smaller change":           "b",
+		"b, a better name":              "b",
+		"1. a later step":               "1",
+		"a, or b":                       "",
+		"a/b.":                          "",
+		"a better one":                  "",
+		"ab":                            "",
+		"a/b":                           "",
+		"a and b":                       "",
+		"a, b":                          "",
+		"a, and (b)":                    "",
+		"(a) or (b)":                    "",
+		"c":                             "",
+		"keep":                          "",
+		"":                              "",
+		"the option marked recommended": "",
+	} {
+		o, ok := NamedOption(text, options)
+		if got := map[bool]string{true: o.Label}[ok]; got != want {
+			t.Errorf("NamedOption(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+// askOption types an answer that names no option, so that the view asks
+// which option it chose.
+func askOption(v *PageView) {
+	for _, key := range []string{"a", "x", "enter"} {
+		v.Key(key)
 	}
 }
 
 func TestAQuestionRewordedWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
 	v := optionsView()
-	v.Key("y")
+	askOption(v)
 	text := "Where? Options: (a) place in Personal; (b) no placement. Recommended: (b), medium confidence."
 	v.SetPage(Page{Lines: make([]Line, 4), Entries: []PageEntry{{Line: 1, Item: "restart", ID: "q2",
 		Kind: KindQuestion, Recommended: Recommendation(text),
 		Options: []Option{{"a", "place in Personal"}, {"b", "no placement"}}}}})
 	lines, _ := v.Render(200, 6)
 	if bar := lines[len(lines)-1].String(); !strings.Contains(bar,
-		"restart q2 was reworded and its options changed; read it again. Nothing was recorded; the answer was: "+
-			"Accepted the recommendation: (a)") {
+		"restart q2 was reworded and its options changed; read it again. Nothing was recorded; the answer was: x") {
 		t.Errorf("bar: %q", bar)
 	}
 	if a := v.Key("a"); a == PageRun {
@@ -1614,7 +1706,7 @@ func TestAQuestionRewordedWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
 	}
 	// A page built again with the same options keeps the prompt.
 	v = optionsView()
-	v.Key("y")
+	askOption(v)
 	v.SetPage(optionsView().page)
 	if a := v.Key("a"); a != PageRun {
 		t.Errorf("a after a rebuild with the same options: %v", a)
@@ -1623,11 +1715,11 @@ func TestAQuestionRewordedWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
 
 func TestAQuestionClosedElsewhereWhileItsOptionIsAskedRecordsNothing(t *testing.T) {
 	v := optionsView()
-	v.Key("y")
+	askOption(v)
 	v.SetPage(Page{Lines: make([]Line, 4)})
 	lines, _ := v.Render(200, 6)
 	if bar := lines[len(lines)-1].String(); !strings.Contains(bar,
-		"restart q2 was closed elsewhere; the line you typed was not used: Accepted the recommendation: (a)") {
+		"restart q2 was closed elsewhere; the line you typed was not used: x") {
 		t.Errorf("bar: %q", bar)
 	}
 	if a := v.Key("a"); a == PageRun {
@@ -1647,5 +1739,71 @@ func TestAStatusPageShowsTheLinesAboutItsSessionUnderTheMark(t *testing.T) {
 		if !strings.Contains(lines[2], "need") || lines[3] != " area session: idle 4m" || lines[4] != " 3 reports" {
 			t.Errorf("the page of %s begins:\n%s", name, strings.Join(lines[:6], "\n"))
 		}
+	}
+}
+
+func TestAClickOnAStatusPageChoosesTheEntryUnderItAndADragChoosesNothing(t *testing.T) {
+	page, err := StatusPage(statusState(t), "restart", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) < 3 {
+		t.Fatalf("the page has %d entries, want at least 3", len(page.Entries))
+	}
+	v := NewPageView("restart")
+	v.SetPage(page)
+	cursor := func() int {
+		_, c := v.Render(200, 40)
+		return c
+	}
+	click := func(line, column int) {
+		at := fmt.Sprintf("%d:%d", line, column)
+		if a := v.Key("click:" + at); a != PageNone {
+			t.Errorf("press at %s: %v", at, a)
+		}
+		if a := v.Key("release:" + at); a != PageNone {
+			t.Errorf("release at %s: %v", at, a)
+		}
+	}
+	cursor()
+	second, third := page.Entries[1].Line, page.Entries[2].Line
+	click(second, 3)
+	if got := cursor(); got != second {
+		t.Errorf("a click on the second entry's first line put the cursor at %d, want %d", got, second)
+	}
+	// A line of an entry's text below its first line chooses the entry.
+	if strings.TrimSpace(page.Lines[third+1].String()) == "" {
+		t.Fatalf("the third entry has one line: %q", page.Lines[third].String())
+	}
+	click(third+1, 10)
+	if got := cursor(); got != third {
+		t.Errorf("a click on the third entry's text put the cursor at %d, want %d", got, third)
+	}
+	// A drag, a release where there was no press, a blank line, a section
+	// heading and the bar choose nothing.
+	v.Key(fmt.Sprintf("click:%d:3", second))
+	v.Key(fmt.Sprintf("release:%d:9", second))
+	v.Key(fmt.Sprintf("release:%d:3", second))
+	blank := -1
+	for k := range page.Lines {
+		if strings.TrimSpace(page.Lines[k].String()) == "" {
+			blank = k
+			break
+		}
+	}
+	click(blank, 0)
+	click(0, 2)
+	click(39, 2)
+	if got := cursor(); got != third {
+		t.Errorf("after a drag and clicks on no entry the cursor is at %d, want %d", got, third)
+	}
+	// A click counts from the first line drawn.
+	for range second - 2 {
+		v.Key("wheeldown")
+	}
+	v.Render(200, 10)
+	click(2, 3)
+	if _, got := v.Render(200, 10); got != 2 {
+		t.Errorf("a click on the third line drawn of a scrolled page put the cursor at %d, want 2", got)
 	}
 }
