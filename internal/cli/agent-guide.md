@@ -1808,6 +1808,11 @@ prints `Monitor already running (pid N)` and starts nothing when one
 runs. `bay monitor stop` with no monitor running exits non-zero with
 `the monitor is not running`.
 
+The monitor exits by itself once tmux has reported no server for two
+minutes; the next bay command starts it again. A monitor, worker or
+popup that bay starts gets `--config <absolute path>` when the command
+that started it was given `--config`, so it reads the same config file.
+
 The monitor started in the background never holds the caller's stdout,
 so capturing a bay command's output (`x=$(bay ls --json)`) returns when
 that command exits. The monitor's error output goes to `monitor.log` in

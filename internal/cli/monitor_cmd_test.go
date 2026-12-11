@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -224,5 +225,94 @@ func TestMonitorStatusFileIsBesideThePIDFile(t *testing.T) {
 	p := bayPaths()
 	if got := monitor.StatusPathFor(p.PIDFile); got != p.MonitorStatus {
 		t.Errorf("StatusPathFor(%q) = %q, want %q", p.PIDFile, got, p.MonitorStatus)
+	}
+}
+
+// A monitor that a command started under --config is started with the
+// same config file, given as an absolute path, and reads that file.
+func TestMonitorStartedUnderConfigReadsThatFile(t *testing.T) {
+	oldCfgPath := cfgPath
+	t.Cleanup(func() { cfgPath = oldCfgPath })
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, "trial.toml"), []byte("[monitor]\ninterval_seconds = 7\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath = "trial.toml"
+	mon, err := newMonitorWithConfig()
+	if err != nil {
+		t.Fatalf("newMonitorWithConfig: %v", err)
+	}
+	argv := mon.RunArgs("/bin/bay")
+
+	// Parse the started monitor's arguments as bay would.
+	cfgPath = ""
+	root := NewRootCmd("test")
+	cmd, rest, err := root.Find(argv[1:])
+	if err != nil {
+		t.Fatalf("Find(%q): %v", argv[1:], err)
+	}
+	if err := cmd.ParseFlags(rest); err != nil {
+		t.Fatalf("ParseFlags(%q): %v", rest, err)
+	}
+	if cmd.CommandPath() != "bay monitor run" {
+		t.Fatalf("started command = %q, want bay monitor run", cmd.CommandPath())
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(dir, "trial.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := filepath.EvalSymlinks(bayPaths().ConfigFile)
+	if err != nil {
+		t.Fatalf("the started monitor's config file %q: %v", bayPaths().ConfigFile, err)
+	}
+	if got != want {
+		t.Errorf("the started monitor reads %q, want %q", got, want)
+	}
+	if !filepath.IsAbs(bayPaths().ConfigFile) {
+		t.Errorf("config file %q is not absolute", bayPaths().ConfigFile)
+	}
+	eng, err := newEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.Config.Monitor.EffectiveInterval(); got != 7 {
+		t.Errorf("the started monitor's interval = %d, want 7 from the trial config", got)
+	}
+}
+
+func TestMonitorStartedWithoutConfigHasNoConfigFlag(t *testing.T) {
+	oldCfgPath := cfgPath
+	t.Cleanup(func() { cfgPath = oldCfgPath })
+	cfgPath = ""
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	mon, err := newMonitorWithConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mon.RunArgs("/bin/bay"); strings.Join(got, " ") != "/bin/bay monitor run" {
+		t.Errorf("RunArgs = %q, want no --config", got)
+	}
+}
+
+func TestCommandsBayStartsCarryTheConfigFile(t *testing.T) {
+	oldCfgPath := cfgPath
+	t.Cleanup(func() { cfgPath = oldCfgPath })
+	cfgPath = "/trial dir/config.toml"
+	if got := popupCommand("/bin/bay", "labs", "b1"); !strings.HasPrefix(got, "'/bin/bay' --config '/trial dir/config.toml' close ") {
+		t.Errorf("popupCommand = %q, want --config first", got)
+	}
+	if got := configShellArgs(); got != " --config '/trial dir/config.toml'" {
+		t.Errorf("configShellArgs = %q", got)
+	}
+	cfgPath = ""
+	if got := configArgs(); got != nil {
+		t.Errorf("configArgs without --config = %q, want none", got)
+	}
+	if got := configShellArgs(); got != "" {
+		t.Errorf("configShellArgs without --config = %q, want none", got)
 	}
 }

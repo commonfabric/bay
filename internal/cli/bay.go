@@ -349,7 +349,7 @@ var askInPopup = func(eng *engine.Engine, dockName, bayID string) error {
 // a bay. A refusal, or an answer of no, waits for Enter so that it can be
 // read before the popup goes.
 func popupCommand(self, dockName, bayID string) string {
-	return shellQuote(self) + " close " + shellQuote(bayID) + " --dock " + shellQuote(dockName) + " --popup" +
+	return shellQuote(self) + configShellArgs() + " close " + shellQuote(bayID) + " --dock " + shellQuote(dockName) + " --popup" +
 		" || { printf '\\nPress Enter to close this window. '; read _; }"
 }
 
