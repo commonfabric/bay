@@ -1662,6 +1662,19 @@ session:
   shows its status page.
   When `B` lists the one bay of an item and the cursor is on the item, the
   bay's row is shaded grey: it is the row that the right side shows.
+- The right side always shows the cursor's row, except at these times:
+  while you type a filter or a search, for a moment while keys you hold
+  move the cursor, when the row it shows leaves the list (as when the
+  item closes), and when a show fails. Then the line above the foot
+  reads `right side shows` and the name of the row it shows, in place of
+  the cursor row's title, and that row is shaded grey when it is in
+  sight. Move to a row, or press `Enter`, to show it.
+  When the window the right side shows closes, or another window takes
+  its place, the list shows the row again within two seconds: the new
+  window of its bay, or else its status page. A message at the bottom
+  says so.
+  When the list starts again, it shows the row it showed before. When
+  that row cannot be found, the right side asks you to choose an item.
   The hotlist is a section of the list with a row of its own, `⌄ hotlist`,
   which is first below the desk unless you move it. Under that row come
   the rows you pinned with `*`, numbered, and then up to three reminders:
@@ -1916,10 +1929,12 @@ that window's dock whichever session shows it.
 
 tmux's prefix key works on the right side too, with your own prefix
 bindings, except those that act on a session or a client: detaching,
-switching or choosing sessions, renaming the session, and making or
-moving windows. Those would act on the view's own sessions, so on the
-right side they show a message instead. The view copies your prefix keys
-each time `bay docket view` starts.
+switching or choosing sessions, renaming the session, making or moving
+windows, and going to another window (`n`, `p`, `l` and the digits in
+tmux's own bindings). Those would act on the view's own sessions, or show
+a window other than the row's, so on the right side they show a message
+instead. The view copies your prefix keys each time `bay docket view`
+starts.
 
 Bay manages its docks' sessions and windows itself. It does not handle
 tmux sessions made by hand to share a dock's windows (`tmux new-session

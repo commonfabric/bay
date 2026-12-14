@@ -168,3 +168,36 @@ func TestTheTwinBackgroundContinuesAfterAStyledSpan(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestAClickShowsItsRowWhenItsReleaseWaitsBehindIt(t *testing.T) {
+	var p putOff
+	// The list was busy, so the press and its release wait together. The
+	// press moves the cursor and puts the show off.
+	if a := p.after(docket.Show, 1); a != docket.None {
+		t.Fatalf("press: %v", a)
+	}
+	// The release acts on nothing, and is the last event waiting.
+	if a := p.after(docket.None, 0); a != docket.Show {
+		t.Fatalf("release: %v", a)
+	}
+	if a := p.after(docket.None, 0); a != docket.None {
+		t.Errorf("a show was owed twice: %v", a)
+	}
+}
+
+func TestAHeldKeyShowsOnlyTheRowItStopsOn(t *testing.T) {
+	var p putOff
+	for waiting := 3; waiting > 0; waiting-- {
+		if a := p.after(docket.Show, waiting); a != docket.None {
+			t.Fatalf("with %d keys waiting: %v", waiting, a)
+		}
+	}
+	if a := p.after(docket.Show, 0); a != docket.Show {
+		t.Errorf("last key: %v", a)
+	}
+	// Enter with keys waiting shows at once and settles what was owed.
+	p.after(docket.Show, 1)
+	if a := p.after(docket.ShowAndFocus, 1); a != docket.ShowAndFocus || p.owed {
+		t.Errorf("enter: %v, owed %v", a, p.owed)
+	}
+}

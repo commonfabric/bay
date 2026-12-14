@@ -804,7 +804,8 @@ func (s *Sidebar) ReturnTo(key string) bool {
 	return true
 }
 
-// did records the row the right side is asked to show.
+// did does what every action shares, and drops a show the row cannot
+// give.
 func (s *Sidebar) did(action Action) Action {
 	// Once the cursor has left the desk's row, ! no longer has a row to
 	// return to.
@@ -817,11 +818,37 @@ func (s *Sidebar) did(action Action) Action {
 	if row := s.Current(); (action == Show || action == ShowAndFocus) && (row.HotHead || row.More) {
 		return None
 	}
+	// The person chose the cursor's row, so the cursor stays on it.
 	if action == Show || action == ShowAndFocus {
-		s.showing, s.moved = s.Shown().Name, false
+		s.moved = false
 	}
 	return action
 }
+
+// Showed records that the right side now shows the row Shown returns. The
+// caller calls it once the right side has changed, so the list knows only
+// what the right side shows, not what it was asked to show.
+func (s *Sidebar) Showed() {
+	s.showing, s.moved = s.Shown().Name, false
+}
+
+// ShowsOther returns the name of the row the right side shows when that is
+// not the row the cursor is on, and "" when the two agree. The hotlist's
+// own row and its "+N more" row show nothing of their own, so the right
+// side does not disagree with them.
+func (s *Sidebar) ShowsOther() string {
+	if s.showing == "" || len(s.rows) == 0 {
+		return ""
+	}
+	if row := s.Current(); row.HotHead || row.More || s.Shown().Name == s.showing {
+		return ""
+	}
+	return s.showing
+}
+
+// Showing returns the name of the row the right side shows, and "" before
+// any row is shown.
+func (s *Sidebar) Showing() string { return s.showing }
 
 // Collapsed reports whether the last Render drew the sidebar collapsed.
 func (s *Sidebar) Collapsed() bool { return s.width > 0 && s.width < CollapsedBelow }
@@ -2435,8 +2462,12 @@ func (s *Sidebar) foot(width int) []Span {
 }
 
 // titleLine draws the title of the item or area under the cursor, with the
-// text of the search highlighted. It is empty on the desk's row.
+// text of the search highlighted. It is empty on the desk's row. While the
+// right side shows another row, it names that row in place of the title.
 func (s *Sidebar) titleLine(width int) []Span {
+	if other := s.ShowsOther(); other != "" {
+		return clipSpans([]Span{{"right side shows ", "blocking"}, {other, "heading"}}, width)
+	}
 	row := s.rows[s.cursor]
 	if row.Desk {
 		return nil
