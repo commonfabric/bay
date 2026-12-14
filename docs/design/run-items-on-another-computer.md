@@ -23,8 +23,11 @@ bay runs on a host.
 
 The proposed design keeps one record and adds one step to messages:
 
-- Docket's store stays in one place. Sessions on a host read and write it
-  by running `docket` on the laptop over SSH.
+- Each item's record is owned by one computer, which alone writes it.
+  Every computer keeps a read-only copy of the other computers' items.
+  A docket service on each computer sends the changes to its own items to
+  the other computers, and receives theirs. A computer that is
+  disconnected keeps working on its own items.
 - Each computer runs its own bay, tmux server, load gate and agents.
 - A bay address gains a host part, such as `mini:loom:b100`. To deliver a
   message to a session on a host, bay runs the same bay command on that
@@ -150,7 +153,7 @@ Each row is state that sessions share on the laptop today.
 
 | State | Where today | What a host needs |
 |---|---|---|
-| Docket's store: items, records, questions, reports | `~/.local/share/docket`, plain files, written by every session | One store. Hosts run `docket` on the laptop over SSH. See the decision below. |
+| Docket's store: items, records, questions, reports | `~/.local/share/docket`, plain files, written by every session | Each computer writes the items it owns, and keeps a read-only copy of the others. See "Docket's state on several computers". |
 | Bay's record of docks, bays and panes | `~/.local/share/bay/manifest.json` | Each computer keeps its own record of its own bays. The laptop's bay asks each host's bay for its bays when it needs them. |
 | The tmux server | One server on the laptop; bay and `docket tell` type into its panes | Each host has its own server. Messages reach it through bay on that host. |
 | Claude Code and Codex conversations | `~/.claude/projects`, `~/.codex/sessions` | Each computer keeps the conversations of the bays it runs. Moving an item copies its conversation file, which the item `any-login-runs-any-item` showed works. The home folder must be `/Users/mike` on the host, because conversations are filed by worktree path. |
@@ -229,12 +232,77 @@ this is barely noticed.
 - The host is lost: `bay backup` on the host copies its state to the same
   restic repository as the laptop, and `bay backup restore` puts it back
   on another computer.
-- The laptop is closed or offline: the host's sessions keep working. Their
-  `docket` commands fail until the laptop is back (if the store stays on
-  the laptop). An agent should then report the failure and retry at its
-  next change of state.
+- The laptop is closed or offline: the host's sessions keep working, and
+  write their own items' records as usual. Writes to items the laptop owns
+  wait in the host's queue until the laptop is back.
 - An item moves back to the laptop: the same steps as moving it to a
   host, in the other direction.
+
+## Docket's state on several computers
+
+Mike's answer on 2026-12-14 (this item's q2): a service should manage
+docket's state, and each computer should reach it. Items on each computer
+must make progress while that computer is disconnected. He does not want
+a two-way merge, and he would like shared state kept in one place,
+without blocking on it when it is not on the local computer.
+
+### Each item has one owner
+
+Each item is owned by exactly one computer. The owner is the only
+computer that writes the item's folder (`items/<name>/`). So two
+computers never change one item, and there is nothing to merge.
+
+- A new item is owned by the computer where it was created.
+- An item that moves to another computer (stage 3) passes its ownership
+  with it. The move needs both computers connected.
+- Each area and the root of the tree also have one owner.
+
+Docket's store is already one folder per item, so this rule fits the
+files as they are.
+
+### A service on each computer
+
+Each computer runs a docket service. It does two things:
+
+- It sends each change to an item it owns to every other computer. The
+  other computers keep these items as a read-only copy, beside their own.
+- It sends writes to items another computer owns to that computer, and
+  applies the writes that other computers send for its own items.
+
+The service moves changes over SSH on the tailnet, as the rest of the
+design does. While a computer is disconnected, its outgoing changes and
+writes wait in a queue. They are sent, in order, when it is connected
+again.
+
+`docket` reads its own items and the copies together. The docket view
+shows, for each other computer, how old its copy is.
+
+### Writes to an item another computer owns
+
+Some commands write to an item the session does not own:
+
+- answering a question (Mike on the laptop, for an item on the mini);
+- `docket report` to an area;
+- `docket log`, `docket link` or `docket release` on another item;
+- adding a child under a parent, whose order the parent keeps.
+
+These are sent to the owner and applied there. The sender is told that
+the write is waiting for the owner. When the owner refuses a write (for
+example, a second answer to a question already answered), the refusal
+comes back to the sender.
+
+A child records its parent itself. So a new child appears under its
+parent at once, even before the parent's owner has added it to the
+order.
+
+### State that needs one place
+
+One kind of state cannot be split by item: the rule that names are
+unique across the tree. A name names one item, and `main-red-<repo>`
+claims depend on docket refusing a second item with the same name. The
+design questions below ask how to keep it. Holds that name another item
+are checked against the local copy; a loop made by two computers at once
+is rare, and `docket doctor` reports it.
 
 ## Proposed stages
 
@@ -262,7 +330,9 @@ mini-host q5 asks whether to buy, in Mike's own account there.
 
 Asked of Mike in docket, on this item:
 
-- Where docket's store lives.
+- Where docket's store lives. Answered: each computer owns its items'
+  records (see "Docket's state on several computers"). The details are
+  asked separately.
 - How messages cross computers.
 - Whether to build stage 1 when the host exists.
 
