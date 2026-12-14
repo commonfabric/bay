@@ -201,7 +201,7 @@ Three ways to cross computers were considered:
    cover the second Claude login or Codex, and it does not reach panes
    that are not Claude sessions.
 
-The recommendation is the first way. It needs no new service. It reuses
+Mike chose the first way on 2026-12-14 (this item's q3). It needs no new service. It reuses
 bay's present addresses, which already hide the login and the program. A
 message service is worth reconsidering if there come to be many hosts, or
 a host that cannot be reached by SSH.
@@ -307,8 +307,10 @@ is rare, and `docket doctor` reports it.
 ## Proposed stages
 
 1. **One host, items started there by hand.** Set up the host with
-   mini-host's scripts. Install bay, docket's forwarding script and the
-   load gate there. Add a `--host` option to `bay start` that starts the
+   mini-host's scripts. Install bay, docket and its service, and the load
+   gate there. Build the docket service (in docket's repository): each
+   computer owns its items, keeps a copy of the others, and queues writes
+   for other computers. Add a `--host` option to `bay start` that starts the
    item's bay on the host. Mike attaches to it with an SSH window.
 2. **Addresses with a host.** `bay who`, `bay peers` and `bay docket tell`
    accept a host part and deliver over SSH. The docket view shows items on
@@ -320,7 +322,8 @@ is rare, and `docket doctor` reports it.
    with room, from each computer's load gate, as the item
    `any-login-runs-any-item` proposes for logins.
 
-Stage 1 alone gives most of the memory gain. Stages 2 to 4 make it
+Mike approved building stage 1 once the mini exists (this item's q4,
+2026-12-14). Stage 1 alone gives most of the memory gain. Stages 2 to 4 make it
 convenient.
 
 ## Decisions
@@ -333,8 +336,11 @@ Asked of Mike in docket, on this item:
 - Where docket's store lives. Answered: each computer owns its items'
   records (see "Docket's state on several computers"). The details are
   asked separately.
-- How messages cross computers.
-- Whether to build stage 1 when the host exists.
+- How messages cross computers. Answered: bay over SSH (q3). A message to
+  a computer that is not connected fails at once; it does not wait.
+- Whether to build stage 1 when the host exists. Answered: yes (q4).
+- How names stay unique across computers, and which computer owns the
+  areas and the root. Asked as q5 and q6.
 
 Decided without asking: items that need a copy of real personal data stay
 on the laptop. Loom items on a host use Loom's seeded test world. This is
