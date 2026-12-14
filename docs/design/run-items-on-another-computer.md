@@ -257,9 +257,11 @@ convenient.
 
 ## Decisions
 
+Mike chose the host on 2026-12-14 (this item's q1): the Mac mini that
+mini-host q5 asks whether to buy, in Mike's own account there.
+
 Asked of Mike in docket, on this item:
 
-- Which computer is the host.
 - Where docket's store lives.
 - How messages cross computers.
 - Whether to build stage 1 when the host exists.
