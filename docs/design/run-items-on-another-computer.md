@@ -340,7 +340,7 @@ Asked of Mike in docket, on this item:
   a computer that is not connected fails at once; it does not wait.
 - Whether to build stage 1 when the host exists. Answered: yes (q4).
 - How names stay unique across computers, and which computer owns the
-  areas and the root. Asked as q5 and q6.
+  areas and the root. Asked as q6 and q7.
 
 Decided without asking: items that need a copy of real personal data stay
 on the laptop. Loom items on a host use Loom's seeded test world. This is
