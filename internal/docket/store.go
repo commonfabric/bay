@@ -40,7 +40,8 @@ type Item struct {
 	ClosedAt  string     `json:"closed_at"` // when it was closed
 	ClosedBy  *ClosedBy  `json:"closed_by"` // who closed it, when docket recorded it
 	Links     []string   `json:"links"`
-	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
+	Aliases   []string   `json:"aliases"`   // the item's old names; each still names it
+	PointsTo  []Pointer  `json:"points_to"` // the entries its Purpose, State, Handoff and open entries point to
 
 	// An idea or paused item is reviewed in turn. Parked is when it took
 	// that level; Reviewed is its last review, or nil; Kept counts the
@@ -133,6 +134,8 @@ type Question struct {
 	// OptionsChanged the date a restate changed them, or "".
 	Options        []Option `json:"options"`
 	OptionsChanged string   `json:"options_changed"`
+	// Chosen is, on an answered question, the option the answer chose.
+	Chosen *Option `json:"option"`
 }
 
 // majorPrefix begins the text of a decision that a session marked as an
