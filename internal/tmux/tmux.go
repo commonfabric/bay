@@ -25,6 +25,9 @@ type Interface interface {
 	// Returns "" with nil error when the option is unset (the normal
 	// "untagged" state for an existing session).
 	GetSessionOption(session string, option string) (string, error)
+	// ServerRunning reports whether the tmux server runs. An error means
+	// tmux gave another error than finding no server.
+	ServerRunning() (bool, error)
 
 	// Windows
 	NewWindow(session string, name string, cwd string) (string, error) // returns tmux window ID like "@4"

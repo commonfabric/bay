@@ -34,13 +34,46 @@ var cliVersion = "dev"
 // Can be replaced for testing or to swap in an alternative (e.g. fzf).
 var defaultPicker picker.Interface = &picker.Builtin{}
 
-// bayPaths returns the standard paths, respecting the --config flag.
+// bayPaths returns the standard paths, respecting the --config flag. The
+// config file is an absolute path, so that a program bay starts in
+// another folder reads the same file.
 func bayPaths() config.Paths {
 	p := config.DefaultPaths()
 	if cfgPath != "" {
 		p.ConfigFile = cfgPath
+		if abs, err := filepath.Abs(cfgPath); err == nil {
+			p.ConfigFile = abs
+		}
 	}
 	return p
+}
+
+// givenConfigFile is the absolute path of the config file that --config
+// gave, or "" when it was not given.
+func givenConfigFile() string {
+	if cfgPath == "" {
+		return ""
+	}
+	return bayPaths().ConfigFile
+}
+
+// configArgs returns the arguments that give a further bay command the
+// config file this one uses: --config and its path when --config was
+// given, and none otherwise.
+func configArgs() []string {
+	if file := givenConfigFile(); file != "" {
+		return []string{"--config", file}
+	}
+	return nil
+}
+
+// configShellArgs is configArgs as words of a shell command, with a
+// leading space when there are any.
+func configShellArgs() string {
+	if file := givenConfigFile(); file != "" {
+		return " --config " + shellQuote(file)
+	}
+	return ""
 }
 
 // newEngine creates an Engine from the loaded config and real implementations.

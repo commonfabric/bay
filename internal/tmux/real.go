@@ -184,6 +184,17 @@ func (r *Real) GetSessionOption(session string, option string) (string, error) {
 	return out, nil
 }
 
+func (r *Real) ServerRunning() (bool, error) {
+	_, err := run("list-sessions", "-F", "#{session_id}")
+	if err == nil {
+		return true, nil
+	}
+	if noServer(err) {
+		return false, nil
+	}
+	return false, err
+}
+
 func (r *Real) ListSessions() ([]Session, error) {
 	out, err := run("list-sessions", "-F", "#{session_name}")
 	if err != nil {

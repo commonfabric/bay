@@ -442,7 +442,7 @@ func finishDockClose(eng *engine.Engine, name string) error {
 	defer os.Remove(out.Name())
 	defer out.Close()
 
-	helper := exec.Command(exe, "dock", "close-finish", name, "--output", out.Name(), "--caller", strconv.Itoa(os.Getpid()))
+	helper := exec.Command(exe, append(configArgs(), "dock", "close-finish", name, "--output", out.Name(), "--caller", strconv.Itoa(os.Getpid()))...)
 	helper.Stdout = out
 	helper.Stderr = out
 	if err := detach.Start(helper); err != nil {

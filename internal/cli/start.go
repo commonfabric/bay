@@ -316,7 +316,7 @@ func startSession(req docket.StartRequest) startResult {
 	}
 	defer os.Remove(out.Name())
 	defer out.Close()
-	cmd := exec.Command(self, startArgs(req)...)
+	cmd := exec.Command(self, append(configArgs(), startArgs(req)...)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	runErr := cmd.Run()

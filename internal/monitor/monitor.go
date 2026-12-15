@@ -90,6 +90,12 @@ type Monitor struct {
 	patternsPath string
 	pidPath      string
 	intervalSecs int
+	// configFile is the config file that Start passes to the monitor it
+	// starts. Empty starts it without --config.
+	configFile string
+	// noServerSince is when tmux first reported no server in the current
+	// run of such reports. Zero while the server runs.
+	noServerSince time.Time
 
 	runtimeStatusPath string
 	runtimeVersion    string
@@ -209,16 +215,48 @@ func (m *Monitor) logCleanupProblem() {
 	fmt.Fprintf(w, "%s cleanup: %s\n", time.Now().Format(time.RFC3339), problem)
 }
 
+// SetConfigFile sets the config file that Start passes to the monitor it
+// starts with --config.
+func (m *Monitor) SetConfigFile(path string) { m.configFile = path }
+
+// NoServerLimit is how long tmux must go on reporting no server before
+// Run returns. The next bay command that starts the monitor starts it
+// again.
+var NoServerLimit = 2 * time.Minute
+
+// ErrNoServer is returned by Run when tmux has reported no server for
+// NoServerLimit.
+var ErrNoServer = errors.New("the tmux server is gone")
+
+// serverGone reports whether tmux has reported no server at every check
+// since at least NoServerLimit before now. A check that tmux answers with
+// another error neither starts nor ends that time.
+func (m *Monitor) serverGone(now time.Time) bool {
+	running, err := m.tmux.ServerRunning()
+	if err != nil {
+		return false
+	}
+	if running {
+		m.noServerSince = time.Time{}
+		return false
+	}
+	if m.noServerSince.IsZero() {
+		m.noServerSince = now
+	}
+	return now.Sub(m.noServerSince) >= NoServerLimit
+}
+
 // SetRuntimeStatus enables monitor-owned runtime metadata.
 func (m *Monitor) SetRuntimeStatus(path, version string) {
 	m.runtimeStatusPath = path
 	m.runtimeVersion = version
 }
 
-// Run is the main loop. It periodically checks all windows and exits when
-// ctx is cancelled. A cleanup that runs then begins no further bay, and
-// Run returns once it has finished. The
-// runtime status file is removed only while it names this process.
+// Run is the main loop. It periodically checks all windows. It returns
+// when ctx is cancelled, and returns ErrNoServer once tmux has reported no
+// server for NoServerLimit. In either case a cleanup that runs begins no
+// further bay, and Run returns once it has finished. The runtime status
+// file is removed only while it names this process.
 func (m *Monitor) Run(ctx context.Context) error {
 	if m.runtimeStatusPath != "" {
 		defer m.removeOwnRuntimeStatus()
@@ -242,6 +280,10 @@ func (m *Monitor) Run(ctx context.Context) error {
 			m.stopping.Store(true)
 			return ctx.Err()
 		case <-ticker.C:
+			if m.serverGone(time.Now()) {
+				m.stopping.Store(true)
+				return ErrNoServer
+			}
 			// If the bay binary has been replaced, exec the new one
 			// in place. syscall.Exec preserves the PID and falls
 			// through on failure (ENOENT mid-swap, etc.) so the next
@@ -807,7 +849,17 @@ func (m *Monitor) Start() error {
 	if err != nil {
 		return fmt.Errorf("finding executable: %w", err)
 	}
-	return startDetached(exe, []string{exe, "monitor", "run"}, m.LogPath())
+	return startDetached(exe, m.RunArgs(exe), m.LogPath())
+}
+
+// RunArgs is the argument list, program first, of the monitor that Start
+// starts.
+func (m *Monitor) RunArgs(exe string) []string {
+	argv := []string{exe}
+	if m.configFile != "" {
+		argv = append(argv, "--config", m.configFile)
+	}
+	return append(argv, "monitor", "run")
 }
 
 // executable locates the bay binary that Start runs.
