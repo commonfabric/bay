@@ -304,6 +304,42 @@ design questions below ask how to keep it. Holds that name another item
 are checked against the local copy; a loop made by two computers at once
 is rare, and `docket doctor` reports it.
 
+## Rex or bay over SSH for reaching the mini
+
+Rex (a terminal app and multiplexer, version 1.0.1, installed on the laptop
+on 2026-12-14) can reach other computers that run its server. The docket
+item `borrow-from-rex` tracks what bay and docket take from it. This
+section compares Rex with plain SSH for each thing stage 1 needs. Sources:
+Rex's own guide (`rex __internal skill`) and `rex hosts --help`. Nothing
+was tried on a second computer.
+
+| Need | Bay over SSH | Rex |
+|---|---|---|
+| Install on the mini | Nothing new: macOS has SSH | `rex server install ssh://HOST` supports only Linux today. On the mini, install the Rex app by hand. |
+| Start an item's bay on the mini | `ssh mini bay start ...` | `rex -S mini run -- bay start ...` does the same. Bay must run on the mini either way, because the worktree and bay's record are there. No gain. |
+| Mike sees and types into a session on the mini | A Ghostty window running `ssh -t mini tmux attach` | The Rex app on the laptop shows the mini's sessions as its own panes, without tmux inside tmux, and reconnects after a disconnect. This works only if the panes are Rex panes, that is, if bay uses Rex in place of tmux (`borrow-from-rex` option 2). With tmux panes, Rex shows only a terminal that runs `tmux attach`, the same as Ghostty. |
+| Send a message to a session on the mini | `ssh mini bay docket tell ...`; bay on the mini delivers it | With Rex panes, `rex -S mini` can type into the pane, and `data.connect` streams its output as it changes, which could give the docket view the mini's marks without polling. With tmux panes, no gain. |
+| Docket's service: send changes and queued writes | SSH, for example `rsync` or a command on the other computer | `rex cp` copies files the same way. No gain, and the service then depends on Rex being up. |
+| Mike opens a Loom trial that runs on the mini | `ssh -L` for each port, set up by hand | `rex -S mini forward open <pane>` finds the port the pane's program listens on and forwards it. This works with any program in a Rex pane. A real gain at no cost to maintain. |
+| Lend the laptop's SSH keys to the mini | `ssh -A` | `rex forward ssh-agent`. Equal. |
+
+Not checked: whether Rex's server on macOS keeps running without a
+graphical login (the mini needs one anyway, for Loom's services); Rex's
+license; and whether its source is open.
+
+**Recommendation.** Stage 1 reaches the mini with SSH for everything bay
+and docket do: starting bays, messages, and docket's service. These
+need bay on the mini in any case, and SSH adds no dependency. Bay keeps
+"run a bay command on host X" in one place, so that Rex can replace SSH
+there later without other changes.
+
+Rex is used for Mike's side wherever it helps without new code: forwarding
+the ports of trials, and, if `borrow-from-rex` makes Rex bay's pane
+backend, seeing and typing into the mini's sessions from the Rex app.
+That decision belongs to `borrow-from-rex`; stage 1 does not wait for it.
+Until then, Mike opens a session on the mini with a Ghostty window that
+runs `ssh -t mini tmux attach`.
+
 ## Proposed stages
 
 1. **One host, items started there by hand.** Set up the host with
