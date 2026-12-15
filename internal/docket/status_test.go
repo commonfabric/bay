@@ -407,6 +407,52 @@ func TestAStatusPageAsksTheListToGoToAnItemsWindow(t *testing.T) {
 	}
 }
 
+func TestAStatusPageAsksTheListToGoToAnItemsStatusPageAndBack(t *testing.T) {
+	s := NewSidebar(tree())
+	from := s.Current().Name
+	// With # in place of @, the list shows the item's status page. The
+	// cursor stays on the item's own row, though it has two bays.
+	for _, key := range []string{"f12", "#", "s", "i", "d", "e", "b", "a", "r"} {
+		if a := s.Key(key); a != None {
+			t.Errorf("%s: %v", key, a)
+		}
+	}
+	if a := s.Key("enter"); a != StatusOf || s.Current().Name != "sidebar" {
+		t.Errorf("enter: %v on %s", a, s.Current().Name)
+	}
+	// The page sends F12 and two quotes to go back to the row it left.
+	s.Key("f12")
+	s.Key("'")
+	if a := s.Key("'"); a != Show || s.Current().Name != from {
+		t.Errorf("'': %v on %s, want %s", a, s.Current().Name, from)
+	}
+}
+
+func TestEnterOnAnotherItemsEntryGoesToThatItemsPageAndTwoQuotesComeBack(t *testing.T) {
+	src := statusState(t)
+	page, err := StatusPage(src, "people", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewPageView("people")
+	v.SetPage(page)
+	// The first entry on the area's page is restart's question.
+	if a := v.Key("enter"); a != PageItem || v.Request().Item != "restart" {
+		t.Errorf("enter on a child's entry: %v %+v", a, v.Request())
+	}
+	// One ' waits for the second; another key gives it up.
+	if a := v.Key("'"); a != PageNone {
+		t.Errorf("': %v", a)
+	}
+	v.Key("j")
+	if a := v.Key("'"); a != PageNone {
+		t.Errorf("' after j: %v", a)
+	}
+	if a := v.Key("'"); a != PageBack {
+		t.Errorf("'': %v", a)
+	}
+}
+
 // statusState writes docket's files for the status page tests and returns
 // what a page is built from.
 func statusState(t *testing.T) PageSource {
@@ -875,7 +921,7 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
 	v.Key("j")
 	v.Key("j")
 	v.Key("j")
-	if a := v.Key("enter"); a != PageGo || v.Request().Item != "asked" {
+	if a := v.Key("enter"); a != PageItem || v.Request().Item != "asked" {
 		t.Errorf("Enter on asked q4: %v %+v", a, v.Request())
 	}
 	v.Key("a")
@@ -1173,7 +1219,7 @@ func TestATypedLineGoesToTheEntryItWasStartedOnOrIsGivenUp(t *testing.T) {
 	if got := bar(v); !strings.Contains(got, "one t1 was closed elsewhere") || !strings.Contains(got, "not used: no") {
 		t.Errorf("bar after the entry left: %q", got)
 	}
-	if a := v.Key("enter"); a != PageGo || len(v.Request().Args) != 0 {
+	if a := v.Key("enter"); a != PageItem || len(v.Request().Args) != 0 {
 		t.Errorf("enter after the line was given up: %v %v", a, v.Request().Args)
 	}
 	// An entry added above the one being typed for moves it down the page.

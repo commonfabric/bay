@@ -33,6 +33,8 @@ type PageView struct {
 	// pressed is where the left mouse button was last pressed, as
 	// "line:column" on the screen, until it is released; else "".
 	pressed string
+	// quote is true after ' was typed, while the view waits for a second '.
+	quote bool
 }
 
 // SetFocused says whether the keyboard is in the page's pane. While it is
@@ -66,6 +68,12 @@ const (
 	// PageTree asks the caller to send the list the key !, which goes to
 	// the status page for the whole tree, or back from it.
 	PageTree
+	// PageItem asks the caller to have the list go to the item
+	// Request().Item and show its status page.
+	PageItem
+	// PageBack asks the caller to send the list the keys '', which go back
+	// to the row the last jump left.
+	PageBack
 )
 
 // PageRequest says what a PageAction is about.
@@ -247,6 +255,16 @@ func (v *PageView) Key(key string) PageAction {
 		v.pressed = ""
 		return PageNone
 	}
+	quote := v.quote
+	v.quote = false
+	if key == "'" {
+		if quote {
+			return PageBack
+		}
+		v.quote = true
+		v.notice = "' again goes back to the row the last jump left"
+		return PageNone
+	}
 	switch key {
 	case "j", "down":
 		v.choose(1)
@@ -298,6 +316,11 @@ func (v *PageView) Key(key string) PageAction {
 			if entry.Fix != "" {
 				v.request.Item = entry.Fix
 			}
+		}
+		// An entry of another item goes to that item's status page, where
+		// all of its entries are. '' comes back.
+		if chosen && entry.Fix == "" && entry.Item != v.name {
+			return PageItem
 		}
 		return PageGo
 	case "d":

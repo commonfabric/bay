@@ -98,7 +98,7 @@ type Sidebar struct {
 	wrapped     string          // "top" or "bottom" when the last search move went past the end of the list
 	rows        []Row
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
-	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@" while a status page sends a name; else ""
+	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@", "#" or "%" while a status page sends a name; else ""
 	closing     string            // the item x asks to close; else ""
 	inspect     BayClose          // the bay InspectBay is about
 	bayClose    BayClose          // the bay x or X asks to close; its Ref is "" when none
@@ -887,6 +887,9 @@ const (
 	// Window asks the caller to show the current row's window in place
 	// of its status page, and to move the keyboard there.
 	Window
+	// StatusOf asks the caller to show the current row's status page in place
+	// of its window.
+	StatusOf
 	// Collapse asks the caller to shrink the sidebar to CollapsedWidth.
 	Collapse
 	// Expand asks the caller to give the sidebar the width FullWidth.
@@ -1194,16 +1197,20 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	// A status page asks the list to go to an item and show its window:
-	// it sends F12, @, the item's name and Enter. With % in place of @,
-	// the list goes to the item's own row and starts closing it, as x does.
-	if s.pending == "@" || s.pending == "%" {
+	// it sends F12, @, the item's name and Enter. With # in place of @, the
+	// list shows the item's status page. With %, the list goes to the
+	// item's own row and starts closing it, as x does.
+	if s.pending == "@" || s.pending == "#" || s.pending == "%" {
 		switch {
 		case key == "enter":
-			name, closing := s.target, s.pending == "%"
+			name, pending := s.target, s.pending
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
-				if closing {
+				switch pending {
+				case "%":
 					return s.startClose(false)
+				case "#":
+					return StatusOf
 				}
 				// The window of an item with more than one bay is on
 				// the row of its first bay.
@@ -1219,7 +1226,7 @@ func (s *Sidebar) key(key string) Action {
 		}
 		return None
 	}
-	if s.command && (key == "@" || key == "%") {
+	if s.command && (key == "@" || key == "#" || key == "%") {
 		// A line being typed or a question asked in the list is given up.
 		s.command, s.pending, s.target, s.second = false, key, "", nil
 		s.dropping, s.following, s.closing = false, "", ""

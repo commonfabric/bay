@@ -1817,7 +1817,8 @@ Keys on a status page:
 | `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
 | `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does, and the keyboard moves to the list: the list names its bays and what closing them loses, and `D` keeps them |
 | `y` | On an item under Review with a recommendation: do what it recommends. A recommendation to drop an item with bays goes to the list, as `x` does |
-| `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
+| `Enter` | On an entry of another item, as on an area's page or the desk's, go to that item in the list and show its status page, where all of its questions are; `''` comes back. On an entry of the page's own item, go to the item and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
+| `''` | Go back to the row the last jump left, and show its page or window, as `''` does in the list |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
