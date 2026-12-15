@@ -33,7 +33,7 @@ type Row struct {
 	Folded bool
 	Desk   bool
 	Level  string
-	Mark   Mark // who has the next move on the item
+	Mark   Mark // who has the next move on the item; on a bay's row, in the bay, and MarkNoBay when the item is not open
 	// Tally is set on an area and on the desk: where the area and the
 	// shown items beneath it stand.
 	Tally     Tally
@@ -431,21 +431,6 @@ func (s *Sidebar) SetAges(ages map[string]int) bool {
 // Facts returns what the list knows about the bays.
 func (s *Sidebar) Facts() Facts {
 	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing, Blocks: s.blocks, Panes: s.panes}
-}
-
-// bayWaits reports whether a bay waits for the person: its session
-// stopped and waits for input, its lifecycle state says so, or one of its
-// agents is out of quota.
-func (s *Sidebar) bayWaits(ref string) bool {
-	if s.waiting[ref] || lifecycle[s.states[ref]] == MarkNeedsYou {
-		return true
-	}
-	for _, p := range s.panes[ref] {
-		if p.OutOfQuota != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // SetItems replaces the items. The cursor stays on the row it was on when
@@ -975,13 +960,22 @@ func (s *Sidebar) selectableFrom(at, dir int) int {
 	return -1
 }
 
-// bayRows returns a row for each of item's bays, one level deeper.
+// bayRows returns a row for each of item's bays, one level deeper. On an
+// open item each bay's row has its own mark, and counts the questions and
+// trials the bay asked.
 func (s *Sidebar) bayRows(item Item, depth int) []Row {
+	facts := s.Facts()
 	var rows []Row
 	for _, ref := range item.BayRefs() {
-		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
+		row := Row{Name: item.Name + " " + ref, Title: item.Title,
 			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Label: item.BayLabel(ref),
-			Gone: s.missing[ref], Waiting: item.Status == "open" && s.bayWaits(ref)})
+			Gone: s.missing[ref]}
+		if item.Status == "open" && !row.Gone {
+			stand := StandBay(item, ref, facts)
+			row.Mark, row.Open, row.Trials, row.Blocking = stand.Mark, stand.Questions, stand.Trials, stand.Blocking
+			row.Waiting = stand.Mark == MarkNeedsYou
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -2508,9 +2502,6 @@ func rowSpans(r Row) []Span {
 		return []Span{{"  only the first " + fmt.Sprint(MaxReminders), "dim"}}
 	}
 	spans := baseSpans(r)
-	if r.Remind > 0 {
-		spans = append(spans, Span{" " + RemindMark + r.Wait, RemindStyle(r.Remind)})
-	}
 	switch {
 	case r.HotRow && r.Hot > 0:
 		return append([]Span{{fmt.Sprint(r.Hot) + " ", "key"}}, spans...)
@@ -2568,6 +2559,7 @@ func baseSpans(r Row) []Span {
 	if r.Decisions > 0 {
 		marks = append(marks, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
 	}
+	marks = append(marks, remindSpans(r)...)
 	switch {
 	case r.Bay != "":
 		// A bay's row shows no age; its item's row does.
@@ -2586,17 +2578,18 @@ func baseSpans(r Row) []Span {
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
 	case r.Bay != "" && r.Gone:
 		return []Span{{indent + "↳ " + r.bayText() + " (gone)", "dim"}}
-	case r.Bay != "" && r.Waiting:
-		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.bayText(), "bay"}}
-	case r.Bay != "":
+	case r.Bay != "" && r.Mark == MarkNoBay:
 		return []Span{{indent + "↳ " + r.bayText(), "bay"}}
+	case r.Bay != "":
+		symbol, style := r.Mark.Symbol()
+		return append([]Span{{indent + "↳ ", "bay"}, {symbol, style}, {" " + r.bayText(), "bay"}}, marks...)
 	case r.Area:
 		fold := FoldOpen
 		if r.Folded {
 			fold = FoldFolded
 		}
 		if r.Closed {
-			return append([]Span{{indent + fold + " " + r.Name, "closed"}}, closedTail(r)...)
+			return append(append([]Span{{indent + fold + " " + r.Name, "closed"}}, remindSpans(r)...), closedTail(r)...)
 		}
 		if r.Half {
 			spans := []Span{{indent + fold + " " + r.Name, "closed"}}
@@ -2618,7 +2611,7 @@ func baseSpans(r Row) []Span {
 	case r.Half:
 		return append(halfSpans(r, indent), marks...)
 	case r.Closed:
-		return append([]Span{{indent, ""}, {ClosedMark + " ", "dim"}, {r.Name, "closed"}}, closedTail(r)...)
+		return append(append([]Span{{indent, ""}, {ClosedMark + " ", "dim"}, {r.Name, "closed"}}, remindSpans(r)...), closedTail(r)...)
 	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
@@ -2681,6 +2674,15 @@ func halfSpans(r Row, indent string) []Span {
 	return []Span{{indent, ""}, mark, {" " + r.Name, "closed"}, {"  " + r.Note, "dim"}}
 }
 
+// remindSpans draws the row's reminder, ↺ and how long the conversation
+// has waited, when it has one.
+func remindSpans(r Row) []Span {
+	if r.Remind == 0 {
+		return nil
+	}
+	return []Span{{" " + RemindMark + r.Wait, RemindStyle(r.Remind)}}
+}
+
 // closedTail draws when and how a closed row's item was closed.
 func closedTail(r Row) []Span {
 	spans := []Span{{"  " + r.Note, "dim"}}
@@ -2703,9 +2705,9 @@ func (r Row) bayText() string {
 	return label
 }
 
-// WaitingMark is the mark of an item that needs the person. It is also
-// drawn in place of a bay's ↳ while the bay waits for the person, and
-// before the number of items that need the person after an area's name.
+// WaitingMark is the mark of an item that needs the person, and of a
+// bay's row while the bay needs the person. It is also drawn before the
+// number of items that need the person after an area's name.
 const WaitingMark = "▶"
 
 // legendEntry is one line of the legend: a mark and what it means.
@@ -2768,8 +2770,9 @@ func OtherLegend() []Line {
 		entry(Span{"", ""}, "after it are the area's own"),
 		entry(Span{"⌄ area ●", "dim"}, "nothing in it needs you; its strongest"),
 		entry(Span{"", ""}, "mark: ● before "+OutsideMark+" before ✓"),
-		entry(Span{"↳ dock/bay", "bay"}, "one bay of an item that has several"),
-		entry(Span{WaitingMark + " dock/bay", "waiting"}, "that bay waits for you"),
+		entry(Span{"↳ ● dock/bay", "bay"}, "one bay of an item that has several, with"),
+		entry(Span{"", ""}, "its own mark"),
+		entry(Span{"↳ " + WaitingMark + " dock/bay ?1", "waiting"}, "that bay needs you; it asked a question"),
 		entry(Span{"◆ " + deskLabel, "desk"}, "the agent session for the whole tree"),
 		entry(Span{AlertMark + "1", "blocking"}, "on the desk and at the foot: an alert about"),
 		entry(Span{"", ""}, "the whole tree, such as a failing main"),

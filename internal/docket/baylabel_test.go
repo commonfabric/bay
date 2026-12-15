@@ -16,14 +16,14 @@ func TestABaysRowShowsItsRole(t *testing.T) {
 	s := NewSidebar(items)
 	s.SetHotlist([]string{"sidebar loom/b19", "sidebar bay/b8"})
 	want := map[string]string{
-		"sidebar bay/b8":   "↳ primary",
-		"sidebar loom/b19": "↳ review",
-		"sidebar loom/b20": "↳ client loom/b20",
-		"sidebar loom/b21": "↳ client loom/b21",
+		"sidebar bay/b8":   "↳ ● primary",
+		"sidebar loom/b19": "↳ ○ review",
+		"sidebar loom/b20": "↳ ○ client loom/b20",
+		"sidebar loom/b21": "↳ ○ client loom/b21",
 	}
 	hot := map[string]string{
-		"sidebar bay/b8":   "↳ sidebar · primary",
-		"sidebar loom/b19": "↳ sidebar · review",
+		"sidebar bay/b8":   "↳ ● sidebar · primary",
+		"sidebar loom/b19": "↳ ○ sidebar · review",
 	}
 	seen := 0
 	for _, r := range s.Rows() {

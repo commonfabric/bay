@@ -1576,7 +1576,8 @@ session:
   | orange `▶3` after an area's name | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
   | dim `●`, `‖` or `✓` after an area's name | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
   | cyan `↳ review` | One bay of an item that has several, named by its role in the item. The item's primary bay, which has no role, is `↳ primary`. Two bays of one item with the same role also show their dock and bay, as `↳ client loom/b20`. In the hotlist the item's name comes first, as `↳ google-messages · review` |
-  | orange `▶ review` | That bay waits for you |
+  | `↳ ● review` | The bay's own mark follows `↳`: who has the next move in that bay, worked out from its lifecycle state and whether its session waits for you. `▶` means the bay needs you, `●` an agent works in it, `‖` it waits on something outside, `✓` its work is landing, and `○` it is idle. A bay of a closed item shows no mark |
+  | `↳ ▶ review ?1 ✋` | The questions and trials that bay asked follow its name. The item's own row counts every question and trial of the item, including these |
   | yellow `?2` | Two questions wait for your answer. On an area's row or the desk's, they are the area's own or the whole tree's own, after the count for everything in it |
   | yellow `✋` | A trial waits for you to try it |
   | red `!` | All work on the item is stopped until you answer |
@@ -1585,7 +1586,7 @@ session:
   | red `✗2` on the desk's row | `docket doctor` finds two problems in docket's files; the status page for the whole tree lists them |
   | amber `▁` `▃` `▅`, red `▇` | You could advance the item, and nobody has worked on it for 2, 4, 8 or 16 weekdays |
   | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
-  | violet `↺3h` | A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
+  | violet `↺3h` | Drawn with what the row asks of you, after `+3` and before the age. A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
   | `› hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
   | dim `(paused)` | The item's level, when it is not front |
   | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
