@@ -1506,6 +1506,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case docket.Window:
 				view.Page = false
 				action = docket.ShowAndFocus
+			case docket.StatusOf:
+				view.Page = true
+				action = docket.Show
 			case docket.Collapse:
 				err = view.Collapse()
 			case docket.Expand:
