@@ -1675,6 +1675,12 @@ session:
   says so.
   When the list starts again, it shows the row it showed before. When
   that row cannot be found, the right side asks you to choose an item.
+  The right side shows a bay's window only when one of the window's panes
+  is a pane bay made for that bay, by the mark bay leaves on each pane it
+  makes. After tmux restarts, it gives the old window numbers to new
+  windows, so a window number in bay's record can name another bay's
+  window. The right side then shows the item's status page, and a message
+  says that the bay has no window.
   The hotlist is a section of the list with a row of its own, `⌄ hotlist`,
   which is first below the desk unless you move it. Under that row come
   the rows you pinned with `*`, numbered, and then up to three reminders:

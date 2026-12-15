@@ -115,12 +115,7 @@ func newDocketView() (*docket.View, error) {
 			if bay == nil {
 				return "", false
 			}
-			var windows []string
-			for _, s := range bay.Surfaces {
-				if s.Tmux != nil && s.Tmux.WindowID != "" {
-					windows = append(windows, s.Tmux.WindowID)
-				}
-			}
+			windows := ownWindows(realTmux, dockName, bay)
 			if len(windows) == 0 {
 				return "", false
 			}
@@ -305,6 +300,34 @@ func waitingBays(windows map[string][]string, marks *tmuxMarks) map[string]bool 
 // flaggedWindows returns the windows, as session and window id joined by a
 // tab, that rang the terminal bell or that have a pane bay marks as
 // waiting. It returns nil when tmux cannot list them.
+// ownWindows returns the windows recorded for the bay's surfaces that are
+// shown to be the bay's own: the surface's recorded pane is in the recorded
+// window of the dock's session, and has the surface's stamp. tmux gives the
+// same ids to other panes and windows after it restarts, so a recorded id
+// alone can name another bay's window.
+func ownWindows(t docket.Tmux, dock string, bay *manifest.Bay) []string {
+	out, err := t("list-panes", "-s", "-t", "="+dock, "-F", "#{window_id} #{pane_id} #{"+tmux.PaneSurfaceOption+"}")
+	if err != nil {
+		return nil
+	}
+	live := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		live[strings.TrimSpace(line)] = true
+	}
+	var windows []string
+	for i := range bay.Surfaces {
+		r := bay.Surfaces[i].Tmux
+		stamp := engine.SurfaceStamp(bay.ID, &bay.Surfaces[i])
+		if r == nil || r.WindowID == "" || r.PaneID == "" || stamp == "" || slices.Contains(windows, r.WindowID) {
+			continue
+		}
+		if live[r.WindowID+" "+r.PaneID+" "+stamp] {
+			windows = append(windows, r.WindowID)
+		}
+	}
+	return windows
+}
+
 func flaggedWindows() map[string]bool {
 	if marks := readTmuxMarks(); marks != nil {
 		return marks.windows
