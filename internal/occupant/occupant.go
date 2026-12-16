@@ -124,6 +124,13 @@ func isClaude(p Process) bool {
 // run by an agent's tool is not mistaken for the occupant. When several
 // qualify, the most recently started wins. Returns nil when none does.
 func FindClaude(procs []Process, panePID int) *Process {
+	return FindProgram(procs, panePID, map[string]bool{claudeComm: true})
+}
+
+// FindProgram is FindClaude for any of the programs named in names, by
+// the base name of their executable. The descendants of a process that
+// matches are not considered.
+func FindProgram(procs []Process, panePID int, names map[string]bool) *Process {
 	children := make(map[int][]int, len(procs))
 	byPID := make(map[int]Process, len(procs))
 	for _, p := range procs {
@@ -147,7 +154,7 @@ func FindClaude(procs []Process, panePID int) *Process {
 			continue
 		}
 		seen[p.PID] = true
-		if isClaude(p) {
+		if names[filepath.Base(p.Comm)] {
 			found = append(found, p)
 			continue
 		}

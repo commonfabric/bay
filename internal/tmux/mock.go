@@ -903,6 +903,34 @@ func (m *Mock) ListAllPanes() ([]Pane, error) {
 	return all, nil
 }
 
+// ListPaneRows reports each pane in window order. The mock keeps no
+// layout string, so Layout is empty, and Folder is the folder the pane
+// was started in.
+func (m *Mock) ListPaneRows() ([]PaneRow, error) {
+	m.record("ListPaneRows")
+	if len(m.sessions) == 0 {
+		return nil, fmt.Errorf("no server running")
+	}
+	ids := make([]string, 0, len(m.windows))
+	for id := range m.windows {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var rows []PaneRow
+	for _, id := range ids {
+		w := m.windows[id]
+		for _, pid := range panesInOrder(w.layout) {
+			p := m.panes[pid]
+			row := PaneRow{Session: w.session, WindowID: id, WindowName: w.name, PaneID: pid}
+			if p != nil {
+				row.PID, row.Dead, row.Folder = p.pid, p.dead, p.start
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows, nil
+}
+
 func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
 	m.record("PaneSnapshot")
 	if m.PaneSnapshotErr != nil {

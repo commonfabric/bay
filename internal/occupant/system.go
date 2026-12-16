@@ -76,6 +76,20 @@ func (RealSystem) UnixSocketsOf(pids []int) (map[int][]string, error) {
 	return lsofResult(out, err)
 }
 
+// OpenFilesOf lists the files that several processes have open, with one
+// lsof run, by path. A process that has exited is absent from the map.
+func (RealSystem) OpenFilesOf(pids []int) (map[int][]string, error) {
+	if len(pids) == 0 {
+		return map[int][]string{}, nil
+	}
+	list := make([]string, len(pids))
+	for i, p := range pids {
+		list[i] = strconv.Itoa(p)
+	}
+	out, err := exec.Command("lsof", "-a", "-p", strings.Join(list, ","), "-F", "pn").Output()
+	return lsofResult(out, err)
+}
+
 // lsofResult interprets an lsof run. lsof exits 1, saying nothing on
 // stderr, when some requested process matched nothing (no unix sockets,
 // or it has exited); the output for the others is still complete. Exit 1

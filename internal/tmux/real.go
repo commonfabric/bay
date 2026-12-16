@@ -484,6 +484,41 @@ func (r *Real) ListAllPanes() ([]Pane, error) {
 	return panes, nil
 }
 
+// paneRowFormat separates fields with a tab, which tmux does not allow in
+// a session or window name.
+const paneRowFormat = "#{session_name}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_path}"
+
+func (r *Real) ListPaneRows() ([]PaneRow, error) {
+	out, err := run("list-panes", "-a", "-F", paneRowFormat)
+	if err != nil {
+		return nil, err
+	}
+	return parsePaneRows(out)
+}
+
+// parsePaneRows parses list-panes output in paneRowFormat.
+func parsePaneRows(out string) ([]PaneRow, error) {
+	var rows []PaneRow
+	for line := range strings.SplitSeq(out, "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.SplitN(line, "\t", 8)
+		if len(f) != 8 || !strings.HasPrefix(f[4], "%") {
+			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
+		}
+		pid, err := strconv.Atoi(f[5])
+		if err != nil {
+			return nil, fmt.Errorf("unexpected pane PID in list-panes output: %q", line)
+		}
+		rows = append(rows, PaneRow{
+			Session: f[0], WindowID: f[1], WindowName: f[2], Layout: f[3],
+			PaneID: f[4], PID: pid, Dead: f[6] == "1", Folder: f[7],
+		})
+	}
+	return rows, nil
+}
+
 func (r *Real) GetPanePID(paneID string) (int, error) {
 	out, err := run("display-message", "-t", paneID, "-p", "#{pane_pid}")
 	if err != nil {

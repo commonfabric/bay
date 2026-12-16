@@ -1454,6 +1454,7 @@ bay pwd                → show current bay context
 bay recover            → reconstruct state after reboot
 bay backup             → copy bay's state to the [backup] repository
 bay quota              → each login's weekly usage, and the login bay would choose
+bay running show       → what runs in each pane, from the newest saved list
 ```
 
 #### `bay quota [--refresh] [--json]`
@@ -1748,7 +1749,8 @@ also change the record first.
 
 Copy bay's state to the restic repository that `[backup] repository`
 names: bay's config and data folders, docket's state folder, the Claude
-and Codex conversations of open bays, and, for each open bay, its commits
+and Codex conversations of open bays, the Codex and agy conversations
+that the newest list of what runs names, and, for each open bay, its commits
 not on its origin's default branch and its changed files (files git
 ignores are left out). Docket's and bay's state folders are copied under
 their locks first. The monitor runs it every `interval_minutes` (default
@@ -1767,6 +1769,60 @@ failure. The same alert is raised when the gate has held every copy and
 none has been made for three intervals. A repository on this machine's
 own disk is lost with the machine. Exits non-zero when no repository is configured or
 the copy fails.
+
+#### `bay running save`, `bay running show [--all] [--json]`
+
+The monitor saves a list of what runs in each tmux pane every 5 minutes
+in `<data>/running/<time>.json`, keeps the last 12, and the hourly backup
+copies them. `save` saves one now and prints its path. `show` prints the
+newest: one row for each pane that runs an agent (`--all`: every pane).
+Each agent's conversation is found from its program's own files: Claude's
+`<login>/sessions/<pid>.json`, and the conversation file that Codex or
+`agy` holds open (for a Codex or agy with none open, the newest conversation for
+the pane's folder; for agy, one changed since the process started). `--json` prints the list as saved:
+
+```json
+{
+  "version": 1,
+  "made": "2026-12-16T19:30:00Z",
+  "host": "mikecf.local",
+  "home": "/Users/mike",
+  "panes": [
+    {
+      "session": "loom",
+      "window_id": "@45",
+      "window_name": "b1072",
+      "layout": "c6f2,239x63,0,0,47",
+      "pane_id": "%47",
+      "folder": "/Users/mike/projects/loom-worktrees/b1072",
+      "dock": "loom",
+      "bay": "b1072",
+      "surface": "agent",
+      "item": "people-design",
+      "agent": {
+        "program": "claude",
+        "pid": 24116,
+        "login": "/Users/mike/.claude2",
+        "conversation": "ed2dc01a-4115-4255-aa6c-c035188de5f9",
+        "file": "/Users/mike/.claude2/projects/-Users-mike-projects-loom-worktrees-b1072/ed2dc01a-4115-4255-aa6c-c035188de5f9.jsonl",
+        "folder": "/Users/mike/projects/loom-worktrees/b1072",
+        "status": "idle",
+        "working": false,
+        "found": "record"
+      }
+    }
+  ]
+}
+```
+
+`program` is `claude`, `codex` or `agy`. `found` says how the
+conversation was found: `record` (Claude's file), `open-file`,
+`newest-in-folder`, or `none` (not known; `conversation` is empty).
+`working` is true when Claude's status is `busy`; it is false for Codex
+and agy, whose files do not say. `dock`, `bay`, `surface` and `item` are
+absent for a pane that is not a bay's. A window linked into several
+sessions, such as a bay's window that the docket view shows, is listed
+once, under its dock's session; `also_in` names the other sessions.
 
 #### `bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]`
 
