@@ -1386,14 +1386,20 @@ recovery and `bay sf restore` start the pane under the same login. An
 account that is not configured, is for another program, or whose folder
 is not absolute or is missing is refused before anything is made.
 `bay spinoff --wait` refuses `--account`, since it starts no agent.
-Without `--account`, a Claude agent with two or more logins (the
-configured Claude accounts, plus `~/.claude` when no account names it)
-starts under the login bay chooses: of the logins under 90% of their
-weekly quota used, the one whose quota resets soonest; when all are at
-90% or more, the one least used. A restored pane keeps its login. With
-one login, or no usage reading, the agent keeps what the tmux server's
+Without `--account`, an agent whose program has two or more logins (the
+configured accounts for that program, plus its default folder when no
+account names it) starts under the login bay chooses: of the logins
+under 90% of their weekly quota used, the one whose quota resets
+soonest; when all are at 90% or more, the one least used. Without
+`--agent` either, if every login of the default agent's program is at
+90% or more, bay falls back to the first agent in `fallback_agents`
+(top-level or per-dock; defaults to other installed built-in agents, or
+`[]` to disable) that has a login under 90% used. A restored pane keeps
+its agent and login. With one login and no fallback, or no usage reading
+for the primary program, the agent keeps what the tmux server's
 environment has: normally no such variable, so the program's default
-login. `bay quota` shows the readings. A Claude agent under a login other
+login. `bay quota` shows the readings across Claude, Codex, and
+Antigravity. A Claude agent under a login other
 than `~/.claude` is started with `--settings` naming the memory folder
 `~/.claude` keeps for the project (`autoMemoryDirectory`), so every login
 shares the same memories. A surface's JSON
@@ -1466,26 +1472,29 @@ bay tree               → list everything
 bay pwd                → show current bay context
 bay recover            → reconstruct state after reboot
 bay backup             → copy bay's state to the [backup] repository
-bay quota              → each login's weekly usage, and the login bay would choose
+bay quota              → each login's quota usage across programs, and what bay would choose
 bay running show       → what runs in each pane, from the newest saved list
 ```
 
 #### `bay quota [--refresh] [--json]`
 
-Show the latest weekly usage reading of each Claude login, and mark with
-`*` the login an agent started without `--account` would run under.
-Readings come from `bay quota statusline`, which Claude runs as its
-status line command on every turn, and from a one-message request under
-a login whose reading is missing or more than an hour old. `--refresh`
-makes those requests now. JSON:
+Show the latest quota reading of each login across Claude, Codex, and
+Antigravity, and mark with `*` the login an agent started without
+`--agent` or `--account` would run under. Readings come from `bay quota
+statusline` (or a one-message `claude -p` request) for Claude, the
+newest rollout log under `<codex_home>/sessions` for Codex, and `agy
+usage --json` for Antigravity. `--refresh` updates stale or missing
+readings now. JSON:
 
 ```json
-{"logins": [
-  {"account": "", "login": "/Users/me/.claude", "chosen": false,
+{"chosen_agent": "opus", "logins": [
+  {"program": "claude", "account": "", "login": "/Users/me/.claude", "chosen": false,
    "reading": {"program": "claude", "login": "/Users/me/.claude", "used_percent": 100,
                "resets_at": "2026-12-18T02:00:00-08:00", "read_at": "2026-12-16T13:40:00-08:00",
                "source": "request"}},
-  {"account": "claude2", "login": "/Users/me/.claude2", "chosen": true, "reading": {"...": "..."}}
+  {"program": "claude", "account": "claude2", "login": "/Users/me/.claude2", "chosen": true, "reading": {"...": "..."}},
+  {"program": "codex", "account": "", "login": "/Users/me/.codex", "chosen": false, "reading": {"...": "..."}},
+  {"program": "antigravity", "account": "", "login": "/Users/me/.gemini/antigravity-cli", "chosen": false, "reading": {"...": "..."}}
 ]}
 ```
 

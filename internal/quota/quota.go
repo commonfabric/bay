@@ -111,7 +111,7 @@ func (s Store) Save(r Reading) error {
 			all = map[string]Reading{}
 		}
 		if old, ok := all[r.Login]; ok {
-			if newer(old, r) {
+			if r.Source == "statusline" && newer(old, r) {
 				return nil
 			}
 			if old.UsedPercent == r.UsedPercent && old.ResetsAt.Equal(r.ResetsAt) && r.ReadAt.Sub(old.ReadAt) < unchangedWrite {

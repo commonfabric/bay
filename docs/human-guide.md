@@ -888,33 +888,44 @@ after a tmux restart, and `bay sf restore` after a close. When the
 account's folder is the program's own default (`~/.claude`, `~/.codex`),
 bay starts the agent with the variable removed, because Claude started
 with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there.
-With no `--account`, bay chooses the login when the agent's program is
-Claude and has two or more logins: the configured Claude accounts, and
-the default login `~/.claude` when no account names it. Of the logins
-under 90% of their weekly quota used, bay chooses the one whose weekly
-quota resets soonest, so quota that is about to reset is used first.
-When every login is at 90% or more, it chooses the one least used. Bay
-prints the login it chose and records it on the pane. A pane restored
-after a close keeps the login it had. With one login, or with no usage
-reading for any login, the agent keeps whatever the tmux server's
-environment has: normally no such variable, and so the program's default
-login.
+With no `--account`, bay chooses the login when the agent's program has
+two or more logins: the configured accounts for that program, and its
+default login (`~/.claude` or `~/.codex`) when no account names it. Of
+the logins under 90% of their weekly quota used, bay chooses the one
+whose weekly quota resets soonest, so quota that is about to reset is
+used first. When every login is at 90% or more, it chooses the one least
+used. When no `--agent` is given either and every login of the default
+agent's program is at 90% or more, bay falls back to the first agent in
+`fallback_agents` (configured at the top level or per dock; defaults to
+the other installed built-in agents, or `[]` to disable) whose program
+has a login under 90% used. Bay prints the agent and login it chose and
+records them on the pane. A pane restored after a close keeps the agent
+and login it had. With one login and no fallback, or with no usage
+reading for any login of the primary program, the agent keeps whatever
+the tmux server's environment has: normally no such variable, and so the
+program's default login.
 
-Bay reads each login's weekly usage from Claude's status line. Add
-bay's status line command to Claude's settings, in the settings file
-every login uses:
+Bay reads weekly usage across Claude, Codex, and Antigravity:
+
+- **Claude:** add bay's status line command to Claude's shared settings
+  file:
 
 ```json
 "statusLine": {"type": "command", "command": "bay quota statusline"}
 ```
 
-It saves the usage reported on every turn of every session to
-`~/.local/share/bay/quota.json`, and prints nothing. When a login's
-reading is missing or more than an hour old, bay asks the login with a
-one-message request (`claude -p`, about $0.005 of its quota, a few
-seconds) before it chooses. `bay quota` shows the readings and the login
-bay would choose; `bay quota --refresh` asks the logins whose readings
-are old.
+  It saves the usage reported on every turn of every session to
+  `~/.local/share/bay/quota.json`, and prints nothing. When a Claude
+  login's reading is missing or more than an hour old, bay asks the
+  login with a one-message request (`claude -p`, about $0.005 of its
+  quota, a few seconds) before it chooses.
+- **Codex:** bay reads the newest rollout log under
+  `<codex_home>/sessions` at no cost.
+- **Antigravity:** bay runs `agy usage --json` at no token cost.
+
+`bay quota` shows the stored readings across all programs and the agent
+and login bay would choose next; `bay quota --refresh` updates stale or
+missing readings.
 
 Claude keeps memories in the login's folder, so sessions under two
 logins would each see only their own. When bay starts a Claude agent
@@ -2101,7 +2112,7 @@ bay backup init                             # make the [backup] repository
 bay backup status [--snapshots]             # when copies were last made
 bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]
                                             # put a copy back on a new machine
-bay quota [--refresh] [--json]              # each login's weekly usage, and the login bay would choose
+bay quota [--refresh] [--json]              # each login's quota usage across programs, and what bay would choose
 bay quota statusline                        # Claude's status line command: save the usage it reports
 bay running save                            # save a list of what runs in each pane now
 bay running show [--all] [--json]           # show the newest saved list

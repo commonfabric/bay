@@ -25,15 +25,32 @@ var accountPrograms = map[string]struct{ envVar, defaultDir string }{
 	"codex":  {"CODEX_HOME", "~/.codex"},
 }
 
-// AgentProgram is the program an agent runs, as accounts name it: the
-// base name of its command, such as "claude" for a profile that extends
-// claude. It is empty for an agent that is not known or configured.
+// KnownQuotaPrograms lists the agent programs whose quota bay can read,
+// in display order.
+var KnownQuotaPrograms = []string{"claude", "codex", "antigravity"}
+
+// programDefaultFolders holds the default folder for every program whose
+// quota bay reads, including single-login programs that do not support
+// multiple config folders in [accounts].
+var programDefaultFolders = map[string]string{
+	"claude":      "~/.claude",
+	"codex":       "~/.codex",
+	"antigravity": "~/.gemini/antigravity-cli",
+}
+
+// AgentProgram is the program an agent runs, as accounts and quota name
+// it: "claude", "codex", "antigravity" (for agy), or the base name of its
+// command. It is empty for an agent that is not known or configured.
 func (c *Config) AgentProgram(agentName string) string {
 	info, ok := c.ResolveAgent(agentName)
 	if !ok || info.Command == "" {
 		return ""
 	}
-	return filepath.Base(info.Command)
+	base := filepath.Base(info.Command)
+	if base == "agy" {
+		return "antigravity"
+	}
+	return base
 }
 
 // AccountEnv returns the variable that starts the agent agentName under
@@ -100,11 +117,12 @@ func (c *Config) AccountFolder(accountName string) (program, dir string, ok bool
 }
 
 // ProgramDefaultFolder is the folder program keeps its login in when its
-// login variable is unset, expanded, or "" for a program with no logins.
+// login variable is unset, expanded, or "" for a program with no known
+// folder.
 func ProgramDefaultFolder(program string) string {
-	p, ok := accountPrograms[program]
+	dir, ok := programDefaultFolders[program]
 	if !ok {
 		return ""
 	}
-	return filepath.Clean(ExpandPath(p.defaultDir))
+	return filepath.Clean(ExpandPath(dir))
 }
