@@ -17,6 +17,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	gitpkg "github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/picker"
+	"github.com/commonfabric/bay/internal/quota"
 	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 )
@@ -105,6 +106,10 @@ func newEngine() (*engine.Engine, error) {
 	}
 	eng.FolderLeft = func(dockName, bayID, path string, err error) {
 		fmt.Fprintln(os.Stderr, folderLeftText(dockName+"/"+bayID, path, err))
+	}
+	if usesOwnState() {
+		eng.Logins = loginChooser()
+		eng.SharedMemory = quota.SharedMemory
 	}
 	if !testing.Testing() {
 		eng.ItemCleanup = func(item string) (bool, error) {
@@ -368,6 +373,7 @@ func NewRootCmd(version string) *cobra.Command {
 		setupCmd,
 		recoverCmd,
 		backupCmd,
+		newQuotaCmd(),
 		doctorCmd,
 		monitorCmd,
 		versionCmd,

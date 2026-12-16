@@ -166,6 +166,10 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	if err := e.checkAccount(accountAgent, opts.Account); err != nil {
 		return err
 	}
+	// A resumed conversation stays with the login it was kept under.
+	if opts.Account == "" && !opts.Resume {
+		opts.Account = e.chooseAccount(accountAgent)
+	}
 	m, err := e.LoadManifest()
 	if err != nil {
 		return err

@@ -888,9 +888,43 @@ after a tmux restart, and `bay sf restore` after a close. When the
 account's folder is the program's own default (`~/.claude`, `~/.codex`),
 bay starts the agent with the variable removed, because Claude started
 with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there.
-With no `--account`, the agent keeps whatever the tmux server's
+With no `--account`, bay chooses the login when the agent's program is
+Claude and has two or more logins: the configured Claude accounts, and
+the default login `~/.claude` when no account names it. Of the logins
+under 90% of their weekly quota used, bay chooses the one whose weekly
+quota resets soonest, so quota that is about to reset is used first.
+When every login is at 90% or more, it chooses the one least used. Bay
+prints the login it chose and records it on the pane. A pane restored
+after a close keeps the login it had. With one login, or with no usage
+reading for any login, the agent keeps whatever the tmux server's
 environment has: normally no such variable, and so the program's default
 login.
+
+Bay reads each login's weekly usage from Claude's status line. Add
+bay's status line command to Claude's settings, in the settings file
+every login uses:
+
+```json
+"statusLine": {"type": "command", "command": "bay quota statusline"}
+```
+
+It saves the usage reported on every turn of every session to
+`~/.local/share/bay/quota.json`, and prints nothing. When a login's
+reading is missing or more than an hour old, bay asks the login with a
+one-message request (`claude -p`, about $0.005 of its quota, a few
+seconds) before it chooses. `bay quota` shows the readings and the login
+bay would choose; `bay quota --refresh` asks the logins whose readings
+are old.
+
+Claude keeps memories in the login's folder, so sessions under two
+logins would each see only their own. When bay starts a Claude agent
+under a login other than `~/.claude`, it starts it with Claude's
+`autoMemoryDirectory` setting naming the memory folder that `~/.claude`
+keeps for the project, so every login shares one set of memories. The
+memories the login already kept for the project are first moved into
+that folder; a file that `~/.claude` also has, with other contents, is
+kept with the login's folder name added to its file name, and the
+login's `MEMORY.md` lines are added to the shared one.
 
 Bay refuses, before it makes anything, an account that is not
 configured, one for another program than the agent runs, and one whose
@@ -2042,6 +2076,8 @@ bay backup init                             # make the [backup] repository
 bay backup status [--snapshots]             # when copies were last made
 bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]
                                             # put a copy back on a new machine
+bay quota [--refresh] [--json]              # each login's weekly usage, and the login bay would choose
+bay quota statusline                        # Claude's status line command: save the usage it reports
 bay monitor start|stop|status               # manage background monitor
 bay prepare [id]                            # show a bay's prepare steps and their status
 bay prepare [id] --wait [--timeout 5m]      # wait until the steps finish

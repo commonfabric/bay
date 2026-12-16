@@ -88,3 +88,23 @@ func (c *Config) validateAccounts() []string {
 	}
 	return errs
 }
+
+// AccountFolder is the folder of account accountName, expanded and
+// cleaned, and its program.
+func (c *Config) AccountFolder(accountName string) (program, dir string, ok bool) {
+	a, ok := c.Accounts[accountName]
+	if !ok {
+		return "", "", false
+	}
+	return a.Program, filepath.Clean(ExpandPath(a.ConfigDir)), true
+}
+
+// ProgramDefaultFolder is the folder program keeps its login in when its
+// login variable is unset, expanded, or "" for a program with no logins.
+func ProgramDefaultFolder(program string) string {
+	p, ok := accountPrograms[program]
+	if !ok {
+		return ""
+	}
+	return filepath.Clean(ExpandPath(p.defaultDir))
+}

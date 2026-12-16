@@ -104,6 +104,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	if err := e.checkAccount(agentName, opts.Account); err != nil {
 		return nil, err
 	}
+	if opts.Account == "" {
+		opts.Account = e.chooseAccount(agentName)
+	}
 
 	if opts.Dir != "" {
 		// External bay.

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/quota"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -206,5 +209,94 @@ func TestAccount_Refused(t *testing.T) {
 	}
 	if err := eng.CanStartAgent("labs", "claude", "nope"); err == nil {
 		t.Error("CanStartAgent accepted an account that is not configured")
+	}
+}
+
+// fakeLogins chooses the candidate whose account is pick, and records the
+// candidates it was given.
+type fakeLogins struct {
+	pick  string
+	calls [][]quota.Candidate
+}
+
+func (f *fakeLogins) Choose(_ context.Context, cands []quota.Candidate) (quota.Choice, bool) {
+	f.calls = append(f.calls, cands)
+	for _, c := range cands {
+		if c.Account == f.pick {
+			return quota.Choice{Candidate: c}, true
+		}
+	}
+	return quota.Choice{}, false
+}
+
+// An agent started with no account starts under the login the chooser
+// picks, from the default login and the configured accounts. A restored
+// pane keeps the login it had.
+func TestChooseAccount(t *testing.T) {
+	eng, dir := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(home+"/.claude", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logins := &fakeLogins{pick: "second"}
+	eng.Logins = logins
+	eng.Stderr = io.Discard
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := agentSurface(t, eng, bay.ID).Account; got != "second" {
+		t.Errorf("surface account = %q, want second", got)
+	}
+	want := []quota.Candidate{{Login: home + "/.claude"}, {Account: "second", Login: dir}}
+	if len(logins.calls) != 1 || !slices.Equal(logins.calls[0], want) {
+		t.Errorf("candidates = %+v, want %+v", logins.calls, want)
+	}
+
+	logins.calls = nil
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeAgent, Name: "again", Agent: "claude", Resume: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(logins.calls) != 0 {
+		t.Errorf("a resumed pane asked the chooser: %+v", logins.calls)
+	}
+
+	// With one login there is nothing to choose.
+	delete(eng.Config.Accounts, "second")
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(logins.calls) != 0 {
+		t.Errorf("one login asked the chooser: %+v", logins.calls)
+	}
+}
+
+// An agent under a login other than the default keeps its memories in
+// the default login's folder, named by --settings.
+func TestLoginArgsShareMemory(t *testing.T) {
+	eng, dir := accountEngine(t)
+	var gotLogin string
+	eng.SharedMemory = func(login, main, cwd string) (string, error) {
+		gotLogin = login
+		return "/main/projects/p/memory", nil
+	}
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude", Account: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	if gotLogin != dir {
+		t.Errorf("shared memory asked for login %q, want %q", gotLogin, dir)
+	}
+	found := false
+	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+		if c.Method == "RespawnPane" && len(c.Args) >= 3 && strings.Contains(c.Args[2], `--settings '{"autoMemoryDirectory":"/main/projects/p/memory"}'`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the agent was not started with the memory setting; calls=%+v", eng.Tmux.(*tmux.Mock).Calls)
+	}
+	if args := eng.loginArgs("claude", "", "/x"); args != nil {
+		t.Errorf("default login args = %v, want none", args)
 	}
 }
