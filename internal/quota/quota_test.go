@@ -1,0 +1,261 @@
+package quota
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+var now = time.Date(2026, 12, 13, 0, 45, 0, 0, time.UTC)
+
+func TestParseStatusLine(t *testing.T) {
+	in := `{"model":{},"rate_limits":{"seven_day":{"used_percentage":23,"resets_at":1797588000}}}`
+	r, err := ParseStatusLine([]byte(in), "/l", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.UsedPercent != 23 || r.ResetsAt.Unix() != 1797588000 || r.Login != "/l" || r.Source != "statusline" || !r.ReadAt.Equal(now) {
+		t.Errorf("reading = %+v", r)
+	}
+	if _, err := ParseStatusLine([]byte(`{"model":{}}`), "/l", now); !errors.Is(err, ErrNoReading) {
+		t.Errorf("no rate_limits: err = %v, want ErrNoReading", err)
+	}
+}
+
+func TestParseRequestOutput(t *testing.T) {
+	out := `{"type":"system","subtype":"init"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","unifiedWindows":{"seven_day":{"utilization":0.77,"resetsAt":1797195600}}}}
+{"type":"result"}
+`
+	r, err := ParseRequestOutput([]byte(out), "/l", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.UsedPercent != 77 || r.ResetsAt.Unix() != 1797195600 || r.Source != "request" {
+		t.Errorf("reading = %+v", r)
+	}
+	rejected := `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","unifiedWindows":{"seven_day":{"utilization":0.98,"resetsAt":1797195600}}}}`
+	if r, _ := ParseRequestOutput([]byte(rejected), "/l", now); r.UsedPercent != 100 {
+		t.Errorf("rejected: used = %v, want 100", r.UsedPercent)
+	}
+	if _, err := ParseRequestOutput([]byte(`{"type":"result"}`), "/l", now); !errors.Is(err, ErrNoReading) {
+		t.Errorf("no event: err = %v", err)
+	}
+}
+
+func TestStoreSaveLoad(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "quota.json")}
+	a := Reading{Program: "claude", Login: "/a", UsedPercent: 10, ResetsAt: now.Add(time.Hour), ReadAt: now}
+	if err := s.Save(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(Reading{Program: "claude", Login: "/b", UsedPercent: 50, ReadAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	// The same figures within a minute are not written again.
+	same := a
+	same.ReadAt = now.Add(30 * time.Second)
+	if err := s.Save(same); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 || !all["/a"].ReadAt.Equal(now) || all["/b"].UsedPercent != 50 {
+		t.Errorf("loaded %+v", all)
+	}
+	later := a
+	later.ReadAt = now.Add(2 * time.Minute)
+	_ = s.Save(later)
+	if all, _ := s.Load(); !all["/a"].ReadAt.Equal(later.ReadAt) {
+		t.Errorf("a reading a minute later was not saved: %+v", all["/a"])
+	}
+}
+
+func TestReadingAfterReset(t *testing.T) {
+	r := Reading{UsedPercent: 80, ResetsAt: now.Add(-time.Hour)}
+	if r.UsedAt(now) != 0 {
+		t.Errorf("used after reset = %v, want 0", r.UsedAt(now))
+	}
+	if want := now.Add(-time.Hour + 7*24*time.Hour); !r.NextReset(now).Equal(want) {
+		t.Errorf("next reset = %v, want %v", r.NextReset(now), want)
+	}
+}
+
+func chooser(t *testing.T, stored []Reading, request func(context.Context, string) (Reading, error)) Chooser {
+	t.Helper()
+	s := Store{Path: filepath.Join(t.TempDir(), "quota.json")}
+	for _, r := range stored {
+		if err := s.Save(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Chooser{Store: s, Request: request, Now: func() time.Time { return now }}
+}
+
+var mainAndSecond = []Candidate{{Account: "", Login: "/main"}, {Account: "second", Login: "/second"}}
+
+func TestChoose(t *testing.T) {
+	soon, late := now.Add(12*time.Hour), now.Add(4*24*time.Hour)
+	cases := []struct {
+		name         string
+		main, second float64
+		mainReset    time.Time
+		secondReset  time.Time
+		want         string
+	}{
+		{"soonest reset under 90%", 23, 77, late, soon, "/second"},
+		{"soonest reset is nearly full", 23, 95, late, soon, "/main"},
+		{"all nearly full: least used", 99, 92, late, soon, "/second"},
+		{"same reset: least used", 40, 30, soon, soon, "/second"},
+		{"reset passed counts as empty", 100, 50, now.Add(-time.Minute), soon, "/second"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ch := chooser(t, []Reading{
+				{Login: "/main", UsedPercent: c.main, ResetsAt: c.mainReset, ReadAt: now},
+				{Login: "/second", UsedPercent: c.second, ResetsAt: c.secondReset, ReadAt: now},
+			}, nil)
+			got, ok := ch.Choose(context.Background(), mainAndSecond)
+			if !ok || got.Login != c.want {
+				t.Errorf("chose %q (ok=%v), want %q", got.Login, ok, c.want)
+			}
+		})
+	}
+}
+
+// A login whose reading is missing or more than an hour old is asked, and
+// the answer is stored; a login that cannot be asked is not chosen.
+func TestChooseRequestsStaleReadings(t *testing.T) {
+	var asked []string
+	var mu sync.Mutex
+	ch := chooser(t, []Reading{
+		{Login: "/main", UsedPercent: 10, ResetsAt: now.Add(24 * time.Hour), ReadAt: now.Add(-2 * time.Hour)},
+	}, func(_ context.Context, login string) (Reading, error) {
+		mu.Lock()
+		asked = append(asked, login)
+		mu.Unlock()
+		if login == "/main" {
+			return Reading{Login: login, UsedPercent: 100, ResetsAt: now.Add(24 * time.Hour), ReadAt: now}, nil
+		}
+		return Reading{}, errors.New("signed out")
+	})
+	got, ok := ch.Choose(context.Background(), mainAndSecond)
+	if len(asked) != 2 {
+		t.Errorf("asked %v, want both logins", asked)
+	}
+	if !ok || got.Login != "/main" || got.Reading.UsedPercent != 100 {
+		t.Errorf("chose %+v (ok=%v), want /main at 100%%", got, ok)
+	}
+	if got.Problems["/second"] == nil {
+		t.Errorf("no problem recorded for /second: %+v", got.Problems)
+	}
+	if all, _ := ch.Store.Load(); all["/main"].UsedPercent != 100 {
+		t.Errorf("the new reading was not stored: %+v", all)
+	}
+}
+
+func TestChooseNoReadings(t *testing.T) {
+	if _, ok := chooser(t, nil, nil).Choose(context.Background(), mainAndSecond); ok {
+		t.Error("chose a login with no readings")
+	}
+}
+
+func TestLoginEnv(t *testing.T) {
+	env := loginEnv([]string{"A=1", "CLAUDE_CONFIG_DIR=/x"}, "/home/.claude", "/home/.claude")
+	if strings.Join(env, " ") != "A=1" {
+		t.Errorf("default login env = %v", env)
+	}
+	env = loginEnv([]string{"A=1"}, "/home/.claude2", "/home/.claude")
+	if strings.Join(env, " ") != "A=1 CLAUDE_CONFIG_DIR=/home/.claude2" {
+		t.Errorf("other login env = %v", env)
+	}
+}
+
+func TestSharedMemory(t *testing.T) {
+	root := t.TempDir()
+	main, login, cwd := filepath.Join(root, "main"), filepath.Join(root, ".claude2"), filepath.Join(root, "proj")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := nonAlnum.ReplaceAllString(cwd, "-")
+	target := filepath.Join(main, "projects", name, "memory")
+	own := filepath.Join(login, "projects", name, "memory")
+	write := func(dir, file, text string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(target, "MEMORY.md", "- [A](a.md) — a\n- [B](b.md) — b\n")
+	write(target, "a.md", "a")
+	write(target, "b.md", "b main")
+	write(own, "MEMORY.md", "- [A](a.md) — a\n- [B](b.md) — b\n- [C](c.md) — c\n")
+	write(own, "a.md", "a")
+	write(own, "b.md", "b second")
+	write(own, "c.md", "c")
+
+	got, err := SharedMemory(login, main, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != target {
+		t.Errorf("memory folder = %s, want %s", got, target)
+	}
+	if _, err := os.Lstat(own); !os.IsNotExist(err) {
+		t.Errorf("the login's own memory folder is still there: %v", err)
+	}
+	read := func(file string) string {
+		data, _ := os.ReadFile(filepath.Join(target, file))
+		return string(data)
+	}
+	if read("b.md") != "b main" || read("b-claude2.md") != "b second" || read("c.md") != "c" {
+		t.Errorf("merged files: b=%q b-claude2=%q c=%q", read("b.md"), read("b-claude2.md"), read("c.md"))
+	}
+	want := "- [A](a.md) — a\n- [B](b.md) — b\n- [B](b-claude2.md) — b\n- [C](c.md) — c\n"
+	if read("MEMORY.md") != want {
+		t.Errorf("index =\n%s\nwant\n%s", read("MEMORY.md"), want)
+	}
+
+	// A second start changes nothing, and the default login uses its own.
+	if got, err := SharedMemory(login, main, cwd); err != nil || got != target {
+		t.Errorf("second call = %q, %v", got, err)
+	}
+	if got, _ := SharedMemory(main, main, cwd); got != "" {
+		t.Errorf("default login = %q, want \"\"", got)
+	}
+}
+
+// Every worktree of a repository uses the memories of its main checkout.
+func TestMemoryProjectWorktree(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, wt := filepath.Join(root, "repo"), filepath.Join(root, "wt")
+	for _, args := range [][]string{
+		{"init", "-q", repo},
+		{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"},
+		{"-C", repo, "worktree", "add", "-q", wt},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if got := memoryProject(wt); got != repo {
+		t.Errorf("memoryProject(worktree) = %s, want %s", got, repo)
+	}
+	if got := memoryProject(root); got != root {
+		t.Errorf("memoryProject(no repository) = %s, want %s", got, root)
+	}
+}

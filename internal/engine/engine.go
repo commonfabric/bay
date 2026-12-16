@@ -3,12 +3,14 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/quota"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -71,6 +74,19 @@ type Engine struct {
 	// current is not to be given item, because docket has it as closed. A
 	// bay may be given again the item it has, by any of its names.
 	ItemOpen func(item, current string) error
+
+	// Logins, when set, chooses the login an agent started with no account
+	// runs under. Nil starts it under the program's default login.
+	Logins interface {
+		Choose(ctx context.Context, cands []quota.Candidate) (quota.Choice, bool)
+	}
+
+	// SharedMemory, when set, returns the memory folder a Claude agent
+	// under the login in folder login, working in cwd, is to use so that it
+	// shares the memories of the login in folder main, or "" for its own.
+	// It is called before an agent starts under a login other than the
+	// default.
+	SharedMemory func(login, main, cwd string) (string, error)
 
 	// closedBatch holds closed bays for BaysClosed while a command that
 	// closes several bays runs; see batchClosed.
@@ -380,6 +396,7 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 	case manifest.SurfaceTypeAgent:
 		s.Agent = &agent
 		s.Account = account
+		agentArgs = append(slices.Clip(agentArgs), e.loginArgs(agent, account, cwd)...)
 		agentCmd, err := e.buildAgentCommand(agent, agentArgs, launchArgs, prompt, resume)
 		if err != nil {
 			return manifest.Surface{}, err

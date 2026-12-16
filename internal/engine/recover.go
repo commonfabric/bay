@@ -502,6 +502,7 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, s *manifest.Surface, tmux
 		}
 		agentName := *s.Agent
 		agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agentName, m)
+		agentArgs = append(slices.Clip(agentArgs), e.loginArgs(agentName, s.Account, cwd)...)
 		agentCmd, err := e.buildAgentCommand(agentName, agentArgs, launchArgs, "", true)
 		if err != nil {
 			return err

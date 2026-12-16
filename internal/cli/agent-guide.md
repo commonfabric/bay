@@ -1373,8 +1373,17 @@ recovery and `bay sf restore` start the pane under the same login. An
 account that is not configured, is for another program, or whose folder
 is not absolute or is missing is refused before anything is made.
 `bay spinoff --wait` refuses `--account`, since it starts no agent.
-Without `--account` the agent keeps what the tmux server's environment
-has: normally no such variable, so the program's default login. A surface's JSON
+Without `--account`, a Claude agent with two or more logins (the
+configured Claude accounts, plus `~/.claude` when no account names it)
+starts under the login bay chooses: of the logins under 90% of their
+weekly quota used, the one whose quota resets soonest; when all are at
+90% or more, the one least used. A restored pane keeps its login. With
+one login, or no usage reading, the agent keeps what the tmux server's
+environment has: normally no such variable, so the program's default
+login. `bay quota` shows the readings. A Claude agent under a login other
+than `~/.claude` is started with `--settings` naming the memory folder
+`~/.claude` keeps for the project (`autoMemoryDirectory`), so every login
+shares the same memories. A surface's JSON
 then carries `"account": "second"`; the login its agent actually runs
 under is `session.login`.
 
@@ -1444,7 +1453,30 @@ bay tree               → list everything
 bay pwd                → show current bay context
 bay recover            → reconstruct state after reboot
 bay backup             → copy bay's state to the [backup] repository
+bay quota              → each login's weekly usage, and the login bay would choose
 ```
+
+#### `bay quota [--refresh] [--json]`
+
+Show the latest weekly usage reading of each Claude login, and mark with
+`*` the login an agent started without `--account` would run under.
+Readings come from `bay quota statusline`, which Claude runs as its
+status line command on every turn, and from a one-message request under
+a login whose reading is missing or more than an hour old. `--refresh`
+makes those requests now. JSON:
+
+```json
+{"logins": [
+  {"account": "", "login": "/Users/me/.claude", "chosen": false,
+   "reading": {"program": "claude", "login": "/Users/me/.claude", "used_percent": 100,
+               "resets_at": "2026-12-18T02:00:00-08:00", "read_at": "2026-12-16T13:40:00-08:00",
+               "source": "request"}},
+  {"account": "claude2", "login": "/Users/me/.claude2", "chosen": true, "reading": {"...": "..."}}
+]}
+```
+
+`account` is `""` for the default login that no account names; `reading`
+is absent for a login with no reading.
 
 #### `bay edit [bay] [--dock] [--editor CMD] [--window|--split h|v]`
 

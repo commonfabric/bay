@@ -1,0 +1,129 @@
+// Package quota keeps the latest weekly usage reading of each agent login
+// and chooses the login an agent starts under.
+//
+// A reading comes from Claude's status line input, which carries
+// rate_limits.seven_day on every turn of a running session, or from a
+// one-message request made under the login when no recent reading exists.
+package quota
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/commonfabric/bay/internal/manifest"
+)
+
+// Reading is one login's weekly usage at one moment.
+type Reading struct {
+	// Program is the agent program of the login, such as "claude".
+	Program string `json:"program"`
+	// Login is the login's folder, an absolute path.
+	Login string `json:"login"`
+	// UsedPercent is the share of the weekly quota used, from 0 to 100.
+	UsedPercent float64 `json:"used_percent"`
+	// ResetsAt is when the weekly quota resets.
+	ResetsAt time.Time `json:"resets_at"`
+	// ReadAt is when the reading was taken.
+	ReadAt time.Time `json:"read_at"`
+	// Source is where the reading came from: "statusline" or "request".
+	Source string `json:"source"`
+}
+
+// UsedAt is the share used at now: UsedPercent, or 0 once the quota has
+// reset.
+func (r Reading) UsedAt(now time.Time) float64 {
+	if !r.ResetsAt.IsZero() && !now.Before(r.ResetsAt) {
+		return 0
+	}
+	return r.UsedPercent
+}
+
+// NextReset is the first reset after now. A reading taken before a reset
+// that has passed counts the weekly window on from it.
+func (r Reading) NextReset(now time.Time) time.Time {
+	t := r.ResetsAt
+	for !t.IsZero() && !now.Before(t) {
+		t = t.Add(7 * 24 * time.Hour)
+	}
+	return t
+}
+
+// file is the stored form of the readings.
+type file struct {
+	Logins []Reading `json:"logins"`
+}
+
+// Store is the file of readings in bay's data folder.
+type Store struct {
+	Path string
+}
+
+// DefaultStore is the store in the data folder dataDir.
+func DefaultStore(dataDir string) Store {
+	return Store{Path: filepath.Join(dataDir, "quota.json")}
+}
+
+// Load returns the stored readings, keyed by login folder. A missing file
+// holds none.
+func (s Store) Load() (map[string]Reading, error) {
+	data, err := os.ReadFile(s.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]Reading{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f file
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", s.Path, err)
+	}
+	out := make(map[string]Reading, len(f.Logins))
+	for _, r := range f.Logins {
+		out[r.Login] = r
+	}
+	return out, nil
+}
+
+// unchangedWrite is how long a reading equal to the stored one is not
+// written again. The status line reports on every turn, often several
+// times a second, and a reading needs to be fresh only to the hour.
+const unchangedWrite = time.Minute
+
+// Save stores r in place of the login's earlier reading. It does not write
+// when the stored reading has the same figures and is less than a minute
+// old.
+func (s Store) Save(r Reading) error {
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
+		return err
+	}
+	return manifest.WithLock(s.Path, func() error {
+		all, err := s.Load()
+		if err != nil {
+			all = map[string]Reading{}
+		}
+		if old, ok := all[r.Login]; ok && old.UsedPercent == r.UsedPercent &&
+			old.ResetsAt.Equal(r.ResetsAt) && r.ReadAt.Sub(old.ReadAt) < unchangedWrite {
+			return nil
+		}
+		all[r.Login] = r
+		f := file{Logins: make([]Reading, 0, len(all))}
+		for _, v := range all {
+			f.Logins = append(f.Logins, v)
+		}
+		sort.Slice(f.Logins, func(i, j int) bool { return f.Logins[i].Login < f.Logins[j].Login })
+		data, err := json.MarshalIndent(f, "", "  ")
+		if err != nil {
+			return err
+		}
+		tmp := s.Path + ".tmp"
+		if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+			return err
+		}
+		return os.Rename(tmp, s.Path)
+	})
+}
