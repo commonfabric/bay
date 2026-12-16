@@ -352,7 +352,7 @@ func TestARowSaysWhenItsBayIsGone(t *testing.T) {
 	}
 	all := strings.Join(text, "\n")
 	// restart has the one bay loom/b7; sidebar has bay/b8 and loom/b19.
-	for _, want := range []string{"▶ restart ?1! (bay gone)", "↳ loom/b19 (gone)", "↳ bay/b8"} {
+	for _, want := range []string{"▶ restart ?1! (bay gone)", "↳ loom/b19 (gone)", "↳ ● bay/b8"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in:\n%s", want, all)
 		}
@@ -487,7 +487,7 @@ func TestRenderKeepsTheCursorInViewAndClipsLongLines(t *testing.T) {
 	if len(lines) != 4 {
 		t.Fatalf("%d lines", len(lines))
 	}
-	if !strings.Contains(lines[cursor], "↳ loom") {
+	if !strings.Contains(lines[cursor], "↳ ○ loo") {
 		t.Errorf("cursor line = %q", lines[cursor])
 	}
 	for _, line := range lines {
@@ -1704,7 +1704,7 @@ func TestAWaitingBayMarksItsRowItsItemAndItsArea(t *testing.T) {
 	}
 	for _, r := range s.Rows() {
 		text := Line{Spans: rowSpans(r)}.String()
-		want := map[string]string{"sidebar": "▶ sidebar", "sidebar loom/b19": "▶ loom/b19", "sidebar bay/b8": "↳ bay/b8",
+		want := map[string]string{"sidebar": "▶ sidebar", "sidebar loom/b19": "↳ ▶ loom/b19", "sidebar bay/b8": "↳ ● bay/b8",
 			"tooling": "⌄ tooling ▶1"}[r.Name]
 		if want != "" && !strings.Contains(text, want) {
 			t.Errorf("row %s drawn as %q, want %q", r.Name, text, want)

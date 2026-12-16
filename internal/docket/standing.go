@@ -384,6 +384,71 @@ func Stand(item Item, f Facts) Standing {
 	return s
 }
 
+// StandBay works out where one bay of an open item stands, for the bay's
+// own row. It counts the open questions and trials that the bay asked.
+// The first rule that matches decides the mark:
+//
+//  1. Needs you: an open question or trial the bay asked, a lifecycle
+//     state that waits for the person, a session that has stopped and
+//     waits for input, or an agent out of quota.
+//  2. An agent is working: the bay is building, answering or fixing main.
+//  3. Waits on something outside: the bay is stacked on unmerged work.
+//  4. Done and landing: the bay looks after an open PR, watches CI, has
+//     merged, or has nothing left to do.
+//  5. For the primary bay when it has set no lifecycle state, the item's
+//     work state: an agent is working when it is running, and the work
+//     waits on something outside when it is held.
+//  6. Idle.
+//
+// The item's decisions and holds are drawn on the item's own row.
+func StandBay(item Item, ref string, f Facts) Standing {
+	var s Standing
+	for _, q := range item.OpenEntries(KindQuestion, KindTrial) {
+		if q.Bay != ref {
+			continue
+		}
+		if q.KindOf() == KindTrial {
+			s.Trials++
+		} else {
+			s.Questions++
+		}
+		s.Blocking = s.Blocking || q.BlocksAll
+	}
+	var needs []string
+	if s.Questions > 0 {
+		needs = append(needs, count(s.Questions, "question"))
+	}
+	if s.Trials > 0 {
+		needs = append(needs, count(s.Trials, "trial"))
+	}
+	needs = append(needs, bayNeeds(ref, "its session", f)...)
+	if len(needs) > 0 {
+		s.Mark, s.Why = MarkNeedsYou, list(needs)
+		return s
+	}
+	state := f.States[ref]
+	switch mark := lifecycle[state]; mark {
+	case MarkWorking, MarkOutside, MarkLanding:
+		s.Mark, s.Why = mark, stateMeaning(state)
+		if pane := workingPane(ref, f); pane != "" && mark == MarkWorking {
+			s.Why += ", in pane " + pane
+		}
+		return s
+	}
+	if bays := item.BayRefs(); state == "" && len(bays) > 0 && bays[0] == ref {
+		switch item.Work {
+		case "running":
+			s.Mark = MarkWorking
+			return s
+		case "held":
+			s.Mark = MarkOutside
+			return s
+		}
+	}
+	s.Mark, s.Why = MarkIdle, "nothing is moving and nothing is asked"
+	return s
+}
+
 // Tally adds up where the items of an area stand: how many need the
 // person, whether all work is stopped on one of them, and the strongest
 // mark among them.

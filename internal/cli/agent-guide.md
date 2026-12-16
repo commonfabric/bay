@@ -1204,6 +1204,12 @@ reset, which reads as out of quota. When a bay has several agent panes,
 the words after the mark name the pane. Keeping `bay state` current is
 what makes a row read `✓` once its PR is open.
 
+An item with several bays has a row for each bay beneath its own row:
+`↳`, then the bay's own mark from that bay's lifecycle state and waiting
+mark, then the label, then `?N` and `✋` for the open questions and trials
+asked from that bay (the entry's `bay` field). The item's row still counts
+every question and trial of the item.
+
 An open goal in front shows an age (`▁` `▃` `▅` `▇`) once nobody has worked
 on it for 2, 4, 8 or 16 weekdays. The count starts at the last of: a prompt
 the person typed in one of the item's bays, an answer, a trial's verdict or

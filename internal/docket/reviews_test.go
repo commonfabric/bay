@@ -258,7 +258,7 @@ func TestReviewRowsFollowBayRowsThatShowTheirRole(t *testing.T) {
 	for _, line := range lines[at+1 : at+4] {
 		got = append(got, strings.TrimSpace(line.String()))
 	}
-	want := []string{"↳ primary", "↳ review", "r3 review waiting 0s"}
+	want := []string{"↳ ● primary", "↳ ○ review", "r3 review waiting 0s"}
 	if !slices.Equal(got, want) {
 		t.Errorf("rows below sidebar = %q, want %q", got, want)
 	}
