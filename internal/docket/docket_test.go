@@ -1792,6 +1792,29 @@ bind-key    -T copy-mode    q                    send-keys -X cancel`
 	}
 }
 
+func TestTheRightPaneGetsTheRootTablesMouseKeys(t *testing.T) {
+	listing := `bind-key  -T root MouseDown1Pane            select-pane -t = \; send-keys -M
+bind-key  -T root MouseDown1Status          switch-client -t =
+bind-key  -T root MouseDrag1Pane            if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -M }
+bind-key  -T root WheelUpPane               if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }
+bind-key  -T root DoubleClick1Pane          select-pane -t = \; copy-mode -H
+bind-key  -T root M-MouseDown3StatusLeft    display-menu -T "x" Detach d { detach-client } "New Window" w { new-window }
+bind-key  -T root C-MouseDown1Pane          swap-pane -s @
+bind-key  -T root M-h                       select-pane -L
+bind-key  -T prefix MouseDown1Pane          select-pane`
+	got := strings.Split(strings.TrimSpace(auxMouseBindings(listing)), "\n")
+	want := []string{
+		`bind-key  -T docket-aux MouseDown1Pane            select-pane -t = \; send-keys -M`,
+		`bind-key  -T docket-aux MouseDrag1Pane            if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -M }`,
+		`bind-key  -T docket-aux WheelUpPane               if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }`,
+		`bind-key  -T docket-aux DoubleClick1Pane          select-pane -t = \; copy-mode -H`,
+		"bind-key  -T docket-aux C-MouseDown1Pane          swap-pane -s @",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s", strings.Join(got, "\n"))
+	}
+}
+
 func TestSetupGivesTheRightPaneItsOwnPrefix(t *testing.T) {
 	f := &fakeTmux{exists: map[string]bool{}, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
@@ -1803,6 +1826,7 @@ func TestSetupGivesTheRightPaneItsOwnPrefix(t *testing.T) {
 		"set-option -t =_docket-aux: prefix None",
 		"set-option -t =_docket-aux: prefix2 None",
 		"list-keys -T prefix",
+		"list-keys -T root",
 		"unbind-key -q -a -T docket-aux",
 		"unbind-key -q -a -T docket-aux-prefix",
 		"source-file ",

@@ -359,21 +359,30 @@ var auxBlocked = map[string]bool{
 	"new-window": true, "break-pane": true, "move-window": true, "link-window": true,
 }
 
+// listedBinding reads a line of list-keys output. It returns the key of a
+// binding in table, and whether the binding runs a command of auxBlocked.
+// ok is false for a line of another table.
+func listedBinding(line, table string) (key string, blocked, ok bool) {
+	fields := strings.Fields(line)
+	at := slices.Index(fields, table)
+	if len(fields) < at+3 || at < 1 || fields[at-1] != "-T" {
+		return "", false, false
+	}
+	for _, f := range fields[at+2:] {
+		blocked = blocked || auxBlocked[f]
+	}
+	return fields[at+1], blocked, true
+}
+
 // auxPrefixBindings returns tmux commands that copy the prefix table
 // listed by list-keys into auxPrefixTable. A binding that runs a command
 // of auxBlocked shows a message instead.
 func auxPrefixBindings(listing string, draws bool) string {
 	var b strings.Builder
 	for _, line := range strings.Split(listing, "\n") {
-		fields := strings.Fields(line)
-		at := slices.Index(fields, "prefix")
-		if len(fields) < at+3 || at < 1 || fields[at-1] != "-T" {
+		key, blocked, ok := listedBinding(line, "prefix")
+		if !ok {
 			continue
-		}
-		key := fields[at+1]
-		blocked := false
-		for _, f := range fields[at+2:] {
-			blocked = blocked || auxBlocked[f]
 		}
 		if blocked {
 			message := tmux.MessageArgs(draws, "not in the docket view: this key acts on the view")
@@ -386,11 +395,46 @@ func auxPrefixBindings(listing string, draws bool) string {
 	return b.String()
 }
 
+// mouseKeys are the beginnings of the names tmux gives mouse keys.
+var mouseKeys = []string{"Mouse", "Wheel", "SecondClick", "DoubleClick", "TripleClick"}
+
+// isMouseKey reports whether key, such as M-MouseDown3Pane, is a mouse key.
+func isMouseKey(key string) bool {
+	for len(key) > 2 && key[1] == '-' {
+		key = key[2:]
+	}
+	for _, m := range mouseKeys {
+		if strings.HasPrefix(key, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// auxMouseBindings returns tmux commands that copy the mouse keys of the
+// root table listed by list-keys into auxKeyTable, so that clicks, drags
+// and the wheel act in the right pane as they do in any other tmux pane.
+// A binding that runs a command of auxBlocked is left out.
+func auxMouseBindings(listing string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(listing, "\n") {
+		key, blocked, ok := listedBinding(line, "root")
+		if !ok || blocked || !isMouseKey(key) {
+			continue
+		}
+		fmt.Fprintln(&b, strings.Replace(line, "-T root ", "-T "+auxKeyTable+" ", 1))
+	}
+	return b.String()
+}
+
 // bindAuxPrefix gives the right pane's client a prefix of its own. tmux
 // has one prefix table for every session, so the session of the right
 // pane turns tmux's prefix off and binds the same prefix keys to a copy
 // of the prefix table, from which the commands of auxBlocked are left
-// out. The copy is made each time the view is set up.
+// out. tmux does not look in the root table for a key missing from a
+// session's own key table, so the root table's mouse keys are copied into
+// the right pane's table too. The copies are made each time the view is
+// set up.
 func (v *View) bindAuxPrefix() error {
 	for _, opt := range [][2]string{{"key-table", auxKeyTable}, {"prefix", "None"}, {"prefix2", "None"}} {
 		if _, err := v.Tmux("set-option", "-t", auxTarget, opt[0], opt[1]); err != nil {
@@ -401,7 +445,11 @@ func (v *View) bindAuxPrefix() error {
 	if err != nil {
 		return fmt.Errorf("read the prefix keys: %w", err)
 	}
-	commands := auxPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + v.auxBayKeys()
+	rootListing, err := v.Tmux("list-keys", "-T", "root")
+	if err != nil {
+		return fmt.Errorf("read the root keys: %w", err)
+	}
+	commands := auxPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + auxMouseBindings(rootListing) + v.auxBayKeys()
 	for _, opt := range []string{"prefix", "prefix2"} {
 		out, err := v.Tmux("show-options", "-gv", opt)
 		if key := strings.TrimSpace(out); err == nil && key != "" && key != "None" {
