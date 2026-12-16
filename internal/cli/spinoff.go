@@ -148,7 +148,7 @@ To start a session for an item that is already there, use bay start.`,
 	f.BoolVar(&o.Top, "top", false, "put the new item at the top of the tree")
 	f.BoolVar(&o.Wait, "wait", false, "save the item without a bay or an agent")
 	f.StringVar(&o.Dock, "dock", "", "dock for the bay (defaults to the current one); recorded on the item as the recommended one, also with --wait")
-	f.StringVar(&o.Agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
+	f.StringVar(&o.Agent, "agent", "", "agent to start (default: the dock's); claude, codex, or antigravity, or a profile of one")
 	f.StringVar(&o.Account, "account", "", accountFlagUsage)
 	f.StringVar(&start, "start", "", "same as bay start")
 	f.StringVar(&show, "show", "", "same as bay start --show")

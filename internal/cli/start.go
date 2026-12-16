@@ -130,7 +130,7 @@ Without --dock, the bay goes in the primary bay's dock.
 	}
 	f := cmd.Flags()
 	f.StringVar(&dock, "dock", "", "dock for the bay (default: the item's last or recommended one, its area's, or the current one)")
-	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
+	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude, codex, or antigravity, or a profile of one")
 	f.StringVar(&account, "account", "", accountFlagUsage)
 	f.StringVar(&branch, "branch", "", "existing branch to start on (default: the default branch)")
 	f.StringVar(&role, "role", "", "start a second session, in a bay with this role, on an item that has a bay")

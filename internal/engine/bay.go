@@ -29,7 +29,7 @@ type BayNewOptions struct {
 	Branch       string // git branch to checkout (creates it if new)
 	Item         string // docket item the bay works on (optional)
 	Role         string // role within the item; empty = primary (requires Item)
-	Prompt       string // first instruction for a claude or codex agent (optional)
+	Prompt       string // first instruction for an agent that takes one (optional)
 	Background   bool   // keep the session's current window current
 }
 
@@ -98,8 +98,10 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 			return nil, err
 		}
 	}
-	if opts.Prompt != "" && !e.takesPrompt(agentName) {
-		return nil, fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agentName)
+	if opts.Prompt != "" {
+		if err := e.checkPrompt(agentName); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.checkAccount(agentName, opts.Account); err != nil {
 		return nil, err
