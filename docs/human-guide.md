@@ -2685,10 +2685,49 @@ bay recover
 ```
 
 This recreates all tmux sessions, windows, and panes from the manifest.
-Worktrees are already on disk. Bay relaunches shells, agents (with
-`--continue` for Claude Code), and terminal editor surfaces. GUI
-editors are not recovered — reopen them with `bay edit`. Starts the
-monitor and prints `tmux attach` commands.
+Worktrees are already on disk. Bay relaunches shells, agents, and
+terminal editor surfaces. GUI editors are not recovered — reopen them
+with `bay edit`. Starts the monitor and prints `tmux attach` commands.
+
+Each pane that recovery makes again resumes the conversation that ran
+in it, under the login it ran under. Recovery reads the conversation
+from the newest list of what ran in each pane made before the tmux
+server started (see [What runs in each pane](#what-runs-in-each-pane)).
+A conversation that ran in a shell pane, such as one started by hand
+with a second login, is resumed in that shell pane: recovery types its
+resume command, and the pane returns to the shell when it ends. An agent
+pane the list does not name resumes the conversation bay last recorded
+for it, or else its agent's latest conversation (`--continue` for
+Claude Code). The commands are:
+
+| Program | Resume command |
+|---|---|
+| Claude Code | `claude --resume <id>`, with `CLAUDE_CONFIG_DIR` set to the login |
+| Codex | `codex resume <id>`, with `CODEX_HOME` set to the login |
+| Antigravity | `agy --conversation <id>` |
+
+Outside tmux, recovery also starts docket's view, and the desk with its
+conversation, when the list shows that they ran.
+
+The agents start in batches, in this order: the docket area's session,
+the other areas' sessions, the sessions of the items on the docket
+view's hotlist, the conversations that were working, the other front
+items' sessions in the order of the tree, the other items' sessions,
+and last the panes of bays with no item. Before each batch, recovery
+runs the `[recover]` section's `gate` command, when it is set, and
+waits until the command exits 0:
+
+```toml
+[recover]
+gate = ["load-gate", "--check", "--label", "bay recover"]  # optional
+batch_size = 4                       # agents that start together; default 4
+pause_seconds = 30                   # wait after each batch; default 30
+```
+
+Recovery then names the conversations that were working when the list
+was made, because a turn that was running is not resumed: tell each
+session to go on. It also names each agent of the list that it did not
+start again, with why.
 
 Recovery is idempotent -- run it multiple times safely. It detects and
 reuses existing tmux state. Panes with live foreground processes are
@@ -2706,7 +2745,7 @@ and folder, its dock, bay and pane name in bay, the bay's docket item,
 and the agent that runs in it: its program, the login it runs under, and
 the conversation it holds. It lists an agent started by hand in a shell
 pane, such as one started with a second Claude login, as well as one bay
-started.
+started. `bay doctor` names the conversations that run in shell panes.
 A pane whose window several sessions show, such as a bay's window in
 the docket view, is listed once, under its dock's session.
 

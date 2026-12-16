@@ -1708,8 +1708,24 @@ bay pwd --json
 #### `bay recover`
 
 Reconstruct all docks, bays, and surfaces after a reboot.
-Recreates tmux sessions and windows, relaunches agents with
-resume args (e.g., `--continue`), starts the monitor. Idempotent.
+Recreates tmux sessions and windows, relaunches agents, starts the
+monitor. Idempotent.
+
+Each pane it makes again resumes its own conversation under the login it
+ran under, as the newest list of what ran in each pane made before the
+tmux server started names it (`bay running show`): `claude --resume
+<id>` with `CLAUDE_CONFIG_DIR`, `codex resume <id>` with `CODEX_HOME`,
+`agy --conversation <id>`. A conversation that ran in a shell pane is
+resumed in that shell pane. An agent pane the list does not name resumes
+the conversation bay recorded for it, else its latest (resume args, e.g.
+`--continue`). Outside tmux it also starts docket's view and the desk.
+
+Agents start in batches of `[recover] batch_size` (default 4), each
+after the `[recover] gate` command exits 0, in this order: the docket
+area's session, other area sessions, hotlist items, conversations that
+were working, other front items, other items, panes of bays with no
+item. It then lists the conversations that were working, whose running
+turn is lost, and the agents it did not start again, with why.
 
 Scope depends on where it runs: inside a dock's tmux session it
 recovers just that dock; outside tmux it recovers every dock. Use

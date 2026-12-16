@@ -88,6 +88,19 @@ func (e *Engine) buildAgentCommand(agentName string, agentArgs, launchArgs []str
 	return strings.Join(parts, " "), nil
 }
 
+// buildResumeCommand returns the command that starts agentName with
+// resumeArgs, which name the conversation to resume, in place of its
+// configured resume_args.
+func (e *Engine) buildResumeCommand(agentName string, agentArgs, resumeArgs []string) (string, error) {
+	if err := e.validateAgentName(agentName); err != nil {
+		return "", err
+	}
+	info, _ := e.Config.ResolveAgent(agentName)
+	parts := append([]string{info.Command}, quoteArgs(resumeArgs)...)
+	parts = append(parts, quoteArgs(agentArgs)...)
+	return strings.Join(parts, " "), nil
+}
+
 // agentEnv returns the agent's configured environment as KEY=VALUE
 // strings, sorted by key. Sorting keeps the tmux command line and the
 // typed resume prefix byte-identical across runs — Go map iteration

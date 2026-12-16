@@ -208,6 +208,9 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 			ok = false
 		}
 	}
+	if list, err := running.Newest(bayPaths().DataDir); err == nil && list != nil && m != nil {
+		checkShellConversations(w, list, m)
+	}
 
 	if !ok {
 		fmt.Fprintln(w, "\nSome checks failed. Run `bay setup` to fix.")
@@ -467,6 +470,33 @@ func checkBackup(w io.Writer, cfg config.BackupConfig, dataDir string, now time.
 	}
 	fmt.Fprintf(w, "[OK] backup: last copy %s ago\n", now.Sub(st.LastSuccess).Round(time.Minute))
 	return true
+}
+
+// checkShellConversations lists the conversations that the newest list
+// of what runs in each pane finds in bay's shell panes. Recovery resumes
+// them in those panes.
+func checkShellConversations(w io.Writer, list *running.List, m *manifest.Manifest) {
+	shell := map[string]bool{}
+	for _, d := range m.Docks {
+		for _, b := range d.Bays {
+			for _, s := range b.Surfaces {
+				if s.Type == manifest.SurfaceTypeShell {
+					shell[d.Name+"/"+b.ID+":"+s.Name] = true
+				}
+			}
+		}
+	}
+	var found []string
+	for _, p := range list.Panes {
+		label := p.Dock + "/" + p.Bay + ":" + p.Surface
+		if p.Agent != nil && p.Agent.Conversation != "" && shell[label] {
+			found = append(found, label)
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "[INFO] running: %d conversations run in shell panes: %s. Recovery resumes them there; to run one in an agent pane, start that pane with --account\n", len(found), strings.Join(found, ", "))
 }
 
 // checkRunning reports whether bay can name the conversation of each

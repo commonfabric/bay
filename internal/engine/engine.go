@@ -19,6 +19,7 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/commonfabric/bay/internal/quota"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -37,6 +38,14 @@ type Engine struct {
 
 	// Stderr is where warnings go. Nil is os.Stderr.
 	Stderr io.Writer
+
+	// RecoverFrom is the list of what ran in each pane, from which
+	// recovery resumes each pane's conversation. Nil resumes the
+	// conversation bay's record has for an agent pane, or else its latest.
+	RecoverFrom *running.List
+	// DeferStarts makes recovery return the agents it would start in
+	// RecoverResult.Starts, without starting them. SendStart starts one.
+	DeferStarts bool
 
 	// DocketState is docket's state directory, whose items are read when a
 	// bay number is given out. Empty reads none.
