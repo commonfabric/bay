@@ -15,37 +15,97 @@ import (
 	"github.com/commonfabric/bay/internal/quota"
 )
 
-// chooseAccount returns the account an agent agentName started with no
-// account is to start under, chosen by e.Logins from the logins of the
-// agent's program: the config's accounts for that program, and the
-// program's default login when no account names its folder. It returns ""
-// for the default login, and when there is no chooser, the program has
-// fewer than two logins, or no login has a usage reading.
-func (e *Engine) chooseAccount(agentName string) string {
+// chooseAgentAndAccount picks the agent and login to start when no
+// --account was given. When explicitAgent is false and every login of
+// agentName's program is at or above quota.FullAt, it checks the
+// configured fallback_agents in order and uses the first one with a login
+// below quota.FullAt (skipping any that cannot take a prompt when
+// needPrompt is true). Otherwise it stays on agentName and chooses among
+// that program's logins when it has two or more.
+func (e *Engine) chooseAgentAndAccount(dockName, agentName string, explicitAgent, needPrompt bool) (string, string) {
 	if e.Logins == nil || agentName == "" {
-		return ""
+		return agentName, ""
 	}
 	program := e.Config.AgentProgram(agentName)
-	if program != "claude" {
-		return ""
-	}
 	cands := LoginCandidates(e.Config, program)
-	if len(cands) < 2 {
-		return ""
+	var fallbacks []string
+	if !explicitAgent {
+		for _, fb := range e.Config.ResolvedFallbackAgents(dockName, agentName) {
+			if needPrompt && !e.takesPrompt(fb) {
+				continue
+			}
+			fallbacks = append(fallbacks, fb)
+		}
+	}
+	if len(cands) == 0 {
+		if fbAgent, fbAccount, ok := e.chooseFallback(program, fallbacks, nil); ok {
+			return fbAgent, fbAccount
+		}
+		return agentName, ""
+	}
+	if len(cands) < 2 && len(fallbacks) == 0 {
+		return agentName, cands[0].Account
 	}
 	ch, ok := e.Logins.Choose(context.Background(), cands)
 	if !ok {
-		return ""
+		return agentName, ""
 	}
-	name := ch.Account
-	if name == "" {
-		name = "the default login"
-	} else {
-		name = "login " + name
+	now := time.Now()
+	if len(fallbacks) > 0 && ch.Reading.UsedAt(now) >= quota.FullAt {
+		if fbAgent, fbAccount, switched := e.chooseFallback(program, fallbacks, &ch); switched {
+			return fbAgent, fbAccount
+		}
 	}
-	fmt.Fprintf(e.stderr(), "bay: starting the agent under %s (%.0f%% of its weekly quota used, resets %s)\n",
-		name, ch.Reading.UsedAt(time.Now()), ch.Reading.NextReset(time.Now()).Local().Format("Mon Jan 2 15:04"))
-	return ch.Account
+	if len(cands) > 1 {
+		fmt.Fprintf(e.stderr(), "bay: starting the agent under %s (%s)\n",
+			describeLogin(ch.Account), describeReading(ch.Reading, now))
+	}
+	return agentName, ch.Account
+}
+
+func (e *Engine) chooseFallback(primaryProgram string, fallbacks []string, primaryChoice *quota.Choice) (string, string, bool) {
+	now := time.Now()
+	seen := map[string]bool{primaryProgram: true}
+	for _, fb := range fallbacks {
+		p := e.Config.AgentProgram(fb)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		cands := LoginCandidates(e.Config, p)
+		if len(cands) == 0 {
+			continue
+		}
+		ch, ok := e.Logins.Choose(context.Background(), cands)
+		if !ok || ch.Reading.UsedAt(now) >= quota.FullAt {
+			continue
+		}
+		if primaryChoice != nil {
+			fmt.Fprintf(e.stderr(), "bay: all %s logins are at %.0f%%+ weekly quota; starting %s under %s (%s)\n",
+				primaryProgram, quota.FullAt, fb, describeLogin(ch.Account), describeReading(ch.Reading, now))
+		} else {
+			fmt.Fprintf(e.stderr(), "bay: no %s logins found; starting %s under %s (%s)\n",
+				primaryProgram, fb, describeLogin(ch.Account), describeReading(ch.Reading, now))
+		}
+		return fb, ch.Account, true
+	}
+	return "", "", false
+}
+
+func describeLogin(account string) string {
+	if account == "" {
+		return "the default login"
+	}
+	return "login " + account
+}
+
+func describeReading(r quota.Reading, now time.Time) string {
+	reset := r.NextReset(now)
+	if reset.IsZero() {
+		return fmt.Sprintf("%.0f%% of its quota used", r.UsedAt(now))
+	}
+	return fmt.Sprintf("%.0f%% of its weekly quota used, resets %s",
+		r.UsedAt(now), reset.Local().Format("Mon Jan 2 15:04"))
 }
 
 // LoginCandidates lists the logins of program, by account name, with the
@@ -71,11 +131,11 @@ func LoginCandidates(cfg *config.Config, program string) []quota.Candidate {
 		if dir == def {
 			hasDefault = true
 		}
-		cands = append(cands, quota.Candidate{Account: name, Login: dir})
+		cands = append(cands, quota.Candidate{Program: program, Account: name, Login: dir})
 	}
 	if !hasDefault && def != "" {
 		if info, err := os.Stat(def); err == nil && info.IsDir() {
-			cands = append([]quota.Candidate{{Login: def}}, cands...)
+			cands = append([]quota.Candidate{{Program: program, Login: def}}, cands...)
 		}
 	}
 	return cands

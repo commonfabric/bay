@@ -89,7 +89,7 @@ func TestReadingAfterReset(t *testing.T) {
 	}
 }
 
-func chooser(t *testing.T, stored []Reading, request func(context.Context, string) (Reading, error)) Chooser {
+func chooser(t *testing.T, stored []Reading, request func(context.Context, Candidate) (Reading, error)) Chooser {
 	t.Helper()
 	s := Store{Path: filepath.Join(t.TempDir(), "quota.json")}
 	for _, r := range stored {
@@ -138,7 +138,8 @@ func TestChooseRequestsStaleReadings(t *testing.T) {
 	var mu sync.Mutex
 	ch := chooser(t, []Reading{
 		{Login: "/main", UsedPercent: 10, ResetsAt: now.Add(24 * time.Hour), ReadAt: now.Add(-2 * time.Hour)},
-	}, func(_ context.Context, login string) (Reading, error) {
+	}, func(_ context.Context, cand Candidate) (Reading, error) {
+		login := cand.Login
 		mu.Lock()
 		asked = append(asked, login)
 		mu.Unlock()
@@ -287,6 +288,19 @@ func TestSaveKeepsNewerReading(t *testing.T) {
 	if all, _ := s.Load(); all["/a"].UsedPercent != 3 {
 		t.Errorf("a reading for the next window was not saved: %+v", all["/a"])
 	}
+	// A fresh non-statusline reading (such as agy-usage switching to an active
+	// 5-hour limit with an earlier reset time) replaces the stored reading.
+	short := Reading{Program: "antigravity", Login: "/agy", UsedPercent: 35, ResetsAt: reset, ReadAt: now, Source: "agy-usage"}
+	if err := s.Save(short); err != nil {
+		t.Fatal(err)
+	}
+	binding := Reading{Program: "antigravity", Login: "/agy", UsedPercent: 95, ResetsAt: now.Add(2 * time.Hour), ReadAt: now.Add(time.Minute), Source: "agy-usage"}
+	if err := s.Save(binding); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := s.Load(); all["/agy"].UsedPercent != 95 {
+		t.Errorf("fresh 5-hour agy-usage reading was not saved: %+v", all["/agy"])
+	}
 }
 
 // A status line reading is dated by the session's last message.
@@ -307,4 +321,124 @@ func TestParseStatusLineDatedByTranscript(t *testing.T) {
 	if !r.ReadAt.Equal(last) {
 		t.Errorf("read at %v, want the transcript's %v", r.ReadAt, last)
 	}
+}
+
+func TestReadCodex(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "sessions", "2026", "12", "10")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(dir, "rollout-old.jsonl")
+	newPath := filepath.Join(dir, "rollout-new.jsonl")
+	emptyPath := filepath.Join(dir, "rollout-empty.jsonl")
+	resets := now.Add(48 * time.Hour).Unix()
+	oldLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":12,"window_minutes":10080,"resets_at":` + itoa64(resets) + `}}}}`
+	newLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":45,"window_minutes":10080,"resets_at":` + itoa64(resets) + `}}}}`
+	if err := os.WriteFile(oldPath, []byte(oldLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newPath, []byte(newLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(emptyPath, []byte(`{"type":"session_meta"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Make emptyPath newest, newPath second, oldPath oldest so ReadCodex skips
+	// emptyPath and picks newPath.
+	_ = os.Chtimes(oldPath, now.Add(-3*time.Hour), now.Add(-3*time.Hour))
+	_ = os.Chtimes(newPath, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	_ = os.Chtimes(emptyPath, now.Add(-time.Hour), now.Add(-time.Hour))
+
+	r, err := ReadCodex(home, now)
+	if err != nil {
+		t.Fatalf("ReadCodex: %v", err)
+	}
+	if r.Program != "codex" || r.Login != home || r.UsedPercent != 45 || r.ResetsAt.Unix() != resets || r.Source != "session" {
+		t.Errorf("reading = %+v", r)
+	}
+
+	// Active 5-hour window at >= FullAt wins over weekly window below FullAt.
+	shortResets := now.Add(2 * time.Hour).Unix()
+	bothLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":95,"window_minutes":300,"resets_at":` + itoa64(shortResets) + `},"secondary":{"used_percent":20,"window_minutes":10080,"resets_at":` + itoa64(resets) + `}}}}`
+	if err := os.WriteFile(emptyPath, []byte(bothLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(emptyPath, now, now)
+	r, err = ReadCodex(home, now)
+	if err != nil {
+		t.Fatalf("ReadCodex (binding 5h): %v", err)
+	}
+	if r.UsedPercent != 95 || r.ResetsAt.Unix() != shortResets {
+		t.Errorf("binding 5h reading = %+v", r)
+	}
+
+	// Missing sessions folder returns ErrNoReading.
+	if _, err := ReadCodex(t.TempDir(), now); !errors.Is(err, ErrNoReading) {
+		t.Errorf("missing sessions: err = %v, want ErrNoReading", err)
+	}
+}
+
+func TestParseAntigravityUsage(t *testing.T) {
+	sample := `{
+  "status": "SUCCESS",
+  "command": {
+    "name": "usage",
+    "data": {
+      "groups": [
+        {
+          "name": "Gemini Models",
+          "buckets": [
+            {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.65, "reset_time": "2026-12-20T12:00:00Z"},
+            {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.9, "reset_time": "2026-12-13T05:00:00Z"}
+          ]
+        }
+      ]
+    }
+  }
+}`
+	r, err := ParseAntigravityUsage([]byte(sample), "/agy", now)
+	if err != nil {
+		t.Fatalf("ParseAntigravityUsage: %v", err)
+	}
+	if r.Program != "antigravity" || r.Login != "/agy" || r.Source != "agy-usage" {
+		t.Errorf("reading metadata = %+v", r)
+	}
+	if r.UsedPercent < 34.9 || r.UsedPercent > 35.1 {
+		t.Errorf("UsedPercent = %v, want ~35", r.UsedPercent)
+	}
+	if want := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC); !r.ResetsAt.Equal(want) {
+		t.Errorf("ResetsAt = %v, want %v", r.ResetsAt, want)
+	}
+
+	// Active 5-hour bucket at 95% used overrides weekly bucket at 35% used.
+	shortFull := strings.Replace(sample, `"remaining_fraction": 0.9`, `"remaining_fraction": 0.05`, 1)
+	r, err = ParseAntigravityUsage([]byte(shortFull), "/agy", now)
+	if err != nil {
+		t.Fatalf("ParseAntigravityUsage (5h full): %v", err)
+	}
+	if r.UsedPercent < 94.9 || r.UsedPercent > 95.1 {
+		t.Errorf("5h full UsedPercent = %v, want ~95", r.UsedPercent)
+	}
+	if want := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC); !r.ResetsAt.Equal(want) {
+		t.Errorf("5h full ResetsAt = %v, want %v", r.ResetsAt, want)
+	}
+}
+
+func itoa64(v int64) string {
+	return time.Unix(v, 0).Format("") + strings.TrimSpace(string(appendInt(v)))
+}
+
+func appendInt(v int64) []byte {
+	if v == 0 {
+		return []byte{'0'}
+	}
+	var buf [20]byte
+	i := len(buf)
+	for v > 0 {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+	}
+	return buf[i:]
 }

@@ -84,3 +84,42 @@ func TestLoad_Accounts(t *testing.T) {
 		t.Errorf("Accounts[second] = %+v", got)
 	}
 }
+
+func TestFallbackAgents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	raw := `
+default_agent = "opus"
+fallback_agents = ["codex", "antigravity"]
+
+[docks.disabled]
+fallback_agents = []
+`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if errs := c.Validate(); len(errs) != 0 {
+		t.Fatalf("Validate() = %v", errs)
+	}
+	if got := c.AgentProgram("antigravity"); got != "antigravity" {
+		t.Errorf("AgentProgram(antigravity) = %q, want antigravity", got)
+	}
+	if got := ProgramDefaultFolder("antigravity"); !strings.HasSuffix(got, "/.gemini/antigravity-cli") {
+		t.Errorf("ProgramDefaultFolder(antigravity) = %q", got)
+	}
+	got := c.ResolvedFallbackAgents("labs", "opus")
+	if strings.Join(got, ",") != "codex,antigravity" {
+		t.Errorf("ResolvedFallbackAgents(labs) = %v, want [codex antigravity]", got)
+	}
+	if disabled := c.ResolvedFallbackAgents("disabled", "opus"); len(disabled) != 0 {
+		t.Errorf("ResolvedFallbackAgents(disabled) = %v, want empty", disabled)
+	}
+
+	c.FallbackAgents = []string{"nonexistent"}
+	if errs := strings.Join(c.Validate(), "\n"); !strings.Contains(errs, `fallback_agents entry "nonexistent"`) {
+		t.Errorf("Validate() = %q, want unknown fallback agent error", errs)
+	}
+}
