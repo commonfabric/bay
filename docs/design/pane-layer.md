@@ -147,17 +147,44 @@ proves too slow.
 | Bay's term | tmux | Rex |
 |---|---|---|
 | Computer | one tmux server | one Rex server, with one session named `bay` |
-| Dock | a session | a group bay keeps in its records. Each window's label begins with the dock's name, such as `loom/b12` |
-| Bay | a window in the dock's session | a window (a tab) in the `bay` session |
+| Dock | a session | a group that bay keeps in its records |
+| Bay | a window in the dock's session | the bay's blocks. They are detached, which means in no window, except while the bay is shown |
 | Surface | a pane | a block |
-| Docket view | session `_docket`, with the list on the left and a tmux client on the right | windows in the `bay` session. The list is one block, moved beside the chosen bay's panes |
-| Record window, desk | windows in `_docket-aux` and `_docket-desk` | windows in the `bay` session |
+| Docket view | session `_docket`, with the list on the left and a tmux client on the right | one window in the `bay` session: the list's block on the left and the shown bay's blocks on the right |
+| Record window, desk | windows in `_docket-aux` and `_docket-desk` | blocks in the `bay` session, detached while not shown |
 
 All of a computer's bays share one Rex session because Rex moves panes
-only within a session. Showing bay X beside the list means moving the
-list's block to the left of X's window and making X's window the
-active one. That replaces tmux's window linking and the second tmux
-client in the right pane.
+only within a session.
+
+### Which bays are shown
+
+Under tmux, the tmux server holds every bay's window whether or not
+docket shows it. The docket list chooses which items to list, and hides
+the others, such as items in closed areas and items that are back or
+shelved. Bays that the list hides still run.
+
+Rex windows cannot be hidden: each window is a tab in the app. Rex
+blocks can be. A detached block is in no window, keeps running, and
+still accepts typing and reading. This was tried by hand on Rex 1.0.1.
+The Rex implementation therefore keeps every bay's blocks detached,
+and the app shows only a few windows:
+
+- the docket view: the list on the left, and the chosen bay on the
+  right;
+- any window that Mike opens for a bay on purpose, such as a bay kept
+  in its own tab.
+
+Showing bay X beside the list means three steps. First, detach the
+blocks of the bay shown before. Then place X's blocks to the right of
+the list's block, in X's arrangement. Then focus X's first surface.
+That replaces tmux's window linking and the second tmux client in the
+right pane. The docket list keeps full control of what is listed and
+what is hidden, as under tmux.
+
+A detached block has no position, so the bay's arrangement must be
+kept somewhere. Bay stores each bay's arrangement in its records: the
+order of the surfaces, which way each one splits, and their sizes.
+Bay reads the sizes from Rex before it detaches the blocks.
 
 ### Operations
 
@@ -166,11 +193,13 @@ form, which keeps rule 2.
 
 | Operation | tmux | Rex |
 |---|---|---|
-| Open a dock | `new-session` | nothing to create; the dock is a label prefix |
-| Close a dock | `kill-session` | close every window whose label has the dock's prefix |
-| List docks and bays | `list-sessions`, `list-windows` | `rex window ls -s bay --json`, grouped by label |
-| Open a bay's window, in front or behind | `new-window` (`-d`) | `session.new_window` (`focus` false for behind) |
-| Close, rename or reorder a bay's window | `kill-window`, `rename-window`, `move-window` | `session.close_window`, `session.set_window_label`, `session.move_window` |
+| Open a dock | `new-session` | nothing to create; the dock is in bay's records |
+| Close a dock | `kill-session` | close every block of the dock's bays |
+| List docks and bays | `list-sessions`, `list-windows` | bay's records, checked against `session.list_blocks` |
+| Open a bay, shown or hidden | `new-window` (with `-d` for hidden) | `session.new_block` for each surface (hidden), then place them to show the bay |
+| Close a bay | `kill-window` | close each of its blocks |
+| Rename or reorder a bay | `rename-window`, `move-window` | change bay's records only; the docket list shows the order |
+| Hide a shown bay | link another window in its place | read the bay's arrangement, then `session.detach_block` for each surface |
 | Add a surface beside another | `split-window` | `rex split -b <block> --split=<direction>` |
 | Close a surface | `kill-pane` | `rex block close` |
 | Start a program again in a surface | `respawn-pane` | close the block and open a new one in its place; record the new id |
@@ -178,8 +207,8 @@ form, which keeps rule 2.
 | Read a surface | `capture-pane` | `rex capture --trim` |
 | Find a surface's process | `#{pane_pid}` | `block call process` |
 | Focus a surface or window | `select-pane`, `select-window` | `session.focus_block`, `session.focus_window` |
-| Show a bay beside the list | link the window into `_docket-aux` and select it in the right pane's client | move the list block to the left of the bay's window, then focus that window |
-| Show a status page or the desk | `respawn-window` in the record window | the same, in the record window of the `bay` session |
+| Show a bay beside the list | link the window into `_docket-aux` and select it in the right pane's client | hide the bay shown before, then `session.move_block` for each of the bay's surfaces, in its arrangement |
+| Show a status page or the desk | `respawn-window` in the record window | place the record block or the desk's block on the right, as for a bay |
 | List every surface at once | `list-panes -a` (`PaneSnapshot`) | `session.list_blocks` |
 | Learn that something changed | poll (`PaneSnapshot`, `capture-pane`) | `rex events --json -s bay`, with polling as the fallback |
 | Open a popup | `display-popup -E` | a floating layer running the command; it closes when the command ends |
@@ -213,17 +242,17 @@ bay command. From that table bay writes either:
   `rex.bind`, a key mode for each tmux key table, and a custom action
   that runs the bay command with `rex.exec`.
 
-Keys that move between panes or windows map to Rex's own actions
-(`pane.focus`, `client.tab.next`). Everything else runs a bay command,
-as it does under tmux.
+Keys that move between surfaces of the shown bay map to Rex's own
+actions, such as `pane.focus`. Keys that move between bays run a bay
+command, as they do under tmux, because the bays are not Rex tabs.
 
 ### The status line
 
 tmux's `status-right` runs `bay status-line`. Rex has no status line.
-In the Rex implementation, bay sets each window's label to the bay's
-name and mark. The docket list remains the full picture. Agents that
-report their state with OSC 7501 get Rex's tab marks as well. No code
-of bay's depends on these marks.
+In the Rex implementation, the docket list is the full picture, as it
+is in the docket view today. Bay sets the view window's label to the
+shown bay's name and mark. No code of bay's depends on Rex's own tab
+marks.
 
 ### Mouse
 
@@ -282,8 +311,10 @@ Each stage is one pull request.
 1. **Checks, no code.** Confirm Rex's license terms. Confirm the Mac
    server runs without a graphical login, which matters for a second
    Mac. Confirm in the Rex app how a plain drag and a Shift-drag behave
-   on a status page. Confirm that `session.move_block` can move a block
-   into a window that is not the active one.
+   on a status page. Confirm that detached blocks come back after the
+   Rex server restarts; Rex's documentation says it restores sessions,
+   tabs and panes, and does not mention detached blocks. Confirm how an
+   agent redraws when its block is placed at a new size.
 2. **Draw the layer, tmux only.** Add `internal/panes` with the
    operations above, implemented over `internal/tmux`. Move the docket
    view's direct tmux calls, the palette's and the dock opener's behind
@@ -292,9 +323,10 @@ Each stage is one pull request.
 3. **One key table.** Replace the two definitions of bay's keys with one
    table that writes the tmux block. The behavior does not change.
 4. **Rex implementation, one computer.** Behind `pane_backend = rex`:
-   bays as windows in the `bay` session, surfaces, typing, reading,
-   popups, markers in bay's file, the docket list beside the chosen
-   bay, and keys written to `bay.lua`. This needs a trial by Mike.
+   bays as detached blocks in the `bay` session, each bay's arrangement
+   in bay's records, surfaces, typing, reading, popups, markers in
+   bay's file, the docket list beside the chosen bay, and keys written
+   to `bay.lua`. This needs a trial by Mike.
 5. **Events.** The Rex implementation follows `rex events` in place of
    polling. Polling remains the fallback.
 6. **Other computers.** The list switches the app to another computer's
@@ -303,12 +335,11 @@ Each stage is one pull request.
 
 ## Open questions
 
-- **Many tabs.** One Rex session per computer means one tab per bay:
-  more than 90 on this computer today. It is not known whether the Rex
-  app can hide or group tabs well enough. Stage 4's trial answers this.
-  If the tab bar is unusable, each bay's panes can be detached blocks
-  instead of windows, which costs saving and restoring each bay's
-  layout in bay's records.
+- **Detached blocks after a restart.** If the Rex server does not
+  restore detached blocks, bay must keep every bay in a window that the
+  app shows as a tab, which is more than 90 tabs on this computer
+  today. The alternative is to rebuild hidden bays' blocks after each
+  Rex restart, as bay rebuilds tmux windows today. Stage 1 checks this.
 - **Messages.** It is not checked whether a Lua action can raise the
   app's notice. If it cannot, short messages become short popups.
 - **Speed of the rex command.** Running the `rex` command once per call may be
