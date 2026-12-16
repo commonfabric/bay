@@ -16,7 +16,8 @@ import (
 // statusLineInput is the part of Claude's status line input that holds
 // the usage figures.
 type statusLineInput struct {
-	RateLimits struct {
+	TranscriptPath string `json:"transcript_path"`
+	RateLimits     struct {
 		SevenDay *struct {
 			UsedPercentage float64 `json:"used_percentage"`
 			ResetsAt       int64   `json:"resets_at"`
@@ -28,7 +29,10 @@ type statusLineInput struct {
 var ErrNoReading = errors.New("no weekly usage reading")
 
 // ParseStatusLine reads the weekly usage of login from Claude's status
-// line input.
+// line input. The figures are the last ones the session received, which
+// is when it last wrote its conversation file; an idle session passes
+// figures from its last message. The reading is dated by that file's
+// last change, or now when the file cannot be read.
 func ParseStatusLine(data []byte, login string, now time.Time) (Reading, error) {
 	var in statusLineInput
 	if err := json.Unmarshal(data, &in); err != nil {
@@ -38,9 +42,15 @@ func ParseStatusLine(data []byte, login string, now time.Time) (Reading, error) 
 	if w == nil || w.ResetsAt == 0 {
 		return Reading{}, ErrNoReading
 	}
+	readAt := now
+	if in.TranscriptPath != "" {
+		if info, err := os.Stat(in.TranscriptPath); err == nil && info.ModTime().Before(now) {
+			readAt = info.ModTime()
+		}
+	}
 	return Reading{
 		Program: "claude", Login: login, UsedPercent: w.UsedPercentage,
-		ResetsAt: time.Unix(w.ResetsAt, 0), ReadAt: now, Source: "statusline",
+		ResetsAt: time.Unix(w.ResetsAt, 0), ReadAt: readAt, Source: "statusline",
 	}, nil
 }
 

@@ -259,3 +259,52 @@ func TestMemoryProjectWorktree(t *testing.T) {
 		t.Errorf("memoryProject(no repository) = %s, want %s", got, root)
 	}
 }
+
+// A reading from a session idle since an earlier, lower figure does not
+// replace a newer one, whatever its date.
+func TestSaveKeepsNewerReading(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "quota.json")}
+	reset := now.Add(48 * time.Hour)
+	full := Reading{Login: "/a", UsedPercent: 100, ResetsAt: reset, ReadAt: now, Source: "request"}
+	if err := s.Save(full); err != nil {
+		t.Fatal(err)
+	}
+	for _, stale := range []Reading{
+		{Login: "/a", UsedPercent: 79, ResetsAt: reset, ReadAt: now.Add(time.Hour), Source: "statusline"},
+		{Login: "/a", UsedPercent: 5, ResetsAt: reset.Add(-7 * 24 * time.Hour), ReadAt: now.Add(time.Hour), Source: "statusline"},
+	} {
+		if err := s.Save(stale); err != nil {
+			t.Fatal(err)
+		}
+		if all, _ := s.Load(); all["/a"].UsedPercent != 100 {
+			t.Errorf("stale reading %+v replaced the newer one: %+v", stale, all["/a"])
+		}
+	}
+	next := Reading{Login: "/a", UsedPercent: 3, ResetsAt: reset.Add(7 * 24 * time.Hour), ReadAt: now.Add(time.Hour), Source: "statusline"}
+	if err := s.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := s.Load(); all["/a"].UsedPercent != 3 {
+		t.Errorf("a reading for the next window was not saved: %+v", all["/a"])
+	}
+}
+
+// A status line reading is dated by the session's last message.
+func TestParseStatusLineDatedByTranscript(t *testing.T) {
+	tr := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(tr, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	last := now.Add(-3 * time.Hour)
+	if err := os.Chtimes(tr, last, last); err != nil {
+		t.Fatal(err)
+	}
+	in := `{"transcript_path":"` + tr + `","rate_limits":{"seven_day":{"used_percentage":79,"resets_at":1797588000}}}`
+	r, err := ParseStatusLine([]byte(in), "/l", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.ReadAt.Equal(last) {
+		t.Errorf("read at %v, want the transcript's %v", r.ReadAt, last)
+	}
+}
