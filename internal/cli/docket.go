@@ -21,6 +21,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -240,9 +241,11 @@ var styles = map[string]string{
 
 // bayWindows maps each bay, as dock/bay, to the ids of its windows, and
 // keeps the lifecycle state of each bay that has one. It reads bay's
-// state file again only when the file has changed.
+// state file, and the newest list of what runs in each pane, again only
+// when the file has changed or a newer list is saved.
 type bayWindows struct {
 	read    time.Time
+	list    string // the file of the list read
 	windows map[string][]string
 	states  map[string]string      // for each bay with a lifecycle state, the state word
 	agents  map[string][]agentPane // for each bay, its agent panes in the order of their surface IDs
@@ -256,13 +259,22 @@ func (b *bayWindows) load() map[string][]string {
 	if err != nil {
 		return nil
 	}
-	if b.windows != nil && info.ModTime().Equal(b.read) {
+	listFile := ""
+	if saved, err := running.SavedLists(bayPaths().DataDir); err == nil && len(saved) > 0 {
+		listFile = saved[len(saved)-1].Path
+	}
+	if b.windows != nil && info.ModTime().Equal(b.read) && listFile == b.list {
 		return b.windows
 	}
 	m, err := manifest.Load(file)
 	if err != nil {
 		return b.windows
 	}
+	var list *running.List
+	if listFile != "" {
+		list, _ = running.Load(listFile)
+	}
+	b.list = listFile
 	b.read, b.windows, b.states = info.ModTime(), map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
 	b.agents = map[string][]agentPane{}
@@ -280,7 +292,7 @@ func (b *bayWindows) load() map[string][]string {
 					b.windows[ref] = append(b.windows[ref], dock.Name+"\t"+s.Tmux.WindowID)
 				}
 			}
-			b.agents[ref] = agentPanes(dock.Name, &bay)
+			b.agents[ref] = agentPanes(dock.Name, &bay, list)
 		}
 	}
 	return b.windows

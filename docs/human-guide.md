@@ -929,8 +929,9 @@ login's `MEMORY.md` lines are added to the shared one.
 Bay refuses, before it makes anything, an account that is not
 configured, one for another program than the agent runs, and one whose
 folder is not an absolute path or does not exist. `bay sf list` shows a pane's account as `ac=`, and
-its JSON as `account`. The login an agent actually runs under, as its
-start hook reports it, is the pane's `session.login`.
+its JSON as `account`. The login an agent actually runs under, as the
+list of what runs in each pane names it, is the pane's `running.login`
+in `bay show --json`.
 
 Each list element is one argument. Bay shell-quotes elements
 containing spaces or other special characters, so a multi-word value
@@ -2525,46 +2526,22 @@ the monitor stops unexpectedly.
 
 ### Which conversation runs in a pane
 
-`bay setup` offers `SessionStart` and `SessionEnd` hooks for
-`~/.claude/settings.json`. They record, on the pane's surface, the program,
-the login's directory, the conversation's id and its transcript file, for an
-agent started by `bay agent` or typed into a shell. A `claude -p` that an
-agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
-shell is recorded while it runs. `bay show --json` and `bay tree --json` give
-the record as `session`. Codex is not recorded yet. A login with a directory
-of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
-that file and leaves the rest of it as it is, except that a `null`, or the
-white space in an empty `{ }` or `[ ]`, is replaced where an entry goes. An
-entry that runs `bay agent-session` for the event, by name or by path, is
-taken as the hook, and no second one is added, unless its `matcher` leaves out
-some starts or ends. An entry with options before `agent-session`, in
-backticks or with no `type` is not recognised, so a second one is added.
-Setup does not change a file that is read-only, that has a second name by a hard link, or that is in a folder it
-cannot write to; add the hooks by hand there.
+`bay show --json` and `bay tree --json` give, as `running` on a surface,
+the agent that the newest list of what runs in each pane names for the
+pane (see [What runs in each pane](#what-runs-in-each-pane)): its
+program, process, login, conversation and file. It is left out once
+that process has ended. The list is made every few minutes, so an agent
+started since the last list is not shown yet.
 
-A record whose process has exited has `"ended": true` there, such as
-after an agent was killed. A closed bay's records are kept in the archive,
-marked the same way.
+When a bay is closed, the archive of closed bays keeps, as
+`conversation` on each surface, the conversation that the newest list
+names for its pane.
 
-The record is missing in three cases: an agent is stopped (Ctrl-Z), another
-is run in the same pane and ends, and the first is continued; other bay
-commands hold the manifest for 3 seconds while the hook runs, such as many
-agents starting at once in panes that recovery has not saved; or bay
-takes more than 3 seconds to save a pane it has just opened. `bay recover`
-saves a dock's panes after all its bays; until then the hook finds the surface
-by an address that recovery wrote on the pane. A record is still missing when
-the agent was recovered by an older `bay`, when that bay could not be
-recovered, when another `bay recover` started in the dock's session, or when the pane's
-window is also linked into another tmux session. When tmux does not answer the
-hook within 250 ms in such a pane, the hook fails and says so. A `bay recover`
-that cannot name itself on the dock's session stops for that dock, and says
-so; run it again.
-Two `bay recover` at once can also leave a running conversation recorded
-beside the other one's pane. The hook waits
-only in a pane that bay started a command in. It does not wait in a pane that you or Claude's agent teams open with tmux. It
-waits when tmux cannot say which of these a pane is. A pane opened by a `bay`
-from before this mark counts as one you opened, so the first record of an
-agent that starts before its pane is saved is missing there.
+Earlier versions of bay recorded the conversation with `SessionStart`
+and `SessionEnd` hooks that ran `bay agent-session`. Bay no longer has
+that command, and such a hook now fails without a message. `bay setup`
+names each `~/.claude*/settings.json` that still has one; remove them by
+hand.
 
 ## Listing views
 
@@ -2703,12 +2680,11 @@ and warns that it may not name the panes that ran before.
 A conversation that ran in a shell pane, such as one started by hand
 with a second login, is resumed in that shell pane: recovery types its
 resume command, and the pane returns to the shell when it ends. An agent
-pane the list does not name resumes the conversation bay last recorded
-for it, or else its agent's latest conversation (`--continue` for
-Claude Code). So does an agent pane whose conversation's file is gone;
-recovery warns about it. A conversation that worked in another folder
-than the bay's, such as a subfolder, is resumed there: the command
-starts with `cd` to that folder. The commands are:
+pane the list does not name resumes its agent's latest conversation
+(`--continue` for Claude Code). So does an agent pane whose
+conversation's file is gone; recovery warns about it. A conversation
+that worked in another folder than the bay's, such as a subfolder, is
+resumed there: the command starts with `cd` to that folder. The commands are:
 
 | Program | Resume command |
 |---|---|

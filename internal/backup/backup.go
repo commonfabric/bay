@@ -186,6 +186,10 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 		idx.State = append(idx.State, StateCopy{Name: c.name, Path: c.path})
 	}
 
+	list, err := running.Newest(src.DataDir)
+	if err != nil {
+		warn(fmt.Sprintf("reading the list of what runs in each pane: %v", err))
+	}
 	var conversations []string
 	if src.Manifest != nil {
 		for _, dock := range src.Manifest.Docks {
@@ -217,14 +221,12 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 				}
 				w.Dock, w.Bay, w.Kind = dock.Name, bay.ID, string(bay.Type)
 				idx.Work = append(idx.Work, w)
-				conversations = append(conversations, Conversations(src.Home, bay)...)
+				conversations = append(conversations, Conversations(src.Home, dock.Name, bay, list)...)
 			}
 		}
 	}
 	res.Work = idx.Work
-	if list, err := running.Newest(src.DataDir); err != nil {
-		warn(fmt.Sprintf("reading the list of what runs in each pane: %v", err))
-	} else if list != nil {
+	if list != nil {
 		conversations = append(conversations, list.ConversationFiles(exists)...)
 	}
 
@@ -273,27 +275,27 @@ func copiesWork(bay manifest.Bay) bool {
 }
 
 // Conversations returns the files and folders that hold the agent
-// conversations of a bay: for Claude, the folder of the bay's
-// conversations in each login that bay records; for any agent, the
-// conversation file that bay records; for Codex, the newest conversation
-// in the bay's folder.
-func Conversations(home string, bay manifest.Bay) []string {
+// conversations of a bay of the dock: for Claude, the folder of the bay's
+// conversations in each login under home and in each login that the list
+// names for the bay's panes; for any agent, the conversation file that the
+// list names; for a Codex whose file the list does not name, the newest
+// conversation in the bay's folder. list can be nil.
+func Conversations(home, dock string, bay manifest.Bay, list *running.List) []string {
 	var out []string
 	codex := false
-	for _, s := range bay.Surfaces {
-		if s.Session == nil {
-			continue
-		}
-		if s.Session.Transcript != "" {
-			out = append(out, s.Session.Transcript)
-		}
-		switch s.Session.Program {
-		case "claude":
-			if s.Session.Login != "" {
-				out = append(out, filepath.Join(s.Session.Login, "projects", transcript.ClaudeDir(bay.Path)))
+	if list != nil {
+		for _, p := range list.Panes {
+			a := p.Agent
+			if a == nil || p.Dock != dock || p.Bay != bay.ID {
+				continue
 			}
-		case "codex":
-			codex = true
+			out = append(out, a.File)
+			switch {
+			case a.Program == running.Claude && a.Login != "":
+				out = append(out, filepath.Join(a.Login, "projects", transcript.ClaudeDir(bay.Path)))
+			case a.Program == running.Codex && a.File == "":
+				codex = true
+			}
 		}
 	}
 	for _, root := range transcript.ClaudeLoginRootsIn(home) {

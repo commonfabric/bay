@@ -120,7 +120,7 @@ func TestRecoverMerge_KeepsNewerIDs(t *testing.T) {
 				s.Tmux.WindowID, s.Tmux.PaneID = "@9", "%9"
 			}
 			dst := dock(tc.nowSession, tc.nowPane)
-			mergeRecoveredDockRuntimeState(dst, src, read, nil)
+			mergeRecoveredDockRuntimeState(dst, src, read)
 			want := paneIDs{"@" + tc.wantPane, "%" + tc.wantPane}
 			if got := paneIDsOf(&dst.Surfaces[0]); got != want {
 				t.Errorf("dock surface has %v, want %v", got, want)
@@ -295,8 +295,7 @@ func TestRecover_EditorOpenedWithTheOldIDs(t *testing.T) {
 	}
 }
 
-// A surface is kept as newer when either ID changed, and loses the
-// conversation of the pane it had before.
+// A surface is kept as newer when either ID changed.
 func TestRecoverMerge_NewerSurface(t *testing.T) {
 	for name, now := range map[string]paneIDs{
 		"another pane":   {"@1", "%5"},
@@ -304,7 +303,7 @@ func TestRecoverMerge_NewerSurface(t *testing.T) {
 	} {
 		dock := func(ids paneIDs) *manifest.Dock {
 			surface := func() manifest.Surface {
-				return manifest.Surface{ID: 1, Name: "one", Session: &manifest.AgentSession{ID: "old"}, Tmux: &manifest.TmuxAttrs{WindowID: ids.window, PaneID: ids.pane}}
+				return manifest.Surface{ID: 1, Name: "one", Tmux: &manifest.TmuxAttrs{WindowID: ids.window, PaneID: ids.pane}}
 			}
 			return &manifest.Dock{SessionID: "s", Surfaces: []manifest.Surface{surface()},
 				Bays: []manifest.Bay{{ID: "b1001", Path: "/x", Surfaces: []manifest.Surface{surface()}}}}
@@ -315,13 +314,10 @@ func TestRecoverMerge_NewerSurface(t *testing.T) {
 			s.Tmux.WindowID, s.Tmux.PaneID = "@9", "%9"
 		}
 		dst := dock(now)
-		mergeRecoveredDockRuntimeState(dst, src, read, nil)
+		mergeRecoveredDockRuntimeState(dst, src, read)
 		d, b := &dst.Surfaces[0], &dst.Bays[0].Surfaces[0]
 		if paneIDsOf(d) != now || paneIDsOf(b) != now {
 			t.Errorf("%s: dock surface has %v, bay surface %v, want %v", name, paneIDsOf(d), paneIDsOf(b), now)
-		}
-		if b.Session != nil {
-			t.Errorf("%s: the conversation of the pane before is kept", name)
 		}
 	}
 }

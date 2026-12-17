@@ -9,22 +9,27 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/transcript"
 )
 
-// A pane is an agent pane when it was made for an agent, an agent reported
-// its conversation in it, or an agent in it set a state. The panes come in
-// the order of their surface IDs.
+// A pane is an agent pane when it was made for an agent, the list of what
+// runs in each pane names an agent in it, or an agent in it set a state.
+// The panes come in the order of their surface IDs.
 func TestAgentPanes(t *testing.T) {
-	bay := manifest.Bay{Surfaces: []manifest.Surface{
+	bay := manifest.Bay{ID: "b1", Surfaces: []manifest.Surface{
 		{ID: 4, Name: "late", Type: manifest.SurfaceTypeShell, State: "building",
 			Tmux: &manifest.TmuxAttrs{WindowID: "@2", PaneID: "%9"}},
 		{ID: 1, Name: "agent", Type: manifest.SurfaceTypeAgent, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%1"}},
 		{ID: 2, Name: "shell", Type: manifest.SurfaceTypeShell, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%2"}},
-		{ID: 3, Name: "claude", Type: manifest.SurfaceTypeShell, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%3"},
-			Session: &manifest.AgentSession{Program: "claude", Transcript: "/t/c.jsonl"}},
-		{ID: 5, Name: "codex", Type: manifest.SurfaceTypeShell,
-			Session: &manifest.AgentSession{Program: "codex", Transcript: "/t/x.jsonl"}},
+		{ID: 3, Name: "claude", Type: manifest.SurfaceTypeShell, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%3"}},
+		{ID: 5, Name: "codex", Type: manifest.SurfaceTypeShell},
+	}}
+	list := &running.List{Panes: []running.Pane{
+		{Dock: "labs", Bay: "b1", Surface: "claude", Agent: &running.Agent{Program: "claude", File: "/t/c.jsonl"}},
+		{Dock: "labs", Bay: "b1", Surface: "codex", Agent: &running.Agent{Program: "codex", File: "/t/x.jsonl"}},
+		{Dock: "labs", Bay: "b2", Surface: "shell", Agent: &running.Agent{Program: "claude", File: "/t/o.jsonl"}},
+		{Dock: "labs", Bay: "b1", Surface: "shell"},
 	}}
 	want := []agentPane{
 		{name: "agent", window: "labs\t@1", pane: "labs\t%1"},
@@ -32,8 +37,11 @@ func TestAgentPanes(t *testing.T) {
 		{name: "late", state: "building", window: "labs\t@2", pane: "labs\t%9"},
 		{name: "codex"},
 	}
-	if got := agentPanes("labs", &bay); !reflect.DeepEqual(got, want) {
+	if got := agentPanes("labs", &bay, list); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if got := agentPanes("labs", &bay, nil); len(got) != 2 || got[0].name != "agent" || got[1].name != "late" {
+		t.Errorf("with no list: %+v", got)
 	}
 }
 

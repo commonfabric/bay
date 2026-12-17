@@ -18,6 +18,7 @@ import (
 	gitpkg "github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/picker"
 	"github.com/commonfabric/bay/internal/quota"
+	"github.com/commonfabric/bay/internal/running"
 	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 )
@@ -101,6 +102,10 @@ func newEngine() (*engine.Engine, error) {
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
+	eng.Running = func() *running.List {
+		list, _ := running.Newest(p.DataDir)
+		return list
+	}
 	eng.Losing = func(dockName, bayID, losses string) {
 		fmt.Fprintf(os.Stderr, "Closing %s:%s loses: %s\n", dockName, bayID, losses)
 	}
@@ -383,7 +388,6 @@ func NewRootCmd(version string) *cobra.Command {
 		newPaletteCmd(), // hidden, for M-p keybinding
 		prepareWorkerCmd,
 		describeWorkerCmd,
-		newAgentSessionCmd(), // hidden, for agents' hooks
 		newHeadlessRunnerCmd(),
 	)
 

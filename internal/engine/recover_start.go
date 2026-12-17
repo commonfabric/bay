@@ -16,9 +16,6 @@ import (
 const (
 	// FromList: the list of what ran in each pane names the conversation.
 	FromList = "list"
-	// FromRecord: the conversation last reported for the pane in bay's
-	// record.
-	FromRecord = "record"
 	// FromLatest: no conversation is known; the agent's resume_args resume
 	// its latest conversation in the folder.
 	FromLatest = "latest"
@@ -40,7 +37,7 @@ type Start struct {
 	// Working reports that the conversation was working on a turn when
 	// the list was made.
 	Working bool
-	From    string // FromList, FromRecord or FromLatest
+	From    string // FromList or FromLatest
 	Command string // what is typed into the pane
 }
 
@@ -56,8 +53,8 @@ var programAgents = map[string]string{
 // whose agent it has not started yet. A later recovery starts it.
 const PendingStartOption = "@bay-start-pending"
 
-// resumeTarget is a conversation to resume, as the list or the record
-// names it. folder is the folder it works in, when the list records it.
+// resumeTarget is a conversation to resume, as the list names it. folder
+// is the folder it works in, when the list records it.
 type resumeTarget struct {
 	program, login, id string
 	working            bool
@@ -65,9 +62,8 @@ type resumeTarget struct {
 	folder             string
 }
 
-// targetOf returns the conversation to resume in surface s of bay: the
-// list's, else, for an agent pane, the one the record has, else nil. A
-// conversation of the list whose file is gone is not resumed, and warn
+// targetOf returns the conversation that the list names for surface s of
+// bay, or nil. A conversation whose file is gone is not resumed, and warn
 // says so.
 func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, warn func(string)) *resumeTarget {
 	if p := e.RecoverFrom.Find(dock, bay.ID, s.Name); p != nil && p.Agent != nil && p.Agent.Conversation != "" && programAgents[p.Agent.Program] != "" {
@@ -76,9 +72,6 @@ func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, w
 			return &resumeTarget{a.Program, a.Login, a.Conversation, a.Working, FromList, a.Folder}
 		}
 		warn(fmt.Sprintf("%s/%s:%s: the file of conversation %s is gone (%s); it is not resumed", dock, bay.ID, s.Name, a.Conversation, a.File))
-	}
-	if s.Type == manifest.SurfaceTypeAgent && s.Session != nil && s.Session.ID != "" && programAgents[s.Session.Program] != "" {
-		return &resumeTarget{s.Session.Program, s.Session.Login, s.Session.ID, false, FromRecord, ""}
 	}
 	return nil
 }

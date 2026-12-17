@@ -343,14 +343,16 @@ Use `bay tree --json` for the global hierarchy:
               "agent": "claude",
               "account": "second",
               "status": "ok",
-              "session": {
+              "running": {
                 "program": "claude",
-                "login": "/Users/dev/.claude2",
-                "id": "f3a365cf-a1d2-4873-bef0-03325066d6a9",
-                "transcript": "/Users/dev/.claude2/projects/-Users-dev-projects-labs-worktrees-b1/f3a365cf-a1d2-4873-bef0-03325066d6a9.jsonl",
                 "pid": 4242,
-                "start": 1764489600,
-                "reported_at": 1764489602
+                "login": "/Users/dev/.claude2",
+                "conversation": "f3a365cf-a1d2-4873-bef0-03325066d6a9",
+                "file": "/Users/dev/.claude2/projects/-Users-dev-projects-labs-worktrees-b1/f3a365cf-a1d2-4873-bef0-03325066d6a9.jsonl",
+                "folder": "/Users/dev/projects/labs-worktrees/b1",
+                "status": "idle",
+                "working": false,
+                "found": "record"
               },
               "state": "building"
             },
@@ -388,10 +390,11 @@ Field semantics:
   waiting for input.
 - `account` — on an agent surface, the login it was started under with
   `--account` (absent for the default login).
-- `session` — on a surface, the Claude conversation that reported itself
-  in the pane (also in `bay show --json`). Absent when none has. `ended`
-  is true when its process is no longer running. `start` and `reported_at`
-  are Unix seconds.
+- `running` — on a surface, the agent that the newest list of what runs
+  in each pane (`bay running show`) names for the pane, in the list's
+  form (also in `bay show --json`). Absent when the list names none, or
+  its process has ended. The list is made every few minutes, so a newer
+  agent is not shown yet.
 
 Use `bay tree --json --rows` for denormalized rows across the hierarchy
 (easier to filter):
@@ -1398,7 +1401,7 @@ than `~/.claude` is started with `--settings` naming the memory folder
 `~/.claude` keeps for the project (`autoMemoryDirectory`), so every login
 shares the same memories. A surface's JSON
 then carries `"account": "second"`; the login its agent actually runs
-under is `session.login`.
+under is `running.login`.
 
 #### `bay surface close <name> [--bay BAY] [--dock DOCK] [--force]`
 
@@ -1726,8 +1729,7 @@ tmux server started names it (`bay running show`): `claude --resume
 <id>` with `CLAUDE_CONFIG_DIR`, `codex resume <id>` with `CODEX_HOME`,
 `agy --conversation <id>`. A conversation that ran in a shell pane is
 resumed in that shell pane. An agent pane the list does not name resumes
-the conversation bay recorded for it, else its latest (resume args, e.g.
-`--continue`). Outside tmux it also starts docket's view and the desk.
+its latest conversation (resume args, e.g. `--continue`). Outside tmux it also starts docket's view and the desk.
 
 A conversation whose file is gone is not resumed (agent panes start their
 latest), and one that worked in another folder is resumed there with a

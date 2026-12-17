@@ -40,9 +40,14 @@ type Engine struct {
 	Stderr io.Writer
 
 	// RecoverFrom is the list of what ran in each pane, from which
-	// recovery resumes each pane's conversation. Nil resumes the
-	// conversation bay's record has for an agent pane, or else its latest.
+	// recovery resumes each pane's conversation. With nil, or for a pane
+	// the list does not name, an agent pane resumes its latest
+	// conversation.
 	RecoverFrom *running.List
+	// Running returns the newest list of what runs in each pane, or nil.
+	// Nil reads none.
+	Running func() *running.List
+
 	// DeferStarts makes recovery return the agents it would start in
 	// RecoverResult.Starts, without starting them. SendStart starts one.
 	DeferStarts bool
@@ -382,10 +387,6 @@ func abbreviateBranch(branch string) string {
 // reads as a hint that the Name was branch-derived.
 const branchAbbrevReservedPrefix = "br-"
 
-// LaunchedPaneOption is the tmux option on a pane that bay started a command
-// in. Bay saves the pane after that.
-const LaunchedPaneOption = "@bay-launched"
-
 // launchSurfaceInTmux launches the appropriate command in a tmux pane
 // based on the surface type and returns a populated Surface.
 // Used by bay creation and surface add operations. When resume is
@@ -398,9 +399,6 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 		Tmux:    &manifest.TmuxAttrs{},
 	}
 
-	if surfaceType != manifest.SurfaceTypeShell {
-		_ = e.Tmux.SetPaneOption(tmuxPaneID, LaunchedPaneOption, "1")
-	}
 	switch surfaceType {
 	case manifest.SurfaceTypeAgent:
 		s.Agent = &agent

@@ -12,6 +12,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 )
 
 // DockInfo holds summary information about a dock.
@@ -35,8 +36,10 @@ type SurfaceInfo struct {
 	Command string `json:"command,omitempty"`
 	Status  string `json:"status"`
 
-	Session *manifest.AgentSession `json:"session,omitempty"`
-	State   string                 `json:"state,omitempty"` // the lifecycle state the agent in the surface set
+	// Running is the agent that runs in the surface's pane, as the newest
+	// list of what runs in each pane names it, while its process runs.
+	Running *running.Agent `json:"running,omitempty"`
+	State   string         `json:"state,omitempty"` // the lifecycle state the agent in the surface set
 }
 
 // BayInfo holds summary information about a bay.
@@ -472,13 +475,13 @@ func (e *Engine) List() ([]DockInfo, error) {
 		}
 		docks = append(docks, info)
 	}
-	var bays []*BayInfo
-	for i := range docks {
-		for j := range docks[i].Bays {
-			bays = append(bays, &docks[i].Bays[j])
+	if list := e.runningNow(); list != nil {
+		for i := range docks {
+			for j := range docks[i].Bays {
+				addRunning(list, docks[i].Name, &docks[i].Bays[j])
+			}
 		}
 	}
-	e.markEnded(bays...)
 	return docks, nil
 }
 
@@ -532,7 +535,6 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 			Type:    string(s.Type),
 			Backend: string(s.Backend),
 			Status:  manifest.SyncStatusOK,
-			Session: s.Session,
 			State:   s.State,
 		}
 		if s.Agent != nil {
@@ -588,7 +590,7 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 	agent := e.resolvedDockAgent(dockName, m)
 	waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dockName)
 	info := e.buildBayInfo(bay, agent, waitingWindows)
-	e.markEnded(&info)
+	addRunning(e.runningNow(), dockName, &info)
 	return &info, nil
 }
 
