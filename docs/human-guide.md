@@ -1770,9 +1770,13 @@ those first sections is cut short. The page of an item has, from the top:
   keys that answer it. A question asked with options shows the options
   docket stored for it, and says when a restate changed them. A question that leaves out a part `docket ask`
   wants is shown as it was asked, with a line that says what it lacks. The
-  questions that stop all work come first, then the oldest first. Every
-  open question is shown whole here, however many there are, and each
-  takes the keys that act on it;
+  questions that stop all work come first. Then come the major questions,
+  then the normal ones, each the oldest first. A question's weight is set
+  with `docket ask --weight major|normal|minor` and changed with
+  `docket weigh`; the first line of a major or minor question says so
+  (`question, major`). Every open question that is not minor is shown
+  whole here, however many there are, and each takes the keys that act
+  on it. A line counts the minor questions, which are further down;
 - **Acknowledge**: each major decision made without you, with what was
   decided, why, and the keys that let it stand or reverse it; then a line
   that counts the others. A decision is major when its session recorded
@@ -1783,6 +1787,11 @@ those first sections is cut short. The page of an item has, from the top:
   prints it, and the page counts them (`3 minor, recorded and not shown
   here`);
 - **Try**: each open trial, with its steps and its keys;
+- **Can wait**: each minor question, whole, with its keys. A minor
+  question is one whose session has a confident recommendation that is
+  cheap to reverse, and goes on working with it; the answer only
+  overrides it. A minor question that stops all work stays under
+  "Decide". The heading is left out when there are none;
 - **In progress**: each of the item's bays with its lifecycle mark, the
   word and its meaning, and what the item waits on. A bay with several
   agent panes has a line for each: its state, and whether its agent
@@ -1849,7 +1858,8 @@ Keys on a status page:
 | `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
 | `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does, and the keyboard moves to the list: the list names its bays and what closing them loses, and `D` keeps them |
 | `y` | On an item under Review with a recommendation: do what it recommends. A recommendation to drop an item with bays goes to the list, as `x` does |
-| `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
+| `Enter` | On an entry of another item, as on an area's page or the desk's, go to that item in the list and show its status page, where all of its questions are; `''` comes back. On an entry of the page's own item, go to the item and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
+| `''` | Go back to the row the last jump left, and show its page or window, as `''` does in the list |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
