@@ -28,9 +28,12 @@ func TestAMarkShowsThePointedEntryAsItIsNow(t *testing.T) {
 		{"Waits on portraits q1.", "Waits on portraits q1 [open]."},
 		{"See images q2", "See images q2 [answered 2026-12-14: (a) keep it]"},
 		{"portraits q3 and portraits q1", "portraits q3 [withdrawn 2026-12-14: settled] and portraits q1 [open]"},
+		// A name docket listed under the old name is marked under the name now too.
+		{"images q2 is portraits q2", "images q2 [answered 2026-12-14: (a) keep it] is portraits q2 [answered 2026-12-14: (a) keep it]"},
+		{"portraits\n  q1 and portraits  q1", "portraits\n  q1 [open] and portraits  q1 [open]"},
 		// Only a pointer the item lists is marked, and only one that stands alone.
-		{"portraits q9, images q1, xportraits q1, portraits q1-q2, portraits q10",
-			"portraits q9, images q1, xportraits q1, portraits q1-q2, portraits q10"},
+		{"portraits q9, xportraits q1, portraits q1-q2, portraits q10, portraits\n\nq1",
+			"portraits q9, xportraits q1, portraits q1-q2, portraits q10, portraits\n\nq1"},
 		{"portraits q4", "portraits q4 [answered 2026-12-14: " + strings.TrimSpace(long)[:79] + "…]"},
 	} {
 		if got := MarkPointers(tc.text, from, names); got != tc.want {

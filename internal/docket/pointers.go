@@ -17,8 +17,9 @@ type Pointer struct {
 
 // pointerRe matches what can be a pointer. A match is a pointer only when
 // the item lists it in points_to and nothing that can be part of a name
-// stands before or after it.
-var pointerRe = regexp.MustCompile(`[a-z0-9][a-z0-9-]* [qtda][1-9][0-9]*`)
+// stands before or after it. The space between the name and the id can
+// be several spaces or tabs, or one line break.
+var pointerRe = regexp.MustCompile(`(?:_root|[a-z0-9][a-z0-9-]*)(?:[ \t]+|[ \t]*\n[ \t]*)[qtda][1-9][0-9]*`)
 
 // pointerStateWidth is the most characters of an answer a mark shows.
 const pointerStateWidth = 80
@@ -49,8 +50,9 @@ func MarkPointers(text string, from Item, names map[string]Item) string {
 		if !pointerBoundary(text, m[0]-1) || !pointerBoundary(text, m[1]) {
 			continue
 		}
-		name, id, _ := strings.Cut(text[m[0]:m[1]], " ")
-		if !from.pointsTo(name, id) {
+		f := strings.Fields(text[m[0]:m[1]])
+		name, id := f[0], f[1]
+		if !from.pointsTo(name, id, names) {
 			continue
 		}
 		q, ok := names[name].entry(id)
@@ -77,9 +79,16 @@ func pointerBoundary(text string, i int) bool {
 	return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')
 }
 
-func (it Item) pointsTo(name, id string) bool {
+// pointsTo reports whether the item lists the entry id of the item that
+// name names. Docket lists an entry once, under the name first written,
+// so a pointer by another name of the same item counts too.
+func (it Item) pointsTo(name, id string, names map[string]Item) bool {
+	target, ok := names[name]
+	if !ok {
+		return false
+	}
 	for _, p := range it.PointsTo {
-		if p.Item == name && p.ID == id {
+		if p.ID == id && (p.Item == name || names[p.Item].Name == target.Name) {
 			return true
 		}
 	}
