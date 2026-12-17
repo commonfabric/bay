@@ -63,8 +63,9 @@ func (e *Engine) resolveBayAgent(dockName string, m *manifest.Manifest, requeste
 // they carry session-start flags like --model, and replaying those
 // would override state the resumed session restores itself (Claude
 // keeps a resumed session on its own last-selected model). prompt, when
-// given, is the last argument and is always quoted, so the shell expands
-// nothing in it.
+// given, is always quoted so the shell expands nothing in it, preceded
+// by the agent's prompt flag when it needs one (such as
+// --prompt-interactive for agy).
 func (e *Engine) buildAgentCommand(agentName string, agentArgs, launchArgs []string, prompt string, resume bool) (string, error) {
 	if err := e.validateAgentName(agentName); err != nil {
 		return "", err
@@ -79,6 +80,9 @@ func (e *Engine) buildAgentCommand(agentName string, agentArgs, launchArgs []str
 		parts = append(parts, quoteArgs(launchArgs)...)
 	}
 	if prompt != "" {
+		if flag, ok := e.promptArg(agentName); ok && flag != "" {
+			parts = append(parts, flag)
+		}
 		parts = append(parts, shellQuoteAlways(prompt))
 	}
 	return strings.Join(parts, " "), nil
@@ -223,19 +227,42 @@ func shellQuoteAlways(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// takesPrompt reports whether the agent's command accepts a first
-// instruction as its last argument.
-func (e *Engine) takesPrompt(agentName string) bool {
-	info, ok := e.Config.ResolveAgent(agentName)
-	if !ok {
-		return false
+// promptArg reports whether agentName accepts a first instruction, and
+// returns the flag that precedes it, or "" when it is taken as a
+// positional last argument.
+func (e *Engine) promptArg(agentName string) (flag string, ok bool) {
+	info, resolved := e.Config.ResolveAgent(agentName)
+	if !resolved {
+		return "", false
 	}
 	fields := strings.Fields(info.Command)
 	if len(fields) == 0 {
-		return false
+		return "", false
 	}
-	base := filepath.Base(fields[0])
-	return base == "claude" || base == "codex"
+	switch filepath.Base(fields[0]) {
+	case "claude", "codex":
+		return "", true
+	case "agy":
+		return "--prompt-interactive", true
+	default:
+		return "", false
+	}
+}
+
+// takesPrompt reports whether the agent's command accepts a first
+// instruction.
+func (e *Engine) takesPrompt(agentName string) bool {
+	_, ok := e.promptArg(agentName)
+	return ok
+}
+
+// checkPrompt says why agentName cannot be started with a first
+// instruction. It is nil when agentName accepts one.
+func (e *Engine) checkPrompt(agentName string) error {
+	if !e.takesPrompt(agentName) {
+		return fmt.Errorf("agent %q does not take a first instruction; use claude, codex, or antigravity", agentName)
+	}
+	return nil
 }
 
 // CanStartAgent reports, as an error, why an agent cannot be started with
@@ -257,8 +284,8 @@ func (e *Engine) CanStartAgent(dockName, requested, account string) error {
 	if err != nil {
 		return err
 	}
-	if !e.takesPrompt(agent) {
-		return fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agent)
+	if err := e.checkPrompt(agent); err != nil {
+		return err
 	}
 	return e.checkAccount(agent, account)
 }

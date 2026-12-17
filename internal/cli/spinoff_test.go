@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/tmux"
 )
@@ -194,19 +195,22 @@ func TestSpinoffStartsAnAgentInTheBackground(t *testing.T) {
 
 func TestSpinoffRefusalsChangeNothing(t *testing.T) {
 	cases := map[string]func(*spinoffFixture, *spinoffOptions){
-		"no brief":               func(_ *spinoffFixture, o *spinoffOptions) { o.Brief = " " },
-		"no start of the topic":  func(_ *spinoffFixture, o *spinoffOptions) { o.Since = "" },
-		"text in no message":     func(_ *spinoffFixture, o *spinoffOptions) { o.Since = "absent" },
-		"text in two messages":   func(_ *spinoffFixture, o *spinoffOptions) { o.Since = "topic" },
-		"name taken":             func(_ *spinoffFixture, o *spinoffOptions) { o.Name = "alone" },
-		"bad name":               func(_ *spinoffFixture, o *spinoffOptions) { o.Name = "Keys" },
-		"no such original":       func(_ *spinoffFixture, o *spinoffOptions) { o.From = "nothing" },
-		"no such parent":         func(_ *spinoffFixture, o *spinoffOptions) { o.Parent, o.ParentSet = "nothing", true },
-		"no such dock":           func(_ *spinoffFixture, o *spinoffOptions) { o.Dock = "nowhere" },
-		"agent without a prompt": func(_ *spinoffFixture, o *spinoffOptions) { o.Agent = "antigravity" },
-		"no session":             func(f *spinoffFixture, _ *spinoffOptions) { f.sessionID = "" },
-		"unknown account":        func(_ *spinoffFixture, o *spinoffOptions) { o.Account = "nope" },
-		"account with --wait":    func(_ *spinoffFixture, o *spinoffOptions) { o.Account, o.Wait = "nope", true },
+		"no brief":              func(_ *spinoffFixture, o *spinoffOptions) { o.Brief = " " },
+		"no start of the topic": func(_ *spinoffFixture, o *spinoffOptions) { o.Since = "" },
+		"text in no message":    func(_ *spinoffFixture, o *spinoffOptions) { o.Since = "absent" },
+		"text in two messages":  func(_ *spinoffFixture, o *spinoffOptions) { o.Since = "topic" },
+		"name taken":            func(_ *spinoffFixture, o *spinoffOptions) { o.Name = "alone" },
+		"bad name":              func(_ *spinoffFixture, o *spinoffOptions) { o.Name = "Keys" },
+		"no such original":      func(_ *spinoffFixture, o *spinoffOptions) { o.From = "nothing" },
+		"no such parent":        func(_ *spinoffFixture, o *spinoffOptions) { o.Parent, o.ParentSet = "nothing", true },
+		"no such dock":          func(_ *spinoffFixture, o *spinoffOptions) { o.Dock = "nowhere" },
+		"agent without a prompt": func(f *spinoffFixture, o *spinoffOptions) {
+			f.eng.Config.Agents["custom"] = config.AgentConfig{Command: "other-agent"}
+			o.Agent = "custom"
+		},
+		"no session":          func(f *spinoffFixture, _ *spinoffOptions) { f.sessionID = "" },
+		"unknown account":     func(_ *spinoffFixture, o *spinoffOptions) { o.Account = "nope" },
+		"account with --wait": func(_ *spinoffFixture, o *spinoffOptions) { o.Account, o.Wait = "nope", true },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {

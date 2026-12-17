@@ -37,6 +37,73 @@ func TestBuildAgentCommand_QuotesArgs(t *testing.T) {
 	}
 }
 
+func TestBuildAgentCommand_Prompt(t *testing.T) {
+	eng, _ := testEngine(t)
+	eng.Config.Agents["neon"] = config.AgentConfig{
+		Extends:    "antigravity",
+		Args:       []string{"--mode", "auto"},
+		LaunchArgs: []string{"--model", "neon"},
+	}
+	eng.Config.Agents["custom"] = config.AgentConfig{Command: "other-agent"}
+
+	cases := []struct {
+		agent      string
+		agentArgs  []string
+		launchArgs []string
+		prompt     string
+		want       string
+	}{
+		{
+			agent:  "claude",
+			prompt: "Take over it.",
+			want:   "claude 'Take over it.'",
+		},
+		{
+			agent:  "codex",
+			prompt: "Take over it.",
+			want:   "codex 'Take over it.'",
+		},
+		{
+			agent:  "antigravity",
+			prompt: "Take over it.",
+			want:   "agy --prompt-interactive 'Take over it.'",
+		},
+		{
+			agent:  "gemini",
+			prompt: "Take over it.",
+			want:   "agy --prompt-interactive 'Take over it.'",
+		},
+		{
+			agent:      "neon",
+			agentArgs:  []string{"--mode", "auto"},
+			launchArgs: []string{"--model", "neon"},
+			prompt:     "be brief; don't ask",
+			want:       `agy --mode auto --model neon --prompt-interactive 'be brief; don'\''t ask'`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.agent, func(t *testing.T) {
+			if !eng.takesPrompt(tc.agent) {
+				t.Fatalf("takesPrompt(%q) = false, want true", tc.agent)
+			}
+			got, err := eng.buildAgentCommand(tc.agent, tc.agentArgs, tc.launchArgs, tc.prompt, false)
+			if err != nil {
+				t.Fatalf("buildAgentCommand(%q): %v", tc.agent, err)
+			}
+			if got != tc.want {
+				t.Errorf("command = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	if err := eng.CanStartAgent("labs", "antigravity", ""); err != nil {
+		t.Errorf("CanStartAgent(antigravity) = %v, want nil", err)
+	}
+	if err := eng.CanStartAgent("labs", "custom", ""); err == nil || !strings.Contains(err.Error(), "claude, codex, or antigravity") {
+		t.Errorf("CanStartAgent(custom) = %v, want prompt refusal naming claude, codex, or antigravity", err)
+	}
+}
+
 // TestRecover_LaunchArgsNotReplayed asserts the reboot-recovery path
 // directly (recoverSurfaceLaunch → SendKeys), complementing the
 // undo-close restore test: launch_args must not be replayed when the

@@ -30,6 +30,23 @@ func TestStart(t *testing.T) {
 	}
 }
 
+func TestStartAntigravity(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.start("search", "labs", "antigravity", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := "agy --prompt-interactive '" + strings.ReplaceAll(startPrompt("search"), "'", `'\''`) + "'"
+	var got string
+	for _, c := range f.tmux.Calls {
+		if c.Method == "RespawnPane" && len(c.Args) >= 3 {
+			got = c.Args[2]
+		}
+	}
+	if got != want {
+		t.Errorf("agent command = %q, want %q", got, want)
+	}
+}
+
 func TestStartShowChangesNothing(t *testing.T) {
 	f := newSpinoffFixture(t)
 	if err := f.show("search"); err != nil {

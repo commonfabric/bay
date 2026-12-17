@@ -138,7 +138,7 @@ type SurfaceAddOptions struct {
 	// at the root position (top/left) of the layout group.
 	RestoreLayoutGroup int
 
-	// Prompt is the first instruction of a claude or codex agent surface,
+	// Prompt is the first instruction of an agent surface that takes one,
 	// or "" for none.
 	Prompt string
 
@@ -304,9 +304,11 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			rollbackSurface()
 			return err
 		}
-		if opts.Prompt != "" && !e.takesPrompt(agent) {
-			rollbackSurface()
-			return fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agent)
+		if opts.Prompt != "" {
+			if err := e.checkPrompt(agent); err != nil {
+				rollbackSurface()
+				return err
+			}
 		}
 	}
 
