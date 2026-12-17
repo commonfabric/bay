@@ -176,7 +176,7 @@ func TestEnterOnAFilterThatMatchesNothingShowsNothing(t *testing.T) {
 func TestTheCursorReturnsToTheShownRowWhenItsOwnRowLeavesTheList(t *testing.T) {
 	s := NewSidebar(tree())
 	toRow(s, "restart") // under people
-	s.Key("k")          // people; the right side shows restart
+	s.Key("k")          // people, while the right side still shows restart
 	s.Key("j")          // restart again
 	items := tree()
 	gone := items["restart"]
@@ -511,11 +511,18 @@ type fakeTmux struct {
 	oldAux  bool              // the right pane's client was started for the session's old name
 	waiting map[string]string // "-w =session:window" or "-p =session:window" and the window's or its current pane's own @bay-waiting
 	dead    map[string]bool   // ids of panes in the view window whose program has ended
+	active  string            // the id of the aux session's current window, which the right pane shows
+	fail    map[string]bool   // tmux commands that fail
 }
 
 func (f *fakeTmux) run(args ...string) (string, error) {
 	f.calls = append(f.calls, strings.Join(args, " "))
+	if f.fail[args[0]] {
+		return "", fmt.Errorf("%s failed", args[0])
+	}
 	switch args[0] {
+	case "switch-client":
+		f.active = strings.TrimPrefix(args[len(args)-1], auxTarget)
 	case "display-message":
 		switch args[len(args)-1] {
 		case "#{version}":
@@ -548,6 +555,17 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 				if strings.HasPrefix(target, "@") && target != "@3" {
 					out += target + "\n"
 				}
+			}
+			return out, nil
+		}
+		if args[1] == "-t" && strings.Contains(args[len(args)-1], "window_active") {
+			out := ""
+			for _, id := range append([]string{"@record"}, f.aux...) {
+				flag := "0"
+				if id == f.active {
+					flag = "1"
+				}
+				out += flag + " " + id + "\n"
 			}
 			return out, nil
 		}
@@ -1518,7 +1536,7 @@ func TestBookmarkKeysFromTheRightSideActWhileAFilterIsTyped(t *testing.T) {
 	s := NewSidebar(tree())
 	s.Key("j")
 	toRow(s, "sidebar")
-	if a := s.Key("j"); a != Show {
+	if a := keyShown(s, "j"); a != Show {
 		t.Fatalf("j: %v", a)
 	}
 	shown := s.Current().Name
@@ -1775,6 +1793,9 @@ bind-key    -T prefix       <                    display-menu -T "x" "New After"
 bind-key    -T prefix       [                    copy-mode
 bind-key    -T prefix       d                    detach-client
 bind-key    -T prefix       (                    switch-client -p
+bind-key    -T prefix       n                    next-window
+bind-key    -T prefix       0                    select-window -t :=0
+bind-key    -T prefix       l                    last-window
 bind-key    -T copy-mode    q                    send-keys -X cancel`
 	got := strings.Split(strings.TrimSpace(auxPrefixBindings(listing, false)), "\n")
 	want := []string{
@@ -1786,6 +1807,9 @@ bind-key    -T copy-mode    q                    send-keys -X cancel`
 		"bind-key    -T docket-aux-prefix       [                    copy-mode",
 		"bind-key -T docket-aux-prefix d display-message 'not in the docket view: this key acts on the view'",
 		"bind-key -T docket-aux-prefix ( display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -T docket-aux-prefix n display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -T docket-aux-prefix 0 display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -T docket-aux-prefix l display-message 'not in the docket view: this key acts on the view'",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got:\n%s", strings.Join(got, "\n"))
@@ -2343,7 +2367,7 @@ func TestAStartedListReturnsToTheRowTheRightSideShows(t *testing.T) {
 	}
 	s.SetHotlist([]string{"tooling"})
 	s.Key("j")
-	if a := s.Key("j"); a != Show {
+	if a := keyShown(s, "j"); a != Show {
 		t.Fatalf("j: %v", a)
 	}
 	want, shown := s.Current().Name, s.Shown().Name
@@ -2356,7 +2380,7 @@ func TestAStartedListReturnsToTheRowTheRightSideShows(t *testing.T) {
 	}
 
 	// The hotlist's row and the row in its area are told apart.
-	s.Key("1")
+	keyShown(s, "1")
 	hot := s.ShownKey()
 	again = NewSidebar(tree())
 	again.SetHotlist([]string{"tooling"})
@@ -2722,8 +2746,18 @@ func TestTheTitleLineShowsTheTitleOfTheRowUnderTheCursor(t *testing.T) {
 // toRow moves the cursor down to the row in its area with the given name.
 func toRow(s *Sidebar, name string) {
 	for k := 0; k < len(s.Rows()) && (s.Current().Name != name || s.Current().HotRow); k++ {
-		s.Key("j")
+		keyShown(s, "j")
 	}
+}
+
+// keyShown gives the list a key and, as the list's caller does, tells it
+// that the right side shows the row when the key asks for it to be shown.
+func keyShown(s *Sidebar, key string) Action {
+	a := s.Key(key)
+	if a == Show || a == ShowAndFocus {
+		s.Showed()
+	}
+	return a
 }
 
 func TestNAndPKeepTheHotlistApartFromTheTree(t *testing.T) {

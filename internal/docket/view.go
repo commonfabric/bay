@@ -30,7 +30,7 @@ const (
 	deskTarget    = "=" + DeskSession + ":" + DeskWindow
 	viewTarget    = "=" + ViewSession + ":" + ViewWindow
 	auxTarget     = "=" + AuxSession + ":"
-	recordWelcome = "printf 'Choose an item in the list on the left.\\n'; exec cat"
+	RecordWelcome = "printf 'Choose an item in the list on the left.\\n'; exec cat"
 	// The ends of the commands that start the sidebar and the client in
 	// the right pane.
 	sidebarSuffix = " docket sidebar"
@@ -84,6 +84,18 @@ type View struct {
 	// ListPane is the id of the list's own pane, such as "%3", when the
 	// list itself runs the View. The other commands find the list's pane.
 	ListPane string
+	// last is what the right side was last made to show, and window the
+	// id of the window that shows it. window is "" before anything is
+	// shown.
+	last   display
+	window string
+}
+
+// display is what one call of show put on the right side.
+type display struct {
+	row     Row
+	command string
+	page    bool
 }
 
 // ListTarget returns the tmux target of the list's pane, for a program
@@ -163,12 +175,12 @@ func (v *View) ensureAux() (started bool, err error) {
 		return false, nil
 	}
 	if _, err := v.Tmux("has-session", "-t", "="+AuxSession); err == nil {
-		if _, err := v.Tmux("new-window", "-d", "-t", auxTarget, "-n", RecordWindow, recordWelcome); err != nil {
+		if _, err := v.Tmux("new-window", "-d", "-t", auxTarget, "-n", RecordWindow, RecordWelcome); err != nil {
 			return false, fmt.Errorf("start the record window: %w", err)
 		}
 		return true, nil
 	}
-	if _, err := v.Tmux("new-session", "-d", "-s", AuxSession, "-n", RecordWindow, recordWelcome); err != nil {
+	if _, err := v.Tmux("new-session", "-d", "-s", AuxSession, "-n", RecordWindow, RecordWelcome); err != nil {
 		return false, fmt.Errorf("start the record window: %w", err)
 	}
 	if _, err := v.Tmux("set-option", "-t", auxTarget, "status", "off"); err != nil {
@@ -351,12 +363,15 @@ const (
 // auxBlocked are the tmux commands the right pane's prefix keys do not
 // run. Each acts on the session or the client of the right pane, which
 // belong to the view: it would detach the client, attach it to another
-// session, or add to, rename or end the view's session.
+// session, add to, rename or end the view's session, or show another of
+// the session's windows in place of the one the list chose.
 var auxBlocked = map[string]bool{
 	"detach-client": true, "switch-client": true, "attach-session": true,
 	"choose-tree": true, "choose-client": true, "choose-session": true,
 	"new-session": true, "rename-session": true, "kill-session": true, "kill-server": true,
 	"new-window": true, "break-pane": true, "move-window": true, "link-window": true,
+	"select-window": true, "next-window": true, "previous-window": true, "last-window": true,
+	"find-window": true,
 }
 
 // auxPrefixBindings returns tmux commands that copy the prefix table
@@ -853,6 +868,8 @@ func (v *View) ShowPage(row Row, command string) error {
 	return err
 }
 
+// show makes the right side show the row. When it returns an error the
+// right side still shows what it showed before.
 func (v *View) show(row Row, focus bool, command string) (note string, err error) {
 	if started, err := v.ensureAux(); err != nil {
 		return "", err
@@ -920,6 +937,9 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	if _, err := v.Tmux("switch-client", "-c", client, "-t", auxTarget+window); err != nil {
 		return "", fmt.Errorf("show %s: %w", window, err)
 	}
+	// The right side shows the row from here on, so a later step that
+	// fails gives a note, not an error.
+	v.last, v.window = display{row, command, v.Page}, window
 	if dock != "" {
 		v.markSeen(dock, window)
 	}
@@ -937,8 +957,32 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	}
 	if focus {
 		if _, err := v.Tmux("select-pane", "-t", viewerPane); err != nil {
-			return "", err
+			note = strings.TrimSpace(note + " the keyboard stays where it is: " + err.Error())
 		}
 	}
 	return note, nil
+}
+
+// Restore shows again what the right side was last made to show, when the
+// right side shows another window: as when that window closed and tmux
+// chose another window of AuxSession, or a new window took the place of
+// the bay's window. It reports whether it showed anything.
+func (v *View) Restore() (restored bool, note string, err error) {
+	if v.window == "" {
+		return false, "", nil
+	}
+	out, err := v.Tmux("list-windows", "-t", auxTarget, "-F", "#{window_active} #{window_id}")
+	if err != nil {
+		return false, "", nil
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "1 "+v.window {
+			return false, "", nil
+		}
+	}
+	page := v.Page
+	v.Page = v.last.page
+	note, err = v.show(v.last.row, false, v.last.command)
+	v.Page = page
+	return true, note, err
 }
