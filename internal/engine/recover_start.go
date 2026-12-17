@@ -113,7 +113,7 @@ func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pa
 	if agentName == "" {
 		return nil, errors.New("missing agent configuration")
 	}
-	cmd, err := e.agentLine(dock, agentName, account, target, m)
+	cmd, err := e.agentLine(dock, agentName, account, cwd, target, m)
 	if err != nil {
 		return nil, err
 	}
@@ -132,10 +132,11 @@ func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pa
 }
 
 // agentLine returns the command line that starts agentName in dock under
-// account: resuming target, under target's login, or, when target is nil,
-// with the agent's resume_args.
-func (e *Engine) agentLine(dock, agentName, account string, target *resumeTarget, m *manifest.Manifest) (string, error) {
+// account, in the folder cwd: resuming target, under target's login, or,
+// when target is nil, with the agent's resume_args.
+func (e *Engine) agentLine(dock, agentName, account, cwd string, target *resumeTarget, m *manifest.Manifest) (string, error) {
 	agentArgs, launchArgs := e.resolvedAgentArgs(dock, agentName, m)
+	agentArgs = append(slices.Clip(agentArgs), e.loginArgs(agentName, account, cwd)...)
 	var cmd string
 	var err error
 	if target == nil {
@@ -169,7 +170,7 @@ func (e *Engine) ResumeCommand(a *running.Agent) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return e.agentLine("", agentName, "", &resumeTarget{program: a.Program, login: a.Login, id: a.Conversation}, m)
+	return e.agentLine("", agentName, "", "", &resumeTarget{program: a.Program, login: a.Login, id: a.Conversation}, m)
 }
 
 // withLogin sets in env the variable that names program's login folder to

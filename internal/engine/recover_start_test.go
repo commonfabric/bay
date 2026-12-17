@@ -335,3 +335,31 @@ func TestStartOf_FolderAndGoneFile(t *testing.T) {
 		t.Errorf("gone file: %+v, warned %q", start, warned)
 	}
 }
+
+// An agent pane under a login other than the default is resumed with the
+// setting that keeps its memories in the default login's folder.
+func TestStartOf_SharesMemory(t *testing.T) {
+	eng, _ := accountEngine(t)
+	t.Setenv("HOME", t.TempDir())
+	eng.SharedMemory = func(login, main, cwd string) (string, error) { return "/main/memory", nil }
+	agent := "claude"
+	s := &manifest.Surface{Name: "agent", Type: manifest.SurfaceTypeAgent, Agent: &agent, Account: "second"}
+	bay := &manifest.Bay{ID: "b1"}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, list := range map[string]*running.List{
+		"from the list": {Panes: []running.Pane{{Dock: "labs", Bay: "b1", Surface: "agent", Agent: &running.Agent{Program: "claude", Conversation: "c"}}}},
+		"latest":        nil,
+	} {
+		eng.RecoverFrom = list
+		start, err := eng.startOf("labs", bay, s, "%9", "/w", m, func(string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(start.Command, `--settings '{"autoMemoryDirectory":"/main/memory"}'`) {
+			t.Errorf("%s: %q", name, start.Command)
+		}
+	}
+}
