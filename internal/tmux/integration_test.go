@@ -1460,3 +1460,27 @@ func TestIntegration_ServerRunning(t *testing.T) {
 		t.Fatalf("ServerRunning after kill-server = %v, %v; want false, nil", running, err)
 	}
 }
+
+// TestIntegration_PaneCommand pins that a pane's foreground program is
+// read by its name, and that a missing pane is an error.
+func TestIntegration_PaneCommand(t *testing.T) {
+	s, _, pane := setupSession(t)
+	r := s.realImplementation(t)
+	if err := r.RespawnPane(pane, t.TempDir(), "exec sleep 60", nil); err != nil {
+		t.Fatal(err)
+	}
+	// The pane's shell runs until it starts sleep in its place.
+	var got string
+	var err error
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if got, err = r.PaneCommand(pane); err == nil && got == "sleep" {
+			break
+		}
+	}
+	if err != nil || got != "sleep" {
+		t.Errorf("PaneCommand = %q, %v; want sleep", got, err)
+	}
+	if got, err := r.PaneCommand("%9999"); err == nil {
+		t.Errorf("missing pane: %q, no error", got)
+	}
+}

@@ -2693,12 +2693,18 @@ Each pane that recovery makes again resumes the conversation that ran
 in it, under the login it ran under. Recovery reads the conversation
 from the newest list of what ran in each pane made before the tmux
 server started (see [What runs in each pane](#what-runs-in-each-pane)).
+A list that cannot be read is passed over for the next older one. When
+every list was made after the server started, recovery uses the newest
+and warns that it may not name the panes that ran before.
 A conversation that ran in a shell pane, such as one started by hand
 with a second login, is resumed in that shell pane: recovery types its
 resume command, and the pane returns to the shell when it ends. An agent
 pane the list does not name resumes the conversation bay last recorded
 for it, or else its agent's latest conversation (`--continue` for
-Claude Code). The commands are:
+Claude Code). So does an agent pane whose conversation's file is gone;
+recovery warns about it. A conversation that worked in another folder
+than the bay's, such as a subfolder, is resumed there: the command
+starts with `cd` to that folder. The commands are:
 
 | Program | Resume command |
 |---|---|
@@ -2723,6 +2729,17 @@ gate = ["load-gate", "--check", "--label", "bay recover"]  # optional
 batch_size = 4                       # agents that start together; default 4
 pause_seconds = 30                   # wait after each batch; default 30
 ```
+
+Each conversation is resumed in one pane only. When two panes would
+resume the same one, the second stays at its shell, and recovery says
+which pane has it. Recovery types a command only into a pane whose
+foreground program is a shell: if someone started a program in the pane
+while it waited, recovery leaves the pane alone and says so.
+
+Each pane that waits for its agent is marked until its command is typed.
+When recovery is stopped before then, such as with Ctrl-C, the next
+`bay recover` starts the agents of the marked panes, though it makes no
+pane.
 
 Recovery then names the conversations that were working when the list
 was made, because a turn that was running is not resumed: tell each

@@ -85,6 +85,9 @@ type Interface interface {
 	GetPanePID(paneID string) (int, error)
 	SetPaneOption(paneID string, option string, value string) error
 	GetPaneOption(paneID string, option string) (string, error) // "" when it is not set
+	// PaneCommand returns the name of the program that runs in the pane's
+	// foreground, as tmux's pane_current_command gives it.
+	PaneCommand(paneID string) (string, error)
 
 	// Pane state
 

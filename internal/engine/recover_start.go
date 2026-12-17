@@ -52,35 +52,47 @@ var programAgents = map[string]string{
 	running.Antigravity: "antigravity",
 }
 
+// PendingStartOption is the tmux option on a pane that recovery made and
+// whose agent it has not started yet. A later recovery starts it.
+const PendingStartOption = "@bay-start-pending"
+
 // resumeTarget is a conversation to resume, as the list or the record
-// names it.
+// names it. folder is the folder it works in, when the list records it.
 type resumeTarget struct {
 	program, login, id string
 	working            bool
 	from               string
+	folder             string
 }
 
 // targetOf returns the conversation to resume in surface s of bay: the
-// list's, else, for an agent pane, the one the record has, else nil.
-func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface) *resumeTarget {
+// list's, else, for an agent pane, the one the record has, else nil. A
+// conversation of the list whose file is gone is not resumed, and warn
+// says so.
+func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, warn func(string)) *resumeTarget {
 	if p := e.RecoverFrom.Find(dock, bay.ID, s.Name); p != nil && p.Agent != nil && p.Agent.Conversation != "" && programAgents[p.Agent.Program] != "" {
-		return &resumeTarget{p.Agent.Program, p.Agent.Login, p.Agent.Conversation, p.Agent.Working, FromList}
+		a := p.Agent
+		if _, err := os.Stat(a.File); a.File == "" || err == nil {
+			return &resumeTarget{a.Program, a.Login, a.Conversation, a.Working, FromList, a.Folder}
+		}
+		warn(fmt.Sprintf("%s/%s:%s: the file of conversation %s is gone (%s); it is not resumed", dock, bay.ID, s.Name, a.Conversation, a.File))
 	}
 	if s.Type == manifest.SurfaceTypeAgent && s.Session != nil && s.Session.ID != "" && programAgents[s.Session.Program] != "" {
-		return &resumeTarget{s.Session.Program, s.Session.Login, s.Session.ID, false, FromRecord}
+		return &resumeTarget{s.Session.Program, s.Session.Login, s.Session.ID, false, FromRecord, ""}
 	}
 	return nil
 }
 
 // startOf returns what recovery starts in surface s of bay, made as
-// pane, or nil when it starts no agent there: an agent pane resumes its
-// conversation, and a shell pane resumes one only when the list names
-// one.
-func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pane string, m *manifest.Manifest) (*Start, error) {
+// pane in the folder cwd, or nil when it starts no agent there: an agent
+// pane resumes its conversation, and a shell pane resumes one only when
+// the list names one. A conversation that works in another folder than
+// cwd that exists is resumed there. warn receives what is not resumed.
+func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pane, cwd string, m *manifest.Manifest, warn func(string)) (*Start, error) {
 	if s.Type != manifest.SurfaceTypeAgent && s.Type != manifest.SurfaceTypeShell {
 		return nil, nil
 	}
-	target := e.targetOf(dock, bay, s)
+	target := e.targetOf(dock, bay, s, warn)
 	if s.Type == manifest.SurfaceTypeShell && target == nil {
 		return nil, nil
 	}
@@ -108,6 +120,11 @@ func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pa
 	if start.Program == "" {
 		if info, ok := e.Config.ResolveAgent(agentName); ok {
 			start.Program = filepath.Base(info.Command)
+		}
+	}
+	if target != nil && target.folder != "" && filepath.Clean(target.folder) != filepath.Clean(cwd) {
+		if info, err := os.Stat(target.folder); err == nil && info.IsDir() {
+			cmd = "cd " + shellQuoteAlways(target.folder) + " && " + cmd
 		}
 	}
 	start.Command = cmd
@@ -175,7 +192,85 @@ func withLogin(env launchEnvironment, program, login string) launchEnvironment {
 	return launchEnvironment{set: set, unset: unset}
 }
 
-// SendStart types start's command into its pane.
+// SendStart types start's command into its pane, when a shell runs in the
+// pane's foreground, and removes the pane's PendingStartOption. It types
+// nothing into a pane where another program runs, such as an agent
+// someone started there, and returns an error that says so.
 func (e *Engine) SendStart(start Start) error {
-	return e.Tmux.SendKeys(start.Pane, start.Command)
+	command, err := e.Tmux.PaneCommand(start.Pane)
+	if err != nil {
+		return err
+	}
+	if !isShell(command) {
+		_ = e.Tmux.SetPaneOption(start.Pane, PendingStartOption, "")
+		return fmt.Errorf("%s runs in the pane; its command was not typed", command)
+	}
+	if err := e.Tmux.SendKeys(start.Pane, start.Command); err != nil {
+		return err
+	}
+	_ = e.Tmux.SetPaneOption(start.Pane, PendingStartOption, "")
+	return nil
+}
+
+// shells are the names of the shells a pane can wait at.
+var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "fish": true, "dash": true, "ksh": true, "tcsh": true, "csh": true, "nu": true, "elvish": true, "xonsh": true}
+
+// isShell reports whether command, the name of a pane's foreground
+// program, is a shell: one of shells, or the user's $SHELL. A login
+// shell's leading "-" is ignored.
+func isShell(command string) bool {
+	name := filepath.Base(strings.TrimPrefix(command, "-"))
+	if shells[name] {
+		return true
+	}
+	user := os.Getenv("SHELL")
+	return user != "" && name == filepath.Base(user)
+}
+
+// collectStart starts start, or, when e.DeferStarts is set, marks its pane
+// with PendingStartOption and adds it to outcome.starts.
+func (e *Engine) collectStart(start Start, outcome *recoverOutcome) error {
+	if !e.DeferStarts {
+		return e.SendStart(start)
+	}
+	_ = e.Tmux.SetPaneOption(start.Pane, PendingStartOption, "1")
+	outcome.starts = append(outcome.starts, start)
+	return nil
+}
+
+// resumePending collects the starts of the panes of dock's bays that an
+// earlier recovery made and marked with PendingStartOption, and stopped
+// before it started their agents.
+func (e *Engine) resumePending(dock *manifest.Dock, m *manifest.Manifest, outcome *recoverOutcome) {
+	collected := map[string]bool{}
+	for _, s := range outcome.starts {
+		collected[s.Pane] = true
+	}
+	for i := range dock.Bays {
+		bay := &dock.Bays[i]
+		cwd, ok := recoverBayCWD(dock, bay)
+		if !ok {
+			continue
+		}
+		for j := range bay.Surfaces {
+			s := &bay.Surfaces[j]
+			if s.Tmux == nil || s.Tmux.PaneID == "" || collected[s.Tmux.PaneID] {
+				continue
+			}
+			if mark, err := e.Tmux.GetPaneOption(s.Tmux.PaneID, PendingStartOption); err != nil || mark != "1" {
+				continue
+			}
+			start, err := e.startOf(dock.Name, bay, s, s.Tmux.PaneID, cwd, m, outcome.warn)
+			if err == nil && start == nil {
+				_ = e.Tmux.SetPaneOption(s.Tmux.PaneID, PendingStartOption, "")
+				continue
+			}
+			if err == nil {
+				err = e.collectStart(*start, outcome)
+			}
+			if err != nil {
+				outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", bay.ID, s.Name, err))
+			}
+		}
+	}
 }

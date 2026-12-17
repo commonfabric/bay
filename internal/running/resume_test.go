@@ -1,6 +1,7 @@
 package running
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,34 @@ func TestForRecovery(t *testing.T) {
 		if err != nil || l == nil || l.Made != c.want.UTC().Format(time.RFC3339) {
 			t.Errorf("started %s: %+v, %v; want the list made %s", c.started, l, err, c.want)
 		}
+	}
+}
+
+// A list that cannot be read is passed over for the next older one, and
+// the error names it.
+func TestForRecovery_PassesOverAnUnreadableList(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 2 {
+		if _, err := Save(dir, listAt(t0.Add(time.Duration(i)*Interval)), Keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, err := SavedLists(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(saved[1].Path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := ForRecovery(dir, t0.Add(time.Hour))
+	if l == nil || l.Made != t0.UTC().Format(time.RFC3339) || err == nil || !strings.Contains(err.Error(), saved[1].Path) {
+		t.Errorf("got %+v, %v", l, err)
+	}
+	if err := os.WriteFile(saved[0].Path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := ForRecovery(dir, t0.Add(time.Hour)); l != nil || err == nil {
+		t.Errorf("none readable: %+v, %v", l, err)
 	}
 }
 

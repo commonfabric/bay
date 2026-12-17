@@ -31,6 +31,10 @@ type recoverOutcome struct {
 	read      recordedPanes // what the record held before
 }
 
+func (o *recoverOutcome) warn(msg string) {
+	o.warnings = append(o.warnings, msg)
+}
+
 func (o *recoverOutcome) paneCreated(s *manifest.Surface) {
 	if o.created == nil {
 		o.created = map[*manifest.Surface]bool{}
@@ -70,6 +74,7 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 		}
 
 		outcome := e.recoverDockBays(dock, m, read)
+		e.resumePending(dock, m, &outcome)
 		if sessionIDChanged {
 			outcome.changed = true
 		}
@@ -131,6 +136,7 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 	}
 
 	outcome := e.recoverDockBays(dock, m, read)
+	e.resumePending(dock, m, &outcome)
 	if sessionIDChanged {
 		outcome.changed = true
 	}
@@ -493,15 +499,11 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, bay *manifest.Bay, s *man
 	}
 	switch s.Type {
 	case manifest.SurfaceTypeAgent, manifest.SurfaceTypeShell:
-		start, err := e.startOf(dockName, bay, s, tmuxPaneID, m)
+		start, err := e.startOf(dockName, bay, s, tmuxPaneID, cwd, m, outcome.warn)
 		if err != nil || start == nil {
 			return err
 		}
-		if e.DeferStarts {
-			outcome.starts = append(outcome.starts, *start)
-			return nil
-		}
-		return e.SendStart(*start)
+		return e.collectStart(*start, outcome)
 	case manifest.SurfaceTypeCmd:
 		if s.Command != nil && *s.Command != "" {
 			if err := e.Tmux.SendKeys(tmuxPaneID, *s.Command); err != nil {

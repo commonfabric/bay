@@ -1720,6 +1720,12 @@ resumed in that shell pane. An agent pane the list does not name resumes
 the conversation bay recorded for it, else its latest (resume args, e.g.
 `--continue`). Outside tmux it also starts docket's view and the desk.
 
+A conversation whose file is gone is not resumed (agent panes start their
+latest), and one that worked in another folder is resumed there with a
+leading `cd`. Each conversation is resumed in one pane only. A command is
+typed only at a shell prompt. Panes waiting for their agent are marked,
+so a `bay recover` after one that was stopped starts them.
+
 Agents start in batches of `[recover] batch_size` (default 4), each
 after the `[recover] gate` command exits 0, in this order: the docket
 area's session, other area sessions, hotlist items, conversations that
