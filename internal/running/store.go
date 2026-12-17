@@ -29,8 +29,11 @@ type Saved struct {
 }
 
 // Save writes the list into dataDir/running, named by the time it was
-// made, then removes the oldest lists beyond keep. The file is written
-// whole or not at all.
+// made, then removes the oldest lists beyond keep. It keeps, beyond keep,
+// the newest list made before the list's tmux server started, which is
+// the one recovery reads. The file is written whole or not at all, and is
+// on disk before it is given its name. Temporary files of saves that did
+// not finish are removed after an hour.
 func Save(dataDir string, l *List, keep int) (string, error) {
 	made, err := time.Parse(time.RFC3339, l.Made)
 	if err != nil {
@@ -54,6 +57,11 @@ func Save(dataDir string, l *List, keep int) (string, error) {
 		os.Remove(tmp.Name())
 		return "", err
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return "", err
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmp.Name())
 		return "", err
@@ -62,17 +70,64 @@ func Save(dataDir string, l *List, keep int) (string, error) {
 		os.Remove(tmp.Name())
 		return "", err
 	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	removeStaleTemps(dir, made)
 	saved, err := SavedLists(dataDir)
 	if err != nil {
 		return path, err
 	}
-	for len(saved) > keep {
-		if err := os.Remove(saved[0].Path); err != nil && !os.IsNotExist(err) {
+	server, _ := time.Parse(time.RFC3339, l.ServerStarted)
+	for _, old := range prunable(saved, keep, server) {
+		if err := os.Remove(old.Path); err != nil && !os.IsNotExist(err) {
 			return path, err
 		}
-		saved = saved[1:]
 	}
 	return path, nil
+}
+
+// prunable returns the saved lists, oldest first, that are beyond the
+// newest keep, without the newest list made before server. A zero server
+// protects none.
+func prunable(saved []Saved, keep int, server time.Time) []Saved {
+	protect := -1
+	if !server.IsZero() {
+		for i, s := range saved {
+			if s.Made.Before(server) {
+				protect = i
+			}
+		}
+	}
+	var out []Saved
+	for i := 0; i < len(saved)-keep; i++ {
+		if i != protect {
+			out = append(out, saved[i])
+		}
+	}
+	return out
+}
+
+// removeStaleTemps removes the temporary files in dir of saves that began
+// more than an hour before now.
+func removeStaleTemps(dir string, now time.Time) {
+	temps, _ := filepath.Glob(filepath.Join(dir, ".save-*"))
+	for _, t := range temps {
+		if info, err := os.Stat(t); err == nil && now.Sub(info.ModTime()) > time.Hour {
+			os.Remove(t)
+		}
+	}
+}
+
+// NamesBays reports whether the list names a pane of a bay.
+func (l *List) NamesBays() bool {
+	for _, p := range l.Panes {
+		if p.Bay != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // SavedLists returns the saved lists in dataDir, oldest first. A folder that

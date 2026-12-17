@@ -1773,13 +1773,16 @@ the copy fails.
 #### `bay running save`, `bay running show [--all] [--json]`
 
 The monitor saves a list of what runs in each tmux pane every 5 minutes
-in `<data>/running/<time>.json`, keeps the last 12, and the hourly backup
-copies them. `save` saves one now and prints its path. `show` prints the
+in `<data>/running/<time>.json`, keeps the last 12 and the newest one made
+before the tmux server started, and the hourly backup copies them. After
+the server starts again it saves none until a pane of a bay runs, if the
+last list named one. `save` saves one now and prints its path. `show` prints the
 newest: one row for each pane that runs an agent (`--all`: every pane).
 Each agent's conversation is found from its program's own files: Claude's
 `<login>/sessions/<pid>.json`, and the conversation file that Codex or
 `agy` holds open (for a Codex or agy with none open, the newest conversation for
-the pane's folder; for agy, one changed since the process started). `--json` prints the list as saved:
+the pane's folder, changed since the process started; Codex looks under
+its `CODEX_HOME`). `--json` prints the list as saved:
 
 ```json
 {

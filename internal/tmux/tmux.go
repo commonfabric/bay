@@ -98,6 +98,9 @@ type Interface interface {
 	// window and folder, in one tmux command. A server that cannot be
 	// asked, or is not running, is an error.
 	ListPaneRows() ([]PaneRow, error)
+	// ServerStarted returns when the tmux server started. It is an error
+	// when no server runs.
+	ServerStarted() (time.Time, error)
 	// PaneSnapshot reads every pane and every session's identity marker
 	// in one tmux command, so that all of it comes from one server at one
 	// moment. It returns an error, and no snapshot, when tmux did not

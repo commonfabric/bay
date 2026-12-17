@@ -25,7 +25,7 @@ type fakeSys struct {
 	mtimes  map[string]time.Time
 	open    map[int][]string
 	openErr error
-	codex   map[string]string // cwd -> newest conversation file
+	codex   map[string]string // cwd, or root and cwd joined by "|", -> newest conversation file
 	env     map[int]map[string]string
 }
 
@@ -73,6 +73,9 @@ func (f *fakeSys) Glob(pattern string) ([]string, error) {
 func (f *fakeSys) ModTime(path string) time.Time { return f.mtimes[path] }
 
 func (f *fakeSys) NewestCodex(root, cwd string) string {
+	if file, ok := f.codex[root+"|"+cwd]; ok {
+		return file
+	}
 	if root != filepath.Join(home, ".codex", "sessions") {
 		return ""
 	}
@@ -125,7 +128,7 @@ func TestBuild(t *testing.T) {
 			home + "/.claude/sessions/802.json":  claudeFile(802, "inner", "/w/b8", "busy", t0.Add(time.Hour)),
 			home + "/.claude/sessions/999.json":  claudeFile(999, "gone", "/w/gone", "idle", t0),
 		},
-		mtimes: map[string]time.Time{codexOld: t0.Add(-time.Hour), codexNew: t0, agyDB: t0},
+		mtimes: map[string]time.Time{codexOld: t0.Add(-time.Hour), codexNew: t0, agyDB: t0, codexIdle: t0.Add(time.Hour)},
 		open: map[int][]string{
 			401: {"/usr/lib/libc.dylib", codexOld, codexNew},
 			500: {"/usr/lib/libc.dylib"},
@@ -309,5 +312,33 @@ func TestHoldsPath(t *testing.T) {
 		if got := holdsPath([]byte(c.data), []byte("file:///w/b1")); got != c.want {
 			t.Errorf("%q: got %v, want %v", c.data, got, c.want)
 		}
+	}
+}
+
+// A Codex with no conversation open gets the newest one for its folder
+// under its own CODEX_HOME, and only one changed since it started.
+func TestBuild_CodexFallback(t *testing.T) {
+	second := home + "/.codex2/sessions/2026/12/16/rollout-2026-12-16T10-30-00-22222222-2222-3333-4444-555555555555.jsonl"
+	old := home + "/.codex/sessions/2026/12/01/rollout-2026-12-01T09-00-00-33333333-2222-3333-4444-555555555555.jsonl"
+	sys := &fakeSys{
+		procs: []occupant.Process{proc(500, 1, "codex", t0), proc(600, 1, "codex", t0)},
+		open:  map[int][]string{},
+		codex: map[string]string{
+			home + "/.codex2/sessions|/w/b5": second,
+			"/w/b6":                          old,
+		},
+		mtimes: map[string]time.Time{second: t0.Add(30 * time.Minute), old: t0.Add(-time.Hour)},
+		env:    map[int]map[string]string{500: {"CODEX_HOME": home + "/.codex2"}, 600: {}},
+	}
+	list, err := Build(Inputs{Sys: sys, Panes: []tmux.PaneRow{row("s", "@1", "%5", 500, "/w/b5"), row("s", "@1", "%6", 600, "/w/b6")}, Home: home, Now: t0.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := list.Panes[0].Agent
+	if a.File != second || a.Login != home+"/.codex2" || a.Conversation != "22222222-2222-3333-4444-555555555555" || a.Found != FoundNewest {
+		t.Errorf("Codex under CODEX_HOME: %+v", a)
+	}
+	if a := list.Panes[1].Agent; a.File != "" || a.Found != FoundNone {
+		t.Errorf("Codex whose newest conversation is older than it: %+v", a)
 	}
 }

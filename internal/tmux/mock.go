@@ -206,6 +206,9 @@ type Mock struct {
 	mu    sync.Mutex
 	Calls []Call
 
+	// Started is what ServerStarted returns while a session exists.
+	Started time.Time
+
 	sessions       map[string]bool
 	sessionOptions map[string]map[string]string // session name -> option key -> value
 	windows        map[string]*mockWindow       // keyed by window ID
@@ -901,6 +904,16 @@ func (m *Mock) ListAllPanes() ([]Pane, error) {
 		}
 	}
 	return all, nil
+}
+
+// ServerStarted returns Started, or an error when the mock has no session.
+func (m *Mock) ServerStarted() (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.sessions) == 0 {
+		return time.Time{}, fmt.Errorf("no server running")
+	}
+	return m.Started, nil
 }
 
 // ListPaneRows reports each pane in window order. The mock keeps no

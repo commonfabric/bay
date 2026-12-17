@@ -73,6 +73,9 @@ type List struct {
 	Made string `json:"made"`
 	Host string `json:"host"`
 	Home string `json:"home"`
+	// ServerStarted is when the tmux server started, in RFC 3339, UTC.
+	// Empty when it is not known.
+	ServerStarted string `json:"server_started,omitempty"`
 	// Panes are in the order tmux lists them: by session, then window,
 	// then pane.
 	Panes []Pane `json:"panes"`
@@ -176,6 +179,9 @@ type Inputs struct {
 	Home     string
 	Host     string
 	Now      time.Time
+	// ServerStarted is when the tmux server started; zero when it is not
+	// known.
+	ServerStarted time.Time
 }
 
 // Build makes the list. A pane whose agent's conversation cannot be found
@@ -186,6 +192,9 @@ func Build(in Inputs) (*List, error) {
 		return nil, err
 	}
 	list := &List{Version: Version, Made: in.Now.UTC().Format(time.RFC3339), Host: in.Host, Home: in.Home, Panes: []Pane{}}
+	if !in.ServerStarted.IsZero() {
+		list.ServerStarted = in.ServerStarted.UTC().Format(time.RFC3339)
+	}
 	where := panesOfBays(in.Manifest)
 	records := claudeRecords(in.Sys, in.Home, procs)
 
@@ -229,7 +238,7 @@ func Build(in Inputs) (*List, error) {
 		p := &list.Panes[i]
 		switch p.Agent.Program {
 		case Codex:
-			fromCodex(in.Sys, p.Agent, files[p.Agent.PID], in.Home, p.Folder)
+			fromCodex(in.Sys, p.Agent, files[p.Agent.PID], in.Home, p.Folder, started[p.Agent.PID])
 		case Antigravity:
 			fromAntigravity(in.Sys, p.Agent, files[p.Agent.PID], in.Home, p.Folder, started[p.Agent.PID])
 		}
@@ -389,7 +398,11 @@ func fromRecord(a *Agent, rec *claudeRecord) {
 // conversation file's name, rollout-<time>-<id>.jsonl.
 var uuidAtEnd = regexp.MustCompile(`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$`)
 
-func fromCodex(sys System, a *Agent, open []string, home, folder string) {
+// fromCodex finds a Codex's conversation: the newest conversation file it
+// holds open, else the newest conversation for folder under its login,
+// changed since the process started. Its login is its CODEX_HOME, else
+// ~/.codex.
+func fromCodex(sys System, a *Agent, open []string, home, folder string, started time.Time) {
 	var candidates []string
 	for _, f := range open {
 		if strings.Contains(f, string(filepath.Separator)+"sessions"+string(filepath.Separator)) && uuidAtEnd.MatchString(f) {
@@ -400,7 +413,14 @@ func fromCodex(sys System, a *Agent, open []string, home, folder string) {
 	file := newest(sys, candidates)
 	if file == "" && folder != "" {
 		found = FoundNewest
-		file = sys.NewestCodex(filepath.Join(home, ".codex", "sessions"), folder)
+		login, _ := sys.Getenv(a.PID, "CODEX_HOME")
+		if login == "" {
+			login = filepath.Join(home, ".codex")
+		}
+		file = sys.NewestCodex(filepath.Join(login, "sessions"), folder)
+		if file != "" && sys.ModTime(file).Before(started.Truncate(time.Second)) {
+			file = ""
+		}
 	}
 	if file == "" {
 		return

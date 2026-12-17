@@ -496,6 +496,19 @@ func (r *Real) ListPaneRows() ([]PaneRow, error) {
 	return parsePaneRows(out)
 }
 
+func (r *Real) ServerStarted() (time.Time, error) {
+	out, err := run("list-sessions", "-F", "#{start_time}")
+	if err != nil {
+		return time.Time{}, err
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	secs, err := strconv.ParseInt(first, 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("tmux start time %q: %w", first, err)
+	}
+	return time.Unix(secs, 0), nil
+}
+
 // parsePaneRows parses list-panes output in paneRowFormat.
 func parsePaneRows(out string) ([]PaneRow, error) {
 	var rows []PaneRow

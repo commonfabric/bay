@@ -19,7 +19,8 @@ func newRunningCmd() *cobra.Command {
 		Use:   "running",
 		Short: "List what runs in each tmux pane, and save the list",
 		Long: `Bay's monitor saves a list of what runs in each tmux pane every 5
-minutes, in the running folder of bay's data folder, and keeps the last 12.
+minutes, in the running folder of bay's data folder, and keeps the last 12
+and the newest one made before the tmux server started.
 Each entry names the pane's tmux session, window and folder, its dock, bay
 and pane name, and the agent that runs in it: its program, its login, and
 the conversation it holds. The hourly backup copies the lists.
@@ -50,6 +51,10 @@ func newRunningSaveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if path == "" {
+				fmt.Fprintln(out, "Not saved: no pane of a bay runs, and the last list named some. Run bay recover first.")
+				return nil
+			}
 			fmt.Fprintln(out, path)
 			return nil
 		},
@@ -60,7 +65,9 @@ func newRunningSaveCmd() *cobra.Command {
 }
 
 // saveRunning makes a list of the tmux server's panes and saves it in
-// bay's data folder.
+// bay's data folder. It saves nothing, and returns "", when the list
+// names no pane of a bay and the newest saved list does: the tmux server
+// was started again and its bays are not recovered yet.
 func saveRunning(now time.Time) (string, error) {
 	eng, err := newEngine()
 	if err != nil {
@@ -79,13 +86,20 @@ func saveRunning(now time.Time) (string, error) {
 		return "", err
 	}
 	host, _ := os.Hostname()
+	started, _ := eng.Tmux.ServerStarted()
 	list, err := running.Build(running.Inputs{
-		Sys: running.RealSystem{}, Panes: rows, Manifest: m, Home: home, Host: host, Now: now,
+		Sys: running.RealSystem{}, Panes: rows, Manifest: m, Home: home, Host: host, Now: now, ServerStarted: started,
 	})
 	if err != nil {
 		return "", err
 	}
-	return running.Save(bayPaths().DataDir, list, running.Keep)
+	dataDir := bayPaths().DataDir
+	if !list.NamesBays() {
+		if newest, err := running.Newest(dataDir); err == nil && newest != nil && newest.NamesBays() {
+			return "", nil
+		}
+	}
+	return running.Save(dataDir, list, running.Keep)
 }
 
 func newRunningShowCmd() *cobra.Command {

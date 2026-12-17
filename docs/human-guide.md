@@ -2691,7 +2691,10 @@ left alone.
 
 Bay's monitor saves a list of what runs in each tmux pane every 5
 minutes, in the `running` folder of bay's data folder, and keeps the
-last 12. For each pane the list names its tmux session, window, layout
+last 12. It also keeps the newest list made before the tmux server
+started, which is the one `bay recover` reads, however many lists are
+made after it. After the tmux server starts again, the monitor saves no
+list until a pane of a bay runs again, if the last list named one. For each pane the list names its tmux session, window, layout
 and folder, its dock, bay and pane name in bay, the bay's docket item,
 and the agent that runs in it: its program, the login it runs under, and
 the conversation it holds. It lists an agent started by hand in a shell
@@ -2705,9 +2708,11 @@ Bay finds each conversation from its program's own files:
 - Claude: the file Claude writes for each running process,
   `<login>/sessions/<pid>.json`. The login is the folder it is in, such
   as `~/.claude2`.
-- Codex: the conversation file under `~/.codex/sessions` that the
-  process holds open. A Codex that holds none open gets the newest
-  conversation for the pane's folder.
+- Codex: the conversation file under `<login>/sessions` that the
+  process holds open. The login is the process's `CODEX_HOME`, else
+  `~/.codex`. A Codex that holds none open gets the newest conversation
+  for the pane's folder under its login, changed since the process
+  started.
 - Antigravity (`agy`): the file `conversations/<id>.db` under
   `~/.gemini/antigravity-cli` that the process holds open. agy holds it
   open only while it works. Otherwise the list takes the newest
