@@ -107,6 +107,7 @@ without it, bay quota shows the stored readings only.`,
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "refresh each login whose reading is missing or more than an hour old")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	cmd.AddCommand(newQuotaStatusLineCmd())
+	cmd.AddCommand(newQuotaPlanCmd())
 	return cmd
 }
 

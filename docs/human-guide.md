@@ -927,7 +927,20 @@ Bay reads weekly usage across Claude, Codex, and Antigravity:
 
 `bay quota` shows the stored readings across all programs and the agent
 and login bay would choose next; `bay quota --refresh` updates stale or
-missing readings.
+missing readings. `bay quota plan` inspects running panes on logins at
+or above 90% used (or stopped at a limit notice), orders migrations for
+on-screen and front items by priority group (`core`, `tooling`, `other`
+from load-gate's `shares.json`), marks non-front sessions to pause until
+reset, and groups consolidated summaries by parent area (`--notify`
+delivers one notice per owning area session).
+
+`bay sf move [surface] [--agent <agent>] [--account <account>] [--fresh] [--force]`
+replaces the agent in an existing pane with another login or agent
+program, seeded from the item record, git state, a mechanical extract of
+the prior conversation (up to 40,000 characters), and the original
+transcript path. Without `--agent` or `--account`, it prefers another
+login of the same program under 90% before falling back to
+`fallback_agents`.
 
 Claude keeps memories in the login's folder, so sessions under two
 logins would each see only their own. When bay starts a Claude agent
@@ -2218,6 +2231,7 @@ bay backup status [--snapshots]             # when copies were last made
 bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]
                                             # put a copy back on a new machine
 bay quota [--refresh] [--json]              # each login's quota usage across programs, and what bay would choose
+bay quota plan [--threshold 90] [--json] [--notify]  # priority-ordered migration and pause plan grouped by area
 bay quota statusline                        # Claude's status line command: save the usage it reports
 bay running save                            # save a list of what runs in each pane now
 bay running show [--all] [--json]           # show the newest saved list
