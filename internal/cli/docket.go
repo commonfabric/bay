@@ -184,7 +184,11 @@ The bay window stays in its own tmux session and is not changed.
 				_, err = realTmux("select-pane", "-t", "="+docket.ViewSession+":"+docket.ViewWindow+".{left}")
 				return err
 			}
-			_, err = realTmux("switch-client", "-t", target)
+			client, err := view.OuterClient()
+			if err != nil {
+				return err
+			}
+			_, err = realTmux("switch-client", "-c", client, "-t", target)
 			return err
 		},
 	}
@@ -1418,8 +1422,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 				// Leave the view without closing it: return the terminal
 				// to the tmux session it came from, or detach it when it
 				// came from outside tmux. The list keeps running.
-				if _, err := realTmux("switch-client", "-l"); err != nil {
-					if _, err := realTmux("detach-client"); err != nil {
+				if client, err := view.OuterClient(); err != nil {
+					note = err.Error()
+				} else if _, err := realTmux("switch-client", "-c", client, "-l"); err != nil {
+					if _, err := realTmux("detach-client", "-t", client); err != nil {
 						note = err.Error()
 					}
 				}
@@ -1631,6 +1637,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 		case <-tick.C:
+			if session, err := view.KeepViewer(); err == nil && session != "" {
+				flash("the right side showed " + session + "; it shows the item's window again")
+			}
 			marks := readTmuxMarks()
 			changed := sidebar.SetWaiting(waitingBays(windows.load(), marks))
 			changed = sidebar.SetPanes(windows.paneFacts(marks, time.Now())) || changed
