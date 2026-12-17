@@ -94,9 +94,13 @@ func (s Store) Load() (map[string]Reading, error) {
 // times a second, and a reading needs to be fresh only to the hour.
 const unchangedWrite = time.Minute
 
-// Save stores r in place of the login's earlier reading. It does not write
-// when the stored reading has the same figures and is less than a minute
-// old.
+// Save stores r in place of the login's earlier reading, unless the
+// stored reading is newer. Within one weekly window usage only grows, so
+// a reading with a lower share than the stored one for the same window,
+// or one for an earlier window, is older than the stored one, whatever
+// its date: it comes from a session that has been idle since. It does not
+// write when the stored reading has the same figures and is less than a
+// minute old.
 func (s Store) Save(r Reading) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
 		return err
@@ -106,9 +110,13 @@ func (s Store) Save(r Reading) error {
 		if err != nil {
 			all = map[string]Reading{}
 		}
-		if old, ok := all[r.Login]; ok && old.UsedPercent == r.UsedPercent &&
-			old.ResetsAt.Equal(r.ResetsAt) && r.ReadAt.Sub(old.ReadAt) < unchangedWrite {
-			return nil
+		if old, ok := all[r.Login]; ok {
+			if newer(old, r) {
+				return nil
+			}
+			if old.UsedPercent == r.UsedPercent && old.ResetsAt.Equal(r.ResetsAt) && r.ReadAt.Sub(old.ReadAt) < unchangedWrite {
+				return nil
+			}
 		}
 		all[r.Login] = r
 		f := file{Logins: make([]Reading, 0, len(all))}
@@ -126,4 +134,17 @@ func (s Store) Save(r Reading) error {
 		}
 		return os.Rename(tmp, s.Path)
 	})
+}
+
+// newer reports whether reading a of a login is newer than reading b: it
+// is for a later weekly window, has a higher share used in the same
+// window, or has the same share and a later date.
+func newer(a, b Reading) bool {
+	if !a.ResetsAt.Equal(b.ResetsAt) {
+		return a.ResetsAt.After(b.ResetsAt)
+	}
+	if a.UsedPercent != b.UsedPercent {
+		return a.UsedPercent > b.UsedPercent
+	}
+	return a.ReadAt.After(b.ReadAt)
 }
