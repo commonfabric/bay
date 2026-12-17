@@ -725,6 +725,54 @@ func (v *View) viewerClient() (string, error) {
 	return "", fmt.Errorf("the right pane has no tmux client yet")
 }
 
+// KeepViewer moves the right pane's client back to AuxSession when it
+// is attached to another session, and returns the name of that session.
+// It returns "" when the client is in AuxSession or there is no right
+// pane. A right pane that shows ViewSession draws the view inside
+// itself, and tmux then sizes the view's window to the right pane, again
+// and again, so that the window narrows until the terminal is used.
+func (v *View) KeepViewer() (string, error) {
+	tty, err := v.Tmux("display-message", "-p", "-t", viewerPane, "#{pane_tty}")
+	if err != nil {
+		return "", nil
+	}
+	tty = strings.TrimSpace(tty)
+	clients, err := v.Tmux("list-clients", "-F", "#{client_tty}\t#{client_session}")
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.SplitSeq(clients, "\n") {
+		client, session, _ := strings.Cut(line, "\t")
+		if client != tty || session == AuxSession {
+			continue
+		}
+		if _, err := v.Tmux("switch-client", "-c", tty, "-t", auxTarget); err != nil {
+			return "", err
+		}
+		return session, nil
+	}
+	return "", nil
+}
+
+// OuterClient returns the tty of the client that tmux takes as current
+// for a command this process runs, for a command that moves that client.
+// It refuses the right pane's client: that client always shows
+// AuxSession.
+func (v *View) OuterClient() (string, error) {
+	tty, err := v.Tmux("display-message", "-p", "#{client_tty}")
+	if err != nil {
+		return "", err
+	}
+	tty = strings.TrimSpace(tty)
+	if tty == "" {
+		return "", fmt.Errorf("no tmux client is current")
+	}
+	if viewer, err := v.viewerClient(); err == nil && viewer == tty {
+		return "", fmt.Errorf("the current tmux client is the view's right side")
+	}
+	return tty, nil
+}
+
 // Show makes the right pane display the row's window: the desk, the
 // row's bay window, or the item's record when it has no bay window. With
 // focus set it also moves the keyboard to the right pane. The returned

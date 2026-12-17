@@ -1684,6 +1684,12 @@ session:
   also starts a right side that has ended, puts back a pane that was
   closed, and makes the view's window again when only the `_docket`
   session is left.
+- The right side is a second tmux client inside the right pane. It
+  always shows the `_docket-aux` session. If something moves it to
+  another session, the list moves it back within two seconds and says
+  which session it showed. A right side that showed the `_docket`
+  session would draw the view inside itself, and the view's width would
+  change over and over.
 - The right side shows the bay window of the item chosen in the list, with
   all of that window's panes. An item with no bay window shows its status
   page, and `s` shows the status page of any row (see below).
