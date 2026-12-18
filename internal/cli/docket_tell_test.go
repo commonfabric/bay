@@ -151,3 +151,42 @@ func TestTypeIntoRefusesWhatIsNotWaitingForALine(t *testing.T) {
 		t.Errorf("a trailing semicolon: %v %q", ok, calls)
 	}
 }
+
+func TestASessionThatFollowsTheItemIsNotTypedInto(t *testing.T) {
+	entry := docket.PageEntry{Item: "restart", ID: "q1", Bay: "loom/b7"}
+	for _, c := range []struct {
+		name  string
+		entry docket.PageEntry
+		out   string
+		err   error
+		typed bool
+	}{
+		{"a follow in the bay", entry, `[{"bay": "bay/b2"}, {"bay": "loom/b7"}]`, nil, false},
+		{"a follow in another bay", entry, `[{"bay": "bay/b2"}]`, nil, true},
+		{"no follow", entry, `[]`, nil, true},
+		{"a docket without follows", entry, "invalid choice: 'follows'", errors.New("exit status 2"), true},
+		{"words that are not JSON", entry, "docket: odd", nil, true},
+		{"a follow outside a bay, for an entry with no bay", docket.PageEntry{Item: "restart", ID: "q1"}, `[{"bay": ""}]`, nil, true},
+	} {
+		run := func(args ...string) (string, error) {
+			if got := strings.Join(args, " "); got != "follows restart --json" {
+				t.Errorf("%s: ran docket %s", c.name, got)
+			}
+			return c.out, c.err
+		}
+		typed := ""
+		got := tellEntry(c.entry, []string{"answer", "restart", "q1"}, run, func(ref, line string) string {
+			typed = ref + " " + line
+			return "typed"
+		})
+		if c.typed != (typed != "") {
+			t.Errorf("%s: typed %q", c.name, typed)
+		}
+		if c.typed && (got != "typed" || typed != c.entry.Bay+" "+tellLine(c.entry, "answered")) {
+			t.Errorf("%s: %q, typed %q", c.name, got, typed)
+		}
+		if !c.typed && !strings.Contains(got, "loom/b7 follows restart") {
+			t.Errorf("%s: %q", c.name, got)
+		}
+	}
+}

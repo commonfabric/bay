@@ -1264,9 +1264,18 @@ records it with
 to answer it. Each
 entry's line names its item and id, such as `restart q1`.
 
-After the person answers or reverses an entry on the page, the page types
-one line into the Claude session of the bay the entry came from, or of
-the item's bay when the entry records none and the item has exactly one:
+Run `docket follow <item>` as a background command to be told when the
+person answers, dismisses or reverses an entry of your item or of one its
+record points to, or when the item is closed or reopened; for an area, also
+when that happens to an item directly beneath it. It waits, prints a line
+for each change, and ends, which wakes you; act on the lines and run it
+again. It begins where the last one ended, so nothing between is lost, and
+it leaves out what your own session did.
+
+When no session in the bay follows the item and the person answers or
+reverses an entry on the page, the page types one line into the Claude
+session of the bay the entry came from, or of the item's bay when the entry
+records none and the item has exactly one:
 
     docket: <item> <id> was answered on the status page. Run docket show <item> and act on it.
 

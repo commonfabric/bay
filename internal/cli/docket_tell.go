@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -33,6 +34,40 @@ func tellBay(entry docket.PageEntry) string {
 		return entry.ItemBays[0]
 	}
 	return entry.Bay
+}
+
+// tellEntry tells the session that has to act on entry what docket's
+// command args did to it, and returns what the status page says about it.
+// When the session runs docket follow on the item, that tells it, and
+// nothing is typed. Otherwise tell types a line into the session of a bay.
+// run runs docket.
+func tellEntry(entry docket.PageEntry, args []string, run func(args ...string) (string, error), tell func(ref, line string) string) string {
+	ref := tellBay(entry)
+	if ref != "" && follows(entry.Item, ref, run) {
+		return "the session in " + ref + " follows " + entry.Item + ", so docket tells it in about a minute"
+	}
+	return tell(ref, tellLine(entry, tellVerb(args)))
+}
+
+// follows reports whether a session in the bay ref runs docket follow on
+// the item. It reports false when docket cannot say.
+func follows(item, ref string, run func(args ...string) (string, error)) bool {
+	out, err := run("follows", item, "--json")
+	if err != nil {
+		return false
+	}
+	var found []struct {
+		Bay string `json:"bay"`
+	}
+	if json.Unmarshal([]byte(out), &found) != nil {
+		return false
+	}
+	for _, f := range found {
+		if f.Bay == ref {
+			return true
+		}
+	}
+	return false
 }
 
 // tmuxRunner runs tmux with the given arguments and returns its output.
