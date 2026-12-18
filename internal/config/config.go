@@ -737,31 +737,18 @@ func (c *Config) ResolvedDockAgent(dockName, manifestDefault string) string {
 
 // ResolvedFallbackAgents returns the ordered list of alternate agents bay
 // may fall back to when every login of primaryAgent's program is at or
-// above the full threshold. Per-dock fallback_agents overrides the
-// top-level fallback_agents; an explicitly empty list disables fallback.
-// When neither is configured, the other installed built-in agents in
-// knownAgentProbeOrder are returned.
+// above the full threshold. Per-dock fallback_agents overrides top-level
+// fallback_agents; an empty list (or omitting both) disables fallback.
 func (c *Config) ResolvedFallbackAgents(dockName, primaryAgent string) []string {
 	primaryProgram := c.AgentProgram(primaryAgent)
 	var raw []string
-	configured := false
 	if dc, ok := c.Docks[dockName]; ok && dc.FallbackAgents != nil {
 		raw = dc.FallbackAgents
-		configured = true
 	} else if c.FallbackAgents != nil {
 		raw = c.FallbackAgents
-		configured = true
 	}
-	if !configured {
-		for _, name := range knownAgentProbeOrder {
-			if c.AgentProgram(name) == primaryProgram {
-				continue
-			}
-			if probeKnownAgent(name) {
-				raw = append(raw, name)
-			}
-		}
-		return raw
+	if len(raw) == 0 {
+		return nil
 	}
 	var out []string
 	seen := map[string]bool{}

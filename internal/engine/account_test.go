@@ -384,4 +384,47 @@ func TestChooseAgentFallback(t *testing.T) {
 	if s3.Agent == nil || *s3.Agent != "claude" || s3.Account != "second" {
 		t.Errorf("disabled fallback surface = agent %v account %q, want claude/second", s3.Agent, s3.Account)
 	}
+
+	// Custom agent with no readable logins never falls back even when
+	// fallback_agents is configured.
+	eng.Config.Agents["pi"] = config.AgentConfig{Command: "pi"}
+	eng.Config.Docks["labs"] = config.DockConfig{Agent: "pi"}
+	eng.Config.FallbackAgents = []string{"codex"}
+	logins.calls = nil
+	bay4, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s4 := agentSurface(t, eng, bay4.ID)
+	if s4.Agent == nil || *s4.Agent != "pi" || s4.Account != "" || len(logins.calls) != 0 {
+		t.Errorf("custom agent = %v/%q calls=%d, want pi/\"\" with 0 calls", s4.Agent, s4.Account, len(logins.calls))
+	}
+
+	// SurfaceAdd rejects an unknown agent before reaching fallback logic.
+	if err := eng.SurfaceAdd(SurfaceAddOptions{
+		DockName: "labs", BayName: bay4.ID, Type: manifest.SurfaceTypeAgent,
+		Name: "bad", Agent: "no-such-agent", AllowFallback: true, SplitDir: "v",
+	}); err == nil || !strings.Contains(err.Error(), "unknown agent") {
+		t.Errorf("unknown agent SurfaceAdd err = %v, want unknown agent", err)
+	}
+}
+
+func TestChooseAccount_SingleConfiguredAccountKeepsDefaultEnv(t *testing.T) {
+	eng, _ := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home) // no ~/.claude, so only the single configured account exists
+	logins := &fakeLogins{pick: "second"}
+	eng.Logins = logins
+	eng.Stderr = io.Discard
+
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := agentSurface(t, eng, bay.ID).Account; got != "" {
+		t.Errorf("single configured account = %q, want empty", got)
+	}
+	if len(logins.calls) != 0 {
+		t.Errorf("single login without fallback called chooser: %+v", logins.calls)
+	}
 }

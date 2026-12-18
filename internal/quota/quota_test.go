@@ -333,8 +333,9 @@ func TestReadCodex(t *testing.T) {
 	newPath := filepath.Join(dir, "rollout-new.jsonl")
 	emptyPath := filepath.Join(dir, "rollout-empty.jsonl")
 	resets := now.Add(48 * time.Hour).Unix()
-	oldLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":12,"window_minutes":10080,"resets_at":` + itoa64(resets) + `}}}}`
-	newLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":45,"window_minutes":10080,"resets_at":` + itoa64(resets) + `}}}}`
+	lineTS := now.Add(-6 * time.Hour).UTC().Format(time.RFC3339)
+	oldLine := `{"timestamp":"` + now.Add(-12*time.Hour).UTC().Format(time.RFC3339) + `","type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":12,"window_minutes":10080,"resets_at":` + itoa64(resets) + `}}}}`
+	newLine := `{"timestamp":"` + lineTS + `","type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":45,"window_minutes":10080,"resets_at":` + itoa64(resets) + `}}}}`
 	if err := os.WriteFile(oldPath, []byte(oldLine+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -357,20 +358,56 @@ func TestReadCodex(t *testing.T) {
 	if r.Program != "codex" || r.Login != home || r.UsedPercent != 45 || r.ResetsAt.Unix() != resets || r.Source != "session" {
 		t.Errorf("reading = %+v", r)
 	}
+	if !r.ReadAt.Equal(now.Add(-6 * time.Hour)) {
+		t.Errorf("ReadAt = %v, want rollout entry timestamp %v", r.ReadAt, now.Add(-6*time.Hour))
+	}
 
 	// Active 5-hour window at >= FullAt wins over weekly window below FullAt.
+	// Without a line timestamp, ReadAt falls back to the file's mtime.
 	shortResets := now.Add(2 * time.Hour).Unix()
 	bothLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":95,"window_minutes":300,"resets_at":` + itoa64(shortResets) + `},"secondary":{"used_percent":20,"window_minutes":10080,"resets_at":` + itoa64(resets) + `}}}}`
 	if err := os.WriteFile(emptyPath, []byte(bothLine+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Chtimes(emptyPath, now, now)
+	mtime := now.Add(-45 * time.Minute)
+	_ = os.Chtimes(emptyPath, mtime, mtime)
 	r, err = ReadCodex(home, now)
 	if err != nil {
 		t.Fatalf("ReadCodex (binding 5h): %v", err)
 	}
-	if r.UsedPercent != 95 || r.ResetsAt.Unix() != shortResets {
-		t.Errorf("binding 5h reading = %+v", r)
+	if r.UsedPercent != 95 || r.ResetsAt.Unix() != shortResets || !r.ReadAt.Equal(mtime) {
+		t.Errorf("binding 5h reading = %+v, want 95%% resets %d readAt %v", r, shortResets, mtime)
+	}
+
+	// A full 5-hour window must never hide a weekly window already at >= FullAt:
+	// 40 min later the 5-hour reset passes, but weekly is still 95% full.
+	soonReset := now.Add(30 * time.Minute).Unix()
+	bothFullLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":100,"window_minutes":300,"resets_at":` + itoa64(soonReset) + `},"secondary":{"used_percent":95,"window_minutes":10080,"resets_at":` + itoa64(resets) + `},"rate_limit_reached_type":"primary"}}}`
+	if err := os.WriteFile(emptyPath, []byte(bothFullLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(emptyPath, now, now)
+	r, err = ReadCodex(home, now)
+	if err != nil {
+		t.Fatalf("ReadCodex (both full): %v", err)
+	}
+	if r.ResetsAt.Unix() != resets || r.UsedAt(now.Add(40*time.Minute)) != 95 {
+		t.Errorf("both full reading = %+v (used after 40m = %v), want weekly 95%% resets %d", r, r.UsedAt(now.Add(40*time.Minute)), resets)
+	}
+
+	// rate_limit_reached_type with weekly < FullAt clamps the active 5-hour window,
+	// not the weekly window.
+	reachedShortLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":60,"window_minutes":300,"resets_at":` + itoa64(soonReset) + `},"secondary":{"used_percent":20,"window_minutes":10080,"resets_at":` + itoa64(resets) + `},"rate_limit_reached_type":"primary"}}}`
+	if err := os.WriteFile(emptyPath, []byte(reachedShortLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(emptyPath, now, now)
+	r, err = ReadCodex(home, now)
+	if err != nil {
+		t.Fatalf("ReadCodex (reached short): %v", err)
+	}
+	if r.UsedPercent != 100 || r.ResetsAt.Unix() != soonReset {
+		t.Errorf("reached short reading = %+v, want 100%% until short reset %d", r, soonReset)
 	}
 
 	// Missing sessions folder returns ErrNoReading.

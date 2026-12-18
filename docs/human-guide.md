@@ -896,10 +896,10 @@ whose weekly quota resets soonest, so quota that is about to reset is
 used first. When every login is at 90% or more, it chooses the one least
 used. When no `--agent` is given either and every login of the default
 agent's program is at 90% or more, bay falls back to the first agent in
-`fallback_agents` (configured at the top level or per dock; defaults to
-the other installed built-in agents, or `[]` to disable) whose program
-has a login under 90% used. Bay prints the agent and login it chose and
-records them on the pane. A pane restored after a close keeps the agent
+`fallback_agents` (configured at the top level or per dock, such as
+`fallback_agents = ["codex", "antigravity"]`; off when unset) whose
+program has a login under 90% used. Bay prints the agent and login it
+chose and records them on the pane. A pane restored after a close keeps the agent
 and login it had. With one login and no fallback, or with no usage
 reading for any login of the primary program, the agent keeps whatever
 the tmux server's environment has: normally no such variable, and so the
