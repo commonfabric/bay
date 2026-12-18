@@ -13,7 +13,7 @@ import (
 // for this bay's repo.
 func (e *Engine) Edit(dockName, bayID string) (string, error) {
 	var path string
-	err := e.withManifest(func(m *manifest.Manifest) error {
+	err := e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -102,7 +102,7 @@ func (e *Engine) DockEditorAdd(dockName, editorCmd, editPath string) error {
 	_ = e.Tmux.RespawnPane(paneID, editPath, fullCmd, nil)
 
 	// Record in manifest.
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)

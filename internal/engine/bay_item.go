@@ -87,7 +87,7 @@ func (e *Engine) BaySetItem(dockName, bayID, item string, role *string, replace 
 	if item == "" {
 		return fmt.Errorf("item name is empty; use --clear to remove the item")
 	}
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDockAndItems(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -137,7 +137,7 @@ func (e *Engine) BayClearItem(dockName, bayID string) error {
 	if manifest.IsReservedBayID(bayID) {
 		return errHomeItem
 	}
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -164,7 +164,7 @@ func (e *Engine) BaySetRole(dockName, bayID, role string) error {
 	if manifest.IsReservedBayID(bayID) {
 		return errHomeItem
 	}
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDockAndItems(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)

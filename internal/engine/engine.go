@@ -173,7 +173,8 @@ func (e *Engine) LoadManifest() (*manifest.Manifest, error) {
 }
 
 // withManifest loads the manifest, passes it to fn for modification, and saves.
-// The entire read-modify-write cycle is done under a file lock.
+// The entire read-modify-write cycle is done under a file lock. fn may change
+// any part of the manifest; a change to one dock uses withDock.
 func (e *Engine) withManifest(fn func(m *manifest.Manifest) error) error {
 	return manifest.LockedUpdate(e.manifestPath, fn)
 }
@@ -181,6 +182,31 @@ func (e *Engine) withManifest(fn func(m *manifest.Manifest) error) error {
 // withManifestMaybe loads the manifest, passes it to fn, and saves only if fn reports changes.
 func (e *Engine) withManifestMaybe(fn func(m *manifest.Manifest) (bool, error)) error {
 	return manifest.LockedUpdateMaybe(e.manifestPath, fn)
+}
+
+// withDock is withManifest for a change to the one dock named dock. A
+// change to any other part of the manifest is refused.
+func (e *Engine) withDock(dock string, fn func(m *manifest.Manifest) error) error {
+	return e.withDockMaybe(dock, func(m *manifest.Manifest) (bool, error) {
+		return true, fn(m)
+	})
+}
+
+// withDockMaybe is withManifestMaybe for a change to the one dock named
+// dock.
+func (e *Engine) withDockMaybe(dock string, fn func(m *manifest.Manifest) (bool, error)) error {
+	return manifest.UpdateDock(e.manifestPath, dock, func(m *manifest.Manifest, _ *manifest.Dock) (bool, error) {
+		return fn(m)
+	})
+}
+
+// withDockAndItems is withDock for a change that also keeps a rule that
+// spans docks: one primary bay for each docket item, or bay numbers that
+// are unique over all docks.
+func (e *Engine) withDockAndItems(dock string, fn func(m *manifest.Manifest) error) error {
+	return manifest.UpdateDockAndItems(e.manifestPath, dock, func(m *manifest.Manifest, _ *manifest.Dock) (bool, error) {
+		return true, fn(m)
+	})
 }
 
 // SaveConfig writes the current config to disk.

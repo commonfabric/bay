@@ -376,7 +376,7 @@ func (e *Engine) CheckClose(dock *manifest.Dock, bay *manifest.Bay, dropped bool
 // record when block is nil. A bay that no longer names item is left
 // alone; an empty item matches any bay.
 func (e *Engine) SetCloseBlock(dockName, bayID, item string, block *manifest.CloseBlock) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, nil
@@ -488,7 +488,7 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 		return err
 	}
 	added := fmt.Errorf("a window of bay %s/%s changed while it was being closed", c.Dock, c.Bay)
-	if err := e.withManifest(func(m *manifest.Manifest) error {
+	if err := e.withDock(c.Dock, func(m *manifest.Manifest) error {
 		bay, err := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)
 		if err != nil {
 			return err
@@ -538,7 +538,7 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 		}
 		// The checks take time: the claim and the windows are read last,
 		// and the removal is recorded with them.
-		return e.withManifest(func(m *manifest.Manifest) error {
+		return e.withDock(c.Dock, func(m *manifest.Manifest) error {
 			bay, err := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)
 			if err != nil {
 				return err
@@ -561,7 +561,7 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 	}
 	err = e.bayClose(c.Dock, c.Bay, false, how, own)
 	if err != nil {
-		_ = e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+		_ = e.withDockMaybe(c.Dock, func(m *manifest.Manifest) (bool, error) {
 			bay, findErr := namedBay(m, c.Dock, c.Bay, c.Item, c.Path)
 			if findErr != nil || bay.ClosingSince == 0 {
 				return false, nil
