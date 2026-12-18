@@ -1241,7 +1241,11 @@ recorded with `docket decided --weight major`, or its text begins
 "EXCEPTION TO A STATED RULE"; one recorded with `--weight minor` is never
 shown on a page. A question is laid out in parts when its text names them
 ("Context:", "Options:" with "(a)", "(b)", "Recommendation:"), so write
-questions that way. The page of `_root` is the page for the whole tree,
+questions that way. A pointer to another item's entry, written as the
+item's name, a space and the entry's id (`answer-once q5`), is shown with
+that entry's state now in brackets after it, such as `answer-once q5
+[answered 2026-12-14: (a) keep it]`; point to a question this way in
+place of copying its words. The page of `_root` is the page for the whole tree,
 which begins with the alerts (`docket alert`). In a terminal the page stays open and takes keys;
 with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on

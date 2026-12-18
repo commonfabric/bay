@@ -1759,7 +1759,14 @@ session:
 
 A status page gives you what you need to act on an item or an area. It
 begins with what waits for you, and no question, trial or decision in
-those first sections is cut short. The page of an item has, from the top:
+those first sections is cut short. Where a record or an
+entry points to a question of another item by its item and id, such as
+`answer-once q5`, the page puts the question's state now in brackets after
+it: `answer-once q5 [open]`, `answer-once q5 [answered 2026-12-14: (a)
+keep it]`, or `[withdrawn ...]`. It does so in the State, an area's
+Purpose, each child's line on an area's page, and the text of each entry.
+The pointers are the ones docket lists for the item (see docket's README).
+The page of an item has, from the top:
 
 - its mark beside its state in words, such as `▶ needs you: 2 questions
   and a trial`. A bay is named only when the item has several, and a pane

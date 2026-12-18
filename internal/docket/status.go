@@ -77,9 +77,22 @@ type PageSource struct {
 
 // pageBuilder collects the lines of a page.
 type pageBuilder struct {
-	src   PageSource
-	width int
-	page  Page
+	src    PageSource
+	width  int
+	page   Page
+	byName map[string]Item // from itemNames, made when first needed
+}
+
+// marked is text from item's record or entries with the state now of each
+// entry it points to after the pointer.
+func (b *pageBuilder) marked(item Item, text string) string {
+	if len(item.PointsTo) == 0 {
+		return text
+	}
+	if b.byName == nil {
+		b.byName = itemNames(b.src.Items)
+	}
+	return MarkPointers(text, item, b.byName)
 }
 
 func (b *pageBuilder) line(style, text string) {
@@ -394,12 +407,13 @@ func StatusPage(src PageSource, name string, width int) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
+	state = b.marked(item, state)
 	if item.Kind == "area" {
 		purpose, err := recordSection(record, "Purpose")
 		if err != nil {
 			return Page{}, err
 		}
-		b.area(item, purpose, state)
+		b.area(item, b.marked(item, purpose), state)
 	} else {
 		history, err := recordSection(record, "History")
 		if err != nil {
@@ -590,14 +604,14 @@ const entryIndent = "      "
 // text in full, without the keys.
 func (b *pageBuilder) entry(item Item, q Question) {
 	b.header(raised{item, q})
-	b.body(q)
+	b.body(raised{item, q})
 }
 
 // whole adds an entry's text in full, part by part, and the keys that act
 // on it. No part is cut.
-func (b *pageBuilder) whole(q Question) {
-	b.body(q)
-	b.keys(q)
+func (b *pageBuilder) whole(r raised) {
+	b.body(r)
+	b.keys(r.q)
 }
 
 // keys adds the line that says which keys act on an entry.
@@ -622,9 +636,12 @@ func (b *pageBuilder) keys(q Question) {
 	b.indented("dim", entryIndent, text)
 }
 
-// body adds an entry's text in full, part by part. No part is cut.
-func (b *pageBuilder) body(q Question) {
+// body adds an entry's text in full, part by part, with the entries it
+// points to marked. No part is cut.
+func (b *pageBuilder) body(r raised) {
 	const in = entryIndent
+	q := r.q
+	q.Text, q.Because = b.marked(r.item, q.Text), b.marked(r.item, q.Because)
 	switch q.KindOf() {
 	case KindDecision:
 		b.indented("", in, "What: "+q.Text)
@@ -674,7 +691,7 @@ func (b *pageBuilder) decide(questions []raised) {
 	}
 	for _, r := range questions {
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 }
 
@@ -686,7 +703,7 @@ func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int)
 	b.heading("Acknowledge")
 	for _, r := range major {
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 	total := len(major) + normal
 	var text string
@@ -722,7 +739,7 @@ func (b *pageBuilder) try(trials []raised) {
 	b.heading("Try")
 	for _, r := range trials {
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 	if len(trials) == 0 {
 		b.text("dim", "Nothing waits for you to try.")
@@ -737,7 +754,7 @@ func (b *pageBuilder) later(normal []raised) {
 	b.heading("Decided without you")
 	for _, r := range normal {
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 }
 
@@ -786,7 +803,7 @@ func (b *pageBuilder) firstLine(name string) string {
 		return ""
 	}
 	line, _, _ := strings.Cut(state, "\n")
-	return strings.TrimSpace(line)
+	return b.marked(b.src.Items[name], strings.TrimSpace(line))
 }
 
 func (b *pageBuilder) item(item Item, state, history string) {
@@ -1019,7 +1036,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 			b.heading("Alerts")
 			for _, q := range alerts {
 				b.header(raised{area, q})
-				b.whole(q)
+				b.whole(raised{area, q})
 			}
 		}
 	}
