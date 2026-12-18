@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // RestoreDir is the folder, in bay's data folder, where restic writes a
@@ -131,7 +133,7 @@ func stateLocks(idx Index, dataDir string) map[string]string {
 	for _, c := range idx.State {
 		switch c.Name {
 		case "bay":
-			locks[c.Path] = filepath.Join(dataDir, "manifest.json.lock")
+			locks[c.Path] = manifest.WholeLockPath(filepath.Join(dataDir, "manifest.json"))
 		case "docket":
 			locks[c.Path] = filepath.Join(c.Path, ".lock")
 		}
@@ -172,7 +174,9 @@ func newerHere(idx Index, dataDir string, made time.Time) ([]string, error) {
 			// Bay's record is guarded by the refusal to restore over open
 			// bays, and is written by every bay command, including the
 			// restore itself.
-			skip = func(rel string) bool { return skipData(rel) || rel == "manifest.json" }
+			skip = func(rel string) bool {
+				return skipData(rel) || rel == "manifest.json" || strings.HasPrefix(rel, manifest.RecordDir+string(filepath.Separator))
+			}
 		}
 		files, err := newerFiles(p, made, skip, limit-len(out))
 		if err != nil {

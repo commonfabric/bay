@@ -800,13 +800,10 @@ func ensureV7Defaults(m *Manifest) {
 	}
 }
 
-// Load reads and parses a manifest file.
+// Load reads the manifest or the archive at path: from the record, when
+// its data folder has one, or else from the JSON file at path.
 func Load(path string) (*Manifest, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("reading manifest: %w", err)
-	}
-	return Parse(data)
+	return loadStore(path)
 }
 
 // LockedUpdate atomically loads the manifest, calls fn for modifications, and saves.
@@ -827,6 +824,9 @@ func LockedUpdateMaybe(path string, fn func(m *Manifest) (bool, error)) error {
 // LockedUpdateMaybeWithin is LockedUpdateMaybe that gives up with ErrLocked
 // when the lock is not free within wait. A wait of 0 has no limit.
 func LockedUpdateMaybeWithin(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
+	if s := storeFor(path); s.root != "" {
+		return s.updateAll(path, wait, fn)
+	}
 	return withLock(path, wait, func() error {
 		var m *Manifest
 		data, readErr := os.ReadFile(path)

@@ -78,6 +78,10 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 		fmt.Fprintln(w, "[OK] config valid")
 	}
 
+	if !checkRecord(w, bayPaths()) {
+		ok = false
+	}
+
 	// Check dock and bay paths in manifest.
 	m, loadErr := eng.LoadManifest()
 	if loadErr != nil {
@@ -532,4 +536,25 @@ func checkRunning(w io.Writer, sys running.System, home, dataDir string, now tim
 		fmt.Fprintf(w, "[OK] running: list of what runs saved %s ago\n", now.Sub(saved[len(saved)-1].Made).Round(time.Minute))
 	}
 	return ok
+}
+
+// checkRecord reports where bay's record is kept, and any problem with
+// its files or with moving it out of manifest.json.
+func checkRecord(w io.Writer, p config.Paths) bool {
+	if !manifest.HasRecord(p.ManifestFile) {
+		if why := recordMoveProblem(p); why != "" {
+			fmt.Fprintf(w, "[WARN] the record is still in manifest.json; the last try to move it: %s\n", why)
+			return false
+		}
+		fmt.Fprintln(w, "[INFO] the record is still in manifest.json; the next bay command moves it")
+		return true
+	}
+	problems := manifest.CheckRecord(p.ManifestFile)
+	for _, problem := range problems {
+		fmt.Fprintf(w, "[WARN] record: %s\n", problem)
+	}
+	if len(problems) == 0 {
+		fmt.Fprintf(w, "[OK] record in %s matches its schema\n", filepath.Join(p.DataDir, manifest.RecordDir))
+	}
+	return len(problems) == 0
 }
