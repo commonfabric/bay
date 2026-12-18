@@ -275,7 +275,8 @@ var lifecycle = func() map[string]Mark {
 //     or the primary bay has set no lifecycle state and docket's work
 //     state is running.
 //  5. Waits on something outside: the item's work state is held, or its
-//     primary bay is stacked on unmerged work.
+//     primary bay is stacked on unmerged work or waits for its area to
+//     review and merge it.
 //  6. Done and landing: the primary bay looks after an open PR, watches
 //     CI, has merged, or has nothing left to do.
 //  7. Idle when the item has a bay that exists, and no bay otherwise.
@@ -392,7 +393,8 @@ func Stand(item Item, f Facts) Standing {
 //     state that waits for the person, a session that has stopped and
 //     waits for input, or an agent out of quota.
 //  2. An agent is working: the bay is building, answering or fixing main.
-//  3. Waits on something outside: the bay is stacked on unmerged work.
+//  3. Waits on something outside: the bay is stacked on unmerged work or
+//     waits for its area to review and merge it.
 //  4. Done and landing: the bay looks after an open PR, watches CI, has
 //     merged, or has nothing left to do.
 //  5. For the primary bay when it has set no lifecycle state, the item's

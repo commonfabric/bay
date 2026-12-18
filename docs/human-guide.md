@@ -364,6 +364,7 @@ lifecycle state. `bay state pr` sets it, `bay state` prints it, and
 | 🐤 | `judging` | Waiting for you to judge the result |
 | ✋ | `trying` | Waiting for you to try something by hand |
 | 📚 | `stacked` | Stacked on unmerged work |
+| 🔎 | `review` | Built and waits for its area to review and merge it |
 | 🦚 | `pr` | Looking after an open PR |
 | 👀 | `ci` | Watching CI |
 | 🪻 | `merged` | Merged and doing follow-ups |
@@ -374,7 +375,7 @@ When `bay state` runs in a bay's pane, it sets that pane's state. A bay
 with several agents therefore has one state per agent pane, and its own
 state is worked out from them. The strongest state decides. A state that
 waits for you (judging, trying) comes first. Next is a state where an agent
-works (building, answering, main), then stacked, then the landing states
+works (building, answering, main), then stacked and review, then the landing states
 (pr, ci, merged, done). Of two equally strong, the pane with the lower
 surface number decides. `bay state collection-naming/agent` reads or sets
 one pane's state. A bay whose panes have no state shows the state set on
@@ -1572,7 +1573,7 @@ session:
   |------|---------|--------------|
   | orange `▶` | Needs you | A question or a trial waits. Or, on an item with no hold: a bay's session set its lifecycle state to `judging` or `trying`, a bay's session stopped and waits for input (bay marks its pane or window as waiting, or it rang the terminal bell), or a Claude session in a bay is out of quota (its conversation ends in Claude's notice that the login hit a usage limit, and the limit has not reset yet) |
   | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
-  | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` |
+  | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` or `review` |
   | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
   | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
   | dim `▷` | No bay | Nobody has started it: yours to start |
@@ -1627,6 +1628,7 @@ session:
   | `› hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
   | dim `(paused)` | The item's level, when it is not front |
   | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
+  | yellow `⇡2` on an area's row | Two goals whose nearest area this is are built and wait for the area to review and merge them: their first bay is in the `review` state. The area's status page names them under Review |
   | dim `◇3 □2` on an area's row | The area holds three ideas and two paused items. The list shows them only at more levels (`a`) |
   | yellow `↻2` on an area's row | Two of the area's ideas and paused items are due for review on its status page |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |

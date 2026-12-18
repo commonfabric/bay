@@ -594,7 +594,7 @@ func (s *Sidebar) rebuild() {
 // the levels and the folds show them.
 func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 	facts := s.Facts()
-	loads := AreaLoads(s.items, s.remindAt)
+	loads := AreaLoads(s.items, facts, s.remindAt)
 	var walk func(parent string, depth int, inArea bool) ([]Row, Tally)
 	walk = func(parent string, depth int, inArea bool) ([]Row, Tally) {
 		var out []Row
@@ -2635,21 +2635,26 @@ const (
 )
 
 // The marks after an area's name for the goals it holds: how many front
-// goals it holds when they are over FrontLimit, then its ideas and paused
-// items, and how many of those are due for review.
+// goals it holds when they are over FrontLimit, how many are built and wait
+// for the area to review and merge them, then its ideas and paused items,
+// and how many of those are due for review.
 const (
+	LandMark   = "⇡"
 	IdeaMark   = "◇"
 	PausedMark = "□"
 	DueMark    = "↻"
 )
 
-// loadSpans draws an area's load: 9/7 when it holds nine front goals, then
-// ◇3 for three ideas, □2 for two paused items, and ↻1 for one of them due
-// for review.
+// loadSpans draws an area's load: 9/7 when it holds nine front goals, ⇡2
+// for two goals built and waiting for the area's review, then ◇3 for three
+// ideas, □2 for two paused items, and ↻1 for one of them due for review.
 func loadSpans(l AreaLoad) []Span {
 	var spans []Span
 	if l.Over() {
 		spans = append(spans, Span{fmt.Sprintf(" %d/%d", l.Front, FrontLimit), "blocking"})
+	}
+	if l.Review > 0 {
+		spans = append(spans, Span{fmt.Sprintf(" %s%d", LandMark, l.Review), "question"})
 	}
 	if l.Ideas > 0 {
 		spans = append(spans, Span{fmt.Sprintf(" %s%d", IdeaMark, l.Ideas), "dim"})
@@ -2756,6 +2761,7 @@ func OtherLegend() []Line {
 		entry(Span{"› hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
 		entry(Span{"(paused)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"⌄ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
+		entry(Span{"⌄ area " + LandMark + "2", "question"}, "two built, waiting for the area to land them"),
 		entry(Span{"⌄ area " + IdeaMark + "3 " + PausedMark + "2", "dim"}, "three ideas and two paused items in it"),
 		entry(Span{"⌄ area " + DueMark + "2", "question"}, "two of them are due for review; see s"),
 		entry(Span{ClosingMark + " item  3 files", "dim"}, "closing: closed, and a bay is left; why"),

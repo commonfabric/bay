@@ -1366,14 +1366,18 @@ func (b *pageBuilder) review(area Item) {
 	if area.Name == RootItem {
 		return
 	}
-	load := AreaLoads(b.src.Items, b.src.Now)[area.Name]
-	if load.Ideas+load.Paused == 0 && !load.Over() {
+	load := AreaLoads(b.src.Items, b.src.Facts, b.src.Now)[area.Name]
+	if load.Ideas+load.Paused+load.Review == 0 && !load.Over() {
 		return
 	}
 	b.heading("Review")
 	if load.Over() {
 		b.text("blocking", fmt.Sprintf("%d front goals, over the limit of %d. Pause one (> in the list), make one "+
 			"an idea, or drop one.", load.Front, FrontLimit))
+	}
+	if waiting := WaitingToLand(b.src.Items, b.src.Facts, area.Name); len(waiting) > 0 {
+		b.text("question", fmt.Sprintf("%s built and waiting for this area to review and merge: %s.",
+			plural(len(waiting), "goal", "goals"), list(waiting)))
 	}
 	if load.Ideas+load.Paused == 0 {
 		return
