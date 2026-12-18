@@ -105,7 +105,8 @@ func newestCodexRollouts(root string, limit int) ([]string, error) {
 }
 
 // parseCodexRollout returns the last rate_limits reading in one Codex
-// rollout JSONL file.
+// rollout JSONL file, dated by that entry's timestamp (or the file's
+// modification time when the entry carries no timestamp).
 func parseCodexRollout(path, login string, now time.Time) (Reading, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -113,7 +114,13 @@ func parseCodexRollout(path, login string, now time.Time) (Reading, error) {
 	}
 	defer f.Close()
 
+	var modTime time.Time
+	if info, err := f.Stat(); err == nil {
+		modTime = info.ModTime()
+	}
+
 	var last *codexRateLimits
+	var lastTS time.Time
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
@@ -127,12 +134,34 @@ func parseCodexRollout(path, login string, now time.Time) (Reading, error) {
 		}
 		if entry.Payload.RateLimits.Primary != nil || entry.Payload.RateLimits.Secondary != nil {
 			last = entry.Payload.RateLimits
+			lastTS = parseCodexTimestamp(entry.Timestamp)
 		}
 	}
 	if last == nil {
 		return Reading{}, ErrNoReading
 	}
-	return readingFromCodexLimits(last, login, now)
+	readAt := lastTS
+	if readAt.IsZero() {
+		readAt = modTime
+	}
+	if readAt.IsZero() {
+		readAt = now
+	}
+	return readingFromCodexLimits(last, login, readAt, now)
+}
+
+func parseCodexTimestamp(s string) time.Time {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t
+	}
+	return time.Time{}
 }
 
 func containsRateLimits(line []byte) bool {
@@ -140,8 +169,11 @@ func containsRateLimits(line []byte) bool {
 }
 
 // readingFromCodexLimits picks the weekly window (largest WindowMinutes),
-// or a shorter active window if it is already at or above FullAt.
-func readingFromCodexLimits(rl *codexRateLimits, login string, now time.Time) (Reading, error) {
+// or a shorter active window only when the weekly window is still below
+// FullAt and the shorter window is at or above FullAt (or reached). A
+// full shorter window never hides a weekly window that is already at or
+// above FullAt.
+func readingFromCodexLimits(rl *codexRateLimits, login string, readAt, now time.Time) (Reading, error) {
 	var windows []*codexWindow
 	if rl.Primary != nil && rl.Primary.ResetsAt > 0 {
 		windows = append(windows, rl.Primary)
@@ -152,30 +184,79 @@ func readingFromCodexLimits(rl *codexRateLimits, login string, now time.Time) (R
 	if len(windows) == 0 {
 		return Reading{}, ErrNoReading
 	}
-	chosen := windows[0]
+	weekly := windows[0]
 	for _, w := range windows[1:] {
-		if w.WindowMinutes > chosen.WindowMinutes {
-			chosen = w
+		if w.WindowMinutes > weekly.WindowMinutes {
+			weekly = w
 		}
 	}
-	reached := rl.RateLimitReachedType != nil && *rl.RateLimitReachedType != ""
-	for _, w := range windows {
-		resets := time.Unix(w.ResetsAt, 0)
-		if now.Before(resets) && (w.UsedPercent >= FullAt || reached) && w.UsedPercent > chosen.UsedPercent {
-			chosen = w
-		}
+	weeklyResets := time.Unix(weekly.ResetsAt, 0)
+	weeklyUsed := clampPercent(weekly.UsedPercent)
+	if !now.Before(weeklyResets) {
+		weeklyUsed = 0
 	}
-	used := clampPercent(chosen.UsedPercent)
-	resets := time.Unix(chosen.ResetsAt, 0)
-	if reached && now.Before(resets) {
-		used = 100
+
+	reachedType := ""
+	if rl.RateLimitReachedType != nil {
+		reachedType = strings.TrimSpace(*rl.RateLimitReachedType)
+	}
+
+	chosen := weekly
+	chosenUsed := weeklyUsed
+	chosenResets := weeklyResets
+
+	if weeklyUsed < FullAt {
+		for _, w := range windows {
+			if w == weekly {
+				continue
+			}
+			wResets := time.Unix(w.ResetsAt, 0)
+			if !now.Before(wResets) {
+				continue
+			}
+			wUsed := clampPercent(w.UsedPercent)
+			if wUsed >= FullAt && wUsed > chosenUsed {
+				chosen = w
+				chosenUsed = wUsed
+				chosenResets = wResets
+			}
+		}
+		// When a limit was reached while the weekly window is below FullAt,
+		// clamp the active shorter window if one exists rather than falsely
+		// clamping the weekly window until next week.
+		if reachedType != "" && chosen == weekly {
+			var activeShort *codexWindow
+			for _, w := range windows {
+				if w != weekly && now.Before(time.Unix(w.ResetsAt, 0)) {
+					if activeShort == nil || w.UsedPercent > activeShort.UsedPercent {
+						activeShort = w
+					}
+				}
+			}
+			if activeShort != nil {
+				chosen = activeShort
+				chosenUsed = 100
+				chosenResets = time.Unix(activeShort.ResetsAt, 0)
+			} else if now.Before(weeklyResets) {
+				chosenUsed = 100
+			}
+		}
+	} else if reachedType != "" && len(windows) == 1 && now.Before(weeklyResets) {
+		chosenUsed = 100
+	}
+
+	// Preserve raw UsedPercent on Reading so UsedAt(now) computes 0 after reset
+	// while keeping the stored figure intact.
+	storedUsed := clampPercent(chosen.UsedPercent)
+	if chosenUsed == 100 && now.Before(chosenResets) {
+		storedUsed = 100
 	}
 	return Reading{
 		Program:     "codex",
 		Login:       login,
-		UsedPercent: used,
-		ResetsAt:    resets,
-		ReadAt:      now,
+		UsedPercent: storedUsed,
+		ResetsAt:    chosenResets,
+		ReadAt:      readAt,
 		Source:      "session",
 	}, nil
 }

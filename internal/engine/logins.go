@@ -17,17 +17,22 @@ import (
 
 // chooseAgentAndAccount picks the agent and login to start when no
 // --account was given. When explicitAgent is false and every login of
-// agentName's program is at or above quota.FullAt, it checks the
-// configured fallback_agents in order and uses the first one with a login
-// below quota.FullAt (skipping any that cannot take a prompt when
-// needPrompt is true). Otherwise it stays on agentName and chooses among
-// that program's logins when it has two or more.
+// agentName's program has a reading at or above quota.FullAt, it checks
+// the configured fallback_agents in order and uses the first one with a
+// login below quota.FullAt (skipping any that cannot take a prompt when
+// needPrompt is true). Otherwise it stays on agentName, choosing among
+// that program's logins when it has two or more, and returning "" when
+// the program has fewer than two logins so the agent keeps whatever the
+// tmux server's environment has.
 func (e *Engine) chooseAgentAndAccount(dockName, agentName string, explicitAgent, needPrompt bool) (string, string) {
 	if e.Logins == nil || agentName == "" {
 		return agentName, ""
 	}
 	program := e.Config.AgentProgram(agentName)
 	cands := LoginCandidates(e.Config, program)
+	if len(cands) == 0 {
+		return agentName, ""
+	}
 	var fallbacks []string
 	if !explicitAgent {
 		for _, fb := range e.Config.ResolvedFallbackAgents(dockName, agentName) {
@@ -37,14 +42,8 @@ func (e *Engine) chooseAgentAndAccount(dockName, agentName string, explicitAgent
 			fallbacks = append(fallbacks, fb)
 		}
 	}
-	if len(cands) == 0 {
-		if fbAgent, fbAccount, ok := e.chooseFallback(program, fallbacks, nil); ok {
-			return fbAgent, fbAccount
-		}
-		return agentName, ""
-	}
 	if len(cands) < 2 && len(fallbacks) == 0 {
-		return agentName, cands[0].Account
+		return agentName, ""
 	}
 	ch, ok := e.Logins.Choose(context.Background(), cands)
 	if !ok {
@@ -52,18 +51,19 @@ func (e *Engine) chooseAgentAndAccount(dockName, agentName string, explicitAgent
 	}
 	now := time.Now()
 	if len(fallbacks) > 0 && ch.Reading.UsedAt(now) >= quota.FullAt {
-		if fbAgent, fbAccount, switched := e.chooseFallback(program, fallbacks, &ch); switched {
+		if fbAgent, fbAccount, switched := e.chooseFallback(program, fallbacks); switched {
 			return fbAgent, fbAccount
 		}
 	}
-	if len(cands) > 1 {
-		fmt.Fprintf(e.stderr(), "bay: starting the agent under %s (%s)\n",
-			describeLogin(ch.Account), describeReading(ch.Reading, now))
+	if len(cands) < 2 {
+		return agentName, ""
 	}
+	fmt.Fprintf(e.stderr(), "bay: starting the agent under %s (%s)\n",
+		describeLogin(ch.Account), describeReading(ch.Reading, now))
 	return agentName, ch.Account
 }
 
-func (e *Engine) chooseFallback(primaryProgram string, fallbacks []string, primaryChoice *quota.Choice) (string, string, bool) {
+func (e *Engine) chooseFallback(primaryProgram string, fallbacks []string) (string, string, bool) {
 	now := time.Now()
 	seen := map[string]bool{primaryProgram: true}
 	for _, fb := range fallbacks {
@@ -80,14 +80,13 @@ func (e *Engine) chooseFallback(primaryProgram string, fallbacks []string, prima
 		if !ok || ch.Reading.UsedAt(now) >= quota.FullAt {
 			continue
 		}
-		if primaryChoice != nil {
-			fmt.Fprintf(e.stderr(), "bay: all %s logins are at %.0f%%+ weekly quota; starting %s under %s (%s)\n",
-				primaryProgram, quota.FullAt, fb, describeLogin(ch.Account), describeReading(ch.Reading, now))
-		} else {
-			fmt.Fprintf(e.stderr(), "bay: no %s logins found; starting %s under %s (%s)\n",
-				primaryProgram, fb, describeLogin(ch.Account), describeReading(ch.Reading, now))
+		account := ch.Account
+		if len(cands) < 2 {
+			account = ""
 		}
-		return fb, ch.Account, true
+		fmt.Fprintf(e.stderr(), "bay: all %s logins are at %.0f%%+ weekly quota; starting %s under %s (%s)\n",
+			primaryProgram, quota.FullAt, fb, describeLogin(account), describeReading(ch.Reading, now))
+		return fb, account, true
 	}
 	return "", "", false
 }

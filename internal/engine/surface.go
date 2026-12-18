@@ -171,8 +171,13 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		return err
 	}
 	// A resumed conversation stays with the login it was kept under.
-	if opts.Account == "" && !opts.Resume && surfaceType == manifest.SurfaceTypeAgent {
-		agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback, opts.Prompt != "")
+	if surfaceType == manifest.SurfaceTypeAgent {
+		if err := e.validateAgentName(agent); err != nil {
+			return err
+		}
+		if opts.Account == "" && !opts.Resume {
+			agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback, opts.Prompt != "")
+		}
 	}
 	m, err := e.LoadManifest()
 	if err != nil {

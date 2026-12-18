@@ -109,6 +109,7 @@ func RequestAntigravity(ctx context.Context, login string) (Reading, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "agy", "usage", "--json")
 	cmd.Dir = os.TempDir()
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	r, perr := ParseAntigravityUsage(out, login, time.Now())
 	if perr == nil {

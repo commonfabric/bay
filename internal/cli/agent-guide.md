@@ -1409,11 +1409,10 @@ Without `--account`, an agent whose program has two or more logins (the
 configured accounts for that program, plus its default folder when no
 account names it) starts under the login bay chooses: of the logins
 under 90% of their weekly quota used, the one whose quota resets
-soonest; when all are at 90% or more, the one least used. Without
-`--agent` either, if every login of the default agent's program is at
-90% or more, bay falls back to the first agent in `fallback_agents`
-(top-level or per-dock; defaults to other installed built-in agents, or
-`[]` to disable) that has a login under 90% used. A restored pane keeps
+soonest; when all are at 90% or more, the one least used. Without `--agent` either, if every login of the default agent's program
+is at 90% or more, bay falls back to the first agent in
+`fallback_agents` (configured top-level or per-dock; off when unset)
+that has a login under 90% used. A restored pane keeps
 its agent and login. With one login and no fallback, or no usage reading
 for the primary program, the agent keeps what the tmux server's
 environment has: normally no such variable, so the program's default

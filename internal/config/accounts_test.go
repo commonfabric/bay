@@ -117,6 +117,11 @@ fallback_agents = []
 	if disabled := c.ResolvedFallbackAgents("disabled", "opus"); len(disabled) != 0 {
 		t.Errorf("ResolvedFallbackAgents(disabled) = %v, want empty", disabled)
 	}
+	// Omitting fallback_agents disables fallback (opt-in only).
+	c.FallbackAgents = nil
+	if unset := c.ResolvedFallbackAgents("labs", "opus"); len(unset) != 0 {
+		t.Errorf("ResolvedFallbackAgents(unset) = %v, want empty", unset)
+	}
 
 	c.FallbackAgents = []string{"nonexistent"}
 	if errs := strings.Join(c.Validate(), "\n"); !strings.Contains(errs, `fallback_agents entry "nonexistent"`) {
