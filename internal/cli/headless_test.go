@@ -30,6 +30,7 @@ var headlessHelper struct {
 func runHeadlessFixture() {
 	dir := os.Getenv("BAY_HEADLESS_TEST_DIR")
 	if dir != "" && len(os.Args) > 1 {
+		recordMoves = false
 		args := os.Args[1:]
 		switch args[0] {
 		case "__headless_cli":

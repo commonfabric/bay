@@ -255,7 +255,7 @@ type bayWindows struct {
 
 func (b *bayWindows) load() map[string][]string {
 	file := bayPaths().ManifestFile
-	info, err := os.Stat(file)
+	changed, err := manifest.ChangedAt(file)
 	if err != nil {
 		return nil
 	}
@@ -263,7 +263,7 @@ func (b *bayWindows) load() map[string][]string {
 	if saved, err := running.SavedLists(bayPaths().DataDir); err == nil && len(saved) > 0 {
 		listFile = saved[len(saved)-1].Path
 	}
-	if b.windows != nil && info.ModTime().Equal(b.read) && listFile == b.list {
+	if b.windows != nil && changed.Equal(b.read) && listFile == b.list {
 		return b.windows
 	}
 	m, err := manifest.Load(file)
@@ -275,7 +275,7 @@ func (b *bayWindows) load() map[string][]string {
 		list, _ = running.Load(listFile)
 	}
 	b.list = listFile
-	b.read, b.windows, b.states = info.ModTime(), map[string][]string{}, map[string]string{}
+	b.read, b.windows, b.states = changed, map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
 	b.agents = map[string][]agentPane{}
 	for _, dock := range m.Docks {
@@ -1684,15 +1684,15 @@ type bayLinkWatch struct {
 // changed reads the manifest when its file has changed and reports whether
 // its links differ from those of the last call.
 func (w *bayLinkWatch) changed() bool {
-	info, err := os.Stat(w.path)
-	if err != nil || info.ModTime().Equal(w.read) {
+	changed, err := manifest.ChangedAt(w.path)
+	if err != nil || changed.Equal(w.read) {
 		return false
 	}
 	m, err := manifest.Load(w.path)
 	if err != nil {
 		return false
 	}
-	w.read = info.ModTime()
+	w.read = changed
 	var b strings.Builder
 	for _, l := range docket.BayLinksFromManifest(m) {
 		b.WriteString(l.Ref + "\t" + l.Item + "\t" + l.Role + "\n")

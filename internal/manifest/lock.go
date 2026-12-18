@@ -32,11 +32,16 @@ func withLock(path string, wait time.Duration, fn func() error) error {
 }
 
 func lockFile(path string, wait time.Duration) (func(), error) {
+	return lockFileHow(path, wait, syscall.LOCK_EX)
+}
+
+// lockFileHow takes the lock on the file at path, exclusive or shared as
+// how says (syscall.LOCK_EX or LOCK_SH).
+func lockFileHow(path string, wait time.Duration, how int) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	how := syscall.LOCK_EX
 	if wait > 0 {
 		how |= syscall.LOCK_NB
 	}

@@ -246,6 +246,15 @@ Important invariants:
   comes from the filesystem on every display. PR is looked up via `gh pr
   view` once and cached. Merged is set to true automatically when bay
   detects a merge.
+- Bay's record of docks and bays is a folder of JSON files,
+  `~/.local/share/bay/record/`: `docks/<dock>/dock.json`, one
+  `docks/<dock>/bays/<id>.json` for each bay, `docks/<dock>/state.json`
+  for tmux ids and other running state, and `docks/<dock>/closed.json` for
+  closed bays. `record/schema.json` says what each field means. Read it
+  with `bay show --json` or `bay ls --json` rather than the files. The
+  record replaced `manifest.json`, which now holds a notice that is not
+  JSON. The first bay command that finds no older bay program running
+  moves the record.
 - Bay does not generate config files into worktrees. Bay awareness
   comes from a `CLAUDE.md` in the worktree directory (an ancestor of
   every bay); project instructions go in the repo's own files.
@@ -1889,7 +1898,10 @@ summarizer health: it warns after three consecutive summarizer failures,
 with the last error. It also warns when bay cannot tell whether a dock's
 session is its own, or cannot read tmux's panes, and so leaves the records of
 closed panes in place, and when a dock's tmux session is not the one bay
-recorded. If bay descriptions stop appearing, run this first.
+recorded. It says whether the record has moved out of `manifest.json`,
+why not if not (such as an older bay program that still runs), and any
+file or field of the record that its schema does not name. If bay
+descriptions stop appearing, run this first.
 
 #### `bay prepare [id] [--wait] [--timeout DURATION] [--log] [--follow] [--retry] [--kill]`
 
