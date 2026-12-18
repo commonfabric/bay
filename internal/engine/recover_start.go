@@ -129,7 +129,17 @@ func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pa
 // when target is nil, with the agent's resume_args.
 func (e *Engine) agentLine(dock, agentName, account, cwd string, target *resumeTarget, m *manifest.Manifest) (string, error) {
 	agentArgs, launchArgs := e.resolvedAgentArgs(dock, agentName, m)
-	agentArgs = append(slices.Clip(agentArgs), e.loginArgs(agentName, account, cwd)...)
+	login := e.loginArgs(agentName, account, cwd)
+	if target != nil && target.login != "" {
+		// A resumed conversation shares the memories of the login and
+		// the folder it ran in.
+		folder := cwd
+		if target.folder != "" {
+			folder = target.folder
+		}
+		login = e.folderLoginArgs(agentName, target.login, target.login, folder)
+	}
+	agentArgs = append(slices.Clip(agentArgs), login...)
 	var cmd string
 	var err error
 	if target == nil {

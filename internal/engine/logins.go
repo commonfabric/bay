@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -85,16 +86,26 @@ func LoginCandidates(cfg *config.Config, program string) []quota.Candidate {
 // folder, so that every login shares them. A failure is a warning; the
 // agent starts all the same, with its login's own memories.
 func (e *Engine) loginArgs(agentName, account, cwd string) []string {
-	if e.SharedMemory == nil || account == "" || e.Config.AgentProgram(agentName) != "claude" {
+	if account == "" {
 		return nil
 	}
 	program, dir, ok := e.Config.AccountFolder(account)
 	if !ok || program != "claude" {
 		return nil
 	}
-	mem, err := e.SharedMemory(dir, config.ProgramDefaultFolder("claude"), cwd)
+	return e.folderLoginArgs(agentName, dir, account, cwd)
+}
+
+// folderLoginArgs is loginArgs for the Claude login kept in dir, named
+// name in a warning. The standard login gets none.
+func (e *Engine) folderLoginArgs(agentName, dir, name, cwd string) []string {
+	main := config.ProgramDefaultFolder("claude")
+	if e.SharedMemory == nil || dir == "" || e.Config.AgentProgram(agentName) != "claude" || filepath.Clean(dir) == main {
+		return nil
+	}
+	mem, err := e.SharedMemory(dir, main, cwd)
 	if err != nil {
-		fmt.Fprintf(e.stderr(), "bay: warning: login %s does not share memories: %v\n", account, err)
+		fmt.Fprintf(e.stderr(), "bay: warning: login %s does not share memories: %v\n", name, err)
 		return nil
 	}
 	if mem == "" {
