@@ -1962,6 +1962,11 @@ moving windows. Those would act on the view's own sessions, so on the
 right side they show a message instead. The view copies your prefix keys
 each time `bay docket view` starts.
 
+The mouse works on the right side as in any tmux pane, with your own mouse
+bindings: a click selects the pane under it, and drags and the wheel act as
+they do elsewhere. The view copies these bindings from tmux's root table
+when it starts, and leaves out those that act on a session or a client.
+
 Bay manages its docks' sessions and windows itself. It does not handle
 tmux sessions made by hand to share a dock's windows (`tmux new-session
 -t`): bay's window commands act on the dock's own session.
