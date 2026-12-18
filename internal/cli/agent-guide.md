@@ -1802,7 +1802,9 @@ The monitor saves a list of what runs in each tmux pane every 5 minutes
 in `<data>/running/<time>.json`, keeps the last 12 and the newest one made
 before the tmux server started, and the hourly backup copies them. After
 the server starts again it saves none until a pane of a bay runs, if the
-last list named one. `save` saves one now and prints its path. `show` prints the
+last list named one. A pane counts as a bay's only while it is in its
+dock's session. No list is saved when tmux cannot say when its server
+started. `save` saves one now and prints its path. `show` prints the
 newest: one row for each pane that runs an agent (`--all`: every pane).
 Each agent's conversation is found from its program's own files: Claude's
 `<login>/sessions/<pid>.json`, and the conversation file that Codex or

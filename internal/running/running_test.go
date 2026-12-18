@@ -267,6 +267,25 @@ func TestBuild_LinkedWindow(t *testing.T) {
 	}
 }
 
+// A pane of a new tmux server that has the ID of a bay's pane, but is
+// not in the bay's dock session, is not the bay's.
+func TestBuild_PaneIDOfAnEarlierServer(t *testing.T) {
+	sys := &fakeSys{procs: []occupant.Process{proc(100, 1, "zsh", t0)}}
+	m := manifest.New()
+	m.Docks = []manifest.Dock{{Name: "bay", Bays: []manifest.Bay{
+		{ID: "b9", Surfaces: []manifest.Surface{{Name: "agent", Tmux: &manifest.TmuxAttrs{PaneID: "%1"}}}},
+	}}}
+	list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []tmux.PaneRow{
+		row("0", "@1", "%1", 100, "/w"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := list.Panes[0]; p.Bay != "" || list.NamesBays() {
+		t.Errorf("the new server's pane is named as the bay's: %+v", p)
+	}
+}
+
 // TestBuild_AntigravityIdle finds an agy conversation that the process
 // does not hold open by its workspace folder, among the conversations
 // changed since the process started.

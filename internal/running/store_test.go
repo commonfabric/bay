@@ -8,8 +8,9 @@ import (
 	"time"
 )
 
+// listAt is a list made at t, on a tmux server started a day before t0.
 func listAt(t time.Time) *List {
-	return &List{Version: Version, Made: t.UTC().Format(time.RFC3339), Panes: []Pane{{PaneID: "%1"}}}
+	return &List{Version: Version, Made: t.UTC().Format(time.RFC3339), ServerStarted: t0.Add(-24 * time.Hour).Format(time.RFC3339), Panes: []Pane{{PaneID: "%1"}}}
 }
 
 func TestSave_KeepsTheNewest(t *testing.T) {
@@ -104,6 +105,26 @@ func TestSave_KeepsTheListBeforeTheServer(t *testing.T) {
 	}
 	if len(saved) != 13 || !saved[0].Made.Equal(t0.Add(2*Interval)) || !saved[1].Made.After(server) {
 		t.Fatalf("saved lists: %d, first %v, second %v", len(saved), saved[0].Made, saved[1].Made)
+	}
+}
+
+// A list that does not say when the tmux server started removes no
+// saved list: it cannot tell which one recovery needs.
+func TestSave_UnknownServerRemovesNone(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 3 {
+		if _, err := Save(dir, listAt(t0.Add(time.Duration(i)*Interval)), 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := listAt(t0.Add(3 * Interval))
+	l.ServerStarted = ""
+	if _, err := Save(dir, l, 2); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := SavedLists(dir)
+	if err != nil || len(saved) != 3 {
+		t.Fatalf("saved lists: %+v, %v", saved, err)
 	}
 }
 

@@ -2757,7 +2757,10 @@ minutes, in the `running` folder of bay's data folder, and keeps the
 last 12. It also keeps the newest list made before the tmux server
 started, which is the one `bay recover` reads, however many lists are
 made after it. After the tmux server starts again, the monitor saves no
-list until a pane of a bay runs again, if the last list named one. For each pane the list names its tmux session, window, layout
+list until a pane of a bay runs again, if the last list named one. A
+pane counts as a bay's only while it is in its dock's tmux session. If
+tmux cannot say when its server started, the monitor saves no list.
+For each pane the list names its tmux session, window, layout
 and folder, its dock, bay and pane name in bay, the bay's docket item,
 and the agent that runs in it: its program, the login it runs under, and
 the conversation it holds. It lists an agent started by hand in a shell

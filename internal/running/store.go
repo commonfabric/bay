@@ -89,15 +89,16 @@ func Save(dataDir string, l *List, keep int) (string, error) {
 }
 
 // prunable returns the saved lists, oldest first, that are beyond the
-// newest keep, without the newest list made before server. A zero server
-// protects none.
+// newest keep, without the newest list made before server. With a zero
+// server, when the tmux server's start is not known, it returns none.
 func prunable(saved []Saved, keep int, server time.Time) []Saved {
+	if server.IsZero() {
+		return nil
+	}
 	protect := -1
-	if !server.IsZero() {
-		for i, s := range saved {
-			if s.Made.Before(server) {
-				protect = i
-			}
+	for i, s := range saved {
+		if s.Made.Before(server) {
+			protect = i
 		}
 	}
 	var out []Saved
