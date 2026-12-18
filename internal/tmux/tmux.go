@@ -94,6 +94,13 @@ type Interface interface {
 	// ListAllPanes lists every pane of the server. A server that cannot be
 	// asked, or is not running, is an error.
 	ListAllPanes() ([]Pane, error)
+	// ListPaneRows lists every pane of the server with its session,
+	// window and folder, in one tmux command. A server that cannot be
+	// asked, or is not running, is an error.
+	ListPaneRows() ([]PaneRow, error)
+	// ServerStarted returns when the tmux server started. It is an error
+	// when no server runs.
+	ServerStarted() (time.Time, error)
 	// PaneSnapshot reads every pane and every session's identity marker
 	// in one tmux command, so that all of it comes from one server at one
 	// moment. It returns an error, and no snapshot, when tmux did not
@@ -209,6 +216,20 @@ type PaneSnapshot struct {
 	Unclear map[string]string
 	// Live has the IDs of the panes, in any session, whose process runs.
 	Live map[string]bool
+}
+
+// PaneRow is one pane as ListPaneRows reports it.
+type PaneRow struct {
+	Session    string
+	WindowID   string
+	WindowName string
+	// Layout is the window's layout string, as select-layout takes it.
+	Layout string
+	PaneID string
+	PID    int
+	Dead   bool
+	// Folder is the current folder of the pane's foreground program.
+	Folder string
 }
 
 // CurrentPane is the pane that the calling process runs in.

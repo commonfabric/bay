@@ -33,6 +33,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -57,6 +58,11 @@ const (
 	// dispatch rounds (~5 minutes at the default interval). See
 	// docs/design/auto-descriptions.md.
 	DescribeCheckCycles = 100
+
+	// RunningCheckCycles is how many check cycles between checks of
+	// whether the list of what runs in each pane is due (~1 minute at the
+	// default interval).
+	RunningCheckCycles = 20
 
 	// describeMinInterval is the base cadence for re-describing a bay: the
 	// floor when the user has touched it since the last run, and the
@@ -463,6 +469,10 @@ func (m *Monitor) CheckOnce() error {
 		}
 	}
 
+	if m.engine != nil && m.cycle%RunningCheckCycles == 0 {
+		m.dispatchRunningIfDue(time.Now())
+	}
+
 	// Auto-description dispatch (detached workers; reads mf, never
 	// mutates it here — the workers update the manifest themselves).
 	// Reload config first so enabling the backstop (e.g. via `bay setup`)
@@ -474,6 +484,17 @@ func (m *Monitor) CheckOnce() error {
 	}
 
 	return nil
+}
+
+// dispatchRunningIfDue starts a save of the list of what runs in each pane
+// when the newest saved list is running.Interval old.
+func (m *Monitor) dispatchRunningIfDue(now time.Time) {
+	if m.manifestPath == "" {
+		return
+	}
+	if running.Due(filepath.Dir(m.manifestPath), now, running.Interval) {
+		_ = m.engine.DispatchRunningWorker()
+	}
 }
 
 // dispatchBackupIfDue starts a copy of bay's state when a repository is

@@ -16,37 +16,35 @@ func (e *Engine) DispatchDescribeWorker(dockName, bayID string) error {
 	if bayID == "" {
 		return fmt.Errorf("bay is required")
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("finding executable: %w", err)
-	}
+	return e.dispatchWorker("describe-worker", "--dock", dockName, "--bay", bayID)
+}
 
-	args := []string{}
-	if e.configPath != "" {
-		args = append(args, "--config", e.configPath)
-	}
-	args = append(args, "describe-worker", "--dock", dockName, "--bay", bayID)
-	startWorker := e.startWorker
-	if startWorker == nil {
-		startWorker = startWorkerProcess
-	}
-	return startWorker(exe, args)
+// DispatchRunningWorker starts a detached `bay running save --scheduled`,
+// which saves the list of what runs in each pane.
+func (e *Engine) DispatchRunningWorker() error {
+	return e.dispatchWorker("running", "save", "--scheduled")
 }
 
 // DispatchBackupWorker starts a detached `bay backup --scheduled`.
 func (e *Engine) DispatchBackupWorker() error {
+	return e.dispatchWorker("backup", "--scheduled")
+}
+
+// dispatchWorker starts this bay program, detached, with args, under the
+// engine's config file.
+func (e *Engine) dispatchWorker(args ...string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("finding executable: %w", err)
 	}
-	args := []string{}
+	var full []string
 	if e.configPath != "" {
-		args = append(args, "--config", e.configPath)
+		full = append(full, "--config", e.configPath)
 	}
-	args = append(args, "backup", "--scheduled")
+	full = append(full, args...)
 	startWorker := e.startWorker
 	if startWorker == nil {
 		startWorker = startWorkerProcess
 	}
-	return startWorker(exe, args)
+	return startWorker(exe, full)
 }

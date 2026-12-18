@@ -1062,6 +1062,9 @@ replaced. The copy holds:
 - docket's state folder;
 - the Claude and Codex conversations of open bays, so their agents can
   resume;
+- the lists of what runs in each pane (see "What runs in each pane"
+  below), and the Codex and Antigravity conversations that the newest
+  list names;
 - for each open bay, the work that its origin's default branch does not
   hold: its other commits and the changes to its files. Files that git
   ignores are left out. A commit pushed to a branch is still copied,
@@ -2089,6 +2092,8 @@ bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--fo
                                             # put a copy back on a new machine
 bay quota [--refresh] [--json]              # each login's weekly usage, and the login bay would choose
 bay quota statusline                        # Claude's status line command: save the usage it reports
+bay running save                            # save a list of what runs in each pane now
+bay running show [--all] [--json]           # show the newest saved list
 bay monitor start|stop|status               # manage background monitor
 bay prepare [id]                            # show a bay's prepare steps and their status
 bay prepare [id] --wait [--timeout 5m]      # wait until the steps finish
@@ -2681,6 +2686,47 @@ monitor and prints `tmux attach` commands.
 Recovery is idempotent -- run it multiple times safely. It detects and
 reuses existing tmux state. Panes with live foreground processes are
 left alone.
+
+### What runs in each pane
+
+Bay's monitor saves a list of what runs in each tmux pane every 5
+minutes, in the `running` folder of bay's data folder, and keeps the
+last 12. It also keeps the newest list made before the tmux server
+started, which is the one `bay recover` reads, however many lists are
+made after it. After the tmux server starts again, the monitor saves no
+list until a pane of a bay runs again, if the last list named one. For each pane the list names its tmux session, window, layout
+and folder, its dock, bay and pane name in bay, the bay's docket item,
+and the agent that runs in it: its program, the login it runs under, and
+the conversation it holds. It lists an agent started by hand in a shell
+pane, such as one started with a second Claude login, as well as one bay
+started.
+A pane whose window several sessions show, such as a bay's window in
+the docket view, is listed once, under its dock's session.
+
+Bay finds each conversation from its program's own files:
+
+- Claude: the file Claude writes for each running process,
+  `<login>/sessions/<pid>.json`. The login is the folder it is in, such
+  as `~/.claude2`.
+- Codex: the conversation file under `<login>/sessions` that the
+  process holds open. The login is the process's `CODEX_HOME`, else
+  `~/.codex`. A Codex that holds none open gets the newest conversation
+  for the pane's folder under its login, changed since the process
+  started.
+- Antigravity (`agy`): the file `conversations/<id>.db` under
+  `~/.gemini/antigravity-cli` that the process holds open. agy holds it
+  open only while it works. Otherwise the list takes the newest
+  conversation changed since the process started whose workspace is the
+  pane's folder.
+
+These files are not documented by their programs, and a new version can
+change them. `bay doctor` warns when Claude's files cannot be read, and
+when the newest list is more than 15 minutes old.
+
+`bay running show` prints the newest list: one row for each pane that
+runs an agent, or each pane with `--all`. `--json` prints the list as
+saved. `bay running save` saves a list now. The hourly backup copies the
+lists.
 
 ### After a tmux crash
 

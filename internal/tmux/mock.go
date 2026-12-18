@@ -206,6 +206,9 @@ type Mock struct {
 	mu    sync.Mutex
 	Calls []Call
 
+	// Started is what ServerStarted returns while a session exists.
+	Started time.Time
+
 	sessions       map[string]bool
 	sessionOptions map[string]map[string]string // session name -> option key -> value
 	windows        map[string]*mockWindow       // keyed by window ID
@@ -901,6 +904,44 @@ func (m *Mock) ListAllPanes() ([]Pane, error) {
 		}
 	}
 	return all, nil
+}
+
+// ServerStarted returns Started, or an error when the mock has no session.
+func (m *Mock) ServerStarted() (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.sessions) == 0 {
+		return time.Time{}, fmt.Errorf("no server running")
+	}
+	return m.Started, nil
+}
+
+// ListPaneRows reports each pane in window order. The mock keeps no
+// layout string, so Layout is empty, and Folder is the folder the pane
+// was started in.
+func (m *Mock) ListPaneRows() ([]PaneRow, error) {
+	m.record("ListPaneRows")
+	if len(m.sessions) == 0 {
+		return nil, fmt.Errorf("no server running")
+	}
+	ids := make([]string, 0, len(m.windows))
+	for id := range m.windows {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var rows []PaneRow
+	for _, id := range ids {
+		w := m.windows[id]
+		for _, pid := range panesInOrder(w.layout) {
+			p := m.panes[pid]
+			row := PaneRow{Session: w.session, WindowID: id, WindowName: w.name, PaneID: pid}
+			if p != nil {
+				row.PID, row.Dead, row.Folder = p.pid, p.dead, p.start
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows, nil
 }
 
 func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {

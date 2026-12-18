@@ -5202,6 +5202,22 @@ func TestBayClose_AsksAgainBeforeDeletingABranch(t *testing.T) {
 	}
 }
 
+func TestDispatchRunningWorker(t *testing.T) {
+	eng, _ := testEngine(t)
+	eng.configPath = "/c/config.toml"
+	var calls [][]string
+	eng.startWorker = func(exe string, args []string) error {
+		calls = append(calls, args)
+		return nil
+	}
+	if err := eng.DispatchRunningWorker(); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || strings.Join(calls[0], " ") != "--config /c/config.toml running save --scheduled" {
+		t.Fatalf("worker starts = %q, want one with --config /c/config.toml running save --scheduled", calls)
+	}
+}
+
 func TestDispatchBackupWorker(t *testing.T) {
 	eng, _ := testEngine(t)
 	var calls [][]string

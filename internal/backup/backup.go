@@ -21,6 +21,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/transcript"
 )
 
@@ -221,6 +222,11 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 		}
 	}
 	res.Work = idx.Work
+	if list, err := running.Newest(src.DataDir); err != nil {
+		warn(fmt.Sprintf("reading the list of what runs in each pane: %v", err))
+	} else if list != nil {
+		conversations = append(conversations, list.ConversationFiles(exists)...)
+	}
 
 	for _, p := range src.Paths {
 		if !exists(p) {
