@@ -25,6 +25,8 @@ The proposed design keeps one record and adds one step to messages:
 
 - Each item's record is owned by one computer, which alone writes it.
   Every computer keeps a read-only copy of the other computers' items.
+  Each item has a fixed id under its name, so it can be renamed or moved
+  without changing any other item.
   A docket service on each computer sends the changes to its own items to
   the other computers, and receives theirs. A computer that is
   disconnected keeps working on its own items.
@@ -246,19 +248,41 @@ must make progress while that computer is disconnected. He does not want
 a two-way merge, and he would like shared state kept in one place,
 without blocking on it when it is not on the local computer.
 
-### Each item has one owner
+### Each item has one owner and a fixed id
 
 Each item is owned by exactly one computer. The owner is the only
-computer that writes the item's folder (`items/<name>/`). So two
-computers never change one item, and there is nothing to merge.
+computer that writes the item's records. So two computers never change
+one item, and there is nothing to merge.
 
 - A new item is owned by the computer where it was created.
 - An item that moves to another computer (stage 3) passes its ownership
   with it. The move needs both computers connected.
-- Each area and the root of the tree also have one owner.
 
-Docket's store is already one folder per item, so this rule fits the
-files as they are.
+Each item also gets an id when it is created: a random string of 16
+characters, made on the computer that creates it, such as
+`k3vx2m7d4p8w1zrt`. Two computers that cannot reach each other can each
+make ids, and the chance that two ids are the same is too small to
+matter. The id never changes. The item keeps it when it is renamed and
+when it moves to another computer.
+
+The name stays what Mike and agents type. The id is what docket uses
+underneath:
+
+- The item's folder is `items/<id>/`, and docket keeps a table from
+  names to ids.
+- Every place where one item refers to another uses the id: a child's
+  parent, a hold on another item, a question another item points to.
+- So renaming an item writes only that item's record. Today a rename
+  also rewrites its parent's order and its children's parent, which are
+  records another computer may own.
+- A renamed item keeps its old names as other names. A command that
+  gives an old name still finds the item, and docket says what it is
+  called now.
+
+An item is never named or addressed by its computer, because it can move.
+A bay is: a bay stays on the computer where it was made, and moving an
+item makes a new bay. So bay addresses gain a host part, and item names
+do not.
 
 ### A service on each computer
 
@@ -277,32 +301,90 @@ again.
 `docket` reads its own items and the copies together. The docket view
 shows, for each other computer, how old its copy is.
 
+### One tree, with no owner for its shape
+
+Mike asked (this item's q7) whether each computer needs its own root, and
+a way to join the roots. It does not, if the shape of the tree is kept
+in the children and not in the parents:
+
+- A child records its parent. Its owner writes that, so a new item
+  appears under its area on every computer as soon as its change
+  arrives, whichever computer owns the area.
+- A child records its own place among its siblings, as a sort key: a
+  string that sorts between the keys of the two siblings it was put
+  between. Moving an item up or down writes only that item. Today the
+  parent keeps the order as a list, which only the parent's owner could
+  change.
+- A report to an area is kept in the reporting item, not in the area.
+  The area's session reads the reports of the items beneath it.
+
+So every computer builds the same tree from the items it knows. A
+computer that is cut off still has the whole tree: its own items as they
+are, and the others as they were when it last heard from them. The root
+and each area are items like any other. Their own records (state,
+history, questions) are owned by the computer where they were created,
+and move with their session as any item does. No computer owns the shape
+of the tree.
+
+Two computers can move two siblings to the same place while cut off from
+each other. Both get a valid key, and the order between the two is set
+by their ids. Nothing is lost and nothing is merged.
+
 ### Writes to an item another computer owns
 
-Some commands write to an item the session does not own:
+Some commands still write to an item the session does not own:
 
 - answering a question (Mike on the laptop, for an item on the mini);
-- `docket report` to an area;
-- `docket log`, `docket link` or `docket release` on another item;
-- adding a child under a parent, whose order the parent keeps.
+- `docket log`, `docket link`, `docket release` or `docket close` on
+  another item.
 
 These are sent to the owner and applied there. The sender is told that
 the write is waiting for the owner. When the owner refuses a write (for
 example, a second answer to a question already answered), the refusal
-comes back to the sender.
+comes back to the sender. Each of these writes is about an item whose
+own session runs on the owner. While the two computers are cut off, that
+session goes on with work that does not need the write, as it does
+while any answer is outstanding.
 
-A child records its parent itself. So a new child appears under its
-parent at once, even before the parent's owner has added it to the
-order.
+### Names that clash
 
-### State that needs one place
+A new name is checked against every item the computer knows: its own and
+its copies. That check works while the computer is cut off. But two
+computers that cannot reach each other can each give a new item the same
+name. The clash shows when their changes meet.
 
-One kind of state cannot be split by item: the rule that names are
-unique across the tree. A name names one item, and `main-red-<repo>`
-claims depend on docket refusing a second item with the same name. The
-design questions below ask how to keep it. Holds that name another item
-are checked against the local copy; a loop made by two computers at once
-is rare, and `docket doctor` reports it.
+The clash is settled by a rule that every computer applies the same way,
+without asking any other computer:
+
+- All computers have the same list of the participating computers, in
+  order, such as `laptop`, then `mini`. A computer that joins is added at
+  the end. The list changes only when a computer joins, which someone
+  does by hand.
+- Of the items that share a name, the one owned by the computer earliest
+  in the list keeps the name.
+- The owner of each other item renames it, by adding `-2`, `-3` and so
+  on, and logs the rename in its history. Only that owner writes the
+  item, as for any change. Until the rename arrives, a command that
+  gives the shared name refuses, and lists the items by their id and
+  computer.
+
+Mike suggested a list like this in his answer to q6. The list decides
+which computer gives way. It does not need any computer to be reachable.
+
+`main-red-<repo>` claims depend on names. Today docket refuses a second
+item with the same name, so only one session gets the claim. Across two
+computers that cannot reach each other, no rule can keep that true
+without stopping one of them. With the rule above, both sessions get a
+claim while cut off. When their changes meet, the claim on the computer
+earlier in the list keeps the name. The other session is told that its
+claim was renamed, logs what it found on the claim that kept the name,
+and stops work on the fix. This is an exception to the rule that only
+one session works on a red main. It happens only while computers are cut
+off from each other. This item's q10 asks Mike to accept it.
+
+Holds that name another item are checked against the items the computer
+knows. A loop made by two computers at once is rare, and
+`docket doctor` reports it.
 
 ## Rex or bay over SSH for reaching the mini
 
@@ -346,7 +428,10 @@ runs `ssh -t mini tmux attach`.
    mini-host's scripts. Install bay, docket and its service, and the load
    gate there. Build the docket service (in docket's repository): each
    computer owns its items, keeps a copy of the others, and queues writes
-   for other computers. Add a `--host` option to `bay start` that starts the
+   for other computers. Before that, docket moves to fixed ids, keeps each
+   child's parent and place in the child, and keeps reports in the
+   reporting item. That change is useful on the laptop alone, and can
+   land first. Add a `--host` option to `bay start` that starts the
    item's bay on the host. Mike attaches to it with an SSH window.
 2. **Addresses with a host.** `bay who`, `bay peers` and `bay docket tell`
    accept a host part and deliver over SSH. The docket view shows items on
@@ -375,8 +460,14 @@ Asked of Mike in docket, on this item:
 - How messages cross computers. Answered: bay over SSH (q3). A message to
   a computer that is not connected fails at once; it does not wait.
 - Whether to build stage 1 when the host exists. Answered: yes (q4).
-- How names stay unique across computers, and which computer owns the
-  areas and the root. Asked as q6 and q7.
+- How names stay unique across computers (q6), and which computer owns
+  the areas and the root (q7). Mike answered both on 2026-12-17 with
+  none of the options: each computer must work while cut off, names must
+  survive a move, and no computer should be the main one. The design
+  above follows his answers: fixed ids under names, a list of computers
+  that settles name clashes, and a tree whose shape is kept in the
+  children. q9 asks Mike to accept that design, and q10 asks how a
+  `main-red-<repo>` claim behaves while computers are cut off.
 
 Decided without asking: items that need a copy of real personal data stay
 on the laptop. Loom items on a host use Loom's seeded test world. This is
