@@ -511,7 +511,8 @@ type Surface struct {
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
 	// Conversation is the agent conversation that ran in the pane when
-	// the bay was closed. Only the archive of closed bays holds it.
+	// the bay was closed. The archive of closed bays holds it; closing a
+	// bay replaces any that the manifest holds.
 	Conversation *Conversation `json:"conversation,omitempty"`
 
 	// State is the lifecycle state the agent in this pane set, one of the
@@ -531,6 +532,29 @@ type Conversation struct {
 	Login   string `json:"login,omitempty"` // the login's configuration directory
 	ID      string `json:"id"`              // as the program's resume option takes it
 	File    string `json:"file,omitempty"`  // the file that holds it
+}
+
+// UnmarshalJSON reads a surface, and takes a conversation recorded under
+// the older "session" key, with its "transcript", as Conversation.
+func (s *Surface) UnmarshalJSON(data []byte) error {
+	type plain Surface
+	var v struct {
+		plain
+		Session *struct {
+			Program    string `json:"program"`
+			Login      string `json:"login"`
+			ID         string `json:"id"`
+			Transcript string `json:"transcript"`
+		} `json:"session"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*s = Surface(v.plain)
+	if o := v.Session; s.Conversation == nil && o != nil && o.ID != "" {
+		s.Conversation = &Conversation{Program: o.Program, Login: o.Login, ID: o.ID, File: o.Transcript}
+	}
+	return nil
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.
