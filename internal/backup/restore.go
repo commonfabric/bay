@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,10 +143,19 @@ func stateLocks(idx Index, dataDir string) map[string]string {
 }
 
 // place moves the copy's files at from into place at to, holding the
-// flock on lockPath when it is not empty.
-func place(from, to, lockPath string) error {
-	if lockPath == "" {
+// flock on lockPath when it is not empty. It first runs before, when that
+// is not nil.
+func place(from, to, lockPath string, before func() error) error {
+	run := func() error {
+		if before != nil {
+			if err := before(); err != nil {
+				return err
+			}
+		}
 		return moveTree(from, to)
+	}
+	if lockPath == "" {
+		return run()
 	}
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return err
@@ -155,7 +165,24 @@ func place(from, to, lockPath string) error {
 		return err
 	}
 	defer unlock()
-	return moveTree(from, to)
+	return run()
+}
+
+// setAsideRecord moves bay's record folder in dataDir, if there is one,
+// to record.before-restore-<time>, so that the copy's record replaces it
+// whole: the copy's own record folder, or, in a copy made before the
+// record moved, its manifest.json and archive.json. It returns where the
+// folder went, or "".
+func setAsideRecord(dataDir string, now time.Time) (string, error) {
+	root := filepath.Join(dataDir, manifest.RecordDir)
+	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	aside := root + ".before-restore-" + now.UTC().Format("20060102T150405Z")
+	if err := os.Rename(root, aside); err != nil {
+		return "", fmt.Errorf("setting aside %s: %w", root, err)
+	}
+	return aside, nil
 }
 
 // newerHere returns the files on this machine, at the places the copy's
@@ -250,7 +277,17 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%s is not in the copy", to[i]))
 			continue
 		}
-		if err := place(from[i], to[i], locks[to[i]]); err != nil {
+		var before func() error
+		if filepath.Clean(to[i]) == filepath.Clean(t.DataDir) {
+			before = func() error {
+				aside, err := setAsideRecord(t.DataDir, time.Now())
+				if aside != "" {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("bay's record from before the restore is kept at %s", aside))
+				}
+				return err
+			}
+		}
+		if err := place(from[i], to[i], locks[to[i]], before); err != nil {
 			return res, fmt.Errorf("putting back %s: %w", to[i], err)
 		}
 	}

@@ -50,9 +50,6 @@ type recordDock struct {
 	Windows              []recordWindow      `json:"windows,omitempty"`
 	Bays                 []string            `json:"bays"`
 	ClosedPanes          []ClosedEntry       `json:"closed_panes,omitempty"`
-	// Removing marks a dock whose removal began. A reader treats the dock
-	// as gone, and the next change to the record finishes the removal.
-	Removing bool `json:"removing,omitempty"`
 }
 
 type recordBay struct {
@@ -379,18 +376,11 @@ func decodeRecord(files recordFiles) (*Manifest, error) {
 	return m, nil
 }
 
-// decodeDock reads one open dock from files. A dock being removed, or one
-// with no dock.json, is nil.
+// decodeDock reads one open dock from files.
 func decodeDock(files recordFiles, name string) (*Dock, error) {
-	if _, ok := files[dockFile(name)]; !ok {
-		return nil, nil
-	}
 	var rd recordDock
 	if err := get(files, dockFile(name), &rd); err != nil {
 		return nil, err
-	}
-	if rd.Removing {
-		return nil, nil
 	}
 	var st recordState
 	if _, ok := files[stateFile(name)]; ok {

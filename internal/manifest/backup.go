@@ -91,10 +91,10 @@ func BackupIfNeeded(manifestPath string) {
 	pruneBackups(dir, now)
 }
 
-// backupRecordIfNeeded keeps a copy of the whole record m, in the form of
+// backupRecordIfNeeded keeps a copy of the whole record, as it was before a change, in the form of
 // manifest.json, in the backups folder beside path, as BackupIfNeeded does
 // for manifest.json.
-func backupRecordIfNeeded(path string, m *Manifest) {
+func backupRecordIfNeeded(path string, read func() (*Manifest, error)) {
 	dir := filepath.Join(filepath.Dir(path), backupDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
@@ -111,6 +111,10 @@ func backupRecordIfNeeded(path string, m *Manifest) {
 		}
 	}
 	if !newest.IsZero() && time.Since(newest) < backupInterval {
+		return
+	}
+	m, err := read()
+	if err != nil {
 		return
 	}
 	data, err := json.MarshalIndent(m, "", "  ")

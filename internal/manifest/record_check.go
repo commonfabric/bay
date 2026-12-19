@@ -67,9 +67,6 @@ func CheckRecord(path string) []string {
 		if json.Unmarshal(data, &rd) != nil {
 			continue
 		}
-		if rd.Removing {
-			add("the removal of dock %s stopped part way; the next change to the whole record finishes it", name)
-		}
 		bays := map[string]bool{}
 		for _, id := range rd.Bays {
 			bays[id] = true
