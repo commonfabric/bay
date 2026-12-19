@@ -763,7 +763,10 @@ func (m *Mock) KillPaneOf(o Owner, windowID string, paneID string) (bool, error)
 	return true, m.KillPane(paneID)
 }
 
-func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error) {
+func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before, background bool) (string, error) {
+	if background {
+		m.record("SplitInBackground", windowID, paneID)
+	}
 	if !m.owned("SplitWindowOf", o, windowID, paneID, windowID, paneID) {
 		return "", ErrNotOwner
 	}
@@ -1083,6 +1086,7 @@ func (m *Mock) MoveWindowAfter(session, windowID, afterWindowID string) error {
 
 // MoveWindowAfterInBackground moves the window as MoveWindowAfter does.
 func (m *Mock) MoveWindowAfterInBackground(session, windowID, afterWindowID string) error {
+	m.record("MoveWindowAfterInBackground", windowID, afterWindowID, session)
 	return m.MoveWindowAfter(session, windowID, afterWindowID)
 }
 

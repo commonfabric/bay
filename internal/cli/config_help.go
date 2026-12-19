@@ -87,6 +87,12 @@ MONITOR (optional)
   [monitor]
   interval_seconds = 5            # default: 3 seconds
 
+CARRY-ON (optional)
+
+  [carry_on]
+  automatic = false               # default: true; a Claude session that hits a usage
+                                  # limit goes on under another login by itself
+
 AUTO-DESCRIPTIONS (optional)
 
   [describe]

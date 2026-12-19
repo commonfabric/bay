@@ -991,9 +991,10 @@ Bay reads the stopped conversation, its login and its process from the
 list of what runs in each pane (see
 [What runs in each pane](#what-runs-in-each-pane)), which it makes as the
 command runs. It saves a new list after the hand-over, when the panes
-have their new names. The monitor closes the stopped pane only while the pane is the
-bay's, the Claude process in it is the one the list named, and the
-conversation's file is what was copied. Otherwise the pane stays open,
+have their new names. When it cannot make a list, it carries nothing on.
+The monitor closes the stopped pane only while the pane is the bay's, the
+Claude process in it is the one the list named, and the conversation's
+file is what was copied. Otherwise the pane stays open,
 the docket list counts it again, and `bay show` says why. That happens
 when the limit resets, and the stopped session goes on, before you have
 answered Claude's question in the new pane.
@@ -1012,6 +1013,37 @@ login already has is kept, renamed `<name>.replaced-<time>`. When that
 copy has turns the stopped conversation lacks, because it went on under
 that login, bay refuses and copies nothing; resume that copy there, or
 move it aside to copy the stopped conversation over it.
+
+Bay also does this by itself. The monitor looks for stopped sessions about
+once a minute, in every open bay, and carries each one on as above; it
+can take 5 minutes to notice one that started only just before. The
+new pane opens beside the stopped one and leaves the pane you type in
+active. The docket list marks the bay as waiting for you until you have
+answered Claude's question, and bay writes a line to the History of the
+docket item that the bay works on. When you decline, or Claude does not
+start, bay does not carry that session on by itself again until it hits
+another limit; `C` and the command still do.
+
+At most 4 sessions that bay carried on wait for your answer at a time; the
+next one goes on when you have answered. Sessions of `front` docket items
+go before others. Before each one, bay runs the `gate` command of the
+`[recover]` section, when it is set, and waits up to 5 minutes for it.
+Bay uses only a login with a quota reading less than an hour old that is
+less than 90% used. When none has one, or the gate holds, it tries again
+10 minutes later. `monitor.log` in bay's data folder says when 4 sessions
+wait and others are held back by that, and names them, and when a docket
+item cannot be read; the sessions of that item are then left alone.
+`logs/carry-on.log` there says why a session could not be carried on.
+
+Bay leaves these alone: a session that stopped more than 24 hours ago, or
+that still works in the background; a bay that is closing or whose state
+is `done`; and a docket item that is closed, held, paused, shelved or an
+idea. To turn it off:
+
+```toml
+[carry_on]
+automatic = false   # default: true
+```
 
 Each list element is one argument. Bay shell-quotes elements
 containing spaces or other special characters, so a multi-word value

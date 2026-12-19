@@ -157,6 +157,19 @@ type SurfaceAddOptions struct {
 	// carry, when not nil, starts the agent on a copy of the conversation
 	// of another pane of the bay, beside that pane.
 	carry *carrying
+	// background opens the pane without making it, or its window, the one
+	// that the person types in.
+	background bool
+}
+
+// errNotSaved means that bay's record could not be written.
+var errNotSaved = errors.New("bay's record cannot be saved")
+
+// recorded reports whether bay's record, read again, has the surface s of
+// the bay with its tmux pane.
+func (e *Engine) recorded(dockName, bayID string, s *manifest.Surface) bool {
+	_, _, _, now, err := e.surfaceByID(dockName, bayID, s.ID)
+	return err == nil && now != nil && now.Tmux != nil && now.Tmux.PaneID == s.Tmux.PaneID
 }
 
 // SurfaceAdd adds a new surface to a bay.
@@ -272,7 +285,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	if tmuxWindowID != "" && (splitDir != "" || splitBefore) {
 		// Split an existing window. The surface gets a window of its own
 		// when nothing shows the pane to split to be the bay's.
-		newPaneID, splitErr := e.Tmux.SplitWindowOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore)
+		newPaneID, splitErr := e.Tmux.SplitWindowOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore, opts.background)
 		switch {
 		case errors.Is(splitErr, tmux.ErrNotOwner):
 			tmuxWindowID, splitFromSurface = "", 0
@@ -292,7 +305,11 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		if len(bay.Surfaces) > 0 {
 			windowName = ":" + name
 		}
-		winID, err := e.Tmux.NewWindow(dockName, windowName, cwd)
+		newWindow := e.Tmux.NewWindow
+		if opts.background {
+			newWindow = e.Tmux.NewWindowInBackground
+		}
+		winID, err := newWindow(dockName, windowName, cwd)
 		if err != nil {
 			return fmt.Errorf("creating tmux window: %w", err)
 		}
@@ -300,7 +317,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		if bay.Type == manifest.BayTypeHome && len(bay.Surfaces) == 0 {
 			_ = e.Tmux.MoveWindow(dockName, winID, 0)
 		} else {
-			e.positionNewWindow(dockName, winID, bayID, false, nil)
+			e.positionNewWindow(dockName, winID, bayID, opts.background, nil)
 		}
 
 		tmuxWindowID = winID
@@ -352,10 +369,10 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	surface.Tmux.SplitFrom = splitFromSurface
 	surface.Tmux.SplitDir = splitDir
 
-	err = e.withDock(dockName, func(m *manifest.Manifest) error {
+	var refused error
+	record := func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
-			rollbackSurface()
 			return fmt.Errorf("unknown dock %q", dockName)
 		}
 		bay := dock.FindBayByID(bayID)
@@ -364,30 +381,25 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 				var err error
 				bay, err = ensureHomeBay(dock)
 				if err != nil {
-					rollbackSurface()
 					return err
 				}
 			} else {
-				rollbackSurface()
 				return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 			}
 		} else if manifest.IsReservedBayID(bayID) {
 			if err := validateResolvableHome(dock); err != nil {
-				rollbackSurface()
 				return err
 			}
 		}
 
 		if opts.carry != nil {
 			if err := opts.carry.handOver(bay, &surface); err != nil {
-				rollbackSurface()
 				return err
 			}
 		}
 		surface.Name = uniqueSurfaceName(bay, name)
 		id, err := bay.AddSurface(surface)
 		if err != nil {
-			rollbackSurface()
 			return err
 		}
 		surface.ID = id
@@ -399,8 +411,22 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		// clearly wants this bay to live.
 		bay.PendingCloseAt = 0
 		return nil
+	}
+	err = e.withDock(dockName, func(m *manifest.Manifest) error {
+		refused = record(m)
+		return refused
 	})
-	if err != nil {
+	switch {
+	case err == nil:
+	case refused == nil && e.recorded(dockName, bayID, &surface):
+		// The save can fail after the pane's part is written.
+		fmt.Fprintf(e.stderr(), "bay: warning: the pane %s is recorded, but saving bay's record did not finish: %v\n", surface.Name, err)
+	default:
+		// Nothing records the pane, so it does not stay.
+		rollbackSurface()
+		if refused == nil {
+			return fmt.Errorf("%w: %w", errNotSaved, err)
+		}
 		return err
 	}
 

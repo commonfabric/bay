@@ -134,6 +134,7 @@ func newEngine() (*engine.Engine, error) {
 	}
 	if usesOwnState() || (!testing.Testing() && os.Getenv("DOCKET_STATE") != "") {
 		eng.DocketState, _ = docket.StateDir()
+		eng.ItemWork = itemWorkInDocket
 	}
 	return eng, nil
 }
@@ -351,6 +352,7 @@ func NewRootCmd(version string) *cobra.Command {
 	configCmd.GroupID = "infra"
 	prepareWorkerCmd := newPrepareWorkerCmd()
 	describeWorkerCmd := newDescribeWorkerCmd()
+	carryOnWorkerCmd := newCarryOnWorkerCmd()
 
 	root.AddCommand(
 		bayNewCmd,
@@ -395,6 +397,7 @@ func NewRootCmd(version string) *cobra.Command {
 		newPaletteCmd(), // hidden, for M-p keybinding
 		prepareWorkerCmd,
 		describeWorkerCmd,
+		carryOnWorkerCmd,
 		newHeadlessRunnerCmd(),
 	)
 

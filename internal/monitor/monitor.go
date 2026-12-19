@@ -132,6 +132,12 @@ type Monitor struct {
 	// carryOnProblem is the last error of finishing carry-ons that was
 	// written to the log.
 	carryOnProblem string
+	// carryOnTried is when a carry-on was last started for each stopped
+	// pane, keyed by the pane and its notice.
+	carryOnTried map[string]time.Time
+	// carryOnHeld is why stopped panes were last not carried on, as it was
+	// written to the log.
+	carryOnHeld string
 
 	// tracked records which windows currently carry the monitor's red
 	// window-status-style, so we skip re-applying the style and know which
@@ -225,17 +231,17 @@ func (m *Monitor) logCleanupProblem() {
 	fmt.Fprintf(w, "%s cleanup: %s\n", time.Now().Format(time.RFC3339), problem)
 }
 
-// logCarryOnProblem writes the error of finishing carry-ons when it
-// changes.
-func (m *Monitor) logCarryOnProblem(err error) {
+// logChange writes err to the log under the name what when it differs from
+// last, which it sets.
+func (m *Monitor) logChange(last *string, what string, err error) {
 	problem := ""
 	if err != nil {
-		problem = err.Error()
+		problem = strings.ReplaceAll(err.Error(), "\n", "; ")
 	}
-	if problem == m.carryOnProblem {
+	if problem == *last {
 		return
 	}
-	m.carryOnProblem = problem
+	*last = problem
 	if problem == "" {
 		problem = "works again"
 	}
@@ -243,7 +249,7 @@ func (m *Monitor) logCarryOnProblem(err error) {
 	if w == nil {
 		w = os.Stderr
 	}
-	fmt.Fprintf(w, "%s carry-on: %s\n", time.Now().Format(time.RFC3339), problem)
+	fmt.Fprintf(w, "%s %s: %s\n", time.Now().Format(time.RFC3339), what, problem)
 }
 
 // SetConfigFile sets the config file that Start passes to the monitor it
@@ -424,7 +430,7 @@ func (m *Monitor) CheckOnce() error {
 	if m.engine != nil {
 		m.engine.SyncAll()
 		m.logCleanupProblem()
-		m.logCarryOnProblem(m.engine.FinishCarryOns())
+		m.logChange(&m.carryOnProblem, "carry-on", m.engine.FinishCarryOns())
 	}
 	_ = m.prunePrepareLogsIfDue(time.Now())
 
@@ -497,6 +503,7 @@ func (m *Monitor) CheckOnce() error {
 
 	if m.engine != nil && m.cycle%RunningCheckCycles == 0 {
 		m.dispatchRunningIfDue(time.Now())
+		m.dispatchCarryOnIfDue(time.Now())
 	}
 
 	// Auto-description dispatch (detached workers; reads mf, never
@@ -521,6 +528,37 @@ func (m *Monitor) dispatchRunningIfDue(now time.Time) {
 	if running.Due(filepath.Dir(m.manifestPath), now, running.Interval) {
 		_ = m.engine.DispatchRunningWorker()
 	}
+}
+
+// carryOnRetry is how long after a carry-on of a stopped pane was started
+// the next is, when the pane is still stopped: another login may have quota
+// again by then.
+const carryOnRetry = 10 * time.Minute
+
+// dispatchCarryOnIfDue starts a carry-on of the Claude panes that are
+// stopped at a usage limit, when one is due.
+func (m *Monitor) dispatchCarryOnIfDue(now time.Time) {
+	panes, err := m.engine.StoppedPanes(now)
+	if m.carryOnDue(panes, now) {
+		err = errors.Join(err, m.engine.DispatchCarryOnWorker())
+	}
+	m.logChange(&m.carryOnHeld, "automatic carry-on", err)
+}
+
+// carryOnDue reports whether a carry-on of one of panes was not started in
+// the last carryOnRetry, and notes the ones that now are.
+func (m *Monitor) carryOnDue(panes []engine.StoppedPane, now time.Time) bool {
+	tried, due := map[string]time.Time{}, false
+	for _, p := range panes {
+		key := fmt.Sprintf("%s/%s:%s@%d", p.Dock, p.Bay, p.Surface, p.Notice.Unix())
+		at, ok := m.carryOnTried[key]
+		if !ok || now.Sub(at) >= carryOnRetry {
+			at, due = now, true
+		}
+		tried[key] = at
+	}
+	m.carryOnTried = tried
+	return due
 }
 
 // dispatchBackupIfDue starts a copy of bay's state when a repository is

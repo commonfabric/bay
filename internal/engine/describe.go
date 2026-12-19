@@ -25,6 +25,12 @@ func (e *Engine) DispatchRunningWorker() error {
 	return e.dispatchWorker("running", "save", "--scheduled")
 }
 
+// DispatchCarryOnWorker starts a detached `bay carry-on-worker`, which
+// carries on the Claude panes that are stopped at a usage limit.
+func (e *Engine) DispatchCarryOnWorker() error {
+	return e.dispatchWorker("carry-on-worker")
+}
+
 // DispatchBackupWorker starts a detached `bay backup --scheduled`.
 func (e *Engine) DispatchBackupWorker() error {
 	return e.dispatchWorker("backup", "--scheduled")

@@ -27,6 +27,7 @@ type Config struct {
 	Describe         DescribeConfig           `toml:"describe,omitempty"`
 	Backup           BackupConfig             `toml:"backup,omitempty"`
 	Recover          RecoverConfig            `toml:"recover,omitempty"`
+	CarryOn          CarryOnConfig            `toml:"carry_on,omitempty"`
 }
 
 // EditorConfig allows marking a custom editor as GUI.
@@ -535,6 +536,20 @@ type BackupConfig struct {
 	// of the machine's load. The copy is made when it exits 0, and is
 	// otherwise tried again at the monitor's next round.
 	Gate []string `toml:"gate,omitempty"`
+}
+
+// CarryOnConfig is what bay does by itself with a Claude session that is
+// stopped at its login's usage limit.
+type CarryOnConfig struct {
+	// Automatic makes the monitor carry such a session on under another
+	// login. A pointer tells an absent key from false. Default true.
+	Automatic *bool `toml:"automatic,omitempty"`
+}
+
+// EffectiveAutomatic reports whether bay carries a stopped session on by
+// itself.
+func (c CarryOnConfig) EffectiveAutomatic() bool {
+	return c.Automatic == nil || *c.Automatic
 }
 
 // RecoverConfig is how bay recover starts the agents of the panes it

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +32,11 @@ type CarryOnOptions struct {
 	// Force carries on a conversation that is not stopped at a usage limit.
 	Force bool
 	Now   time.Time
+	// automatic is set when bay carries the conversation on without being
+	// asked. The new pane then opens without moving the person to it, the
+	// pane must still be one that CarryOnStopped picks, and the login must
+	// have a current quota reading.
+	automatic bool
 }
 
 // CarryOnResult says what SurfaceCarryOn did.
@@ -73,47 +80,91 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
+	var c *carrying
+	var res *CarryOnResult
+	// One hand-over begins at a time, so that two do not copy the same
+	// conversation.
+	if err := manifest.WithLock(filepath.Join(filepath.Dir(e.manifestPath), "carry-on"), func() (err error) {
+		c, res, err = e.beginCarryOn(opts)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	started, err := e.claudeStarted(opts.Dock, opts.Bay, c.to)
+	if err != nil {
+		res.StartErr = err
+		return res, nil
+	}
+	if !started {
+		if err := e.takeBack(opts.Dock, opts.Bay, c.from); err != nil {
+			return nil, fmt.Errorf("the new pane's Claude did not start under %s; the stopped pane %s was not given its name back: %w: %w", res.LoginName(), c.stopped, errNotSaved, err)
+		}
+		return nil, fmt.Errorf("the new pane's Claude did not start under %s, or ended at once; the pane %s is left as it was", res.LoginName(), c.name)
+	}
+	return res, nil
+}
+
+// beginCarryOn is the part of SurfaceCarryOn up to the new pane.
+func (e *Engine) beginCarryOn(opts CarryOnOptions) (*carrying, *CarryOnResult, error) {
 	m, err := e.LoadManifest()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dock := m.FindDock(opts.Dock)
 	if dock == nil {
-		return nil, fmt.Errorf("unknown dock %q", opts.Dock)
+		return nil, nil, fmt.Errorf("unknown dock %q", opts.Dock)
 	}
 	bay := dock.FindBayByID(opts.Bay)
 	if bay == nil {
-		return nil, fmt.Errorf("bay %q not found in dock %q", opts.Bay, opts.Dock)
+		return nil, nil, fmt.Errorf("bay %q not found in dock %q", opts.Bay, opts.Dock)
 	}
 	s := bay.FindSurface(opts.Surface)
 	if s == nil {
-		return nil, fmt.Errorf("surface %q not found in bay %q", opts.Surface, opts.Bay)
+		return nil, nil, fmt.Errorf("surface %q not found in bay %q", opts.Surface, opts.Bay)
 	}
 	if s.Type != manifest.SurfaceTypeAgent || s.Agent == nil || e.Config.AgentProgram(*s.Agent) != "claude" {
-		return nil, fmt.Errorf("surface %q is not a Claude agent pane", s.Name)
+		return nil, nil, fmt.Errorf("surface %q is not a Claude agent pane", s.Name)
 	}
 	if next := bay.CarriedOnIn(s); next != nil {
-		return nil, alreadyCarriedOn(s, next)
+		return nil, nil, alreadyCarriedOn(s, next)
 	}
-	list := e.runningNow()
+	// A saved list can name a conversation that the pane's Claude has left
+	// since, so only a list made now will do.
+	list := e.freshRunning()
+	if list == nil {
+		return nil, nil, fmt.Errorf("bay cannot make a list of what runs in each pane now, so it is not known which conversation runs in %q; try again", s.Name)
+	}
 	sess := paneClaude(list, opts.Dock, bay, s)
 	if sess == nil || sess.Conversation == "" || sess.File == "" || sess.Login == "" {
-		return nil, fmt.Errorf("bay's list of what runs in each pane does not name a Claude conversation running in %q", s.Name)
+		return nil, nil, fmt.Errorf("bay's list of what runs in each pane does not name a Claude conversation running in %q", s.Name)
 	}
-	if !opts.Force && limitOf(sess, s, opts.Now) == nil {
-		return nil, fmt.Errorf("the conversation in %q is not stopped at a usage limit; --force carries it on all the same", s.Name)
+	limit := limitOf(sess, s, opts.Now)
+	if !opts.Force && limit == nil {
+		return nil, nil, fmt.Errorf("the conversation in %q is not stopped at a usage limit; --force carries it on all the same", s.Name)
 	}
-	to, err := e.carryOnLogin(m, list, *s.Agent, opts.Account, filepath.Clean(sess.Login), opts.Now)
+	if opts.automatic {
+		if len(waitingCarryOns(m)) >= maxWaitingCarryOns {
+			return nil, nil, errCarryOnsWait
+		}
+		items, err := e.itemWork()
+		if err != nil {
+			return nil, nil, err
+		}
+		if why := leftAlone(bay, s, sess, limit, items, opts.Now); why != "" {
+			return nil, nil, fmt.Errorf("the conversation in %q is not carried on: %s", s.Name, why)
+		}
+	}
+	to, err := e.carryOnLogin(m, list, *s.Agent, opts, filepath.Clean(sess.Login))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resume, err := e.leftResume(m, dock, bay, s, sess)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	size, sum, err := copyConversation(sess.File, to.Login, opts.Now)
+	size, sum, undo, err := copyConversation(sess.File, to.Login, opts.Now)
 	if err != nil {
-		return nil, fmt.Errorf("copying the conversation to %s: %w", loginName(to.Account), err)
+		return nil, nil, fmt.Errorf("copying the conversation to %s: %w", loginName(to.Account), err)
 	}
 
 	c := &carrying{
@@ -127,6 +178,9 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 			Since: s.CarriedAt, LeftAt: opts.Now.Unix(), Resume: resume,
 		},
 	}
+	if limit != nil && !limit.At.IsZero() {
+		c.notice = limit.At.Unix()
+	}
 	if err := e.SurfaceAdd(SurfaceAddOptions{
 		DockName: opts.Dock,
 		BayName:  opts.Bay,
@@ -137,22 +191,14 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 		SplitDir: "h",
 		Prompt:   carryOnNote(to.Account),
 		carry:    c,
+
+		background: opts.automatic,
 	}); err != nil {
-		return nil, err
+		undo()
+		return nil, nil, err
 	}
 	res := &CarryOnResult{Account: to.Account, Login: to.Login, Conversation: sess.Conversation, Surface: c.name, Stopped: c.stopped}
-	started, err := e.claudeStarted(opts.Dock, opts.Bay, c.to)
-	if err != nil {
-		res.StartErr = err
-		return res, nil
-	}
-	if !started {
-		if err := e.takeBack(opts.Dock, opts.Bay, s.ID); err != nil {
-			return nil, fmt.Errorf("the new pane's Claude did not start under %s; the stopped pane %s was not given its name back: %w", res.LoginName(), c.stopped, err)
-		}
-		return nil, fmt.Errorf("the new pane's Claude did not start under %s, or ended at once; the pane %s is left as it was", res.LoginName(), c.name)
-	}
-	return res, nil
+	return c, res, nil
 }
 
 // leftResume is the shell command that resumes sess, the session in the
@@ -209,7 +255,7 @@ func (e *Engine) FinishCarryOns() error {
 func (e *Engine) finishCarryOn(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface) error {
 	next := bay.CarriedOnIn(s)
 	if next == nil {
-		return e.takeBack(dock.Name, bay.ID, s.ID)
+		return e.takeBack(dock.Name, bay.ID, lastBefore(bay, s.CarriedOn.Surface).ID)
 	}
 	if s.Tmux == nil || s.Tmux.PaneID == "" {
 		return nil
@@ -234,18 +280,36 @@ func (e *Engine) finishCarryOn(dock *manifest.Dock, bay *manifest.Bay, s *manife
 		return err
 	}
 	return e.withBay(dock.Name, bay.ID, func(bay *manifest.Bay) error {
-		// A pane that handed its conversation to this one waits for the
-		// pane that has it now.
-		for i := range bay.Surfaces {
-			if c := bay.Surfaces[i].CarriedOn; c != nil && c.Surface == s.ID {
-				c.Surface = on.Surface
-			}
-		}
 		if now := bay.FindSurfaceByID(s.ID); now != nil {
 			return bay.RemoveSurface(now.Name)
 		}
 		return nil
 	})
+}
+
+// repoint makes the surfaces whose conversation went on in the surface with
+// the ID from wait for the one with the ID to.
+func repoint(bay *manifest.Bay, from, to int) {
+	for i := range bay.Surfaces {
+		if c := bay.Surfaces[i].CarriedOn; c != nil && c.Surface == from {
+			c.Surface = to
+		}
+	}
+}
+
+// lastBefore is the surface that handed its conversation to the one with
+// the given ID. Where the conversation was carried on more than once, it is
+// the surface that had it last, and the others wait for the same one. Nil
+// when there is none.
+func lastBefore(bay *manifest.Bay, id int) *manifest.Surface {
+	var last *manifest.Surface
+	for i := range bay.Surfaces {
+		s := &bay.Surfaces[i]
+		if s.CarriedOn != nil && s.CarriedOn.Surface == id && (last == nil || s.CarriedAt > last.CarriedAt) {
+			last = s
+		}
+	}
+	return last
 }
 
 // answered reports whether the Claude in the pane of next, which has the
@@ -382,6 +446,7 @@ func (e *Engine) takeBack(dockName, bayID string, from int) error {
 		}
 		on := s.CarriedOn
 		s.CarriedOn = nil
+		repoint(bay, on.Surface, s.ID)
 		bay.DropLeft(on.File)
 		if s.State == "" {
 			s.State = on.State
@@ -405,8 +470,7 @@ func (e *Engine) takeBack(dockName, bayID string, from int) error {
 
 // notSession says why the Claude process in the pane of s is not the
 // session that on names, which ran when bay's list was made, or returns ""
-// when it is. It also returns "" for a shell that runs nothing, which
-// recovery leaves in the pane. An error says that this could not be read.
+// when it is. An error says that this could not be read.
 func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, on *manifest.CarriedOn) (string, error) {
 	pids, err := e.LiveSurfacePanePIDs(dock, bay, s.Name)
 	if err != nil {
@@ -422,16 +486,6 @@ func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.
 	}
 	p := occupant.FindClaude(procs, pid)
 	if p == nil {
-		idle := false
-		for _, q := range procs {
-			if q.PPID == pid {
-				return "another program runs in its pane", nil
-			}
-			idle = idle || (q.PID == pid && isShell(filepath.Base(q.Comm)))
-		}
-		if idle {
-			return "", nil
-		}
 		return "no Claude runs in its pane", nil
 	}
 	if p.PID != on.PID || p.Start.After(time.Unix(on.Listed, 0)) {
@@ -441,13 +495,21 @@ func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.
 }
 
 // paneClaude is the Claude that list names in the pane of surface s of
-// bay, while its process runs, or nil.
+// bay, or nil. The pane is found by its tmux ID, because a hand-over changes
+// its name.
 func paneClaude(list *running.List, dock string, bay *manifest.Bay, s *manifest.Surface) *running.Agent {
-	p := list.Find(dock, bay.ID, s.Name)
-	if p == nil || p.Agent == nil || p.Agent.Program != running.Claude || s.Tmux == nil || p.PaneID != s.Tmux.PaneID {
+	if list == nil || s.Tmux == nil || s.Tmux.PaneID == "" {
 		return nil
 	}
-	return p.Agent
+	for _, p := range list.Panes {
+		if p.Dock == dock && p.Bay == bay.ID && p.PaneID == s.Tmux.PaneID {
+			if p.Agent != nil && p.Agent.Program == running.Claude {
+				return p.Agent
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // listMade is when list was made, or zero.
@@ -478,11 +540,15 @@ func limitOf(a *running.Agent, s *manifest.Surface, now time.Time) *transcript.L
 	return limit
 }
 
+// errNoLogin means that no other login can take a conversation over now.
+var errNoLogin = errors.New("no login to carry on under")
+
 // carryOnLogin is the login a conversation goes on under, when it ran under
 // the login folder current. It is the account requested, or one of the
 // other logins of the agent's program. A login that another pane shows to
 // be at a usage limit is chosen only when it is requested.
-func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent, requested, current string, now time.Time) (quota.Candidate, error) {
+func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent string, opts CarryOnOptions, current string) (quota.Candidate, error) {
+	requested, now := opts.Account, opts.Now
 	if requested != "" {
 		if err := e.checkAccount(agent, requested); err != nil {
 			return quota.Candidate{}, err
@@ -507,19 +573,23 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent, r
 	}
 	switch {
 	case len(free) > 0:
-		if e.Logins == nil {
-			return free[0], nil
+		var ch quota.Choice
+		ok := false
+		if e.Logins != nil {
+			ch, ok = e.Logins.Choose(context.Background(), free)
 		}
-		ch, ok := e.Logins.Choose(context.Background(), free)
+		if opts.automatic && (!ok || now.Sub(ch.Reading.ReadAt) >= quota.FreshFor) {
+			return quota.Candidate{}, fmt.Errorf("%w: no other Claude login has a current quota reading", errNoLogin)
+		}
 		if !ok {
 			return free[0], nil
 		}
 		if ch.Reading.UsedAt(now) >= quota.FullAt {
-			return quota.Candidate{}, fmt.Errorf("no other Claude login has quota to spare; the best one is %s (%s), and --account uses it all the same", loginName(ch.Account), describeReading(ch.Reading, now))
+			return quota.Candidate{}, fmt.Errorf("%w: no other Claude login has quota to spare; the best one is %s (%s), and --account uses it all the same", errNoLogin, loginName(ch.Account), describeReading(ch.Reading, now))
 		}
 		return ch.Candidate, nil
 	case len(full) > 0:
-		return quota.Candidate{}, fmt.Errorf("every other Claude login is at a usage limit too: %s", strings.Join(full, ", "))
+		return quota.Candidate{}, fmt.Errorf("%w: every other Claude login is at a usage limit too: %s", errNoLogin, strings.Join(full, ", "))
 	}
 	return quota.Candidate{}, fmt.Errorf("there is no other Claude login; name one in [accounts] in the config")
 }
@@ -588,42 +658,98 @@ func sumOf(data []byte) string {
 // copyConversation copies the conversation file from, and the folder of the
 // same name beside it when there is one, into the same project under the
 // login folder login. What that login already has under those names is kept,
-// renamed. It copies nothing when the file that login has holds more than
-// the start of the conversation: that copy went on, and has turns the
-// conversation lacks. It returns the size and the SHA-256 of what it copied.
-func copyConversation(from, login string, now time.Time) (size int64, sum string, err error) {
+// renamed, unless it is the same. It copies nothing when the file that login
+// has holds more than the start of the conversation: that copy went on, and
+// has turns the conversation lacks. It returns the size and the SHA-256 of
+// the conversation, and undo, which removes what was copied and gives what
+// was renamed its name back. After an error nothing is left to undo.
+func copyConversation(from, login string, now time.Time) (size int64, sum string, undo func(), err error) {
+	none := func() {}
 	data, err := os.ReadFile(from)
 	if err != nil {
-		return 0, "", err
+		return 0, "", none, err
 	}
 	dir := filepath.Join(login, "projects", filepath.Base(filepath.Dir(from)))
 	if dir == filepath.Dir(from) {
-		return 0, "", fmt.Errorf("the conversation is already in %s", dir)
+		return 0, "", none, fmt.Errorf("the conversation is already in %s", dir)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return 0, "", err
+		return 0, "", none, err
 	}
 	to := filepath.Join(dir, filepath.Base(from))
+	had, err := os.ReadFile(to)
+	if err != nil && !os.IsNotExist(err) {
+		return 0, "", none, err
+	}
+	if err == nil && !bytes.HasPrefix(data, had) {
+		return 0, "", none, fmt.Errorf("%s already has this conversation, with turns the stopped one lacks; resume it there, or move that file aside to copy the stopped one over it", to)
+	}
+	haveFile := err == nil && len(had) == len(data)
 	folder := strings.TrimSuffix(from, filepath.Ext(from))
 	toFolder := strings.TrimSuffix(to, filepath.Ext(to))
-	if had, err := os.ReadFile(to); err == nil && !bytes.HasPrefix(data, had) {
-		return 0, "", fmt.Errorf("%s already has this conversation, with turns the stopped one lacks; resume it there, or move that file aside to copy the stopped one over it", to)
-	} else if err != nil && !os.IsNotExist(err) {
-		return 0, "", err
+	info, err := os.Stat(folder)
+	haveFolder := err != nil || !info.IsDir() || sameFiles(folder, toFolder)
+
+	var undos []func()
+	undo = func() {
+		for _, u := range slices.Backward(undos) {
+			u()
+		}
 	}
-	for _, path := range []string{to, toFolder} {
+	// replace makes path with write, after it renames what is there.
+	replace := func(path string, write func() error) error {
 		if _, err := os.Lstat(path); err == nil {
-			if err := os.Rename(path, fmt.Sprintf("%s.replaced-%d", path, now.UnixNano())); err != nil {
-				return 0, "", err
+			kept := fmt.Sprintf("%s.replaced-%d", path, now.UnixNano())
+			if err := os.Rename(path, kept); err != nil {
+				return err
 			}
+			undos = append(undos, func() { _ = os.Rename(kept, path) })
+		}
+		undos = append(undos, func() { _ = os.RemoveAll(path) })
+		return write()
+	}
+	if !haveFolder {
+		err = replace(toFolder, func() error { return os.CopyFS(toFolder, os.DirFS(folder)) })
+		if err != nil {
+			undo()
+			return 0, "", none, err
 		}
 	}
-	if info, err := os.Stat(folder); err == nil && info.IsDir() {
-		if err := os.CopyFS(toFolder, os.DirFS(folder)); err != nil {
-			return 0, "", err
+	if !haveFile {
+		if err := replace(to, func() error { return os.WriteFile(to, data, 0o600) }); err != nil {
+			undo()
+			return 0, "", none, err
 		}
 	}
-	return int64(len(data)), sumOf(data), os.WriteFile(to, data, 0o600)
+	return int64(len(data)), sumOf(data), undo, nil
+}
+
+// sameFiles reports whether the folders a and b hold the same files with
+// the same contents.
+func sameFiles(a, b string) bool {
+	read := func(root string) (map[string]string, error) {
+		files := map[string]string{}
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			files[rel] = sumOf(data)
+			return err
+		})
+		return files, err
+	}
+	// The folder to compare with is often not there, which costs no reading.
+	if _, err := os.Stat(b); err != nil {
+		return false
+	}
+	fa, errA := read(a)
+	fb, errB := read(b)
+	return errA == nil && errB == nil && maps.Equal(fa, fb)
 }
 
 // carryOnNote is the message the copied conversation goes on with.
@@ -643,6 +769,7 @@ type carrying struct {
 	left    manifest.LeftConversation // what the bay keeps
 	to      int                       // the new surface's ID, once recorded
 	name    string                    // the new surface's name, once recorded
+	notice  int64                     // when Claude wrote the usage-limit notice, unix seconds; 0 for none
 	stopped string                    // the stopped surface's name, once recorded
 }
 
@@ -669,14 +796,19 @@ func (c *carrying) handOver(bay *manifest.Bay, to *manifest.Surface) error {
 	c.on.State = s.State
 	to.State, s.State = s.State, ""
 	to.CarriedAt = c.at.Unix()
+	if c.notice != 0 {
+		s.CarriedLimit = c.notice
+	}
 	c.stopped = s.Name
 	return nil
 }
 
 // record notes on the stopped surface that its conversation goes on in to,
-// and that the bay keeps the conversation.
+// and that the bay keeps the conversation. A pane that had handed its own
+// conversation to the stopped one waits for to as well.
 func (c *carrying) record(bay *manifest.Bay, to *manifest.Surface) {
 	if s := bay.FindSurfaceByID(c.from); s != nil {
+		repoint(bay, s.ID, to.ID)
 		c.on.Surface = to.ID
 		s.CarriedOn = &c.on
 		bay.KeepLeft(c.left)

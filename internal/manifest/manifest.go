@@ -528,6 +528,12 @@ type Surface struct {
 	// conversation from before then is about the earlier login.
 	CarriedAt int64 `json:"carried_at,omitempty"`
 
+	// CarriedLimit is when Claude wrote the usage-limit notice for which
+	// this pane's conversation was last carried on, unix seconds; 0 for
+	// none. Bay does not carry it on by itself again for the same notice,
+	// such as after a person declined.
+	CarriedLimit int64 `json:"carried_limit,omitempty"`
+
 	// State is the lifecycle state the agent in this pane set, one of the
 	// words in StateMarks; empty = none. The bay's state is worked out
 	// from its surfaces' states by Bay.WorkState.

@@ -1503,6 +1503,13 @@ Claude waits in the new pane for the person to agree to go on with a
 conversation that another account started, and then gives it a new
 conversation ID. Do not answer that question for the person.
 
+Bay's monitor also does this by itself, within about a minute of the
+session stopping (off with `automatic = false` under `[carry_on]`), and
+says so in the History of the docket item that the bay works on. It does
+so once for each usage-limit notice, with at most 4 waiting for the
+person at a time, and leaves alone work that is done, held, paused,
+shelved or closed.
+
 Without `--account`, bay chooses among the other Claude logins and leaves
 out one that a pane, or a session that was carried on, shows to be at a
 usage limit. It refuses when the best one left has used 90% of its quota

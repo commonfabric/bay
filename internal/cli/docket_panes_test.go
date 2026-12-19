@@ -207,7 +207,7 @@ func TestAgentPanes_CarriedOn(t *testing.T) {
 		b.agents = map[string][]agentPane{"labs/b1": agentPanes("labs", &manifest.Bay{ID: "b1", Surfaces: surfaces}, list)}
 		return b.paneFacts(nil, now)["labs/b1"]
 	}
-	if got := facts(stopped, next); len(got) != 1 || got[0].Name != "agent" || got[0].OutOfQuota != "" {
+	if got := facts(stopped, next); len(got) != 1 || got[0].Name != "agent" || got[0].OutOfQuota != "" || !got[0].Waiting {
 		t.Errorf("while the new pane is there: %+v", got)
 	}
 	if got := facts(stopped); len(got) != 1 || got[0].OutOfQuota == "" {
