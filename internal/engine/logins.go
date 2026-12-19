@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -94,6 +95,23 @@ func (e *Engine) loginArgs(agentName, account, cwd string) []string {
 		return nil
 	}
 	return e.folderLoginArgs(agentName, dir, account, cwd)
+}
+
+// accountOfFolder returns the name of the config's account of program
+// whose login is kept in dir.
+func (e *Engine) accountOfFolder(program, dir string) (string, bool) {
+	dir = filepath.Clean(dir)
+	names := make([]string, 0, len(e.Config.Accounts))
+	for name := range e.Config.Accounts {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if p, d, ok := e.Config.AccountFolder(name); ok && p == program && d == dir {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // folderLoginArgs is loginArgs for the Claude login kept in dir, named
