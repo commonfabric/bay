@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/running"
@@ -64,9 +65,10 @@ type resumeTarget struct {
 
 // targetOf returns the conversation that the list names for surface s of
 // bay, or nil. A conversation whose file is gone is not resumed, and warn
-// says so.
+// says so. Nor is the conversation of a pane that took one over from
+// another pane, when the list is from before that.
 func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, warn func(string)) *resumeTarget {
-	if p := e.RecoverFrom.Find(dock, bay.ID, s.Name); p != nil && p.Agent != nil && p.Agent.Conversation != "" && programAgents[p.Agent.Program] != "" {
+	if p := e.RecoverFrom.Find(dock, bay.ID, s.Name); p != nil && p.Agent != nil && p.Agent.Conversation != "" && programAgents[p.Agent.Program] != "" && !e.listBeforeCarry(s) {
 		a := p.Agent
 		if _, err := os.Stat(a.File); a.File == "" || err == nil {
 			return &resumeTarget{a.Program, a.Login, a.Conversation, a.Working, FromList, a.Folder}
@@ -76,13 +78,29 @@ func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, w
 	return nil
 }
 
+// listBeforeCarry reports whether the list was made before surface s took
+// its conversation over from another pane. Such a list names, for the
+// surface's name, the agent of the pane that had the name before.
+func (e *Engine) listBeforeCarry(s *manifest.Surface) bool {
+	if s.CarriedAt == 0 {
+		return false
+	}
+	made, err := time.Parse(time.RFC3339, e.RecoverFrom.Made)
+	return err != nil || made.Unix() < s.CarriedAt
+}
+
 // startOf returns what recovery starts in surface s of bay, made as
 // pane in the folder cwd, or nil when it starts no agent there: an agent
 // pane resumes its conversation, and a shell pane resumes one only when
-// the list names one. A conversation that works in another folder than
+// the list names one. A pane whose conversation goes on in another pane
+// starts nothing. A conversation that works in another folder than
 // cwd that exists is resumed there. warn receives what is not resumed.
 func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pane, cwd string, m *manifest.Manifest, warn func(string)) (*Start, error) {
 	if s.Type != manifest.SurfaceTypeAgent && s.Type != manifest.SurfaceTypeShell {
+		return nil, nil
+	}
+	// A conversation that goes on in another pane is not started again.
+	if bay.CarriedOnIn(s) != nil {
 		return nil, nil
 	}
 	target := e.targetOf(dock, bay, s, warn)

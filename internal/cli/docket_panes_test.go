@@ -183,3 +183,38 @@ func TestLiveRunning(t *testing.T) {
 		t.Errorf("after one that failed: %+v", got)
 	}
 }
+
+// A stopped pane whose conversation goes on in another pane is left out
+// while that pane is there. In the new pane, a notice from before it took
+// the conversation over is about the earlier login.
+func TestAgentPanes_CarriedOn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.jsonl")
+	notice := `{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your weekly limit · resets Nov 6 at 2am (UTC)"}]},"timestamp":"2026-11-04T16:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(notice), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 4, 18, 0, 0, 0, time.UTC)
+	agent := &running.Agent{Program: running.Claude, Conversation: "c", File: path}
+	list := &running.List{Panes: []running.Pane{
+		{Dock: "labs", Bay: "b1", Surface: "agent-stopped", Agent: agent},
+		{Dock: "labs", Bay: "b1", Surface: "agent", Agent: agent},
+	}}
+	stopped := manifest.Surface{ID: 1, Name: "agent-stopped", Type: manifest.SurfaceTypeAgent,
+		CarriedOn: &manifest.CarriedOn{Conversation: "c", Surface: 2}}
+	next := manifest.Surface{ID: 2, Name: "agent", Type: manifest.SurfaceTypeAgent, CarriedAt: now.Add(-time.Hour).Unix()}
+	facts := func(surfaces ...manifest.Surface) []docket.PaneFacts {
+		var b bayWindows
+		b.agents = map[string][]agentPane{"labs/b1": agentPanes("labs", &manifest.Bay{ID: "b1", Surfaces: surfaces}, list)}
+		return b.paneFacts(nil, now)["labs/b1"]
+	}
+	if got := facts(stopped, next); len(got) != 1 || got[0].Name != "agent" || got[0].OutOfQuota != "" {
+		t.Errorf("while the new pane is there: %+v", got)
+	}
+	if got := facts(stopped); len(got) != 1 || got[0].OutOfQuota == "" {
+		t.Errorf("after the new pane closes: %+v", got)
+	}
+	next.CarriedAt = now.Add(-3 * time.Hour).Unix()
+	if got := facts(stopped, next); len(got) != 1 || got[0].OutOfQuota == "" {
+		t.Errorf("a notice from after the carry-on: %+v", got)
+	}
+}

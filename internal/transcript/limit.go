@@ -41,6 +41,12 @@ func (l *Limit) End() time.Time {
 	return l.At.Add(LongestLimit)
 }
 
+// Holds reports whether the limit is still in force at now. It is false for
+// a nil limit, and for one whose end is not known.
+func (l *Limit) Holds(now time.Time) bool {
+	return l != nil && !l.End().IsZero() && now.Before(l.End())
+}
+
 // limitTailBytes bounds how much of a transcript's end LastLimit reads
 // to find its last message.
 const limitTailBytes = 8 << 20

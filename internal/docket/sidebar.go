@@ -111,6 +111,7 @@ type Sidebar struct {
 	startFacts  StartFacts
 	startAsk    StartAsk     // what S asks once the branch has been checked
 	start       StartRequest // what StartSession asks for
+	carryOn     PaneRef      // what CarryOn asks for
 	target      string       // the name typed so far of the item a status page asks the list to go to
 	treeFrom    string       // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
 	// jumps are the keys (rowKey) of the rows that jumps left, the oldest
@@ -920,6 +921,9 @@ const (
 	// EditOpening asks the caller to have the person edit the opening of the
 	// second session that EditRequest names, and to call OpeningEdited.
 	EditOpening
+	// CarryOn asks the caller to carry on the session that CarryOnRequest
+	// names under another login.
+	CarryOn
 	// Dismiss asks the caller to dismiss the reminder of the item that
 	// DismissRequest names.
 	Dismiss
@@ -1317,7 +1321,7 @@ func (s *Sidebar) key(key string) Action {
 				s.toggleFold()
 			}
 			return None
-		case "x", "X", "S", ">", "<", "R", "N", "m", "o", "s":
+		case "x", "X", "S", "C", ">", "<", "R", "N", "m", "o", "s":
 			s.notice = "this row is the hotlist's own; it has no item"
 			return None
 		}
@@ -1436,6 +1440,8 @@ func (s *Sidebar) key(key string) Action {
 		return s.startClose(true)
 	case "S":
 		return s.askStart()
+	case "C":
+		return s.askCarryOn()
 	case ">":
 		return Deeper
 	case "<":
@@ -1460,6 +1466,37 @@ func (s *Sidebar) key(key string) Action {
 	case "Q":
 		return Quit
 	}
+	return None
+}
+
+// PaneRef names an agent pane of a bay.
+type PaneRef struct {
+	Bay  string // the bay, as dock/bay
+	Pane string // the pane's name in the bay
+}
+
+// CarryOnRequest returns the session that CarryOn asks to carry on.
+func (s *Sidebar) CarryOnRequest() PaneRef { return s.carryOn }
+
+// askCarryOn asks the caller to carry on the first session of the row under
+// the cursor that is out of quota, or says that there is none. On an item's
+// row it looks in every bay of the item.
+func (s *Sidebar) askCarryOn() Action {
+	row := s.Current()
+	name, _, _ := strings.Cut(row.Name, " ")
+	refs := []string{row.Bay}
+	if row.Bay == "" {
+		refs = s.items[name].BayRefs()
+	}
+	for _, ref := range refs {
+		for _, p := range s.panes[ref] {
+			if p.OutOfQuota != "" {
+				s.carryOn = PaneRef{Bay: ref, Pane: p.Name}
+				return CarryOn
+			}
+		}
+	}
+	s.notice = "C carries on a session that is out of quota; this row has none"
 	return None
 }
 

@@ -30,6 +30,7 @@ func newSurfaceCmd() *cobra.Command {
 		newSurfaceLsCmd(),
 		newSurfaceShowCmd(),
 		newSurfaceRenameCmd(),
+		newSurfaceCarryOnCmd(),
 		newSurfaceGoCmd(),
 		newSurfaceNextCmd(),
 		newSurfacePrevCmd(),
@@ -661,6 +662,82 @@ func newSurfaceRenameCmd() *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVar(&bayFlag, "bay", "", "bay ID (disambiguates with --dock)")
+	cmd.Flags().StringVar(&dockFlag, "dock", "", "dock name (only valid with --bay or a bay prefix)")
+
+	return cmd
+}
+
+func newSurfaceCarryOnCmd() *cobra.Command {
+	var bayFlag, dockFlag, account string
+	var force bool
+
+	cmd := &cobra.Command{
+		Use:   "carry-on [name]",
+		Short: "Carry a stopped Claude conversation on under another login, in a new pane",
+		Long: `Carry on a Claude conversation that stopped at its login's usage limit.
+Bay copies the conversation into another login's folder and resumes the
+copy under that login, in a new pane beside the stopped one. Claude asks
+there before it goes on with a conversation that another account started:
+choose "Copy to ... and continue", then "Continue".
+
+Bay ends the stopped session, because Claude goes on by itself when the
+limit resets, and two sessions would do the same work. Its conversation is
+unchanged. Its pane stays open, as <name>-stopped, and shows the command
+that resumes it. The new pane takes over its name and lifecycle state.
+Bay ends it only while the Claude process in its pane is the one that the
+list of what runs in each pane names; otherwise it warns and leaves the
+pane alone. It saves a new list before and after the hand-over.
+
+Bay refuses to copy over a copy in the other login that has turns the
+stopped conversation lacks.
+
+Without --account, bay chooses among the other Claude logins, and leaves
+out one that another pane shows to be at a usage limit.
+
+  bay sf carry-on                         the current pane
+  bay sf carry-on b1:agent                the pane agent of bay b1
+  bay sf carry-on agent --account second  under the login second`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			eng, err := newEngine()
+			if err != nil {
+				return err
+			}
+			target := "self"
+			if len(args) == 1 {
+				target = args[0]
+			}
+			dockName, bayName, sName, err := resolveSurfaceArgOrSelf(eng, target, bayFlag, dockFlag)
+			if err != nil {
+				return err
+			}
+			// A list saved now names what runs in the pane now. Carry-on
+			// reads the newest one, so it uses an older one when this save
+			// fails.
+			_, _ = saveRunning(time.Now())
+			res, err := eng.SurfaceCarryOn(engine.CarryOnOptions{
+				Dock: dockName, Bay: bayName, Surface: sName, Account: account, Force: force,
+			})
+			if err != nil {
+				return err
+			}
+			// The panes have new names now; the next list names each one's
+			// own agent.
+			if _, err := saveRunning(time.Now()); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the list of what runs in each pane was not saved again: %v\n", err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s:%s goes on under %s; answer Claude's question there. The stopped pane is %s.\n",
+				bayName, res.Surface, res.LoginName(), res.Stopped)
+			if res.EndErr != nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "Warning: the stopped session could not be ended, and may go on by itself when its limit resets: %v\n", res.EndErr)
+			}
+			return nil
+		},
+	}
+
+	cmd.Flags().StringVar(&account, "account", "", "the login to carry on under, a key of [accounts]")
+	cmd.Flags().BoolVar(&force, "force", false, "carry on a conversation that is not stopped at a usage limit; its session is ended, whatever it is doing")
 	cmd.Flags().StringVar(&bayFlag, "bay", "", "bay ID (disambiguates with --dock)")
 	cmd.Flags().StringVar(&dockFlag, "dock", "", "dock name (only valid with --bay or a bay prefix)")
 
