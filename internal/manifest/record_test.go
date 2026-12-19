@@ -620,7 +620,11 @@ func TestMigrate_WhereOnlyLocksAre(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, RecordDir, RecordLocksDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, RecordDir, RecordLocksDir, "all.lock"), nil, 0o644); err != nil {
+	if err := os.WriteFile(RecordLockPath(path), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	was, err := os.Stat(RecordLockPath(path))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if moved, err := Migrate(path, func() ([]string, error) { return nil, nil }); err != nil || !moved {
@@ -628,5 +632,8 @@ func TestMigrate_WhereOnlyLocksAre(t *testing.T) {
 	}
 	if !HasRecord(path) {
 		t.Error("no record after the move")
+	}
+	if is, err := os.Stat(RecordLockPath(path)); err != nil || !os.SameFile(was, is) {
+		t.Errorf("the move replaced all.lock, which an update can be waiting on: %v", err)
 	}
 }

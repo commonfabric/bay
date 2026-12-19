@@ -381,6 +381,28 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 		t.Errorf("%s = %q after a forced restore, want the copy's", record, got)
 	}
 
+	// A restore that fails after it set the record aside says where the
+	// record is. A folder that cannot be written cannot be moved.
+	recordDir := filepath.Join(dataDir, manifest.RecordDir)
+	write(t, filepath.Join(recordDir, manifest.SchemaFile), "{}\n")
+	write(t, filepath.Join(recordDir, "docks", "labs", "dock.json"), "{}\n")
+	if err := os.Chmod(filepath.Join(recordDir, "docks"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root, Force: true})
+	failedAside, _ := filepath.Glob(recordDir + ".before-restore-*")
+	if err == nil || len(failedAside) != 1 || !strings.Contains(err.Error(), failedAside[0]) {
+		t.Errorf("a restore that failed: %v, want an error naming %v", err, failedAside)
+	}
+	if err := os.Chmod(filepath.Join(recordDir, "docks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range append(failedAside, recordDir) {
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// A copy made before the record moved puts back manifest.json, and the
 	// record folder made since is set aside.
 	write(t, filepath.Join(dataDir, manifest.RecordDir, manifest.SchemaFile), "{}\n")

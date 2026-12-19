@@ -4,7 +4,6 @@ package manifest
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -825,10 +824,15 @@ func LockedUpdateMaybe(path string, fn func(m *Manifest) (bool, error)) error {
 // LockedUpdateMaybeWithin is LockedUpdateMaybe that gives up with ErrLocked
 // when the lock is not free within wait. A wait of 0 has no limit.
 func LockedUpdateMaybeWithin(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
-	if s := storeFor(path); s.root != "" {
-		return s.updateAll(path, wait, fn)
-	}
-	err := withLock(path, wait, func() error {
+	return inStore(path,
+		func(s store) error { return s.updateAll(path, wait, fn) },
+		func() error { return updateJSON(path, wait, fn) })
+}
+
+// updateJSON is LockedUpdateMaybeWithin for a data folder without a
+// record.
+func updateJSON(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
+	return withLock(path, wait, func() error {
 		// The record can move while this waits for the lock.
 		if HasRecord(path) {
 			return errRecordMoved
@@ -878,10 +882,6 @@ func LockedUpdateMaybeWithin(path string, wait time.Duration, fn func(m *Manifes
 		}
 		return nil
 	})
-	if errors.Is(err, errRecordMoved) {
-		return storeFor(path).updateAll(path, wait, fn)
-	}
-	return err
 }
 
 // LoadArchive reads the archive file.

@@ -44,7 +44,7 @@ func storeFor(path string) store {
 // all.lock, or manifest.json's lock.
 func WholeLockPath(path string) string {
 	if s := storeFor(path); s.root != "" {
-		return s.lockPath("all.lock")
+		return s.lockPath(allLock)
 	}
 	return path + ".lock"
 }
@@ -67,9 +67,38 @@ func ChangedAt(path string) (time.Time, error) {
 	return info.ModTime(), nil
 }
 
-// errRecordMoved means that the record moved to the record folder while
-// an update of manifest.json waited for its lock.
+// allLock is the name of the record's lock that a change to the whole
+// record takes exclusively.
+const allLock = "all.lock"
+
+// RecordLockPath is the path of the record's all.lock in the data folder
+// of the manifest at path, whether or not that folder has a record.
+func RecordLockPath(path string) string {
+	return store{root: filepath.Join(filepath.Dir(path), RecordDir)}.lockPath(allLock)
+}
+
+// errRecordMoved means that, while an update waited for its lock, the
+// record moved to the record folder, or a restore put back JSON files in
+// place of the record folder.
 var errRecordMoved = errors.New("the record moved")
+
+// inStore runs inRecord when the data folder of the manifest or archive at
+// path has a record, and inJSON when it has none. When either returns
+// errRecordMoved, it looks again for the record and runs the one that now
+// applies.
+func inStore(path string, inRecord func(s store) error, inJSON func() error) error {
+	for {
+		var err error
+		if s := storeFor(path); s.root != "" {
+			err = inRecord(s)
+		} else {
+			err = inJSON()
+		}
+		if !errors.Is(err, errRecordMoved) {
+			return err
+		}
+	}
+}
 
 // HasRecord reports whether the data folder of the manifest at path keeps
 // its record in the record folder.
@@ -334,7 +363,8 @@ func (s store) dockLock(dock string) string {
 }
 
 // lock takes the locks named, in order, with how (syscall.LOCK_EX or
-// LOCK_SH) for each, and gives a function that releases them all.
+// LOCK_SH) for each, and gives a function that releases them all. It gives
+// errRecordMoved when the record is gone once it has them.
 func (s store) lock(wait time.Duration, paths []string, hows []int) (func(), error) {
 	if err := os.MkdirAll(s.lockPath(""), 0o755); err != nil {
 		return nil, fmt.Errorf("making the record's locks: %w", err)
@@ -353,6 +383,13 @@ func (s store) lock(wait time.Duration, paths []string, hows []int) (func(), err
 		}
 		unlocks = append(unlocks, unlock)
 	}
+	if _, err := os.Stat(filepath.Join(s.root, SchemaFile)); err != nil {
+		release()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, errRecordMoved
+		}
+		return nil, fmt.Errorf("reading the record: %w", err)
+	}
 	return release, nil
 }
 
@@ -360,7 +397,7 @@ func (s store) lock(wait time.Duration, paths []string, hows []int) (func(), err
 
 // updateAll is LockedUpdateMaybeWithin for a data folder with a record.
 func (s store) updateAll(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
-	unlock, err := s.lock(wait, []string{s.lockPath("all.lock")}, []int{syscall.LOCK_EX})
+	unlock, err := s.lock(wait, []string{s.lockPath(allLock)}, []int{syscall.LOCK_EX})
 	if err != nil {
 		return err
 	}
@@ -382,7 +419,7 @@ func (s store) updateDock(path, dock string, wait time.Duration, items bool, fn 
 	if err := checkFileName("dock", dock); err != nil {
 		return err
 	}
-	paths := []string{s.lockPath("all.lock")}
+	paths := []string{s.lockPath(allLock)}
 	hows := []int{syscall.LOCK_SH}
 	if items {
 		paths, hows = append(paths, s.lockPath("items.lock")), append(hows, syscall.LOCK_EX)
@@ -413,7 +450,7 @@ func (s store) updateDock(path, dock string, wait time.Duration, items bool, fn 
 
 // withItems runs fn under the lock of the rules that span docks.
 func (s store) withItems(fn func() error) error {
-	unlock, err := s.lock(0, []string{s.lockPath("all.lock"), s.lockPath("items.lock")}, []int{syscall.LOCK_SH, syscall.LOCK_EX})
+	unlock, err := s.lock(0, []string{s.lockPath(allLock), s.lockPath("items.lock")}, []int{syscall.LOCK_SH, syscall.LOCK_EX})
 	if err != nil {
 		return err
 	}

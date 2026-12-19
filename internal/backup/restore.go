@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,18 +131,19 @@ func placements(idx Index, dataDir, staging string) (from, to []string) {
 // stateLocks returns, for each state folder of the copy, the locks that
 // its owner takes while it writes there, in the order to take them. For
 // bay's data folder they are the locks of manifest.json and archive.json,
-// and the record's all.lock when there is a record.
+// and the record's all.lock, which counts from when the copy's record is in
+// place.
 func stateLocks(idx Index, dataDir string) map[string][]string {
 	locks := map[string][]string{}
 	for _, c := range idx.State {
 		switch c.Name {
 		case "bay":
 			manifestPath := filepath.Join(dataDir, "manifest.json")
-			l := []string{manifestPath + ".lock", filepath.Join(dataDir, "archive.json.lock")}
-			if whole := manifest.WholeLockPath(manifestPath); whole != l[0] {
-				l = append(l, whole)
+			locks[c.Path] = []string{
+				manifestPath + ".lock",
+				filepath.Join(dataDir, "archive.json.lock"),
+				manifest.RecordLockPath(manifestPath),
 			}
-			locks[c.Path] = l
 		case "docket":
 			locks[c.Path] = []string{filepath.Join(c.Path, ".lock")}
 		}
@@ -186,6 +188,17 @@ func setAsideRecord(dataDir string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The schema goes first: without it, the folder is not read as a
+	// record.
+	slices.SortStableFunc(entries, func(a, b fs.DirEntry) int {
+		switch {
+		case a.Name() == manifest.SchemaFile:
+			return -1
+		case b.Name() == manifest.SchemaFile:
+			return 1
+		}
+		return 0
+	})
 	aside := root + ".before-restore-" + now.UTC().Format("20060102T150405Z")
 	moved := false
 	for _, e := range entries {
@@ -301,9 +314,11 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 			continue
 		}
 		var before func() error
+		var aside string
 		if filepath.Clean(to[i]) == filepath.Clean(t.DataDir) {
 			before = func() error {
-				aside, err := setAsideRecord(t.DataDir, time.Now())
+				var err error
+				aside, err = setAsideRecord(t.DataDir, time.Now())
 				if aside != "" {
 					res.Warnings = append(res.Warnings, fmt.Sprintf("bay's record from before the restore is kept at %s", aside))
 				}
@@ -311,6 +326,9 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 			}
 		}
 		if err := place(from[i], to[i], locks[to[i]], before); err != nil {
+			if aside != "" {
+				return res, fmt.Errorf("putting back %s: %w (what was set aside of bay's record from before the restore is at %s)", to[i], err, aside)
+			}
 			return res, fmt.Errorf("putting back %s: %w", to[i], err)
 		}
 	}
