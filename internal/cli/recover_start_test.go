@@ -110,7 +110,7 @@ func TestReportRecovery(t *testing.T) {
 	}, procs)
 	got := out.String()
 	for _, want := range []string{
-		"Started 2 agents: 1 resumed from the list, 0 from bay's record, 1 at their latest conversation.",
+		"Started 2 agents: 1 resumed from the list, 1 at their latest conversation.",
 		"warning: d/b8:agent was not started: no pane",
 		"  d/b1:agent  claude c1\n",
 		"  d/b2:agent  claude c2: its conversation is resumed in d/b1:agent",

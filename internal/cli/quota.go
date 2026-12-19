@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
@@ -151,4 +152,14 @@ nothing, so Claude's status line stays empty. Add it to Claude's settings:
 			return nil
 		},
 	}
+}
+
+// claudeLogin is the login directory of the Claude that runs this
+// command, which gives the command its environment.
+func claudeLogin() (string, error) {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return filepath.Abs(dir)
+	}
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, ".claude"), err
 }

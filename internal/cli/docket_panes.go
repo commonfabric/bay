@@ -8,6 +8,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/transcript"
 )
 
@@ -26,15 +27,19 @@ type agentPane struct {
 }
 
 // agentPanes returns the agent panes of a bay in the order of their
-// surface IDs. A pane holds an agent when it was made for one, when an
-// agent program has reported its conversation in it, or when an agent in
-// it has set a lifecycle state.
-func agentPanes(dock string, bay *manifest.Bay) []agentPane {
+// surface IDs. A pane holds an agent when it was made for one, when the
+// list of what runs in each pane names an agent in it, or when an agent in
+// it has set a lifecycle state. list can be nil.
+func agentPanes(dock string, bay *manifest.Bay, list *running.List) []agentPane {
 	surfaces := slices.Clone(bay.Surfaces)
 	slices.SortFunc(surfaces, func(a, b manifest.Surface) int { return a.ID - b.ID })
 	var panes []agentPane
 	for _, s := range surfaces {
-		if s.Type != manifest.SurfaceTypeAgent && s.Session == nil && s.State == "" {
+		var agent *running.Agent
+		if p := list.Find(dock, bay.ID, s.Name); p != nil {
+			agent = p.Agent
+		}
+		if s.Type != manifest.SurfaceTypeAgent && agent == nil && s.State == "" {
 			continue
 		}
 		p := agentPane{name: s.Name, state: s.State}
@@ -44,8 +49,8 @@ func agentPanes(dock string, bay *manifest.Bay) []agentPane {
 		if s.Tmux != nil && s.Tmux.PaneID != "" {
 			p.pane = dock + "\t" + s.Tmux.PaneID
 		}
-		if s.Session != nil && s.Session.Program == "claude" {
-			p.transcript = s.Session.Transcript
+		if agent != nil && agent.Program == running.Claude {
+			p.transcript = agent.File
 		}
 		panes = append(panes, p)
 	}

@@ -118,10 +118,6 @@ type Interface interface {
 	// CurrentPane reads the current pane with one tmux command.
 	CurrentPane() (CurrentPane, error)
 
-	// PaneRecovery returns the RecoveryOption of the pane's session, or "". It
-	// is an error when tmux does not answer within limit.
-	PaneRecovery(paneID string, limit time.Duration) (string, error)
-
 	// WaitingOrBellWindowIDs returns windows in the session that are waiting
 	// for user attention: a window that rang the bell, or that has a pane
 	// whose @bay-waiting is 1. Two signals are merged because different
@@ -239,8 +235,6 @@ type PaneRow struct {
 type CurrentPane struct {
 	ID  string
 	PID int
-	// Address is the PaneAddressOption of the pane, or "".
-	Address string
 }
 
 // ClearWaitingHooks are the lines of tmux configuration that remove
@@ -306,14 +300,6 @@ func ClearWaitingHookShown(line string) string {
 	name, command, _ := strings.Cut(rest, " ")
 	return name + " " + strings.TrimSuffix(strings.TrimPrefix(command, "'"), "'")
 }
-
-// PaneAddressOption is the tmux option on a pane that recovery made and has
-// not saved yet. It says which surface the pane is for.
-const PaneAddressOption = "@bay-address"
-
-// RecoveryOption is the tmux option on a session that names the last recovery
-// that ran in it.
-const RecoveryOption = "@bay-recovery"
 
 // Pane represents a tmux pane.
 type Pane struct {

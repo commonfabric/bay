@@ -21,9 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -544,7 +542,7 @@ func TestIntegration_PaneOption(t *testing.T) {
 	r := s.realImplementation(t)
 	get := func(id string) string {
 		t.Helper()
-		v, err := r.GetPaneOption(id, "@bay-launched")
+		v, err := r.GetPaneOption(id, "@bay-test")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -553,7 +551,7 @@ func TestIntegration_PaneOption(t *testing.T) {
 	if got := get(pane); got != "" {
 		t.Errorf("before it is set: %q", got)
 	}
-	if err := r.SetPaneOption(pane, "@bay-launched", "1"); err != nil {
+	if err := r.SetPaneOption(pane, "@bay-test", "1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RespawnPane(pane, t.TempDir(), "sleep 60", nil); err != nil {
@@ -726,23 +724,23 @@ func TestIntegration_PaneOptionKeepsItsText(t *testing.T) {
 		`{"dock":"a b","bay":"b1001","surface":1,"session":"0f","pane":"%5"}`,
 		`{"dock":"a;b#{pane_id}$HOME'\"é\\","bay":"home","surface":12,"session":"","pane":""}`,
 	} {
-		if err := r.SetPaneOption(pane, "@bay-address", want); err != nil {
+		if err := r.SetPaneOption(pane, "@bay-test", want); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := r.GetPaneOption(pane, "@bay-address"); err != nil || got != want {
+		if got, err := r.GetPaneOption(pane, "@bay-test"); err != nil || got != want {
 			t.Errorf("read %q, %v; wrote %q", got, err, want)
 		}
 	}
-	if err := r.SetPaneOption(pane, "@bay-address", ""); err != nil {
+	if err := r.SetPaneOption(pane, "@bay-test", ""); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.GetPaneOption(pane, "@bay-address"); err != nil || got != "" {
+	if got, err := r.GetPaneOption(pane, "@bay-test"); err != nil || got != "" {
 		t.Errorf("after clearing: %q, %v", got, err)
 	}
 }
 
 // TestIntegration_CurrentPane pins that one command reads the pane and its
-// address, with the text of the address unchanged.
+// process.
 func TestIntegration_CurrentPane(t *testing.T) {
 	s, _, pane := setupSession(t)
 	r := s.realImplementation(t)
@@ -753,61 +751,8 @@ func TestIntegration_CurrentPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := CurrentPane{ID: pane, PID: pid}
-	check := func() {
-		t.Helper()
-		if got, err := r.CurrentPane(); err != nil || got != want {
-			t.Errorf("read %+v, %v; want %+v", got, err, want)
-		}
-	}
-	check()
-	want.Address = `{"dock":"a;b#{pane_id}%H$HOME'\"é\\","surface":1,"pane":"%5","run":"0f"}`
-	if err := r.SetPaneOption(pane, PaneAddressOption, want.Address); err != nil {
-		t.Fatal(err)
-	}
-	check()
-	want.Address = ""
-	if err := r.SetPaneOption(pane, PaneAddressOption, ""); err != nil {
-		t.Fatal(err)
-	}
-	check()
-}
-
-// TestIntegration_PaneRecovery pins that the session's option is read through
-// the pane, that a missing pane is an error, and that a server that does not
-// answer is one in time.
-func TestIntegration_PaneRecovery(t *testing.T) {
-	s, _, pane := setupSession(t)
-	r := s.realImplementation(t)
-	if got, err := r.PaneRecovery(pane, 5*time.Second); err != nil || got != "" {
-		t.Errorf("unset: %q, %v", got, err)
-	}
-	if err := r.SetSessionOption("test", RecoveryOption, "0123abcd"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := r.PaneRecovery(pane, 5*time.Second); err != nil || got != "0123abcd" {
-		t.Errorf("set: %q, %v", got, err)
-	}
-	if got, err := r.PaneRecovery("%9999", 5*time.Second); err == nil {
-		t.Errorf("missing pane: %q, no error", got)
-	}
-	out, err := run("display-message", "-t", pane, "-p", "#{pid}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
-	defer syscall.Kill(pid, syscall.SIGCONT)
-	begin := time.Now()
-	if got, err := r.PaneRecovery(pane, 200*time.Millisecond); err == nil {
-		t.Errorf("stopped server: %q, no error", got)
-	}
-	if took := time.Since(begin); took > 5*time.Second {
-		t.Errorf("took %s", took)
+	if got, err := r.CurrentPane(); err != nil || got != want {
+		t.Errorf("read %+v, %v; want %+v", got, err, want)
 	}
 }
 

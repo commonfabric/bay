@@ -13,6 +13,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -765,6 +766,10 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 // archive already has, from an earlier bay of that name, gets a number.
 // The caller sets Kept and KeptHolds on a bay whose worktree it keeps.
 func (e *Engine) archive(dockName string, bay *manifest.Bay) {
+	var list *running.List
+	if e.Running != nil {
+		list = e.Running()
+	}
 	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
 		archiveDock := archive.FindDock(dockName)
 		if archiveDock == nil {
@@ -774,9 +779,8 @@ func (e *Engine) archive(dockName string, bay *manifest.Bay) {
 		archived := *bay
 		archived.Surfaces = slices.Clone(bay.Surfaces)
 		for i := range archived.Surfaces {
-			if s := &archived.Surfaces[i]; s.Session != nil {
-				s.Session = endedSession(s.Session)
-			}
+			s := &archived.Surfaces[i]
+			s.Conversation = closedConversation(list, dockName, bay.ID, s)
 		}
 		for i := 2; archiveDock.FindBay(archived.Name) != nil; i++ {
 			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)

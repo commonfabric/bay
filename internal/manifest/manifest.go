@@ -510,11 +510,10 @@ type Surface struct {
 	Account string  `json:"account,omitempty"`
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
-	// Session is the agent conversation that last reported itself for the
-	// surface, whatever its type. Nil when none has. While recovery runs, or
-	// after one that was interrupted, it can run in a pane that Tmux does
-	// not have yet.
-	Session *AgentSession `json:"session,omitempty"`
+	// Conversation is the agent conversation that ran in the pane when
+	// the bay was closed. The archive of closed bays holds it; closing a
+	// bay replaces any that the manifest holds.
+	Conversation *Conversation `json:"conversation,omitempty"`
 
 	// State is the lifecycle state the agent in this pane set, one of the
 	// words in StateMarks; empty = none. The bay's state is worked out
@@ -526,23 +525,36 @@ type Surface struct {
 	GUI  *GUIAttrs  `json:"gui,omitempty"`  // backend=gui-app
 }
 
-// AgentSession is what an agent program reports about the conversation it
-// starts in a pane. The program's process can end without reporting that, so
-// a reader that needs a live one checks PID and Start. One that acts on the
-// pane also checks that the dock's session is the live one, as the pane IDs
-// beside the record can be those of an earlier tmux server.
-type AgentSession struct {
-	Program    string `json:"program"`              // "claude"
-	Login      string `json:"login"`                // the login's configuration directory
-	ID         string `json:"id"`                   // conversation ID
-	Transcript string `json:"transcript,omitempty"` // the conversation's file
-	PID        int    `json:"pid"`
-	Start      int64  `json:"start"`       // when the process started, unix seconds
-	ReportedAt int64  `json:"reported_at"` // when the conversation started in it, unix seconds
+// Conversation is an agent conversation, as the list of what runs in
+// each pane names it.
+type Conversation struct {
+	Program string `json:"program"`         // claude, codex or agy
+	Login   string `json:"login,omitempty"` // the login's configuration directory
+	ID      string `json:"id"`              // as the program's resume option takes it
+	File    string `json:"file,omitempty"`  // the file that holds it
+}
 
-	// Ended is true of a record that outlived its process: in the archive,
-	// and in what show and tree print. The manifest does not hold it.
-	Ended bool `json:"ended,omitempty"`
+// UnmarshalJSON reads a surface, and takes a conversation recorded under
+// the older "session" key, with its "transcript", as Conversation.
+func (s *Surface) UnmarshalJSON(data []byte) error {
+	type plain Surface
+	var v struct {
+		plain
+		Session *struct {
+			Program    string `json:"program"`
+			Login      string `json:"login"`
+			ID         string `json:"id"`
+			Transcript string `json:"transcript"`
+		} `json:"session"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*s = Surface(v.plain)
+	if o := v.Session; s.Conversation == nil && o != nil && o.ID != "" {
+		s.Conversation = &Conversation{Program: o.Program, Login: o.Login, ID: o.ID, File: o.Transcript}
+	}
+	return nil
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.

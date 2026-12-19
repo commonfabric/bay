@@ -259,8 +259,8 @@ func reportRecovery(w io.Writer, list *running.List, starts []engine.Start, notS
 		resumed[paneKey(s)] = true
 	}
 	if len(starts) > 0 {
-		fmt.Fprintf(w, "Started %d agents: %d resumed from the list, %d from bay's record, %d at their latest conversation.\n",
-			len(starts), count[engine.FromList], count[engine.FromRecord], count[engine.FromLatest])
+		fmt.Fprintf(w, "Started %d agents: %d resumed from the list, %d at their latest conversation.\n",
+			len(starts), count[engine.FromList], count[engine.FromLatest])
 	}
 	shown := map[string]bool{}
 	defer func() {

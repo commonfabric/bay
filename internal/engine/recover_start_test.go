@@ -117,26 +117,12 @@ func TestRecover_ResumesFromList(t *testing.T) {
 	}
 }
 
-// With no list, an agent pane resumes the conversation bay's record has,
-// else its latest; a shell pane starts nothing. Without DeferStarts the
-// start is typed at once.
-func TestRecover_ResumesFromRecordOrLatest(t *testing.T) {
+// With no list, an agent pane resumes its latest conversation and a shell
+// pane starts nothing. Without DeferStarts the start is typed at once.
+func TestRecover_ResumesLatest(t *testing.T) {
 	eng, _ := testEngine(t)
-	recorded, agent, _ := recoverBay(t, eng)
-	other, _, _ := recoverBay(t, eng)
-	if err := eng.withManifest(func(m *manifest.Manifest) error {
-		for i := range m.Docks[0].Bays {
-			b := &m.Docks[0].Bays[i]
-			for j := range b.Surfaces {
-				if b.ID == recorded.ID && b.Surfaces[j].Name == agent {
-					b.Surfaces[j].Session = &manifest.AgentSession{Program: "claude", ID: "rec-id"}
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	recoverBay(t, eng)
+	recoverBay(t, eng)
 
 	mock := eng.Tmux.(*tmux.Mock)
 	mock.Reset()
@@ -155,9 +141,9 @@ func TestRecover_ResumesFromRecordOrLatest(t *testing.T) {
 			typed = append(typed, c.Args[1])
 		}
 	}
-	want := []string{"claude --resume rec-id", "claude --continue"}
+	want := []string{"claude --continue", "claude --continue"}
 	if strings.Join(typed, "|") != strings.Join(want, "|") {
-		t.Errorf("typed %q, want %q (bays %s, %s)", typed, want, recorded.ID, other.ID)
+		t.Errorf("typed %q, want %q", typed, want)
 	}
 }
 

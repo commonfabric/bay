@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/running"
+	"github.com/commonfabric/bay/internal/transcript"
 )
 
 // TestStageCopiesListedConversations copies the Codex and agy conversation
@@ -46,5 +48,38 @@ func TestStageCopiesListedConversations(t *testing.T) {
 	}
 	if slices.Contains(res.Paths, filepath.Join(root, ".claude", "projects", "x", "a.jsonl")) {
 		t.Errorf("a Claude conversation the list names is copied through the list: %v", res.Paths)
+	}
+}
+
+// A bay's conversations are the Claude folders of the logins under home and
+// of each login the list names for its panes, the files the list names for
+// its panes, and, for a Codex whose file is not known, the newest Codex
+// conversation in its folder.
+func TestConversations(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".claude2", "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bay := manifest.Bay{ID: "b1", Path: "/w/b1"}
+	dir := transcript.ClaudeDir(bay.Path)
+	list := &running.List{Panes: []running.Pane{
+		{Dock: "d", Bay: "b1", Surface: "a", Agent: &running.Agent{Program: running.Claude, Login: "/other/.claude", File: "/other/.claude/projects/x/c.jsonl"}},
+		{Dock: "d", Bay: "b1", Surface: "s", Agent: &running.Agent{Program: running.Codex}},
+		{Dock: "d", Bay: "b2", Surface: "a", Agent: &running.Agent{Program: running.Claude, Login: "/third", File: "/third/f.jsonl"}},
+		{Dock: "e", Bay: "b1", Surface: "a", Agent: &running.Agent{Program: running.Antigravity, File: "/g.db"}},
+		{Dock: "d", Bay: "b1", Surface: "plain"},
+	}}
+	got := Conversations(home, "d", bay, list)
+	want := []string{
+		"/other/.claude/projects/x/c.jsonl",
+		filepath.Join("/other/.claude", "projects", dir),
+		"",
+		filepath.Join(home, ".claude2", "projects", dir),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if got := Conversations(home, "d", bay, nil); !slices.Equal(got, want[3:]) {
+		t.Errorf("with no list: %q", got)
 	}
 }
