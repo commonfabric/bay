@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -127,60 +128,95 @@ func placements(idx Index, dataDir, staging string) (from, to []string) {
 	return from, to
 }
 
-// stateLocks returns, for each state folder of the copy, the lock that its
-// owner takes while it writes there.
-func stateLocks(idx Index, dataDir string) map[string]string {
-	locks := map[string]string{}
+// stateLocks returns, for each state folder of the copy, the locks that
+// its owner takes while it writes there, in the order to take them. For
+// bay's data folder they are the locks of manifest.json and archive.json,
+// and the record's all.lock, which counts from when the copy's record is in
+// place.
+func stateLocks(idx Index, dataDir string) map[string][]string {
+	locks := map[string][]string{}
 	for _, c := range idx.State {
 		switch c.Name {
 		case "bay":
-			locks[c.Path] = manifest.WholeLockPath(filepath.Join(dataDir, "manifest.json"))
+			manifestPath := filepath.Join(dataDir, "manifest.json")
+			locks[c.Path] = []string{
+				manifestPath + ".lock",
+				filepath.Join(dataDir, "archive.json.lock"),
+				manifest.RecordLockPath(manifestPath),
+			}
 		case "docket":
-			locks[c.Path] = filepath.Join(c.Path, ".lock")
+			locks[c.Path] = []string{filepath.Join(c.Path, ".lock")}
 		}
 	}
 	return locks
 }
 
 // place moves the copy's files at from into place at to, holding the
-// flock on lockPath when it is not empty. It first runs before, when that
-// is not nil.
-func place(from, to, lockPath string, before func() error) error {
-	run := func() error {
-		if before != nil {
-			if err := before(); err != nil {
-				return err
-			}
+// flocks on lockPaths, taken in order. It first runs before, when that is
+// not nil.
+func place(from, to string, lockPaths []string, before func() error) error {
+	for _, p := range lockPaths {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
 		}
-		return moveTree(from, to)
+		unlock, err := flockWait(p, stateLockWait)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 	}
-	if lockPath == "" {
-		return run()
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
 	}
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
-		return err
-	}
-	unlock, err := flockWait(lockPath, stateLockWait)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return run()
+	return moveTree(from, to)
 }
 
-// setAsideRecord moves bay's record folder in dataDir, if there is one,
-// to record.before-restore-<time>, so that the copy's record replaces it
-// whole: the copy's own record folder, or, in a copy made before the
-// record moved, its manifest.json and archive.json. It returns where the
-// folder went, or "".
+// setAsideRecord moves the files of bay's record folder in dataDir, if
+// there is one, to record.before-restore-<time>, so that the copy's record
+// replaces them whole: the copy's own record files, or, in a copy made
+// before the record moved, its manifest.json and archive.json. The
+// record's locks stay where they are, so that a lock held on one still
+// holds. It returns where the files went, or "".
 func setAsideRecord(dataDir string, now time.Time) (string, error) {
 	root := filepath.Join(dataDir, manifest.RecordDir)
-	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
+	if err != nil {
+		return "", err
+	}
+	// The schema goes first: without it, the folder is not read as a
+	// record.
+	slices.SortStableFunc(entries, func(a, b fs.DirEntry) int {
+		switch {
+		case a.Name() == manifest.SchemaFile:
+			return -1
+		case b.Name() == manifest.SchemaFile:
+			return 1
+		}
+		return 0
+	})
 	aside := root + ".before-restore-" + now.UTC().Format("20060102T150405Z")
-	if err := os.Rename(root, aside); err != nil {
-		return "", fmt.Errorf("setting aside %s: %w", root, err)
+	moved := false
+	for _, e := range entries {
+		if e.Name() == manifest.RecordLocksDir {
+			continue
+		}
+		if !moved {
+			if err := os.Mkdir(aside, 0o755); err != nil {
+				return "", fmt.Errorf("setting aside %s: %w", root, err)
+			}
+			moved = true
+		}
+		if err := os.Rename(filepath.Join(root, e.Name()), filepath.Join(aside, e.Name())); err != nil {
+			return aside, fmt.Errorf("setting aside %s: %w", root, err)
+		}
+	}
+	if !moved {
+		return "", nil
 	}
 	return aside, nil
 }
@@ -278,9 +314,11 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 			continue
 		}
 		var before func() error
+		var aside string
 		if filepath.Clean(to[i]) == filepath.Clean(t.DataDir) {
 			before = func() error {
-				aside, err := setAsideRecord(t.DataDir, time.Now())
+				var err error
+				aside, err = setAsideRecord(t.DataDir, time.Now())
 				if aside != "" {
 					res.Warnings = append(res.Warnings, fmt.Sprintf("bay's record from before the restore is kept at %s", aside))
 				}
@@ -288,6 +326,9 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 			}
 		}
 		if err := place(from[i], to[i], locks[to[i]], before); err != nil {
+			if aside != "" {
+				return res, fmt.Errorf("putting back %s: %w (what was set aside of bay's record from before the restore is at %s)", to[i], err, aside)
+			}
 			return res, fmt.Errorf("putting back %s: %w", to[i], err)
 		}
 	}

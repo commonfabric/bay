@@ -88,8 +88,16 @@ func buildRecord(manifestPath, archivePath string) error {
 	files[SchemaFile] = []byte(schemaJSON)
 
 	root := filepath.Join(filepath.Dir(manifestPath), RecordDir)
-	if _, err := os.Stat(root); err == nil {
-		return fmt.Errorf("%s exists but has no %s; move it aside to let bay build the record", root, SchemaFile)
+	hadLocks := false
+	if entries, err := os.ReadDir(root); err == nil {
+		// A restore of a copy made before the record moved leaves the
+		// record's locks.
+		for _, e := range entries {
+			if e.Name() != RecordLocksDir {
+				return fmt.Errorf("%s exists but has no %s; move it aside to let bay build the record", root, SchemaFile)
+			}
+			hadLocks = true
+		}
 	}
 	tmp := root + ".tmp-" + strconv.Itoa(os.Getpid())
 	if err := os.RemoveAll(tmp); err != nil {
@@ -124,11 +132,20 @@ func buildRecord(manifestPath, archivePath string) error {
 		return fmt.Errorf("the record built from %s differs from it: %w", archivePath, err)
 	}
 
-	if err := os.MkdirAll(building.lockPath(""), 0o755); err != nil {
-		return err
-	}
 	if err := building.touchChanged(); err != nil {
 		return err
+	}
+	if hadLocks {
+		// An update can be waiting on one of these lock files, so the new
+		// record keeps the files themselves.
+		if err := os.Rename(store{root: root}.lockPath(""), building.lockPath("")); err != nil {
+			return err
+		}
+	} else if err := os.MkdirAll(building.lockPath(""), 0o755); err != nil {
+		return err
+	}
+	if err := os.Remove(root); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("putting the record in place: %w", err)
 	}
 	if err := os.Rename(tmp, root); err != nil {
 		return fmt.Errorf("putting the record in place: %w", err)

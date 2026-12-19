@@ -611,3 +611,29 @@ func TestMigrate_KeepsOpenConversations(t *testing.T) {
 		t.Errorf("recorded as conversation: %+v", s[1].Conversation)
 	}
 }
+
+// The move builds the record where a restore left only the record's locks.
+func TestMigrate_WhereOnlyLocksAre(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manifest.json")
+	writeJSON(t, path, richManifest())
+	if err := os.MkdirAll(filepath.Join(dir, RecordDir, RecordLocksDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(RecordLockPath(path), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	was, err := os.Stat(RecordLockPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := Migrate(path, func() ([]string, error) { return nil, nil }); err != nil || !moved {
+		t.Fatalf("Migrate: %v, %v", moved, err)
+	}
+	if !HasRecord(path) {
+		t.Error("no record after the move")
+	}
+	if is, err := os.Stat(RecordLockPath(path)); err != nil || !os.SameFile(was, is) {
+		t.Errorf("the move replaced all.lock, which an update can be waiting on: %v", err)
+	}
+}
