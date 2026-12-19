@@ -418,7 +418,7 @@ func (e *Engine) keepRefused(dock *manifest.Dock, bayID string) {
 			kept += ". It holds " + bay.KeptHolds
 		}
 	}
-	e.archive(dock.Name, &bay)
+	e.archive(dock.Name, &bay, e.freshRunning())
 	var w io.Writer = os.Stderr
 	if e.Stderr != nil {
 		w = e.Stderr

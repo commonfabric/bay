@@ -399,11 +399,9 @@ Field semantics:
   waiting for input.
 - `account` — on an agent surface, the login it was started under with
   `--account` (absent for the default login).
-- `running` — on a surface, the agent that the newest list of what runs
-  in each pane (`bay running show`) names for the pane, in the list's
-  form (also in `bay show --json`). Absent when the list names none, or
-  its process has ended. The list is made every few minutes, so a newer
-  agent is not shown yet.
+- `running` — on a surface, the agent that runs in the pane now, in the
+  form that `bay running show --json` gives (also in `bay show --json`).
+  Absent when none runs.
 
 Use `bay tree --json --rows` for denormalized rows across the hierarchy
 (easier to filter):

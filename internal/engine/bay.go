@@ -677,6 +677,10 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		forceRemoveWorktree = how.losesFiles
 	}
 
+	// The archive names the conversations that run in the bay's panes. They
+	// are read while its folder and windows are still there.
+	fresh := e.freshRunning()
+
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
@@ -740,7 +744,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
-	e.archive(dockName, bay)
+	e.archive(dockName, bay, fresh)
 
 	// Remove from manifest atomically in case another command updated the dock.
 	if err := e.withDock(dockName, func(m *manifest.Manifest) error {
@@ -765,10 +769,12 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 // archive records a closed bay in the archive. A bay whose name the
 // archive already has, from an earlier bay of that name, gets a number.
 // The caller sets Kept and KeptHolds on a bay whose worktree it keeps.
-func (e *Engine) archive(dockName string, bay *manifest.Bay) {
-	var list *running.List
+// fresh is a list of what runs in each pane, made while the bay's panes were
+// there, or nil.
+func (e *Engine) archive(dockName string, bay *manifest.Bay, fresh *running.List) {
+	var saved *running.List
 	if e.Running != nil {
-		list = e.Running()
+		saved = e.Running()
 	}
 	if err := manifest.UpdateDock(e.archivePath, dockName, func(archive *manifest.Manifest, archiveDock *manifest.Dock) (bool, error) {
 		if archiveDock == nil {
@@ -779,7 +785,7 @@ func (e *Engine) archive(dockName string, bay *manifest.Bay) {
 		archived.Surfaces = slices.Clone(bay.Surfaces)
 		for i := range archived.Surfaces {
 			s := &archived.Surfaces[i]
-			s.Conversation = closedConversation(list, dockName, bay.ID, s)
+			s.Conversation = closedConversation(fresh, saved, dockName, bay.ID, s)
 		}
 		for i := 2; archiveDock.FindBay(archived.Name) != nil; i++ {
 			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)

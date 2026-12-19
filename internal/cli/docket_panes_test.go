@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -126,5 +127,59 @@ func TestOutOfQuota(t *testing.T) {
 		if got := outOfQuota(c.limit, now); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.limit, got, c.want)
 		}
+	}
+}
+
+// A list is made beside the caller, and again when it is due. One that
+// cannot be made leaves the last.
+func TestLiveRunning(t *testing.T) {
+	var none *liveRunning
+	if none.get(time.Now()) != nil {
+		t.Error("a nil liveRunning gave a list")
+	}
+	built := make(chan time.Time)
+	fail := false
+	l := &liveRunning{build: func(now time.Time) (*running.List, error) {
+		built <- now
+		if fail {
+			return nil, errors.New("tmux")
+		}
+		return &running.List{Made: now.Format(time.RFC3339)}, nil
+	}}
+	wait := func() {
+		t.Helper()
+		<-built
+		for i := 0; ; i++ {
+			l.mu.Lock()
+			busy := l.busy
+			l.mu.Unlock()
+			if !busy {
+				return
+			}
+			if i > 500 {
+				t.Fatal("the list was not finished")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	t0 := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	if l.get(t0) != nil {
+		t.Error("a list before one is made")
+	}
+	if l.get(t0.Add(time.Hour)) != nil { // the first is not finished
+		t.Error("a list before one is made")
+	}
+	wait()
+	first := l.get(t0.Add(liveRunningEvery - time.Second))
+	if first == nil || first.Made != t0.Format(time.RFC3339) {
+		t.Fatalf("the first list: %+v", first)
+	}
+	fail = true
+	if got := l.get(t0.Add(liveRunningEvery)); got != first {
+		t.Errorf("while the next is made: %+v", got)
+	}
+	wait()
+	if got := l.get(t0.Add(liveRunningEvery + time.Second)); got != first {
+		t.Errorf("after one that failed: %+v", got)
 	}
 }

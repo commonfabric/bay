@@ -322,6 +322,7 @@ func runStatus(name string, closing bool) error {
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
+	viewRunning = newLiveRunning()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	build()

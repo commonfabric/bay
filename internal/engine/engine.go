@@ -44,9 +44,12 @@ type Engine struct {
 	// the list does not name, an agent pane resumes its latest
 	// conversation.
 	RecoverFrom *running.List
-	// Running returns the newest list of what runs in each pane, or nil.
-	// Nil reads none.
+	// Running returns the newest saved list of what runs in each pane, or
+	// nil. Nil reads none.
 	Running func() *running.List
+	// RunningFresh makes a list of what runs in each pane now. It returns
+	// nil when it cannot. Nil makes none.
+	RunningFresh func() *running.List
 
 	// DeferStarts makes recovery return the agents it would start in
 	// RecoverResult.Starts, without starting them. SendStart starts one.

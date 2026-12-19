@@ -107,6 +107,12 @@ func newEngine() (*engine.Engine, error) {
 		list, _ := running.Newest(p.DataDir)
 		return list
 	}
+	if !testing.Testing() {
+		eng.RunningFresh = func() *running.List {
+			list, _ := buildRunning(t, p.ManifestFile, time.Now(), time.Time{})
+			return list
+		}
+	}
 	eng.Losing = func(dockName, bayID, losses string) {
 		fmt.Fprintf(os.Stderr, "Closing %s:%s loses: %s\n", dockName, bayID, losses)
 	}
