@@ -200,6 +200,15 @@ func (r *Real) KillPaneOf(o Owner, windowID string, paneID string) (bool, error)
 	return ranOwned(err)
 }
 
+func (r *Real) RespawnPaneOf(o Owner, windowID string, paneID string, cwd string, command string, env []string) (bool, error) {
+	target, ok := paneOf(o, windowID, paneID)
+	if !ok {
+		return false, nil
+	}
+	_, err := runOwned(o, o.witnesses(windowID, paneID), respawnArgs(target, cwd, command, env)...)
+	return ranOwned(err)
+}
+
 func (r *Real) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error) {
 	target, ok := splitTargetOf(o, windowID, paneID)
 	if !ok {

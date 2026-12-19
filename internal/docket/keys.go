@@ -117,6 +117,11 @@ const KeysHelp = `In the list:
                   bay's row, which an area has only while B shows all
                   bays. An item whose last bay was
                   closed can be started again
+  C               carry on a session that is out of quota under another
+                  login: a copy of its conversation opens in a new
+                  pane beside it. Answer Claude's question there:
+                  "Copy to ... and continue", then "Continue". On an
+                  item's row, the first such session in its bays
   a               show more levels: front, then front + paused +
                   back, then every level, ideas and shelved too; the
                   line at the foot shows (fb) or (fbs) when it is
