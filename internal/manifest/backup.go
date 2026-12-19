@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -87,6 +88,41 @@ func BackupIfNeeded(manifestPath string) {
 	_ = copyFile(manifestPath, backupPath)
 
 	// Prune old backups.
+	pruneBackups(dir, now)
+}
+
+// backupRecordIfNeeded keeps a copy of the whole record, as it was before a change, in the form of
+// manifest.json, in the backups folder beside path, as BackupIfNeeded does
+// for manifest.json.
+func backupRecordIfNeeded(path string, read func() (*Manifest, error)) {
+	dir := filepath.Join(filepath.Dir(path), backupDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	readmePath := filepath.Join(dir, "README.md")
+	if _, err := os.Stat(readmePath); os.IsNotExist(err) {
+		_ = os.WriteFile(readmePath, []byte(backupReadme), 0o644)
+	}
+	entries, _ := os.ReadDir(dir)
+	var newest time.Time
+	for _, e := range entries {
+		if t, ok := parseBackupTime(e.Name()); ok && t.After(newest) {
+			newest = t
+		}
+	}
+	if !newest.IsZero() && time.Since(newest) < backupInterval {
+		return
+	}
+	m, err := read()
+	if err != nil {
+		return
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	_ = os.WriteFile(filepath.Join(dir, backupPrefix+now.Format(backupTimeFormat)+backupSuffix), data, 0o644)
 	pruneBackups(dir, now)
 }
 

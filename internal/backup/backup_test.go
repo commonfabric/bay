@@ -381,6 +381,24 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 		t.Errorf("%s = %q after a forced restore, want the copy's", record, got)
 	}
 
+	// A copy made before the record moved puts back manifest.json, and the
+	// record folder made since is set aside.
+	write(t, filepath.Join(dataDir, manifest.RecordDir, manifest.SchemaFile), "{}\n")
+	write(t, filepath.Join(dataDir, "manifest.json"), "notice\n")
+	out, err = Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.HasRecord(filepath.Join(dataDir, "manifest.json")) {
+		t.Error("the record made after the copy is still in place")
+	}
+	if got := read(t, filepath.Join(dataDir, "manifest.json")); got != "{}\n" {
+		t.Errorf("manifest.json = %q, want the copy's", got)
+	}
+	if aside, _ := filepath.Glob(filepath.Join(dataDir, manifest.RecordDir+".before-restore-*")); len(aside) != 1 || !strings.Contains(strings.Join(out.Warnings, "\n"), aside[0]) {
+		t.Errorf("the record set aside: %v; warnings %v", aside, out.Warnings)
+	}
+
 	// A file changed after the state was copied, and before restic began,
 	// is newer than what the copy holds.
 	afterStage = func() { write(t, record, "# changed in the window\n") }

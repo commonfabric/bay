@@ -82,6 +82,7 @@ func configShellArgs() string {
 // If no config file exists, returns an engine with an empty default config.
 func newEngine() (*engine.Engine, error) {
 	p := bayPaths()
+	moveRecord(p, time.Now())
 	cfg, err := config.Load(p.ConfigFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

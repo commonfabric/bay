@@ -18,8 +18,9 @@ import (
 //   - UpdateAll changes any part of the record: several docks, a dock's
 //     name, or the fields of the whole record.
 //
-// Locks are taken in one order: the items lock, then the dock locks in
-// the order of dock names.
+// In a data folder with a record, UpdateAll runs alone, and the others
+// take the items lock, if they need it, and then the dock's lock. In one
+// whose record is still manifest.json, all of them take its one lock.
 
 // ErrOutsideDock means that a change made by UpdateDock reached past its
 // dock.
@@ -27,9 +28,10 @@ var ErrOutsideDock = fmt.Errorf("a change to one dock changed another part of th
 
 // UpdateDock reads the record, calls fn with it and with the dock named
 // dock, and saves the record if fn reports a change. The dock is nil when
-// the record has none of that name; fn may add it. fn may change only that
-// dock: a change to any other part of the record is refused with
-// ErrOutsideDock, and nothing is saved.
+// the record has none of that name. fn may change only that dock: a change
+// to any other part of the record is refused with ErrOutsideDock, and
+// nothing is saved. In the record, only the archive's docks can be added
+// this way; an open dock is added or removed by UpdateAll.
 func UpdateDock(path, dock string, fn func(m *Manifest, d *Dock) (bool, error)) error {
 	return UpdateDockWithin(path, dock, 0, fn)
 }
@@ -37,6 +39,9 @@ func UpdateDock(path, dock string, fn func(m *Manifest, d *Dock) (bool, error)) 
 // UpdateDockWithin is UpdateDock that gives up with ErrLocked when a lock
 // is not free within wait. A wait of 0 has no limit.
 func UpdateDockWithin(path, dock string, wait time.Duration, fn func(m *Manifest, d *Dock) (bool, error)) error {
+	if s := storeFor(path); s.root != "" {
+		return s.updateDock(path, dock, wait, false, scoped(dock, fn))
+	}
 	return LockedUpdateMaybeWithin(path, wait, scoped(dock, fn))
 }
 
@@ -44,7 +49,19 @@ func UpdateDockWithin(path, dock string, wait time.Duration, fn func(m *Manifest
 // that spans docks: one primary bay for each docket item, or bay numbers
 // unique over all docks. It still changes only the one dock.
 func UpdateDockAndItems(path, dock string, fn func(m *Manifest, d *Dock) (bool, error)) error {
+	if s := storeFor(path); s.root != "" {
+		return s.updateDock(path, dock, 0, true, scoped(dock, fn))
+	}
 	return LockedUpdateMaybeWithin(path, 0, scoped(dock, fn))
+}
+
+// WithItemsLock runs fn while no other change under a rule that spans
+// docks can run: the record's items lock, or the manifest's one lock.
+func WithItemsLock(path string, fn func() error) error {
+	if s := storeFor(path); s.root != "" {
+		return s.withItems(fn)
+	}
+	return WithLock(path, fn)
 }
 
 // UpdateAll reads the record, calls fn with it, and saves it if fn reports
