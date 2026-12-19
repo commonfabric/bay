@@ -956,6 +956,7 @@ at each change of state. Give the word or the mark:
 🐤 judging    waiting for the person to judge the result
 ✋ trying     waiting for the person to try something by hand
 📚 stacked    stacked on unmerged work
+🔎 review     built and waits for its area to review and merge it
 🦚 pr         looking after an open PR
 👀 ci         watching CI
 🪻 merged     merged and doing follow-ups
@@ -963,12 +964,18 @@ at each change of state. Give the word or the mark:
 🫖 done       nothing left to do; the bay can be closed
 ```
 
+Set `review` once the PR is built, CI passes, and you have told the area
+with `docket report`. The item's row then shows ‖ (waits on something
+outside), and its area's row counts it after ↑, so the area's session sees
+work to land. Move to `pr` or `ci` while you work on the PR again, and back
+to `review` when it waits again.
+
 Run in a bay's pane with no ID, `bay state <state>` sets the state of that
 pane, and `bay state --clear` removes it. Either one removes any state set
 on the bay itself. A bay with several agents
 keeps one state per agent pane. The bay's state is then the strongest of
 them: first a state that waits for the person (judging, trying), then one
-where an agent works (building, answering, main), then stacked, then the
+where an agent works (building, answering, main), then stacked and review, then the
 landing states (pr, ci, merged, done). Of two equally strong, the pane with
 the lower surface number decides. An item address with a pane, such as
 `collection-naming/agent`, names a pane's state. A bay ID or an item
