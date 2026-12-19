@@ -206,7 +206,7 @@ func Build(in Inputs) (*List, error) {
 			Session: row.Session, WindowID: row.WindowID, WindowName: row.WindowName,
 			Layout: row.Layout, PaneID: row.PaneID, AlsoIn: row.alsoIn, Folder: row.Folder,
 		}
-		if w, ok := where[row.PaneID]; ok && row.Session == w.dock {
+		if w, ok := where[row.PaneID]; ok && w.in(row.PaneRow) {
 			p.Dock, p.Bay, p.Surface, p.Item = w.dock, w.bay, w.surface, w.item
 		}
 		if !row.Dead {
@@ -266,7 +266,7 @@ func shownOnce(rows []tmux.PaneRow, where map[string]bayPane) []shownRow {
 			out = append(out, shownRow{PaneRow: r})
 			continue
 		}
-		if w, ok := where[r.PaneID]; ok && r.Session == w.dock && out[i].Session != w.dock {
+		if w, ok := where[r.PaneID]; ok && w.in(r) && !w.in(out[i].PaneRow) {
 			out[i].alsoIn = append(out[i].alsoIn, out[i].Session)
 			out[i].PaneRow = r
 			continue
@@ -290,12 +290,20 @@ func claudeLogin(sys System, home string, pid int) string {
 	return dir
 }
 
-// bayPane names a pane in bay's record.
-type bayPane struct{ dock, bay, surface, item string }
+// bayPane names a pane in bay's record. sessionID is the dock's session ID
+// in the record.
+type bayPane struct{ dock, bay, surface, item, sessionID string }
 
-// panesOfBays maps each tmux pane ID in bay's record to its bay. A pane
-// is a bay's only while it is in its dock's tmux session: a new tmux
-// server gives its panes the IDs that an earlier server gave.
+// in reports whether r is in the tmux session that bay recorded for the
+// pane's dock: one with the dock's name and session ID. A new tmux server
+// gives its panes the IDs that an earlier server gave, and can have a
+// session with the dock's name. A dock with no session ID in the record
+// is matched by name.
+func (w bayPane) in(r tmux.PaneRow) bool {
+	return r.Session == w.dock && (w.sessionID == "" || r.SessionID == w.sessionID)
+}
+
+// panesOfBays maps each tmux pane ID in bay's record to its bay.
 func panesOfBays(m *manifest.Manifest) map[string]bayPane {
 	where := map[string]bayPane{}
 	if m == nil {
@@ -305,7 +313,7 @@ func panesOfBays(m *manifest.Manifest) map[string]bayPane {
 		for _, b := range d.Bays {
 			for _, s := range b.Surfaces {
 				if s.Tmux != nil && s.Tmux.PaneID != "" {
-					where[s.Tmux.PaneID] = bayPane{d.Name, b.ID, s.Name, b.Item}
+					where[s.Tmux.PaneID] = bayPane{d.Name, b.ID, s.Name, b.Item, d.SessionID}
 				}
 			}
 		}

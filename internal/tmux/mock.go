@@ -954,7 +954,7 @@ func (m *Mock) ListPaneRows() ([]PaneRow, error) {
 		w := m.windows[id]
 		for _, pid := range panesInOrder(w.layout) {
 			p := m.panes[pid]
-			row := PaneRow{Session: w.session, WindowID: id, WindowName: w.name, PaneID: pid}
+			row := PaneRow{Session: w.session, SessionID: m.sessionOptions[w.session][SessionIDOption], WindowID: id, WindowName: w.name, PaneID: pid}
 			if p != nil {
 				row.PID, row.Dead, row.Folder = p.pid, p.dead, p.start
 			}

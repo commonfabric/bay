@@ -286,6 +286,37 @@ func TestBuild_PaneIDOfAnEarlierServer(t *testing.T) {
 	}
 }
 
+// TestBuild_SessionOfAnEarlierServer: a session with the dock's name holds
+// the bay's pane only when it has the session ID that bay recorded.
+func TestBuild_SessionOfAnEarlierServer(t *testing.T) {
+	for _, c := range []struct {
+		name, recorded, live string
+		want                 bool
+	}{
+		{"the same session", "id-1", "id-1", true},
+		{"a session bay tagged again", "id-1", "id-2", false},
+		{"a session bay did not make", "id-1", "", false},
+		{"a dock with no recorded ID", "", "id-2", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sys := &fakeSys{procs: []occupant.Process{proc(100, 1, "zsh", t0)}}
+			m := manifest.New()
+			m.Docks = []manifest.Dock{{Name: "bay", SessionID: c.recorded, Bays: []manifest.Bay{
+				{ID: "b9", Surfaces: []manifest.Surface{{Name: "agent", Tmux: &manifest.TmuxAttrs{PaneID: "%1"}}}},
+			}}}
+			r := row("bay", "@1", "%1", 100, "/w")
+			r.SessionID = c.live
+			list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []tmux.PaneRow{r}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := list.NamesBays(); got != c.want {
+				t.Errorf("named as the bay's: %v, want %v: %+v", got, c.want, list.Panes[0])
+			}
+		})
+	}
+}
+
 // TestBuild_AntigravityIdle finds an agy conversation that the process
 // does not hold open by its workspace folder, among the conversations
 // changed since the process started.

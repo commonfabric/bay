@@ -3,14 +3,14 @@ package tmux
 import "testing"
 
 func TestParsePaneRows(t *testing.T) {
-	out := "loom\t@1\tb1 agent\tc6f2,80x24,0,0,1\t%1\t100\t0\t/w/b1\n" +
-		"loom\t@1\tb1 agent\tc6f2,80x24,0,0,1\t%2\t101\t1\t/w/a folder\twith a tab\n"
+	out := "loom\t@1\tb1 agent\tc6f2,80x24,0,0,1\t%1\t100\t0\tid-1\t/w/b1\n" +
+		"loom\t@1\tb1 agent\tc6f2,80x24,0,0,1\t%2\t101\t1\t\t/w/a folder\twith a tab\n"
 	rows, err := parsePaneRows(out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []PaneRow{
-		{Session: "loom", WindowID: "@1", WindowName: "b1 agent", Layout: "c6f2,80x24,0,0,1", PaneID: "%1", PID: 100, Folder: "/w/b1"},
+		{Session: "loom", WindowID: "@1", WindowName: "b1 agent", Layout: "c6f2,80x24,0,0,1", PaneID: "%1", PID: 100, SessionID: "id-1", Folder: "/w/b1"},
 		{Session: "loom", WindowID: "@1", WindowName: "b1 agent", Layout: "c6f2,80x24,0,0,1", PaneID: "%2", PID: 101, Dead: true, Folder: "/w/a folder\twith a tab"},
 	}
 	if len(rows) != len(want) {
@@ -24,7 +24,7 @@ func TestParsePaneRows(t *testing.T) {
 }
 
 func TestParsePaneRows_Unexpected(t *testing.T) {
-	for _, out := range []string{"loom\t@1\t%1", "loom\t@1\tw\tL\tnot-a-pane\t1\t0\t/w", "loom\t@1\tw\tL\t%1\tpid\t0\t/w"} {
+	for _, out := range []string{"loom\t@1\t%1", "loom\t@1\tw\tL\t%1\t1\t0\t/w", "loom\t@1\tw\tL\tnot-a-pane\t1\t0\t\t/w", "loom\t@1\tw\tL\t%1\tpid\t0\t\t/w"} {
 		if _, err := parsePaneRows(out); err == nil {
 			t.Errorf("%q: want an error", out)
 		}

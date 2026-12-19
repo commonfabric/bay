@@ -219,7 +219,9 @@ type PaneSnapshot struct {
 
 // PaneRow is one pane as ListPaneRows reports it.
 type PaneRow struct {
-	Session    string
+	Session string
+	// SessionID is the session's SessionIDOption value, or "".
+	SessionID  string
 	WindowID   string
 	WindowName string
 	// Layout is the window's layout string, as select-layout takes it.

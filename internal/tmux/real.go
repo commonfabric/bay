@@ -498,7 +498,7 @@ func (r *Real) ListAllPanes() ([]Pane, error) {
 
 // paneRowFormat separates fields with a tab, which tmux does not allow in
 // a session or window name.
-const paneRowFormat = "#{session_name}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_path}"
+const paneRowFormat = "#{session_name}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{" + SessionIDOption + "}\t#{pane_current_path}"
 
 func (r *Real) ListPaneRows() ([]PaneRow, error) {
 	out, err := run("list-panes", "-a", "-F", paneRowFormat)
@@ -528,8 +528,8 @@ func parsePaneRows(out string) ([]PaneRow, error) {
 		if line == "" {
 			continue
 		}
-		f := strings.SplitN(line, "\t", 8)
-		if len(f) != 8 || !strings.HasPrefix(f[4], "%") {
+		f := strings.SplitN(line, "\t", 9)
+		if len(f) != 9 || !strings.HasPrefix(f[4], "%") {
 			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
 		}
 		pid, err := strconv.Atoi(f[5])
@@ -538,7 +538,7 @@ func parsePaneRows(out string) ([]PaneRow, error) {
 		}
 		rows = append(rows, PaneRow{
 			Session: f[0], WindowID: f[1], WindowName: f[2], Layout: f[3],
-			PaneID: f[4], PID: pid, Dead: f[6] == "1", Folder: f[7],
+			PaneID: f[4], PID: pid, Dead: f[6] == "1", SessionID: f[7], Folder: f[8],
 		})
 	}
 	return rows, nil
