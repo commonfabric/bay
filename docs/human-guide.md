@@ -989,9 +989,9 @@ the new one is told so.
 
 Bay reads the stopped conversation, its login and its process from the
 list of what runs in each pane (see
-[What runs in each pane](#what-runs-in-each-pane)). It saves a new list
-first, and another after the hand-over, when the panes have their new
-names. The monitor closes the stopped pane only while the pane is the
+[What runs in each pane](#what-runs-in-each-pane)), which it makes as the
+command runs. It saves a new list after the hand-over, when the panes
+have their new names. The monitor closes the stopped pane only while the pane is the
 bay's, the Claude process in it is the one the list named, and the
 conversation's file is what was copied. Otherwise the pane stays open,
 the docket list counts it again, and `bay show` says why. That happens

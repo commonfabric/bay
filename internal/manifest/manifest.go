@@ -630,10 +630,11 @@ func (b *Bay) CarriedOnIn(s *Surface) *Surface {
 
 // CarriedOnFrom reports whether s is a pane whose conversation goes on in
 // another pane of the bay, and runs nothing else: conversation is the one
-// that runs in it now, or "" when none does. It is false when the pane is
-// left open because its own session goes on.
+// that runs in it now, or "" when none does. It is false for the
+// same conversation when the pane is left open, because its own session may
+// go on.
 func (b *Bay) CarriedOnFrom(s *Surface, conversation string) bool {
-	return b.CarriedOnIn(s) != nil && s.CarriedOn.LeftOpen == "" && (conversation == "" || conversation == s.CarriedOn.Conversation)
+	return b.CarriedOnIn(s) != nil && (conversation == "" || (conversation == s.CarriedOn.Conversation && s.CarriedOn.LeftOpen == ""))
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.

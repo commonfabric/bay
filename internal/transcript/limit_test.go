@@ -35,6 +35,19 @@ const (
 	costLine      = `{"type":"cost-state","note":"\"type\":\"user\""}`
 )
 
+// An answer is the last message that Claude wrote, not one the program
+// wrote in its place.
+func TestLastAnswer(t *testing.T) {
+	placeholder := `{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]},"timestamp":"2026-11-04T17:00:00Z"}`
+	want := time.Date(2026, 11, 4, 16, 1, 0, 0, time.UTC)
+	if got := LastAnswer(writeTranscript(t, assistantLine, userLine, placeholder, limitLine("hit", "2026-11-04T18:00:00Z"), costLine)); !got.Equal(want) {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if got := LastAnswer(writeTranscript(t, userLine, placeholder)); !got.IsZero() {
+		t.Errorf("no answer: %s", got)
+	}
+}
+
 // The notice, as the last message, is a limit, whatever entries of other
 // types follow it; a message after it ends the limit.
 func TestLastLimit(t *testing.T) {

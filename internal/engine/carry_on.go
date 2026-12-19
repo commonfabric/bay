@@ -234,6 +234,13 @@ func (e *Engine) finishCarryOn(dock *manifest.Dock, bay *manifest.Bay, s *manife
 		return err
 	}
 	return e.withBay(dock.Name, bay.ID, func(bay *manifest.Bay) error {
+		// A pane that handed its conversation to this one waits for the
+		// pane that has it now.
+		for i := range bay.Surfaces {
+			if c := bay.Surfaces[i].CarriedOn; c != nil && c.Surface == s.ID {
+				c.Surface = on.Surface
+			}
+		}
 		if now := bay.FindSurfaceByID(s.ID); now != nil {
 			return bay.RemoveSurface(now.Name)
 		}
@@ -398,7 +405,8 @@ func (e *Engine) takeBack(dockName, bayID string, from int) error {
 
 // notSession says why the Claude process in the pane of s is not the
 // session that on names, which ran when bay's list was made, or returns ""
-// when it is. An error says that this could not be read.
+// when it is. It also returns "" for a shell that runs nothing, which
+// recovery leaves in the pane. An error says that this could not be read.
 func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, on *manifest.CarriedOn) (string, error) {
 	pids, err := e.LiveSurfacePanePIDs(dock, bay, s.Name)
 	if err != nil {
@@ -414,6 +422,16 @@ func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.
 	}
 	p := occupant.FindClaude(procs, pid)
 	if p == nil {
+		idle := false
+		for _, q := range procs {
+			if q.PPID == pid {
+				return "another program runs in its pane", nil
+			}
+			idle = idle || (q.PID == pid && isShell(filepath.Base(q.Comm)))
+		}
+		if idle {
+			return "", nil
+		}
 		return "no Claude runs in its pane", nil
 	}
 	if p.PID != on.PID || p.Start.After(time.Unix(on.Listed, 0)) {

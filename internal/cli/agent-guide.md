@@ -1512,7 +1512,7 @@ its session is doing. The monitor closes the stopped pane only while the
 Claude process in it is the one that the list of what runs in each pane
 named, and its conversation's file is what was copied. Otherwise the pane
 stays open, and `left_open` on the surface in `bay show --json` says why.
-Bay saves a new list before and after the hand-over. It refuses to copy
+Bay saves a new list after the hand-over. It refuses to copy
 over a copy in the other login that has turns the stopped conversation
 lacks.
 

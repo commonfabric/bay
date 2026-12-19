@@ -716,10 +716,6 @@ out one that another pane shows to be at a usage limit.
 			if err != nil {
 				return err
 			}
-			// A list saved now names what runs in the pane now. Carry-on
-			// reads the newest one, so it uses an older one when this save
-			// fails.
-			_, _ = saveRunning(time.Now())
 			res, err := eng.SurfaceCarryOn(engine.CarryOnOptions{
 				Dock: dockName, Bay: bayName, Surface: sName, Account: account, Force: force,
 			})

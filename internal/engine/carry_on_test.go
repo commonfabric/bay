@@ -361,6 +361,70 @@ func TestFinishCarryOns_Declined(t *testing.T) {
 	asBefore(t, bay, &old, "building", after)
 }
 
+// After a tmux restart in the middle of a hand-over, recovery leaves a shell
+// in the stopped pane. It is closed once Claude has answered in the new one.
+func TestFinishCarryOns_IdleShell(t *testing.T) {
+	eng, bay, _, second := carryOnBay(t, limitLine)
+	old := agentSurface(t, eng, bay.ID)
+	if _, _, err := carry(t, eng, bay.ID, old.Name, nil); err != nil {
+		t.Fatal(err)
+	}
+	eng.processes = withCarried(t, eng, claudeIn(t, eng, old.Tmux.PaneID, 700, claudeStart)[:1])
+	takesOver(t, eng, second, answerLine)
+	after, err := finish(t, eng, bay.ID)
+	if err != nil || after.FindSurfaceByID(old.ID) != nil || len(after.Left) != 1 {
+		t.Errorf("finish: %v; bay = %+v", err, after)
+	}
+}
+
+// A conversation that is carried on again before Claude answered in the
+// second pane goes on in the third. Both stopped panes are closed once
+// Claude has answered there.
+func TestFinishCarryOns_Twice(t *testing.T) {
+	eng, bay, _, second := carryOnBay(t, limitLine)
+	third := t.TempDir()
+	eng.Config.Accounts["third"] = config.AccountConfig{Program: "claude", ConfigDir: third}
+	first := agentSurface(t, eng, bay.ID)
+	to := func(account string) func(*CarryOnOptions) {
+		return func(o *CarryOnOptions) { o.Account, o.Force = account, true }
+	}
+	if _, _, err := carry(t, eng, bay.ID, first.Name, to("second")); err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(second, "projects", "-repo-b1", "conv1.jsonl")
+	runsIn(t, eng, bay.ID, first.Name, running.Agent{Program: "claude", PID: 800, Login: second, Conversation: "conv1", File: copied})
+	// The first pane's Claude goes on running under the name it has now.
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := m.FindDock("labs").FindBayByID(bay.ID)
+	procs := append(claudeIn(t, eng, first.Tmux.PaneID, 700, claudeStart), claudeIn(t, eng, b.FindSurface(first.Name).Tmux.PaneID, 800, claudeStart)...)
+	eng.processes = withCarried(t, eng, procs)
+	res, _, err := carry(t, eng, bay.ID, first.Name, to("third"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.claudeAgent = func(pid int) (*running.Agent, error) {
+		if pid == 800 {
+			return &running.Agent{Program: "claude", PID: pid, Login: second, File: copied}, nil
+		}
+		file := filepath.Join(third, "projects", "-repo-b1", "new.jsonl")
+		if err := os.WriteFile(file, []byte(answerLine+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return &running.Agent{Program: "claude", PID: pid, Login: third, File: file}, nil
+	}
+	for range 2 {
+		if b, err = finish(t, eng, bay.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := b.FindSurface(first.Name); len(b.Surfaces) != len(bay.Surfaces) || s == nil || s.Account != res.Account || res.Account != "third" || len(b.Left) != 2 {
+		t.Errorf("bay = %+v", b)
+	}
+}
+
 // closeSurface removes the bay's pane name from the manifest, as a sync
 // does when the pane is gone.
 func closeSurface(t *testing.T, eng *Engine, bayID, name string) {
@@ -458,9 +522,11 @@ func TestFinishCarryOns_ClosesOnlyTheCopiedSession(t *testing.T) {
 		{"a later start", func(t *testing.T, eng *Engine, pane, file string) {
 			eng.processes = withCarried(t, eng, claudeIn(t, eng, pane, 700, listMadeAt.Add(time.Second)))
 		}, "not the session that was copied", false},
-		{"no Claude", func(t *testing.T, eng *Engine, pane, file string) {
-			eng.processes = withCarried(t, eng, claudeIn(t, eng, pane, 700, claudeStart)[:1])
-		}, "no Claude runs", false},
+		{"another program", func(t *testing.T, eng *Engine, pane, file string) {
+			procs := claudeIn(t, eng, pane, 700, claudeStart)
+			procs[1].Comm = "vim"
+			eng.processes = withCarried(t, eng, procs)
+		}, "another program runs", false},
 		{"another server's pane", func(t *testing.T, eng *Engine, pane, file string) {
 			if err := eng.Tmux.(*tmux.Mock).SetSessionOption("labs", tmux.SessionIDOption, "other"); err != nil {
 				t.Fatal(err)
@@ -541,10 +607,16 @@ func TestStartOf_CarriedOnPane(t *testing.T) {
 	}
 
 	// The stopped pane starts nothing while its conversation goes on, and
-	// the list names no other one in it.
+	// the list names no other one in it. One that is left open resumes the
+	// conversation that ran in it, and starts nothing when none did.
 	stopped := manifest.Surface{ID: 1, Name: "agent-stopped", Type: manifest.SurfaceTypeAgent, Agent: &agent, CarriedOn: &manifest.CarriedOn{Conversation: "x1", Surface: 2}}
 	withNew := &manifest.Bay{ID: "b1", Surfaces: []manifest.Surface{stopped, {ID: 2, Name: "agent", Type: manifest.SurfaceTypeAgent, Agent: &agent}}}
-	for conv, want := range map[string]bool{"": false, "x1": false, "x9": true} {
+	for _, tc := range []struct {
+		conv, leftOpen string
+		want           bool
+	}{{"", "", false}, {"x1", "", false}, {"x9", "", true}, {"", "why", false}, {"x1", "why", true}} {
+		conv, want := tc.conv, tc.want
+		withNew.Surfaces[0].CarriedOn.LeftOpen = tc.leftOpen
 		eng.RecoverFrom = &running.List{Made: time.Unix(2100, 0).UTC().Format(time.RFC3339)}
 		if conv != "" {
 			eng.RecoverFrom.Panes = []running.Pane{{Dock: "labs", Bay: "b1", Surface: "agent-stopped", Agent: &running.Agent{Program: "claude", Login: "/a", Conversation: conv}}}

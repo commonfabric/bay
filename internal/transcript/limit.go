@@ -104,8 +104,8 @@ func LastLimit(path string, now time.Time) *Limit {
 }
 
 // LastAnswer is when Claude wrote its last message in the conversation
-// whose transcript is at path, notices of errors such as a usage limit left
-// out. It is zero when the last limitTailBytes hold none.
+// whose transcript is at path. Entries that the program wrote in Claude's
+// place, such as the notice of a usage limit, are left out. It is zero when the last limitTailBytes hold none.
 func LastAnswer(path string) time.Time {
 	var at time.Time
 	f, err := os.Open(path)
@@ -122,8 +122,11 @@ func LastAnswer(path string) time.Time {
 			Type      string `json:"type"`
 			Error     string `json:"error"`
 			Timestamp string `json:"timestamp"`
+			Message   struct {
+				Model string `json:"model"`
+			} `json:"message"`
 		}
-		if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" || entry.Error != "" {
+		if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" || entry.Error != "" || entry.Message.Model == "<synthetic>" {
 			return true
 		}
 		at = parseTime(entry.Timestamp)
