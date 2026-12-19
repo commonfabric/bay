@@ -398,6 +398,9 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 	if aside, _ := filepath.Glob(filepath.Join(dataDir, manifest.RecordDir+".before-restore-*")); len(aside) != 1 || !strings.Contains(strings.Join(out.Warnings, "\n"), aside[0]) {
 		t.Errorf("the record set aside: %v; warnings %v", aside, out.Warnings)
 	}
+	if entries, _ := os.ReadDir(filepath.Join(dataDir, manifest.RecordDir)); len(entries) > 1 || (len(entries) == 1 && entries[0].Name() != manifest.RecordLocksDir) {
+		t.Errorf("the record folder after the restore holds %v, want only its locks", entries)
+	}
 
 	// A file changed after the state was copied, and before restic began,
 	// is newer than what the copy holds.

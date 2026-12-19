@@ -321,7 +321,10 @@ func writeDurably(dir, path string, data []byte) error {
 // They are taken in that order, so that no two changes wait for each
 // other.
 
-func (s store) lockPath(name string) string { return filepath.Join(s.root, "locks", name) }
+// RecordLocksDir is the folder of the record's lock files.
+const RecordLocksDir = "locks"
+
+func (s store) lockPath(name string) string { return filepath.Join(s.root, RecordLocksDir, name) }
 
 func (s store) dockLock(dock string) string {
 	if s.closed {
