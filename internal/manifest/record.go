@@ -53,26 +53,27 @@ type recordDock struct {
 }
 
 type recordBay struct {
-	Format            int            `json:"format"`
-	ID                string         `json:"id"`
-	Name              string         `json:"name"`
-	Type              BayType        `json:"type"`
-	Path              string         `json:"path,omitempty"`
-	Description       string         `json:"description,omitempty"`
-	DescriptionSource string         `json:"description_source,omitempty"`
-	Item              string         `json:"item,omitempty"`
-	ItemSince         int64          `json:"item_since,omitempty"`
-	Role              string         `json:"role,omitempty"`
-	State             string         `json:"state,omitempty"`
-	Worktree          *recordBranch  `json:"worktree,omitempty"`
-	PendingCloseAt    int64          `json:"pending_close_at,omitempty"`
-	CloseBlocked      *CloseBlock    `json:"close_blocked,omitempty"`
-	ClosingSince      int64          `json:"closing_since,omitempty"`
-	RemovingSince     int64          `json:"removing_since,omitempty"`
-	Kept              bool           `json:"kept,omitempty"`
-	KeptHolds         string         `json:"kept_holds,omitempty"`
-	Panes             []recordPane   `json:"panes"`
-	Windows           []recordWindow `json:"windows,omitempty"`
+	Format            int                `json:"format"`
+	ID                string             `json:"id"`
+	Name              string             `json:"name"`
+	Type              BayType            `json:"type"`
+	Path              string             `json:"path,omitempty"`
+	Description       string             `json:"description,omitempty"`
+	DescriptionSource string             `json:"description_source,omitempty"`
+	Item              string             `json:"item,omitempty"`
+	ItemSince         int64              `json:"item_since,omitempty"`
+	Role              string             `json:"role,omitempty"`
+	State             string             `json:"state,omitempty"`
+	Worktree          *recordBranch      `json:"worktree,omitempty"`
+	PendingCloseAt    int64              `json:"pending_close_at,omitempty"`
+	CloseBlocked      *CloseBlock        `json:"close_blocked,omitempty"`
+	ClosingSince      int64              `json:"closing_since,omitempty"`
+	RemovingSince     int64              `json:"removing_since,omitempty"`
+	Kept              bool               `json:"kept,omitempty"`
+	KeptHolds         string             `json:"kept_holds,omitempty"`
+	Left              []LeftConversation `json:"left,omitempty"`
+	Panes             []recordPane       `json:"panes"`
+	Windows           []recordWindow     `json:"windows,omitempty"`
 }
 
 type recordBranch struct {
@@ -90,6 +91,8 @@ type recordPane struct {
 	Account      string         `json:"account,omitempty"`
 	Command      *string        `json:"command,omitempty"`
 	Conversation *Conversation  `json:"conversation,omitempty"`
+	CarriedOn    *CarriedOn     `json:"carried_on,omitempty"`
+	CarriedAt    int64          `json:"carried_at,omitempty"`
 	State        string         `json:"state,omitempty"`
 	App          *recordApp     `json:"app,omitempty"`
 }
@@ -245,7 +248,7 @@ func encodeBay(b *Bay) (recordBay, recordBayState, error) {
 		Item: b.Item, ItemSince: b.ItemSince, Role: b.Role, State: b.State,
 		PendingCloseAt: b.PendingCloseAt, CloseBlocked: b.CloseBlocked,
 		ClosingSince: b.ClosingSince, RemovingSince: b.RemovingSince,
-		Kept: b.Kept, KeptHolds: b.KeptHolds,
+		Kept: b.Kept, KeptHolds: b.KeptHolds, Left: b.Left,
 	}
 	bs := recordBayState{
 		LastFocused: b.LastFocused, LastActive: b.LastActive,
@@ -287,6 +290,7 @@ func encodePanes(surfaces []Surface) ([]recordPane, []recordWindow, map[string]r
 		p := recordPane{
 			ID: s.ID, Name: s.Name, Type: s.Type, Backend: s.Backend, Agent: s.Agent,
 			Account: s.Account, Command: s.Command, Conversation: s.Conversation, State: s.State,
+			CarriedOn: s.CarriedOn, CarriedAt: s.CarriedAt,
 		}
 		var ps recordPaneState
 		if s.GUI != nil {
@@ -427,7 +431,7 @@ func decodeBay(rb recordBay, bs recordBayState) (Bay, error) {
 		LastFocused:             bs.LastFocused, LastActive: bs.LastActive,
 		PendingCloseAt: rb.PendingCloseAt, CloseBlocked: rb.CloseBlocked,
 		ClosingSince: rb.ClosingSince, RemovingSince: rb.RemovingSince,
-		Kept: rb.Kept, KeptHolds: rb.KeptHolds,
+		Kept: rb.Kept, KeptHolds: rb.KeptHolds, Left: rb.Left,
 		Prepare: bs.Prepare, PendingSurfaces: bs.PendingSurfaces,
 	}
 	if w := rb.Worktree; w != nil {
@@ -470,6 +474,7 @@ func decodePanes(panes []recordPane, windows []recordWindow, state map[string]re
 		s := Surface{
 			ID: p.ID, Name: p.Name, Type: p.Type, Backend: p.Backend, Agent: p.Agent,
 			Account: p.Account, Command: p.Command, Conversation: p.Conversation, State: p.State,
+			CarriedOn: p.CarriedOn, CarriedAt: p.CarriedAt,
 		}
 		ps := state[strconv.Itoa(p.ID)]
 		if p.App != nil {

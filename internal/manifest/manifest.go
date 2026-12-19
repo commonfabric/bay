@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,12 +221,15 @@ type Bay struct {
 	// Kept, in the archive, says that the bay was archived and its worktree
 	// at Path was kept. KeptHolds is what the worktree held then that is
 	// nowhere else, or what could not be checked; empty when nothing.
-	Kept            bool            `json:"kept,omitempty"`
-	KeptHolds       string          `json:"kept_holds,omitempty"`
-	Surfaces        []Surface       `json:"surfaces"`
-	Prepare         []PrepareStep   `json:"prepare"`
-	PendingSurfaces []PendingLaunch `json:"pending_surfaces"`
-	Worktree        *WorktreeAttrs  `json:"worktree,omitempty"` // type=worktree only
+	Kept      bool      `json:"kept,omitempty"`
+	KeptHolds string    `json:"kept_holds,omitempty"`
+	Surfaces  []Surface `json:"surfaces"`
+	// Left are the conversations that went on under another login, whose
+	// panes bay closed, oldest first.
+	Left            []LeftConversation `json:"left,omitempty"`
+	Prepare         []PrepareStep      `json:"prepare"`
+	PendingSurfaces []PendingLaunch    `json:"pending_surfaces"`
+	Worktree        *WorktreeAttrs     `json:"worktree,omitempty"` // type=worktree only
 
 	// DeprecatedStatus exists only for v2→v3 manifest migration. Cleared after
 	// migration. The "status" JSON tag is reserved by this field.
@@ -574,6 +578,31 @@ type CarriedOn struct {
 	// the pane it left, and its file there.
 	Login string `json:"login,omitempty"`
 	File  string `json:"file,omitempty"`
+}
+
+// LeftConversation is a Claude conversation that went on as a copy under
+// another login, after which bay closed its pane. It is unchanged since.
+type LeftConversation struct {
+	ID    string `json:"id"`
+	Login string `json:"login"` // the login folder it ran under
+	File  string `json:"file"`  // the file that holds it
+	// Since is the CarriedAt of the closed pane: a usage-limit notice from
+	// before then is about an earlier login.
+	Since  int64  `json:"since,omitempty"`
+	LeftAt int64  `json:"left_at"` // unix seconds
+	Resume string `json:"resume"`  // the shell command that resumes it
+}
+
+// KeepLeft adds c to the conversations the bay keeps, in place of an
+// earlier entry for the same file.
+func (b *Bay) KeepLeft(c LeftConversation) {
+	b.DropLeft(c)
+	b.Left = append(b.Left, c)
+}
+
+// DropLeft removes what the bay keeps for c's file.
+func (b *Bay) DropLeft(c LeftConversation) {
+	b.Left = slices.DeleteFunc(b.Left, func(o LeftConversation) bool { return o.File == c.File })
 }
 
 // CarriedOnIn returns the surface of the bay in which the conversation of s

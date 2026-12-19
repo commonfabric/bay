@@ -64,6 +64,10 @@ type BayInfo struct {
 	SyncStatus   string        `json:"sync_status"`
 	SurfaceCount int           `json:"surface_count"`
 	Surfaces     []SurfaceInfo `json:"surfaces,omitempty"`
+
+	// Left are the conversations that went on under another login, whose
+	// panes bay closed. Only BayInfoByName gives them.
+	Left []manifest.LeftConversation `json:"left,omitempty"`
 }
 
 // Label returns the canonical display label for the bay — the same string
@@ -591,6 +595,7 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 	waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dockName)
 	info := e.buildBayInfo(bay, agent, waitingWindows)
 	addRunning(e.runningNow(), dockName, &info)
+	info.Left = bay.Left
 	return &info, nil
 }
 

@@ -487,6 +487,12 @@ output has no `id` field; the ID is the one the command was given, and
 `bay pwd --json` gives the current bay's as `bay_id`. A surface leaves
 out a field that is empty.
 
+`left` is present when a conversation of the bay went on under another
+login (`bay sf carry-on`) and its pane was closed. Each entry has the
+conversation's `id`, its `login` folder, its `file`, `left_at` (unix
+seconds) and `resume`, the shell command that resumes it. `since`, when
+present, is when the closed pane had itself taken the conversation over.
+
 ## Default target rules
 
 Across all create-verbs (`bay new`, `surface new`, `shell`, `agent`)
@@ -1481,22 +1487,26 @@ Carry on a Claude conversation that stopped at its login's usage limit:
 bay copies it into another login's folder and resumes the copy there, in a
 new pane beside the stopped one. Defaults to the current pane. The new
 pane takes over the stopped pane's name, lifecycle state and so its
-address. Bay ends the stopped session, which would otherwise go on by
-itself when the limit resets. Its conversation is unchanged, and its pane
-stays open as `<name>-stopped` and shows the command that resumes it.
+address. Once Claude runs in the new pane, bay closes the stopped one,
+whose session would otherwise go on by itself when the limit resets. The
+stopped conversation is unchanged, and `bay show` gives the command that
+resumes it (`left` in its JSON). When Claude does not start in the new
+pane, bay closes that pane, leaves the stopped one as it was, and exits
+with an error. The command takes several seconds, because it waits for
+Claude.
 
 Claude waits in the new pane for the person to agree to go on with a
 conversation that another account started, and then gives it a new
 conversation ID. Do not answer that question for the person.
 
 Without `--account`, bay chooses among the other Claude logins and leaves
-out one that a pane shows to be at a usage limit, a stopped pane whose
-session was carried on included. A conversation that is
-not stopped at a limit still in force is refused unless `--force` is
-given, which ends the earlier session whatever it is doing. Bay ends the
-stopped session only while the Claude process in its pane is the one that
-the list of what runs in each pane names; bay saves a new list before and
-after the hand-over. Otherwise it warns and leaves the pane alone. It refuses to copy
+out one that a pane, or a session that was carried on, shows to be at a
+usage limit. A conversation that is not stopped at a limit still in force
+is refused unless `--force` is given, which closes the earlier pane
+whatever its session is doing. Bay closes the stopped pane only while the
+Claude process in it is the one that the list of what runs in each pane
+names; bay saves a new list before and after the hand-over. Otherwise it
+warns and leaves the pane open as `<name>-stopped`. It refuses to copy
 over a copy in the other login that has turns the stopped conversation
 lacks.
 

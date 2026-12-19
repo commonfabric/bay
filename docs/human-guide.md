@@ -971,30 +971,37 @@ bay beneath it. Bay answers none of these questions.
 The new pane takes over the stopped pane's name and lifecycle state, so
 messages to the bay and `bay who` reach the session that works.
 
-Bay ends the stopped session, because Claude goes on by itself when the
-limit resets, and two sessions would then do the same work. Its
-conversation is unchanged. Its pane stays open as `<name>-stopped`, shows
-the command that resumes it, and is no longer counted in the docket list.
-Close it once the new one works. To go back to the stopped session, close
-the new pane and run that command. Background tasks of the stopped
-session do not come along; the new one is told so.
+Once Claude has run in the new pane for a few seconds, bay closes the
+stopped one, because Claude goes on by itself when the limit resets, and
+two sessions would then do the same work. The stopped conversation is
+unchanged, and `bay show` gives the command that resumes it, for as long
+as the bay exists. To go back to it, open a shell pane in the bay
+(`bay shell`), run that command there, and then close the new pane. Open
+the shell first: a bay whose last pane closes is closed too. Background tasks of the stopped session do not come along; the
+new one is told so.
+
+When Claude does not start in the new pane, or ends at once, bay closes
+that pane instead, says so, and leaves the stopped one open with its name
+and lifecycle state.
 
 Bay reads the stopped conversation, its login and its process from the
 list of what runs in each pane (see
 [What runs in each pane](#what-runs-in-each-pane)). It saves a new list
 first, and another after the hand-over, when the panes have their new
-names. Bay ends the stopped session only while its pane still runs it:
+names. Bay closes the stopped pane only while it still runs that session:
 the pane is still the bay's, and the Claude process in it is the one the
-list names. Otherwise it leaves the pane alone and warns that the
-stopped session may go on by itself when its limit resets.
+list names. Otherwise it leaves the pane open as `<name>-stopped`, which
+the docket list does not count, and warns that the stopped session may go
+on by itself when its limit resets.
 
 Without `--account`, bay chooses among the other Claude logins as it does
 for a new agent, and leaves out a login that a pane of any bay shows to
-be at a usage limit. A stopped pane whose session was carried on counts:
-its login stays left out until its limit resets. It refuses a conversation that is not stopped at a
-usage limit still in force: only Claude's notice that the login hit its
-limit counts. `--force` carries it on all the same, and ends the earlier
-session whatever it is doing. A copy of the conversation that the other
+be at a usage limit. A session that was carried on counts after its pane
+is closed too: its login stays left out until its limit resets. Bay
+refuses a conversation that is not stopped at a usage limit still in
+force: only Claude's notice that the login hit its limit counts.
+`--force` carries it on all the same, and closes the earlier pane
+whatever its session is doing. A copy of the conversation that the other
 login already has is kept, renamed `<name>.replaced-<time>`. When that
 copy has turns the stopped conversation lacks, because it went on under
 that login, bay refuses and copies nothing; resume that copy there, or

@@ -81,9 +81,6 @@ type Interface interface {
 	// respawned process directly rather than through shell quoting;
 	// pass nil for surfaces that need no environment of their own.
 	RespawnPane(paneID string, cwd string, command string, env []string) error
-	// RespawnPaneOf is RespawnPane on the pane of a window, with the checks
-	// of KillPaneOf. It reports whether it ran.
-	RespawnPaneOf(o Owner, windowID string, paneID string, cwd string, command string, env []string) (bool, error)
 	ListPanes(windowID string) ([]Pane, error)
 	GetPanePID(paneID string) (int, error)
 	SetPaneOption(paneID string, option string, value string) error

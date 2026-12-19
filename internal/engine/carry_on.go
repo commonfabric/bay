@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -35,10 +34,10 @@ type CarryOnResult struct {
 	Login        string // that login's folder
 	Conversation string // the ID of the conversation that was copied
 	Surface      string // the new pane's name, which the stopped pane had
-	Stopped      string // the stopped pane's name now
-	// EndErr says why the stopped session could not be ended. It may go on
-	// by itself when its limit resets.
-	EndErr error
+	Stopped      string // the stopped pane's name now; "" when it is closed
+	// LeftErr says why the stopped pane was left open. Its session may go
+	// on by itself when its limit resets.
+	LeftErr error
 }
 
 // LoginName is the new pane's login, as a person reads it.
@@ -55,11 +54,13 @@ func loginName(account string) string {
 // login, in a new pane beside it. It copies the conversation into that
 // login's folder and starts Claude there, resuming the copy.
 //
-// The stopped session is then ended, because Claude goes on by itself when
-// the limit resets, and two sessions would do the same work. Its pane stays
-// open and shows how to resume it; its conversation is unchanged. The new
-// pane takes over its name and its lifecycle state, so that what looks for
-// the bay's session finds the one that works.
+// Once Claude runs in the new pane, the stopped pane is closed, because
+// Claude goes on by itself when the limit resets, and two sessions would do
+// the same work. Its conversation is unchanged, and the bay keeps the
+// command that resumes it. The new pane takes over its name and its
+// lifecycle state, so that what looks for the bay's session finds the one
+// that works. When Claude does not start in the new pane, that pane is
+// closed instead and the stopped one is as it was.
 //
 // The conversation must have stopped at a usage limit that still holds,
 // unless Force is set.
@@ -120,63 +121,197 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 		return nil, err
 	}
 	res := &CarryOnResult{Account: to.Account, Login: to.Login, Conversation: sess.Conversation, Surface: c.name, Stopped: c.stopped}
-	res.EndErr = e.endStopped(opts.Dock, opts.Bay, s.ID, sess, listMade(list), res.LoginName())
+	started, err := e.claudeStarted(opts.Dock, opts.Bay, c.to)
+	if err != nil {
+		res.LeftErr = fmt.Errorf("whether Claude started in the new pane is not known: %w", err)
+		return res, nil
+	}
+	if !started {
+		if err := e.takeBack(opts.Dock, opts.Bay, c); err != nil {
+			return nil, fmt.Errorf("the new pane's Claude did not start under %s; the stopped pane %s is left open, and was not given its name back: %w", res.LoginName(), c.stopped, err)
+		}
+		return nil, fmt.Errorf("the new pane's Claude did not start under %s, or ended at once; the pane %s is left as it was", res.LoginName(), c.name)
+	}
+	if res.LeftErr = e.closeStopped(opts.Dock, opts.Bay, s.ID, sess, listMade(list), opts.Now); res.LeftErr == nil {
+		res.Stopped = ""
+	}
 	return res, nil
 }
 
-// endStopped ends sess, the session of the surface stopped in bay, whose
-// conversation goes on under login, and leaves a shell in its pane that
-// shows how to resume it. It ends nothing unless the pane is still the
-// bay's and the Claude process in it is sess, which ran when the list that
-// names it was made.
-func (e *Engine) endStopped(dockName, bayID string, stopped int, sess *running.Agent, made time.Time, login string) error {
-	m, err := e.LoadManifest()
+// closeStopped closes the pane of the surface stopped in bay, and with it
+// sess, the session in it, whose conversation goes on elsewhere. The bay
+// keeps the conversation and the command that resumes it. It closes nothing
+// unless the pane is still the bay's and the Claude process in it is sess,
+// which ran when the list that names it was made.
+func (e *Engine) closeStopped(dockName, bayID string, stopped int, sess *running.Agent, made, now time.Time) error {
+	m, dock, bay, s, err := e.surfaceByID(dockName, bayID, stopped)
 	if err != nil {
 		return err
 	}
-	dock := m.FindDock(dockName)
-	if dock == nil {
-		return fmt.Errorf("unknown dock %q", dockName)
-	}
-	bay := dock.FindBayByID(bayID)
-	if bay == nil {
-		return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
-	}
-	s := bay.FindSurfaceByID(stopped)
-	if s == nil || s.Agent == nil {
+	if s == nil || s.Agent == nil || s.Tmux == nil {
 		return fmt.Errorf("the stopped pane was closed")
-	}
-	if s.Tmux == nil || s.Tmux.PaneID == "" {
-		return fmt.Errorf("it has no pane on record")
 	}
 	if err := e.runsSession(dock, bay, s, sess, made); err != nil {
 		return err
 	}
-	cwd := homeSurfaceCWD(dock, bay)
-	agent := *s.Agent
-	agentArgs, _ := e.resolvedAgentArgs(dockName, agent, m)
-	agentArgs = append(slices.Clip(agentArgs), e.loginArgs(agent, s.Account, cwd)...)
-	resume, err := e.buildAgentCommand(agent, append(agentArgs, "--resume", sess.Conversation), nil, "", false)
+	folder := sess.Folder
+	if folder == "" {
+		folder = homeSurfaceCWD(dock, bay)
+	}
+	resume, err := e.agentLine(dockName, *s.Agent, s.Account, folder,
+		&resumeTarget{program: running.Claude, login: sess.Login, id: sess.Conversation, folder: folder}, m)
 	if err != nil {
 		return err
 	}
-	env, err := e.launchEnv(agent, s.Account)
+	left := manifest.LeftConversation{
+		ID: sess.Conversation, Login: filepath.Clean(sess.Login), File: sess.File,
+		Since: s.CarriedAt, LeftAt: now.Unix(),
+		Resume: "cd " + shellQuoteAlways(folder) + " && " + resume,
+	}
+	owner, windowID, paneID := bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID
+	// Killing the pane this process runs in ends the process, so the record
+	// is complete before that.
+	own := e.runsIn(nil, paneID)
+	remove := func(bay *manifest.Bay) error {
+		if s := bay.FindSurfaceByID(stopped); s != nil && s.Tmux != nil && s.Tmux.PaneID == paneID {
+			return bay.RemoveSurface(s.Name)
+		}
+		return nil
+	}
+	if err := e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
+		bay.KeepLeft(left)
+		if own {
+			return remove(bay)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if _, err := e.Tmux.KillPaneOf(owner, windowID, paneID); err != nil {
+		_ = e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
+			bay.DropLeft(left)
+			return nil
+		})
+		return err
+	}
+	if own {
+		return nil
+	}
+	return e.withBay(dockName, bayID, remove)
+}
+
+// surfaceByID reads the manifest and finds the surface with the given ID in
+// the bay. The surface is nil when the bay has none.
+func (e *Engine) surfaceByID(dockName, bayID string, id int) (*manifest.Manifest, *manifest.Dock, *manifest.Bay, *manifest.Surface, error) {
+	m, err := e.LoadManifest()
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	dock := m.FindDock(dockName)
+	if dock == nil {
+		return nil, nil, nil, nil, fmt.Errorf("unknown dock %q", dockName)
+	}
+	bay := dock.FindBayByID(bayID)
+	if bay == nil {
+		return nil, nil, nil, nil, fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
+	}
+	return m, dock, bay, bay.FindSurfaceByID(id), nil
+}
+
+// startWait is how long a carry-on waits for Claude to start in the new
+// pane. Claude has started once the same process has run for settle: one
+// that cannot resume the conversation ends within seconds.
+type startWait struct {
+	limit, settle, every time.Duration
+}
+
+var carryOnWait = startWait{limit: 45 * time.Second, settle: 5 * time.Second, every: 500 * time.Millisecond}
+
+// claudeStarted waits until Claude has started in the pane of the surface
+// with the given ID. It reports false when Claude ended, or the pane is
+// gone, or the wait is over. An error says that tmux or the processes could
+// not be read at the end of the wait.
+func (e *Engine) claudeStarted(dockName, bayID string, id int) (bool, error) {
+	w := e.carryWait
+	var pid int
+	var since time.Time
+	for end := time.Now().Add(w.limit); ; time.Sleep(w.every) {
+		now, gone, err := e.claudePID(dockName, bayID, id)
+		switch {
+		case err != nil:
+		case gone, pid != 0 && now != pid:
+			return false, nil
+		case now != 0 && pid == 0:
+			pid, since = now, time.Now()
+		}
+		if err == nil && pid != 0 && time.Since(since) >= w.settle {
+			return true, nil
+		}
+		if (err != nil || pid == 0) && !time.Now().Before(end) {
+			return false, err
+		}
+	}
+}
+
+// claudePID is the Claude process in the pane of the surface with the given
+// ID, or 0. gone reports that the surface or its pane is gone. A pane that
+// is not shown to be the bay's is an error.
+func (e *Engine) claudePID(dockName, bayID string, id int) (pid int, gone bool, err error) {
+	_, dock, bay, s, err := e.surfaceByID(dockName, bayID, id)
+	if err != nil {
+		return 0, false, err
+	}
+	if s == nil {
+		return 0, true, nil
+	}
+	pids, err := e.LiveSurfacePanePIDs(dock, bay, s.Name)
+	if err != nil {
+		return 0, false, err
+	}
+	root, ok := pids[s.Name]
+	if !ok {
+		exists, err := e.Tmux.PaneExists(s.Tmux.PaneID)
+		if err == nil && exists {
+			err = fmt.Errorf("its pane %s is not the bay's", s.Tmux.PaneID)
+		}
+		return 0, err == nil, err
+	}
+	procs, err := e.processes()
+	if err != nil {
+		return 0, false, err
+	}
+	if p := occupant.FindClaude(procs, root); p != nil {
+		return p.PID, false, nil
+	}
+	return 0, false, nil
+}
+
+// takeBack undoes the hand-over of c to the surface with the ID to: it
+// closes that pane, and gives the stopped one its name and lifecycle state
+// back.
+func (e *Engine) takeBack(dockName, bayID string, c *carrying) error {
+	_, dock, bay, s, err := e.surfaceByID(dockName, bayID, c.to)
 	if err != nil {
 		return err
 	}
-	env = withLogin(env, running.Claude, sess.Login)
-	text := "This session goes on in another pane of this bay, under " + login + ".\n" +
-		"Its own conversation is unchanged. To go back to it, close that pane and run:\n\n" +
-		envPrefix(env) + resume + "\n"
-	script := "printf '%s\n' " + shellQuoteAlways(text) + `; exec "${SHELL:-/bin/sh}"`
-	ran, err := e.Tmux.RespawnPaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID, cwd, "/bin/sh -c "+shellQuoteAlways(script), nil)
-	if err != nil {
-		return err
+	if s != nil && s.Tmux != nil {
+		if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID); err != nil {
+			return err
+		}
 	}
-	if !ran {
-		return fmt.Errorf("its pane %s is gone", s.Tmux.PaneID)
-	}
-	return nil
+	return e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
+		if s := bay.FindSurfaceByID(c.to); s != nil {
+			if err := bay.RemoveSurface(s.Name); err != nil {
+				return err
+			}
+		}
+		if s := bay.FindSurfaceByID(c.from); s != nil {
+			s.CarriedOn = nil
+			s.Name = uniqueSurfaceName(bay, c.name)
+			s.State = c.state
+		}
+		return nil
+	})
 }
 
 // runsSession returns nil when the Claude process in the pane of s is
@@ -225,7 +360,7 @@ func listMade(list *running.List) time.Time {
 }
 
 func alreadyCarriedOn(s, next *manifest.Surface) error {
-	return fmt.Errorf("the conversation in %q already goes on in %q; to carry it on again, close that pane and resume it in %q with the command it shows", s.Name, next.Name, s.Name)
+	return fmt.Errorf("the conversation in %q already goes on in %q; to carry it on again, close that pane first", s.Name, next.Name)
 }
 
 // limitOf is the usage limit that a, the Claude in surface s, is stopped
@@ -288,11 +423,17 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent, r
 
 // limitedLogins returns the login folders that a pane of any bay shows to
 // be at a usage limit: the Claude that runs in it, or the session that
-// stopped in it and was carried on.
+// stopped in it and was carried on. A conversation that a bay keeps after
+// its pane was closed counts too.
 func limitedLogins(m *manifest.Manifest, list *running.List, now time.Time) map[string]bool {
 	limited := map[string]bool{}
 	for i := range m.Docks {
 		for j := range m.Docks[i].Bays {
+			for _, c := range m.Docks[i].Bays[j].Left {
+				if limitOf(&running.Agent{Program: running.Claude, Login: c.Login, File: c.File}, &manifest.Surface{CarriedAt: c.Since}, now) != nil {
+					limited[c.Login] = true
+				}
+			}
 			for k := range m.Docks[i].Bays[j].Surfaces {
 				s := &m.Docks[i].Bays[j].Surfaces[k]
 				if c := s.CarriedOn; c != nil && c.Login != "" && limitOf(&running.Agent{Program: running.Claude, Login: c.Login, File: c.File}, s, now) != nil {
@@ -367,7 +508,7 @@ func copyConversation(from, login string, now time.Time) error {
 // carryOnNote is the message the copied conversation goes on with.
 func carryOnNote(account string) string {
 	return fmt.Sprintf("Bay copied this conversation to %s, in a new pane of the same bay, because the login it ran under hit a usage limit. "+
-		"Bay ended the earlier session, so this one does the work now. "+
+		"Bay closes the earlier session, so this one does the work now. "+
 		"Background tasks, monitors and scheduled wakeups did not come along, so start again those you still need. "+
 		"Carry on with the work from where it stopped.", loginName(account))
 }
@@ -379,7 +520,9 @@ type carrying struct {
 	login, file  string // the login folder the conversation ran under, and its file there
 	conversation string // the conversation's ID
 	at           time.Time
+	to           int    // the new surface's ID, once recorded
 	name         string // the new surface's name, once recorded
+	state        string // the lifecycle state the new surface took over
 	stopped      string // the stopped surface's name, once recorded
 }
 
@@ -404,6 +547,7 @@ func (c *carrying) handOver(bay *manifest.Bay, to *manifest.Surface) error {
 	}
 	s.Name = uniqueSurfaceName(bay, s.Name+"-stopped")
 	to.State, s.State = s.State, ""
+	c.state = to.State
 	to.CarriedAt = c.at.Unix()
 	c.stopped = s.Name
 	return nil
@@ -414,5 +558,5 @@ func (c *carrying) record(bay *manifest.Bay, to *manifest.Surface) {
 	if s := bay.FindSurfaceByID(c.from); s != nil {
 		s.CarriedOn = &manifest.CarriedOn{Conversation: c.conversation, Surface: to.ID, Login: c.login, File: c.file}
 	}
-	c.name = to.Name
+	c.to, c.name = to.ID, to.Name
 }

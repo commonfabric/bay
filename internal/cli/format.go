@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/commonfabric/bay/internal/engine"
@@ -801,6 +802,12 @@ func FormatBayShow(dockName string, bay *engine.BayInfo, long bool) string {
 	sfColWidths := alignColumnWidths(sfRows)
 	for _, sr := range sfRows {
 		writeAlignedLine(&b, sr.prefix, sr.prefixWidth, sr.metaCols, sfAlign, sfColWidths)
+	}
+	if len(bay.Left) > 0 {
+		fmt.Fprintf(&b, "\nConversations that went on under another login. To go back to one, open a shell pane in the bay, run its command there, and close the pane that has the conversation now:\n")
+		for _, c := range bay.Left {
+			fmt.Fprintf(&b, "\n%s  %s\n  %s\n", time.Unix(c.LeftAt, 0).Format("2006-01-02 15:04"), dim(c.Login), c.Resume)
+		}
 	}
 	return b.String()
 }

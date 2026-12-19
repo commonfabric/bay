@@ -984,18 +984,7 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 		{"a window that is gone", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.KillWindowOf(o, "@9999") }, nil},
 		{"renaming a window of another session", owner, func(i Interface, o Owner, x ids) (bool, error) { return i.RenameWindowOf(o, x.foreign, "taken") }, nil},
 		{"renaming with another ID", Owner{Session: "dock", ID: "id-2"}, func(i Interface, o Owner, x ids) (bool, error) { return i.RenameWindowOf(o, x.win, "taken") }, ErrNotOwner},
-		{"respawning with another ID", Owner{Session: "dock", ID: "id-2"}, func(i Interface, o Owner, x ids) (bool, error) {
-			return i.RespawnPaneOf(o, x.win, x.second, "/tmp", "sleep 600", nil)
-		}, ErrNotOwner},
-		{"respawning a pane of another session", owner, func(i Interface, o Owner, x ids) (bool, error) {
-			return i.RespawnPaneOf(o, x.win, x.foreignPane, "/tmp", "sleep 600", nil)
-		}, nil},
-		{"respawning a pane of another window of the session", owner, func(i Interface, o Owner, x ids) (bool, error) {
-			return i.RespawnPaneOf(o, x.first, x.second, "/tmp", "sleep 600", nil)
-		}, nil},
 	}
-	pids := func() string { return s.mustCmd("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}") }
-	pidsBefore := pids()
 	for _, c := range refused {
 		for name, impl := range map[string]struct {
 			i Interface
@@ -1007,20 +996,6 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 			}
 		}
 		unchanged(c.name)
-	}
-	if now := pids(); now != pidsBefore {
-		t.Errorf("a refused respawn restarted a pane: %q, want %q", now, pidsBefore)
-	}
-	for name, impl := range map[string]struct {
-		i Interface
-		x ids
-	}{"tmux": {r, real}, "mock": {m, mock}} {
-		if did, err := impl.i.RespawnPaneOf(owner, impl.x.win, impl.x.second, "/tmp", "sleep 600", nil); !did || err != nil {
-			t.Errorf("respawn of the owner's pane, %s: %v, %v", name, did, err)
-		}
-	}
-	if now := pids(); now == pidsBefore {
-		t.Error("the owner's respawn did not restart its pane")
 	}
 	if name := s.mustCmd("display-message", "-t", foreign, "-p", "#{window_name}"); name == "taken" {
 		t.Errorf("the other session's window was renamed")

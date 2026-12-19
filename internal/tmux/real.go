@@ -399,22 +399,17 @@ func (r *Real) CapturePane(paneID string, lines int) (string, error) {
 }
 
 func (r *Real) RespawnPane(paneID string, cwd string, command string, env []string) error {
-	out, err := exec.Command("tmux", respawnArgs(paneID, cwd, command, env)...).CombinedOutput()
-	return respawnError(out, err)
-}
-
-// respawnArgs are the arguments of tmux's respawn-pane for RespawnPane.
-func respawnArgs(target, cwd, command string, env []string) []string {
 	// -k kills the pane's process if still alive before respawning.
 	// Without -k, respawn-pane fails on live panes with "pane still active".
-	args := []string{"respawn-pane", "-k", "-t", target, "-c", cwd}
+	args := []string{"respawn-pane", "-k", "-t", paneID, "-c", cwd}
 	for _, kv := range env {
 		args = append(args, "-e", kv)
 	}
 	if command != "" {
 		args = append(args, command)
 	}
-	return args
+	out, err := exec.Command("tmux", args...).CombinedOutput()
+	return respawnError(out, err)
 }
 
 // respawnError returns the error of a respawn that ended with err and printed

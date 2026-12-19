@@ -1093,8 +1093,9 @@ func boundedCommand(limit time.Duration, name string, args ...string) ([]byte, e
 }
 
 // carryOnTimeout bounds a 'bay sf carry-on' that the list runs. It may ask
-// each login for its usage, and copies the conversation.
-const carryOnTimeout = 2 * time.Minute
+// each login for its usage, copies the conversation, and waits for Claude to
+// start in the new pane.
+const carryOnTimeout = 3 * time.Minute
 
 // carryOn carries on the session in a pane under another login.
 func carryOn(p docket.PaneRef) (note string, err error) {

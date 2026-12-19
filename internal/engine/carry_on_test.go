@@ -30,6 +30,7 @@ func carryOnBay(t *testing.T, last string) (*Engine, *manifest.Bay, string, stri
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	eng, second := accountEngine(t)
+	eng.carryWait = startWait{limit: 100 * time.Millisecond, settle: 5 * time.Millisecond, every: time.Millisecond}
 	main := t.TempDir()
 	eng.Config.Accounts["main"] = config.AccountConfig{Program: "claude", ConfigDir: main}
 	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude", Account: "main"})
@@ -61,7 +62,8 @@ var (
 
 // runsIn makes the engine's list of what runs in each pane name agent a in
 // the pane of the bay's surface name, and its processes show a's process
-// in that pane, started at claudeStart.
+// in that pane, started at claudeStart. A pane that takes a conversation
+// over and that no call named runs a Claude too.
 func runsIn(t *testing.T, eng *Engine, bayID, name string, a running.Agent) {
 	t.Helper()
 	runs := testRuns[eng]
@@ -94,7 +96,29 @@ func runsIn(t *testing.T, eng *Engine, bayID, name string, a running.Agent) {
 			procs = append(procs, claudeIn(t, eng, s.Tmux.PaneID, a.PID, claudeStart)...)
 		}
 	}
-	eng.processes = func() ([]occupant.Process, error) { return procs, nil }
+	eng.processes = withCarried(t, eng, procs)
+}
+
+// withCarried reads procs, and a Claude in each pane that took a
+// conversation over and that runsIn did not name.
+func withCarried(t *testing.T, eng *Engine, procs []occupant.Process) func() ([]occupant.Process, error) {
+	return func() ([]occupant.Process, error) {
+		m, err := eng.LoadManifest()
+		if err != nil {
+			return nil, err
+		}
+		all := slices.Clone(procs)
+		for _, b := range m.FindDock("labs").Bays {
+			for _, s := range b.Surfaces {
+				shell, err := eng.Tmux.GetPanePID(s.Tmux.PaneID)
+				known := slices.ContainsFunc(procs, func(p occupant.Process) bool { return p.PID == shell })
+				if s.CarriedAt != 0 && err == nil && !known {
+					all = append(all, claudeIn(t, eng, s.Tmux.PaneID, 100000+shell, carryOnNow)...)
+				}
+			}
+		}
+		return all, nil
+	}
 }
 
 // testRuns holds, for each test engine, the agents that runsIn named, by
@@ -144,38 +168,63 @@ func setSurface(t *testing.T, eng *Engine, bayID, name string, change func(*mani
 
 // A conversation stopped at a usage limit goes on as a copy under the other
 // login, in a new pane with the stopped one's name and state. The stopped
-// pane and its conversation are left as they were.
+// pane is closed after that, and the bay keeps its conversation, which is
+// unchanged.
 func TestSurfaceCarryOn_NewPane(t *testing.T) {
 	eng, bay, file, second := carryOnBay(t, limitLine)
 	old := agentSurface(t, eng, bay.ID)
 	setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State = "building" })
-	from := len(eng.Tmux.(*tmux.Mock).Calls)
+	mock := eng.Tmux.(*tmux.Mock)
+	from := len(mock.Calls)
+	orig, _ := os.ReadFile(file)
+	var kills []string
+	mock.OnKill = func(_, target string) {
+		kills = append(kills, target)
+		m, err := eng.LoadManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := m.FindDock("labs").FindBayByID(bay.ID); len(b.Left) != 1 {
+			t.Errorf("at the kill the bay keeps %+v, want the conversation", b.Left)
+		}
+	}
 
 	res, after, err := carry(t, eng, bay.ID, old.Name, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Account != "second" || res.Surface != old.Name || res.Stopped != old.Name+"-stopped" {
+	if res.Account != "second" || res.Surface != old.Name || res.Stopped != "" || res.LeftErr != nil {
 		t.Errorf("result = %+v", res)
 	}
-	now, stopped := after.FindSurface(old.Name), after.FindSurface(old.Name+"-stopped")
-	if now == nil || stopped == nil || len(after.Surfaces) != len(bay.Surfaces)+1 {
+	now := after.FindSurface(old.Name)
+	if now == nil || len(after.Surfaces) != len(bay.Surfaces) || after.FindSurfaceByID(old.ID) != nil {
 		t.Fatalf("surfaces = %+v", after.Surfaces)
-	}
-	if stopped.ID != old.ID || stopped.Tmux.PaneID != old.Tmux.PaneID || stopped.Account != "main" || stopped.State != "" {
-		t.Errorf("stopped pane = %+v", stopped)
 	}
 	if now.ID == old.ID || now.Tmux.PaneID == old.Tmux.PaneID || now.Account != "second" || now.State != "building" || now.CarriedAt != carryOnNow.Unix() {
 		t.Errorf("new pane = %+v", now)
 	}
-	if now.Tmux.WindowID != old.Tmux.WindowID || now.Tmux.SplitFrom != old.ID {
-		t.Errorf("new pane is not a split of the stopped one: %+v", now.Tmux)
+	if now.Tmux.WindowID != old.Tmux.WindowID {
+		t.Errorf("new pane is not beside the stopped one: %+v", now.Tmux)
 	}
-	if got := after.CarriedOnIn(stopped); got == nil || got.ID != now.ID {
-		t.Errorf("CarriedOnIn = %+v, want the new pane", got)
+	if want := []string{old.Tmux.PaneID}; !slices.Equal(kills, want) {
+		t.Errorf("killed %v, want %v", kills, want)
+	}
+	main := filepath.Dir(filepath.Dir(filepath.Dir(file)))
+	if len(after.Left) != 1 {
+		t.Fatalf("the bay keeps %+v, want one conversation", after.Left)
+	}
+	if l := after.Left[0]; l.ID != "conv1" || l.Login != main || l.File != file || l.LeftAt != carryOnNow.Unix() ||
+		!strings.HasPrefix(l.Resume, "cd '"+bay.Path+"' && ") || !strings.Contains(l.Resume, "CLAUDE_CONFIG_DIR='"+main+"'") || !strings.Contains(l.Resume, "--resume conv1") {
+		t.Errorf("the bay keeps %+v", l)
+	}
+	info, err := eng.BayInfoByName("labs", bay.ID)
+	if err != nil || len(info.Left) != 1 {
+		t.Errorf("bay show has %+v, %v; want the conversation", info, err)
 	}
 
-	orig, _ := os.ReadFile(file)
+	if now, _ := os.ReadFile(file); string(now) != string(orig) {
+		t.Errorf("the stopped conversation was changed to %q", now)
+	}
 	dir := filepath.Join(second, "projects", "-repo-b1")
 	if copied, err := os.ReadFile(filepath.Join(dir, "conv1.jsonl")); err != nil || len(orig) == 0 || string(copied) != string(orig) {
 		t.Errorf("copy = %q, %v; want %q", copied, err, orig)
@@ -186,45 +235,80 @@ func TestSurfaceCarryOn_NewPane(t *testing.T) {
 	if env := respawnEnv(t, eng, "hit a usage limit", from); !slices.Contains(env, "CLAUDE_CONFIG_DIR="+second) {
 		t.Errorf("agent started with %v", env)
 	}
-	// The stopped session is ended, after the new one has started, and its
-	// pane shows how to resume it.
-	var started []string
-	for _, c := range eng.Tmux.(*tmux.Mock).Calls[from:] {
-		if c.Method != "RespawnPane" {
-			continue
+	for _, c := range mock.Calls[from:] {
+		if c.Method == "RespawnPane" && (c.Args[0] != now.Tmux.PaneID || !strings.Contains(c.Args[2], "--resume conv1")) {
+			t.Errorf("pane %s runs %q", c.Args[0], c.Args[2])
 		}
-		started = append(started, c.Args[0])
-		if c.Args[0] == old.Tmux.PaneID {
-			if !strings.Contains(c.Args[2], "goes on in another pane") || !strings.Contains(c.Args[2], "--resume conv1") || !strings.Contains(c.Args[2], filepath.Dir(filepath.Dir(filepath.Dir(file)))) {
-				t.Errorf("the stopped pane runs %q", c.Args[2])
-			}
-		} else if !strings.Contains(c.Args[2], "--resume conv1") || !strings.Contains(c.Args[2], "hit a usage limit") {
-			t.Errorf("the new pane runs %q", c.Args[2])
-		}
-	}
-	if want := []string{now.Tmux.PaneID, old.Tmux.PaneID}; !slices.Equal(started, want) {
-		t.Errorf("panes started = %v, want %v", started, want)
-	}
-
-	m, err := eng.LoadManifest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	kept := m.FindDock("labs").FindBayByID(bay.ID).FindSurface(res.Stopped)
-
-	// Recovery does not start the stopped session again.
-	start, err := eng.startOf("labs", m.FindDock("labs").FindBayByID(bay.ID), kept, kept.Tmux.PaneID, bay.Path, m, func(w string) { t.Error(w) })
-	if err != nil || start != nil {
-		t.Errorf("recovery starts %+v, %v in the stopped pane", start, err)
 	}
 }
 
-// A conversation is carried on once, and again after the new pane closes.
+// A carry-on run in the stopped pane ends with that pane, so its record is
+// complete before the pane is killed.
+func TestSurfaceCarryOn_FromTheStoppedPane(t *testing.T) {
+	eng, bay, _, _ := carryOnBay(t, limitLine)
+	old := agentSurface(t, eng, bay.ID)
+	shell, err := eng.Tmux.GetPanePID(old.Tmux.PaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.ancestors = func() (map[int]bool, error) { return map[int]bool{shell: true}, nil }
+	killed := false
+	eng.Tmux.(*tmux.Mock).OnKill = func(_, _ string) {
+		killed = true
+		m, err := eng.LoadManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := m.FindDock("labs").FindBayByID(bay.ID); len(b.Left) != 1 || b.FindSurfaceByID(old.ID) != nil {
+			t.Errorf("at the kill the bay is %+v", b)
+		}
+	}
+	if res, _, err := carry(t, eng, bay.ID, old.Name, nil); err != nil || res.LeftErr != nil || !killed {
+		t.Errorf("carry-on = %+v, %v; pane killed: %v", res, err, killed)
+	}
+}
+
+// When Claude does not start in the new pane, or ends at once, that pane is
+// closed and the stopped one is as it was.
+func TestSurfaceCarryOn_NotStarted(t *testing.T) {
+	for _, ends := range []bool{false, true} {
+		eng, bay, _, _ := carryOnBay(t, limitLine)
+		old := agentSurface(t, eng, bay.ID)
+		setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State = "building" })
+		stopped := claudeIn(t, eng, old.Tmux.PaneID, 700, claudeStart)
+		started := withCarried(t, eng, stopped)
+		reads := 0
+		eng.processes = func() ([]occupant.Process, error) {
+			if reads++; ends && reads == 1 {
+				return started()
+			}
+			return stopped, nil
+		}
+		var kills []string
+		eng.Tmux.(*tmux.Mock).OnKill = func(_, target string) { kills = append(kills, target) }
+		_, after, err := carry(t, eng, bay.ID, old.Name, nil)
+		if err == nil || !strings.Contains(err.Error(), "did not start") {
+			t.Fatalf("ends %v: err = %v, want a failure", ends, err)
+		}
+		if len(kills) != 1 || kills[0] == old.Tmux.PaneID {
+			t.Errorf("ends %v: killed %v, want only the new pane", ends, kills)
+		}
+		s := after.FindSurface(old.Name)
+		if len(after.Surfaces) != len(bay.Surfaces) || s == nil || s.ID != old.ID || s.State != "building" || s.CarriedOn != nil || len(after.Left) != 0 {
+			t.Errorf("ends %v: bay = %+v", ends, after)
+		}
+	}
+}
+
+// A conversation whose stopped pane was left open is carried on once, and
+// again after the new pane closes.
 func TestSurfaceCarryOn_Once(t *testing.T) {
 	eng, bay, file, _ := carryOnBay(t, limitLine)
-	name := agentSurface(t, eng, bay.ID).Name
-	if _, _, err := carry(t, eng, bay.ID, name, nil); err != nil {
-		t.Fatal(err)
+	old := agentSurface(t, eng, bay.ID)
+	name := old.Name
+	eng.processes = withCarried(t, eng, claudeIn(t, eng, old.Tmux.PaneID, 700, listMadeAt.Add(time.Second)))
+	if res, _, err := carry(t, eng, bay.ID, name, nil); err != nil || res.LeftErr == nil {
+		t.Fatalf("carry-on = %+v, %v; want the stopped pane left open", res, err)
 	}
 	if _, _, err := carry(t, eng, bay.ID, name+"-stopped", nil); err == nil || !strings.Contains(err.Error(), "already goes on") {
 		t.Fatalf("err = %v, want a refusal", err)
@@ -249,12 +333,7 @@ func TestSurfaceCarryOn_Once(t *testing.T) {
 	}
 
 	// A copy that went on under the other login is not copied over.
-	if err := eng.withManifest(func(m *manifest.Manifest) error {
-		return m.FindDock("labs").FindBayByID(bay.ID).RemoveSurface(res.Surface)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	runsIn(t, eng, bay.ID, res.Stopped, resumed)
+	runsIn(t, eng, bay.ID, res.Surface, resumed)
 	f, err := os.OpenFile(copied, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +345,7 @@ func TestSurfaceCarryOn_Once(t *testing.T) {
 	f.Close()
 	before, _ := os.ReadFile(copied)
 	panes := len(eng.Tmux.(*tmux.Mock).Calls)
-	if _, _, err := carry(t, eng, bay.ID, res.Stopped, nil); err == nil || !strings.Contains(err.Error(), "turns the stopped one lacks") {
+	if _, _, err := carry(t, eng, bay.ID, res.Surface, func(o *CarryOnOptions) { o.Force = true }); err == nil || !strings.Contains(err.Error(), "turns the stopped one lacks") {
 		t.Fatalf("err = %v, want a refusal", err)
 	}
 	if after, _ := os.ReadFile(copied); string(after) != string(before) {
@@ -279,11 +358,11 @@ func TestSurfaceCarryOn_Once(t *testing.T) {
 	}
 }
 
-// The stopped session is ended only when the Claude in its pane is the
+// The stopped pane is closed only when the Claude in its pane is the
 // session on record and the pane is still the bay's. Otherwise the
 // conversation goes on all the same, and the result says why the stopped
-// one was not ended.
-func TestSurfaceCarryOn_EndsOnlyTheRecordedSession(t *testing.T) {
+// pane was left open.
+func TestSurfaceCarryOn_ClosesOnlyTheRecordedSession(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, eng *Engine, pane string)
@@ -291,15 +370,15 @@ func TestSurfaceCarryOn_EndsOnlyTheRecordedSession(t *testing.T) {
 	}{
 		{"another Claude", func(t *testing.T, eng *Engine, pane string) {
 			procs := append(claudeIn(t, eng, pane, 701, claudeStart), occupant.Process{PID: 700, PPID: 1, Comm: "claude", Start: claudeStart})
-			eng.processes = func() ([]occupant.Process, error) { return procs, nil }
+			eng.processes = withCarried(t, eng, procs)
 		}, "not the session bay's list names"},
 		{"a later start", func(t *testing.T, eng *Engine, pane string) {
 			procs := claudeIn(t, eng, pane, 700, listMadeAt.Add(time.Second))
-			eng.processes = func() ([]occupant.Process, error) { return procs, nil }
+			eng.processes = withCarried(t, eng, procs)
 		}, "not the session bay's list names"},
 		{"no Claude", func(t *testing.T, eng *Engine, pane string) {
 			procs := []occupant.Process{{PID: 700, PPID: 1, Comm: "claude", Start: claudeStart}}
-			eng.processes = func() ([]occupant.Process, error) { return procs, nil }
+			eng.processes = withCarried(t, eng, procs)
 		}, "no Claude runs"},
 		{"another bay's pane", func(t *testing.T, eng *Engine, pane string) {
 			if err := eng.Tmux.SetPaneOption(pane, tmux.PaneSurfaceOption, "b9/1"); err != nil {
@@ -319,10 +398,10 @@ func TestSurfaceCarryOn_EndsOnlyTheRecordedSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.EndErr == nil || !strings.Contains(res.EndErr.Error(), tc.want) {
-				t.Errorf("EndErr = %v, want %q", res.EndErr, tc.want)
+			if res.LeftErr == nil || !strings.Contains(res.LeftErr.Error(), tc.want) {
+				t.Errorf("LeftErr = %v, want %q", res.LeftErr, tc.want)
 			}
-			if after.FindSurface(old.Name) == nil || after.FindSurface(old.Name+"-stopped") == nil {
+			if after.FindSurface(old.Name) == nil || after.FindSurface(old.Name+"-stopped") == nil || len(after.Left) != 0 {
 				t.Errorf("surfaces = %+v", after.Surfaces)
 			}
 			for _, c := range eng.Tmux.(*tmux.Mock).Calls[from:] {
@@ -396,7 +475,7 @@ func TestSurfaceCarryOn_NotBackToAStoppedLogin(t *testing.T) {
 	eng, bay, _, second := carryOnBay(t, limitLine)
 	name := agentSurface(t, eng, bay.ID).Name
 	res, _, err := carry(t, eng, bay.ID, name, nil)
-	if err != nil || res.Account != "second" {
+	if err != nil || res.Account != "second" || res.Stopped != "" {
 		t.Fatalf("first carry-on = %+v, %v", res, err)
 	}
 	copied := filepath.Join(second, "projects", "-repo-b1", "conv1.jsonl")

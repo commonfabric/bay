@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/engine"
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 func testDocks() []engine.DockInfo {
@@ -385,6 +386,17 @@ func TestFormatListView_ShowsPrepareSetupStatus(t *testing.T) {
 	out := stripANSI(FormatListView(view, false, false))
 	if !strings.Contains(out, "setup=running:vendors") {
 		t.Fatalf("prepare setup status missing:\n%s", out)
+	}
+}
+
+func TestFormatBayShow_LeftConversations(t *testing.T) {
+	bay := &engine.BayInfo{ID: "b1", Type: "worktree", Path: "~/x", SyncStatus: "ok"}
+	if out := FormatBayShow("api", bay, false); strings.Contains(out, "another login") {
+		t.Errorf("a bay that keeps no conversation shows:\n%s", out)
+	}
+	bay.Left = []manifest.LeftConversation{{ID: "c1", Login: "/a", Resume: "cd /x && claude --resume c1"}}
+	if out := stripANSI(FormatBayShow("api", bay, false)); !strings.Contains(out, "\n  cd /x && claude --resume c1\n") || !strings.Contains(out, "/a") {
+		t.Errorf("bay show does not give the resume command:\n%s", out)
 	}
 }
 

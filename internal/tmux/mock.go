@@ -763,16 +763,6 @@ func (m *Mock) KillPaneOf(o Owner, windowID string, paneID string) (bool, error)
 	return true, m.KillPane(paneID)
 }
 
-func (m *Mock) RespawnPaneOf(o Owner, windowID string, paneID string, cwd string, command string, env []string) (bool, error) {
-	if !m.owned("RespawnPaneOf", o, windowID, paneID, windowID, paneID) {
-		return false, ErrNotOwner
-	}
-	if !m.paneOf(o, windowID, paneID) {
-		return false, nil
-	}
-	return true, m.RespawnPane(paneID, cwd, command, env)
-}
-
 func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error) {
 	if !m.owned("SplitWindowOf", o, windowID, paneID, windowID, paneID) {
 		return "", ErrNotOwner
