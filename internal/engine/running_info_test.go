@@ -153,7 +153,8 @@ func TestRunningShownAndArchived(t *testing.T) {
 }
 
 // A pane that the list does not name keeps the conversation that the
-// record holds for it.
+// record holds for it; one that the list names with no conversation has
+// none.
 func TestClosedConversation_KeepsTheRecordsWhenTheListHasNone(t *testing.T) {
 	recorded := &manifest.Conversation{Program: "claude", Login: "/l", ID: "old"}
 	s := &manifest.Surface{Name: "agent", Conversation: recorded}
@@ -162,6 +163,14 @@ func TestClosedConversation_KeepsTheRecordsWhenTheListHasNone(t *testing.T) {
 	}
 	if got := closedConversation(nil, "labs", "b1", s); got != recorded {
 		t.Errorf("no list: %+v, want the recorded %+v", got, recorded)
+	}
+	shell := &running.List{Panes: []running.Pane{{Dock: "labs", Bay: "b1", Surface: "agent"}}}
+	if got := closedConversation(shell, "labs", "b1", s); got != nil {
+		t.Errorf("named with no agent: %+v, want none", got)
+	}
+	quiet := &running.List{Panes: []running.Pane{{Dock: "labs", Bay: "b1", Surface: "agent", Agent: &running.Agent{Program: "claude"}}}}
+	if got := closedConversation(quiet, "labs", "b1", s); got != nil {
+		t.Errorf("named with an agent with no conversation: %+v, want none", got)
 	}
 	list := &running.List{Panes: []running.Pane{{Dock: "labs", Bay: "b1", Surface: "agent", Agent: &running.Agent{Program: "claude", Login: "/l", Conversation: "new"}}}}
 	if got := closedConversation(list, "labs", "b1", s); got == nil || got.ID != "new" {
