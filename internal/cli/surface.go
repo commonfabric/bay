@@ -30,6 +30,7 @@ func newSurfaceCmd() *cobra.Command {
 		newSurfaceLsCmd(),
 		newSurfaceShowCmd(),
 		newSurfaceRenameCmd(),
+		newSurfaceMoveCmd(),
 		newSurfaceGoCmd(),
 		newSurfaceNextCmd(),
 		newSurfacePrevCmd(),

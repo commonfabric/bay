@@ -1454,6 +1454,18 @@ Bound to `Option+z` in tmux (mirror of `Option+w`, which closes a surface).
 
 Print details for a surface. Defaults to the current pane's surface.
 
+#### `bay surface move [surface] [--agent AGENT] [--account ACCOUNT] [--fresh] [--force] [--bay BAY] [--dock DOCK]`
+
+Replace the agent running in an existing pane with another login or
+agent program. For cross-program moves (and same-program moves with
+`--fresh`), bay writes a handoff markdown file (docket item pointer, git
+state, mechanical extract of the prior conversation up to 40,000
+characters, and the original transcript path) and launches the new agent
+in the same pane reading it. Without `--agent` or `--account`, bay
+prefers another login of the same program under 90% used before falling
+back to `fallback_agents`. Without `--force`, the pane must be stopped
+at a usage limit or on a login at 90% or more.
+
 #### `bay surface rename [old] <new> [--bay BAY] [--dock DOCK]`
 
 Rename a surface. With one arg, renames the current surface.
@@ -1499,6 +1511,18 @@ readings now. JSON:
 
 `account` is `""` for the default login that no account names; `reading`
 is absent for a login with no reading.
+
+#### `bay quota plan [--threshold 90] [--json] [--notify]`
+
+Inspect running agent panes on logins at or above `--threshold` (default
+90% used, leaving 10% headroom for handoff) or stopped at a limit
+notice. Recommends migrating on-screen and `front` items in priority
+group order (`core`, `tooling`, `other` from `~/.local/share/load-sampler/shares.json`),
+preferring another login of the same program before `fallback_agents`,
+and marks non-front (`back`, `paused`, `idea`, or unlinked) sessions to
+pause until reset. Groups consolidated summaries by parent area; with
+`--notify`, sends one short notice to each owning area's running
+session.
 
 #### `bay edit [bay] [--dock] [--editor CMD] [--window|--split h|v]`
 
