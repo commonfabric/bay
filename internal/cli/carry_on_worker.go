@@ -113,12 +113,13 @@ func itemWorkInDocket() (func(string) engine.ItemWork, error) {
 	}
 	renames := docket.Renames(items)
 	return func(name string) engine.ItemWork {
+		if err := unreadable[name]; err != nil {
+			return engine.ItemWork{Rests: "its item cannot be read", Problem: err}
+		}
 		item, ok := items[docket.Renamed(name, renames)]
-		switch err := unreadable[name]; {
+		switch {
 		case ok:
 			return itemWork(item)
-		case err != nil:
-			return engine.ItemWork{Rests: "its item cannot be read", Problem: err}
 		case len(unreadable) > 0:
 			// The name can be an old one of an item that cannot be read.
 			return engine.ItemWork{Rests: "its item is not found", Problem: errors.New("docket has no such item among those it can read")}

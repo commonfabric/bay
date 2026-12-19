@@ -165,6 +165,13 @@ type SurfaceAddOptions struct {
 // errNotSaved means that bay's record could not be written.
 var errNotSaved = errors.New("bay's record cannot be saved")
 
+// recorded reports whether bay's record, read again, has the surface s of
+// the bay with its tmux pane.
+func (e *Engine) recorded(dockName, bayID string, s *manifest.Surface) bool {
+	_, _, _, now, err := e.surfaceByID(dockName, bayID, s.ID)
+	return err == nil && now != nil && now.Tmux != nil && now.Tmux.PaneID == s.Tmux.PaneID
+}
+
 // SurfaceAdd adds a new surface to a bay.
 func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	dockName := opts.DockName
@@ -409,7 +416,12 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		refused = record(m)
 		return refused
 	})
-	if err != nil {
+	switch {
+	case err == nil:
+	case refused == nil && e.recorded(dockName, bayID, &surface):
+		// The save can fail after the pane's part is written.
+		fmt.Fprintf(e.stderr(), "bay: warning: the pane %s is recorded, but saving bay's record did not finish: %v\n", surface.Name, err)
+	default:
 		// Nothing records the pane, so it does not stay.
 		rollbackSurface()
 		if refused == nil {

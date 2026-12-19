@@ -33,15 +33,26 @@ func (c *ItemCache) Load(stateDir string) (map[string]Item, error) {
 }
 
 // LoadReadableItems is LoadItems without the items whose file cannot be
-// read. unreadable says why, by the name of the item's folder, which is the
-// item's name.
+// read, or does not name the item of its folder. unreadable says why, by the
+// name of the folder, which is the item's name.
 func LoadReadableItems(stateDir string) (items map[string]Item, unreadable map[string]error, err error) {
 	unreadable = map[string]error{}
-	items, err = (&ItemCache{}).load(stateDir, func(name string, err error) error {
+	cache := &ItemCache{}
+	if _, err := cache.load(stateDir, func(name string, err error) error {
 		unreadable[name] = err
 		return nil
-	})
-	return items, unreadable, err
+	}); err != nil {
+		return nil, nil, err
+	}
+	items = make(map[string]Item, len(cache.files))
+	for folder, cached := range cache.files {
+		if cached.item.Name != folder {
+			unreadable[folder] = fmt.Errorf("%s: it names the item %q", filepath.Join(stateDir, "items", folder, "item.json"), cached.item.Name)
+			continue
+		}
+		items[folder] = cached.item
+	}
+	return items, unreadable, nil
 }
 
 // load is Load that gives the error of an item's file to bad, with the name

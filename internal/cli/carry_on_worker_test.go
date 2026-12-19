@@ -117,15 +117,23 @@ func TestItemWorkInDocket(t *testing.T) {
 	}
 	// An item that cannot be read holds back its own sessions, and those of
 	// an item that is not found, whose old name it may have.
-	if err := os.WriteFile(filepath.Join(dir, "items", "back", "item.json"), []byte("{"), 0o644); err != nil {
+	// "before" is also the old name of the readable item front.
+	if err := os.MkdirAll(filepath.Join(dir, "items", "before"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if work, err = itemWorkInDocket(); err != nil {
-		t.Fatal(err)
-	}
-	for name, bad := range map[string]bool{"front": false, "before": false, "back": true, "unknown": true} {
-		if got := work(name); (got.Problem != nil) != bad || (got.Rests != "") != bad {
-			t.Errorf("with one unreadable, %s: %+v", name, got)
+	for _, text := range []string{"{", "null", "{}", `{"name":"front","status":"open","level":"back"}`} {
+		for _, name := range []string{"back", "before"} {
+			if err := os.WriteFile(filepath.Join(dir, "items", name, "item.json"), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if work, err = itemWorkInDocket(); err != nil {
+			t.Fatal(err)
+		}
+		for name, bad := range map[string]bool{"front": false, "before": true, "back": true, "unknown": true} {
+			if got := work(name); (got.Problem != nil) != bad || (got.Rests != "") != bad || (name == "front") != got.Front {
+				t.Errorf("with %s unreadable, %s: %+v", text, name, got)
+			}
 		}
 	}
 }

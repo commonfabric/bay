@@ -728,6 +728,38 @@ func TestCarryOnStopped_NotSaved(t *testing.T) {
 	}
 }
 
+// A pane that the record has stays, when only the end of the save fails.
+func TestSurfaceAdd_RecordedThoughTheSaveFails(t *testing.T) {
+	eng, bay, _, _ := carryOnBay(t, limitLine)
+	if moved, err := manifest.Migrate(eng.manifestPath, func() ([]string, error) { return nil, nil }); err != nil || !moved {
+		t.Fatalf("Migrate: %v, %v", moved, err)
+	}
+	// The record's file changed cannot be written.
+	changed := filepath.Join(filepath.Dir(eng.manifestPath), manifest.RecordDir, "changed")
+	if err := os.Remove(changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gone", "changed"), changed); err != nil {
+		t.Fatal(err)
+	}
+	var warned strings.Builder
+	eng.Stderr = &warned
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeShell, Name: "x", SplitDir: "h"}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.FindDock("labs").FindBayByID(bay.ID).FindSurface("x")
+	if s == nil {
+		t.Fatal("the pane is not recorded")
+	}
+	if there, _ := eng.Tmux.PaneExists(s.Tmux.PaneID); !there || !strings.Contains(warned.String(), "did not finish") {
+		t.Errorf("the pane is there: %v; warned %q", there, warned.String())
+	}
+}
+
 // splitThen is a tmux that calls then with each pane it split off.
 type splitThen struct {
 	tmux.Interface
