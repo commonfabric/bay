@@ -285,7 +285,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	}
 
 	var finalName string
-	if err := e.withManifest(func(m *manifest.Manifest) error {
+	if err := e.withDockAndItems(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -361,7 +361,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 				return addedBay, fmt.Errorf("bay created but branch creation failed: %w", err)
 			}
 		}
-		if err := e.withManifest(func(m *manifest.Manifest) error {
+		if err := e.withDock(dockName, func(m *manifest.Manifest) error {
 			dock := m.FindDock(dockName)
 			if dock == nil {
 				return fmt.Errorf("unknown dock %q", dockName)
@@ -649,7 +649,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if dismissDock && !force {
 			return closeBayResult{}, lastHomeCloseError(dockName)
 		}
-		if err := e.withManifest(func(m *manifest.Manifest) error {
+		if err := e.withDock(dockName, func(m *manifest.Manifest) error {
 			dock := m.FindDock(dockName)
 			if dock == nil {
 				return fmt.Errorf("unknown dock %q", dockName)
@@ -743,7 +743,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	e.archive(dockName, bay)
 
 	// Remove from manifest atomically in case another command updated the dock.
-	if err := e.withManifest(func(m *manifest.Manifest) error {
+	if err := e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -770,8 +770,7 @@ func (e *Engine) archive(dockName string, bay *manifest.Bay) {
 	if e.Running != nil {
 		list = e.Running()
 	}
-	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
-		archiveDock := archive.FindDock(dockName)
+	if err := manifest.UpdateDock(e.archivePath, dockName, func(archive *manifest.Manifest, archiveDock *manifest.Dock) (bool, error) {
 		if archiveDock == nil {
 			_ = archive.AddDock(manifest.Dock{Name: dockName})
 			archiveDock = archive.FindDock(dockName)
@@ -785,7 +784,7 @@ func (e *Engine) archive(dockName string, bay *manifest.Bay) {
 		for i := 2; archiveDock.FindBay(archived.Name) != nil; i++ {
 			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)
 		}
-		return archiveDock.AddBay(archived)
+		return true, archiveDock.AddBay(archived)
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "bay: %s:%s closed, but not recorded in the archive: %v\n", dockName, bay.ID, err)
 	}
@@ -992,7 +991,7 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	if branch == "" {
 		// Already a clean base — but still drop a stale auto description so
 		// a reused detached bay doesn't keep advertising old work.
-		_ = e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+		_ = e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 			dock := m.FindDock(dockName)
 			if dock == nil {
 				return false, nil
@@ -1056,7 +1055,7 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	//   - The branch metadata, but only on a successful delete: if the delete
 	//     failed, leaving it in place lets SyncAll retry the deletion rather
 	//     than orphaning a local branch whose name we'd otherwise forget.
-	_ = e.withManifest(func(m *manifest.Manifest) error {
+	_ = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return nil
@@ -1462,7 +1461,7 @@ func (e *Engine) BayUpdate(dockName, bayID string, branch, pr *string) error {
 	if manifest.IsReservedBayID(bayID) {
 		return fmt.Errorf("home is reserved; branch/PR metadata does not apply to the home pseudo-bay")
 	}
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -1505,7 +1504,7 @@ func (e *Engine) BayDescribe(dockName, bayID, desc string) error {
 	if err := ValidateDescription(desc); err != nil {
 		return err
 	}
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -1541,7 +1540,7 @@ func (e *Engine) BayRename(dockName, bayID, newName string) error {
 		return err
 	}
 
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -1597,7 +1596,7 @@ func (e *Engine) BayShow(dockName, bayID string) (*manifest.Bay, error) {
 // No-op when the PR is already populated or the branch is empty — those
 // states have no useful signal to act on.
 func (e *Engine) MarkPRCheckStale(dockName, bayID string) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, nil
@@ -2068,7 +2067,7 @@ func TruncateTabName(s string, maxLen int) string {
 // that this bay is in active use, so its repo gets fetched on the next
 // merge-detection cycle.
 func (e *Engine) SetLastFocused(dockName, bayID string, surfaceID int) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -2264,7 +2263,7 @@ func findBayByPath(dock *manifest.Dock, path string) *manifest.Bay {
 // markRemoving sets, or with 0 clears, the time at which the bay's worktree
 // removal began.
 func (e *Engine) markRemoving(dockName, bayID string, at int64) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, nil

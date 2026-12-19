@@ -454,7 +454,7 @@ func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate) 
 // on every sync pass; the user must resolve the underlying issue
 // (dirty, unlanded) and close manually.
 func (e *Engine) clearPendingClose(dockName, bayID string) {
-	_ = e.withManifest(func(m *manifest.Manifest) error {
+	_ = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return nil

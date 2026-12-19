@@ -534,7 +534,7 @@ func (e *Engine) applyRecoveredSessionID(dock *manifest.Dock) (bool, error) {
 }
 
 func (e *Engine) mergeRecoveredDockState(recovered *manifest.Dock, read recordedPanes) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(recovered.Name, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(recovered.Name)
 		if dock == nil {
 			return false, fmt.Errorf("dock %q disappeared during recovery", recovered.Name)

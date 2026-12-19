@@ -54,7 +54,7 @@ func (m Manager) Status(opts Options) ([]StepStatus, error) {
 
 	now := m.now().Unix()
 	var statuses []StepStatus
-	err := manifest.LockedUpdateMaybe(m.ManifestPath, func(mf *manifest.Manifest) (bool, error) {
+	err := manifest.UpdateDock(m.ManifestPath, opts.Dock, func(mf *manifest.Manifest, _ *manifest.Dock) (bool, error) {
 		bay, err := findBay(mf, opts)
 		if err != nil {
 			return false, err
@@ -119,7 +119,7 @@ func (m Manager) Retry(opts Options) ([]string, error) {
 	}
 
 	var names []string
-	err = manifest.LockedUpdateMaybe(m.ManifestPath, func(mf *manifest.Manifest) (bool, error) {
+	err = manifest.UpdateDock(m.ManifestPath, opts.Dock, func(mf *manifest.Manifest, _ *manifest.Dock) (bool, error) {
 		bay, err := findBay(mf, opts)
 		if err != nil {
 			return false, err
@@ -314,7 +314,7 @@ func (m Manager) markStepsStale(opts Options, names []string) error {
 		wanted[name] = true
 	}
 	now := m.now().Unix()
-	return manifest.LockedUpdateMaybe(m.ManifestPath, func(mf *manifest.Manifest) (bool, error) {
+	return manifest.UpdateDock(m.ManifestPath, opts.Dock, func(mf *manifest.Manifest, _ *manifest.Dock) (bool, error) {
 		bay, err := findBay(mf, opts)
 		if err != nil {
 			return false, err
