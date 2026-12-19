@@ -20,7 +20,8 @@ func newRunningCmd() *cobra.Command {
 		Short: "List what runs in each tmux pane, and save the list",
 		Long: `Bay's monitor saves a list of what runs in each tmux pane every 5
 minutes, in the running folder of bay's data folder, and keeps the last 12
-and the newest one made before the tmux server started.
+and the newest one made before the tmux server started. It saves no list
+when tmux cannot say when its server started.
 Each entry names the pane's tmux session, window and folder, its dock, bay
 and pane name, and the agent that runs in it: its program, its login, and
 the conversation it holds. The hourly backup copies the lists.
@@ -86,7 +87,13 @@ func saveRunning(now time.Time) (string, error) {
 		return "", err
 	}
 	host, _ := os.Hostname()
-	started, _ := eng.Tmux.ServerStarted()
+	started, err := eng.Tmux.ServerStarted()
+	if err == nil && started.IsZero() {
+		err = fmt.Errorf("tmux gave no time")
+	}
+	if err != nil {
+		return "", fmt.Errorf("not saved: when the tmux server started is not known: %w", err)
+	}
 	list, err := running.Build(running.Inputs{
 		Sys: running.RealSystem{}, Panes: rows, Manifest: m, Home: home, Host: host, Now: now, ServerStarted: started,
 	})

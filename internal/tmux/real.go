@@ -430,6 +430,18 @@ func (r *Real) GetPaneOption(paneID string, option string) (string, error) {
 	return run("show-options", "-pqv", "-t", paneID, option)
 }
 
+func (r *Real) PaneCommand(paneID string) (string, error) {
+	out, err := run("display-message", "-p", "-t", paneID, "#{pane_id}\t#{pane_current_command}")
+	if err != nil {
+		return "", err
+	}
+	id, command, _ := strings.Cut(strings.TrimSpace(out), "\t")
+	if id != paneID { // a missing pane answers with no ID
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	return command, nil
+}
+
 func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}\t#{pane_start_path}")
 	if err != nil {

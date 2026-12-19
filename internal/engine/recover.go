@@ -5,7 +5,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
@@ -17,6 +16,9 @@ type RecoverResult struct {
 	Recovered []string // bay names that had surfaces recreated
 	Warnings  []string
 	AttachCmd string
+	// Starts are the agents to start, when the engine's DeferStarts is
+	// set, in the order recovery made their panes.
+	Starts []Start
 }
 
 type recoverOutcome struct {
@@ -25,7 +27,12 @@ type recoverOutcome struct {
 	warnings  []string
 	changed   bool
 	created   map[*manifest.Surface]bool // surfaces whose panes were made
-	read      recordedPanes              // what the record held before
+	starts    []Start
+	read      recordedPanes // what the record held before
+}
+
+func (o *recoverOutcome) warn(msg string) {
+	o.warnings = append(o.warnings, msg)
 }
 
 func (o *recoverOutcome) paneCreated(s *manifest.Surface) {
@@ -67,6 +74,7 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 		}
 
 		outcome := e.recoverDockBays(dock, m, read)
+		e.resumePending(dock, m, &outcome)
 		if sessionIDChanged {
 			outcome.changed = true
 		}
@@ -91,6 +99,7 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 			Recovered: outcome.recovered,
 			Warnings:  outcome.warnings,
 			AttachCmd: fmt.Sprintf("tmux attach -t %s", dock.Name),
+			Starts:    outcome.starts,
 		})
 		errs = append(errs, outcome.errs...)
 	}
@@ -127,6 +136,7 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 	}
 
 	outcome := e.recoverDockBays(dock, m, read)
+	e.resumePending(dock, m, &outcome)
 	if sessionIDChanged {
 		outcome.changed = true
 	}
@@ -149,6 +159,7 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 		Recovered: outcome.recovered,
 		Warnings:  outcome.warnings,
 		AttachCmd: fmt.Sprintf("tmux attach -t %s", name),
+		Starts:    outcome.starts,
 	}
 	if len(outcome.errs) > 0 {
 		return result, fmt.Errorf("recovery completed with errors:\n%s", strings.Join(outcome.errs, "\n"))
@@ -353,7 +364,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 						outcome.paneCreated(s)
 						e.stampPane(bay.ID, s)
 						e.setPaneAddress(dock.Name, bay, s, s.Tmux.PaneID, outcome.read)
-						if err := e.recoverSurfaceLaunch(dock.Name, s, s.Tmux.PaneID, cwd, m, true); err != nil {
+						if err := e.recoverSurfaceLaunch(dock.Name, bay, s, s.Tmux.PaneID, cwd, m, &outcome); err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 						}
 					} else {
@@ -376,7 +387,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 						outcome.paneCreated(s)
 						e.stampPane(bay.ID, s)
 						e.setPaneAddress(dock.Name, bay, s, newPaneID, outcome.read)
-						if err := e.recoverSurfaceLaunch(dock.Name, s, newPaneID, cwd, m, true); err != nil {
+						if err := e.recoverSurfaceLaunch(dock.Name, bay, s, newPaneID, cwd, m, &outcome); err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 						}
 					}
@@ -455,7 +466,7 @@ func (e *Engine) reconcileSurfaces(dockName, tmuxWindowID, cwd string, bay *mani
 		e.stampPane(bay.ID, s)
 		changed = true
 		e.setPaneAddress(dockName, bay, s, newPaneID, outcome.read)
-		if err := e.recoverSurfaceLaunch(dockName, s, newPaneID, cwd, m, true); err != nil {
+		if err := e.recoverSurfaceLaunch(dockName, bay, s, newPaneID, cwd, m, outcome); err != nil {
 			outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 		}
 	}
@@ -475,53 +486,30 @@ func recoverBayCWD(dock *manifest.Dock, bay *manifest.Bay) (string, bool) {
 	return config.ExpandPath(bay.Path), true
 }
 
-// recoverSurfaceLaunch sends the appropriate launch command to a recovered surface.
-func (e *Engine) recoverSurfaceLaunch(dockName string, s *manifest.Surface, tmuxPaneID, cwd string, m *manifest.Manifest, newlyCreated bool) error {
+// recoverSurfaceLaunch starts what runs in a surface whose pane recovery
+// made. An agent's start, and a shell pane's when the list names its
+// conversation, goes to outcome.starts when e.DeferStarts is set, and is
+// sent at once otherwise.
+func (e *Engine) recoverSurfaceLaunch(dockName string, bay *manifest.Bay, s *manifest.Surface, tmuxPaneID, cwd string, m *manifest.Manifest, outcome *recoverOutcome) error {
 	if tmuxPaneID == "" {
 		return fmt.Errorf("missing tmux pane id")
 	}
-
-	if !newlyCreated {
-		pid, err := e.Tmux.GetPanePID(tmuxPaneID)
-		if err == nil && pid > 0 {
-			if proc, findErr := os.FindProcess(pid); findErr == nil {
-				if proc.Signal(syscall.Signal(0)) == nil {
-					return nil
-				}
-			}
-		}
-	}
-
 	if s.Type != manifest.SurfaceTypeShell {
 		_ = e.Tmux.SetPaneOption(tmuxPaneID, LaunchedPaneOption, "1")
 	}
 	switch s.Type {
-	case manifest.SurfaceTypeAgent:
-		if s.Agent == nil || *s.Agent == "" {
-			return fmt.Errorf("missing agent configuration")
-		}
-		agentName := *s.Agent
-		agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agentName, m)
-		agentArgs = append(slices.Clip(agentArgs), e.loginArgs(agentName, s.Account, cwd)...)
-		agentCmd, err := e.buildAgentCommand(agentName, agentArgs, launchArgs, "", true)
-		if err != nil {
+	case manifest.SurfaceTypeAgent, manifest.SurfaceTypeShell:
+		start, err := e.startOf(dockName, bay, s, tmuxPaneID, cwd, m, outcome.warn)
+		if err != nil || start == nil {
 			return err
 		}
-		env, err := e.launchEnv(agentName, s.Account)
-		if err != nil {
-			return err
-		}
-		if err := e.Tmux.SendKeys(tmuxPaneID, envPrefix(env)+agentCmd); err != nil {
-			return err
-		}
+		return e.collectStart(*start, outcome)
 	case manifest.SurfaceTypeCmd:
 		if s.Command != nil && *s.Command != "" {
 			if err := e.Tmux.SendKeys(tmuxPaneID, *s.Command); err != nil {
 				return err
 			}
 		}
-	case manifest.SurfaceTypeShell:
-		// No command needed.
 	case manifest.SurfaceTypeEditor:
 		if s.Command != nil && *s.Command != "" {
 			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, *s.Command, nil); err != nil {

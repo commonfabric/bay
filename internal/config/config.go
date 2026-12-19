@@ -25,6 +25,7 @@ type Config struct {
 	Monitor          MonitorConfig            `toml:"monitor,omitempty"`
 	Describe         DescribeConfig           `toml:"describe,omitempty"`
 	Backup           BackupConfig             `toml:"backup,omitempty"`
+	Recover          RecoverConfig            `toml:"recover,omitempty"`
 }
 
 // EditorConfig allows marking a custom editor as GUI.
@@ -532,6 +533,36 @@ type BackupConfig struct {
 	// of the machine's load. The copy is made when it exits 0, and is
 	// otherwise tried again at the monitor's next round.
 	Gate []string `toml:"gate,omitempty"`
+}
+
+// RecoverConfig is how bay recover starts the agents of the panes it
+// makes again: in batches, each after the gate command lets it.
+type RecoverConfig struct {
+	// Gate is a command run before each batch, such as a check of the
+	// machine's load. The batch starts when it exits 0; otherwise the
+	// command is run again after a wait.
+	Gate []string `toml:"gate,omitempty"`
+	// BatchSize is how many agents start together. Default 4.
+	BatchSize int `toml:"batch_size,omitempty"`
+	// PauseSeconds is the wait after a batch before the next one's gate
+	// is run, so that a load check sees the batch's load. Default 30.
+	PauseSeconds int `toml:"pause_seconds,omitempty"`
+}
+
+// EffectiveBatchSize returns how many agents start together.
+func (r RecoverConfig) EffectiveBatchSize() int {
+	if r.BatchSize <= 0 {
+		return 4
+	}
+	return r.BatchSize
+}
+
+// EffectivePause returns the wait after each batch.
+func (r RecoverConfig) EffectivePause() time.Duration {
+	if r.PauseSeconds <= 0 {
+		return 30 * time.Second
+	}
+	return time.Duration(r.PauseSeconds) * time.Second
 }
 
 // Enabled reports whether a repository is configured.

@@ -206,7 +206,7 @@ func Build(in Inputs) (*List, error) {
 			Session: row.Session, WindowID: row.WindowID, WindowName: row.WindowName,
 			Layout: row.Layout, PaneID: row.PaneID, AlsoIn: row.alsoIn, Folder: row.Folder,
 		}
-		if w, ok := where[row.PaneID]; ok {
+		if w, ok := where[row.PaneID]; ok && row.Session == w.dock {
 			p.Dock, p.Bay, p.Surface, p.Item = w.dock, w.bay, w.surface, w.item
 		}
 		if !row.Dead {
@@ -293,7 +293,9 @@ func claudeLogin(sys System, home string, pid int) string {
 // bayPane names a pane in bay's record.
 type bayPane struct{ dock, bay, surface, item string }
 
-// panesOfBays maps each tmux pane ID in bay's record to its bay.
+// panesOfBays maps each tmux pane ID in bay's record to its bay. A pane
+// is a bay's only while it is in its dock's tmux session: a new tmux
+// server gives its panes the IDs that an earlier server gave.
 func panesOfBays(m *manifest.Manifest) map[string]bayPane {
 	where := map[string]bayPane{}
 	if m == nil {

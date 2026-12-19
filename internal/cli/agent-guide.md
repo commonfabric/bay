@@ -1708,8 +1708,30 @@ bay pwd --json
 #### `bay recover`
 
 Reconstruct all docks, bays, and surfaces after a reboot.
-Recreates tmux sessions and windows, relaunches agents with
-resume args (e.g., `--continue`), starts the monitor. Idempotent.
+Recreates tmux sessions and windows, relaunches agents, starts the
+monitor. Idempotent.
+
+Each pane it makes again resumes its own conversation under the login it
+ran under, as the newest list of what ran in each pane made before the
+tmux server started names it (`bay running show`): `claude --resume
+<id>` with `CLAUDE_CONFIG_DIR`, `codex resume <id>` with `CODEX_HOME`,
+`agy --conversation <id>`. A conversation that ran in a shell pane is
+resumed in that shell pane. An agent pane the list does not name resumes
+the conversation bay recorded for it, else its latest (resume args, e.g.
+`--continue`). Outside tmux it also starts docket's view and the desk.
+
+A conversation whose file is gone is not resumed (agent panes start their
+latest), and one that worked in another folder is resumed there with a
+leading `cd`. Each conversation is resumed in one pane only. A command is
+typed only at a shell prompt. Panes waiting for their agent are marked,
+so a `bay recover` after one that was stopped starts them.
+
+Agents start in batches of `[recover] batch_size` (default 4), each
+after the `[recover] gate` command exits 0, in this order: the docket
+area's session, other area sessions, hotlist items, conversations that
+were working, other front items, other items, panes of bays with no
+item. It then lists the conversations that were working, whose running
+turn is lost, and the agents it did not start again, with why.
 
 Scope depends on where it runs: inside a dock's tmux session it
 recovers just that dock; outside tmux it recovers every dock. Use
@@ -1780,7 +1802,9 @@ The monitor saves a list of what runs in each tmux pane every 5 minutes
 in `<data>/running/<time>.json`, keeps the last 12 and the newest one made
 before the tmux server started, and the hourly backup copies them. After
 the server starts again it saves none until a pane of a bay runs, if the
-last list named one. `save` saves one now and prints its path. `show` prints the
+last list named one. A pane counts as a bay's only while it is in its
+dock's session. No list is saved when tmux cannot say when its server
+started. `save` saves one now and prints its path. `show` prints the
 newest: one row for each pane that runs an agent (`--all`: every pane).
 Each agent's conversation is found from its program's own files: Claude's
 `<login>/sessions/<pid>.json`, and the conversation file that Codex or

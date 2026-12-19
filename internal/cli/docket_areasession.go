@@ -465,9 +465,15 @@ func startDesk(prompt string) error {
 	if command == "" {
 		command = "claude"
 	}
+	return runDocketDesk(command + " " + shellQuote(prompt))
+}
+
+// runDocketDesk starts the desk with command, and does not switch any
+// tmux client to it.
+func runDocketDesk(command string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docket", "desk", "--no-switch", "--command", command+" "+shellQuote(prompt)).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "docket", "desk", "--no-switch", "--command", command).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("docket desk: %s", strings.TrimSpace(string(out)))
 	}

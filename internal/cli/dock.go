@@ -469,7 +469,11 @@ func newDockRecoverCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			list := prepareRecovery(eng, os.Stdout)
 			result, err := eng.DockRecover(args[0])
+			// The panes recovery made before an error still get their
+			// agents.
+			defer finishRecovery(eng, list, result.Starts, false, os.Stdout)
 			if err != nil {
 				return err
 			}

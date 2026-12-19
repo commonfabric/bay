@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/commonfabric/bay/internal/engine"
 	"github.com/spf13/cobra"
 )
 
@@ -15,22 +16,31 @@ func newRecoverCmd() *cobra.Command {
 		Long: `Reconstruct tmux state from the manifest.
 
 Inside a dock: recovers just that dock.
-Outside tmux: recovers all docks.`,
+Outside tmux: recovers all docks, and docket's view and desk.
+
+Each pane that is made again resumes the conversation that ran in it, as
+the newest list of what ran in each pane made before the tmux server
+started names it (see 'bay running'), under the login it ran under. The
+agents start in batches, in docket's priority order.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			eng, err := newEngine()
 			if err != nil {
 				return err
 			}
 
+			list := prepareRecovery(eng, os.Stdout)
+
 			// Save current window so we can restore focus after recovery
 			currentWinID, _ := eng.Tmux.CurrentWindowID()
 			currentSession, _ := eng.Tmux.CurrentSession()
 
 			// Inside a dock: recover just that dock
+			var earlier []engine.Start
 			if session, sessionErr := eng.Tmux.CurrentSession(); sessionErr == nil {
 				result, err := eng.DockRecover(session)
 				if err != nil && len(result.Recovered) == 0 {
 					// Not a bay dock — fall through to full recovery
+					earlier = result.Starts
 				} else {
 					if len(result.Recovered) == 0 {
 						fmt.Printf("Dock %q: nothing to recover.\n", session)
@@ -38,6 +48,7 @@ Outside tmux: recovers all docks.`,
 						fmt.Printf("Dock %q: recovered %s\n", session, strings.Join(result.Recovered, ", "))
 					}
 					printRecoveryWarnings(result.Warnings)
+					finishRecovery(eng, list, result.Starts, false, os.Stdout)
 					if currentWinID != "" {
 						_ = eng.Tmux.SelectWindow(session, currentWinID)
 					}
@@ -53,6 +64,7 @@ Outside tmux: recovers all docks.`,
 					return err
 				}
 				fmt.Println("Nothing to recover.")
+				finishRecovery(eng, list, earlier, true, os.Stdout)
 				return nil
 			}
 			for _, r := range results {
@@ -63,6 +75,11 @@ Outside tmux: recovers all docks.`,
 				}
 				printRecoveryWarnings(r.Warnings)
 			}
+			starts := earlier
+			for _, r := range results {
+				starts = append(starts, r.Starts...)
+			}
+			finishRecovery(eng, list, starts, true, os.Stdout)
 			fmt.Println("\nAttach with:")
 			for _, r := range results {
 				fmt.Printf("  %s\n", r.AttachCmd)

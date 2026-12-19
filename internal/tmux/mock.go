@@ -53,6 +53,7 @@ type mockPane struct {
 	capture  string // content returned by CapturePane
 	cursorY  int
 	options  map[string]string
+	command  string // what PaneCommand returns; "" returns "zsh"
 }
 
 // --- LayoutNode helpers ---
@@ -812,6 +813,25 @@ func (m *Mock) GetPaneOption(paneID string, option string) (string, error) {
 		return "", fmt.Errorf("pane %q not found", paneID)
 	}
 	return p.options[option], nil
+}
+
+func (m *Mock) PaneCommand(paneID string) (string, error) {
+	m.record("PaneCommand", paneID)
+	p, ok := m.panes[paneID]
+	if !ok {
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	if p.command == "" {
+		return "zsh", nil
+	}
+	return p.command, nil
+}
+
+// SetPaneCommand sets what PaneCommand returns for a pane (test helper).
+func (m *Mock) SetPaneCommand(paneID, command string) {
+	if p, ok := m.panes[paneID]; ok {
+		p.command = command
+	}
 }
 
 func (m *Mock) RespawnPane(paneID string, cwd string, command string, env []string) error {
