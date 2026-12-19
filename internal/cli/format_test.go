@@ -394,6 +394,10 @@ func TestFormatBayShow_LeftConversations(t *testing.T) {
 	if out := FormatBayShow("api", bay, false); strings.Contains(out, "another login") {
 		t.Errorf("a bay that keeps no conversation shows:\n%s", out)
 	}
+	bay.Surfaces = []engine.SurfaceInfo{{Name: "agent-stopped", Type: "agent", Status: "ok", LeftOpen: "no Claude runs in its pane"}}
+	if out := stripANSI(FormatBayShow("api", bay, false)); !strings.Contains(out, "agent-stopped is still open") || !strings.Contains(out, "no Claude runs in its pane") {
+		t.Errorf("bay show does not say why the pane is open:\n%s", out)
+	}
 	bay.Left = []manifest.LeftConversation{{ID: "c1", Login: "/a", Resume: "cd /x && claude --resume c1"}}
 	if out := stripANSI(FormatBayShow("api", bay, false)); !strings.Contains(out, "\n  cd /x && claude --resume c1\n") || !strings.Contains(out, "/a") {
 		t.Errorf("bay show does not give the resume command:\n%s", out)

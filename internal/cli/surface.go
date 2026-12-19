@@ -682,16 +682,16 @@ there before it goes on with a conversation that another account started:
 choose "Copy to ... and continue", then "Continue".
 
 The new pane takes over the stopped pane's name and lifecycle state. Once
-Claude runs in the new pane, bay closes the stopped one, because Claude
-goes on by itself when the limit resets, and two sessions would do the
-same work. The stopped conversation is unchanged, and bay show gives the
-command that resumes it. When Claude does not start in the new pane, bay
-closes that pane and leaves the stopped one as it was.
+Claude has answered in the new pane, bay's monitor closes the stopped one,
+because Claude goes on by itself when the limit resets, and two sessions
+would do the same work. Until then it is named <name>-stopped. The stopped
+conversation is unchanged, and bay show gives the command that resumes it.
+When the new pane closes before Claude has answered there, the stopped one
+gets its name and state back.
 
-Bay closes the stopped pane only while the Claude process in it is the one
-that the list of what runs in each pane names; otherwise it warns and
-leaves the pane open, as <name>-stopped. It saves a new list before and
-after the hand-over.
+The monitor leaves the stopped pane open when its conversation changed after
+it was copied, or when the Claude in it is not the one that the list of what
+runs in each pane named; bay show says why.
 
 Bay refuses to copy over a copy in the other login that has turns the
 stopped conversation lacks.
@@ -731,18 +731,17 @@ out one that another pane shows to be at a usage limit.
 			if _, err := saveRunning(time.Now()); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the list of what runs in each pane was not saved again: %v\n", err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s:%s goes on under %s; answer Claude's question there.\n", bayName, res.Surface, res.LoginName())
-			if res.LeftErr != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "Warning: the stopped pane is left open as %s, and its session may go on by itself when its limit resets: %v\n", res.Stopped, res.LeftErr)
-			} else {
-				fmt.Fprintf(cmd.OutOrStdout(), "The stopped pane is closed; bay show %s --dock %s gives the command that resumes its conversation.\n", bayName, dockName)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s:%s goes on under %s; answer Claude's question there. Bay closes the stopped pane %s once Claude has answered in the new one; bay show gives the command that resumes the stopped conversation.\n",
+				bayName, res.Surface, res.LoginName(), res.Stopped)
+			if res.StartErr != nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "Warning: it is not known whether Claude started there: %v\n", res.StartErr)
 			}
 			return nil
 		},
 	}
 
 	cmd.Flags().StringVar(&account, "account", "", "the login to carry on under, a key of [accounts]")
-	cmd.Flags().BoolVar(&force, "force", false, "carry on a conversation that is not stopped at a usage limit; its pane is closed, whatever its session is doing")
+	cmd.Flags().BoolVar(&force, "force", false, "carry on a conversation that is not stopped at a usage limit; its pane is closed once the new one works, whatever its session is doing")
 	cmd.Flags().StringVar(&bayFlag, "bay", "", "bay ID (disambiguates with --dock)")
 	cmd.Flags().StringVar(&dockFlag, "dock", "", "dock name (only valid with --bay or a bay prefix)")
 

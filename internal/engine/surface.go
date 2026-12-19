@@ -335,7 +335,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m2)
 	if opts.carry != nil {
 		// As on any resume, the conversation keeps its own session state.
-		agentArgs = append(slices.Clip(agentArgs), "--resume", opts.carry.conversation)
+		agentArgs = append(slices.Clip(agentArgs), "--resume", opts.carry.on.Conversation)
 		launchArgs = nil
 	}
 

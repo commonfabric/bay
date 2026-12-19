@@ -103,6 +103,35 @@ func LastLimit(path string, now time.Time) *Limit {
 	return limit
 }
 
+// LastAnswer is when Claude wrote its last message in the conversation
+// whose transcript is at path, notices of errors such as a usage limit left
+// out. It is zero when the last limitTailBytes hold none.
+func LastAnswer(path string) time.Time {
+	var at time.Time
+	f, err := os.Open(path)
+	if err != nil {
+		return at
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return at
+	}
+	eachLineBackward(f, info.Size(), func(line []byte) bool {
+		var entry struct {
+			Type      string `json:"type"`
+			Error     string `json:"error"`
+			Timestamp string `json:"timestamp"`
+		}
+		if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" || entry.Error != "" {
+			return true
+		}
+		at = parseTime(entry.Timestamp)
+		return at.IsZero()
+	})
+	return at
+}
+
 // eachLineBackward calls fn with each whole line of the file's last
 // limitTailBytes, the last line first, until fn returns false. It reads
 // limitChunk bytes at a time. A line cut by the start of that span is not

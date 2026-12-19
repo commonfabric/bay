@@ -803,6 +803,11 @@ func FormatBayShow(dockName string, bay *engine.BayInfo, long bool) string {
 	for _, sr := range sfRows {
 		writeAlignedLine(&b, sr.prefix, sr.prefixWidth, sr.metaCols, sfAlign, sfColWidths)
 	}
+	for _, s := range bay.Surfaces {
+		if s.LeftOpen != "" {
+			fmt.Fprintf(&b, "\n%s is still open, although its conversation was carried on under another login: %s.\n", s.Name, s.LeftOpen)
+		}
+	}
 	if len(bay.Left) > 0 {
 		fmt.Fprintf(&b, "\nConversations that went on under another login. To go back to one, open a shell pane in the bay, run its command there, and close the pane that has the conversation now:\n")
 		for _, c := range bay.Left {

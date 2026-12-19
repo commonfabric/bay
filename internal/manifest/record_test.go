@@ -46,7 +46,7 @@ func richManifest() *Manifest {
 					PendingSurfaces: []PendingLaunch{{CreatedAt: 4, Kind: SurfaceTypeShell, Name: "w", SplitDir: "v"}},
 					Surfaces: []Surface{
 						{ID: 1, Name: "agent", Type: SurfaceTypeAgent, Backend: SurfaceBackendTmux, Agent: strp("claude-code"), Account: "second", State: "ci", CarriedAt: 19, Tmux: tmux("%1", "@1", 1, 0, "")},
-						{ID: 2, Name: "shell", Type: SurfaceTypeShell, Backend: SurfaceBackendTmux, CarriedOn: &CarriedOn{Conversation: "c2", Surface: 1, Login: "/l", File: "/l/c2.jsonl"}, Tmux: tmux("%2", "@1", 1, 1, "h")},
+						{ID: 2, Name: "shell", Type: SurfaceTypeShell, Backend: SurfaceBackendTmux, CarriedOn: &CarriedOn{Conversation: "c2", Surface: 1, Name: "agent", State: "pr", File: "/l/c2.jsonl", Size: 20, SHA256: "ab", PID: 21, Listed: 22, LeftOpen: "why"}, Tmux: tmux("%2", "@1", 1, 1, "h")},
 						{ID: 5, Name: "logs", Type: SurfaceTypeCmd, Backend: SurfaceBackendTmux, Command: strp("tail -f x"), Tmux: tmux("%5", "@2", 3, 0, "")},
 						{ID: 3, Name: "test", Type: SurfaceTypeShell, Backend: SurfaceBackendTmux, Tmux: tmux("%3", "@1", 1, 2, "v")},
 						{ID: 4, Name: "w2", Type: SurfaceTypeShell, Backend: SurfaceBackendTmux, Tmux: tmux("%4", "@1", 1, 1, "v")},

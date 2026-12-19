@@ -129,6 +129,10 @@ type Monitor struct {
 	// being closed, and the lock let go, when it is garbage collected.
 	lock *os.File
 
+	// carryOnProblem is the last error of finishing carry-ons that was
+	// written to the log.
+	carryOnProblem string
+
 	// tracked records which windows currently carry the monitor's red
 	// window-status-style, so we skip re-applying the style and know which
 	// windows to clear when their prompt goes away. It does NOT gate the
@@ -219,6 +223,27 @@ func (m *Monitor) logCleanupProblem() {
 		w = os.Stderr
 	}
 	fmt.Fprintf(w, "%s cleanup: %s\n", time.Now().Format(time.RFC3339), problem)
+}
+
+// logCarryOnProblem writes the error of finishing carry-ons when it
+// changes.
+func (m *Monitor) logCarryOnProblem(err error) {
+	problem := ""
+	if err != nil {
+		problem = err.Error()
+	}
+	if problem == m.carryOnProblem {
+		return
+	}
+	m.carryOnProblem = problem
+	if problem == "" {
+		problem = "works again"
+	}
+	w := m.log
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, "%s carry-on: %s\n", time.Now().Format(time.RFC3339), problem)
 }
 
 // SetConfigFile sets the config file that Start passes to the monitor it
@@ -399,6 +424,7 @@ func (m *Monitor) CheckOnce() error {
 	if m.engine != nil {
 		m.engine.SyncAll()
 		m.logCleanupProblem()
+		m.logCarryOnProblem(m.engine.FinishCarryOns())
 	}
 	_ = m.prunePrepareLogsIfDue(time.Now())
 

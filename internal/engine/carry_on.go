@@ -3,7 +3,11 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,10 +38,10 @@ type CarryOnResult struct {
 	Login        string // that login's folder
 	Conversation string // the ID of the conversation that was copied
 	Surface      string // the new pane's name, which the stopped pane had
-	Stopped      string // the stopped pane's name now; "" when it is closed
-	// LeftErr says why the stopped pane was left open. Its session may go
-	// on by itself when its limit resets.
-	LeftErr error
+	Stopped      string // the stopped pane's name now
+	// StartErr says why it is not known whether Claude started in the new
+	// pane.
+	StartErr error
 }
 
 // LoginName is the new pane's login, as a person reads it.
@@ -54,13 +58,14 @@ func loginName(account string) string {
 // login, in a new pane beside it. It copies the conversation into that
 // login's folder and starts Claude there, resuming the copy.
 //
-// Once Claude runs in the new pane, the stopped pane is closed, because
-// Claude goes on by itself when the limit resets, and two sessions would do
-// the same work. Its conversation is unchanged, and the bay keeps the
-// command that resumes it. The new pane takes over its name and its
-// lifecycle state, so that what looks for the bay's session finds the one
-// that works. When Claude does not start in the new pane, that pane is
-// closed instead and the stopped one is as it was.
+// The new pane takes over the stopped one's name and its lifecycle state,
+// so that what looks for the bay's session finds the one that works. The
+// bay keeps the stopped conversation, which is unchanged, and the command
+// that resumes it. When Claude does not start in the new pane, that pane is
+// closed and the stopped one is as it was.
+//
+// Claude waits in the new pane until a person agrees to go on, so the
+// stopped pane stays open. FinishCarryOns closes it.
 //
 // The conversation must have stopped at a usage limit that still holds,
 // unless Force is set.
@@ -102,11 +107,26 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := copyConversation(sess.File, to.Login, opts.Now); err != nil {
+	resume, err := e.leftResume(m, dock, bay, s, sess)
+	if err != nil {
+		return nil, err
+	}
+	size, sum, err := copyConversation(sess.File, to.Login, opts.Now)
+	if err != nil {
 		return nil, fmt.Errorf("copying the conversation to %s: %w", loginName(to.Account), err)
 	}
 
-	c := &carrying{from: s.ID, pane: s.Tmux.PaneID, conversation: sess.Conversation, login: filepath.Clean(sess.Login), file: sess.File, at: opts.Now}
+	c := &carrying{
+		from: s.ID, pane: s.Tmux.PaneID, at: opts.Now,
+		on: manifest.CarriedOn{
+			Conversation: sess.Conversation, File: sess.File, Size: size, SHA256: sum,
+			Name: s.Name, State: s.State, PID: sess.PID, Listed: listMade(list).Unix(),
+		},
+		left: manifest.LeftConversation{
+			ID: sess.Conversation, Login: filepath.Clean(sess.Login), File: sess.File,
+			Since: s.CarriedAt, LeftAt: opts.Now.Unix(), Resume: resume,
+		},
+	}
 	if err := e.SurfaceAdd(SurfaceAddOptions{
 		DockName: opts.Dock,
 		BayName:  opts.Bay,
@@ -123,81 +143,129 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 	res := &CarryOnResult{Account: to.Account, Login: to.Login, Conversation: sess.Conversation, Surface: c.name, Stopped: c.stopped}
 	started, err := e.claudeStarted(opts.Dock, opts.Bay, c.to)
 	if err != nil {
-		res.LeftErr = fmt.Errorf("whether Claude started in the new pane is not known: %w", err)
+		res.StartErr = err
 		return res, nil
 	}
 	if !started {
-		if err := e.takeBack(opts.Dock, opts.Bay, c); err != nil {
-			return nil, fmt.Errorf("the new pane's Claude did not start under %s; the stopped pane %s is left open, and was not given its name back: %w", res.LoginName(), c.stopped, err)
+		if err := e.takeBack(opts.Dock, opts.Bay, s.ID); err != nil {
+			return nil, fmt.Errorf("the new pane's Claude did not start under %s; the stopped pane %s was not given its name back: %w", res.LoginName(), c.stopped, err)
 		}
 		return nil, fmt.Errorf("the new pane's Claude did not start under %s, or ended at once; the pane %s is left as it was", res.LoginName(), c.name)
-	}
-	if res.LeftErr = e.closeStopped(opts.Dock, opts.Bay, s.ID, sess, listMade(list), opts.Now); res.LeftErr == nil {
-		res.Stopped = ""
 	}
 	return res, nil
 }
 
-// closeStopped closes the pane of the surface stopped in bay, and with it
-// sess, the session in it, whose conversation goes on elsewhere. The bay
-// keeps the conversation and the command that resumes it. It closes nothing
-// unless the pane is still the bay's and the Claude process in it is sess,
-// which ran when the list that names it was made.
-func (e *Engine) closeStopped(dockName, bayID string, stopped int, sess *running.Agent, made, now time.Time) error {
-	m, dock, bay, s, err := e.surfaceByID(dockName, bayID, stopped)
-	if err != nil {
-		return err
-	}
-	if s == nil || s.Agent == nil || s.Tmux == nil {
-		return fmt.Errorf("the stopped pane was closed")
-	}
-	if err := e.runsSession(dock, bay, s, sess, made); err != nil {
-		return err
-	}
+// leftResume is the shell command that resumes sess, the session in the
+// pane of s, under its own login.
+func (e *Engine) leftResume(m *manifest.Manifest, dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, sess *running.Agent) (string, error) {
 	folder := sess.Folder
 	if folder == "" {
 		folder = homeSurfaceCWD(dock, bay)
 	}
-	resume, err := e.agentLine(dockName, *s.Agent, s.Account, folder,
+	line, err := e.agentLine(dock.Name, *s.Agent, s.Account, folder,
 		&resumeTarget{program: running.Claude, login: sess.Login, id: sess.Conversation, folder: folder}, m)
+	if err != nil {
+		return "", err
+	}
+	return "cd " + shellQuoteAlways(folder) + " && " + line, nil
+}
+
+// FinishCarryOns ends the hand-overs that SurfaceCarryOn began, where they
+// can end now. The monitor calls it at every check.
+//
+//   - When Claude has answered in the new pane, the stopped pane is closed.
+//   - When the new pane is gone before that, the stopped one gets its name
+//     and lifecycle state back.
+//   - When the stopped session went on after it was copied, or its pane
+//     does not run it any more, the pane stays open, and the record says
+//     why.
+//
+// A hand-over that cannot be judged now is left for the next call.
+func (e *Engine) FinishCarryOns() error {
+	m, err := e.LoadManifest()
 	if err != nil {
 		return err
 	}
-	left := manifest.LeftConversation{
-		ID: sess.Conversation, Login: filepath.Clean(sess.Login), File: sess.File,
-		Since: s.CarriedAt, LeftAt: now.Unix(),
-		Resume: "cd " + shellQuoteAlways(folder) + " && " + resume,
-	}
-	owner, windowID, paneID := bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID
-	// Killing the pane this process runs in ends the process, so the record
-	// is complete before that.
-	own := e.runsIn(nil, paneID)
-	remove := func(bay *manifest.Bay) error {
-		if s := bay.FindSurfaceByID(stopped); s != nil && s.Tmux != nil && s.Tmux.PaneID == paneID {
-			return bay.RemoveSurface(s.Name)
+	var errs []error
+	for i := range m.Docks {
+		dock := &m.Docks[i]
+		for j := range dock.Bays {
+			bay := &dock.Bays[j]
+			for k := range bay.Surfaces {
+				s := &bay.Surfaces[k]
+				if s.CarriedOn == nil || (s.CarriedOn.LeftOpen != "" && bay.CarriedOnIn(s) != nil) {
+					continue
+				}
+				if err := e.finishCarryOn(dock, bay, s); err != nil {
+					errs = append(errs, fmt.Errorf("%s/%s:%s: %w", dock.Name, bay.ID, s.Name, err))
+				}
+			}
 		}
+	}
+	return errors.Join(errs...)
+}
+
+// finishCarryOn is FinishCarryOns for the stopped surface s.
+func (e *Engine) finishCarryOn(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface) error {
+	next := bay.CarriedOnIn(s)
+	if next == nil {
+		return e.takeBack(dock.Name, bay.ID, s.ID)
+	}
+	if s.Tmux == nil || s.Tmux.PaneID == "" {
 		return nil
 	}
-	if err := e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
-		bay.KeepLeft(left)
-		if own {
-			return remove(bay)
-		}
-		return nil
-	}); err != nil {
+	on := s.CarriedOn
+	if info, err := os.Stat(on.File); err != nil || info.Size() != on.Size {
+		return e.leaveOpen(dock.Name, bay.ID, s.ID, "its conversation changed after it was copied")
+	}
+	answered, err := e.answered(dock.Name, bay.ID, next, on)
+	if err != nil || !answered {
 		return err
 	}
-	if _, err := e.Tmux.KillPaneOf(owner, windowID, paneID); err != nil {
-		_ = e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
-			bay.DropLeft(left)
-			return nil
-		})
+	if why, err := e.notSession(dock, bay, s, on); err != nil {
+		return err
+	} else if why != "" {
+		return e.leaveOpen(dock.Name, bay.ID, s.ID, why)
+	}
+	if data, err := os.ReadFile(on.File); err != nil || sumOf(data) != on.SHA256 {
+		return e.leaveOpen(dock.Name, bay.ID, s.ID, "its conversation changed after it was copied")
+	}
+	if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID); err != nil {
 		return err
 	}
-	if own {
+	return e.withBay(dock.Name, bay.ID, func(bay *manifest.Bay) error {
+		if now := bay.FindSurfaceByID(s.ID); now != nil {
+			return bay.RemoveSurface(now.Name)
+		}
 		return nil
+	})
+}
+
+// answered reports whether the Claude in the pane of next, which has the
+// conversation that on names, has answered there since the hand-over. A
+// notice of an error, such as a usage limit, is no answer.
+func (e *Engine) answered(dockName, bayID string, next *manifest.Surface, on *manifest.CarriedOn) (bool, error) {
+	pid, _, err := e.claudePID(dockName, bayID, next.ID)
+	if err != nil || pid == 0 {
+		return false, err
 	}
-	return e.withBay(dockName, bayID, remove)
+	a, err := e.claudeAgent(pid)
+	if err != nil || a == nil || a.File == "" {
+		return false, err
+	}
+	at := transcript.LastAnswer(a.File)
+	return at.Unix() >= next.CarriedAt && at.After(transcript.LastAnswer(on.File)), nil
+}
+
+// leaveOpen records why the pane of the stopped surface with the given ID
+// is not closed.
+func (e *Engine) leaveOpen(dockName, bayID string, id int, why string) error {
+	return e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
+		if s := bay.FindSurfaceByID(id); s != nil && s.CarriedOn != nil {
+			s.CarriedOn.LeftOpen = why
+		}
+		return nil
+	})
 }
 
 // surfaceByID reads the manifest and finds the surface with the given ID in
@@ -286,58 +354,72 @@ func (e *Engine) claudePID(dockName, bayID string, id int) (pid int, gone bool, 
 	return 0, false, nil
 }
 
-// takeBack undoes the hand-over of c to the surface with the ID to: it
-// closes that pane, and gives the stopped one its name and lifecycle state
-// back.
-func (e *Engine) takeBack(dockName, bayID string, c *carrying) error {
-	_, dock, bay, s, err := e.surfaceByID(dockName, bayID, c.to)
-	if err != nil {
+// takeBack undoes the hand-over from the surface with the given ID: it
+// closes the pane that took over, when it is open, and gives the stopped
+// one its name and lifecycle state back. It does nothing to a surface that
+// handed nothing over.
+func (e *Engine) takeBack(dockName, bayID string, from int) error {
+	_, dock, bay, s, err := e.surfaceByID(dockName, bayID, from)
+	if err != nil || s == nil || s.CarriedOn == nil {
 		return err
 	}
-	if s != nil && s.Tmux != nil {
-		if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID); err != nil {
+	if next := bay.CarriedOnIn(s); next != nil && next.Tmux != nil {
+		if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), next.Tmux.WindowID, next.Tmux.PaneID); err != nil {
 			return err
 		}
 	}
 	return e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
-		if s := bay.FindSurfaceByID(c.to); s != nil {
-			if err := bay.RemoveSurface(s.Name); err != nil {
+		s := bay.FindSurfaceByID(from)
+		if s == nil || s.CarriedOn == nil {
+			return nil
+		}
+		on := s.CarriedOn
+		s.CarriedOn = nil
+		bay.DropLeft(on.File)
+		if s.State == "" {
+			s.State = on.State
+		}
+		next := bay.FindSurfaceByID(on.Surface)
+		if next == nil && bay.FindSurface(on.Name) == nil {
+			s.Name = on.Name
+		}
+		if next != nil {
+			free := next.Name == on.Name
+			if err := bay.RemoveSurface(next.Name); err != nil {
 				return err
 			}
-		}
-		if s := bay.FindSurfaceByID(c.from); s != nil {
-			s.CarriedOn = nil
-			s.Name = uniqueSurfaceName(bay, c.name)
-			s.State = c.state
+			if s := bay.FindSurfaceByID(from); free {
+				s.Name = on.Name
+			}
 		}
 		return nil
 	})
 }
 
-// runsSession returns nil when the Claude process in the pane of s is
-// sess, and started before made, when the list that names sess was made.
-// Otherwise it says why it is not.
-func (e *Engine) runsSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, sess *running.Agent, made time.Time) error {
+// notSession says why the Claude process in the pane of s is not the
+// session that on names, which ran when bay's list was made, or returns ""
+// when it is. An error says that this could not be read.
+func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, on *manifest.CarriedOn) (string, error) {
 	pids, err := e.LiveSurfacePanePIDs(dock, bay, s.Name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	pid, ok := pids[s.Name]
 	if !ok {
-		return fmt.Errorf("its pane %s is not the bay's", s.Tmux.PaneID)
+		return fmt.Sprintf("its pane %s is not shown to be the bay's", s.Tmux.PaneID), nil
 	}
 	procs, err := e.processes()
 	if err != nil {
-		return err
+		return "", err
 	}
 	p := occupant.FindClaude(procs, pid)
 	if p == nil {
-		return fmt.Errorf("no Claude runs in its pane")
+		return "no Claude runs in its pane", nil
 	}
-	if p.PID != sess.PID || made.IsZero() || p.Start.After(made) {
-		return fmt.Errorf("the Claude in its pane (process %d) is not the session bay's list names (process %d)", p.PID, sess.PID)
+	if p.PID != on.PID || p.Start.After(time.Unix(on.Listed, 0)) {
+		return fmt.Sprintf("the Claude in its pane (process %d) is not the session that was copied (process %d)", p.PID, on.PID), nil
 	}
-	return nil
+	return "", nil
 }
 
 // paneClaude is the Claude that list names in the pane of surface s of
@@ -393,7 +475,7 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent, r
 		}
 		return quota.Candidate{Account: requested, Login: dir}, nil
 	}
-	limited := limitedLogins(m, list, now)
+	limited := limitedLogins(list, now, m, e.archivedBays())
 	var free []quota.Candidate
 	var full []string
 	for _, cand := range LoginCandidates(e.Config, "claude") {
@@ -406,38 +488,40 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent, r
 		}
 	}
 	switch {
-	case len(free) == 1:
-		return free[0], nil
-	case len(free) > 1:
-		if e.Logins != nil {
-			if ch, ok := e.Logins.Choose(context.Background(), free); ok {
-				return ch.Candidate, nil
-			}
+	case len(free) > 0:
+		if e.Logins == nil {
+			return free[0], nil
 		}
-		return free[0], nil
+		ch, ok := e.Logins.Choose(context.Background(), free)
+		if !ok {
+			return free[0], nil
+		}
+		if ch.Reading.UsedAt(now) >= quota.FullAt {
+			return quota.Candidate{}, fmt.Errorf("no other Claude login has quota to spare; the best one is %s (%s), and --account uses it all the same", loginName(ch.Account), describeReading(ch.Reading, now))
+		}
+		return ch.Candidate, nil
 	case len(full) > 0:
 		return quota.Candidate{}, fmt.Errorf("every other Claude login is at a usage limit too: %s", strings.Join(full, ", "))
 	}
 	return quota.Candidate{}, fmt.Errorf("there is no other Claude login; name one in [accounts] in the config")
 }
 
-// limitedLogins returns the login folders that a pane of any bay shows to
-// be at a usage limit: the Claude that runs in it, or the session that
-// stopped in it and was carried on. A conversation that a bay keeps after
-// its pane was closed counts too.
-func limitedLogins(m *manifest.Manifest, list *running.List, now time.Time) map[string]bool {
+// limitedLogins returns the login folders that are shown to be at a usage
+// limit: by the Claude that runs in a pane that list names, or by a
+// conversation that went on under another login, in a bay of one of the
+// manifests. The first manifest is that of the open bays.
+func limitedLogins(list *running.List, now time.Time, open *manifest.Manifest, closed *manifest.Manifest) map[string]bool {
 	limited := map[string]bool{}
-	for i := range m.Docks {
-		for j := range m.Docks[i].Bays {
-			for _, c := range m.Docks[i].Bays[j].Left {
-				if limitOf(&running.Agent{Program: running.Claude, Login: c.Login, File: c.File}, &manifest.Surface{CarriedAt: c.Since}, now) != nil {
-					limited[c.Login] = true
-				}
-			}
-			for k := range m.Docks[i].Bays[j].Surfaces {
-				s := &m.Docks[i].Bays[j].Surfaces[k]
-				if c := s.CarriedOn; c != nil && c.Login != "" && limitOf(&running.Agent{Program: running.Claude, Login: c.Login, File: c.File}, s, now) != nil {
-					limited[filepath.Clean(c.Login)] = true
+	for _, m := range []*manifest.Manifest{open, closed} {
+		for i := range m.Docks {
+			for j := range m.Docks[i].Bays {
+				for _, c := range m.Docks[i].Bays[j].Left {
+					if now.Sub(time.Unix(c.LeftAt, 0)) > transcript.LongestLimit {
+						continue
+					}
+					if limitOf(&running.Agent{Program: running.Claude, Login: c.Login, File: c.File}, &manifest.Surface{CarriedAt: c.Since}, now) != nil {
+						limited[c.Login] = true
+					}
 				}
 			}
 		}
@@ -450,7 +534,7 @@ func limitedLogins(m *manifest.Manifest, list *running.List, now time.Time) map[
 			continue
 		}
 		s := &manifest.Surface{}
-		if dock := m.FindDock(p.Dock); dock != nil {
+		if dock := open.FindDock(p.Dock); dock != nil {
 			if bay := dock.FindBayByID(p.Bay); bay != nil {
 				if found := bay.FindSurface(p.Surface); found != nil && found.Tmux != nil && found.Tmux.PaneID == p.PaneID {
 					s = found
@@ -464,66 +548,84 @@ func limitedLogins(m *manifest.Manifest, list *running.List, now time.Time) map[
 	return limited
 }
 
+// archivedBays is the record of closed bays. It is empty when there is
+// none. A warning says when it cannot be read.
+func (e *Engine) archivedBays() *manifest.Manifest {
+	m, err := manifest.LoadArchive(e.archivePath)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(e.stderr(), "bay: warning: the record of closed bays cannot be read, so a login that is out of quota in one of them may be chosen: %v\n", err)
+		}
+		return manifest.New()
+	}
+	return m
+}
+
+// sumOf is the SHA-256 of data, in hexadecimal.
+func sumOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 // copyConversation copies the conversation file from, and the folder of the
 // same name beside it when there is one, into the same project under the
 // login folder login. What that login already has under those names is kept,
 // renamed. It copies nothing when the file that login has holds more than
 // the start of the conversation: that copy went on, and has turns the
-// conversation lacks.
-func copyConversation(from, login string, now time.Time) error {
+// conversation lacks. It returns the size and the SHA-256 of what it copied.
+func copyConversation(from, login string, now time.Time) (size int64, sum string, err error) {
 	data, err := os.ReadFile(from)
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	dir := filepath.Join(login, "projects", filepath.Base(filepath.Dir(from)))
 	if dir == filepath.Dir(from) {
-		return fmt.Errorf("the conversation is already in %s", dir)
+		return 0, "", fmt.Errorf("the conversation is already in %s", dir)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return 0, "", err
 	}
 	to := filepath.Join(dir, filepath.Base(from))
 	folder := strings.TrimSuffix(from, filepath.Ext(from))
 	toFolder := strings.TrimSuffix(to, filepath.Ext(to))
 	if had, err := os.ReadFile(to); err == nil && !bytes.HasPrefix(data, had) {
-		return fmt.Errorf("%s already has this conversation, with turns the stopped one lacks; resume it there, or move that file aside to copy the stopped one over it", to)
+		return 0, "", fmt.Errorf("%s already has this conversation, with turns the stopped one lacks; resume it there, or move that file aside to copy the stopped one over it", to)
 	} else if err != nil && !os.IsNotExist(err) {
-		return err
+		return 0, "", err
 	}
 	for _, path := range []string{to, toFolder} {
 		if _, err := os.Lstat(path); err == nil {
 			if err := os.Rename(path, fmt.Sprintf("%s.replaced-%d", path, now.UnixNano())); err != nil {
-				return err
+				return 0, "", err
 			}
 		}
 	}
 	if info, err := os.Stat(folder); err == nil && info.IsDir() {
 		if err := os.CopyFS(toFolder, os.DirFS(folder)); err != nil {
-			return err
+			return 0, "", err
 		}
 	}
-	return os.WriteFile(to, data, 0o600)
+	return int64(len(data)), sumOf(data), os.WriteFile(to, data, 0o600)
 }
 
 // carryOnNote is the message the copied conversation goes on with.
 func carryOnNote(account string) string {
 	return fmt.Sprintf("Bay copied this conversation to %s, in a new pane of the same bay, because the login it ran under hit a usage limit. "+
-		"Bay closes the earlier session, so this one does the work now. "+
+		"Bay closes the earlier session once you have answered here, so this one does the work now. "+
 		"Background tasks, monitors and scheduled wakeups did not come along, so start again those you still need. "+
 		"Carry on with the work from where it stopped.", loginName(account))
 }
 
 // carrying is a conversation on its way from one pane of a bay to a new one.
 type carrying struct {
-	from         int    // the ID of the stopped surface
-	pane         string // the stopped surface's tmux pane
-	login, file  string // the login folder the conversation ran under, and its file there
-	conversation string // the conversation's ID
-	at           time.Time
-	to           int    // the new surface's ID, once recorded
-	name         string // the new surface's name, once recorded
-	state        string // the lifecycle state the new surface took over
-	stopped      string // the stopped surface's name, once recorded
+	from    int    // the ID of the stopped surface
+	pane    string // the stopped surface's tmux pane
+	at      time.Time
+	on      manifest.CarriedOn        // what the stopped surface records, but for the new one's ID
+	left    manifest.LeftConversation // what the bay keeps
+	to      int                       // the new surface's ID, once recorded
+	name    string                    // the new surface's name, once recorded
+	stopped string                    // the stopped surface's name, once recorded
 }
 
 // splitTarget is the surface the new pane opens beside: the stopped one.
@@ -546,17 +648,20 @@ func (c *carrying) handOver(bay *manifest.Bay, to *manifest.Surface) error {
 		return alreadyCarriedOn(s, next)
 	}
 	s.Name = uniqueSurfaceName(bay, s.Name+"-stopped")
+	c.on.State = s.State
 	to.State, s.State = s.State, ""
-	c.state = to.State
 	to.CarriedAt = c.at.Unix()
 	c.stopped = s.Name
 	return nil
 }
 
-// record notes on the stopped surface that its conversation goes on in to.
+// record notes on the stopped surface that its conversation goes on in to,
+// and that the bay keeps the conversation.
 func (c *carrying) record(bay *manifest.Bay, to *manifest.Surface) {
 	if s := bay.FindSurfaceByID(c.from); s != nil {
-		s.CarriedOn = &manifest.CarriedOn{Conversation: c.conversation, Surface: to.ID, Login: c.login, File: c.file}
+		c.on.Surface = to.ID
+		s.CarriedOn = &c.on
+		bay.KeepLeft(c.left)
 	}
 	c.to, c.name = to.ID, to.Name
 }

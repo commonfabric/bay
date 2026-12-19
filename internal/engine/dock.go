@@ -40,6 +40,10 @@ type SurfaceInfo struct {
 	// list of what runs in each pane names it, while its process runs.
 	Running *running.Agent `json:"running,omitempty"`
 	State   string         `json:"state,omitempty"` // the lifecycle state the agent in the surface set
+
+	// LeftOpen says why the pane is open although its conversation was
+	// carried on in another pane.
+	LeftOpen string `json:"left_open,omitempty"`
 }
 
 // BayInfo holds summary information about a bay.
@@ -65,8 +69,7 @@ type BayInfo struct {
 	SurfaceCount int           `json:"surface_count"`
 	Surfaces     []SurfaceInfo `json:"surfaces,omitempty"`
 
-	// Left are the conversations that went on under another login, whose
-	// panes bay closed. Only BayInfoByName gives them.
+	// Left are the conversations that went on under another login. Only BayInfoByName gives them.
 	Left []manifest.LeftConversation `json:"left,omitempty"`
 }
 
@@ -544,6 +547,9 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 		if s.Agent != nil {
 			sInfo.Agent = *s.Agent
 			sInfo.Account = s.Account
+		}
+		if s.CarriedOn != nil {
+			sInfo.LeftOpen = s.CarriedOn.LeftOpen
 		}
 		if s.Command != nil {
 			sInfo.Command = *s.Command

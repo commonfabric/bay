@@ -224,8 +224,8 @@ type Bay struct {
 	Kept      bool      `json:"kept,omitempty"`
 	KeptHolds string    `json:"kept_holds,omitempty"`
 	Surfaces  []Surface `json:"surfaces"`
-	// Left are the conversations that went on under another login, whose
-	// panes bay closed, oldest first.
+	// Left are the conversations that went on under another login, oldest
+	// first.
 	Left            []LeftConversation `json:"left,omitempty"`
 	Prepare         []PrepareStep      `json:"prepare"`
 	PendingSurfaces []PendingLaunch    `json:"pending_surfaces"`
@@ -570,23 +570,36 @@ func (s *Surface) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// CarriedOn names where a pane's conversation goes on.
+// CarriedOn is the hand-over of a pane's conversation to another pane of
+// its bay. The pane is closed once Claude has answered in the other one.
 type CarriedOn struct {
 	Conversation string `json:"conversation"` // the conversation's ID in the pane it left
 	Surface      int    `json:"surface"`      // the ID of the surface that has it now
-	// Login and File are the login folder the conversation ran under in
-	// the pane it left, and its file there.
-	Login string `json:"login,omitempty"`
-	File  string `json:"file,omitempty"`
+	// Name and State are what the pane gave to that surface, and gets back
+	// when that surface is gone before Claude answered there.
+	Name  string `json:"name"`
+	State string `json:"state,omitempty"`
+	// File is the conversation's file, and Size and SHA256 are those of
+	// what was copied from it.
+	File   string `json:"file"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	// PID is the process that held the conversation when bay's list of
+	// what runs in each pane was made, at Listed, unix seconds.
+	PID    int   `json:"pid"`
+	Listed int64 `json:"listed"`
+	// LeftOpen says why bay does not close the pane. Empty while the
+	// hand-over goes on.
+	LeftOpen string `json:"left_open,omitempty"`
 }
 
 // LeftConversation is a Claude conversation that went on as a copy under
-// another login, after which bay closed its pane. It is unchanged since.
+// another login. Bay closes its pane once Claude has answered there.
 type LeftConversation struct {
 	ID    string `json:"id"`
 	Login string `json:"login"` // the login folder it ran under
 	File  string `json:"file"`  // the file that holds it
-	// Since is the CarriedAt of the closed pane: a usage-limit notice from
+	// Since is the CarriedAt of the pane it left: a usage-limit notice from
 	// before then is about an earlier login.
 	Since  int64  `json:"since,omitempty"`
 	LeftAt int64  `json:"left_at"` // unix seconds
@@ -596,13 +609,13 @@ type LeftConversation struct {
 // KeepLeft adds c to the conversations the bay keeps, in place of an
 // earlier entry for the same file.
 func (b *Bay) KeepLeft(c LeftConversation) {
-	b.DropLeft(c)
+	b.DropLeft(c.File)
 	b.Left = append(b.Left, c)
 }
 
-// DropLeft removes what the bay keeps for c's file.
-func (b *Bay) DropLeft(c LeftConversation) {
-	b.Left = slices.DeleteFunc(b.Left, func(o LeftConversation) bool { return o.File == c.File })
+// DropLeft removes what the bay keeps for the conversation in file.
+func (b *Bay) DropLeft(file string) {
+	b.Left = slices.DeleteFunc(b.Left, func(c LeftConversation) bool { return c.File == file })
 }
 
 // CarriedOnIn returns the surface of the bay in which the conversation of s
@@ -617,9 +630,10 @@ func (b *Bay) CarriedOnIn(s *Surface) *Surface {
 
 // CarriedOnFrom reports whether s is a pane whose conversation goes on in
 // another pane of the bay, and runs nothing else: conversation is the one
-// that runs in it now, or "" when none does.
+// that runs in it now, or "" when none does. It is false when the pane is
+// left open because its own session goes on.
 func (b *Bay) CarriedOnFrom(s *Surface, conversation string) bool {
-	return b.CarriedOnIn(s) != nil && (conversation == "" || conversation == s.CarriedOn.Conversation)
+	return b.CarriedOnIn(s) != nil && s.CarriedOn.LeftOpen == "" && (conversation == "" || conversation == s.CarriedOn.Conversation)
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.

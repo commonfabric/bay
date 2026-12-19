@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"os"
 	"path/filepath"
 
 	"github.com/commonfabric/bay/internal/manifest"
@@ -92,4 +93,14 @@ func conversationOf(p *running.Pane) *manifest.Conversation {
 	}
 	a := p.Agent
 	return &manifest.Conversation{Program: a.Program, Login: a.Login, ID: a.Conversation, File: a.File}
+}
+
+// runningClaude is the Claude that runs as process pid, as Claude's own
+// files name it, or nil when they do not.
+func runningClaude(pid int) (*running.Agent, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	return running.ClaudeOf(running.RealSystem{}, home, pid)
 }
