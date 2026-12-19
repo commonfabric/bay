@@ -13,6 +13,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/quota"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/transcript"
 	"github.com/spf13/cobra"
 )
@@ -40,7 +41,7 @@ session asking separately.`,
 			if err != nil {
 				return err
 			}
-			plan, items, err := buildLiveQuotaPlan(eng, threshold, time.Now())
+			plan, items, err := buildLiveQuotaPlan(eng, quotaStore(), quota.DefaultSharesPath(), onScreenPanes(), threshold, time.Now())
 			if err != nil {
 				return err
 			}
@@ -62,16 +63,16 @@ session asking separately.`,
 	return cmd
 }
 
-func buildLiveQuotaPlan(eng *engine.Engine, threshold float64, now time.Time) (quota.Plan, map[string]docket.Item, error) {
+func buildLiveQuotaPlan(eng *engine.Engine, store quota.Store, sharesPath string, onScreen map[string]bool, threshold float64, now time.Time) (quota.Plan, map[string]docket.Item, error) {
 	m, err := eng.LoadManifest()
 	if err != nil {
 		return quota.Plan{}, nil, err
 	}
-	stored, err := quotaStore().Load()
+	stored, err := store.Load()
 	if err != nil {
 		stored = map[string]quota.Reading{}
 	}
-	shares, err := quota.LoadShares(quota.DefaultSharesPath())
+	shares, err := quota.LoadShares(sharesPath)
 	if err != nil {
 		shares = quota.DefaultShares()
 	}
@@ -83,7 +84,10 @@ func buildLiveQuotaPlan(eng *engine.Engine, threshold float64, now time.Time) (q
 		}
 	}
 	renames := docket.Renames(items)
-	onScreen := onScreenPanes()
+	var runningList *running.List
+	if eng.Running != nil {
+		runningList = eng.Running()
+	}
 
 	var cands []quota.Candidate
 	for _, program := range config.KnownQuotaPrograms {
@@ -93,7 +97,10 @@ func buildLiveQuotaPlan(eng *engine.Engine, threshold float64, now time.Time) (q
 	var panes []quota.PaneInfo
 	for _, dock := range m.Docks {
 		for _, bay := range dock.Bays {
-			live, _ := eng.LiveSurfacePanePIDs(&dock, &bay, "")
+			live, err := eng.LiveSurfacePanePIDs(&dock, &bay)
+			if err != nil {
+				return quota.Plan{}, nil, fmt.Errorf("checking live panes for %s/%s: %w", dock.Name, bay.ID, err)
+			}
 			itemName := docket.Renamed(bay.Item, renames)
 			level, chain, area := itemPriorityInfo(items, itemName)
 			group, groupShare := quota.GroupFor(chain, dock.Name, shares)
@@ -106,10 +113,14 @@ func buildLiveQuotaPlan(eng *engine.Engine, threshold float64, now time.Time) (q
 				}
 				agent := *s.Agent
 				program := eng.Config.AgentProgram(agent)
-				login := surfaceLogin(eng.Config, program, s)
+				var runAgent *running.Agent
+				if p := runningList.Find(dock.Name, bay.ID, s.Name); p != nil {
+					runAgent = p.Agent
+				}
+				login := surfaceLogin(eng.Config, program, s, runAgent)
 				atLimit := false
-				if s.Session != nil && s.Session.Transcript != "" {
-					if lim := transcript.LastLimit(s.Session.Transcript, now); lim != nil && (lim.End().IsZero() || now.Before(lim.End())) {
+				if runAgent != nil && runAgent.Program == running.Claude && runAgent.File != "" {
+					if lim := transcript.LastLimit(runAgent.File, now); lim != nil && (lim.End().IsZero() || now.Before(lim.End())) {
 						atLimit = true
 					}
 				}
@@ -136,9 +147,10 @@ func buildLiveQuotaPlan(eng *engine.Engine, threshold float64, now time.Time) (q
 		}
 	}
 
-	primary := eng.Config.ResolvedDockAgent("", "")
+	dockName, _ := resolveCurrentDock(eng)
+	primary := eng.DefaultAgent(dockName)
 	var fallbacks []quota.FallbackAgent
-	for _, fb := range eng.Config.ResolvedFallbackAgents("", primary) {
+	for _, fb := range eng.Config.ResolvedFallbackAgents(dockName, primary) {
 		fallbacks = append(fallbacks, quota.FallbackAgent{Agent: fb, Program: eng.Config.AgentProgram(fb)})
 	}
 
@@ -153,9 +165,9 @@ func buildLiveQuotaPlan(eng *engine.Engine, threshold float64, now time.Time) (q
 	return plan, items, nil
 }
 
-func surfaceLogin(cfg *config.Config, program string, s manifest.Surface) string {
-	if s.Session != nil && s.Session.Login != "" {
-		return s.Session.Login
+func surfaceLogin(cfg *config.Config, program string, s manifest.Surface, runAgent *running.Agent) string {
+	if runAgent != nil && runAgent.Login != "" {
+		return runAgent.Login
 	}
 	if s.Account != "" {
 		if _, dir, ok := cfg.AccountFolder(s.Account); ok {

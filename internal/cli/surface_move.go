@@ -27,7 +27,8 @@ and the original transcript path, and starts the new agent reading it.
 Without --agent or --account, bay prefers another login of the same
 program with quota below 90%, and falls back to fallback_agents when all
 logins of the current program are at 90% or more. Without --force, the
-pane must be stopped at a usage limit or on a login at 90% or more.
+pane must be stopped at a usage limit, or idle (waiting for input) on a
+login at 90% or more.
 
   bay sf move agent --agent codex
   bay sf move agent --account claude2 --fresh

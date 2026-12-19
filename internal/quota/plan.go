@@ -251,6 +251,7 @@ func BuildPlan(in PlanInput) Plan {
 
 		// Eligible to migrate: prefer another login of the same program under
 		// FullAt, then fall back to alternate programs in Fallbacks order.
+		needsForce := !p.AtLimit && used < FullAt
 		if dest, ok := pickSameProgramTarget(p, in.Candidates, in.Readings, now); ok {
 			act.Action = "migrate"
 			act.TargetAgent = p.Agent
@@ -259,7 +260,7 @@ func BuildPlan(in PlanInput) Plan {
 			act.TargetLogin = dest.Login
 			act.SameProgram = true
 			act.Reason = "same-program login has quota below 90%"
-			act.Command = formatMoveCommand(p, "", dest.Account)
+			act.Command = formatMoveCommand(p, "", dest.Account, p.Program == "claude", needsForce)
 		} else if fb, dest, ok := pickFallbackTarget(p, in.Fallbacks, in.Candidates, in.Readings, now); ok {
 			act.Action = "migrate"
 			act.TargetAgent = fb.Agent
@@ -268,7 +269,7 @@ func BuildPlan(in PlanInput) Plan {
 			act.TargetLogin = dest.Login
 			act.SameProgram = false
 			act.Reason = fmt.Sprintf("all %s logins are at 90%%+; fall back to %s", p.Program, fb.Agent)
-			act.Command = formatMoveCommand(p, fb.Agent, dest.Account)
+			act.Command = formatMoveCommand(p, fb.Agent, dest.Account, false, needsForce)
 		} else {
 			act.Action = "wait"
 			act.Reason = "no alternate login or fallback agent has quota below 90%"
@@ -387,13 +388,19 @@ func pickFallbackTarget(p PaneInfo, fallbacks []FallbackAgent, cands []Candidate
 	return FallbackAgent{}, Candidate{}, false
 }
 
-func formatMoveCommand(p PaneInfo, targetAgent, targetAccount string) string {
+func formatMoveCommand(p PaneInfo, targetAgent, targetAccount string, fresh, force bool) string {
 	parts := []string{"bay", "sf", "move", p.Surface, "--dock", p.Dock, "--bay", p.BayID}
 	if targetAgent != "" {
 		parts = append(parts, "--agent", targetAgent)
 	}
 	if targetAccount != "" {
 		parts = append(parts, "--account", targetAccount)
+	}
+	if fresh {
+		parts = append(parts, "--fresh")
+	}
+	if force {
+		parts = append(parts, "--force")
 	}
 	return strings.Join(parts, " ")
 }

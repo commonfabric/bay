@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,9 +10,33 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/occupant"
 	"github.com/commonfabric/bay/internal/quota"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 )
+
+func setRunningClaude(eng *Engine, dock, bayID, surface, login, transcriptPath string) {
+	eng.processes = func() ([]occupant.Process, error) {
+		return []occupant.Process{{PID: 4242, Comm: "claude"}}, nil
+	}
+	eng.Running = func() *running.List {
+		return &running.List{
+			Panes: []running.Pane{{
+				Dock:    dock,
+				Bay:     bayID,
+				Surface: surface,
+				Agent: &running.Agent{
+					Program:      running.Claude,
+					PID:          4242,
+					Login:        login,
+					Conversation: "sess",
+					File:         transcriptPath,
+				},
+			}},
+		}
+	}
+}
 
 func TestSurfaceMove_CrossProgramWithHandoff(t *testing.T) {
 	eng, _ := accountEngine(t)
@@ -42,11 +67,7 @@ func TestSurfaceMove_CrossProgramWithHandoff(t *testing.T) {
 	if err := os.WriteFile(tr, []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.RecordSession("labs", bay.ID, "agent", manifest.AgentSession{
-		Program: "claude", Login: filepath.Join(home, ".claude"), ID: "sess", Transcript: tr,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	setRunningClaude(eng, "labs", bay.ID, "agent", filepath.Join(home, ".claude"), tr)
 
 	dataDir := t.TempDir()
 	res, err := eng.SurfaceMove(SurfaceMoveOptions{
@@ -71,8 +92,8 @@ func TestSurfaceMove_CrossProgramWithHandoff(t *testing.T) {
 	}
 
 	s := agentSurface(t, eng, bay.ID)
-	if s.Agent == nil || *s.Agent != "codex" || s.Session != nil {
-		t.Errorf("updated surface = agent %v session %v, want codex / nil", s.Agent, s.Session)
+	if s.Agent == nil || *s.Agent != "codex" {
+		t.Errorf("updated surface = agent %v, want codex", s.Agent)
 	}
 
 	mockTmux := eng.Tmux.(*tmux.Mock)
@@ -84,6 +105,120 @@ func TestSurfaceMove_CrossProgramWithHandoff(t *testing.T) {
 	}
 	if !strings.HasPrefix(lastRespawn, "codex ") || !strings.Contains(lastRespawn, res.HandoffPath) {
 		t.Errorf("respawn command = %q, want codex with handoff path", lastRespawn)
+	}
+}
+
+// Review F: a pane on a 90%+ login that is mid-turn (not at a limit and not
+// marked idle/@bay-waiting) is refused without --force, and allowed once idle.
+func TestSurfaceMove_RefusesMidTurnUnlessIdleOrForce(t *testing.T) {
+	eng, secondDir := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, d := range []string{".claude", ".codex"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.Config.FallbackAgents = []string{"codex"}
+	claudeMain := filepath.Join(home, ".claude")
+	codexMain := filepath.Join(home, ".codex")
+	future := time.Now().Add(24 * time.Hour)
+	eng.Logins = &readingLogins{byLogin: map[string]quota.Reading{
+		claudeMain: {Program: "claude", Login: claudeMain, UsedPercent: 95, ResetsAt: future},
+		secondDir:  {Program: "claude", Login: secondDir, UsedPercent: 95, ResetsAt: future},
+		codexMain:  {Program: "codex", Login: codexMain, UsedPercent: 10, ResetsAt: future},
+	}}
+
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Not marked waiting -> refused as mid-turn.
+	if _, err := eng.SurfaceMove(SurfaceMoveOptions{
+		Dock: "labs", Bay: bay.ID, Surface: "agent", DataDir: t.TempDir(), Now: time.Now(),
+	}); err == nil || !strings.Contains(err.Error(), "mid-turn") {
+		t.Fatalf("expected mid-turn refusal, got %v", err)
+	}
+
+	// Mark pane idle (@bay-waiting=1) -> allowed and falls back to codex.
+	s := agentSurface(t, eng, bay.ID)
+	if err := eng.Tmux.SetPaneOption(s.Tmux.PaneID, "@bay-waiting", "1"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := eng.SurfaceMove(SurfaceMoveOptions{
+		Dock: "labs", Bay: bay.ID, Surface: "agent", DataDir: t.TempDir(), Now: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("SurfaceMove on idle 95%% pane failed: %v", err)
+	}
+	if res.ToAgent != "codex" || res.SameProgram {
+		t.Errorf("result = %+v, want fallback to codex", res)
+	}
+}
+
+// Review G: Logins.Choose must run outside the manifest lock so slow quota
+// requests never block the monitor or other bay commands.
+type lockCheckingLogins struct {
+	inner      *readingLogins
+	eng        *Engine
+	lockFailed error
+}
+
+func (l *lockCheckingLogins) Choose(ctx context.Context, cands []quota.Candidate) (quota.Choice, bool) {
+	// If SurfaceMove were holding the manifest lock, attempting to acquire it
+	// here would deadlock or fail. WithLock is flock-based (non-reentrant across
+	// separate open file descriptors), so UpdateDock proves the lock is free.
+	if err := l.eng.withDock("labs", func(m *manifest.Manifest) error { return nil }); err != nil {
+		l.lockFailed = err
+	}
+	return l.inner.Choose(ctx, cands)
+}
+
+func TestSurfaceMove_ChooseRunsOutsideManifestLock(t *testing.T) {
+	eng, secondDir := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, d := range []string{".claude", ".codex"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.Config.FallbackAgents = []string{"codex"}
+	claudeMain := filepath.Join(home, ".claude")
+	codexMain := filepath.Join(home, ".codex")
+	future := time.Now().Add(24 * time.Hour)
+	checker := &lockCheckingLogins{
+		eng: eng,
+		inner: &readingLogins{byLogin: map[string]quota.Reading{
+			claudeMain: {Program: "claude", Login: claudeMain, UsedPercent: 100, ResetsAt: future},
+			secondDir:  {Program: "claude", Login: secondDir, UsedPercent: 95, ResetsAt: future},
+			codexMain:  {Program: "codex", Login: codexMain, UsedPercent: 10, ResetsAt: future},
+		}},
+	}
+	eng.Logins = checker
+
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := agentSurface(t, eng, bay.ID)
+	if err := eng.Tmux.SetPaneOption(s.Tmux.PaneID, "@bay-waiting", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SurfaceMove(SurfaceMoveOptions{
+		Dock: "labs", Bay: bay.ID, Surface: "agent", DataDir: t.TempDir(), Now: time.Now(),
+	}); err != nil {
+		t.Fatalf("SurfaceMove: %v", err)
+	}
+	if checker.lockFailed != nil {
+		t.Fatalf("manifest lock check inside Choose failed: %v", checker.lockFailed)
 	}
 }
 
@@ -101,8 +236,12 @@ func TestSurfaceMove_RefusesHealthyWithoutForceAndGuardsSameProgramClaude(t *tes
 	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	s := agentSurface(t, eng, bay.ID)
+	if err := eng.Tmux.SetPaneOption(s.Tmux.PaneID, "@bay-waiting", "1"); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
-	// Without a limit notice or high quota, move refuses unless --force.
+	// Idle pane with healthy quota -> refused without --force.
 	if _, err := eng.SurfaceMove(SurfaceMoveOptions{
 		Dock: "labs", Bay: bay.ID, Surface: "agent", Agent: "codex", DataDir: t.TempDir(), Now: now,
 	}); err == nil || !strings.Contains(err.Error(), "--force") {
@@ -126,44 +265,5 @@ func TestSurfaceMove_RefusesHealthyWithoutForceAndGuardsSameProgramClaude(t *tes
 	}
 	if !res.SameProgram || res.ToAccount != "second" {
 		t.Errorf("result = %+v", res)
-	}
-}
-
-func TestSurfaceMove_AutoSelectsFallbackWhenSameProgramFull(t *testing.T) {
-	eng, secondDir := accountEngine(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	for _, d := range []string{".claude", ".codex"} {
-		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	eng.Config.FallbackAgents = []string{"codex"}
-	claudeMain := filepath.Join(home, ".claude")
-	codexMain := filepath.Join(home, ".codex")
-	future := time.Now().Add(24 * time.Hour)
-	eng.Logins = &readingLogins{byLogin: map[string]quota.Reading{
-		claudeMain: {Program: "claude", Login: claudeMain, UsedPercent: 100, ResetsAt: future},
-		secondDir:  {Program: "claude", Login: secondDir, UsedPercent: 95, ResetsAt: future},
-		codexMain:  {Program: "codex", Login: codexMain, UsedPercent: 10, ResetsAt: future},
-	}}
-
-	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	// With both Claude logins >= 90%, auto move falls back to codex.
-	res, err := eng.SurfaceMove(SurfaceMoveOptions{
-		Dock: "labs", Bay: bay.ID, Surface: "agent", DataDir: t.TempDir(), Now: time.Now(),
-	})
-	if err != nil {
-		t.Fatalf("SurfaceMove auto fallback: %v", err)
-	}
-	if res.ToAgent != "codex" || res.SameProgram {
-		t.Errorf("result = %+v, want fallback to codex", res)
 	}
 }

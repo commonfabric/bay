@@ -51,13 +51,14 @@ func TestBuildPlan_PriorityAndSameProgramPreference(t *testing.T) {
 		}
 	}
 	// All three migrations prefer claude2 (same program) over codex even though codex resets sooner.
+	// Claude-to-Claude commands include --fresh, and at 92% (>= FullAt) do not need --force.
 	for i := 0; i < 3; i++ {
 		a := plan.Actions[i]
 		if !a.SameProgram || a.TargetAccount != "claude2" || a.TargetProgram != "claude" {
 			t.Errorf("action[%d] target = (%s/%s same=%v), want claude/claude2", i, a.TargetProgram, a.TargetAccount, a.SameProgram)
 		}
-		if !strings.Contains(a.Command, "--account claude2") {
-			t.Errorf("action[%d] command = %q", i, a.Command)
+		if !strings.Contains(a.Command, "--account claude2 --fresh") || strings.Contains(a.Command, "--force") {
+			t.Errorf("action[%d] command = %q, want --account claude2 --fresh without --force", i, a.Command)
 		}
 	}
 	// Consolidated into 2 area escalations (people, tooling).
@@ -94,8 +95,25 @@ func TestBuildPlan_FallbackWhenAllSameProgramFull(t *testing.T) {
 		t.Fatalf("actions = %+v", plan.Actions)
 	}
 	a := plan.Actions[0]
-	if a.Action != "migrate" || a.SameProgram || a.TargetAgent != "antigravity" || !strings.Contains(a.Command, "--agent antigravity") {
-		t.Errorf("fallback action = %+v, want migrate to antigravity", a)
+	if a.Action != "migrate" || a.SameProgram || a.TargetAgent != "antigravity" || !strings.Contains(a.Command, "--agent antigravity") || strings.Contains(a.Command, "--fresh") {
+		t.Errorf("fallback action = %+v, want migrate to antigravity without --fresh", a)
+	}
+
+	// Below-90% threshold (e.g. 85% with a login at 87%) adds --force so the
+	// recommended command is accepted by bay sf move.
+	readings["/claude"] = Reading{Program: "claude", Login: "/claude", UsedPercent: 87, ResetsAt: later, ReadAt: now}
+	readings["/claude2"] = Reading{Program: "claude", Login: "/claude2", UsedPercent: 40, ResetsAt: later, ReadAt: now}
+	lowPlan := BuildPlan(PlanInput{
+		Panes: []PaneInfo{
+			{Dock: "loom", BayID: "b1", Surface: "agent", Item: "core-front", Area: "people", Level: "front", Group: "core", GroupShare: 70, Agent: "opus", Program: "claude", Login: "/claude"},
+		},
+		Candidates: cands,
+		Readings:   readings,
+		Threshold:  85,
+		Now:        now,
+	})
+	if len(lowPlan.Actions) != 1 || !strings.Contains(lowPlan.Actions[0].Command, "--fresh --force") {
+		t.Errorf("low-threshold plan = %+v, want --fresh --force", lowPlan.Actions)
 	}
 }
 

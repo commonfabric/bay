@@ -1489,7 +1489,7 @@ characters, and the original transcript path) and launches the new agent
 in the same pane reading it. Without `--agent` or `--account`, bay
 prefers another login of the same program under 90% used before falling
 back to `fallback_agents`. Without `--force`, the pane must be stopped
-at a usage limit or on a login at 90% or more.
+at a usage limit, or idle (waiting for input) on a login at 90% or more.
 
 #### `bay surface rename [old] <new> [--bay BAY] [--dock DOCK]`
 
