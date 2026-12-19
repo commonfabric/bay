@@ -33,7 +33,8 @@ type agentPane struct {
 // surface IDs. A pane holds an agent when it was made for one, when the
 // list of what runs in each pane names an agent in it, or when an agent in
 // it has set a lifecycle state. A pane whose conversation goes on in
-// another pane of the bay is left out. list can be nil.
+// another pane of the bay is left out, unless another conversation runs in
+// it. list can be nil.
 func agentPanes(dock string, bay *manifest.Bay, list *running.List) []agentPane {
 	surfaces := slices.Clone(bay.Surfaces)
 	slices.SortFunc(surfaces, func(a, b manifest.Surface) int { return a.ID - b.ID })
@@ -46,7 +47,11 @@ func agentPanes(dock string, bay *manifest.Bay, list *running.List) []agentPane 
 		if s.Type != manifest.SurfaceTypeAgent && agent == nil && s.State == "" {
 			continue
 		}
-		if bay.CarriedOnIn(&s) != nil {
+		now := ""
+		if agent != nil {
+			now = agent.Conversation
+		}
+		if bay.CarriedOnFrom(&s, now) {
 			continue
 		}
 		p := agentPane{name: s.Name, state: s.State}

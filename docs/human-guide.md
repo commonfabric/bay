@@ -990,7 +990,8 @@ stopped session may go on by itself when its limit resets.
 
 Without `--account`, bay chooses among the other Claude logins as it does
 for a new agent, and leaves out a login that a pane of any bay shows to
-be at a usage limit. It refuses a conversation that is not stopped at a
+be at a usage limit. A stopped pane whose session was carried on counts:
+its login stays left out until its limit resets. It refuses a conversation that is not stopped at a
 usage limit still in force: only Claude's notice that the login hit its
 limit counts. `--force` carries it on all the same, and ends the earlier
 session whatever it is doing. A copy of the conversation that the other
@@ -2757,7 +2758,10 @@ pane the list does not name resumes its agent's latest conversation
 (`--continue` for Claude Code). So does an agent pane whose
 conversation's file is gone; recovery warns about it. A pane whose
 session was carried on in another pane (see `bay sf carry-on`) starts
-nothing; the pane that carries it on resumes the conversation. A
+nothing, unless the list names another conversation in it. The pane that
+carries it on resumes the conversation. When the list is from before the
+hand-over, that pane resumes its login's newest conversation in the
+folder, and recovery warns about it. A
 conversation that worked in another folder than the bay's, such as a
 subfolder, is resumed there: the command starts with `cd` to that
 folder. The commands are:

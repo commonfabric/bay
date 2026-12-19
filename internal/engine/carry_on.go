@@ -105,7 +105,7 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 		return nil, fmt.Errorf("copying the conversation to %s: %w", loginName(to.Account), err)
 	}
 
-	c := &carrying{from: s.ID, pane: s.Tmux.PaneID, conversation: sess.Conversation, at: opts.Now}
+	c := &carrying{from: s.ID, pane: s.Tmux.PaneID, conversation: sess.Conversation, login: filepath.Clean(sess.Login), file: sess.File, at: opts.Now}
 	if err := e.SurfaceAdd(SurfaceAddOptions{
 		DockName: opts.Dock,
 		BayName:  opts.Bay,
@@ -287,9 +287,20 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent, r
 }
 
 // limitedLogins returns the login folders that a pane of any bay shows to
-// be at a usage limit.
+// be at a usage limit: the Claude that runs in it, or the session that
+// stopped in it and was carried on.
 func limitedLogins(m *manifest.Manifest, list *running.List, now time.Time) map[string]bool {
 	limited := map[string]bool{}
+	for i := range m.Docks {
+		for j := range m.Docks[i].Bays {
+			for k := range m.Docks[i].Bays[j].Surfaces {
+				s := &m.Docks[i].Bays[j].Surfaces[k]
+				if c := s.CarriedOn; c != nil && c.Login != "" && limitOf(&running.Agent{Program: running.Claude, Login: c.Login, File: c.File}, s, now) != nil {
+					limited[filepath.Clean(c.Login)] = true
+				}
+			}
+		}
+	}
 	if list == nil {
 		return limited
 	}
@@ -365,6 +376,7 @@ func carryOnNote(account string) string {
 type carrying struct {
 	from         int    // the ID of the stopped surface
 	pane         string // the stopped surface's tmux pane
+	login, file  string // the login folder the conversation ran under, and its file there
 	conversation string // the conversation's ID
 	at           time.Time
 	name         string // the new surface's name, once recorded
@@ -400,7 +412,7 @@ func (c *carrying) handOver(bay *manifest.Bay, to *manifest.Surface) error {
 // record notes on the stopped surface that its conversation goes on in to.
 func (c *carrying) record(bay *manifest.Bay, to *manifest.Surface) {
 	if s := bay.FindSurfaceByID(c.from); s != nil {
-		s.CarriedOn = &manifest.CarriedOn{Conversation: c.conversation, Surface: to.ID}
+		s.CarriedOn = &manifest.CarriedOn{Conversation: c.conversation, Surface: to.ID, Login: c.login, File: c.file}
 	}
 	c.name = to.Name
 }

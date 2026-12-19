@@ -213,6 +213,11 @@ func TestAgentPanes_CarriedOn(t *testing.T) {
 	if got := facts(stopped); len(got) != 1 || got[0].OutOfQuota == "" {
 		t.Errorf("after the new pane closes: %+v", got)
 	}
+	list.Panes[0].Agent = &running.Agent{Program: running.Claude, Conversation: "d"}
+	if got := facts(stopped, next); len(got) != 2 || got[0].Name != "agent-stopped" {
+		t.Errorf("another conversation in the stopped pane: %+v", got)
+	}
+	list.Panes[0].Agent = agent
 	next.CarriedAt = now.Add(-3 * time.Hour).Unix()
 	if got := facts(stopped, next); len(got) != 1 || got[0].OutOfQuota == "" {
 		t.Errorf("a notice from after the carry-on: %+v", got)
