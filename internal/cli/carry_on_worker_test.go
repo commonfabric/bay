@@ -27,27 +27,53 @@ func TestCarryOnLine(t *testing.T) {
 	}
 }
 
-// A held gate is asked again until it lets the session start, for gateWait
-// at most. One that cannot be run holds nothing.
+// A held gate is asked again until it lets the session start, or the time
+// is over. One that cannot be run holds nothing.
 func TestPassGate(t *testing.T) {
 	for name, tc := range map[string]struct {
+		command []string
 		answers []error // the last one is given again
-		asked   int
-		want    error
+		held    bool
 	}{
-		"open":       {[]error{nil}, 1, nil},
-		"held once":  {[]error{errHeld, nil}, 2, nil},
-		"held":       {[]error{errHeld}, int(gateWait/gateRetry) + 1, errHeld},
-		"cannot run": {[]error{errors.New("not found")}, 1, nil},
+		"none":       {nil, []error{errHeld}, false},
+		"open":       {[]string{"g"}, []error{nil}, false},
+		"held once":  {[]string{"g"}, []error{errHeld, nil}, false},
+		"held":       {[]string{"g"}, []error{errHeld}, true},
+		"cannot run": {[]string{"g"}, []error{errors.New("not found")}, false},
 	} {
+		limit := time.Minute
+		if tc.held {
+			limit = 20 * time.Millisecond
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		asked := 0
-		err := passGate([]string{"g"}, func(context.Context, []string) error {
+		err := passGate(ctx, tc.command, func(context.Context, []string) error {
 			asked++
 			return tc.answers[min(asked, len(tc.answers))-1]
-		}, func(time.Duration) {})
-		if !errors.Is(err, tc.want) || (err != nil) != (tc.want != nil) || asked != tc.asked {
-			t.Errorf("%s: %v after %d times, want %v after %d", name, err, asked, tc.want, tc.asked)
+		}, time.Millisecond)
+		cancel()
+		if errors.Is(err, errHeld) != tc.held || (err != nil) != tc.held {
+			t.Errorf("%s: %v", name, err)
 		}
+	}
+	// A command that does not end is stopped.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	from := time.Now()
+	if err := passGate(ctx, []string{"sleep", "60"}, gate, time.Millisecond); !errors.Is(err, errHeld) || time.Since(from) > 30*time.Second {
+		t.Errorf("a command that hangs: %v after %s", err, time.Since(from))
+	}
+}
+
+// The log says a thing once while it stays the same.
+func TestLogCarryOn(t *testing.T) {
+	dir := t.TempDir()
+	for _, text := range []string{"a\nb", "a\nb", "c", "a\nb"} {
+		logCarryOn(dir, errors.New(text), time.Unix(0, 0).UTC())
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "logs", "carry-on.log"))
+	if want := "1970-01-01T00:00:00Z a; b\n1970-01-01T00:00:00Z c\n1970-01-01T00:00:00Z a; b\n"; string(got) != want {
+		t.Errorf("log = %q, want %q", got, want)
 	}
 }
 
@@ -87,6 +113,19 @@ func TestItemWorkInDocket(t *testing.T) {
 		got := work(name)
 		if got.Front != want.Front || (want.Rests == "") != (got.Rests == "") || !strings.Contains(got.Rests, want.Rests) {
 			t.Errorf("%s: %+v, want %+v", name, got, want)
+		}
+	}
+	// An item that cannot be read holds back its own sessions, and those of
+	// an item that is not found, whose old name it may have.
+	if err := os.WriteFile(filepath.Join(dir, "items", "back", "item.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if work, err = itemWorkInDocket(); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]bool{"front": false, "before": false, "back": true, "unknown": true} {
+		if got := work(name); (got.Problem != nil) != bad || (got.Rests != "") != bad {
+			t.Errorf("with one unreadable, %s: %+v", name, got)
 		}
 	}
 }

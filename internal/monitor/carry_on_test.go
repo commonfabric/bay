@@ -1,6 +1,8 @@
 package monitor
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,5 +31,18 @@ func TestCarryOnDue(t *testing.T) {
 		if got := m.carryOnDue(tc.panes, t0.Add(tc.after)); got != tc.want {
 			t.Errorf("after %s with %d panes: %v, want %v", tc.after, len(tc.panes), got, tc.want)
 		}
+	}
+}
+
+// The log says why stopped panes are not carried on when that changes.
+func TestLogChange(t *testing.T) {
+	var out strings.Builder
+	m := &Monitor{log: &out}
+	wait := errors.New("4 wait")
+	for _, err := range []error{nil, wait, wait, nil, nil} {
+		m.logChange(&m.carryOnHeld, "automatic carry-on", err)
+	}
+	if got := out.String(); strings.Count(got, "\n") != 2 || strings.Count(got, "automatic carry-on: 4 wait") != 1 || !strings.Contains(got, "works again") {
+		t.Errorf("log = %q", got)
 	}
 }

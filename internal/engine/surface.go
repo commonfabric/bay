@@ -162,6 +162,9 @@ type SurfaceAddOptions struct {
 	background bool
 }
 
+// errNotSaved means that bay's record could not be written.
+var errNotSaved = errors.New("bay's record cannot be saved")
+
 // SurfaceAdd adds a new surface to a bay.
 func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	dockName := opts.DockName
@@ -359,10 +362,10 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	surface.Tmux.SplitFrom = splitFromSurface
 	surface.Tmux.SplitDir = splitDir
 
-	err = e.withDock(dockName, func(m *manifest.Manifest) error {
+	var refused error
+	record := func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
-			rollbackSurface()
 			return fmt.Errorf("unknown dock %q", dockName)
 		}
 		bay := dock.FindBayByID(bayID)
@@ -371,30 +374,25 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 				var err error
 				bay, err = ensureHomeBay(dock)
 				if err != nil {
-					rollbackSurface()
 					return err
 				}
 			} else {
-				rollbackSurface()
 				return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 			}
 		} else if manifest.IsReservedBayID(bayID) {
 			if err := validateResolvableHome(dock); err != nil {
-				rollbackSurface()
 				return err
 			}
 		}
 
 		if opts.carry != nil {
 			if err := opts.carry.handOver(bay, &surface); err != nil {
-				rollbackSurface()
 				return err
 			}
 		}
 		surface.Name = uniqueSurfaceName(bay, name)
 		id, err := bay.AddSurface(surface)
 		if err != nil {
-			rollbackSurface()
 			return err
 		}
 		surface.ID = id
@@ -406,8 +404,17 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		// clearly wants this bay to live.
 		bay.PendingCloseAt = 0
 		return nil
+	}
+	err = e.withDock(dockName, func(m *manifest.Manifest) error {
+		refused = record(m)
+		return refused
 	})
 	if err != nil {
+		// Nothing records the pane, so it does not stay.
+		rollbackSurface()
+		if refused == nil {
+			return fmt.Errorf("%w: %w", errNotSaved, err)
+		}
 		return err
 	}
 

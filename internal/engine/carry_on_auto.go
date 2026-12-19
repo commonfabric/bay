@@ -3,7 +3,9 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
@@ -32,6 +34,9 @@ type ItemWork struct {
 	// Rests says why the item's sessions are left alone, such as "its item
 	// is paused". Empty when they are not.
 	Rests string
+	// Problem is why the item cannot be read. Its sessions are then left
+	// alone.
+	Problem error
 }
 
 // StoppedPane is a Claude pane that bay can carry on without being asked.
@@ -60,17 +65,22 @@ type AutoCarryOn struct {
 
 // StoppedPanes returns the panes that CarryOnStopped would carry on, by the
 // newest saved list of what runs in each pane. It is empty when the config
-// turns that off or names no second Claude login, and while
-// maxWaitingCarryOns hand-overs wait for an answer.
+// turns that off or names no second Claude login. The error says why panes
+// that are stopped are missing from the result: maxWaitingCarryOns
+// hand-overs wait for an answer, or a docket item cannot be read.
 func (e *Engine) StoppedPanes(now time.Time) ([]StoppedPane, error) {
 	if e.Running == nil || !e.carriesOnByItself() {
 		return nil, nil
 	}
 	m, err := e.LoadManifest()
-	if err != nil || waitingCarryOns(m) >= maxWaitingCarryOns {
+	if err != nil {
 		return nil, err
 	}
-	return e.stoppedPanes(m, e.Running(), now)
+	panes, err := e.stoppedPanes(m, e.Running(), now)
+	if waiting := waitingCarryOns(m); len(panes) > 0 && len(waiting) >= maxWaitingCarryOns {
+		return nil, errors.Join(err, fmt.Errorf("%w, so no more are carried on: %s", errCarryOnsWait, strings.Join(waiting, ", ")))
+	}
+	return panes, err
 }
 
 func (e *Engine) carriesOnByItself() bool {
@@ -85,23 +95,23 @@ func (e *Engine) itemWork() (func(string) ItemWork, error) {
 	return e.ItemWork()
 }
 
-// waitingCarryOns counts the panes in which Claude asks whether to go on
-// with a conversation from another login.
-func waitingCarryOns(m *manifest.Manifest) int {
-	n := 0
+// waitingCarryOns names the panes, as dock/bay:pane, in which Claude asks
+// whether to go on with a conversation from another login.
+func waitingCarryOns(m *manifest.Manifest) []string {
+	var waiting []string
 	for i := range m.Docks {
 		for j := range m.Docks[i].Bays {
 			bay := &m.Docks[i].Bays[j]
-			asking := map[int]bool{}
 			for k := range bay.Surfaces {
-				if s := &bay.Surfaces[k]; s.CarriedOn != nil && s.CarriedOn.LeftOpen == "" && bay.CarriedOnIn(s) != nil {
-					asking[s.CarriedOn.Surface] = true
+				s := &bay.Surfaces[k]
+				if next := bay.CarriedOnIn(s); next != nil && s.CarriedOn.LeftOpen == "" {
+					waiting = append(waiting, m.Docks[i].Name+"/"+bay.ID+":"+next.Name)
 				}
 			}
-			n += len(asking)
 		}
 	}
-	return n
+	slices.Sort(waiting)
+	return slices.Compact(waiting)
 }
 
 // leftAlone says why bay does not carry on, without being asked, the
@@ -133,9 +143,10 @@ func leftAlone(bay *manifest.Bay, s *manifest.Surface, a *running.Agent, limit *
 // stoppedPanes returns the Claude panes that list shows to be stopped at a
 // usage limit, without those that leftAlone names a reason for. The panes
 // of front items come first, and of two that are alike the one that stopped
-// first.
+// first. An error that comes with panes says which items cannot be read.
 func (e *Engine) stoppedPanes(m *manifest.Manifest, list *running.List, now time.Time) ([]StoppedPane, error) {
 	var stopped []StoppedPane
+	problems := map[string]error{} // by item
 	items := func(string) ItemWork { return ItemWork{} }
 	read := false
 	for i := range m.Docks {
@@ -160,6 +171,11 @@ func (e *Engine) stoppedPanes(m *manifest.Manifest, list *running.List, now time
 					read = true
 				}
 				if leftAlone(bay, s, a, limit, items, now) != "" {
+					if bay.Item != "" {
+						if err := items(bay.Item).Problem; err != nil {
+							problems[bay.Item] = fmt.Errorf("the sessions of %s are not carried on: %w", bay.Item, err)
+						}
+					}
 					continue
 				}
 				stopped = append(stopped, StoppedPane{
@@ -178,7 +194,11 @@ func (e *Engine) stoppedPanes(m *manifest.Manifest, list *running.List, now time
 		}
 		return a.Notice.Compare(b.Notice)
 	})
-	return stopped, nil
+	var errs []error
+	for _, item := range slices.Sorted(maps.Keys(problems)) {
+		errs = append(errs, problems[item])
+	}
+	return stopped, errors.Join(errs...)
 }
 
 // CarryOnStopped carries on each Claude pane that is stopped at a usage
@@ -186,7 +206,7 @@ func (e *Engine) stoppedPanes(m *manifest.Manifest, list *running.List, now time
 // new panes. It calls gate before each one, and stops at the error of gate,
 // and when maxWaitingCarryOns hand-overs wait for an answer. A pane that
 // cannot be carried on now, such as when no login has quota to spare, is
-// left for a later call.
+// left for a later call. It also stops when bay's record cannot be saved.
 func (e *Engine) CarryOnStopped(now time.Time, gate func() error) ([]AutoCarryOn, error) {
 	if !e.carriesOnByItself() {
 		return nil, nil
@@ -199,10 +219,7 @@ func (e *Engine) CarryOnStopped(now time.Time, gate func() error) ([]AutoCarryOn
 	if list == nil {
 		return nil, fmt.Errorf("bay cannot make a list of what runs in each pane now")
 	}
-	panes, err := e.stoppedPanes(m, list, now)
-	if err != nil {
-		return nil, err
-	}
+	panes, problem := e.stoppedPanes(m, list, now)
 	began := time.Now()
 	var done []AutoCarryOn
 	noLogin := map[string]bool{} // the logins whose conversations no other login can take now
@@ -211,12 +228,12 @@ func (e *Engine) CarryOnStopped(now time.Time, gate func() error) ([]AutoCarryOn
 			continue
 		}
 		if m, err := e.LoadManifest(); err != nil {
-			return done, err
-		} else if waitingCarryOns(m) >= maxWaitingCarryOns {
+			return done, errors.Join(problem, err)
+		} else if len(waitingCarryOns(m)) >= maxWaitingCarryOns {
 			break
 		}
 		if err := gate(); err != nil {
-			return done, err
+			return done, errors.Join(problem, err)
 		}
 		a := AutoCarryOn{StoppedPane: p}
 		a.Result, a.Err = e.SurfaceCarryOn(CarryOnOptions{
@@ -233,6 +250,9 @@ func (e *Engine) CarryOnStopped(now time.Time, gate func() error) ([]AutoCarryOn
 			}
 		}
 		done = append(done, a)
+		if errors.Is(a.Err, errNotSaved) {
+			break
+		}
 	}
-	return done, nil
+	return done, problem
 }

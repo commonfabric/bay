@@ -97,7 +97,7 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 	}
 	if !started {
 		if err := e.takeBack(opts.Dock, opts.Bay, c.from); err != nil {
-			return nil, fmt.Errorf("the new pane's Claude did not start under %s; the stopped pane %s was not given its name back: %w", res.LoginName(), c.stopped, err)
+			return nil, fmt.Errorf("the new pane's Claude did not start under %s; the stopped pane %s was not given its name back: %w: %w", res.LoginName(), c.stopped, errNotSaved, err)
 		}
 		return nil, fmt.Errorf("the new pane's Claude did not start under %s, or ended at once; the pane %s is left as it was", res.LoginName(), c.name)
 	}
@@ -143,7 +143,7 @@ func (e *Engine) beginCarryOn(opts CarryOnOptions) (*carrying, *CarryOnResult, e
 		return nil, nil, fmt.Errorf("the conversation in %q is not stopped at a usage limit; --force carries it on all the same", s.Name)
 	}
 	if opts.automatic {
-		if waitingCarryOns(m) >= maxWaitingCarryOns {
+		if len(waitingCarryOns(m)) >= maxWaitingCarryOns {
 			return nil, nil, errCarryOnsWait
 		}
 		items, err := e.itemWork()

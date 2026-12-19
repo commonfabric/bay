@@ -642,7 +642,7 @@ func TestCarryOnStopped_Burst(t *testing.T) {
 	if more, err := eng.CarryOnStopped(carryOnNow, open); err != nil || len(more) != 0 {
 		t.Errorf("while all wait: %+v, %v", more, err)
 	}
-	if panes, err := eng.StoppedPanes(carryOnNow); err != nil || len(panes) != 0 {
+	if panes, err := eng.StoppedPanes(carryOnNow); !errors.Is(err, errCarryOnsWait) || !strings.Contains(err.Error(), "labs/"+last+":") || len(panes) != 0 {
 		t.Errorf("while all wait, the monitor sees %+v, %v", panes, err)
 	}
 	// Under the lock the number is checked too.
@@ -671,6 +671,75 @@ func TestCarryOnStopped_Held(t *testing.T) {
 	if done, err := eng.CarryOnStopped(carryOnNow, open); !errors.Is(err, held) || len(done) != 0 {
 		t.Errorf("docket: %+v, %v", done, err)
 	}
+}
+
+// An item that cannot be read holds back its own sessions, and the error
+// names it.
+func TestCarryOnStopped_UnreadableItem(t *testing.T) {
+	eng, bay, file, second := carryOnBay(t, limitLine)
+	hasQuota(eng, second, 10, 0)
+	ids := stoppedBays(t, eng, bay, file, 1)
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		m.FindDock("labs").FindBayByID(ids[0]).Item = "broken"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bad := errors.New("not JSON")
+	eng.ItemWork = func() (func(string) ItemWork, error) {
+		return func(string) ItemWork { return ItemWork{Rests: "its item cannot be read", Problem: bad} }, nil
+	}
+	done, err := eng.CarryOnStopped(carryOnNow, open)
+	if !errors.Is(err, bad) || !strings.Contains(err.Error(), "broken") || len(done) != 1 || done[0].Bay != ids[1] || done[0].Err != nil {
+		t.Errorf("done = %+v, %v", done, err)
+	}
+}
+
+// When bay's record cannot be saved, the new pane is closed, the copy is
+// removed, and the run ends.
+func TestCarryOnStopped_NotSaved(t *testing.T) {
+	eng, bay, file, second := carryOnBay(t, limitLine)
+	hasQuota(eng, second, 10, 0)
+	stoppedBays(t, eng, bay, file, 2)
+	mock := eng.Tmux.(*tmux.Mock)
+	data := filepath.Dir(eng.manifestPath)
+	setMode := func(mode os.FileMode) {
+		if err := filepath.WalkDir(data, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				err = os.Chmod(path, mode)
+			}
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { setMode(0o755) })
+	var opened []string
+	eng.Tmux = splitThen{mock, func(pane string) { opened = append(opened, pane); setMode(0o555) }}
+	done, err := eng.CarryOnStopped(carryOnNow, open)
+	if err != nil || len(done) != 1 || !errors.Is(done[0].Err, errNotSaved) || done[0].Began || len(opened) != 1 {
+		t.Fatalf("done = %+v, %v; opened %v", done, err, opened)
+	}
+	if there, _ := mock.PaneExists(opened[0]); there {
+		t.Error("the new pane stays open")
+	}
+	if left, _ := filepath.Glob(filepath.Join(second, "projects", "-repo-b1", "*")); len(left) != 0 {
+		t.Errorf("copies left: %v", left)
+	}
+}
+
+// splitThen is a tmux that calls then with each pane it split off.
+type splitThen struct {
+	tmux.Interface
+	then func(pane string)
+}
+
+func (s splitThen) SplitWindowOf(o tmux.Owner, window, pane, dir, cwd string, before, background bool) (string, error) {
+	made, err := s.Interface.SplitWindowOf(o, window, pane, dir, cwd, before, background)
+	if err == nil {
+		s.then(made)
+	}
+	return made, err
 }
 
 // A session that works, or has shells in the background, is left alone.

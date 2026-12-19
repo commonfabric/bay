@@ -1030,7 +1030,10 @@ go before others. Before each one, bay runs the `gate` command of the
 `[recover]` section, when it is set, and waits up to 5 minutes for it.
 Bay uses only a login with a quota reading less than an hour old that is
 less than 90% used. When none has one, or the gate holds, it tries again
-10 minutes later.
+10 minutes later. `monitor.log` in bay's data folder says when 4 sessions
+wait and others are held back by that, and names them, and when a docket
+item cannot be read; the sessions of that item are then left alone.
+`logs/carry-on.log` there says why a session could not be carried on.
 
 Bay leaves these alone: a session that stopped more than 24 hours ago, or
 that still works in the background; a bay that is closing or whose state

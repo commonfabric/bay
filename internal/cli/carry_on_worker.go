@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,37 +34,71 @@ func newCarryOnWorkerCmd() *cobra.Command {
 			if testing.Testing() || (!usesOwnState() && os.Getenv("DOCKET_STATE") == "") {
 				docketRun = nil
 			}
-			pass := func() error { return passGate(eng.Config.Recover.Gate, gate, time.Sleep) }
-			return carryOnStopped(eng, pass, docketRun, saveRunning, time.Now())
+			ctx, cancel := context.WithTimeout(context.Background(), gateWait)
+			defer cancel()
+			pass := func() error { return passGate(ctx, eng.Config.Recover.Gate, gate, gateRetry) }
+			err = carryOnStopped(eng, pass, docketRun, saveRunning, time.Now())
+			if err != nil {
+				logCarryOn(bayPaths().DataDir, err, time.Now())
+			}
+			return err
 		},
 	}
 }
 
-// gateWait is how long a carry-on waits for the gate command to let it
-// start a session. It is shorter than the time after which the monitor
+// gateWait is how long after its start a worker still waits for the gate
+// command to let it start a session. It is shorter than the time after which the monitor
 // starts the next worker.
 const gateWait = 5 * time.Minute
 
 // passGate runs the gate command that bay recover uses, again after each
-// gateRetry, until it exits 0. It returns errHeld when the command has not
-// let the session start within gateWait. As in recovery, a command that
-// cannot be run holds nothing.
-func passGate(command []string, gate func(context.Context, []string) error, sleep func(time.Duration)) error {
-	for waited := time.Duration(0); ; waited += gateRetry {
-		err := gate(context.Background(), command)
-		if !errors.Is(err, errHeld) {
+// retry, until it exits 0. It returns errHeld when the command has not let
+// the session start by the end of ctx, also when the command does not end.
+// As in recovery, a command that cannot be run holds nothing.
+func passGate(ctx context.Context, command []string, gate func(context.Context, []string) error, retry time.Duration) error {
+	if len(command) == 0 {
+		return nil
+	}
+	for {
+		err := gate(ctx, command)
+		switch {
+		case err == nil:
+			return nil
+		case ctx.Err() != nil:
+			return fmt.Errorf("%w: %s did not let the next session start in time", errHeld, command[0])
+		case !errors.Is(err, errHeld):
 			return nil
 		}
-		if waited >= gateWait {
-			return err
+		select {
+		case <-ctx.Done():
+		case <-time.After(retry):
 		}
-		sleep(gateRetry)
 	}
+}
+
+// logCarryOn adds err to logs/carry-on.log in the data folder, unless it is
+// what the last line says.
+func logCarryOn(dataDir string, err error, now time.Time) {
+	path := filepath.Join(dataDir, "logs", "carry-on.log")
+	text := strings.ReplaceAll(err.Error(), "\n", "; ")
+	old, _ := os.ReadFile(path)
+	if strings.HasSuffix(string(old), " "+text+"\n") {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(path), 0o755) != nil {
+		return
+	}
+	f, openErr := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if openErr != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s %s\n", now.Format(time.RFC3339), text)
 }
 
 // itemWorkInDocket reads docket's items for engine.Engine.ItemWork. An item
 // that docket does not have may be another docket's, and holds nothing
-// back.
+// back. An item that cannot be read holds back its own sessions only.
 func itemWorkInDocket() (func(string) engine.ItemWork, error) {
 	stateDir, err := docket.StateDir()
 	if err != nil {
@@ -72,17 +107,23 @@ func itemWorkInDocket() (func(string) engine.ItemWork, error) {
 	if _, err := os.Stat(filepath.Join(stateDir, "items")); errors.Is(err, fs.ErrNotExist) {
 		return func(string) engine.ItemWork { return engine.ItemWork{} }, nil
 	}
-	items, err := docket.LoadItems(stateDir)
+	items, unreadable, err := docket.LoadReadableItems(stateDir)
 	if err != nil {
 		return nil, err
 	}
 	renames := docket.Renames(items)
 	return func(name string) engine.ItemWork {
 		item, ok := items[docket.Renamed(name, renames)]
-		if !ok {
-			return engine.ItemWork{}
+		switch err := unreadable[name]; {
+		case ok:
+			return itemWork(item)
+		case err != nil:
+			return engine.ItemWork{Rests: "its item cannot be read", Problem: err}
+		case len(unreadable) > 0:
+			// The name can be an old one of an item that cannot be read.
+			return engine.ItemWork{Rests: "its item is not found", Problem: errors.New("docket has no such item among those it can read")}
 		}
-		return itemWork(item)
+		return engine.ItemWork{}
 	}, nil
 }
 
@@ -100,10 +141,10 @@ func itemWork(item docket.Item) engine.ItemWork {
 	return w
 }
 
-// carryOnStopped carries on the stopped sessions, each after pass lets it. For each new pane it
-// opened, it writes a line to the History of the item that the bay works on,
-// with docketRun; nil writes none. save saves a new list of what runs in each
-// pane, because the panes have new names.
+// carryOnStopped carries on the stopped sessions, each after pass lets it.
+// For each new pane it opened, it writes a line to the History of the item
+// that the bay works on, with docketRun; nil writes none. save saves a new
+// list of what runs in each pane, because the panes have new names.
 func carryOnStopped(eng *engine.Engine, pass func() error, docketRun func(args ...string) (string, error), save func(time.Time) (string, error), now time.Time) error {
 	done, err := eng.CarryOnStopped(now, pass)
 	errs := []error{err}
