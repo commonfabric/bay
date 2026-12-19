@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -346,6 +347,86 @@ func TestStartOf_SharesMemory(t *testing.T) {
 		}
 		if !strings.Contains(start.Command, `--settings '{"autoMemoryDirectory":"/main/memory"}'`) {
 			t.Errorf("%s: %q", name, start.Command)
+		}
+	}
+}
+
+// A resumed conversation shares the memories of the login the list
+// names, in the folder it ran in, whatever the pane's account.
+func TestStartOf_SharesTheListsLoginMemory(t *testing.T) {
+	eng, second := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var asked []string
+	eng.SharedMemory = func(login, main, cwd string) (string, error) {
+		asked = append(asked, login+" "+cwd)
+		return "/main/memory", nil
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := "claude"
+	folder := t.TempDir()
+	for _, c := range []struct {
+		name    string
+		surface manifest.Surface
+		login   string
+		want    bool
+	}{
+		{"a shell pane, second login", manifest.Surface{Name: "agent", Type: manifest.SurfaceTypeShell}, second, true},
+		{"an agent pane of second, standard login", manifest.Surface{Name: "agent", Type: manifest.SurfaceTypeAgent, Agent: &agent, Account: "second"}, filepath.Join(home, ".claude"), false},
+	} {
+		asked = nil
+		eng.RecoverFrom = &running.List{Panes: []running.Pane{{Dock: "labs", Bay: "b1", Surface: "agent",
+			Agent: &running.Agent{Program: "claude", Login: c.login, Conversation: "c", Folder: folder}}}}
+		start, err := eng.startOf("labs", &manifest.Bay{ID: "b1"}, &c.surface, "%9", "/w", m, func(string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(start.Command, `--settings '{"autoMemoryDirectory":"/main/memory"}'`); got != c.want {
+			t.Errorf("%s: %q", c.name, start.Command)
+		}
+		if c.want && (len(asked) != 1 || asked[0] != second+" "+folder) {
+			t.Errorf("%s: asked %v", c.name, asked)
+		}
+	}
+}
+
+// The desk's conversation shares its login's memories in the folder it
+// ran in; with no folder, or under a login the config does not name, it
+// shares none.
+func TestResumeCommand_SharesTheDesksLoginMemory(t *testing.T) {
+	eng, second := accountEngine(t)
+	t.Setenv("HOME", t.TempDir())
+	var asked []string
+	eng.SharedMemory = func(login, main, cwd string) (string, error) {
+		asked = append(asked, login+" "+cwd)
+		return "/main/memory", nil
+	}
+	folder := t.TempDir()
+	for _, c := range []struct {
+		name          string
+		login, folder string
+		want          bool
+	}{
+		{"second login, its folder", second, folder, true},
+		{"second login, no folder", second, "", false},
+		{"a login the config does not name", t.TempDir(), folder, false},
+	} {
+		asked = nil
+		cmd, err := eng.ResumeCommand(&running.Agent{Program: "claude", Login: c.login, Conversation: "c", Folder: c.folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(cmd, `--settings '{"autoMemoryDirectory":"/main/memory"}'`); got != c.want {
+			t.Errorf("%s: %q", c.name, cmd)
+		}
+		if want := []string{second + " " + folder}; c.want && !slices.Equal(asked, want) {
+			t.Errorf("%s: asked %v, want %v", c.name, asked, want)
+		}
+		if !c.want && len(asked) != 0 {
+			t.Errorf("%s: asked %v", c.name, asked)
 		}
 	}
 }

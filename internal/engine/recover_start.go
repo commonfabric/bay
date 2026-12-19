@@ -129,7 +129,21 @@ func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pa
 // when target is nil, with the agent's resume_args.
 func (e *Engine) agentLine(dock, agentName, account, cwd string, target *resumeTarget, m *manifest.Manifest) (string, error) {
 	agentArgs, launchArgs := e.resolvedAgentArgs(dock, agentName, m)
-	agentArgs = append(slices.Clip(agentArgs), e.loginArgs(agentName, account, cwd)...)
+	login := e.loginArgs(agentName, account, cwd)
+	if target != nil && target.login != "" {
+		// A resumed conversation shares the memories of the login and
+		// the folder it ran in, when that login is one of the config's
+		// accounts.
+		folder := cwd
+		if target.folder != "" {
+			folder = target.folder
+		}
+		login = nil
+		if name, ok := e.accountOfFolder(target.program, target.login); ok && folder != "" {
+			login = e.folderLoginArgs(agentName, target.login, name, folder)
+		}
+	}
+	agentArgs = append(slices.Clip(agentArgs), login...)
 	var cmd string
 	var err error
 	if target == nil {
@@ -163,7 +177,7 @@ func (e *Engine) ResumeCommand(a *running.Agent) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return e.agentLine("", agentName, "", "", &resumeTarget{program: a.Program, login: a.Login, id: a.Conversation}, m)
+	return e.agentLine("", agentName, "", "", &resumeTarget{program: a.Program, login: a.Login, id: a.Conversation, folder: a.Folder}, m)
 }
 
 // withLogin sets in env the variable that names program's login folder to
