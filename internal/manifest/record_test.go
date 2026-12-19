@@ -343,24 +343,38 @@ func TestRecord_ChangesAtOnce(t *testing.T) {
 
 // A dock whose removal stopped part way is gone to readers, and the next
 // change to the whole record removes the rest of its files.
-func TestRecord_RemovalStoppedPartWay(t *testing.T) {
+// A rename of a dock that stopped before whole.json was written leaves
+// the dock under its old name; the next change to the whole record
+// removes the new name's files.
+func TestRecord_RenameStoppedPartWay(t *testing.T) {
 	path := migrated(t, richManifest(), richArchive())
 	root := filepath.Join(filepath.Dir(path), RecordDir)
-	var rd recordDock
-	data, _ := os.ReadFile(filepath.Join(root, dockFile("labs")))
-	_ = json.Unmarshal(data, &rd)
-	rd.Removing = true
-	writeJSON(t, filepath.Join(root, dockFile("labs")), rd)
-	if err := os.Remove(filepath.Join(root, bayFile("labs", "w3"))); err != nil {
+	renamed, err := Load(path)
+	if err != nil {
 		t.Fatal(err)
+	}
+	renamed.FindDock("labs").Name = "lab"
+	files, err := encodeRecord(renamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel, data := range files {
+		if inDock(rel, "lab") {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, rel), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 
 	m, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.FindDock("labs") != nil {
-		t.Error("a dock being removed is read")
+	if m.FindDock("labs") == nil || m.FindDock("lab") != nil {
+		t.Errorf("docks after the stopped rename: %d, labs %v, lab %v", len(m.Docks), m.FindDock("labs") != nil, m.FindDock("lab") != nil)
 	}
 	if problems := CheckRecord(path); len(problems) == 0 {
 		t.Error("bay doctor finds nothing")
@@ -368,14 +382,69 @@ func TestRecord_RemovalStoppedPartWay(t *testing.T) {
 	if err := UpdateAll(path, func(m *Manifest) (bool, error) { return true, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, dockFile("labs"))); !os.IsNotExist(err) {
-		t.Errorf("dock.json of the removed dock: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, closedFile("labs"))); err != nil {
-		t.Errorf("the removed dock's closed bays: %v", err)
+	if _, err := os.Stat(filepath.Join(root, dockFile("lab"))); !os.IsNotExist(err) {
+		t.Errorf("dock.json of the new name: %v", err)
 	}
 	if problems := CheckRecord(path); len(problems) != 0 {
 		t.Errorf("bay doctor: %v", problems)
+	}
+}
+
+// A dock that whole.json names and that has no dock.json is an error, not
+// a dock that is gone.
+func TestRecord_MissingDockFile(t *testing.T) {
+	path := migrated(t, richManifest(), nil)
+	root := filepath.Join(filepath.Dir(path), RecordDir)
+	if err := os.Remove(filepath.Join(root, dockFile("labs"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Error("loaded a record whose dock has no dock.json")
+	}
+	if err := UpdateAll(path, func(m *Manifest) (bool, error) { return true, nil }); err == nil {
+		t.Error("changed a record whose dock has no dock.json")
+	}
+	if _, err := os.Stat(filepath.Join(root, bayFile("labs", "w3"))); err != nil {
+		t.Errorf("a bay of the dock with no dock.json: %v", err)
+	}
+}
+
+// An update that waits for manifest.json's lock while the record moves
+// makes its change in the record, and an older program's write cannot
+// undo the move.
+func TestMigrate_UpdateThatWaits(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manifest.json")
+	writeJSON(t, path, richManifest())
+	done := make(chan error, 1)
+	older := func() ([]string, error) {
+		go func() {
+			done <- LockedUpdate(path, func(m *Manifest) error {
+				m.FindDock("labs").Path = "/changed"
+				return nil
+			})
+		}()
+		time.Sleep(100 * time.Millisecond)
+		return nil, nil
+	}
+	if moved, err := Migrate(path, older); err != nil || !moved {
+		t.Fatalf("Migrate: %v, %v", moved, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.FindDock("labs").Path; got != "/changed" {
+		t.Errorf("the dock's path = %q, want the change made while the record moved", got)
+	}
+	if data, _ := os.ReadFile(path); !IsMovedNotice(data) {
+		t.Errorf("manifest.json = %.40q, want the notice", data)
+	}
+	if _, err := os.Stat(path + ".after-migration"); !os.IsNotExist(err) {
+		t.Errorf("manifest.json.after-migration: %v", err)
 	}
 }
 

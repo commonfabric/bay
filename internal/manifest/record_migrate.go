@@ -43,15 +43,12 @@ func IsMovedNotice(data []byte) bool {
 // The panes of open bays do not keep the conversation that the per-pane
 // record gave them.
 func Migrate(manifestPath string, older func() ([]string, error)) (bool, error) {
-	if HasRecord(manifestPath) {
-		return false, finishMove(manifestPath)
-	}
 	archivePath := filepath.Join(filepath.Dir(manifestPath), archiveName)
 	moved := false
 	err := withLock(manifestPath, 0, func() error {
 		return withLock(archivePath, 0, func() error {
 			if HasRecord(manifestPath) {
-				return nil
+				return finishMove(manifestPath)
 			}
 			if names, err := older(); err != nil {
 				return fmt.Errorf("finding bay programs that read manifest.json: %w", err)
@@ -62,13 +59,10 @@ func Migrate(manifestPath string, older func() ([]string, error)) (bool, error) 
 				return err
 			}
 			moved = true
-			return nil
+			return finishMove(manifestPath)
 		})
 	})
-	if err != nil {
-		return false, err
-	}
-	return moved, finishMove(manifestPath)
+	return moved, err
 }
 
 // buildRecord builds the record from manifest.json and archive.json, checks
@@ -178,7 +172,8 @@ func readOld(path string) (*Manifest, error) {
 
 // finishMove renames manifest.json and archive.json to <name>.migrated
 // and writes the notice in their place, for each that still holds a
-// record. A file that does not exist gets the notice too.
+// record. A file that does not exist gets the notice too. The caller
+// holds the locks of both files.
 func finishMove(manifestPath string) error {
 	for _, path := range []string{manifestPath, filepath.Join(filepath.Dir(manifestPath), archiveName)} {
 		data, err := os.ReadFile(path)

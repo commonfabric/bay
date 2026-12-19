@@ -27,8 +27,7 @@ const schemaJSON = `{
         "panes": "the dock's own panes, such as its editor; each as in a bay file",
         "windows": "the tmux windows of the dock's own panes; as in a bay file",
         "bays": "the ids of the dock's open bays, in order; each has a file in bays/",
-        "closed_panes": "panes closed in the last hour, newest last, that bay undo-close can bring back: closed_at, kind, surface",
-        "removing": "true while the dock is being removed: a reader treats it as gone"
+        "closed_panes": "panes closed in the last hour, newest last, that bay undo-close can bring back: closed_at, kind, surface"
       }
     },
     "docks/<dock>/bays/<id>.json": {

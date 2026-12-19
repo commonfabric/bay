@@ -2,7 +2,6 @@ package manifest
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -67,6 +66,10 @@ func ChangedAt(path string) (time.Time, error) {
 	}
 	return info.ModTime(), nil
 }
+
+// errRecordMoved means that the record moved to the record folder while
+// an update of manifest.json waited for its lock.
+var errRecordMoved = errors.New("the record moved")
 
 // HasRecord reports whether the data folder of the manifest at path keeps
 // its record in the record folder.
@@ -176,27 +179,16 @@ func inDock(rel, dock string) bool {
 
 // write makes the store's files in scope match after, given what they
 // were (before). Each file is written whole, by renaming a temporary file
-// over it. A dock that goes is first marked as being removed, so that a
-// reader treats it as gone while its files are removed. The files of a
-// dock are written before its dock.json, and whole.json last, so that a
-// file names only files that exist.
+// over it. The files of a dock are written before its dock.json, and
+// whole.json last, so that a file names only files that exist. Files that
+// go are removed after whole.json is written, so that a reader that finds
+// a dock in whole.json finds its files.
 func (s store) write(before, after recordFiles, scope func(rel string) bool) error {
 	var removedDocks []string
 	for rel := range before {
 		if scope(rel) && filepath.Base(rel) == "dock.json" {
 			if _, ok := after[rel]; !ok {
 				removedDocks = append(removedDocks, filepath.Base(filepath.Dir(rel)))
-			}
-		}
-	}
-	slices.Sort(removedDocks)
-	for _, dock := range removedDocks {
-		var rd recordDock
-		if err := json.Unmarshal(before[dockFile(dock)], &rd); err == nil && !rd.Removing {
-			rd.Removing = true
-			data, _ := json.MarshalIndent(rd, "", "  ")
-			if err := s.writeFile(dockFile(dock), append(data, '\n')); err != nil {
-				return err
 			}
 		}
 	}
@@ -427,7 +419,8 @@ func (s store) withItems(fn func() error) error {
 }
 
 // save writes the files of m that are in scope and differ from before,
-// after a copy of the whole record is kept in the backups folder.
+// after a copy of the whole record as it was before is kept in the
+// backups folder.
 func (s store) save(path string, m *Manifest, before recordFiles, scope func(rel string) bool) error {
 	for i := range m.Docks {
 		AssignBayIDs(&m.Docks[i])
@@ -438,7 +431,7 @@ func (s store) save(path string, m *Manifest, before recordFiles, scope func(rel
 		return err
 	}
 	if !s.closed {
-		backupRecordIfNeeded(path, m)
+		backupRecordIfNeeded(path, func() (*Manifest, error) { return decodeRecord(before) })
 	}
 	return s.write(before, after, scope)
 }
@@ -452,7 +445,12 @@ func loadStore(path string) (*Manifest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading manifest: %w", err)
 		}
-		return Parse(data)
+		if !IsMovedNotice(data) {
+			return Parse(data)
+		}
+		if s = storeFor(path); s.root == "" {
+			return nil, fmt.Errorf("%s says the record moved, but %s has no %s", path, RecordDir, SchemaFile)
+		}
 	}
 	m, _, err := s.load()
 	return m, err
