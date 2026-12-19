@@ -344,7 +344,9 @@ func runStatus(name string, closing bool) error {
 				if err != nil {
 					view.SetNotice("docket " + req.Args[0] + ": " + out)
 				} else if req.Tell {
-					view.SetNotice(tellSession(tellBay(req.Entry), tellLine(req.Entry, tellVerb(req.Args)), findSessionPane, realTmux))
+					view.SetNotice(tellEntry(req.Entry, req.Args, runDocket, func(ref, line string) string {
+						return tellSession(ref, line, findSessionPane, realTmux)
+					}))
 				} else if req.Done != "" {
 					view.SetNotice(req.Done)
 				}

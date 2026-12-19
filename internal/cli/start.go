@@ -344,13 +344,20 @@ func startedBay(output string) string {
 	return ""
 }
 
+// followStep tells an agent to run docket follow on its item, which ends
+// when there is something to tell and so wakes the session.
+func followStep(item string) string {
+	return fmt.Sprintf("Run `docket follow %s` as a background command, and run it again each time it ends: "+
+		"it prints what Mike or another session did to the item, or to a question its record points to, and ends. ", item)
+}
+
 // startPrompt is the first instruction of the agent started on an item.
 func startPrompt(item string) string {
 	return fmt.Sprintf("Take over the docket item %s. Run `docket show %s` and start from its record: "+
 		"State says where the work stands, History how it got there, and Handoff what an earlier session or conversation left for you, if there was one. "+
-		"Say in a few lines where it stands, then continue the work. "+
+		"%sSay in a few lines where it stands, then continue the work. "+
 		"Make ordinary decisions yourself and record the questionable ones with `docket decided`. "+
-		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item)
+		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item, followStep(item))
 }
 
 // areaRoleFile is the role every area's session follows.
@@ -362,7 +369,7 @@ const areaRoleFile = "~/.config/agent-instructions/area-session.md"
 func areaPrompt(area, message, from string) string {
 	text := fmt.Sprintf("You are the session of the docket area %s. Read %s and follow it. "+
 		"Run `docket show %s` and `docket reports %s` (a docket without the reports command has no reports to show), "+
-		"and start from the area's record. ", area, areaRoleFile, area, area)
+		"and start from the area's record. ", area, areaRoleFile, area, area) + followStep(area)
 	switch {
 	case message == "":
 		return text + "Then say in a few lines where the area stands and what waits on Mike."

@@ -1869,8 +1869,12 @@ Keys on a status page:
 `bay docket status <item> --closing` shows what closing an item would
 ignore: its open questions and trials in full.
 
-After an answer, a trial's acceptance or change, or a reversal, the page
-tells the session that has to act on it. It finds the Claude session in
+After an answer, a trial's acceptance or change, or a reversal, the
+session that has to act on it is told. A session that runs `docket follow
+<item>` is told by that command, about a minute later, and the page types
+nothing: it says at its foot that the session follows the item. `bay start`
+tells each new session to run it. For a session that does not, the page
+tells it. It finds the Claude session in
 the bay the entry came from, or in the item's bay when the entry records
 none and the item has exactly one, as `bay who` does, and types one line into
 it, such as `docket: restart q1 was answered on the status page. Run
