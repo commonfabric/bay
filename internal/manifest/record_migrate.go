@@ -40,8 +40,6 @@ func IsMovedNotice(data []byte) bool {
 // when what it reads differs from what manifest.json and archive.json
 // held. Only then does it put the record in place, rename each JSON file
 // to <name>.migrated, and write in its place a notice that is not JSON.
-// The panes of open bays do not keep the conversation that the per-pane
-// record gave them.
 func Migrate(manifestPath string, older func() ([]string, error)) (bool, error) {
 	archivePath := filepath.Join(filepath.Dir(manifestPath), archiveName)
 	moved := false
@@ -71,17 +69,6 @@ func buildRecord(manifestPath, archivePath string) error {
 	open, err := readOld(manifestPath)
 	if err != nil {
 		return err
-	}
-	// An open bay's panes may hold the conversation of the per-pane
-	// record that came before the list of what runs in each pane. Only a
-	// closed bay keeps a conversation: closing a bay records it from the
-	// list.
-	for i := range open.Docks {
-		for j := range open.Docks[i].Bays {
-			for k := range open.Docks[i].Bays[j].Surfaces {
-				open.Docks[i].Bays[j].Surfaces[k].Conversation = nil
-			}
-		}
 	}
 	closed, err := readOld(archivePath)
 	if err != nil {
