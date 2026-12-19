@@ -4,9 +4,11 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
@@ -249,7 +251,7 @@ func TestChooseAccount(t *testing.T) {
 	if got := agentSurface(t, eng, bay.ID).Account; got != "second" {
 		t.Errorf("surface account = %q, want second", got)
 	}
-	want := []quota.Candidate{{Login: home + "/.claude"}, {Account: "second", Login: dir}}
+	want := []quota.Candidate{{Program: "claude", Login: home + "/.claude"}, {Program: "claude", Account: "second", Login: dir}}
 	if len(logins.calls) != 1 || !slices.Equal(logins.calls[0], want) {
 		t.Errorf("candidates = %+v, want %+v", logins.calls, want)
 	}
@@ -298,5 +300,179 @@ func TestLoginArgsShareMemory(t *testing.T) {
 	}
 	if args := eng.loginArgs("claude", "", "/x"); args != nil {
 		t.Errorf("default login args = %v, want none", args)
+	}
+}
+
+type readingLogins struct {
+	byLogin map[string]quota.Reading
+	calls   [][]quota.Candidate
+}
+
+func (r *readingLogins) Choose(_ context.Context, cands []quota.Candidate) (quota.Choice, bool) {
+	r.calls = append(r.calls, cands)
+	bestIdx := -1
+	for i, c := range cands {
+		rd, ok := r.byLogin[c.Login]
+		if !ok {
+			continue
+		}
+		if bestIdx < 0 || rd.UsedPercent < r.byLogin[cands[bestIdx].Login].UsedPercent {
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return quota.Choice{}, false
+	}
+	c := cands[bestIdx]
+	return quota.Choice{Candidate: c, Reading: r.byLogin[c.Login]}, true
+}
+
+func TestChooseAgentFallback(t *testing.T) {
+	eng, secondDir := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, d := range []string{".claude", ".codex", ".codex2", ".gemini/antigravity-cli"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.Config.DefaultAgent = "claude"
+	eng.Config.FallbackAgents = []string{"codex", "antigravity"}
+	eng.Config.Accounts["codex2"] = config.AccountConfig{Program: "codex", ConfigDir: "~/.codex2"}
+	eng.Stderr = io.Discard
+
+	future := time.Now().Add(48 * time.Hour)
+	claudeMain := filepath.Join(home, ".claude")
+	codexMain := filepath.Join(home, ".codex")
+	codexSecond := filepath.Join(home, ".codex2")
+
+	// All Claude logins at >= 90%: implicit agent falls back to codex and picks
+	// the codex login with lower usage.
+	logins := &readingLogins{byLogin: map[string]quota.Reading{
+		claudeMain:  {Program: "claude", Login: claudeMain, UsedPercent: 100, ResetsAt: future},
+		secondDir:   {Program: "claude", Login: secondDir, UsedPercent: 95, ResetsAt: future},
+		codexMain:   {Program: "codex", Login: codexMain, UsedPercent: 80, ResetsAt: future},
+		codexSecond: {Program: "codex", Login: codexSecond, UsedPercent: 10, ResetsAt: future},
+	}}
+	eng.Logins = logins
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := agentSurface(t, eng, bay.ID)
+	if s.Agent == nil || *s.Agent != "codex" || s.Account != "codex2" {
+		t.Errorf("fallback surface = agent %v account %q, want codex/codex2", s.Agent, s.Account)
+	}
+
+	// Explicit --agent claude stays on least-used Claude login instead of falling back.
+	bay2, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2 := agentSurface(t, eng, bay2.ID)
+	if s2.Agent == nil || *s2.Agent != "claude" || s2.Account != "second" {
+		t.Errorf("explicit agent surface = agent %v account %q, want claude/second", s2.Agent, s2.Account)
+	}
+
+	// Disabled fallback_agents stays on Claude.
+	eng.Config.FallbackAgents = []string{}
+	bay3, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3 := agentSurface(t, eng, bay3.ID)
+	if s3.Agent == nil || *s3.Agent != "claude" || s3.Account != "second" {
+		t.Errorf("disabled fallback surface = agent %v account %q, want claude/second", s3.Agent, s3.Account)
+	}
+
+	// Custom agent with no readable logins never falls back even when
+	// fallback_agents is configured.
+	eng.Config.Agents["pi"] = config.AgentConfig{Command: "pi"}
+	eng.Config.Docks["labs"] = config.DockConfig{Agent: "pi"}
+	eng.Config.FallbackAgents = []string{"codex"}
+	logins.calls = nil
+	bay4, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s4 := agentSurface(t, eng, bay4.ID)
+	if s4.Agent == nil || *s4.Agent != "pi" || s4.Account != "" || len(logins.calls) != 0 {
+		t.Errorf("custom agent = %v/%q calls=%d, want pi/\"\" with 0 calls", s4.Agent, s4.Account, len(logins.calls))
+	}
+
+	// SurfaceAdd rejects an unknown agent before reaching fallback logic.
+	if err := eng.SurfaceAdd(SurfaceAddOptions{
+		DockName: "labs", BayName: bay4.ID, Type: manifest.SurfaceTypeAgent,
+		Name: "bad", Agent: "no-such-agent", AllowFallback: true, SplitDir: "v",
+	}); err == nil || !strings.Contains(err.Error(), "unknown agent") {
+		t.Errorf("unknown agent SurfaceAdd err = %v, want unknown agent", err)
+	}
+}
+
+func TestChooseAccount_SingleConfiguredAccountKeepsDefaultEnv(t *testing.T) {
+	eng, _ := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home) // no ~/.claude, so only the single configured account exists
+	logins := &fakeLogins{pick: "second"}
+	eng.Logins = logins
+	eng.Stderr = io.Discard
+
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := agentSurface(t, eng, bay.ID).Account; got != "" {
+		t.Errorf("single configured account = %q, want empty", got)
+	}
+	if len(logins.calls) != 0 {
+		t.Errorf("single login without fallback called chooser: %+v", logins.calls)
+	}
+}
+
+// Fallback to a program whose only login is a configured account (no default
+// folder) keeps that account so CODEX_HOME is set for the launched agent.
+func TestChooseAgentFallback_SingleConfiguredFallbackAccountKept(t *testing.T) {
+	eng, secondDir := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	codexWork := filepath.Join(home, ".codex-work")
+	for _, d := range []string{filepath.Join(home, ".claude"), codexWork} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.Config.FallbackAgents = []string{"codex"}
+	eng.Config.Accounts["cx"] = config.AccountConfig{Program: "codex", ConfigDir: "~/.codex-work"}
+	eng.Stderr = io.Discard
+
+	future := time.Now().Add(48 * time.Hour)
+	claudeMain := filepath.Join(home, ".claude")
+	eng.Logins = &readingLogins{byLogin: map[string]quota.Reading{
+		claudeMain: {Program: "claude", Login: claudeMain, UsedPercent: 100, ResetsAt: future},
+		secondDir:  {Program: "claude", Login: secondDir, UsedPercent: 95, ResetsAt: future},
+		codexWork:  {Program: "codex", Login: codexWork, UsedPercent: 10, ResetsAt: future},
+	}}
+
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := agentSurface(t, eng, bay.ID)
+	if s.Agent == nil || *s.Agent != "codex" || s.Account != "cx" {
+		t.Fatalf("fallback surface = agent %v account %q, want codex/cx", s.Agent, s.Account)
+	}
+	foundEnv := false
+	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+		if c.Method != "RespawnPane" || len(c.Args) < 4 {
+			continue
+		}
+		for _, env := range c.Args[3:] {
+			if env == "CODEX_HOME="+codexWork {
+				foundEnv = true
+			}
+		}
+	}
+	if !foundEnv {
+		t.Errorf("fallback codex launch missing CODEX_HOME=%s; calls=%+v", codexWork, eng.Tmux.(*tmux.Mock).Calls)
 	}
 }
