@@ -157,6 +157,9 @@ type SurfaceAddOptions struct {
 	// carry, when not nil, starts the agent on a copy of the conversation
 	// of another pane of the bay, beside that pane.
 	carry *carrying
+	// background opens the pane without making it, or its window, the one
+	// that the person types in.
+	background bool
 }
 
 // SurfaceAdd adds a new surface to a bay.
@@ -272,7 +275,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	if tmuxWindowID != "" && (splitDir != "" || splitBefore) {
 		// Split an existing window. The surface gets a window of its own
 		// when nothing shows the pane to split to be the bay's.
-		newPaneID, splitErr := e.Tmux.SplitWindowOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore)
+		newPaneID, splitErr := e.Tmux.SplitWindowOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore, opts.background)
 		switch {
 		case errors.Is(splitErr, tmux.ErrNotOwner):
 			tmuxWindowID, splitFromSurface = "", 0
@@ -292,7 +295,11 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		if len(bay.Surfaces) > 0 {
 			windowName = ":" + name
 		}
-		winID, err := e.Tmux.NewWindow(dockName, windowName, cwd)
+		newWindow := e.Tmux.NewWindow
+		if opts.background {
+			newWindow = e.Tmux.NewWindowInBackground
+		}
+		winID, err := newWindow(dockName, windowName, cwd)
 		if err != nil {
 			return fmt.Errorf("creating tmux window: %w", err)
 		}

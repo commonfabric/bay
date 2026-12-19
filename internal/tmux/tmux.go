@@ -73,7 +73,7 @@ type Interface interface {
 	// SplitWindowOf is SplitWindow on the pane of a window, with the checks
 	// of KillPaneOf. With no pane ID it splits the window as SplitWindow
 	// does. It is an error when no pane was made.
-	SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error)
+	SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before, background bool) (string, error)
 	SendKeys(paneID string, keys string) error
 	CapturePane(paneID string, lines int) (string, error)
 	// RespawnPane replaces the pane's process with command. env holds

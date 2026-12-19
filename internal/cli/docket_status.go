@@ -108,7 +108,7 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 	order, _ := docket.LoadRootOrder(stateDir)
 	var windows bayWindows
 	marks := readTmuxMarks()
-	waiting := waitingBays(windows.load(), marks)
+	waiting := windows.waiting(marks)
 	name = docket.Renamed(name, docket.Renames(items))
 	// The page for the whole tree lists what docket doctor finds.
 	var problems []docket.DoctorFinding

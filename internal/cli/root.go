@@ -351,6 +351,7 @@ func NewRootCmd(version string) *cobra.Command {
 	configCmd.GroupID = "infra"
 	prepareWorkerCmd := newPrepareWorkerCmd()
 	describeWorkerCmd := newDescribeWorkerCmd()
+	carryOnWorkerCmd := newCarryOnWorkerCmd()
 
 	root.AddCommand(
 		bayNewCmd,
@@ -395,6 +396,7 @@ func NewRootCmd(version string) *cobra.Command {
 		newPaletteCmd(), // hidden, for M-p keybinding
 		prepareWorkerCmd,
 		describeWorkerCmd,
+		carryOnWorkerCmd,
 		newHeadlessRunnerCmd(),
 	)
 

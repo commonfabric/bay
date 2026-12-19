@@ -362,7 +362,7 @@ func (r *Real) SelectPane(paneID string) error {
 }
 
 func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool) (string, error) {
-	out, err := run(splitWindowArgs(targetID, dir, cwd, before)...)
+	out, err := run(splitWindowArgs(targetID, dir, cwd, before, false)...)
 	if err != nil {
 		return "", err
 	}
@@ -370,12 +370,16 @@ func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool)
 }
 
 // splitWindowArgs is the split-window command that prints the new pane's ID.
-func splitWindowArgs(targetID string, dir string, cwd string, before bool) []string {
+// background leaves the window's active pane as it is.
+func splitWindowArgs(targetID string, dir string, cwd string, before, background bool) []string {
 	flag := "-v"
 	if dir == "h" {
 		flag = "-h"
 	}
 	args := []string{"split-window"}
+	if background {
+		args = append(args, "-d")
+	}
 	if before {
 		args = append(args, "-fb")
 	}

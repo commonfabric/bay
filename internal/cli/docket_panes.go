@@ -27,6 +27,9 @@ type agentPane struct {
 	// carriedAt is when the pane took over a conversation from another
 	// login. Zero when it did not.
 	carriedAt time.Time
+	// asks is true while the pane takes over a conversation from another
+	// login: Claude asks in it whether to go on.
+	asks bool
 }
 
 // agentPanes returns the agent panes of a bay in the order of their
@@ -55,6 +58,9 @@ func agentPanes(dock string, bay *manifest.Bay, list *running.List) []agentPane 
 			continue
 		}
 		p := agentPane{name: s.Name, state: s.State}
+		p.asks = slices.ContainsFunc(surfaces, func(from manifest.Surface) bool {
+			return from.CarriedOn != nil && from.CarriedOn.Surface == s.ID && from.CarriedOn.LeftOpen == ""
+		})
 		if s.CarriedAt != 0 {
 			p.carriedAt = time.Unix(s.CarriedAt, 0)
 		}
@@ -114,7 +120,8 @@ func parseTmuxMarks(out string) *tmuxMarks {
 // paneFacts returns what is known about each bay's agent panes, keyed by
 // dock/bay, with no entry for a bay that has none. A pane waits when bay
 // marks it as waiting, or when its window rang the bell and it is the
-// bay's only agent pane in that window. Marks are not read when marks is
+// bay's only agent pane in that window. It also waits while it takes over a
+// conversation. Marks are not read when marks is
 // nil.
 func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]docket.PaneFacts {
 	facts := map[string][]docket.PaneFacts{}
@@ -124,9 +131,9 @@ func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]doc
 			inWindow[p.window]++
 		}
 		for _, p := range panes {
-			f := docket.PaneFacts{Name: p.name, State: p.state}
+			f := docket.PaneFacts{Name: p.name, State: p.state, Waiting: p.asks}
 			if marks != nil && p.pane != "" {
-				f.Waiting = marks.panes[p.pane] || (marks.bells[p.window] && inWindow[p.window] == 1)
+				f.Waiting = f.Waiting || marks.panes[p.pane] || (marks.bells[p.window] && inWindow[p.window] == 1)
 			}
 			if p.transcript != "" {
 				if limit := b.limits.read(p.transcript, now); limit != nil && !limit.At.Before(p.carriedAt) {

@@ -326,6 +326,21 @@ func waitingBays(windows map[string][]string, marks *tmuxMarks) map[string]bool 
 	return waiting
 }
 
+// waiting is waitingBays for the bays of b, and also the bays in which a
+// Claude that took a conversation over waits for the person to let it go on.
+func (b *bayWindows) waiting(marks *tmuxMarks) map[string]bool {
+	waiting := waitingBays(b.load(), marks)
+	if waiting == nil {
+		return nil
+	}
+	for ref, panes := range b.agents {
+		if slices.ContainsFunc(panes, func(p agentPane) bool { return p.asks }) {
+			waiting[ref] = true
+		}
+	}
+	return waiting
+}
+
 // flaggedWindows returns the windows, as session and window id joined by a
 // tab, that rang the terminal bell or that have a pane bay marks as
 // waiting. It returns nil when tmux cannot list them.
@@ -1230,7 +1245,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	sidebar.SetMissing(missingBays(items))
 	var windows bayWindows
 	marks := readTmuxMarks()
-	sidebar.SetWaiting(waitingBays(windows.load(), marks))
+	sidebar.SetWaiting(windows.waiting(marks))
 	sidebar.SetPanes(windows.paneFacts(marks, time.Now()))
 	sidebar.SetStates(windows.states)
 	sidebar.SetBlocks(windows.blocks)
@@ -1694,7 +1709,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				flash("the right side showed " + session + "; it shows the item's window again")
 			}
 			marks := readTmuxMarks()
-			changed := sidebar.SetWaiting(waitingBays(windows.load(), marks))
+			changed := sidebar.SetWaiting(windows.waiting(marks))
 			changed = sidebar.SetPanes(windows.paneFacts(marks, time.Now())) || changed
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed

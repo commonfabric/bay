@@ -93,6 +93,7 @@ type recordPane struct {
 	Conversation *Conversation  `json:"conversation,omitempty"`
 	CarriedOn    *CarriedOn     `json:"carried_on,omitempty"`
 	CarriedAt    int64          `json:"carried_at,omitempty"`
+	CarriedLimit int64          `json:"carried_limit,omitempty"`
 	State        string         `json:"state,omitempty"`
 	App          *recordApp     `json:"app,omitempty"`
 }
@@ -290,7 +291,7 @@ func encodePanes(surfaces []Surface) ([]recordPane, []recordWindow, map[string]r
 		p := recordPane{
 			ID: s.ID, Name: s.Name, Type: s.Type, Backend: s.Backend, Agent: s.Agent,
 			Account: s.Account, Command: s.Command, Conversation: s.Conversation, State: s.State,
-			CarriedOn: s.CarriedOn, CarriedAt: s.CarriedAt,
+			CarriedOn: s.CarriedOn, CarriedAt: s.CarriedAt, CarriedLimit: s.CarriedLimit,
 		}
 		var ps recordPaneState
 		if s.GUI != nil {
@@ -474,7 +475,7 @@ func decodePanes(panes []recordPane, windows []recordWindow, state map[string]re
 		s := Surface{
 			ID: p.ID, Name: p.Name, Type: p.Type, Backend: p.Backend, Agent: p.Agent,
 			Account: p.Account, Command: p.Command, Conversation: p.Conversation, State: p.State,
-			CarriedOn: p.CarriedOn, CarriedAt: p.CarriedAt,
+			CarriedOn: p.CarriedOn, CarriedAt: p.CarriedAt, CarriedLimit: p.CarriedLimit,
 		}
 		ps := state[strconv.Itoa(p.ID)]
 		if p.App != nil {

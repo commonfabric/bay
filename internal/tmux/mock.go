@@ -763,7 +763,10 @@ func (m *Mock) KillPaneOf(o Owner, windowID string, paneID string) (bool, error)
 	return true, m.KillPane(paneID)
 }
 
-func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error) {
+func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before, background bool) (string, error) {
+	if background {
+		m.record("SplitInBackground", windowID, paneID)
+	}
 	if !m.owned("SplitWindowOf", o, windowID, paneID, windowID, paneID) {
 		return "", ErrNotOwner
 	}

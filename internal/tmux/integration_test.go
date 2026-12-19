@@ -1006,10 +1006,10 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 		i Interface
 		x ids
 	}{"tmux": {r, real}, "mock": {m, mock}} {
-		if id, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.foreignPane, "v", "/tmp", false); err == nil || err == ErrNotOwner {
+		if id, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.foreignPane, "v", "/tmp", false, false); err == nil || err == ErrNotOwner {
 			t.Errorf("split of another session's pane, %s: %q, %v", name, id, err)
 		}
-		if id, err := impl.i.SplitWindowOf(Owner{Session: "dock", ID: "id-2"}, impl.x.win, impl.x.root, "v", "/tmp", false); err != ErrNotOwner {
+		if id, err := impl.i.SplitWindowOf(Owner{Session: "dock", ID: "id-2"}, impl.x.win, impl.x.root, "v", "/tmp", false, false); err != ErrNotOwner {
 			t.Errorf("split with another ID, %s: %q, %v", name, id, err)
 		}
 	}
@@ -1029,7 +1029,7 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 		if id, err := impl.i.FindWindowByName("dock", odd); id != impl.x.win {
 			t.Errorf("rename, %s: the window named %q is %q, %v; want %s", name, odd, id, err, impl.x.win)
 		}
-		made, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.root, "v", "/tmp", false)
+		made, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.root, "v", "/tmp", false, false)
 		if err != nil || !strings.HasPrefix(made, "%") {
 			t.Fatalf("split, %s: %q, %v", name, made, err)
 		}
@@ -1215,7 +1215,7 @@ func TestIntegration_OwnerByStamp(t *testing.T) {
 		if got, _ := impl.i.GetWindowOption(x.win, "@mark"); got != "" {
 			t.Errorf("%s: @mark after unset = %q", name, got)
 		}
-		made, err := impl.i.SplitWindowOf(none, x.win, x.root, "h", "/tmp", false)
+		made, err := impl.i.SplitWindowOf(none, x.win, x.root, "h", "/tmp", false, false)
 		if err != nil || made == "" {
 			t.Fatalf("%s: split: %q, %v", name, made, err)
 		}
