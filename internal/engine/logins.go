@@ -81,9 +81,6 @@ func (e *Engine) chooseFallback(primaryProgram string, fallbacks []string) (stri
 			continue
 		}
 		account := ch.Account
-		if len(cands) < 2 {
-			account = ""
-		}
 		fmt.Fprintf(e.stderr(), "bay: all %s logins are at %.0f%%+ weekly quota; starting %s under %s (%s)\n",
 			primaryProgram, quota.FullAt, fb, describeLogin(account), describeReading(ch.Reading, now))
 		return fb, account, true

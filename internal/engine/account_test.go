@@ -428,3 +428,51 @@ func TestChooseAccount_SingleConfiguredAccountKeepsDefaultEnv(t *testing.T) {
 		t.Errorf("single login without fallback called chooser: %+v", logins.calls)
 	}
 }
+
+// Fallback to a program whose only login is a configured account (no default
+// folder) keeps that account so CODEX_HOME is set for the launched agent.
+func TestChooseAgentFallback_SingleConfiguredFallbackAccountKept(t *testing.T) {
+	eng, secondDir := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	codexWork := filepath.Join(home, ".codex-work")
+	for _, d := range []string{filepath.Join(home, ".claude"), codexWork} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.Config.FallbackAgents = []string{"codex"}
+	eng.Config.Accounts["cx"] = config.AccountConfig{Program: "codex", ConfigDir: "~/.codex-work"}
+	eng.Stderr = io.Discard
+
+	future := time.Now().Add(48 * time.Hour)
+	claudeMain := filepath.Join(home, ".claude")
+	eng.Logins = &readingLogins{byLogin: map[string]quota.Reading{
+		claudeMain: {Program: "claude", Login: claudeMain, UsedPercent: 100, ResetsAt: future},
+		secondDir:  {Program: "claude", Login: secondDir, UsedPercent: 95, ResetsAt: future},
+		codexWork:  {Program: "codex", Login: codexWork, UsedPercent: 10, ResetsAt: future},
+	}}
+
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := agentSurface(t, eng, bay.ID)
+	if s.Agent == nil || *s.Agent != "codex" || s.Account != "cx" {
+		t.Fatalf("fallback surface = agent %v account %q, want codex/cx", s.Agent, s.Account)
+	}
+	foundEnv := false
+	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+		if c.Method != "RespawnPane" || len(c.Args) < 4 {
+			continue
+		}
+		for _, env := range c.Args[3:] {
+			if env == "CODEX_HOME="+codexWork {
+				foundEnv = true
+			}
+		}
+	}
+	if !foundEnv {
+		t.Errorf("fallback codex launch missing CODEX_HOME=%s; calls=%+v", codexWork, eng.Tmux.(*tmux.Mock).Calls)
+	}
+}
