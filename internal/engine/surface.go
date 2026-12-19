@@ -329,7 +329,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	surface.Tmux.SplitFrom = splitFromSurface
 	surface.Tmux.SplitDir = splitDir
 
-	err = e.withManifest(func(m *manifest.Manifest) error {
+	err = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			rollbackSurface()
@@ -392,7 +392,7 @@ func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 	if err != nil {
 		return err
 	}
-	err = e.withManifest(func(m *manifest.Manifest) error {
+	err = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -558,7 +558,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 		return err
 	}
 
-	err = e.withManifest(func(m *manifest.Manifest) error {
+	err = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -664,7 +664,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 			}
 			return nil
 		}
-		_ = e.withManifest(func(m *manifest.Manifest) error {
+		_ = e.withDock(dockName, func(m *manifest.Manifest) error {
 			dock := m.FindDock(dockName)
 			if dock == nil {
 				return nil
@@ -690,7 +690,7 @@ var ErrNothingToRestore = errors.New("nothing to restore")
 // order after pruning expired entries. The prune is persisted.
 func (e *Engine) ListClosedEntries(dockName string) ([]manifest.ClosedEntry, error) {
 	var out []manifest.ClosedEntry
-	err := e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	err := e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -716,7 +716,7 @@ func (e *Engine) MoveClosedEntriesBelowKnown(dockName string, discovered []manif
 	if len(discovered) == 0 {
 		return nil
 	}
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -809,7 +809,7 @@ func (e *Engine) SurfaceRestore(dockName string) (*manifest.ClosedEntry, error) 
 	// Peek + bay-existence check in a single manifest pass: if the
 	// parent bay is gone, drop the stale entry here so we don't
 	// reacquire the lock just to remove it.
-	err := e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	err := e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -854,7 +854,7 @@ func (e *Engine) SurfaceRestore(dockName string) (*manifest.ClosedEntry, error) 
 // the dock's undo-close queue. Used to discard stale/unrestorable entries
 // so the queue doesn't get stuck.
 func (e *Engine) dropClosedEntry(dockName string, closedAt int64) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, nil
@@ -906,7 +906,7 @@ func (e *Engine) SurfaceRename(dockName, bayID, oldName, newName string) error {
 		return err
 	}
 
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)

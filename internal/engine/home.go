@@ -336,7 +336,7 @@ func (e *Engine) Home(dockName string) error {
 }
 
 func (e *Engine) removeHomeBayRecords(dockName string) error {
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -391,7 +391,7 @@ func (e *Engine) ensureDockSessionForHomeSurface(dockName string, dock *manifest
 	if err != nil {
 		return err
 	}
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)

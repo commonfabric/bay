@@ -70,7 +70,7 @@ func (e *Engine) SurfaceSetState(dockName, bayID string, surfaceID int, paneID, 
 // withBay runs fn on a bay under the manifest's lock, and marks the bay
 // active.
 func (e *Engine) withBay(dockName, bayID string, fn func(*manifest.Bay) error) error {
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
