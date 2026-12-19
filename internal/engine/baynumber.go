@@ -27,7 +27,7 @@ func (e *Engine) bayNumberPath() string {
 // unused.
 func (e *Engine) reserveBayID() (string, error) {
 	var id string
-	err := manifest.WithLock(e.manifestPath, func() error {
+	err := manifest.WithItemsLock(e.manifestPath, func() error {
 		m, err := e.LoadManifest()
 		if err != nil {
 			return err

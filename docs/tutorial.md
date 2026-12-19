@@ -62,8 +62,8 @@ navigating — happens inside this session.
 > a tmux session called `bay-tutorial` with a window for your
 > bay. The worktree starts on detached HEAD — it has the
 > default branch's content but isn't on any named branch yet. Bay
-> tracks all of this in its state file at
-> `~/.local/share/bay/manifest.json` — you don't need to touch it.
+> tracks all of this in its record at
+> `~/.local/share/bay/record/` — you don't need to touch it.
 
 ## 2. Work in your bay
 

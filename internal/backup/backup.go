@@ -165,7 +165,7 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 	stateDir := filepath.Join(dir, StateDir)
 	manifestLock := ""
 	if src.ManifestFile != "" {
-		manifestLock = src.ManifestFile + ".lock"
+		manifestLock = manifest.WholeLockPath(src.ManifestFile)
 	}
 	copies := []struct {
 		name, path, lock string

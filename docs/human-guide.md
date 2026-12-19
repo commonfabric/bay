@@ -801,7 +801,8 @@ error names the ID for you: `bay "auth-fix" not found; did you mean
 
 Bay's config lives at `~/.config/bay/config.toml`. It holds user
 preferences and optional overrides — not instance state. Docks and bays
-are tracked in the manifest (`~/.local/share/bay/manifest.json`).
+are tracked in bay's record (`~/.local/share/bay/record/`); see
+[Bay's record](#bays-record).
 
 ### Zero-config behavior
 
@@ -2731,6 +2732,41 @@ start again, with why.
 Recovery is idempotent -- run it multiple times safely. It detects and
 reuses existing tmux state. Panes with live foreground processes are
 left alone.
+
+### Bay's record
+
+Bay keeps its record of docks and bays in the `record` folder of its data
+folder, `~/.local/share/bay/record/`. Each file is JSON, and each is
+replaced whole when it changes:
+
+| File | What it holds |
+|------|---------------|
+| `schema.json` | What each file and each field means |
+| `whole.json` | The order of the docks, and the health of the summarizer that writes descriptions |
+| `docks/<dock>/dock.json` | The dock: its checkout, default agent, terminal, its own panes, the panes closed in the last hour, and the ids of its bays |
+| `docks/<dock>/bays/<id>.json` | One bay: its name, type, folder, branch and pull request, item and role, description, close marks, and its panes. Each tmux window is a tree of the panes split from each other |
+| `docks/<dock>/state.json` | What holds only while things run: tmux and process ids, the dock's tmux session id, when each bay was last used and its pull request last checked, the summarizer's back-off, and the state of prepare steps |
+| `docks/<dock>/closed.json` | The dock's closed bays |
+
+A change to one dock takes only that dock's lock, in `record/locks/`,
+so changes to different docks run at once. A change to the whole record,
+such as a new or renamed dock, runs alone.
+
+The record used to be one file, `manifest.json`, with closed bays in
+`archive.json`. The first bay command that finds no older bay program
+using the same data folder moves them into the record. A program counts
+as older when it runs another bay program file, or this program's file
+as it was before it last changed. That is how a long-running `bay docket
+view` shows up after bay is installed again: restart it. The move
+builds the record, reads it back, and compares it with the two files.
+It stops at any difference and keeps the files. Then it renames each
+file to `<name>.migrated` and leaves in its place a short notice that is
+not JSON. An older bay program stops at that notice with a parse error,
+and writes nothing. `bay doctor` says where the record is, why it has
+not moved yet, and any file or field that does not match the schema.
+
+Each copy in `~/.local/share/bay/backups/` is still the whole record in
+the form of `manifest.json`.
 
 ### What runs in each pane
 
