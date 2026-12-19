@@ -124,15 +124,16 @@ func runSurfaceNew(eng *engine.Engine, dockName, bayName string, opts surfaceNew
 		}
 	}
 	return eng.SurfaceAdd(engine.SurfaceAddOptions{
-		DockName: dockName,
-		BayName:  bayName,
-		Type:     opts.Type,
-		Name:     name,
-		Agent:    agent,
-		Account:  opts.Account,
-		Command:  opts.Command,
-		SplitDir: opts.SplitDir,
-		Prompt:   opts.Prompt,
+		DockName:      dockName,
+		BayName:       bayName,
+		Type:          opts.Type,
+		Name:          name,
+		Agent:         agent,
+		Account:       opts.Account,
+		AllowFallback: opts.Agent == "",
+		Command:       opts.Command,
+		SplitDir:      opts.SplitDir,
+		Prompt:        opts.Prompt,
 	})
 }
 

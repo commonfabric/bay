@@ -107,8 +107,8 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	if err := e.checkAccount(agentName, opts.Account); err != nil {
 		return nil, err
 	}
-	if opts.Account == "" {
-		opts.Account = e.chooseAccount(agentName)
+	if opts.Account == "" && !opts.Shell {
+		agentName, opts.Account = e.chooseAgentAndAccount(dockName, agentName, opts.Agent != "", opts.Prompt != "")
 	}
 
 	if opts.Dir != "" {

@@ -125,9 +125,13 @@ type SurfaceAddOptions struct {
 	Agent    string
 	// Account is the login an agent surface starts under, a key of the
 	// config's accounts table, or "" for the program's default login.
-	Account  string
-	Command  string
-	SplitDir string
+	Account string
+	// AllowFallback permits choosing an alternate agent program when
+	// Account is empty and all logins of Agent's program are at or above
+	// quota.FullAt.
+	AllowFallback bool
+	Command       string
+	SplitDir      string
 
 	// RestoreLayoutGroup, when non-zero, asks SurfaceAdd to place the new
 	// surface in the existing tmux window of that layout group if any
@@ -167,8 +171,13 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		return err
 	}
 	// A resumed conversation stays with the login it was kept under.
-	if opts.Account == "" && !opts.Resume {
-		opts.Account = e.chooseAccount(accountAgent)
+	if surfaceType == manifest.SurfaceTypeAgent {
+		if err := e.validateAgentName(agent); err != nil {
+			return err
+		}
+		if opts.Account == "" && !opts.Resume {
+			agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback, opts.Prompt != "")
+		}
 	}
 	m, err := e.LoadManifest()
 	if err != nil {

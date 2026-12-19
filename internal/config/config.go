@@ -16,6 +16,7 @@ import (
 // Config represents the top-level bay configuration.
 type Config struct {
 	DefaultAgent     string                   `toml:"default_agent,omitempty"`
+	FallbackAgents   []string                 `toml:"fallback_agents,omitempty"`
 	DefaultEditor    string                   `toml:"default_editor,omitempty"`
 	TrustRepoBayToml *bool                    `toml:"trust_repo_bay_toml,omitempty"`
 	Agents           map[string]AgentConfig   `toml:"agents,omitempty"`
@@ -407,6 +408,7 @@ func aliasConfigUsesLegacyDefault(alias string, ac AgentConfig) bool {
 // Fields are only set when the user explicitly overrides manifest defaults.
 type DockConfig struct {
 	Agent            string              `toml:"agent"`
+	FallbackAgents   []string            `toml:"fallback_agents,omitempty"`
 	AgentArgs        map[string][]string `toml:"agent_args"`
 	LaunchAgentArgs  map[string][]string `toml:"launch_agent_args"`
 	Terminal         string              `toml:"terminal,omitempty"`
@@ -673,6 +675,11 @@ func (c *Config) Validate() []string {
 			errs = append(errs, fmt.Sprintf("default_agent %q is not a known or configured agent", c.DefaultAgent))
 		}
 	}
+	for _, fb := range c.FallbackAgents {
+		if _, ok := c.ResolveAgent(fb); !ok {
+			errs = append(errs, fmt.Sprintf("fallback_agents entry %q is not a known or configured agent", fb))
+		}
+	}
 	agentNames := make([]string, 0, len(c.Agents))
 	for name := range c.Agents {
 		agentNames = append(agentNames, name)
@@ -701,6 +708,11 @@ func (c *Config) Validate() []string {
 				errs = append(errs, fmt.Sprintf("dock %q references unknown agent %q", name, dock.Agent))
 			}
 		}
+		for _, fb := range dock.FallbackAgents {
+			if _, ok := c.ResolveAgent(fb); !ok {
+				errs = append(errs, fmt.Sprintf("dock %q fallback_agents entry %q is not a known or configured agent", name, fb))
+			}
+		}
 		source := fmt.Sprintf("docks.%s.bay_prepare", name)
 		errs = append(errs, ValidatePrepareSource(source, dock.BayPrepare)...)
 	}
@@ -721,6 +733,34 @@ func (c *Config) ResolvedDockAgent(dockName, manifestDefault string) string {
 		return c.DefaultAgent
 	}
 	return ProbeAgent()
+}
+
+// ResolvedFallbackAgents returns the ordered list of alternate agents bay
+// may fall back to when every login of primaryAgent's program is at or
+// above the full threshold. Per-dock fallback_agents overrides top-level
+// fallback_agents; an empty list (or omitting both) disables fallback.
+func (c *Config) ResolvedFallbackAgents(dockName, primaryAgent string) []string {
+	primaryProgram := c.AgentProgram(primaryAgent)
+	var raw []string
+	if dc, ok := c.Docks[dockName]; ok && dc.FallbackAgents != nil {
+		raw = dc.FallbackAgents
+	} else if c.FallbackAgents != nil {
+		raw = c.FallbackAgents
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range raw {
+		p := c.AgentProgram(name)
+		if p == "" || p == primaryProgram || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
 }
 
 // ProbeAgent checks PATH for known agents and returns the first found.

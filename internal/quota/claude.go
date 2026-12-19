@@ -110,6 +110,7 @@ func RequestClaude(ctx context.Context, login, defaultLogin string) (Reading, er
 		"--model", "haiku", "--output-format", "stream-json", "--verbose",
 		"--max-turns", "1", "--no-session-persistence", "--setting-sources", "user")
 	cmd.Dir = os.TempDir()
+	cmd.WaitDelay = time.Second
 	cmd.Env = loginEnv(os.Environ(), login, defaultLogin)
 	out, err := cmd.Output()
 	r, perr := ParseRequestOutput(out, login, time.Now())

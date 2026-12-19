@@ -9,6 +9,9 @@ import (
 
 // Candidate is a login an agent can start under.
 type Candidate struct {
+	// Program is the agent program of the login ("claude", "codex", or
+	// "antigravity"). Empty defaults to "claude".
+	Program string
 	// Account is the login's name in the config's accounts table, or ""
 	// for the program's default login when no account names its folder.
 	Account string
@@ -40,7 +43,7 @@ type Chooser struct {
 	Store Store
 	// Request asks a login for its usage when its stored reading is
 	// missing or older than FreshFor. Nil uses stored readings only.
-	Request func(ctx context.Context, login string) (Reading, error)
+	Request func(ctx context.Context, cand Candidate) (Reading, error)
 	Now     func() time.Time
 }
 
@@ -77,7 +80,7 @@ func (c Chooser) Choose(ctx context.Context, cands []Candidate) (Choice, bool) {
 		wg.Add(1)
 		go func(cand Candidate, old Reading, hadOld bool) {
 			defer wg.Done()
-			r, err := c.Request(ctx, cand.Login)
+			r, err := c.Request(ctx, cand)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -122,6 +125,9 @@ func better(a, b Reading, now time.Time) bool {
 		return ua < ub
 	}
 	ra, rb := a.NextReset(now), b.NextReset(now)
+	if ra.IsZero() != rb.IsZero() {
+		return !ra.IsZero()
+	}
 	if !ra.Equal(rb) {
 		return ra.Before(rb)
 	}
