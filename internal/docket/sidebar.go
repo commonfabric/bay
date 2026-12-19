@@ -2639,13 +2639,13 @@ const (
 // for the area to review and merge them, then its ideas and paused items,
 // and how many of those are due for review.
 const (
-	LandMark   = "⇡"
+	LandMark   = "↑"
 	IdeaMark   = "◇"
 	PausedMark = "□"
 	DueMark    = "↻"
 )
 
-// loadSpans draws an area's load: 9/7 when it holds nine front goals, ⇡2
+// loadSpans draws an area's load: 9/7 when it holds nine front goals, ↑2
 // for two goals built and waiting for the area's review, then ◇3 for three
 // ideas, □2 for two paused items, and ↻1 for one of them due for review.
 func loadSpans(l AreaLoad) []Span {

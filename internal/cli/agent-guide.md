@@ -969,7 +969,7 @@ at each change of state. Give the word or the mark:
 
 Set `review` once the PR is built, CI passes, and you have told the area
 with `docket report`. The item's row then shows ‖ (waits on something
-outside), and its area's row counts it after ⇡, so the area's session sees
+outside), and its area's row counts it after ↑, so the area's session sees
 work to land. Move to `pr` or `ci` while you work on the PR again, and back
 to `review` when it waits again.
 
