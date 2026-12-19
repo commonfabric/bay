@@ -1,0 +1,763 @@
+package engine
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/quota"
+	"github.com/commonfabric/bay/internal/running"
+	"github.com/commonfabric/bay/internal/tmux"
+)
+
+// carryOnNow is the time the tests run at: before the limit in limitLine
+// resets.
+var carryOnNow = time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+
+// limitLine is Claude's notice of a weekly limit that resets on Dec 18.
+const limitLine = `{"message":{"role":"assistant","content":[{"type":"text","text":"You've hit your weekly limit · resets Dec 18 at 2am (UTC)"}]},"type":"assistant","error":"rate_limit","timestamp":"2026-12-15T09:00:00Z"}`
+
+// carryOnBay starts a Claude bay under the default login, a folder of its
+// own named main, and records a conversation for its agent pane whose
+// last line is last. It returns the engine, the bay, the conversation's
+// file and the folder of the login second.
+func carryOnBay(t *testing.T, last string) (*Engine, *manifest.Bay, string, string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	eng, second := accountEngine(t)
+	eng.carryWait = startWait{limit: 100 * time.Millisecond, settle: 5 * time.Millisecond, every: time.Millisecond}
+	main := t.TempDir()
+	eng.Config.Accounts["main"] = config.AccountConfig{Program: "claude", ConfigDir: main}
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude", Account: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(main, "projects", "-repo-b1")
+	if err := os.MkdirAll(filepath.Join(project, "conv1", "subagents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(project, "conv1.jsonl")
+	body := `{"type":"user","message":{"content":"hello"},"timestamp":"2026-12-15T08:00:00Z"}` + "\n" + last + "\n"
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "conv1", "subagents", "a.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runsIn(t, eng, bay.ID, agentSurface(t, eng, bay.ID).Name, running.Agent{Program: "claude", PID: 700, Login: main, Conversation: "conv1", File: file})
+	return eng, bay, file, second
+}
+
+// listMadeAt is when the test's list of what runs in each pane was made,
+// and claudeStart when its Claude processes started.
+var (
+	listMadeAt  = time.Unix(6000, 0)
+	claudeStart = time.Unix(5000, 0)
+)
+
+// runsIn makes the engine's list of what runs in each pane name agent a in
+// the pane of the bay's surface name, and its processes show a's process
+// in that pane, started at claudeStart. A pane that takes a conversation
+// over and that no call named runs a Claude too.
+func runsIn(t *testing.T, eng *Engine, bayID, name string, a running.Agent) {
+	t.Helper()
+	runs := testRuns[eng]
+	if runs == nil {
+		runs = map[[2]string]running.Agent{}
+		testRuns[eng] = runs
+	}
+	runs[[2]string{bayID, name}] = a
+	eng.Running = func() *running.List {
+		m, err := eng.LoadManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := &running.List{Made: listMadeAt.UTC().Format(time.RFC3339)}
+		for at, a := range testRuns[eng] {
+			if s := m.FindDock("labs").FindBayByID(at[0]).FindSurface(at[1]); s != nil {
+				a := a
+				list.Panes = append(list.Panes, running.Pane{Dock: "labs", Bay: at[0], Surface: at[1], PaneID: s.Tmux.PaneID, Agent: &a})
+			}
+		}
+		return list
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var procs []occupant.Process
+	for at, a := range runs {
+		if s := m.FindDock("labs").FindBayByID(at[0]).FindSurface(at[1]); s != nil {
+			procs = append(procs, claudeIn(t, eng, s.Tmux.PaneID, a.PID, claudeStart)...)
+		}
+	}
+	eng.processes = withCarried(t, eng, procs)
+}
+
+// withCarried reads procs, and a Claude in each pane that took a
+// conversation over and that runsIn did not name.
+func withCarried(t *testing.T, eng *Engine, procs []occupant.Process) func() ([]occupant.Process, error) {
+	return func() ([]occupant.Process, error) {
+		m, err := eng.LoadManifest()
+		if err != nil {
+			return nil, err
+		}
+		all := slices.Clone(procs)
+		for _, b := range m.FindDock("labs").Bays {
+			for _, s := range b.Surfaces {
+				shell, err := eng.Tmux.GetPanePID(s.Tmux.PaneID)
+				known := slices.ContainsFunc(procs, func(p occupant.Process) bool { return p.PID == shell })
+				if s.CarriedAt != 0 && err == nil && !known {
+					all = append(all, claudeIn(t, eng, s.Tmux.PaneID, 100000+shell, carryOnNow)...)
+				}
+			}
+		}
+		return all, nil
+	}
+}
+
+// testRuns holds, for each test engine, the agents that runsIn named, by
+// bay ID and surface name.
+var testRuns = map[*Engine]map[[2]string]running.Agent{}
+
+// claudeIn is the processes of a pane in which Claude runs as pid under
+// the pane's shell, started at start.
+func claudeIn(t *testing.T, eng *Engine, pane string, pid int, start time.Time) []occupant.Process {
+	t.Helper()
+	shell, err := eng.Tmux.GetPanePID(pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []occupant.Process{
+		{PID: shell, PPID: 1, Comm: "zsh"},
+		{PID: pid, PPID: shell, Comm: "claude", Start: start},
+	}
+}
+
+// carry runs SurfaceCarryOn on the bay's pane name, and returns the panes of
+// the bay after it.
+func carry(t *testing.T, eng *Engine, bayID, name string, change func(*CarryOnOptions)) (*CarryOnResult, *manifest.Bay, error) {
+	t.Helper()
+	opts := CarryOnOptions{Dock: "labs", Bay: bayID, Surface: name, Now: carryOnNow}
+	if change != nil {
+		change(&opts)
+	}
+	res, err := eng.SurfaceCarryOn(opts)
+	m, loadErr := eng.LoadManifest()
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	return res, m.FindDock("labs").FindBayByID(bayID), err
+}
+
+// setSurface changes the bay's pane name in the manifest.
+func setSurface(t *testing.T, eng *Engine, bayID, name string, change func(*manifest.Surface)) {
+	t.Helper()
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		change(m.FindDock("labs").FindBayByID(bayID).FindSurface(name))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// answerLine is an answer of Claude's, written after carryOnNow.
+const answerLine = `{"type":"assistant","message":{"content":[{"type":"text","text":"going on"}]},"timestamp":"2026-12-15T10:05:00Z"}`
+
+// takesOver makes the Claude in each pane that took a conversation over
+// hold the copy under login, with lines added.
+func takesOver(t *testing.T, eng *Engine, login string, lines ...string) {
+	t.Helper()
+	dir := filepath.Join(login, "projects", "-repo-b1")
+	data, err := os.ReadFile(filepath.Join(dir, "conv1.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "conv1-new.jsonl")
+	if err := os.WriteFile(file, append(data, strings.Join(append(lines, ""), "\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng.claudeAgent = func(pid int) (*running.Agent, error) {
+		if pid < 100000 {
+			t.Errorf("asked for the conversation of process %d, which is not in the new pane", pid)
+		}
+		return &running.Agent{Program: "claude", PID: pid, Login: login, Conversation: "conv1-new", File: file}, nil
+	}
+}
+
+// finish runs FinishCarryOns and returns the bay after it.
+func finish(t *testing.T, eng *Engine, bayID string) (*manifest.Bay, error) {
+	t.Helper()
+	err := eng.FinishCarryOns()
+	m, loadErr := eng.LoadManifest()
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	return m.FindDock("labs").FindBayByID(bayID), err
+}
+
+// killed records the targets of the mock's kills.
+func killed(eng *Engine) *[]string {
+	var kills []string
+	eng.Tmux.(*tmux.Mock).OnKill = func(_, target string) { kills = append(kills, target) }
+	return &kills
+}
+
+// A conversation stopped at a usage limit goes on as a copy under the other
+// login, in a new pane with the stopped one's name and state. The stopped
+// pane stays until Claude has answered in the new one, and is closed then.
+// Its conversation is unchanged, and the bay keeps it.
+func TestSurfaceCarryOn_NewPane(t *testing.T) {
+	eng, bay, file, second := carryOnBay(t, limitLine)
+	old := agentSurface(t, eng, bay.ID)
+	setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State = "building" })
+	mock := eng.Tmux.(*tmux.Mock)
+	from := len(mock.Calls)
+	orig, _ := os.ReadFile(file)
+	kills := killed(eng)
+
+	res, after, err := carry(t, eng, bay.ID, old.Name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Account != "second" || res.Surface != old.Name || res.Stopped != old.Name+"-stopped" || res.StartErr != nil {
+		t.Errorf("result = %+v", res)
+	}
+	now, stopped := after.FindSurface(old.Name), after.FindSurface(old.Name+"-stopped")
+	if now == nil || stopped == nil || len(after.Surfaces) != len(bay.Surfaces)+1 {
+		t.Fatalf("surfaces = %+v", after.Surfaces)
+	}
+	if stopped.ID != old.ID || stopped.Tmux.PaneID != old.Tmux.PaneID || stopped.Account != "main" || stopped.State != "" {
+		t.Errorf("stopped pane = %+v", stopped)
+	}
+	if now.ID == old.ID || now.Tmux.PaneID == old.Tmux.PaneID || now.Account != "second" || now.State != "building" || now.CarriedAt != carryOnNow.Unix() {
+		t.Errorf("new pane = %+v", now)
+	}
+	if now.Tmux.WindowID != old.Tmux.WindowID || now.Tmux.SplitFrom != old.ID {
+		t.Errorf("new pane is not a split of the stopped one: %+v", now.Tmux)
+	}
+	main := filepath.Dir(filepath.Dir(filepath.Dir(file)))
+	if len(after.Left) != 1 {
+		t.Fatalf("the bay keeps %+v, want one conversation", after.Left)
+	}
+	if l := after.Left[0]; l.ID != "conv1" || l.Login != main || l.File != file || l.LeftAt != carryOnNow.Unix() ||
+		!strings.HasPrefix(l.Resume, "cd '"+bay.Path+"' && ") || !strings.Contains(l.Resume, "CLAUDE_CONFIG_DIR='"+main+"'") || !strings.Contains(l.Resume, "--resume conv1") {
+		t.Errorf("the bay keeps %+v", l)
+	}
+
+	dir := filepath.Join(second, "projects", "-repo-b1")
+	if copied, err := os.ReadFile(filepath.Join(dir, "conv1.jsonl")); err != nil || len(orig) == 0 || string(copied) != string(orig) {
+		t.Errorf("copy = %q, %v; want %q", copied, err, orig)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "conv1", "subagents", "a.jsonl")); err != nil {
+		t.Errorf("the conversation's folder was not copied: %v", err)
+	}
+	if env := respawnEnv(t, eng, "hit a usage limit", from); !slices.Contains(env, "CLAUDE_CONFIG_DIR="+second) {
+		t.Errorf("agent started with %v", env)
+	}
+	for _, c := range mock.Calls[from:] {
+		if c.Method == "RespawnPane" && (c.Args[0] != now.Tmux.PaneID || !strings.Contains(c.Args[2], "--resume conv1")) {
+			t.Errorf("pane %s runs %q", c.Args[0], c.Args[2])
+		}
+	}
+
+	// Recovery does not start the stopped session again.
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := eng.startOf("labs", after, stopped, stopped.Tmux.PaneID, bay.Path, m, func(w string) { t.Error(w) })
+	if err != nil || start != nil {
+		t.Errorf("recovery starts %+v, %v in the stopped pane", start, err)
+	}
+
+	later := strings.Replace(limitLine, "2026-12-15T09:00:00Z", "2026-12-15T10:05:00Z", 1)
+	note := `{"type":"user","message":{"content":"carry on"},"timestamp":"2026-12-15T10:04:00Z"}`
+	for name, lines := range map[string][]string{"asks its question": nil, "has the note": {note}, "is at a limit too": {note, later}} {
+		takesOver(t, eng, second, lines...)
+		if after, err := finish(t, eng, bay.ID); err != nil || len(after.Surfaces) != len(bay.Surfaces)+1 || len(*kills) != 0 {
+			t.Errorf("while the new Claude %s: %v, killed %v, surfaces %+v", name, err, *kills, after.Surfaces)
+		}
+	}
+	takesOver(t, eng, second, note, answerLine)
+	after, err = finish(t, eng, bay.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{old.Tmux.PaneID}; !slices.Equal(*kills, want) {
+		t.Errorf("killed %v, want %v", *kills, want)
+	}
+	if s := after.FindSurface(old.Name); s == nil || s.ID != now.ID || len(after.Surfaces) != len(bay.Surfaces) || len(after.Left) != 1 {
+		t.Errorf("bay = %+v", after)
+	}
+	if info, err := eng.BayInfoByName("labs", bay.ID); err != nil || len(info.Left) != 1 {
+		t.Errorf("bay show has %+v, %v; want the conversation", info, err)
+	}
+	if now, _ := os.ReadFile(file); string(now) != string(orig) {
+		t.Errorf("the stopped conversation was changed to %q", now)
+	}
+}
+
+// When Claude does not start in the new pane, or ends at once, that pane is
+// closed and the stopped one is as it was.
+func TestSurfaceCarryOn_NotStarted(t *testing.T) {
+	for _, ends := range []bool{false, true} {
+		eng, bay, _, _ := carryOnBay(t, limitLine)
+		old := agentSurface(t, eng, bay.ID)
+		setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State = "building" })
+		stopped := claudeIn(t, eng, old.Tmux.PaneID, 700, claudeStart)
+		started := withCarried(t, eng, stopped)
+		reads := 0
+		eng.processes = func() ([]occupant.Process, error) {
+			// The first read is of the list, and the second of the new pane.
+			if reads++; ends && reads == 2 {
+				return started()
+			}
+			return stopped, nil
+		}
+		kills := killed(eng)
+		_, after, err := carry(t, eng, bay.ID, old.Name, nil)
+		if err == nil || !strings.Contains(err.Error(), "did not start") {
+			t.Fatalf("ends %v: err = %v, want a failure", ends, err)
+		}
+		if len(*kills) != 1 || (*kills)[0] == old.Tmux.PaneID {
+			t.Errorf("ends %v: killed %v, want only the new pane", ends, *kills)
+		}
+		asBefore(t, bay, &old, "building", after)
+	}
+}
+
+// asBefore checks that after has the surfaces of before, with old under its
+// own name and state, and keeps nothing of a carry-on.
+func asBefore(t *testing.T, before *manifest.Bay, old *manifest.Surface, state string, after *manifest.Bay) {
+	t.Helper()
+	s := after.FindSurface(old.Name)
+	if len(after.Surfaces) != len(before.Surfaces) || s == nil || s.ID != old.ID || s.State != state || s.CarriedOn != nil || len(after.Left) != 0 {
+		t.Errorf("bay = %+v", after)
+	}
+}
+
+// A new pane that closes before Claude has answered in it, such as when the
+// person declines to go on, gives the stopped pane its name and state back.
+func TestFinishCarryOns_Declined(t *testing.T) {
+	eng, bay, _, _ := carryOnBay(t, limitLine)
+	old := agentSurface(t, eng, bay.ID)
+	setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State = "building" })
+	if _, _, err := carry(t, eng, bay.ID, old.Name, nil); err != nil {
+		t.Fatal(err)
+	}
+	kills := killed(eng)
+	closeSurface(t, eng, bay.ID, old.Name)
+	after, err := finish(t, eng, bay.ID)
+	if err != nil || len(*kills) != 0 {
+		t.Errorf("finish: %v, killed %v", err, *kills)
+	}
+	asBefore(t, bay, &old, "building", after)
+}
+
+// After a tmux restart in the middle of a hand-over, recovery leaves a shell
+// in the stopped pane. It is closed once Claude has answered in the new one.
+func TestFinishCarryOns_IdleShell(t *testing.T) {
+	eng, bay, _, second := carryOnBay(t, limitLine)
+	old := agentSurface(t, eng, bay.ID)
+	if _, _, err := carry(t, eng, bay.ID, old.Name, nil); err != nil {
+		t.Fatal(err)
+	}
+	eng.processes = withCarried(t, eng, claudeIn(t, eng, old.Tmux.PaneID, 700, claudeStart)[:1])
+	takesOver(t, eng, second, answerLine)
+	after, err := finish(t, eng, bay.ID)
+	if err != nil || after.FindSurfaceByID(old.ID) != nil || len(after.Left) != 1 {
+		t.Errorf("finish: %v; bay = %+v", err, after)
+	}
+}
+
+// A conversation that is carried on again before Claude answered in the
+// second pane goes on in the third. Both stopped panes are closed once
+// Claude has answered there.
+func TestFinishCarryOns_Twice(t *testing.T) {
+	eng, bay, _, second := carryOnBay(t, limitLine)
+	third := t.TempDir()
+	eng.Config.Accounts["third"] = config.AccountConfig{Program: "claude", ConfigDir: third}
+	first := agentSurface(t, eng, bay.ID)
+	to := func(account string) func(*CarryOnOptions) {
+		return func(o *CarryOnOptions) { o.Account, o.Force = account, true }
+	}
+	if _, _, err := carry(t, eng, bay.ID, first.Name, to("second")); err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(second, "projects", "-repo-b1", "conv1.jsonl")
+	runsIn(t, eng, bay.ID, first.Name, running.Agent{Program: "claude", PID: 800, Login: second, Conversation: "conv1", File: copied})
+	// The first pane's Claude goes on running under the name it has now.
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := m.FindDock("labs").FindBayByID(bay.ID)
+	procs := append(claudeIn(t, eng, first.Tmux.PaneID, 700, claudeStart), claudeIn(t, eng, b.FindSurface(first.Name).Tmux.PaneID, 800, claudeStart)...)
+	eng.processes = withCarried(t, eng, procs)
+	res, _, err := carry(t, eng, bay.ID, first.Name, to("third"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.claudeAgent = func(pid int) (*running.Agent, error) {
+		if pid == 800 {
+			return &running.Agent{Program: "claude", PID: pid, Login: second, File: copied}, nil
+		}
+		file := filepath.Join(third, "projects", "-repo-b1", "new.jsonl")
+		if err := os.WriteFile(file, []byte(answerLine+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return &running.Agent{Program: "claude", PID: pid, Login: third, File: file}, nil
+	}
+	for range 2 {
+		if b, err = finish(t, eng, bay.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := b.FindSurface(first.Name); len(b.Surfaces) != len(bay.Surfaces) || s == nil || s.Account != res.Account || res.Account != "third" || len(b.Left) != 2 {
+		t.Errorf("bay = %+v", b)
+	}
+}
+
+// closeSurface removes the bay's pane name from the manifest, as a sync
+// does when the pane is gone.
+func closeSurface(t *testing.T, eng *Engine, bayID, name string) {
+	t.Helper()
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		return m.FindDock("labs").FindBayByID(bayID).RemoveSurface(name)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// appendTo adds a line to a conversation's file.
+func appendTo(t *testing.T, file, line string) {
+	t.Helper()
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(line + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A conversation is carried on once, and again after the new pane closes.
+func TestSurfaceCarryOn_Once(t *testing.T) {
+	eng, bay, _, _ := carryOnBay(t, limitLine)
+	name := agentSurface(t, eng, bay.ID).Name
+	if _, _, err := carry(t, eng, bay.ID, name, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := carry(t, eng, bay.ID, name+"-stopped", nil); err == nil || !strings.Contains(err.Error(), "already goes on") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	closeSurface(t, eng, bay.ID, name)
+	if _, err := finish(t, eng, bay.ID); err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := carry(t, eng, bay.ID, name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(res.Login, "projects", "-repo-b1", "conv1.jsonl")
+	if kept, _ := filepath.Glob(copied + ".replaced-*"); len(kept) != 1 {
+		t.Errorf("earlier copies kept = %v, want one", kept)
+	}
+
+	// A copy that went on under the other login is not copied over.
+	closeSurface(t, eng, bay.ID, name)
+	if _, err := finish(t, eng, bay.ID); err != nil {
+		t.Fatal(err)
+	}
+	appendTo(t, copied, `{"type":"user","message":{"content":"later"}}`)
+	before, _ := os.ReadFile(copied)
+	panes := len(eng.Tmux.(*tmux.Mock).Calls)
+	if _, _, err := carry(t, eng, bay.ID, name, nil); err == nil || !strings.Contains(err.Error(), "turns the stopped one lacks") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	if after, _ := os.ReadFile(copied); string(after) != string(before) {
+		t.Errorf("the copy that went on was changed to %q", after)
+	}
+	for _, c := range eng.Tmux.(*tmux.Mock).Calls[panes:] {
+		if c.Method == "SplitWindowOf" || c.Method == "SplitWindow" {
+			t.Errorf("a pane was opened: %v", c)
+		}
+	}
+}
+
+// The stopped pane is closed only while the Claude in it is the session
+// that was copied, its conversation is what was copied, and the pane is the
+// bay's. Otherwise it stays open, and the record or the error says why.
+func TestFinishCarryOns_ClosesOnlyTheCopiedSession(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, eng *Engine, pane, file string)
+		want   string
+		// retries: the hand-over is judged again at the next check.
+		retries bool
+	}{
+		{"went on", func(t *testing.T, eng *Engine, pane, file string) {
+			appendTo(t, file, `{"type":"user","message":{"content":"more"},"timestamp":"2026-12-15T10:01:00Z"}`)
+		}, "changed after it was copied", false},
+		{"changed at the same size", func(t *testing.T, eng *Engine, pane, file string) {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(strings.Replace(string(data), "hello", "jello", 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "changed after it was copied", false},
+		{"another Claude", func(t *testing.T, eng *Engine, pane, file string) {
+			eng.processes = withCarried(t, eng, append(claudeIn(t, eng, pane, 701, claudeStart), occupant.Process{PID: 700, PPID: 1, Comm: "claude", Start: claudeStart}))
+		}, "not the session that was copied", false},
+		{"a later start", func(t *testing.T, eng *Engine, pane, file string) {
+			eng.processes = withCarried(t, eng, claudeIn(t, eng, pane, 700, listMadeAt.Add(time.Second)))
+		}, "not the session that was copied", false},
+		{"another program", func(t *testing.T, eng *Engine, pane, file string) {
+			procs := claudeIn(t, eng, pane, 700, claudeStart)
+			procs[1].Comm = "vim"
+			eng.processes = withCarried(t, eng, procs)
+		}, "another program runs", false},
+		{"another server's pane", func(t *testing.T, eng *Engine, pane, file string) {
+			if err := eng.Tmux.(*tmux.Mock).SetSessionOption("labs", tmux.SessionIDOption, "other"); err != nil {
+				t.Fatal(err)
+			}
+		}, "not the bay's", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, bay, file, second := carryOnBay(t, limitLine)
+			old := agentSurface(t, eng, bay.ID)
+			if _, _, err := carry(t, eng, bay.ID, old.Name, nil); err != nil {
+				t.Fatal(err)
+			}
+			takesOver(t, eng, second, answerLine)
+			kills := killed(eng)
+			tc.change(t, eng, old.Tmux.PaneID, file)
+			after, err := finish(t, eng, bay.ID)
+			s := after.FindSurfaceByID(old.ID)
+			if s == nil || len(*kills) != 0 || len(after.Left) != 1 {
+				t.Fatalf("killed %v; bay = %+v", *kills, after)
+			}
+			why := s.CarriedOn.LeftOpen
+			if tc.retries {
+				if why != "" || err == nil {
+					t.Fatalf("left open: %q, err %v; want an error and another try", why, err)
+				}
+				why = err.Error()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(why, tc.want) {
+				t.Errorf("why = %q, want %q", why, tc.want)
+			}
+			if listed := !after.CarriedOnFrom(s, "conv1"); listed == tc.retries {
+				t.Errorf("the stopped pane counts as a session of its own: %v", listed)
+			}
+		})
+	}
+}
+
+// Recovery does not resume, in a pane that took a conversation over, what
+// a list made before the hand-over names for the pane's name: that was
+// the stopped pane's conversation.
+func TestStartOf_CarriedOnPane(t *testing.T) {
+	eng, _ := accountEngine(t)
+	t.Setenv("HOME", t.TempDir())
+	agent := "claude"
+	s := &manifest.Surface{Name: "agent", Type: manifest.SurfaceTypeAgent, Agent: &agent, Account: "second", CarriedAt: 2000}
+	bay := &manifest.Bay{ID: "b1", Item: "it"}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		made int64
+		want string
+	}{
+		{"list from before", 1999, ""},
+		{"list from after", 2100, "x2"},
+	} {
+		eng.RecoverFrom = &running.List{Made: time.Unix(tc.made, 0).UTC().Format(time.RFC3339), Panes: []running.Pane{
+			{Dock: "labs", Bay: "b1", Surface: "agent", Agent: &running.Agent{Program: "claude", Login: "/b", Conversation: map[int64]string{1999: "x1", 2100: "x2"}[tc.made]}},
+		}}
+		var warned []string
+		start, err := eng.startOf("labs", bay, s, "%9", "/w", m, func(w string) { warned = append(warned, w) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if start.Conversation != tc.want {
+			t.Errorf("%s: resumes %q (%s), want %q", tc.name, start.Conversation, start.From, tc.want)
+		}
+		if tc.want == "" && (start.From != FromLatest || !strings.Contains(start.Command, "--continue") || len(warned) != 1 || !strings.Contains(warned[0], "newest conversation")) {
+			t.Errorf("%s: start %+v, warnings %q; want the login's newest conversation, with a warning", tc.name, start, warned)
+		}
+		if tc.want != "" && len(warned) != 0 {
+			t.Errorf("%s: warnings %q", tc.name, warned)
+		}
+	}
+
+	// The stopped pane starts nothing while its conversation goes on, and
+	// the list names no other one in it. One that is left open resumes the
+	// conversation that ran in it, and starts nothing when none did.
+	stopped := manifest.Surface{ID: 1, Name: "agent-stopped", Type: manifest.SurfaceTypeAgent, Agent: &agent, CarriedOn: &manifest.CarriedOn{Conversation: "x1", Surface: 2}}
+	withNew := &manifest.Bay{ID: "b1", Surfaces: []manifest.Surface{stopped, {ID: 2, Name: "agent", Type: manifest.SurfaceTypeAgent, Agent: &agent}}}
+	for _, tc := range []struct {
+		conv, leftOpen string
+		want           bool
+	}{{"", "", false}, {"x1", "", false}, {"x9", "", true}, {"", "why", false}, {"x1", "why", true}} {
+		conv, want := tc.conv, tc.want
+		withNew.Surfaces[0].CarriedOn.LeftOpen = tc.leftOpen
+		eng.RecoverFrom = &running.List{Made: time.Unix(2100, 0).UTC().Format(time.RFC3339)}
+		if conv != "" {
+			eng.RecoverFrom.Panes = []running.Pane{{Dock: "labs", Bay: "b1", Surface: "agent-stopped", Agent: &running.Agent{Program: "claude", Login: "/a", Conversation: conv}}}
+		}
+		start, err := eng.startOf("labs", withNew, &withNew.Surfaces[0], "%8", "/w", m, func(string) {})
+		if err != nil || (start != nil) != want {
+			t.Errorf("stopped pane running %q: start %+v, %v; want a start: %v", conv, start, err, want)
+		}
+	}
+}
+
+// A login whose session stopped at its limit and was carried on, so that
+// no Claude runs under it, is not chosen again while the limit holds.
+func TestSurfaceCarryOn_NotBackToAStoppedLogin(t *testing.T) {
+	eng, bay, _, second := carryOnBay(t, limitLine)
+	name := agentSurface(t, eng, bay.ID).Name
+	res, _, err := carry(t, eng, bay.ID, name, nil)
+	if err != nil || res.Account != "second" {
+		t.Fatalf("first carry-on = %+v, %v", res, err)
+	}
+	takesOver(t, eng, second, answerLine)
+	if after, err := finish(t, eng, bay.ID); err != nil || after.FindSurface(res.Stopped) != nil {
+		t.Fatalf("the stopped pane is open: %+v, %v", after, err)
+	}
+	copied := filepath.Join(second, "projects", "-repo-b1", "conv1.jsonl")
+	appendTo(t, copied, strings.Replace(limitLine, "2026-12-15T09:00:00Z", "2026-12-15T11:00:00Z", 1))
+	runsIn(t, eng, bay.ID, name, running.Agent{Program: "claude", PID: 900, Login: second, Conversation: "conv1", File: copied})
+	_, _, err = carry(t, eng, bay.ID, name, func(o *CarryOnOptions) { o.Now = carryOnNow.Add(2 * time.Hour) })
+	if err == nil || !strings.Contains(err.Error(), "at a usage limit too: login main") {
+		t.Errorf("err = %v, want login main refused as at its limit", err)
+	}
+
+	// It stays out when its bay is closed.
+	if err := eng.BayClose("labs", bay.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Clean(eng.Config.Accounts["main"].ConfigDir)
+	if m.FindDock("labs").FindBayByID(bay.ID) != nil || !limitedLogins(nil, carryOnNow, m, eng.archivedBays())[main] {
+		t.Errorf("login main is not out after its bay closed")
+	}
+	if limitedLogins(nil, carryOnNow.AddDate(0, 0, 8), m, eng.archivedBays())[main] {
+		t.Errorf("login main is out after its limit reset")
+	}
+}
+
+// A conversation that is not stopped at a limit in force is refused before
+// anything is copied or opened.
+func TestSurfaceCarryOn_NotStopped(t *testing.T) {
+	done := `{"type":"assistant","message":{"content":[{"type":"text","text":"done"}]},"timestamp":"2026-12-15T09:00:00Z"}`
+	for _, tc := range []struct {
+		name, last string
+		now        time.Time
+	}{
+		{"finished turn", done, carryOnNow},
+		{"limit has reset", limitLine, carryOnNow.AddDate(0, 0, 5)},
+		{"another rate limit", `{"message":{"role":"assistant","content":[{"type":"text","text":"API Error: 429 rate limited"}]},"type":"assistant","error":"rate_limit","timestamp":"2026-12-15T09:00:00Z"}`, carryOnNow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, bay, _, second := carryOnBay(t, tc.last)
+			name := agentSurface(t, eng, bay.ID).Name
+			at := func(o *CarryOnOptions) { o.Now = tc.now }
+			_, after, err := carry(t, eng, bay.ID, name, at)
+			if err == nil || !strings.Contains(err.Error(), "not stopped at a usage limit") {
+				t.Fatalf("err = %v, want a refusal", err)
+			}
+			if len(after.Surfaces) != len(bay.Surfaces) {
+				t.Errorf("a refused carry-on opened a pane")
+			}
+			if _, err := os.Stat(filepath.Join(second, "projects")); !os.IsNotExist(err) {
+				t.Errorf("a refused carry-on copied the conversation")
+			}
+			if _, _, err := carry(t, eng, bay.ID, name, func(o *CarryOnOptions) { at(o); o.Force = true }); err != nil {
+				t.Errorf("--force: %v", err)
+			}
+		})
+	}
+}
+
+// A login that another pane shows to be at a limit is not chosen, but can be
+// asked for. The login the conversation ran under is never used.
+func TestSurfaceCarryOn_Login(t *testing.T) {
+	eng, bay, file, second := carryOnBay(t, limitLine)
+	name := agentSurface(t, eng, bay.ID).Name
+	other, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude", Account: "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runsIn(t, eng, other.ID, agentSurface(t, eng, other.ID).Name, running.Agent{Program: "claude", PID: 800, Login: second, Conversation: "conv2", File: file})
+	if _, _, err := carry(t, eng, bay.ID, name, nil); err == nil || !strings.Contains(err.Error(), "at a usage limit too: login second") {
+		t.Errorf("err = %v, want no login left", err)
+	}
+	if _, _, err := carry(t, eng, bay.ID, name, func(o *CarryOnOptions) { o.Account = "main" }); err == nil || !strings.Contains(err.Error(), "already runs under") {
+		t.Errorf("err = %v, want the current login refused", err)
+	}
+
+	third := t.TempDir()
+	eng.Config.Accounts["third"] = config.AccountConfig{Program: "claude", ConfigDir: third}
+	res, _, err := carry(t, eng, bay.ID, name, nil)
+	if err != nil || res.Account != "third" {
+		t.Fatalf("carry-on = %+v, %v; want login third", res, err)
+	}
+
+	// The copy ends with the notice about the earlier login, which says
+	// nothing about the login it is under now.
+	runsIn(t, eng, bay.ID, name, running.Agent{Program: "claude", PID: 900, Login: third, Conversation: "conv1", File: file})
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limited := limitedLogins(eng.runningNow(), carryOnNow, m, eng.archivedBays()); limited[third] || !limited[second] {
+		t.Errorf("limited logins = %v, want second and not third", limited)
+	}
+}
+
+// The only other login is refused when its quota is nearly used, and taken
+// when it is asked for or has no reading.
+func TestSurfaceCarryOn_NearlyFullLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		used    float64 // below 0 for no reading
+		account string
+		refused bool
+	}{
+		{"nearly full", quota.FullAt, "", true},
+		{"asked for", quota.FullAt, "second", false},
+		{"has quota", 10, "", false},
+		{"no reading", -1, "", false},
+	} {
+		eng, bay, _, second := carryOnBay(t, limitLine)
+		logins := &readingLogins{byLogin: map[string]quota.Reading{}}
+		if tc.used >= 0 {
+			logins.byLogin[second] = quota.Reading{UsedPercent: tc.used}
+		}
+		eng.Logins = logins
+		_, _, err := carry(t, eng, bay.ID, agentSurface(t, eng, bay.ID).Name, func(o *CarryOnOptions) { o.Account = tc.account })
+		if refused := err != nil && strings.Contains(err.Error(), "quota to spare"); refused != tc.refused || (err != nil && !refused) {
+			t.Errorf("%s: err = %v, want a refusal: %v", tc.name, err, tc.refused)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,12 +221,15 @@ type Bay struct {
 	// Kept, in the archive, says that the bay was archived and its worktree
 	// at Path was kept. KeptHolds is what the worktree held then that is
 	// nowhere else, or what could not be checked; empty when nothing.
-	Kept            bool            `json:"kept,omitempty"`
-	KeptHolds       string          `json:"kept_holds,omitempty"`
-	Surfaces        []Surface       `json:"surfaces"`
-	Prepare         []PrepareStep   `json:"prepare"`
-	PendingSurfaces []PendingLaunch `json:"pending_surfaces"`
-	Worktree        *WorktreeAttrs  `json:"worktree,omitempty"` // type=worktree only
+	Kept      bool      `json:"kept,omitempty"`
+	KeptHolds string    `json:"kept_holds,omitempty"`
+	Surfaces  []Surface `json:"surfaces"`
+	// Left are the conversations that went on under another login, oldest
+	// first.
+	Left            []LeftConversation `json:"left,omitempty"`
+	Prepare         []PrepareStep      `json:"prepare"`
+	PendingSurfaces []PendingLaunch    `json:"pending_surfaces"`
+	Worktree        *WorktreeAttrs     `json:"worktree,omitempty"` // type=worktree only
 
 	// DeprecatedStatus exists only for v2→v3 manifest migration. Cleared after
 	// migration. The "status" JSON tag is reserved by this field.
@@ -515,6 +519,15 @@ type Surface struct {
 	// bay replaces any that the manifest holds.
 	Conversation *Conversation `json:"conversation,omitempty"`
 
+	// CarriedOn says that the pane's conversation goes on in another pane
+	// of the bay, under another login. Nil when it does not.
+	CarriedOn *CarriedOn `json:"carried_on,omitempty"`
+
+	// CarriedAt is when this pane took over a conversation from another
+	// login, unix seconds; 0 when it did not. A usage-limit notice in its
+	// conversation from before then is about the earlier login.
+	CarriedAt int64 `json:"carried_at,omitempty"`
+
 	// State is the lifecycle state the agent in this pane set, one of the
 	// words in StateMarks; empty = none. The bay's state is worked out
 	// from its surfaces' states by Bay.WorkState.
@@ -555,6 +568,73 @@ func (s *Surface) UnmarshalJSON(data []byte) error {
 		s.Conversation = &Conversation{Program: o.Program, Login: o.Login, ID: o.ID, File: o.Transcript}
 	}
 	return nil
+}
+
+// CarriedOn is the hand-over of a pane's conversation to another pane of
+// its bay. The pane is closed once Claude has answered in the other one.
+type CarriedOn struct {
+	Conversation string `json:"conversation"` // the conversation's ID in the pane it left
+	Surface      int    `json:"surface"`      // the ID of the surface that has it now
+	// Name and State are what the pane gave to that surface, and gets back
+	// when that surface is gone before Claude answered there.
+	Name  string `json:"name"`
+	State string `json:"state,omitempty"`
+	// File is the conversation's file, and Size and SHA256 are those of
+	// what was copied from it.
+	File   string `json:"file"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	// PID is the process that held the conversation when bay's list of
+	// what runs in each pane was made, at Listed, unix seconds.
+	PID    int   `json:"pid"`
+	Listed int64 `json:"listed"`
+	// LeftOpen says why bay does not close the pane. Empty while the
+	// hand-over goes on.
+	LeftOpen string `json:"left_open,omitempty"`
+}
+
+// LeftConversation is a Claude conversation that went on as a copy under
+// another login. Bay closes its pane once Claude has answered there.
+type LeftConversation struct {
+	ID    string `json:"id"`
+	Login string `json:"login"` // the login folder it ran under
+	File  string `json:"file"`  // the file that holds it
+	// Since is the CarriedAt of the pane it left: a usage-limit notice from
+	// before then is about an earlier login.
+	Since  int64  `json:"since,omitempty"`
+	LeftAt int64  `json:"left_at"` // unix seconds
+	Resume string `json:"resume"`  // the shell command that resumes it
+}
+
+// KeepLeft adds c to the conversations the bay keeps, in place of an
+// earlier entry for the same file.
+func (b *Bay) KeepLeft(c LeftConversation) {
+	b.DropLeft(c.File)
+	b.Left = append(b.Left, c)
+}
+
+// DropLeft removes what the bay keeps for the conversation in file.
+func (b *Bay) DropLeft(file string) {
+	b.Left = slices.DeleteFunc(b.Left, func(c LeftConversation) bool { return c.File == file })
+}
+
+// CarriedOnIn returns the surface of the bay in which the conversation of s
+// goes on. It is nil when s has not been carried on, and when that surface
+// is closed. See also CarriedOnFrom.
+func (b *Bay) CarriedOnIn(s *Surface) *Surface {
+	if s.CarriedOn == nil {
+		return nil
+	}
+	return b.FindSurfaceByID(s.CarriedOn.Surface)
+}
+
+// CarriedOnFrom reports whether s is a pane whose conversation goes on in
+// another pane of the bay, and runs nothing else: conversation is the one
+// that runs in it now, or "" when none does. It is false for the
+// same conversation when the pane is left open, because its own session may
+// go on.
+func (b *Bay) CarriedOnFrom(s *Surface, conversation string) bool {
+	return b.CarriedOnIn(s) != nil && (conversation == "" || (conversation == s.CarriedOn.Conversation && s.CarriedOn.LeftOpen == ""))
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.

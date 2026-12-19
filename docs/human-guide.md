@@ -946,6 +946,73 @@ its JSON as `account`. The login an agent actually runs under, as the
 list of what runs in each pane names it, is the pane's `running.login`
 in `bay show --json`.
 
+#### Carrying a conversation on under another login
+
+When a Claude session stops because its login hit a usage limit (the
+docket list says it is out of quota), `bay sf carry-on` lets the
+conversation go on under another login, in a new pane of the same bay.
+`C` in the docket list does the same for the row under the cursor:
+
+```
+bay sf carry-on                         # the current pane
+bay sf carry-on b12:agent               # the pane agent of bay b12
+bay sf carry-on agent --account second  # name the login
+```
+
+Bay copies the conversation's file and the folder of the same name
+beside it into the other login's folder, and opens a pane beside the
+stopped one in which Claude resumes the copy. Claude asks there before
+it goes on with a conversation that another account started: choose
+"Copy to ... and continue", then "Continue". Under a login that has not
+been told to trust the bay's folder, Claude asks that first; trusting a
+parent folder such as `~/projects` once under that login covers every
+bay beneath it. Bay answers none of these questions.
+
+The new pane takes over the stopped pane's name and lifecycle state, so
+messages to the bay and `bay who` reach the session that works.
+
+The stopped pane stays open, named `<name>-stopped`, until Claude has
+answered in the new one. Then bay's monitor closes it, because Claude
+goes on by itself when the limit resets, and two sessions would do the
+same work. The docket list does not count it meanwhile. When the new pane
+closes before Claude has answered there, such as when you decline to go
+on, the stopped pane gets its name and lifecycle state back. When Claude
+does not start in the new pane at all, the command says so, and the
+stopped pane is as it was.
+
+The stopped conversation is unchanged, and `bay show` gives the command
+that resumes it, for as long as the bay exists. To go back to it, open a
+shell pane in the bay (`bay shell`), run that command there, and then
+close the new pane. Open the shell first: a bay whose last pane closes is
+closed too. Background tasks of the stopped session do not come along;
+the new one is told so.
+
+Bay reads the stopped conversation, its login and its process from the
+list of what runs in each pane (see
+[What runs in each pane](#what-runs-in-each-pane)), which it makes as the
+command runs. It saves a new list after the hand-over, when the panes
+have their new names. The monitor closes the stopped pane only while the pane is the
+bay's, the Claude process in it is the one the list named, and the
+conversation's file is what was copied. Otherwise the pane stays open,
+the docket list counts it again, and `bay show` says why. That happens
+when the limit resets, and the stopped session goes on, before you have
+answered Claude's question in the new pane.
+
+Without `--account`, bay chooses among the other Claude logins as it does
+for a new agent, and leaves out a login that a pane of any bay shows to
+be at a usage limit. A session that was carried on counts after its pane,
+or its bay, is closed too: its login stays left out until its limit
+resets. When the best login left has used 90% of its quota or more, bay
+refuses; `--account` uses it all the same. Bay
+refuses a conversation that is not stopped at a usage limit still in
+force: only Claude's notice that the login hit its limit counts.
+`--force` carries it on all the same, and the earlier pane is closed
+whatever its session is doing. A copy of the conversation that the other
+login already has is kept, renamed `<name>.replaced-<time>`. When that
+copy has turns the stopped conversation lacks, because it went on under
+that login, bay refuses and copies nothing; resume that copy there, or
+move it aside to copy the stopped conversation over it.
+
 Each list element is one argument. Bay shell-quotes elements
 containing spaces or other special characters, so a multi-word value
 (e.g. an initial prompt) reaches the agent as a single argument;
@@ -1385,6 +1452,7 @@ bay surface ls                             # list surfaces in current bay
 bay surface ls --json                      # machine-readable surface list
 bay surface show [name]                    # show details (defaults to current)
 bay surface rename [old] <new>             # rename (defaults to current surface)
+bay surface carry-on [name] [--account a]  # carry on a session that is out of quota under another login
 bay surface go [query]                     # surface picker (intra-bay)
 bay surface go --next-waiting              # next waiting surface
 bay surface next                           # next surface in bay
@@ -2024,6 +2092,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
 | `X` | On a bay's row, the same as `x`: the prompt names all that closing the bay loses, and `y` closes it only while the bay holds what was shown. `y` does nothing while the list is too small, or too narrow, to show all of it. When what it would lose cannot be checked, neither key closes the bay; the notice names the `bay close` command to run in a terminal, where `--force` closes it anyway |
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the cursor goes to the new bay's row, which an area has only while `B` shows all bays |
+| `C` | Carry on a session that is out of quota under another login, as `bay sf carry-on` does: a copy of its conversation opens in a new pane beside it, where Claude asks you to confirm. On an item's row it takes the first such session in the item's bays, and on a bay's row the first in that bay. Press it again for the next |
 | `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that pinned row of the hotlist, and unfold the hotlist when it is folded. Numbers are positions, so they close up when a row leaves |
 | `d` | On a row with a reminder (`↺`), in the hotlist or in the tree, dismiss the reminder. It comes back when an agent's turn in the item's bay ends again. Dismissals are kept in `items/_root/reminders-dismissed.json` in docket's folder |
@@ -2700,9 +2769,15 @@ with a second login, is resumed in that shell pane: recovery types its
 resume command, and the pane returns to the shell when it ends. An agent
 pane the list does not name resumes its agent's latest conversation
 (`--continue` for Claude Code). So does an agent pane whose
-conversation's file is gone; recovery warns about it. A conversation
-that worked in another folder than the bay's, such as a subfolder, is
-resumed there: the command starts with `cd` to that folder. The commands are:
+conversation's file is gone; recovery warns about it. A pane whose
+session was carried on in another pane (see `bay sf carry-on`) starts
+nothing, unless the list names another conversation in it. The pane that
+carries it on resumes the conversation. When the list is from before the
+hand-over, that pane resumes its login's newest conversation in the
+folder, and recovery warns about it. A
+conversation that worked in another folder than the bay's, such as a
+subfolder, is resumed there: the command starts with `cd` to that
+folder. The commands are:
 
 | Program | Resume command |
 |---|---|

@@ -66,6 +66,13 @@ type Engine struct {
 	// processes returns the processes of the machine.
 	processes func() ([]occupant.Process, error)
 
+	// claudeAgent returns the Claude that runs as process pid, with its
+	// conversation, or nil when Claude's files do not name it.
+	claudeAgent func(pid int) (*running.Agent, error)
+
+	// carryWait is how a carry-on waits for Claude to start.
+	carryWait startWait
+
 	// ancestors returns this process and the processes above it.
 	ancestors func() (map[int]bool, error)
 
@@ -150,6 +157,8 @@ func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmu
 		Git:          g,
 		startWorker:  startWorkerProcess,
 		processes:    occupant.RealSystem{}.Processes,
+		carryWait:    carryOnWait,
+		claudeAgent:  runningClaude,
 	}
 	e.ancestors = sync.OnceValues(func() (map[int]bool, error) {
 		procs, err := e.processes()

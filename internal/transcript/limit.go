@@ -41,6 +41,12 @@ func (l *Limit) End() time.Time {
 	return l.At.Add(LongestLimit)
 }
 
+// Holds reports whether the limit is still in force at now. It is false for
+// a nil limit, and for one whose end is not known.
+func (l *Limit) Holds(now time.Time) bool {
+	return l != nil && !l.End().IsZero() && now.Before(l.End())
+}
+
 // limitTailBytes bounds how much of a transcript's end LastLimit reads
 // to find its last message.
 const limitTailBytes = 8 << 20
@@ -95,6 +101,38 @@ func LastLimit(path string, now time.Time) *Limit {
 		return false
 	})
 	return limit
+}
+
+// LastAnswer is when Claude wrote its last message in the conversation
+// whose transcript is at path. Entries that the program wrote in Claude's
+// place, such as the notice of a usage limit, are left out. It is zero when the last limitTailBytes hold none.
+func LastAnswer(path string) time.Time {
+	var at time.Time
+	f, err := os.Open(path)
+	if err != nil {
+		return at
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return at
+	}
+	eachLineBackward(f, info.Size(), func(line []byte) bool {
+		var entry struct {
+			Type      string `json:"type"`
+			Error     string `json:"error"`
+			Timestamp string `json:"timestamp"`
+			Message   struct {
+				Model string `json:"model"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" || entry.Error != "" || entry.Message.Model == "<synthetic>" {
+			return true
+		}
+		at = parseTime(entry.Timestamp)
+		return at.IsZero()
+	})
+	return at
 }
 
 // eachLineBackward calls fn with each whole line of the file's last

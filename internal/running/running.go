@@ -363,6 +363,22 @@ func claudeRecords(sys System, home string, procs []occupant.Process) map[int]*c
 	return out
 }
 
+// ClaudeOf returns the Claude that runs as process pid, as its per-process
+// file names it, or nil when there is none.
+func ClaudeOf(sys System, home string, pid int) (*Agent, error) {
+	procs, err := sys.Processes()
+	if err != nil {
+		return nil, err
+	}
+	rec := claudeRecords(sys, home, procs)[pid]
+	if rec == nil {
+		return nil, nil
+	}
+	a := &Agent{Program: Claude, PID: pid}
+	fromRecord(a, rec)
+	return a, nil
+}
+
 // ReadClaudeRecord reads one of Claude's per-process files. It is an
 // error when the file does not parse, or lacks the process ID or the
 // conversation ID.

@@ -40,6 +40,10 @@ type SurfaceInfo struct {
 	// list of what runs in each pane names it, while its process runs.
 	Running *running.Agent `json:"running,omitempty"`
 	State   string         `json:"state,omitempty"` // the lifecycle state the agent in the surface set
+
+	// LeftOpen says why the pane is open although its conversation was
+	// carried on in another pane.
+	LeftOpen string `json:"left_open,omitempty"`
 }
 
 // BayInfo holds summary information about a bay.
@@ -64,6 +68,9 @@ type BayInfo struct {
 	SyncStatus   string        `json:"sync_status"`
 	SurfaceCount int           `json:"surface_count"`
 	Surfaces     []SurfaceInfo `json:"surfaces,omitempty"`
+
+	// Left are the conversations that went on under another login. Only BayInfoByName gives them.
+	Left []manifest.LeftConversation `json:"left,omitempty"`
 }
 
 // Label returns the canonical display label for the bay — the same string
@@ -541,6 +548,9 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 			sInfo.Agent = *s.Agent
 			sInfo.Account = s.Account
 		}
+		if s.CarriedOn != nil {
+			sInfo.LeftOpen = s.CarriedOn.LeftOpen
+		}
 		if s.Command != nil {
 			sInfo.Command = *s.Command
 		}
@@ -591,6 +601,7 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 	waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dockName)
 	info := e.buildBayInfo(bay, agent, waitingWindows)
 	addRunning(e.runningNow(), dockName, &info)
+	info.Left = bay.Left
 	return &info, nil
 }
 

@@ -688,6 +688,9 @@ func newBayShowCmd() *cobra.Command {
 					"default_agent": bayInfo.DefaultAgent,
 					"surfaces":      bayInfo.Surfaces,
 				}
+				if len(bayInfo.Left) > 0 {
+					out["left"] = bayInfo.Left
+				}
 				data, err := json.MarshalIndent(out, "", "  ")
 				if err != nil {
 					return err

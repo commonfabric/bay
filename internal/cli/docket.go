@@ -1092,6 +1092,29 @@ func boundedCommand(limit time.Duration, name string, args ...string) ([]byte, e
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
+// carryOnTimeout bounds a 'bay sf carry-on' that the list runs. It may ask
+// each login for its usage, copies the conversation, and waits for Claude to
+// start in the new pane.
+const carryOnTimeout = 3 * time.Minute
+
+// carryOn carries on the session in a pane under another login.
+func carryOn(p docket.PaneRef) (note string, err error) {
+	dock, bayID, _ := strings.Cut(p.Bay, "/")
+	self, err := selfProgram()
+	if err != nil {
+		return "", err
+	}
+	out, err := boundedCommand(carryOnTimeout, self, append(configArgs(), "surface", "carry-on", p.Pane, "--bay", bayID, "--dock", dock)...)
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		if text == "" {
+			text = err.Error()
+		}
+		return "", fmt.Errorf("%s/%s was not carried on: %s", p.Bay, p.Pane, strings.TrimPrefix(text, "Error: "))
+	}
+	return text, nil
+}
+
 // closeShown closes a bay whose loss the person was shown.
 func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) {
 	dock, bayID, _ := strings.Cut(b.Ref, "/")
@@ -1537,6 +1560,15 @@ func runSidebar(view *docket.View, stateDir string) error {
 				if note, begin = starts.begin(r); begin {
 					go func() { started <- startSession(r) }()
 				}
+			case docket.CarryOn:
+				p := sidebar.CarryOnRequest()
+				note = jobs.start("carrying on "+p.Bay+"/"+p.Pane, func() func() string {
+					done, err := carryOn(p)
+					return func() string {
+						reload()
+						return noteOf(done, err)
+					}
+				})
 			case docket.EditOpening:
 				r := sidebar.EditRequest()
 				go func() { openings <- openingInPopup(r) }()
