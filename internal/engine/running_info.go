@@ -54,12 +54,16 @@ func addRunning(list *running.List, dock string, bays ...*BayInfo) {
 }
 
 // closedConversation is the conversation that list names for surface s of
-// the bay, for the archive of closed bays. When the list names none, it is
-// the conversation the record already holds for s, or nil.
+// the bay, for the archive of closed bays, or nil when the list names the
+// pane with no conversation. For a pane that the list does not name, it is
+// the conversation the record already holds for s.
 func closedConversation(list *running.List, dock, bay string, s *manifest.Surface) *manifest.Conversation {
 	p := list.Find(dock, bay, s.Name)
-	if p == nil || p.Agent == nil || p.Agent.Conversation == "" {
+	if p == nil {
 		return s.Conversation
+	}
+	if p.Agent == nil || p.Agent.Conversation == "" {
+		return nil
 	}
 	a := p.Agent
 	return &manifest.Conversation{Program: a.Program, Login: a.Login, ID: a.Conversation, File: a.File}
