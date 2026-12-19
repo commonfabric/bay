@@ -39,6 +39,7 @@ func TestABayRowMarksFollowTheBaysOwnState(t *testing.T) {
 		"":         MarkIdle,
 		"building": MarkWorking,
 		"stacked":  MarkOutside,
+		"review":   MarkOutside,
 		"pr":       MarkLanding,
 		"judging":  MarkNeedsYou,
 	} {
