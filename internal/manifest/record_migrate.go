@@ -101,8 +101,17 @@ func buildRecord(manifestPath, archivePath string) error {
 	files[SchemaFile] = []byte(schemaJSON)
 
 	root := filepath.Join(filepath.Dir(manifestPath), RecordDir)
-	if _, err := os.Stat(root); err == nil {
-		return fmt.Errorf("%s exists but has no %s; move it aside to let bay build the record", root, SchemaFile)
+	if entries, err := os.ReadDir(root); err == nil {
+		// A restore of a copy made before the record moved leaves the
+		// record's locks.
+		for _, e := range entries {
+			if e.Name() != RecordLocksDir {
+				return fmt.Errorf("%s exists but has no %s; move it aside to let bay build the record", root, SchemaFile)
+			}
+		}
+		if err := os.RemoveAll(root); err != nil {
+			return err
+		}
 	}
 	tmp := root + ".tmp-" + strconv.Itoa(os.Getpid())
 	if err := os.RemoveAll(tmp); err != nil {

@@ -258,6 +258,9 @@ func skipData(rel string) bool {
 	case WorkDir, RestoreDir, "logs", "locks", "monitor.pid", "monitor.log", "monitor-status.json", StatusFile, "backup.lock":
 		return true
 	}
+	if strings.HasPrefix(first, manifest.RecordDir+".before-restore-") || strings.HasPrefix(first, manifest.RecordDir+".tmp-") {
+		return true
+	}
 	return strings.HasSuffix(rel, ".lock")
 }
 
