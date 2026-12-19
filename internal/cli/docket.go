@@ -245,7 +245,7 @@ var styles = map[string]string{
 // when the file has changed or a newer list is saved.
 type bayWindows struct {
 	read    time.Time
-	list    string // the file of the list read
+	list    string // the list of what runs that was read: its file, or when it was made
 	windows map[string][]string
 	states  map[string]string      // for each bay with a lifecycle state, the state word
 	agents  map[string][]agentPane // for each bay, its agent panes in the order of their surface IDs
@@ -259,22 +259,30 @@ func (b *bayWindows) load() map[string][]string {
 	if err != nil {
 		return nil
 	}
-	listFile := ""
+	// The list is the newer of the newest saved one and the view's own.
+	listed, listFile := "", ""
+	var savedMade time.Time
 	if saved, err := running.SavedLists(bayPaths().DataDir); err == nil && len(saved) > 0 {
-		listFile = saved[len(saved)-1].Path
+		last := saved[len(saved)-1]
+		listed, listFile, savedMade = last.Path, last.Path, last.Made
 	}
-	if b.windows != nil && changed.Equal(b.read) && listFile == b.list {
+	var list *running.List
+	if own := viewRunning.get(time.Now()); own != nil {
+		if made, err := time.Parse(time.RFC3339, own.Made); err == nil && !made.Before(savedMade) {
+			listed, listFile, list = own.Made, "", own
+		}
+	}
+	if b.windows != nil && changed.Equal(b.read) && listed == b.list {
 		return b.windows
 	}
 	m, err := manifest.Load(file)
 	if err != nil {
 		return b.windows
 	}
-	var list *running.List
 	if listFile != "" {
 		list, _ = running.Load(listFile)
 	}
-	b.list = listFile
+	b.list = listed
 	b.read, b.windows, b.states = changed, map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
 	b.agents = map[string][]agentPane{}
@@ -1382,6 +1390,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
+	viewRunning = newLiveRunning()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 

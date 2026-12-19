@@ -2,15 +2,20 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/running"
+	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 )
 
@@ -65,6 +70,80 @@ func newRunningSaveCmd() *cobra.Command {
 	return cmd
 }
 
+// buildRunning makes a list of what runs in each pane of the tmux server
+// that t reads. started is when that server started; zero when it is not
+// known.
+func buildRunning(t tmuxpkg.Interface, manifestFile string, now, started time.Time) (*running.List, error) {
+	rows, err := t.ListPaneRows()
+	if err != nil {
+		return nil, err
+	}
+	m, err := manifest.Load(manifestFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		m, err = manifest.New(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	host, _ := os.Hostname()
+	return running.Build(running.Inputs{
+		Sys: running.RealSystem{}, Panes: rows, Manifest: m, Home: home, Host: host, Now: now, ServerStarted: started,
+	})
+}
+
+// liveRunningEvery is how often the docket view makes a new list of what
+// runs in each pane.
+const liveRunningEvery = 30 * time.Second
+
+// liveRunning makes a list of what runs in each pane every
+// liveRunningEvery, beside the caller, for a program that stays open. A nil
+// liveRunning makes none.
+type liveRunning struct {
+	build func(now time.Time) (*running.List, error)
+
+	mu     sync.Mutex
+	busy   bool
+	asked  time.Time
+	newest *running.List
+}
+
+// viewRunning makes the lists of the docket view's list and status page.
+// It is nil in a program that does not stay open.
+var viewRunning *liveRunning
+
+func newLiveRunning() *liveRunning {
+	return &liveRunning{build: func(now time.Time) (*running.List, error) {
+		return buildRunning(tmuxpkg.NewReal(), bayPaths().ManifestFile, now, time.Time{})
+	}}
+}
+
+// get returns the newest list made, or nil before the first is, and starts
+// the next when it is due. It does not wait for it.
+func (l *liveRunning) get(now time.Time) *running.List {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.busy && now.Sub(l.asked) >= liveRunningEvery {
+		l.busy, l.asked = true, now
+		go func() {
+			list, err := l.build(now)
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.busy = false
+			if err == nil {
+				l.newest = list
+			}
+		}()
+	}
+	return l.newest
+}
+
 // saveRunning makes a list of the tmux server's panes and saves it in
 // bay's data folder. It saves nothing, and returns "", when the list
 // names no pane of a bay and the newest saved list does: the tmux server
@@ -74,19 +153,6 @@ func saveRunning(now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rows, err := eng.Tmux.ListPaneRows()
-	if err != nil {
-		return "", err
-	}
-	m, err := eng.LoadManifest()
-	if err != nil {
-		return "", err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	host, _ := os.Hostname()
 	started, err := eng.Tmux.ServerStarted()
 	if err == nil && started.IsZero() {
 		err = fmt.Errorf("tmux gave no time")
@@ -94,9 +160,7 @@ func saveRunning(now time.Time) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("not saved: when the tmux server started is not known: %w", err)
 	}
-	list, err := running.Build(running.Inputs{
-		Sys: running.RealSystem{}, Panes: rows, Manifest: m, Home: home, Host: host, Now: now, ServerStarted: started,
-	})
+	list, err := buildRunning(eng.Tmux, bayPaths().ManifestFile, now, started)
 	if err != nil {
 		return "", err
 	}

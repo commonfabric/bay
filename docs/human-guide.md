@@ -2541,15 +2541,19 @@ the monitor stops unexpectedly.
 ### Which conversation runs in a pane
 
 `bay show --json` and `bay tree --json` give, as `running` on a surface,
-the agent that the newest list of what runs in each pane names for the
-pane (see [What runs in each pane](#what-runs-in-each-pane)): its
-program, process, login, conversation and file. It is left out once
-that process has ended. The list is made every few minutes, so an agent
-started since the last list is not shown yet.
+the agent that runs in the pane: its program, process, login,
+conversation and file. The command looks at the panes as it runs. If it
+cannot, it uses the newest saved list (see [What runs in each
+pane](#what-runs-in-each-pane)), without the agents whose process has
+ended.
+
+The docket view looks at the panes every 30 seconds, to show which agents
+are out of quota.
 
 When a bay is closed, the archive of closed bays keeps, as
-`conversation` on each surface, the conversation that the newest list
-names for its pane.
+`conversation` on each surface, the conversation that runs in its pane as
+the close begins. For a pane where none runs, it keeps the one that the
+newest saved list names.
 
 Earlier versions of bay recorded the conversation with `SessionStart`
 and `SessionEnd` hooks that ran `bay agent-session`. Bay no longer has
