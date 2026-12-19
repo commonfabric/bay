@@ -1456,6 +1456,35 @@ Print details for a surface. Defaults to the current pane's surface.
 
 Rename a surface. With one arg, renames the current surface.
 
+#### `bay surface carry-on [name] [--account NAME] [--force] [--bay BAY] [--dock DOCK]`
+
+Carry on a Claude conversation that stopped at its login's usage limit:
+bay copies it into another login's folder and resumes the copy there, in a
+new pane beside the stopped one. Defaults to the current pane. The new
+pane takes over the stopped pane's name, lifecycle state and so its
+address. Bay ends the stopped session, which would otherwise go on by
+itself when the limit resets. Its conversation is unchanged, and its pane
+stays open as `<name>-stopped` and shows the command that resumes it.
+
+Claude waits in the new pane for the person to agree to go on with a
+conversation that another account started, and then gives it a new
+conversation ID. Do not answer that question for the person.
+
+Without `--account`, bay chooses among the other Claude logins and leaves
+out one that a pane shows to be at a usage limit. A conversation that is
+not stopped at a limit still in force is refused unless `--force` is
+given, which ends the earlier session whatever it is doing. Bay ends the
+stopped session only while the Claude process in its pane is the one that
+the list of what runs in each pane names; bay saves a new list before and
+after the hand-over. Otherwise it warns and leaves the pane alone. It refuses to copy
+over a copy in the other login that has turns the stopped conversation
+lacks.
+
+```
+bay sf carry-on                         # the current pane
+bay sf carry-on b12:agent --account second
+```
+
 ### Top-level shorthands
 
 ```

@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
@@ -148,6 +149,10 @@ type SurfaceAddOptions struct {
 	// surface continues its previous conversation rather than starting
 	// fresh. Ignored for non-agent surfaces.
 	Resume bool
+
+	// carry, when not nil, starts the agent on a copy of the conversation
+	// of another pane of the bay, beside that pane.
+	carry *carrying
 }
 
 // SurfaceAdd adds a new surface to a bay.
@@ -167,7 +172,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		return err
 	}
 	// A resumed conversation stays with the login it was kept under.
-	if opts.Account == "" && !opts.Resume {
+	if opts.Account == "" && !opts.Resume && opts.carry == nil {
 		opts.Account = e.chooseAccount(accountAgent)
 	}
 	m, err := e.LoadManifest()
@@ -240,7 +245,11 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			}
 		}
 	} else if splitDir != "" && canSplit {
-		if parent := e.preferredSplitTarget(bay); parent != nil {
+		parent := e.preferredSplitTarget(bay)
+		if opts.carry != nil {
+			parent = opts.carry.splitTarget(bay)
+		}
+		if parent != nil {
 			tmuxWindowID = parent.Tmux.WindowID
 			tmuxSplitTargetID = parent.Tmux.PaneID
 			layoutGroup = parent.Tmux.LayoutGroup
@@ -315,6 +324,11 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	// Resolve agent args.
 	m2, _ := e.LoadManifest()
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m2)
+	if opts.carry != nil {
+		// As on any resume, the conversation keeps its own session state.
+		agentArgs = append(slices.Clip(agentArgs), "--resume", opts.carry.conversation)
+		launchArgs = nil
+	}
 
 	// Launch the surface process.
 	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, opts.Account, cmd, cwd, agentArgs, launchArgs, opts.Prompt, opts.Resume)
@@ -355,6 +369,12 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			}
 		}
 
+		if opts.carry != nil {
+			if err := opts.carry.handOver(bay, &surface); err != nil {
+				rollbackSurface()
+				return err
+			}
+		}
 		surface.Name = uniqueSurfaceName(bay, name)
 		id, err := bay.AddSurface(surface)
 		if err != nil {
@@ -362,6 +382,9 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			return err
 		}
 		surface.ID = id
+		if opts.carry != nil {
+			opts.carry.record(bay, &surface)
+		}
 		bay.LastActive = time.Now().Unix()
 		// Adding a surface cancels any scheduled auto-close — the user
 		// clearly wants this bay to live.
