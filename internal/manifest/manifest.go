@@ -570,16 +570,27 @@ func (s *Surface) UnmarshalJSON(data []byte) error {
 type CarriedOn struct {
 	Conversation string `json:"conversation"` // the conversation's ID in the pane it left
 	Surface      int    `json:"surface"`      // the ID of the surface that has it now
+	// Login and File are the login folder the conversation ran under in
+	// the pane it left, and its file there.
+	Login string `json:"login,omitempty"`
+	File  string `json:"file,omitempty"`
 }
 
 // CarriedOnIn returns the surface of the bay in which the conversation of s
 // goes on. It is nil when s has not been carried on, and when that surface
-// is closed.
+// is closed. See also CarriedOnFrom.
 func (b *Bay) CarriedOnIn(s *Surface) *Surface {
 	if s.CarriedOn == nil {
 		return nil
 	}
 	return b.FindSurfaceByID(s.CarriedOn.Surface)
+}
+
+// CarriedOnFrom reports whether s is a pane whose conversation goes on in
+// another pane of the bay, and runs nothing else: conversation is the one
+// that runs in it now, or "" when none does.
+func (b *Bay) CarriedOnFrom(s *Surface, conversation string) bool {
+	return b.CarriedOnIn(s) != nil && (conversation == "" || conversation == s.CarriedOn.Conversation)
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.

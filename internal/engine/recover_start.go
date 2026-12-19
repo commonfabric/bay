@@ -66,9 +66,15 @@ type resumeTarget struct {
 // targetOf returns the conversation that the list names for surface s of
 // bay, or nil. A conversation whose file is gone is not resumed, and warn
 // says so. Nor is the conversation of a pane that took one over from
-// another pane, when the list is from before that.
+// another pane, when the list is from before that: warn says so, and the
+// pane resumes its login's newest conversation.
 func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, warn func(string)) *resumeTarget {
-	if p := e.RecoverFrom.Find(dock, bay.ID, s.Name); p != nil && p.Agent != nil && p.Agent.Conversation != "" && programAgents[p.Agent.Program] != "" && !e.listBeforeCarry(s) {
+	p := e.RecoverFrom.Find(dock, bay.ID, s.Name)
+	if p != nil && p.Agent != nil && e.listBeforeCarry(s) {
+		warn(fmt.Sprintf("%s/%s:%s: the list is from before this pane took its conversation over from another pane; it resumes its login's newest conversation", dock, bay.ID, s.Name))
+		return nil
+	}
+	if p != nil && p.Agent != nil && p.Agent.Conversation != "" && programAgents[p.Agent.Program] != "" {
 		a := p.Agent
 		if _, err := os.Stat(a.File); a.File == "" || err == nil {
 			return &resumeTarget{a.Program, a.Login, a.Conversation, a.Working, FromList, a.Folder}
@@ -93,14 +99,18 @@ func (e *Engine) listBeforeCarry(s *manifest.Surface) bool {
 // pane in the folder cwd, or nil when it starts no agent there: an agent
 // pane resumes its conversation, and a shell pane resumes one only when
 // the list names one. A pane whose conversation goes on in another pane
-// starts nothing. A conversation that works in another folder than
+// starts nothing, unless the list names another conversation in it. A conversation that works in another folder than
 // cwd that exists is resumed there. warn receives what is not resumed.
 func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pane, cwd string, m *manifest.Manifest, warn func(string)) (*Start, error) {
 	if s.Type != manifest.SurfaceTypeAgent && s.Type != manifest.SurfaceTypeShell {
 		return nil, nil
 	}
 	// A conversation that goes on in another pane is not started again.
-	if bay.CarriedOnIn(s) != nil {
+	running := ""
+	if p := e.RecoverFrom.Find(dock, bay.ID, s.Name); p != nil && p.Agent != nil {
+		running = p.Agent.Conversation
+	}
+	if bay.CarriedOnFrom(s, running) {
 		return nil, nil
 	}
 	target := e.targetOf(dock, bay, s, warn)

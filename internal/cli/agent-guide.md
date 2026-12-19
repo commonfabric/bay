@@ -1471,7 +1471,8 @@ conversation that another account started, and then gives it a new
 conversation ID. Do not answer that question for the person.
 
 Without `--account`, bay chooses among the other Claude logins and leaves
-out one that a pane shows to be at a usage limit. A conversation that is
+out one that a pane shows to be at a usage limit, a stopped pane whose
+session was carried on included. A conversation that is
 not stopped at a limit still in force is refused unless `--force` is
 given, which ends the earlier session whatever it is doing. Bay ends the
 stopped session only while the Claude process in its pane is the one that

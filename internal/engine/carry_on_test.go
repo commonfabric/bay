@@ -358,13 +358,61 @@ func TestStartOf_CarriedOnPane(t *testing.T) {
 		eng.RecoverFrom = &running.List{Made: time.Unix(tc.made, 0).UTC().Format(time.RFC3339), Panes: []running.Pane{
 			{Dock: "labs", Bay: "b1", Surface: "agent", Agent: &running.Agent{Program: "claude", Login: "/b", Conversation: map[int64]string{1999: "x1", 2100: "x2"}[tc.made]}},
 		}}
-		start, err := eng.startOf("labs", bay, s, "%9", "/w", m, func(string) {})
+		var warned []string
+		start, err := eng.startOf("labs", bay, s, "%9", "/w", m, func(w string) { warned = append(warned, w) })
 		if err != nil {
 			t.Fatal(err)
 		}
 		if start.Conversation != tc.want {
 			t.Errorf("%s: resumes %q (%s), want %q", tc.name, start.Conversation, start.From, tc.want)
 		}
+		if tc.want == "" && (start.From != FromLatest || !strings.Contains(start.Command, "--continue") || len(warned) != 1 || !strings.Contains(warned[0], "newest conversation")) {
+			t.Errorf("%s: start %+v, warnings %q; want the login's newest conversation, with a warning", tc.name, start, warned)
+		}
+		if tc.want != "" && len(warned) != 0 {
+			t.Errorf("%s: warnings %q", tc.name, warned)
+		}
+	}
+
+	// The stopped pane starts nothing while its conversation goes on, and
+	// the list names no other one in it.
+	stopped := manifest.Surface{ID: 1, Name: "agent-stopped", Type: manifest.SurfaceTypeAgent, Agent: &agent, CarriedOn: &manifest.CarriedOn{Conversation: "x1", Surface: 2}}
+	withNew := &manifest.Bay{ID: "b1", Surfaces: []manifest.Surface{stopped, {ID: 2, Name: "agent", Type: manifest.SurfaceTypeAgent, Agent: &agent}}}
+	for conv, want := range map[string]bool{"": false, "x1": false, "x9": true} {
+		eng.RecoverFrom = &running.List{Made: time.Unix(2100, 0).UTC().Format(time.RFC3339)}
+		if conv != "" {
+			eng.RecoverFrom.Panes = []running.Pane{{Dock: "labs", Bay: "b1", Surface: "agent-stopped", Agent: &running.Agent{Program: "claude", Login: "/a", Conversation: conv}}}
+		}
+		start, err := eng.startOf("labs", withNew, &withNew.Surfaces[0], "%8", "/w", m, func(string) {})
+		if err != nil || (start != nil) != want {
+			t.Errorf("stopped pane running %q: start %+v, %v; want a start: %v", conv, start, err, want)
+		}
+	}
+}
+
+// A login whose session stopped at its limit and was carried on, so that
+// no Claude runs under it, is not chosen again while the limit holds.
+func TestSurfaceCarryOn_NotBackToAStoppedLogin(t *testing.T) {
+	eng, bay, _, second := carryOnBay(t, limitLine)
+	name := agentSurface(t, eng, bay.ID).Name
+	res, _, err := carry(t, eng, bay.ID, name, nil)
+	if err != nil || res.Account != "second" {
+		t.Fatalf("first carry-on = %+v, %v", res, err)
+	}
+	copied := filepath.Join(second, "projects", "-repo-b1", "conv1.jsonl")
+	f, err := os.OpenFile(copied, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := strings.Replace(limitLine, "2026-12-15T09:00:00Z", "2026-12-15T11:00:00Z", 1)
+	if _, err := f.WriteString(later + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	runsIn(t, eng, bay.ID, name, running.Agent{Program: "claude", PID: 900, Login: second, Conversation: "conv1", File: copied})
+	_, _, err = carry(t, eng, bay.ID, name, func(o *CarryOnOptions) { o.Now = carryOnNow.Add(2 * time.Hour) })
+	if err == nil || !strings.Contains(err.Error(), "at a usage limit too: login main") {
+		t.Errorf("err = %v, want login main refused as at its limit", err)
 	}
 }
 
