@@ -2787,7 +2787,9 @@ last 12. It also keeps the newest list made before the tmux server
 started, which is the one `bay recover` reads, however many lists are
 made after it. After the tmux server starts again, the monitor saves no
 list until a pane of a bay runs again, if the last list named one. A
-pane counts as a bay's only while it is in its dock's tmux session. If
+pane counts as a bay's only while it is in its dock's tmux session: the
+session with the dock's name that bay set up, and not one of that name
+made since by something else. If
 tmux cannot say when its server started, the monitor saves no list.
 For each pane the list names its tmux session, window, layout
 and folder, its dock, bay and pane name in bay, the bay's docket item,
