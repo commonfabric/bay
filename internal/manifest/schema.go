@@ -50,7 +50,7 @@ const schemaJSON = `{
         "removing_since": "when the removal of the bay's worktree began",
         "kept": "in a closed bay: the worktree was kept",
         "kept_holds": "in a closed bay: what the kept worktree held that is nowhere else",
-        "panes": "the bay's panes, in order: id (unique in the bay), name, type (agent, shell, cmd or editor), backend (tmux-pane or gui-app), agent (a key of the config's agents), account (the login the agent runs under; empty for its default), command (for a cmd pane), conversation (in a closed bay: the agent conversation that ran in it), state (the lifecycle word its agent set), app (for a gui-app pane: command, bundle_id)",
+        "panes": "the bay's panes, in order: id (unique in the bay), name, type (agent, shell, cmd or editor), backend (tmux-pane or gui-app), agent (a key of the config's agents), account (the login the agent runs under; empty for its default), command (for a cmd pane), conversation (in a closed bay: the agent conversation that ran in it; in an open bay: the one an older bay recorded, which closing the bay keeps when the list of what runs in each pane does not name the pane), state (the lifecycle word its agent set), app (for a gui-app pane: command, bundle_id)",
         "windows": "the bay's tmux windows: group (the window's number in the bay) and layout, a tree of the window's panes. Each node is pane (a pane id), dir (h or v: how the pane was split from the node above it), from (only at the top of a tree: the pane it was split from, if not in this window) and splits (the panes split from it, in order)"
       }
     },

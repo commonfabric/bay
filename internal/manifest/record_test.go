@@ -584,3 +584,30 @@ func TestRecord_ReadsWhileChanging(t *testing.T) {
 		}
 	}
 }
+
+// The move keeps the conversation that an older bay recorded for a pane of
+// an open bay, under its old name too.
+func TestMigrate_KeepsOpenConversations(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manifest.json")
+	old := `{"version": 7, "docks": [{"name": "labs", "path": "/labs", "bays": [{"id": "b1", "name": "one", "type": "worktree", "surfaces": [
+		{"id": 1, "name": "agent", "type": "agent", "backend": "tmux-pane", "session": {"program": "claude", "login": "/l", "id": "x", "transcript": "/l/x.jsonl"}},
+		{"id": 2, "name": "other", "type": "agent", "backend": "tmux-pane", "conversation": {"program": "codex", "id": "y"}}]}]}]}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := Migrate(path, func() ([]string, error) { return nil, nil }); err != nil || !moved {
+		t.Fatalf("Migrate: %v, %v", moved, err)
+	}
+	m, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.FindDock("labs").FindBayByID("b1").Surfaces
+	if want := (Conversation{Program: "claude", Login: "/l", ID: "x", File: "/l/x.jsonl"}); s[0].Conversation == nil || *s[0].Conversation != want {
+		t.Errorf("recorded as session: %+v, want %+v", s[0].Conversation, want)
+	}
+	if s[1].Conversation == nil || s[1].Conversation.ID != "y" {
+		t.Errorf("recorded as conversation: %+v", s[1].Conversation)
+	}
+}
