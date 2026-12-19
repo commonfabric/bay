@@ -1022,10 +1022,20 @@ active. The docket list marks the bay as waiting for you until you have
 answered Claude's question, and bay writes a line to the History of the
 docket item that the bay works on. When you decline, or Claude does not
 start, bay does not carry that session on by itself again until it hits
-another limit; `C` and the command still do. When no login has quota to
-spare, bay tries again every 10 minutes. It leaves alone a session that
-stopped more than 24 hours ago, one whose agent set the state `done`, and
-a bay that is closing. To turn it off:
+another limit; `C` and the command still do.
+
+At most 4 sessions that bay carried on wait for your answer at a time; the
+next one goes on when you have answered. Sessions of `front` docket items
+go before others. Before each one, bay runs the `gate` command of the
+`[recover]` section, when it is set, and waits up to 5 minutes for it.
+Bay uses only a login with a quota reading less than an hour old that is
+less than 90% used. When none has one, or the gate holds, it tries again
+10 minutes later.
+
+Bay leaves these alone: a session that stopped more than 24 hours ago, or
+that still works in the background; a bay that is closing or whose state
+is `done`; and a docket item that is closed, held, paused, shelved or an
+idea. To turn it off:
 
 ```toml
 [carry_on]

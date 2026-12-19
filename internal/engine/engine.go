@@ -55,6 +55,11 @@ type Engine struct {
 	// RecoverResult.Starts, without starting them. SendStart starts one.
 	DeferStarts bool
 
+	// ItemWork reads docket's items and returns what each one, by name,
+	// means for carrying its sessions on without being asked. Nil holds
+	// nothing back.
+	ItemWork func() (func(item string) ItemWork, error)
+
 	// DocketState is docket's state directory, whose items are read when a
 	// bay number is given out. Empty reads none.
 	DocketState string

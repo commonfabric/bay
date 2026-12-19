@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -468,8 +471,9 @@ func TestSurfaceCarryOn_NoFreshList(t *testing.T) {
 // Bay carries a stopped session on by itself once for each notice, and
 // leaves the person's pane active.
 func TestCarryOnStopped(t *testing.T) {
-	eng, bay, file, _ := carryOnBay(t, limitLine)
+	eng, bay, file, second := carryOnBay(t, limitLine)
 	eng.Running = eng.RunningFresh
+	hasQuota(eng, second, 10, 0)
 	old := agentSurface(t, eng, bay.ID)
 	stopped := func(now time.Time) int {
 		t.Helper()
@@ -481,7 +485,7 @@ func TestCarryOnStopped(t *testing.T) {
 	}
 	off := false
 	eng.Config.CarryOn.Automatic = &off
-	if done, err := eng.CarryOnStopped(carryOnNow); err != nil || len(done) != 0 || stopped(carryOnNow) != 0 {
+	if done, err := eng.CarryOnStopped(carryOnNow, open); err != nil || len(done) != 0 || stopped(carryOnNow) != 0 {
 		t.Errorf("turned off: %+v, %v", done, err)
 	}
 	eng.Config.CarryOn.Automatic = nil
@@ -489,8 +493,9 @@ func TestCarryOnStopped(t *testing.T) {
 		t.Errorf("an old notice: %d panes", n)
 	}
 	for name, change := range map[string]func(*manifest.Bay, *manifest.Surface){
-		"done":    func(_ *manifest.Bay, s *manifest.Surface) { s.State = "done" },
-		"closing": func(b *manifest.Bay, _ *manifest.Surface) { b.PendingCloseAt = 1 },
+		"done":     func(_ *manifest.Bay, s *manifest.Surface) { s.State = "done" },
+		"bay done": func(b *manifest.Bay, _ *manifest.Surface) { b.State = "done" },
+		"closing":  func(b *manifest.Bay, _ *manifest.Surface) { b.PendingCloseAt = 1 },
 	} {
 		set := func(change func(*manifest.Bay, *manifest.Surface)) {
 			if err := eng.withManifest(func(m *manifest.Manifest) error {
@@ -505,28 +510,28 @@ func TestCarryOnStopped(t *testing.T) {
 		if n := stopped(carryOnNow); n != 0 {
 			t.Errorf("%s: %d panes", name, n)
 		}
-		set(func(b *manifest.Bay, s *manifest.Surface) { b.PendingCloseAt, s.State = 0, "" })
+		set(func(b *manifest.Bay, s *manifest.Surface) { b.PendingCloseAt, b.State, s.State = 0, "", "" })
 	}
 	if stopped(carryOnNow) != 1 {
 		t.Fatal("the stopped pane is not found")
 	}
 
 	mock := eng.Tmux.(*tmux.Mock)
-	done, err := eng.CarryOnStopped(carryOnNow)
+	done, err := eng.CarryOnStopped(carryOnNow, open)
 	if err != nil || len(done) != 1 || done[0].Err != nil || !done[0].Began || done[0].Limit != "weekly" || done[0].Result.Account != "second" {
 		t.Fatalf("done = %+v, %v", done, err)
 	}
 	if !slices.ContainsFunc(mock.Calls, func(c tmux.Call) bool { return c.Method == "SplitInBackground" }) {
 		t.Error("the new pane was made the active one")
 	}
-	if done, _ := eng.CarryOnStopped(carryOnNow); len(done) != 0 {
+	if done, _ := eng.CarryOnStopped(carryOnNow, open); len(done) != 0 {
 		t.Errorf("while it goes on: %+v", done)
 	}
 	closeSurface(t, eng, bay.ID, old.Name)
 	if _, err := finish(t, eng, bay.ID); err != nil {
 		t.Fatal(err)
 	}
-	if done, _ := eng.CarryOnStopped(carryOnNow); len(done) != 0 || stopped(carryOnNow) != 0 {
+	if done, _ := eng.CarryOnStopped(carryOnNow, open); len(done) != 0 || stopped(carryOnNow) != 0 {
 		t.Errorf("after a person declined: %+v", done)
 	}
 	appendTo(t, file, strings.Replace(limitLine, "2026-12-15T09:00:00Z", "2026-12-15T09:30:00Z", 1))
@@ -546,23 +551,231 @@ func TestCarryOnStopped(t *testing.T) {
 // login is free stays for a later call.
 func TestCarryOnStopped_Fails(t *testing.T) {
 	eng, bay, _, second := carryOnBay(t, limitLine)
+	hasQuota(eng, second, 10, 0)
 	name := agentSurface(t, eng, bay.ID).Name
 	eng.processes = func() ([]occupant.Process, error) { return nil, nil }
-	done, err := eng.CarryOnStopped(carryOnNow)
+	done, err := eng.CarryOnStopped(carryOnNow, open)
 	if err != nil || len(done) != 1 || done[0].Err == nil || !done[0].Began {
 		t.Errorf("not started: %+v, %v", done, err)
 	}
-	if done, _ := eng.CarryOnStopped(carryOnNow); len(done) != 0 {
+	if done, _ := eng.CarryOnStopped(carryOnNow, open); len(done) != 0 {
 		t.Errorf("tried again: %+v", done)
 	}
 	setSurface(t, eng, bay.ID, name, func(s *manifest.Surface) { s.CarriedLimit = 0 })
-	eng.Logins = &readingLogins{byLogin: map[string]quota.Reading{
-		second: {Login: second, UsedPercent: 95, ResetsAt: carryOnNow.Add(24 * time.Hour), ReadAt: carryOnNow},
-	}}
-	for range 2 {
-		if done, _ := eng.CarryOnStopped(carryOnNow); len(done) != 1 || done[0].Err == nil || done[0].Began {
-			t.Errorf("no quota to spare: %+v", done)
+	for why, set := range map[string]func(){
+		"nearly full":   func() { hasQuota(eng, second, quota.FullAt, 0) },
+		"an old figure": func() { hasQuota(eng, second, 10, quota.FreshFor) },
+		"no reading":    func() { eng.Logins = &readingLogins{} },
+		"no chooser":    func() { eng.Logins = nil },
+	} {
+		set()
+		for range 2 {
+			if done, _ := eng.CarryOnStopped(carryOnNow, open); len(done) != 1 || !errors.Is(done[0].Err, errNoLogin) || done[0].Began {
+				t.Errorf("%s: %+v", why, done)
+			}
 		}
+	}
+}
+
+// open is a gate that holds nothing.
+func open() error { return nil }
+
+// hasQuota makes login the one with a quota reading, of the given age.
+func hasQuota(eng *Engine, login string, used float64, age time.Duration) {
+	eng.Logins = &readingLogins{byLogin: map[string]quota.Reading{
+		login: {Login: login, UsedPercent: used, ResetsAt: carryOnNow.Add(24 * time.Hour), ReadAt: carryOnNow.Add(-age)},
+	}}
+}
+
+// stoppedBays adds n bays to that of carryOnBay, in each of which a Claude
+// is stopped at the same limit, and returns the IDs of all of them.
+func stoppedBays(t *testing.T, eng *Engine, bay *manifest.Bay, file string, n int) []string {
+	t.Helper()
+	ids := []string{bay.ID}
+	for i := range n {
+		b, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude", Account: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conv := fmt.Sprintf("more%d", i)
+		path := filepath.Join(filepath.Dir(file), conv+".jsonl")
+		if err := os.WriteFile(path, []byte(limitLine+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runsIn(t, eng, b.ID, agentSurface(t, eng, b.ID).Name, running.Agent{Program: "claude", PID: 710 + i, Login: filepath.Dir(filepath.Dir(filepath.Dir(file))), Conversation: conv, File: path})
+		ids = append(ids, b.ID)
+	}
+	return ids
+}
+
+// Bay begins no more hand-overs by itself than maxWaitingCarryOns that wait
+// for an answer, and goes on when one is answered. Front items come first,
+// and items that rest are left alone.
+func TestCarryOnStopped_Burst(t *testing.T) {
+	eng, bay, file, second := carryOnBay(t, limitLine)
+	hasQuota(eng, second, 10, 0)
+	ids := stoppedBays(t, eng, bay, file, maxWaitingCarryOns+2)
+	eng.Running = eng.RunningFresh
+	last, rests := ids[len(ids)-1], ids[1]
+	if err := eng.withManifest(func(m *manifest.Manifest) error {
+		m.FindDock("labs").FindBayByID(last).Item = "front"
+		m.FindDock("labs").FindBayByID(rests).Item = "paused"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eng.ItemWork = func() (func(string) ItemWork, error) {
+		return func(item string) ItemWork {
+			return map[string]ItemWork{"front": {Front: true}, "paused": {Rests: "its item is paused"}}[item]
+		}, nil
+	}
+	asked := 0
+	done, err := eng.CarryOnStopped(carryOnNow, func() error { asked++; return nil })
+	if err != nil || len(done) != maxWaitingCarryOns || asked != maxWaitingCarryOns || done[0].Bay != last {
+		t.Fatalf("asked the gate %d times; done = %+v, %v", asked, done, err)
+	}
+	for _, a := range done {
+		if a.Err != nil || a.Bay == rests {
+			t.Errorf("%s: %v", a.Bay, a.Err)
+		}
+	}
+	if more, err := eng.CarryOnStopped(carryOnNow, open); err != nil || len(more) != 0 {
+		t.Errorf("while all wait: %+v, %v", more, err)
+	}
+	if panes, err := eng.StoppedPanes(carryOnNow); err != nil || len(panes) != 0 {
+		t.Errorf("while all wait, the monitor sees %+v, %v", panes, err)
+	}
+	// Under the lock the number is checked too.
+	if _, err := eng.SurfaceCarryOn(CarryOnOptions{Dock: "labs", Bay: ids[len(ids)-2], Surface: agentSurface(t, eng, ids[len(ids)-2]).Name, Now: carryOnNow, automatic: true}); !errors.Is(err, errCarryOnsWait) {
+		t.Errorf("one more: %v", err)
+	}
+	closeSurface(t, eng, last, done[0].Result.Surface)
+	if err := eng.FinishCarryOns(); err != nil {
+		t.Fatal(err)
+	}
+	if more, err := eng.CarryOnStopped(carryOnNow, open); err != nil || len(more) != 1 || more[0].Err != nil || more[0].Bay == last || more[0].Bay == rests {
+		t.Errorf("after an answer: %+v, %v", more, err)
+	}
+}
+
+// A gate that holds stops the run, and a docket that cannot be read leaves
+// every session alone.
+func TestCarryOnStopped_Held(t *testing.T) {
+	eng, _, _, second := carryOnBay(t, limitLine)
+	hasQuota(eng, second, 10, 0)
+	held := errors.New("held")
+	if done, err := eng.CarryOnStopped(carryOnNow, func() error { return held }); !errors.Is(err, held) || len(done) != 0 {
+		t.Errorf("gate: %+v, %v", done, err)
+	}
+	eng.ItemWork = func() (func(string) ItemWork, error) { return nil, held }
+	if done, err := eng.CarryOnStopped(carryOnNow, open); !errors.Is(err, held) || len(done) != 0 {
+		t.Errorf("docket: %+v, %v", done, err)
+	}
+}
+
+// A session that works, or has shells in the background, is left alone.
+func TestCarryOnStopped_Background(t *testing.T) {
+	for status, want := range map[string]int{"idle": 1, "waiting": 1, "": 1, "busy": 0, "shell": 0} {
+		eng, bay, file, second := carryOnBay(t, limitLine)
+		hasQuota(eng, second, 10, 0)
+		runsIn(t, eng, bay.ID, agentSurface(t, eng, bay.ID).Name, running.Agent{Program: "claude", PID: 700, Login: filepath.Dir(filepath.Dir(filepath.Dir(file))), Conversation: "conv1", File: file, Status: status})
+		if done, err := eng.CarryOnStopped(carryOnNow, open); err != nil || len(done) != want {
+			t.Errorf("status %q: %+v, %v", status, done, err)
+		}
+	}
+}
+
+// A worker whose list is from before another one carried the pane on, and
+// the person declined, does not carry it on again.
+func TestSurfaceCarryOn_AutomaticOnce(t *testing.T) {
+	eng, bay, _, second := carryOnBay(t, limitLine)
+	hasQuota(eng, second, 10, 0)
+	name := agentSurface(t, eng, bay.ID).Name
+	automatic := func(o *CarryOnOptions) { o.automatic = true }
+	if _, _, err := carry(t, eng, bay.ID, name, automatic); err != nil {
+		t.Fatal(err)
+	}
+	closeSurface(t, eng, bay.ID, name)
+	if _, err := finish(t, eng, bay.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := carry(t, eng, bay.ID, name, automatic); err == nil || !strings.Contains(err.Error(), "for this limit before") {
+		t.Errorf("err = %v", err)
+	}
+	if _, _, err := carry(t, eng, bay.ID, name, nil); err != nil {
+		t.Errorf("when a person asks: %v", err)
+	}
+}
+
+// When the new pane cannot be opened, the copy is removed, and what the
+// login had before has its name again.
+func TestSurfaceCarryOn_UndoesTheCopy(t *testing.T) {
+	eng, bay, file, second := carryOnBay(t, limitLine)
+	project := filepath.Join(second, "projects", "-repo-b1")
+	name := agentSurface(t, eng, bay.ID).Name
+	list := func() []string {
+		t.Helper()
+		var all []string
+		if err := filepath.WalkDir(project, func(path string, _ fs.DirEntry, err error) error {
+			all = append(all, path)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	if err := os.MkdirAll(filepath.Join(project, "conv1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := data[:strings.Index(string(data), "\n")+1]
+	for path, text := range map[string][]byte{"conv1.jsonl": earlier, "conv1/kept.txt": []byte("k")} {
+		if err := os.WriteFile(filepath.Join(project, path), text, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := list()
+	// A narrow window cannot be split.
+	setSurface(t, eng, bay.ID, name, func(s *manifest.Surface) { s.Account = "main" })
+	eng.Tmux = noSplit{eng.Tmux}
+	for range 3 {
+		if _, _, err := carry(t, eng, bay.ID, name, nil); err == nil || !strings.Contains(err.Error(), "no space") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if after := list(); !slices.Equal(before, after) {
+		t.Errorf("after: %v, want %v", after, before)
+	}
+	if got, _ := os.ReadFile(filepath.Join(project, "conv1.jsonl")); string(got) != string(earlier) {
+		t.Errorf("the earlier copy = %q", got)
+	}
+}
+
+// noSplit is a tmux whose windows have no space for another pane.
+type noSplit struct{ tmux.Interface }
+
+func (noSplit) SplitWindowOf(tmux.Owner, string, string, string, string, bool, bool) (string, error) {
+	return "", errors.New("no space for new pane")
+}
+
+// A pane that gets a window of its own, in the background, does not take
+// the person there.
+func TestSurfaceAdd_BackgroundWindow(t *testing.T) {
+	eng, bay, _, _ := carryOnBay(t, limitLine)
+	mock := eng.Tmux.(*tmux.Mock)
+	from := len(mock.Calls)
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeShell, Name: "x", background: true}); err != nil {
+		t.Fatal(err)
+	}
+	made := map[string]bool{}
+	for _, c := range mock.Calls[from:] {
+		made[c.Method] = true
+	}
+	if !made["NewWindowInBackground"] || !made["MoveWindowAfterInBackground"] {
+		t.Errorf("calls = %v", made)
 	}
 }
 
@@ -609,8 +822,8 @@ func TestSurfaceCarryOn_Once(t *testing.T) {
 		t.Fatal(err)
 	}
 	copied := filepath.Join(res.Login, "projects", "-repo-b1", "conv1.jsonl")
-	if kept, _ := filepath.Glob(copied + ".replaced-*"); len(kept) != 1 {
-		t.Errorf("earlier copies kept = %v, want one", kept)
+	if kept, _ := filepath.Glob(filepath.Join(filepath.Dir(copied), "*.replaced-*")); len(kept) != 0 {
+		t.Errorf("the same conversation was copied again: %v", kept)
 	}
 
 	// A copy that went on under the other login is not copied over.

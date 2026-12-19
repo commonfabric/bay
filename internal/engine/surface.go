@@ -307,7 +307,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		if bay.Type == manifest.BayTypeHome && len(bay.Surfaces) == 0 {
 			_ = e.Tmux.MoveWindow(dockName, winID, 0)
 		} else {
-			e.positionNewWindow(dockName, winID, bayID, false, nil)
+			e.positionNewWindow(dockName, winID, bayID, opts.background, nil)
 		}
 
 		tmuxWindowID = winID

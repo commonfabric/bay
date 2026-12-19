@@ -1086,6 +1086,7 @@ func (m *Mock) MoveWindowAfter(session, windowID, afterWindowID string) error {
 
 // MoveWindowAfterInBackground moves the window as MoveWindowAfter does.
 func (m *Mock) MoveWindowAfterInBackground(session, windowID, afterWindowID string) error {
+	m.record("MoveWindowAfterInBackground", windowID, afterWindowID, session)
 	return m.MoveWindowAfter(session, windowID, afterWindowID)
 }
 

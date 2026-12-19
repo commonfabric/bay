@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,8 +32,11 @@ type CarryOnOptions struct {
 	// Force carries on a conversation that is not stopped at a usage limit.
 	Force bool
 	Now   time.Time
-	// background opens the new pane without moving the person to it.
-	background bool
+	// automatic is set when bay carries the conversation on without being
+	// asked. The new pane then opens without moving the person to it, the
+	// pane must still be one that CarryOnStopped picks, and the login must
+	// have a current quota reading.
+	automatic bool
 }
 
 // CarryOnResult says what SurfaceCarryOn did.
@@ -137,7 +142,19 @@ func (e *Engine) beginCarryOn(opts CarryOnOptions) (*carrying, *CarryOnResult, e
 	if !opts.Force && limit == nil {
 		return nil, nil, fmt.Errorf("the conversation in %q is not stopped at a usage limit; --force carries it on all the same", s.Name)
 	}
-	to, err := e.carryOnLogin(m, list, *s.Agent, opts.Account, filepath.Clean(sess.Login), opts.Now)
+	if opts.automatic {
+		if waitingCarryOns(m) >= maxWaitingCarryOns {
+			return nil, nil, errCarryOnsWait
+		}
+		items, err := e.itemWork()
+		if err != nil {
+			return nil, nil, err
+		}
+		if why := leftAlone(bay, s, sess, limit, items, opts.Now); why != "" {
+			return nil, nil, fmt.Errorf("the conversation in %q is not carried on: %s", s.Name, why)
+		}
+	}
+	to, err := e.carryOnLogin(m, list, *s.Agent, opts, filepath.Clean(sess.Login))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -145,7 +162,7 @@ func (e *Engine) beginCarryOn(opts CarryOnOptions) (*carrying, *CarryOnResult, e
 	if err != nil {
 		return nil, nil, err
 	}
-	size, sum, err := copyConversation(sess.File, to.Login, opts.Now)
+	size, sum, undo, err := copyConversation(sess.File, to.Login, opts.Now)
 	if err != nil {
 		return nil, nil, fmt.Errorf("copying the conversation to %s: %w", loginName(to.Account), err)
 	}
@@ -175,8 +192,9 @@ func (e *Engine) beginCarryOn(opts CarryOnOptions) (*carrying, *CarryOnResult, e
 		Prompt:   carryOnNote(to.Account),
 		carry:    c,
 
-		background: opts.background,
+		background: opts.automatic,
 	}); err != nil {
+		undo()
 		return nil, nil, err
 	}
 	res := &CarryOnResult{Account: to.Account, Login: to.Login, Conversation: sess.Conversation, Surface: c.name, Stopped: c.stopped}
@@ -522,11 +540,15 @@ func limitOf(a *running.Agent, s *manifest.Surface, now time.Time) *transcript.L
 	return limit
 }
 
+// errNoLogin means that no other login can take a conversation over now.
+var errNoLogin = errors.New("no login to carry on under")
+
 // carryOnLogin is the login a conversation goes on under, when it ran under
 // the login folder current. It is the account requested, or one of the
 // other logins of the agent's program. A login that another pane shows to
 // be at a usage limit is chosen only when it is requested.
-func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent, requested, current string, now time.Time) (quota.Candidate, error) {
+func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent string, opts CarryOnOptions, current string) (quota.Candidate, error) {
+	requested, now := opts.Account, opts.Now
 	if requested != "" {
 		if err := e.checkAccount(agent, requested); err != nil {
 			return quota.Candidate{}, err
@@ -551,19 +573,23 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent, r
 	}
 	switch {
 	case len(free) > 0:
-		if e.Logins == nil {
-			return free[0], nil
+		var ch quota.Choice
+		ok := false
+		if e.Logins != nil {
+			ch, ok = e.Logins.Choose(context.Background(), free)
 		}
-		ch, ok := e.Logins.Choose(context.Background(), free)
+		if opts.automatic && (!ok || now.Sub(ch.Reading.ReadAt) >= quota.FreshFor) {
+			return quota.Candidate{}, fmt.Errorf("%w: no other Claude login has a current quota reading", errNoLogin)
+		}
 		if !ok {
 			return free[0], nil
 		}
 		if ch.Reading.UsedAt(now) >= quota.FullAt {
-			return quota.Candidate{}, fmt.Errorf("no other Claude login has quota to spare; the best one is %s (%s), and --account uses it all the same", loginName(ch.Account), describeReading(ch.Reading, now))
+			return quota.Candidate{}, fmt.Errorf("%w: no other Claude login has quota to spare; the best one is %s (%s), and --account uses it all the same", errNoLogin, loginName(ch.Account), describeReading(ch.Reading, now))
 		}
 		return ch.Candidate, nil
 	case len(full) > 0:
-		return quota.Candidate{}, fmt.Errorf("every other Claude login is at a usage limit too: %s", strings.Join(full, ", "))
+		return quota.Candidate{}, fmt.Errorf("%w: every other Claude login is at a usage limit too: %s", errNoLogin, strings.Join(full, ", "))
 	}
 	return quota.Candidate{}, fmt.Errorf("there is no other Claude login; name one in [accounts] in the config")
 }
@@ -632,42 +658,98 @@ func sumOf(data []byte) string {
 // copyConversation copies the conversation file from, and the folder of the
 // same name beside it when there is one, into the same project under the
 // login folder login. What that login already has under those names is kept,
-// renamed. It copies nothing when the file that login has holds more than
-// the start of the conversation: that copy went on, and has turns the
-// conversation lacks. It returns the size and the SHA-256 of what it copied.
-func copyConversation(from, login string, now time.Time) (size int64, sum string, err error) {
+// renamed, unless it is the same. It copies nothing when the file that login
+// has holds more than the start of the conversation: that copy went on, and
+// has turns the conversation lacks. It returns the size and the SHA-256 of
+// the conversation, and undo, which removes what was copied and gives what
+// was renamed its name back. After an error nothing is left to undo.
+func copyConversation(from, login string, now time.Time) (size int64, sum string, undo func(), err error) {
+	none := func() {}
 	data, err := os.ReadFile(from)
 	if err != nil {
-		return 0, "", err
+		return 0, "", none, err
 	}
 	dir := filepath.Join(login, "projects", filepath.Base(filepath.Dir(from)))
 	if dir == filepath.Dir(from) {
-		return 0, "", fmt.Errorf("the conversation is already in %s", dir)
+		return 0, "", none, fmt.Errorf("the conversation is already in %s", dir)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return 0, "", err
+		return 0, "", none, err
 	}
 	to := filepath.Join(dir, filepath.Base(from))
+	had, err := os.ReadFile(to)
+	if err != nil && !os.IsNotExist(err) {
+		return 0, "", none, err
+	}
+	if err == nil && !bytes.HasPrefix(data, had) {
+		return 0, "", none, fmt.Errorf("%s already has this conversation, with turns the stopped one lacks; resume it there, or move that file aside to copy the stopped one over it", to)
+	}
+	haveFile := err == nil && len(had) == len(data)
 	folder := strings.TrimSuffix(from, filepath.Ext(from))
 	toFolder := strings.TrimSuffix(to, filepath.Ext(to))
-	if had, err := os.ReadFile(to); err == nil && !bytes.HasPrefix(data, had) {
-		return 0, "", fmt.Errorf("%s already has this conversation, with turns the stopped one lacks; resume it there, or move that file aside to copy the stopped one over it", to)
-	} else if err != nil && !os.IsNotExist(err) {
-		return 0, "", err
+	info, err := os.Stat(folder)
+	haveFolder := err != nil || !info.IsDir() || sameFiles(folder, toFolder)
+
+	var undos []func()
+	undo = func() {
+		for _, u := range slices.Backward(undos) {
+			u()
+		}
 	}
-	for _, path := range []string{to, toFolder} {
+	// replace makes path with write, after it renames what is there.
+	replace := func(path string, write func() error) error {
 		if _, err := os.Lstat(path); err == nil {
-			if err := os.Rename(path, fmt.Sprintf("%s.replaced-%d", path, now.UnixNano())); err != nil {
-				return 0, "", err
+			kept := fmt.Sprintf("%s.replaced-%d", path, now.UnixNano())
+			if err := os.Rename(path, kept); err != nil {
+				return err
 			}
+			undos = append(undos, func() { _ = os.Rename(kept, path) })
+		}
+		undos = append(undos, func() { _ = os.RemoveAll(path) })
+		return write()
+	}
+	if !haveFolder {
+		err = replace(toFolder, func() error { return os.CopyFS(toFolder, os.DirFS(folder)) })
+		if err != nil {
+			undo()
+			return 0, "", none, err
 		}
 	}
-	if info, err := os.Stat(folder); err == nil && info.IsDir() {
-		if err := os.CopyFS(toFolder, os.DirFS(folder)); err != nil {
-			return 0, "", err
+	if !haveFile {
+		if err := replace(to, func() error { return os.WriteFile(to, data, 0o600) }); err != nil {
+			undo()
+			return 0, "", none, err
 		}
 	}
-	return int64(len(data)), sumOf(data), os.WriteFile(to, data, 0o600)
+	return int64(len(data)), sumOf(data), undo, nil
+}
+
+// sameFiles reports whether the folders a and b hold the same files with
+// the same contents.
+func sameFiles(a, b string) bool {
+	read := func(root string) (map[string]string, error) {
+		files := map[string]string{}
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			files[rel] = sumOf(data)
+			return err
+		})
+		return files, err
+	}
+	// The folder to compare with is often not there, which costs no reading.
+	if _, err := os.Stat(b); err != nil {
+		return false
+	}
+	fa, errA := read(a)
+	fb, errB := read(b)
+	return errA == nil && errB == nil && maps.Equal(fa, fb)
 }
 
 // carryOnNote is the message the copied conversation goes on with.

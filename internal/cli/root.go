@@ -134,6 +134,7 @@ func newEngine() (*engine.Engine, error) {
 	}
 	if usesOwnState() || (!testing.Testing() && os.Getenv("DOCKET_STATE") != "") {
 		eng.DocketState, _ = docket.StateDir()
+		eng.ItemWork = itemWorkInDocket
 	}
 	return eng, nil
 }
