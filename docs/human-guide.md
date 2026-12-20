@@ -2064,8 +2064,12 @@ the session reads that from docket. A busy session queues the line. The
 page types nothing, and says so at its foot, when the entry records no
 bay and its item has no single bay, when the bay has no agent session, when the session waits on a
 prompt such as a permission question, or when its input box holds text
-you typed. A dim or grey suggestion in the input box is not typed text; typing
-replaces it. In those cases the answer waits in docket for the session
+you typed. A dim suggestion in the input box is not typed text; typing
+replaces it. Antigravity draws its suggestion in grey, not dim, and the page
+takes that for typed text. The line is pasted, and the page presses Enter only
+when the input box then shows that line and nothing else. When a prompt opened
+in between, or you typed at the same moment, it leaves the line there and says
+so. In those cases the answer waits in docket for the session
 to read.
 
 #### An area's session

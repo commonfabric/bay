@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -257,27 +258,31 @@ func (p *whoPlace) program(s *manifest.Surface, names map[string]bool) *occupant
 // pickAgent chooses the surface whose agent is given a line meant for the
 // bay: the surface named "agent" when any agent program runs in it, else
 // the one surface that runs Claude, else the one surface that runs another
-// agent program. proc is nil when there is none. Several candidates are an
+// agent program. A program that an agent started in its pane, such as
+// claude -p, does not count. proc is nil when there is none. Several candidates are an
 // error that lists them.
 func (p *whoPlace) pickAgent() (surf *manifest.Surface, proc *occupant.Process, err error) {
-	all, others := map[string]bool{}, map[string]bool{}
+	all := map[string]bool{}
 	for _, a := range agentPrograms {
 		all[a.comm] = true
-		others[a.comm] = a.comm != claudeProgram.comm
 	}
 	if def := p.bay.FindSurface(defaultWhoSurface); def != nil {
 		if proc := p.program(def, all); proc != nil {
 			return def, proc, nil
 		}
 	}
-	surf, proc, err = pickWhoSurface(p.bay, claudeProgram.name, func(s *manifest.Surface) *occupant.Process {
-		return p.program(s, map[string]bool{claudeProgram.comm: true})
-	})
+	claude := func(s *manifest.Surface) *occupant.Process {
+		if proc := p.program(s, all); proc != nil && filepath.Base(proc.Comm) == claudeProgram.comm {
+			return proc
+		}
+		return nil
+	}
+	surf, proc, err = pickWhoSurface(p.bay, claudeProgram.name, claude)
 	if err != nil || proc != nil {
 		return surf, proc, err
 	}
 	return pickWhoSurface(p.bay, "an agent", func(s *manifest.Surface) *occupant.Process {
-		return p.program(s, others)
+		return p.program(s, all)
 	})
 }
 

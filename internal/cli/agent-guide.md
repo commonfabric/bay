@@ -1327,7 +1327,8 @@ prints what was done. It never closes a session.
   the surface named `agent` gets it; otherwise it is an error naming the
   panes. Nothing is typed into a session showing a prompt, an input box
   holding typed text, a pane in tmux's copy mode, or input in any vim
-  mode but insert mode.
+  mode but insert mode. Enter is pressed only when the input box then
+  shows the line and nothing else.
 - When none runs, a session is started with the area's first instruction
   and the line: an agent surface in the bay, or a new bay with `bay
   start`. For the desk, `docket desk`. It then waits up to 90 seconds for

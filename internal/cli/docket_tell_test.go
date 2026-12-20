@@ -39,7 +39,8 @@ func TestInputBoxTellsTypedTextFromADimSuggestion(t *testing.T) {
 		{"no Claude at all", "mike@host b14 % \n", false, false},
 	}
 	for _, c := range cases {
-		box, typed := inputBox(claudeProgram, c.screen)
+		found, box := findInputBox(claudeProgram, c.screen, 20)
+		typed := found.text != ""
 		if box != c.box || typed != c.typed {
 			t.Errorf("%s: box %v typed %v, want %v %v", c.name, box, typed, c.box, c.typed)
 		}
@@ -61,30 +62,23 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 		}
 		return sessionPane{}, "no Claude process in the surface's pane"
 	}
-	run := func(screen string) (string, [][]string) {
-		var calls [][]string
-		tmux := func(args ...string) (string, error) {
-			calls = append(calls, args)
-			if args[0] == "capture-pane" {
-				return screen, nil
-			}
-			return "", nil
-		}
-		return tellSession(entry.Bay, line, find, tmux), calls
+	shortEcho(t)
+	run := func(screen string) (string, *fakePane) {
+		pane := &fakePane{width: 20, screen: screen, shows: func(text string) string { return tellScreen("\x1b[39m❯ " + text) }}
+		return tellSession(entry.Bay, line, find, pane.tmux), pane
 	}
 
-	got, calls := run(tellScreen("\x1b[39m❯ \x1b[2mmerge it\x1b[0m"))
-	if got != "told the session in loom/b7" || len(calls) != 4 ||
-		strings.Join(calls[2], " ") != "send-keys -t %9 -l -- "+line || strings.Join(calls[3], " ") != "send-keys -t %9 Enter" {
-		t.Errorf("a suggested box: %q %v", got, calls)
+	got, pane := run(tellScreen("\x1b[39m❯ \x1b[2mmerge it\x1b[0m"))
+	if got != "told the session in loom/b7" || pane.sent != line {
+		t.Errorf("a suggested box: %q, sent %q", got, pane.sent)
 	}
-	got, calls = run(tellScreen("\x1b[39m❯ wait"))
-	if !strings.Contains(got, "holds typed text") || len(calls) != 1 {
-		t.Errorf("a typed box: %q %v", got, calls)
+	got, pane = run(tellScreen("\x1b[39m❯ wait"))
+	if !strings.Contains(got, "holds typed text") || pane.wrote() {
+		t.Errorf("a typed box: %q %q", got, pane.calls)
 	}
-	got, calls = run(" \x1b[38;5;153m❯\x1b[39m 1. Yes\n")
-	if !strings.Contains(got, "waits on a prompt") || len(calls) != 1 {
-		t.Errorf("a prompt: %q %v", got, calls)
+	got, pane = run(" \x1b[38;5;153m❯\x1b[39m 1. Yes\n")
+	if !strings.Contains(got, "waits on a prompt") || pane.wrote() {
+		t.Errorf("a prompt: %q %q", got, pane.calls)
 	}
 	if got := tellSession("loom/b8", line, find, nil); !strings.Contains(got, "no Claude process") {
 		t.Errorf("a bay with no session: %q", got)
@@ -112,43 +106,19 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 	}
 }
 
-func TestTypeIntoRefusesWhatIsNotWaitingForALine(t *testing.T) {
-	run := func(screen, mode, line string) (string, bool, [][]string) {
-		var calls [][]string
-		tmux := func(args ...string) (string, error) {
-			calls = append(calls, args)
-			switch args[0] {
-			case "capture-pane":
-				return screen, nil
-			case "display-message":
-				return mode + "\n", nil
-			}
-			return "", nil
+func TestTypeIntoRefusesAnyVimModeButInsert(t *testing.T) {
+	shortEcho(t)
+	for footer, why := range map[string]string{
+		"  -- NORMAL -- ⏵⏵ auto mode on\n":      "normal mode",
+		"  -- VISUAL LINE -- ⏵⏵ auto mode on\n": "visual line mode",
+		"  -- INSERT -- ⏵⏵ auto mode on\n":      "",
+	} {
+		pane := &fakePane{width: 20, screen: tellScreen("\x1b[39m❯ ") + footer,
+			shows: func(text string) string { return tellScreen("\x1b[39m❯ " + text) }}
+		got, ok := typeInto(sessionPane{"%9", claudeProgram}, "hello", pane.tmux)
+		if ok != (why == "") || !strings.Contains(got, why) || pane.wrote() != ok {
+			t.Errorf("%q: %v %q %q", footer, ok, got, pane.calls)
 		}
-		why, ok := typeInto(sessionPane{"%9", claudeProgram}, line, tmux)
-		return why, ok, calls
-	}
-	empty := tellScreen("\x1b[39m❯ ")
-	if why, ok, _ := run(empty, "1", "hello"); ok || !strings.Contains(why, "copy mode") {
-		t.Errorf("copy mode: %v %q", ok, why)
-	}
-	normal := empty + "  -- NORMAL -- ⏵⏵ auto mode on\n"
-	if why, ok, _ := run(normal, "0", "hello"); ok || !strings.Contains(why, "normal mode") {
-		t.Errorf("vim normal mode: %v %q", ok, why)
-	}
-	if why, ok, _ := run(empty+"  -- VISUAL LINE -- ⏵⏵ auto mode on\n", "0", "hello"); ok || !strings.Contains(why, "visual line mode") {
-		t.Errorf("vim visual line mode: %v %q", ok, why)
-	}
-	if _, ok, _ := run(empty+"  -- INSERT -- ⏵⏵ auto mode on\n", "0", "hello"); !ok {
-		t.Error("insert mode was refused")
-	}
-	_, ok, calls := run(empty, "0", "-R dash first")
-	if !ok || strings.Join(calls[2], " ") != "send-keys -t %9 -l -- -R dash first" {
-		t.Errorf("a leading dash: %v %q", ok, calls)
-	}
-	_, ok, calls = run(empty, "0", "ends with a semicolon;")
-	if !ok || calls[2][len(calls[2])-1] != `ends with a semicolon\;` {
-		t.Errorf("a trailing semicolon: %v %q", ok, calls)
 	}
 }
 

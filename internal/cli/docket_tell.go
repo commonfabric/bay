@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
@@ -103,60 +104,92 @@ func tellSession(ref, line string, find func(ref string) (s sessionPane, why str
 // text.
 var vimMode = regexp.MustCompile(`-- [A-Z][A-Z ]* --`)
 
-// typeInto types line into the agent session in s and presses Enter, and
-// reports whether it did; when it did not, why says why. It types nothing
-// into a session that is not plainly waiting for a line: a pane in tmux's
-// copy mode, a session showing a prompt instead of its input box, an input
-// box that holds typed text (a suggestion is not typed text), or input
-// whose footer shows any vim mode but insert mode.
+// echoWait is how long typeInto waits for the input box to show the line.
+var echoWait = 3 * time.Second
+
+// typeInto gives line to the agent session in s and presses Enter, and
+// reports whether it did; when it did not, why says why. It gives nothing
+// to a session that is not plainly waiting for a line (see readInput) or
+// whose input box holds typed text.
+//
+// The line goes in as a bracketed paste, which a prompt does not take as
+// keys. Enter is pressed only once the input box shows the line and nothing
+// else, so a prompt that opens in between is not answered.
 func typeInto(s sessionPane, line string, tmux tmuxRunner) (why string, ok bool) {
-	pane := s.pane
-	screen, err := tmux("capture-pane", "-p", "-e", "-t", pane)
-	if err != nil {
-		return "its screen cannot be read: " + err.Error(), false
-	}
-	box, typed, below := inputBoxLines(s.program, screen)
+	box, why := readInput(s, tmux)
 	switch {
-	case !box:
-		return "it waits on a prompt", false
-	case typed:
+	case why != "":
+		return why, false
+	case box.text != "":
 		return "its input box holds typed text", false
 	}
-	for _, l := range below {
-		if m := vimMode.FindString(stripStyles(l)); m != "" && m != "-- INSERT --" {
-			return "its input is in vim's " + strings.ToLower(strings.Trim(m, "- ")) + " mode", false
+	if err := pasteInto(s.pane, line, tmux); err != nil {
+		return "typing failed: " + err.Error(), false
+	}
+	for end := time.Now().Add(echoWait); ; time.Sleep(50 * time.Millisecond) {
+		if box, why = readInput(s, tmux); why == "" && box.holds(line, s.program) {
+			break
+		}
+		if time.Now().After(end) {
+			if why == "" {
+				why = "its input box does not show the line alone"
+			}
+			return "after the line was typed, " + why + ", so Enter was not pressed", false
 		}
 	}
-	mode, err := tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}")
+	if _, err := tmux("send-keys", "-t", s.pane, "Enter"); err != nil {
+		return "Enter could not be pressed: " + err.Error(), false
+	}
+	return "", true
+}
+
+// readInput reads the input box of the session in s. why says why the
+// session does not take a line: its pane is in tmux's copy mode, its
+// program does not take a bracketed paste, it shows a prompt instead of its
+// input box, or its footer shows a vim mode other than insert mode.
+func readInput(s sessionPane, tmux tmuxRunner) (box inputBox, why string) {
+	out, err := tmux("display-message", "-p", "-t", s.pane, "#{pane_in_mode} #{bracket_paste_flag} #{pane_width}")
 	if err != nil {
-		return "its pane cannot be read: " + err.Error(), false
+		return inputBox{}, "its pane cannot be read: " + err.Error()
 	}
-	if strings.TrimSpace(mode) == "1" {
-		return "its pane is in tmux's copy mode", false
+	state := strings.Fields(out)
+	if len(state) != 3 {
+		return inputBox{}, "its pane cannot be read: tmux said " + strconv.Quote(strings.TrimSpace(out))
 	}
+	width, err := strconv.Atoi(state[2])
+	switch {
+	case err != nil:
+		return inputBox{}, "its pane cannot be read: " + err.Error()
+	case state[0] != "0":
+		return inputBox{}, "its pane is in tmux's copy mode"
+	case state[1] != "1":
+		return inputBox{}, "its program does not take pasted text now"
+	}
+	screen, err := tmux("capture-pane", "-p", "-e", "-t", s.pane)
+	if err != nil {
+		return inputBox{}, "its screen cannot be read: " + err.Error()
+	}
+	box, ok := findInputBox(s.program, screen, width)
+	if !ok {
+		return inputBox{}, "it waits on a prompt"
+	}
+	for _, l := range box.footer {
+		if m := vimMode.FindString(l); m != "" && m != "-- INSERT --" {
+			return inputBox{}, "its input is in vim's " + strings.ToLower(strings.Trim(m, "- ")) + " mode"
+		}
+	}
+	return box, ""
+}
+
+// pasteInto gives line to the program in pane as a bracketed paste, by way
+// of a tmux buffer that it removes.
+func pasteInto(pane, line string, tmux tmuxRunner) error {
 	// "--" ends tmux's options, so a line that begins with a dash is text.
 	// tmux takes an argument's final ";" as the end of a command, and
 	// "\;" as a ";".
 	if strings.HasSuffix(line, ";") {
 		line = strings.TrimSuffix(line, ";") + `\;`
 	}
-	if s.program.paste {
-		err = pasteInto(pane, line, tmux)
-	} else {
-		_, err = tmux("send-keys", "-t", pane, "-l", "--", line)
-	}
-	if err != nil {
-		return "typing failed: " + err.Error(), false
-	}
-	if _, err := tmux("send-keys", "-t", pane, "Enter"); err != nil {
-		return "Enter could not be pressed: " + err.Error(), false
-	}
-	return "", true
-}
-
-// pasteInto gives line to the program in pane as a bracketed paste, by way
-// of a tmux buffer that it removes.
-func pasteInto(pane, line string, tmux tmuxRunner) error {
 	buffer := "bay-tell-" + strings.TrimPrefix(pane, "%")
 	if _, err := tmux("set-buffer", "-b", buffer, "--", line); err != nil {
 		return err
@@ -199,84 +232,98 @@ func sessionPaneIn(eng *engine.Engine, sys occupant.System, ref string) (s sessi
 	return sessionPane{surf.Tmux.PaneID, program}, ""
 }
 
-// inputBox finds the program's input box on a screen captured with its
-// styles (tmux capture-pane -e). The box is the lines between two rules
-// whose first line begins with the program's marker. box is false when
-// there is none, as while the session waits on a prompt. typed reports
-// whether the box holds text that is not drawn as a hint: a hint is a
-// suggestion that typing replaces.
-func inputBox(program agentProgram, screen string) (box, typed bool) {
-	box, typed, _ = inputBoxLines(program, screen)
-	return box, typed
+// inputBox is what an agent program's input box shows.
+type inputBox struct {
+	// text is the typed text, without spaces and line ends. Dim text is a
+	// suggestion that typing replaces, and is left out.
+	text string
+	// footer is the lines below the box that are not blank.
+	footer []string
 }
 
-// inputBoxLines is inputBox, and also returns the screen's lines below the
-// box's closing rule: the footer. below is nil when there is no box.
-func inputBoxLines(program agentProgram, screen string) (box, typed bool, below []string) {
+// holds reports whether the box shows line and nothing else.
+func (b inputBox) holds(line string, program agentProgram) bool {
+	return b.text == unspaced(line) || program.longPaste != nil && program.longPaste.MatchString(b.text)
+}
+
+// maxFooter is the most lines, not counting blank ones, that a footer has.
+// What follows the text of a permission prompt is longer.
+const maxFooter = 3
+
+// menuLine matches a line of a menu: a numbered choice, or the chosen line.
+var menuLine = regexp.MustCompile(`^\s*([❯›>]|\d+\.\s)`)
+
+// findInputBox finds the program's input box on a screen captured with its
+// styles (tmux capture-pane -e) from a pane width cells wide. The box is the
+// lines between the screen's last two rules. The rules fill the pane's
+// width, the program's marker begins the line below the first, and only a
+// short footer follows the second. ok is false when there is none, as while
+// the session waits on a prompt.
+func findInputBox(program agentProgram, screen string, width int) (box inputBox, ok bool) {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	plain := make([]string, len(lines))
 	for k, l := range lines {
-		plain[k] = strings.TrimSpace(stripStyles(l))
+		plain[k] = strings.TrimRight(stripStyles(l), " ")
 	}
-	end := -1
-	for k := len(lines) - 1; k >= 0; k-- {
-		if !strings.HasPrefix(plain[k], "─") {
+	rule := strings.Repeat("─", width)
+	end := len(lines) - 1
+	for ; end >= 0 && plain[end] != rule; end-- {
+		if strings.TrimSpace(plain[end]) == "" {
 			continue
 		}
-		if end < 0 {
-			end = k
-			continue
+		if len(box.footer) == maxFooter || menuLine.MatchString(plain[end]) {
+			return inputBox{}, false
 		}
-		if program.fullRules && plain[k] != plain[end] {
-			return false, false, nil
-		}
-		if k+1 < end && strings.HasPrefix(plain[k+1], program.marker) {
-			// A style lasts over the end of a line, so the box is read whole.
-			text := strings.Replace(strings.Join(lines[k+1:end], "\n"), program.marker, "", 1)
-			return true, unhinted(text, program.greyHint) != "", lines[end+1:]
-		}
-		if program.fullRules {
-			return false, false, nil
-		}
-		end = k
+		box.footer = append(box.footer, plain[end])
 	}
-	return false, false, nil
+	start := end - 1
+	for start >= 0 && plain[start] != rule && !(program.namedRule && isNamedRule(plain[start], width)) {
+		start--
+	}
+	if start < 0 || end-start < 2 || !strings.HasPrefix(plain[start+1], program.marker) {
+		return inputBox{}, false
+	}
+	// A style lasts over the end of a line, so the box is read whole.
+	box.text = undimmed(strings.Replace(strings.Join(lines[start+1:end], "\n"), program.marker, "", 1))
+	return box, true
+}
+
+// isNamedRule reports whether l is a rule that holds a session's name.
+func isNamedRule(l string, width int) bool {
+	return strings.HasSuffix(l, " ─") && docket.TextWidth(l) == width
 }
 
 // stripStyles removes the SGR escape sequences from s.
 func stripStyles(s string) string {
 	var b strings.Builder
-	walkStyles(s, func(r rune, _ textStyle) { b.WriteRune(r) })
+	walkStyles(s, func(r rune, _ bool) { b.WriteRune(r) })
 	return b.String()
 }
 
-// unhinted returns the visible text of s that is not drawn as a hint,
-// without spaces and line ends. Dim text is a hint, and so is bright black text when
-// greyHint is set.
-func unhinted(s string, greyHint bool) string {
+// undimmed returns the visible text of s drawn without the dim style,
+// without spaces and line ends.
+func undimmed(s string) string {
 	var b strings.Builder
-	walkStyles(s, func(r rune, st textStyle) {
-		if !st.dim && !(greyHint && st.grey) && r != ' ' && r != '\u00a0' && r != '\n' {
+	walkStyles(s, func(r rune, dim bool) {
+		if !dim {
 			b.WriteRune(r)
 		}
 	})
-	return b.String()
+	return unspaced(b.String())
 }
 
-// textStyle is what SGR sequences say about the text that follows them.
-type textStyle struct {
-	dim  bool
-	grey bool // the foreground colour is bright black (90)
-}
+// unspaced returns s without its white space.
+func unspaced(s string) string { return strings.Join(strings.Fields(s), "") }
 
-// walkStyles calls f with each visible rune of s and its style. It reads
-// SGR sequences (ESC [ ... m) and skips any other escape sequence.
-func walkStyles(s string, f func(r rune, st textStyle)) {
-	var st textStyle
+// walkStyles calls f with each visible rune of s and whether the dim style
+// is on for it. It reads SGR sequences (ESC [ ... m) and skips any other
+// escape sequence.
+func walkStyles(s string, f func(r rune, dim bool)) {
+	dim := false
 	rs := []rune(s)
 	for k := 0; k < len(rs); k++ {
 		if rs[k] != '\x1b' {
-			f(rs[k], st)
+			f(rs[k], dim)
 			continue
 		}
 		if k+1 >= len(rs) || rs[k+1] != '[' {
@@ -288,32 +335,24 @@ func walkStyles(s string, f func(r rune, st textStyle)) {
 			j++
 		}
 		if j < len(rs) && rs[j] == 'm' {
-			st = st.after(string(rs[k+2 : j]))
+			dim = sgrDim(string(rs[k+2:j]), dim)
 		}
 		k = j
 	}
 }
 
-// after returns the style after the SGR parameters params.
-func (st textStyle) after(params string) textStyle {
+// sgrDim returns whether the dim style is on after the SGR parameters
+// params, given whether it was on before.
+func sgrDim(params string, dim bool) bool {
 	ps := strings.Split(params, ";")
 	for k := 0; k < len(ps); k++ {
 		n, _ := strconv.Atoi(ps[k])
 		switch {
-		case ps[k] == "" || n == 0:
-			st = textStyle{}
-		case n == 22:
-			st.dim = false
+		case ps[k] == "" || n == 0 || n == 22:
+			dim = false
 		case n == 2:
-			st.dim = true
-		case n == 90:
-			st.grey = true
-		case n >= 30 && n <= 37 || n == 39 || n >= 91 && n <= 97:
-			st.grey = false
+			dim = true
 		case (n == 38 || n == 48 || n == 58) && k+1 < len(ps):
-			if n == 38 {
-				st.grey = false
-			}
 			// An extended colour: 5;n or 2;r;g;b follows.
 			if ps[k+1] == "5" {
 				k += 2
@@ -322,5 +361,5 @@ func (st textStyle) after(params string) textStyle {
 			}
 		}
 	}
-	return st
+	return dim
 }

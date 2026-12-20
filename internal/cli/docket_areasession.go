@@ -426,11 +426,7 @@ func tellPane(s areaSession, line string) (string, bool) {
 		return why, false
 	}
 	time.Sleep(1500 * time.Millisecond)
-	screen, err := realTmux("capture-pane", "-p", "-e", "-t", s.Pane)
-	if err != nil {
-		return "it was typed, but whether it left the input box cannot be read: " + err.Error(), false
-	}
-	if box, typed := inputBox(claudeProgram, screen); box && typed {
+	if box, why := readInput(sessionPane{s.Pane, claudeProgram}, realTmux); why == "" && box.text != "" {
 		return "it was typed, but the line is still in its input box", false
 	}
 	return "", true
