@@ -580,8 +580,9 @@ func (s *Surface) UnmarshalJSON(data []byte) error {
 // its bay. The pane is closed once Claude has answered in the other one.
 //
 // When Moved is set, the other pane has the pane's work and not its
-// conversation: an agent there started from a handoff file. The pane is
-// then closed once that agent runs.
+// conversation: an agent there started from a handoff file. The pane of a
+// Claude is then closed once that agent runs; that of another program stays
+// open.
 type CarriedOn struct {
 	Conversation string `json:"conversation"` // the conversation's ID in the pane it left
 	Surface      int    `json:"surface"`      // the ID of the surface that has it now
@@ -601,14 +602,14 @@ type CarriedOn struct {
 	// LeftOpen says why bay does not close the pane. Empty while the
 	// hand-over goes on.
 	LeftOpen string `json:"left_open,omitempty"`
-	// Moved says that the other pane started from a handoff file. File,
-	// Size and SHA256 are then those of the conversation that the handoff
-	// was made from, and are empty where it is not known; PID is 0 when no
-	// agent was seen in the pane.
+	// Moved says that the other pane started from a handoff file. File is
+	// then that of the conversation that the handoff was made from, and is
+	// empty where it is not known. Size and SHA256 are its own when an idle
+	// Claude was moved, and are otherwise empty. PID is 0 when no agent was
+	// seen in the pane.
 	Moved bool `json:"moved,omitempty"`
-	// Working says that the session was not known to be idle when its work
-	// was moved. Bay closes the pane of a Claude when its turn ends, and
-	// leaves that of another program open. Size and SHA256 are empty.
+	// Working says that the session of a Claude was not known to be idle
+	// when its work was moved. Bay closes the pane when its turn ends.
 	Working bool `json:"working,omitempty"`
 }
 

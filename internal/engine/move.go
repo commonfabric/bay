@@ -249,8 +249,8 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 		}
 	}
 	on := manifest.CarriedOn{
-		Moved: true, Working: idleErr != nil || !same || !e.ownIdle(s2, fromProgram),
-		Name: s2.Name, State: s2.State, Listed: now.Unix(),
+		Moved: true,
+		Name:  s2.Name, State: s2.State, Listed: now.Unix(),
 	}
 	if cur != nil {
 		on.Conversation, on.File, on.PID = cur.Conversation, cur.File, cur.PID
@@ -262,7 +262,12 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 			on.PID = p.PID
 		}
 	}
-	if !on.Working {
+	switch {
+	case fromProgram != "claude":
+		on.LeftOpen = fmt.Sprintf("bay cannot tell whether %s is idle, so it does not close its pane", fromProgram)
+	case idleErr != nil || !same:
+		on.Working = true
+	default:
 		on.Size, on.SHA256 = size, sum
 	}
 
@@ -324,6 +329,7 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 		HandoffPath: handoffPath,
 		SameProgram: sameProgram,
 		Earlier:     mv.oldName,
+		LeftOpen:    on.LeftOpen,
 	}
 	started, startErr := e.agentStarted(opts.Dock, opts.Bay, mv.to, toComm)
 	if startErr != nil {
@@ -410,23 +416,24 @@ var errStillWorks = errors.New("its session is not known to be idle yet")
 // endMove closes the pane of the surface from, whose work goes on in an
 // agent that runs in another pane, and removes the surface.
 //
-// The pane is closed only when movedOn finds that its session is the one
-// that was moved and does nothing. Otherwise the pane stays open, the record
-// says why, and so does leftOpen. An error means that the pane is open and can be
-// closed later: the session cannot be read now, or it is a Claude that was
-// moved with force while it worked and has not ended its turn (errStillWorks).
+// The pane is closed only when a Claude runs in it and movedOn finds that its
+// session is the one that was moved and does nothing. Otherwise the pane
+// stays open, the record says why, and so does leftOpen. An error means that
+// the pane is open and can be closed later: the session cannot be read now,
+// or it was moved with force while it worked and has not ended its turn
+// (errStillWorks).
 func (e *Engine) endMove(dockName, bayID string, from int, now time.Time) (leftOpen string, err error) {
 	_, dock, bay, s, err := e.surfaceByID(dockName, bayID, from)
 	if err != nil || s == nil || s.CarriedOn == nil || s.Tmux == nil {
 		return "", err
 	}
-	if s.CarriedOn.LeftOpen != "" {
-		return s.CarriedOn.LeftOpen, nil
-	}
 	if exists, err := e.Tmux.PaneExists(s.Tmux.PaneID); err != nil {
-		return "", err
+		return s.CarriedOn.LeftOpen, err
 	} else if !exists {
 		return "", e.removeMoved(dockName, bayID, from)
+	}
+	if s.CarriedOn.LeftOpen != "" {
+		return s.CarriedOn.LeftOpen, nil
 	}
 	why, err := e.movedOn(dock, bay, s, now)
 	if err != nil {
@@ -444,45 +451,34 @@ func (e *Engine) endMove(dockName, bayID string, from int, now time.Time) (leftO
 // movedOn says why the pane of s, whose work was moved, is not to be closed,
 // or returns "" when it is. An error says that this is not known yet.
 //
-// A pane is closed only on proof that its session does nothing. Claude names
-// its status. For Codex, the proof is that its pane had the mark of an ended
-// turn at the hand-over and that its conversation's file is unchanged. Agy writes to another file
-// first, so bay has no proof for it.
+// It is for the pane of a Claude, which names its status. The record of a
+// pane of another program says from the hand-over on that it stays open.
 func (e *Engine) movedOn(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, now time.Time) (string, error) {
 	on := s.CarriedOn
 	if why, err := e.notSession(dock, bay, s, on); err != nil || why != "" {
 		return why, err
 	}
-	if s.Agent == nil {
-		return "its pane is not an agent pane", nil
-	}
-	program := e.Config.AgentProgram(*s.Agent)
-	switch {
-	case program != "claude" && (on.Working || program != running.Codex):
-		return fmt.Sprintf("bay cannot tell whether %s still works on a turn", program), nil
-	case !on.Working && on.SHA256 == "":
+	if !on.Working && on.SHA256 == "" {
 		return "its conversation could not be read when its work was moved", nil
 	}
-	if program == "claude" {
-		a := paneClaude(e.freshRunning(), dock.Name, bay, s)
-		if a == nil || a.Conversation == "" {
-			return "", fmt.Errorf("bay cannot read now which conversation runs in %q", s.Name)
-		}
-		if a.PID != on.PID || a.Conversation != on.Conversation {
-			return "its session is not known to be in the conversation that was moved", nil
-		}
-		works := a.Status == "busy" || a.Status == "shell"
-		switch {
-		case a.Status == "idle" || (!works && limitOf(a, s, now) != nil):
-		case on.Working:
-			return "", errStillWorks
-		case works:
-			return "its session began to work after its work was moved", nil
-		case a.Status == "waiting":
-			return "its session waits for an answer", nil
-		default:
-			return "", fmt.Errorf("it is not known whether %q is idle (Claude status %q)", s.Name, a.Status)
-		}
+	a := paneClaude(e.freshRunning(), dock.Name, bay, s)
+	if a == nil || a.Conversation == "" {
+		return "", fmt.Errorf("bay cannot read now which conversation runs in %q", s.Name)
+	}
+	if a.PID != on.PID || a.Conversation != on.Conversation {
+		return "its session is not known to be in the conversation that was moved", nil
+	}
+	works := a.Status == "busy" || a.Status == "shell"
+	switch {
+	case a.Status == "idle" || (!works && limitOf(a, s, now) != nil):
+	case on.Working:
+		return "", errStillWorks
+	case works:
+		return "its session began to work after its work was moved", nil
+	case a.Status == "waiting":
+		return "its session waits for an answer", nil
+	default:
+		return "", fmt.Errorf("it is not known whether %q is idle (Claude status %q)", s.Name, a.Status)
 	}
 	if !on.Working {
 		if _, sum := digest(on.File); sum != on.SHA256 {
@@ -578,17 +574,6 @@ func sameSession(a, b *running.Agent) bool {
 	return a.PID == b.PID && a.Conversation == b.Conversation && a.File == b.File
 }
 
-// ownIdle reports whether what showed the idle session in s to be idle is
-// its own: Claude's status, or the mark of the pane. The bell and the mark of
-// a window can be those of another pane in it.
-func (e *Engine) ownIdle(s *manifest.Surface, program string) bool {
-	if program == "claude" {
-		return true
-	}
-	mark, err := e.Tmux.GetPaneOption(s.Tmux.PaneID, "@bay-waiting")
-	return err == nil && mark == "1"
-}
-
 // emptyMoved returns the IDs of the surfaces that handed their work to s by a
 // move and in whose panes no agent runs, such as the shell that recovery
 // leaves there. A pane that cannot be read is not among them.
@@ -634,6 +619,9 @@ func checkNoCarryOnInProgress(bay *manifest.Bay, s *manifest.Surface, empty map[
 		prev := &bay.Surfaces[i]
 		if prev.CarriedOn == nil || prev.CarriedOn.Surface != s.ID || empty[prev.ID] {
 			continue
+		}
+		if prev.CarriedOn.LeftOpen != "" {
+			return fmt.Errorf("surface %q took its work over from %q, which is still open; close %q first", s.Name, prev.Name, prev.Name)
 		}
 		k := kind(prev.CarriedOn)
 		return fmt.Errorf("surface %q is part of a %s that is under way (from %q); wait for the %s to finish or close %q first", s.Name, k, prev.Name, k, prev.Name)

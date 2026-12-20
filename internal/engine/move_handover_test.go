@@ -396,55 +396,82 @@ func TestSurfaceMove_AgentStartsAgain(t *testing.T) {
 	r.ended(t)
 }
 
-// movesOther makes the old pane run program, idle by its own mark or not.
-func (r *moveRun) movesOther(t *testing.T, program, agent string, idle bool) {
-	t.Helper()
-	r.program, r.next, r.status = program, "claude", ""
-	setSurface(t, r.eng, r.bay.ID, "agent", func(s *manifest.Surface) { s.Agent, s.Account = &agent, "" })
-	if idle {
-		if err := r.eng.Tmux.SetPaneOption(r.old.Tmux.PaneID, "@bay-waiting", "1"); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// Bay has no proof that a turn of Codex ended, and none that Antigravity is
-// idle. The bell of their window can be that of the new pane.
+// Bay cannot tell whether Codex or Antigravity is idle, so their pane stays
+// open after a move, whatever its mark, its window's bell and its
+// conversation's file say.
 func TestSurfaceMove_OtherPrograms(t *testing.T) {
 	for name, c := range map[string]struct {
 		program, agent string
-		idle, closes   bool
-		bell           bool // another pane of the window rang before the move
+		force          bool
+		marked         bool             // the pane has the mark of an ended turn
+		onWait         func(r *moveRun) // what happens before the new program runs
 	}{
-		"codex in a turn":             {"codex", "codex", false, false, false},
-		"codex in a turn beside bell": {"codex", "codex", false, false, true},
-		"idle codex":                  {"codex", "codex", true, true, false},
-		"idle agy":                    {"agy", "antigravity", true, false, false},
+		"codex that looks idle":            {"codex", "codex", false, true, nil},
+		"codex with a mark of an old turn": {"codex", "codex", true, true, nil},
+		"codex in a new conversation":      {"codex", "codex", true, true, func(r *moveRun) { r.conv = "conv2" }},
+		"codex in a turn beside a bell": {"codex", "codex", true, false, func(r *moveRun) {
+			_ = r.eng.Tmux.SetWindowOption(r.old.Tmux.WindowID, "@bay-bell", "1")
+		}},
+		"agy that looks idle": {"agy", "antigravity", true, true, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newMoveRun(t)
-			r.movesOther(t, c.program, c.agent, c.idle)
-			ring := func() error {
-				return r.eng.Tmux.SetWindowOption(r.old.Tmux.WindowID, "@bay-bell", "1")
-			}
-			if c.bell {
-				if err := ring(); err != nil {
+			hasQuota(r.eng, filepath.Dir(filepath.Dir(filepath.Dir(r.file))), 95, 0)
+			r.program, r.next, r.status = c.program, "claude", ""
+			setSurface(t, r.eng, r.bay.ID, "agent", func(s *manifest.Surface) { s.Agent, s.Account = &c.agent, "" })
+			if c.marked {
+				if err := r.eng.Tmux.SetPaneOption(r.old.Tmux.PaneID, "@bay-waiting", "1"); err != nil {
 					t.Fatal(err)
 				}
 			}
-			r.onWait = ring
-			res, err := r.move(t, true)
+			r.onWait = func() error {
+				if c.onWait != nil {
+					c.onWait(r)
+				}
+				return nil
+			}
+			res, err := r.move(t, c.force)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := finish(t, r.eng, r.bay.ID); err != nil {
+			want := "bay cannot tell whether " + c.agent + " is idle"
+			after, err := finish(t, r.eng, r.bay.ID)
+			if err != nil {
 				t.Fatal(err)
 			}
-			closed := len(*r.kills) == 1 && (*r.kills)[0] == r.old.Tmux.PaneID
-			if closed != c.closes || len(*r.kills) > 1 || (res.LeftOpen == "") != c.closes {
-				t.Errorf("result = %+v, killed %v; want closed: %v", res, *r.kills, c.closes)
+			old := after.FindSurfaceByID(r.old.ID)
+			if len(*r.kills) != 0 || old == nil || !strings.Contains(res.LeftOpen, want) || old.CarriedOn.LeftOpen != res.LeftOpen {
+				t.Fatalf("result = %+v, killed %v, surfaces %+v; want the old pane open", res, *r.kills, after.Surfaces)
+			}
+			// The error for the new pane names what a person can do.
+			_, err = r.move(t, true)
+			if err == nil || !strings.Contains(err.Error(), `close "agent-moving" first`) || strings.Contains(err.Error(), "wait for") {
+				t.Errorf("move of the new pane: %v", err)
 			}
 		})
+	}
+}
+
+// An old pane that closed by itself is removed from the record, whatever
+// program ran in it.
+func TestSurfaceMove_OldPaneGone(t *testing.T) {
+	for _, program := range []string{"claude", "codex"} {
+		r := newMoveRun(t)
+		if program == "codex" {
+			r.program, r.next, r.status = program, "claude", ""
+			setSurface(t, r.eng, r.bay.ID, "agent", func(s *manifest.Surface) { s.Agent, s.Account = &program, "" })
+		}
+		r.onWait = func() error {
+			_ = r.eng.Tmux.KillPane(r.old.Tmux.PaneID)
+			return nil
+		}
+		res, err := r.move(t, true)
+		if err != nil || res.LeftOpen != "" || res.CloseErr != nil {
+			t.Fatalf("%s: move = %+v, %v", program, res, err)
+		}
+		if bay := r.now(t); len(bay.Surfaces) != len(r.bay.Surfaces) || bay.FindSurfaceByID(r.old.ID) != nil {
+			t.Errorf("%s: surfaces = %+v, want only the new pane", program, bay.Surfaces)
+		}
 	}
 }
 

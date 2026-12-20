@@ -939,31 +939,33 @@ moves the work of an agent pane to another login or agent program,
 seeded from the item record, git state, a mechanical extract of the
 prior conversation (up to 40,000 characters), and the original
 transcript path. Bay starts the replacement agent in a new pane beside
-the old one, confirms it runs, and then closes the earlier pane; if the
-new agent fails to start, the earlier pane stays as it was. Without
+the old one, confirms it runs, and then closes the earlier pane when
+Claude runs in it; if the new agent fails to start, the earlier pane stays as it was. Without
 `--agent` or `--account`, it prefers another login of the same program
 under 90% before falling back to `fallback_agents`.
 
-The earlier pane is named `<name>-moving` until it closes. Just before
-bay closes it, bay checks again that the pane runs the same session, that
-the session is idle or stopped at a usage limit, and that its
-conversation is the same one and has not changed since the handoff. When
-one of these is not so, or bay could not read the conversation, both
-panes stay open: the new agent keeps the work, the command says that both
-sessions may run, and `bay show` says why. Bay does not close that pane
-later; close the one you do not want. When you close the new
-one, the earlier pane gets its name back. `--force` moves a session that
-is in the middle of a turn. Bay's monitor then closes the pane of a Claude
-when that turn ends, and not while it waits for an answer, such as to a
-permission question. Bay cannot tell when another program ends its turn,
-so it leaves that pane open. It also leaves a Codex pane open when only
-its window, and not the pane, showed that it waits for you. It leaves the pane of an Antigravity session
-open after every move.
+The earlier pane is named `<name>-moving` until it closes. Bay closes
+only the pane of a Claude. It cannot tell whether Codex, Antigravity or
+another program is idle, so their pane always stays open after a move:
+the command and `bay show` say so, and you close it.
+
+Just before bay closes the pane of a Claude, it checks again that the
+pane runs the same session in the same conversation, that the session is
+idle or stopped at a usage limit, and that the conversation has not
+changed since the handoff. When one of these is not so, or bay could not
+read the conversation, both panes stay open: the new agent keeps the
+work, the command says that both sessions may run, and `bay show` says
+why. Bay does not close that pane later; close the one you do not want.
+When you close the new one, the earlier pane gets its name back.
+`--force` moves a session that is in the middle of a turn. Bay's monitor
+then closes the pane of a Claude when that turn ends, and not while it
+waits for an answer, such as to a permission question.
 
 When the command stops part way, or cannot read whether the new agent
-started, bay's monitor ends the move: it closes the earlier pane by the
-same checks once the new agent runs. When no agent runs in the new pane,
-both panes stay open, and `bay show` says so. Until the move ends, neither the automatic carry-on nor `bay recover` starts the
+started, bay's monitor ends the move of a Claude: it closes the earlier
+pane by the same checks once the new agent runs. When no agent runs in
+the new pane, both panes stay open, and `bay show` says so. Until the
+move ends, neither the automatic carry-on nor `bay recover` starts the
 moved work again in the earlier pane.
 
 Claude keeps memories in the login's folder, so sessions under two

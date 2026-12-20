@@ -24,15 +24,16 @@ Bay writes a handoff file containing the docket item reference, git
 state, a mechanical extract of the prior conversation (up to 40,000
 characters), and the original transcript path, starts the new agent in a
 new pane beside the earlier one, confirms it runs, and then closes the
-earlier pane. If the new agent fails to start, the new pane is removed
+earlier pane when Claude runs in it. If the new agent fails to start, the new pane is removed
 and the earlier session stays as it was.
 
-The earlier pane is named <name>-moving until it closes. Bay does not
-close it while its session works, or when the session went on after the
-handoff: the command then says that both panes are open, and bay show
-says why. With --force in the middle of a turn, bay's monitor closes
-the pane of a Claude when that turn ends; the pane of another program
-stays open.
+The earlier pane is named <name>-moving until it closes. Bay cannot tell
+whether Codex, Antigravity or another program is idle, so it never
+closes their pane: close it yourself. Nor does it close the pane of a
+Claude that works, or that went on after the handoff. The command then
+says that both panes are open, and bay show says why. With --force in
+the middle of a Claude's turn, bay's monitor closes the pane when that
+turn ends.
 
 Without --agent or --account, bay prefers another login of the same
 program with quota below 90%, and falls back to fallback_agents when all
@@ -115,6 +116,9 @@ more.
 // becomes of it. It is empty when bay closed that pane.
 func moveOpenNote(res *engine.SurfaceMoveResult) string {
 	switch {
+	case res.StartErr != nil && res.LeftOpen != "":
+		return fmt.Sprintf("It is not known whether %s started in the new pane (%v). Bay does not close the earlier pane, %s: %s. Close the pane you do not want.",
+			res.ToAgent, res.StartErr, res.Earlier, res.LeftOpen)
 	case res.StartErr != nil:
 		return fmt.Sprintf("It is not known whether %s started in the new pane (%v), so the earlier pane is still open, as %s. Bay's monitor closes it once %s runs and the earlier session is idle; otherwise both panes stay open.",
 			res.ToAgent, res.StartErr, res.Earlier, res.ToAgent)

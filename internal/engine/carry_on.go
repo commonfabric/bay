@@ -509,10 +509,9 @@ func (e *Engine) takeBack(dockName, bayID string, from int) error {
 	})
 }
 
-// notSession says why the Claude process in the pane of s, or that of its
-// agent when its work was moved, is not the session that on names, which
-// ran when bay's list was made, or returns "" when it is. An error says that
-// this could not be read.
+// notSession says why the Claude process in the pane of s is not the
+// session that on names, which ran when bay's list was made, or returns ""
+// when it is. An error says that this could not be read.
 func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, on *manifest.CarriedOn) (string, error) {
 	pids, err := e.LiveSurfacePanePIDs(dock, bay, s.Name)
 	if err != nil {
@@ -526,19 +525,16 @@ func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.
 	if err != nil {
 		return "", err
 	}
-	comm, program, taken := "claude", "Claude", "copied"
-	if on.Moved && s.Agent != nil {
-		taken = "moved"
-		if comm = e.agentCommandName(*s.Agent); comm != "claude" {
-			program = comm
-		}
-	}
-	p := occupant.FindProgram(procs, pid, map[string]bool{comm: true})
+	p := occupant.FindClaude(procs, pid)
 	if p == nil {
-		return fmt.Sprintf("no %s runs in its pane", program), nil
+		return "no Claude runs in its pane", nil
 	}
 	if p.PID != on.PID || p.Start.After(time.Unix(on.Listed, 0)) {
-		return fmt.Sprintf("the %s in its pane (process %d) is not the session that was %s (process %d)", program, p.PID, taken, on.PID), nil
+		taken := "copied"
+		if on.Moved {
+			taken = "moved"
+		}
+		return fmt.Sprintf("the Claude in its pane (process %d) is not the session that was %s (process %d)", p.PID, taken, on.PID), nil
 	}
 	return "", nil
 }

@@ -16,14 +16,16 @@ func TestMoveOpenNote(t *testing.T) {
 	if note := moveOpenNote(&res); note != "" {
 		t.Errorf("a finished move says %q", note)
 	}
-	started, left, later := res, res, res
+	started, left, later, both := res, res, res, res
+	both.StartErr, both.LeftOpen = errors.New("no processes"), "bay cannot tell"
 	started.StartErr = errors.New("no processes")
 	left.LeftOpen = "it works"
 	later.CloseErr = errors.New("not read")
 	for want, res := range map[string]engine.SurfaceMoveResult{
-		"otherwise both panes stay open":         started,
-		"Bay does not close the earlier pane":    left,
-		"Bay's monitor closes the earlier pane,": later,
+		"otherwise both panes stay open":                                     started,
+		"Bay does not close the earlier pane":                                left,
+		"Bay's monitor closes the earlier pane,":                             later,
+		"Bay does not close the earlier pane, agent-moving: bay cannot tell": both,
 	} {
 		if note := moveOpenNote(&res); !strings.Contains(note, want) || !strings.Contains(note, "agent-moving") {
 			t.Errorf("note = %q, want %q", note, want)
