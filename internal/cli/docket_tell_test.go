@@ -39,7 +39,7 @@ func TestInputBoxTellsTypedTextFromADimSuggestion(t *testing.T) {
 		{"no Claude at all", "mike@host b14 % \n", false, false},
 	}
 	for _, c := range cases {
-		box, typed := inputBox(c.screen)
+		box, typed := inputBox(claudeProgram, c.screen)
 		if box != c.box || typed != c.typed {
 			t.Errorf("%s: box %v typed %v, want %v %v", c.name, box, typed, c.box, c.typed)
 		}
@@ -55,11 +55,11 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 	if got := tellVerb([]string{"reverse", "--", "restart", "d3", "no"}); got != "reversed" {
 		t.Errorf("verb of reverse: %q", got)
 	}
-	find := func(ref string) (string, string) {
+	find := func(ref string) (sessionPane, string) {
 		if ref == "loom/b7" {
-			return "%9", ""
+			return sessionPane{"%9", claudeProgram}, ""
 		}
-		return "", "no Claude process in the surface's pane"
+		return sessionPane{}, "no Claude process in the surface's pane"
 	}
 	run := func(screen string) (string, [][]string) {
 		var calls [][]string
@@ -125,7 +125,7 @@ func TestTypeIntoRefusesWhatIsNotWaitingForALine(t *testing.T) {
 			}
 			return "", nil
 		}
-		why, ok := typeInto("%9", line, tmux)
+		why, ok := typeInto(sessionPane{"%9", claudeProgram}, line, tmux)
 		return why, ok, calls
 	}
 	empty := tellScreen("\x1b[39m❯ ")

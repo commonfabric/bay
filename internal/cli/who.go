@@ -16,9 +16,10 @@ import (
 // defaultWhoSurface is the surface `bay who <bay>` looks at first.
 const defaultWhoSurface = "agent"
 
-// Agent kinds and transports reported by `bay who` and `bay peers`. Only
-// Claude is detected today; the fields exist so other agents and
-// transports (a bay inbox) can be added without changing the JSON shape.
+// Agent kinds and transports reported by `bay who` and `bay peers`. Another
+// agent program is reported by its executable's name, and has no transport.
+// The fields let other transports (a bay inbox) be added without changing
+// the JSON shape.
 const (
 	agentClaude = "claude"
 	// transportClaudeUDS: Claude Code's SendMessage with `to` = address.
@@ -39,7 +40,7 @@ type whoResult struct {
 	SessionName string `json:"session_name,omitempty"`
 	Status      string `json:"status,omitempty"`
 	Version     string `json:"version,omitempty"`
-	Agent       string `json:"agent,omitempty"`     // agent kind in the surface: "claude"
+	Agent       string `json:"agent,omitempty"`     // agent kind in the surface: "claude", "agy" or "codex"
 	Transport   string `json:"transport,omitempty"` // how to send to address: "claude-uds"
 	Address     string `json:"address,omitempty"`
 	Reason      string `json:"reason,omitempty"`
@@ -196,7 +197,17 @@ func paneSurface(eng *engine.Engine, paneID string) (string, string, manifest.Su
 	return "", "", none, fmt.Errorf("current pane %s %w", paneID, errNotBayPane)
 }
 
-func runWho(eng *engine.Engine, sys occupant.System, target string) (*whoResult, error) {
+// whoPlace is a bay that an address names, with what its panes run.
+type whoPlace struct {
+	dock     string
+	bay      *manifest.Bay
+	surface  string         // the surface the address names, or ""
+	panePIDs map[string]int // live panes' root processes, by surface name
+	procs    []occupant.Process
+}
+
+// findWhoPlace resolves the address target and reads the bay's panes.
+func findWhoPlace(eng *engine.Engine, sys occupant.System, target string) (*whoPlace, error) {
 	dockName, bayName, sName, err := parseWhoTarget(eng, target)
 	if err != nil {
 		return nil, err
@@ -230,31 +241,73 @@ func runWho(eng *engine.Engine, sys occupant.System, target string) (*whoResult,
 	if err != nil {
 		return nil, err
 	}
-	paneProc := func(s *manifest.Surface) *occupant.Process {
-		pid, ok := panePIDs[s.Name]
-		if !ok {
-			return nil
+	return &whoPlace{dock: dockName, bay: bay, surface: sName, panePIDs: panePIDs, procs: procs}, nil
+}
+
+// program returns the process of one of the programs named in names that
+// occupies the pane of s, or nil.
+func (p *whoPlace) program(s *manifest.Surface, names map[string]bool) *occupant.Process {
+	pid, ok := p.panePIDs[s.Name]
+	if !ok {
+		return nil
+	}
+	return occupant.FindProgram(p.procs, pid, names)
+}
+
+// pickAgent chooses the surface whose agent is given a line meant for the
+// bay: the surface named "agent" when any agent program runs in it, else
+// the one surface that runs Claude, else the one surface that runs another
+// agent program. proc is nil when there is none. Several candidates are an
+// error that lists them.
+func (p *whoPlace) pickAgent() (surf *manifest.Surface, proc *occupant.Process, err error) {
+	all, others := map[string]bool{}, map[string]bool{}
+	for _, a := range agentPrograms {
+		all[a.comm] = true
+		others[a.comm] = a.comm != claudeProgram.comm
+	}
+	if def := p.bay.FindSurface(defaultWhoSurface); def != nil {
+		if proc := p.program(def, all); proc != nil {
+			return def, proc, nil
 		}
-		return occupant.FindClaude(procs, pid)
+	}
+	surf, proc, err = pickWhoSurface(p.bay, claudeProgram.name, func(s *manifest.Surface) *occupant.Process {
+		return p.program(s, map[string]bool{claudeProgram.comm: true})
+	})
+	if err != nil || proc != nil {
+		return surf, proc, err
+	}
+	return pickWhoSurface(p.bay, "an agent", func(s *manifest.Surface) *occupant.Process {
+		return p.program(s, others)
+	})
+}
+
+func runWho(eng *engine.Engine, sys occupant.System, target string) (*whoResult, error) {
+	place, err := findWhoPlace(eng, sys, target)
+	if err != nil {
+		return nil, err
+	}
+	bay, sName := place.bay, place.surface
+	paneProc := func(s *manifest.Surface) *occupant.Process {
+		return place.program(s, map[string]bool{claudeProgram.comm: true})
 	}
 
-	res := &whoResult{Dock: dockName, Bay: bayName}
+	res := &whoResult{Dock: place.dock, Bay: bay.ID}
 	var surf *manifest.Surface
 	var proc *occupant.Process
 	if sName != "" {
 		surf = bay.FindSurface(sName)
 		if surf == nil {
-			return nil, fmt.Errorf("surface %q not found in bay %s:%s", sName, dockName, bayName)
+			return nil, fmt.Errorf("surface %q not found in bay %s:%s", sName, place.dock, bay.ID)
 		}
 		proc = paneProc(surf)
 	} else {
-		surf, proc, err = pickWhoSurface(bay, paneProc)
+		surf, proc, err = pickWhoSurface(bay, claudeProgram.name, paneProc)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("bay %s:%s: %w", dockName, bayName, err)
+		return nil, fmt.Errorf("bay %s:%s: %w", place.dock, bay.ID, err)
 	}
 
-	res.BayAddress = dockName + ":" + bayName
+	res.BayAddress = place.dock + ":" + bay.ID
 	if surf != nil {
 		res.Surface = surf.Name
 		res.BayAddress += ":" + surf.Name
@@ -269,10 +322,17 @@ func runWho(eng *engine.Engine, sys occupant.System, target string) (*whoResult,
 	case surf.Tmux == nil:
 		res.Reason = "surface is not a tmux pane"
 		return res, nil
-	case panePIDs[surf.Name] == 0:
+	case place.panePIDs[surf.Name] == 0:
 		res.Reason = "surface's recorded pane is not live in the dock's tmux session"
 		return res, nil
 	case proc == nil:
+		for _, a := range agentPrograms {
+			if p := place.program(surf, map[string]bool{a.comm: true}); p != nil {
+				res.Agent, res.PID = a.comm, p.PID
+				res.Reason = a.name + " runs in the surface's pane, and it has no messaging address"
+				return res, nil
+			}
+		}
 		res.Reason = "no Claude process in the surface's pane"
 		return res, nil
 	}
@@ -311,13 +371,14 @@ func describeOccupant(res *whoResult, sys occupant.System, proc occupant.Process
 }
 
 // pickWhoSurface chooses the surface for an address without one. The
-// surface named "agent" wins when Claude runs in it. Otherwise the single
-// surface running Claude is used, found by process rather than surface
-// type (Claude often runs in a surface bay labels "shell"). Several
+// surface named "agent" wins when paneProc finds a process in it. Otherwise
+// the single surface with one is used, found by process rather than surface
+// type (Claude often runs in a surface bay labels "shell"). what names
+// the program in the error. Several
 // candidates with none named "agent" is an error listing them; sending
 // to all of them would have two agents act on one request. No candidates
 // reports the "agent" surface, if any, as unoccupied.
-func pickWhoSurface(bay *manifest.Bay, paneProc func(*manifest.Surface) *occupant.Process) (*manifest.Surface, *occupant.Process, error) {
+func pickWhoSurface(bay *manifest.Bay, what string, paneProc func(*manifest.Surface) *occupant.Process) (*manifest.Surface, *occupant.Process, error) {
 	def := bay.FindSurface(defaultWhoSurface)
 	if def != nil {
 		if p := paneProc(def); p != nil {
@@ -348,8 +409,8 @@ func pickWhoSurface(bay *manifest.Bay, paneProc func(*manifest.Surface) *occupan
 	for i, c := range cands {
 		names[i] = c.s.Name + " (pid " + strconv.Itoa(c.p.PID) + ")"
 	}
-	return nil, nil, fmt.Errorf("several surfaces run Claude and none is named %q; name one: %s",
-		defaultWhoSurface, strings.Join(names, ", "))
+	return nil, nil, fmt.Errorf("several surfaces run %s and none is named %q; name one: %s",
+		what, defaultWhoSurface, strings.Join(names, ", "))
 }
 
 func printWho(r *whoResult) {

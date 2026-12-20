@@ -1376,7 +1376,9 @@ socket that process has open (with `lsof`, which must be installed). It
 needs no configuration and changes neither bay's state nor either
 login's files. Without a surface, it uses the surface
 named `agent`, or the one surface running Claude. If several surfaces
-run Claude and none is named `agent`, it lists them and fails.
+run Claude and none is named `agent`, it lists them and fails. When the
+surface runs Antigravity or Codex, it says so; they have no address to send
+a message to.
 
 `bay peers` lists every bay surface with a Claude session in it, under
 either login, with the same fields. It's the cross-login version of
@@ -2050,16 +2052,19 @@ session that has to act on it is told. A session that runs `docket follow
 <item>` is told by that command, about a minute later, and the page types
 nothing: it says at its foot that the session follows the item. `bay start`
 tells each new session to run it. For a session that does not, the page
-tells it. It finds the Claude session in
+tells it. It finds the agent session in
 the bay the entry came from, or in the item's bay when the entry records
-none and the item has exactly one, as `bay who` does, and types one line into
+none and the item has exactly one. The session can run Claude Code,
+Antigravity (`agy`) or Codex: the one in the surface named `agent`, else the
+one surface that runs Claude, else the one surface that runs another of
+them. The page types one line into
 it, such as `docket: restart q1 was answered on the status page. Run
 docket show restart and act on it.` The line never carries the answer;
 the session reads that from docket. A busy session queues the line. The
 page types nothing, and says so at its foot, when the entry records no
-bay and its item has no single bay, when the bay has no Claude session, when the session waits on a
+bay and its item has no single bay, when the bay has no agent session, when the session waits on a
 prompt such as a permission question, or when its input box holds text
-you typed. A dim suggestion in the input box is not typed text; typing
+you typed. A dim or grey suggestion in the input box is not typed text; typing
 replaces it. In those cases the answer waits in docket for the session
 to read.
 
