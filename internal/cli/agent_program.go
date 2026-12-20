@@ -49,6 +49,15 @@ func agentProgramOf(comm string) (agentProgram, bool) {
 	return agentProgram{}, false
 }
 
+// agentComms is the set of the executables of agentPrograms.
+func agentComms() map[string]bool {
+	comms := map[string]bool{}
+	for _, p := range agentPrograms {
+		comms[p.comm] = true
+	}
+	return comms
+}
+
 // agentProgramNames lists the names of agentPrograms, for a message.
 func agentProgramNames() string {
 	var names []string

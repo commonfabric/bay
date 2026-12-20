@@ -49,10 +49,19 @@ its own in docket's folder.`,
 }
 
 func realTmux(args ...string) (string, error) {
+	return tmuxOutput(exec.Command("tmux", args...))
+}
+
+// tmuxOutput runs cmd, a tmux command, and returns what it printed. An
+// error of a command that did not finish is kept for unfinished.
+func tmuxOutput(cmd *exec.Cmd) (string, error) {
+	args := cmd.Args[1:]
 	var stderr strings.Builder
-	cmd := exec.Command("tmux", args...)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if unfinished(err) {
+		return "", fmt.Errorf("tmux %s did not finish: %w", args[0], err)
+	}
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {

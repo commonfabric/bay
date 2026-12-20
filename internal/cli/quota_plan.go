@@ -274,10 +274,6 @@ func writeQuotaPlanText(w io.Writer, plan quota.Plan) {
 }
 
 func notifyAreaEscalations(w io.Writer, plan quota.Plan, items map[string]docket.Item) {
-	tmuxRun := func(args ...string) (string, error) {
-		out, err := exec.Command("tmux", args...).CombinedOutput()
-		return string(out), err
-	}
 	for _, esc := range plan.Escalations {
 		it, ok := items[esc.Area]
 		if !ok {
@@ -293,7 +289,7 @@ func notifyAreaEscalations(w io.Writer, plan quota.Plan, items map[string]docket
 		}
 		line := fmt.Sprintf("quota: %s has %d session(s) to migrate, %d waiting, %d to pause (threshold %.0f%%). Run bay quota plan for details.",
 			esc.Area, len(esc.Migrate), len(esc.Wait), len(esc.Pause), plan.Threshold)
-		msg := tellSession(ref, line, findSessionPane, tmuxRun)
-		fmt.Fprintf(w, "Escalation for %s: %s\n", esc.Area, msg)
+		msg := tellSession(ref, line, findSessionPane, tellTmux)
+		fmt.Fprintf(w, "Escalation for %s: %s\n", esc.Area, msg.Note)
 	}
 }

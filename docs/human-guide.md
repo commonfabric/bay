@@ -2075,10 +2075,31 @@ prompt such as a permission question, or when its input box holds text
 you typed. A dim suggestion in the input box is not typed text; typing
 replaces it. Antigravity draws its suggestion in grey, not dim, and the page
 takes that for typed text. The line is pasted, and the page presses Enter only
-when the input box then shows that line and nothing else. When a prompt opened
-in between, or you typed at the same moment, it leaves the line there and says
-so. In those cases the answer waits in docket for the session
-to read.
+when the input box then shows that line and nothing else. In all these cases
+the answer waits in docket for the session to read.
+
+When you typed at the same moment, the line can stay in the input box unsent.
+The page then says `the line is still in its input box; send it or clear it
+there`. Do that, because the session is told of no later answer while its box
+holds text. For a later answer the page says that the box still holds an earlier
+line. bay never clears the box. When a prompt opened in place of the box,
+or the pane cannot be read, the page says that what became of the line is not
+known; look at the session. It says the same when the box shows
+`[Pasted text #1]`, because that can be a paste of yours. Claude shows a long
+message of `bay docket tell` in that form too. For a message of 400 characters
+or more, bay takes the form for its own line when nothing else is in the box,
+and presses Enter. When docket does not
+say in time whether the session follows the item, the page types nothing and
+says that it is not known.
+
+The page names the session by its bay, and also by its surface when several
+surfaces of the bay run an agent, such as `told the session in bay/b9 (surface
+agent)`. Telling a session can take a few seconds. The keys work meanwhile, and
+the page shows the outcome when it is known and you are not typing a line. Several
+answers are told one after another, in the order you gave them. A page that you
+leave or close in that time still finishes telling. When the session was not
+told, or that is not known, and the page could no longer show it, a page that is
+open then or opens next shows it once, with the time, for up to a day.
 
 #### An area's session
 
@@ -2122,7 +2143,11 @@ is stopped part-way, the next one for the area first checks whether that
 message arrived, so a message is not given twice. Under the session's line
 the page shows what came of the last message, such as `message of 10:42:
 told the session in bay/b12`, or `message of 10:42 may not have arrived:
-...`. The page also counts other messages of the last day that were not
+...`. The second is also what it shows when the message is still in the
+session's input box, or when the pane cannot be read after Enter is pressed.
+Running the command again with the same `--id` then gives nothing. Look at the
+session first; when it does not have the message, give it again with a new
+`--id`. The page also counts other messages of the last day that were not
 delivered; they are listed in `~/.local/share/bay/area-tell/<area>.log`.
 While the role file is missing, `bay docket tell` sends nothing and says
 where the draft is.

@@ -2,6 +2,7 @@ package occupant
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // RealSystem reads the live machine with ps and lsof.
@@ -23,10 +25,18 @@ func psEnv() []string {
 	return append(os.Environ(), "TZ=UTC", "LC_ALL=C")
 }
 
+const psTimeout = 20 * time.Second
+
 // Processes walks the whole table with ps rather than `pgrep -P`, which
-// returns nothing inside some sandboxes.
+// returns nothing inside some sandboxes. ps is stopped after psTimeout. It
+// runs in its own process group, so that closing the terminal of the
+// program that asks does not end it.
 func (RealSystem) Processes() ([]Process, error) {
-	cmd := exec.Command("ps", "-A", "-o", "pid=,ppid=,lstart=,comm=")
+	ctx, cancel := context.WithTimeout(context.Background(), psTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,lstart=,comm=")
+	cmd.WaitDelay = time.Second
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = psEnv()
 	out, err := cmd.Output()
 	if err != nil {

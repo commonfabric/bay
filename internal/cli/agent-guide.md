@@ -1315,6 +1315,10 @@ recommendation reads `Accepted the recommendation: <its words>`. An entry
 records the bay it came from when it is asked with `docket ask`; for an
 older entry, `docket claim <item> <id>` run from the bay records it.
 
+When the line was pasted but Enter was not pressed, the page says that the
+line is still in the session's input box and that someone must send it or clear
+it, or that what became of it is not known. bay never clears the box.
+
 #### `bay docket tell [--from mike|docket|agent] [--id <id>] <area> <text>`
 
 Give a line to the session of a docket area, or of the desk when the area
@@ -1328,7 +1332,11 @@ prints what was done. It never closes a session.
   panes. Nothing is typed into a session showing a prompt, an input box
   holding typed text, a pane in tmux's copy mode, or input in any vim
   mode but insert mode. Enter is pressed only when the input box then
-  shows the line and nothing else.
+  shows the line and nothing else. When the line was pasted but Enter was
+  not pressed, when the line stays in the box after Enter, or when the pane
+  cannot be read after Enter, the outcome is `unsure`: the line may have
+  arrived. The note says when the line is still in the input box, where
+  someone must send it or clear it.
 - When none runs, a session is started with the area's first instruction
   and the line: an agent surface in the bay, or a new bay with `bay
   start`. For the desk, `docket desk`. It then waits up to 90 seconds for
@@ -1343,7 +1351,9 @@ break, is refused. `--from` says who wrote the line; a new session's first
 instruction says so, and only `mike` is presented as Mike's message.
 Messages to one area are given one at a time. `--id` names a message: a
 rerun of an id that was given, or may have arrived, gives nothing, and a
-rerun of one that was not given gives it again. Each change to a message
+rerun of one that was not given gives it again. After an `unsure` outcome,
+look at the session: when it does not have the line and its input box does
+not hold it, give the line again with a new `--id`. Each change to a message
 is a JSON line in `~/.local/share/bay/area-tell/<area>.log` (`id`, `area`,
 `text`, `from`, `at`, `pid`, `done`, `ok`, `unsure`, `note`, and `attempt`
 while it is being given); a message's state is its last line, and
