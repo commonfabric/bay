@@ -22,6 +22,10 @@ func tellLine(entry docket.PageEntry, verb string) string {
 		entry.Item, entry.ID, verb, entry.Item)
 }
 
+// tellLineText matches an input box's text that begins with a line of
+// tellLine, without spaces.
+var tellLineText = regexp.MustCompile(`^docket:\S+was(answered|reversed)onthestatuspage\.Rundocketshow`)
+
 // tellVerb is how tellLine describes what docket's command args did.
 func tellVerb(args []string) string {
 	if len(args) > 0 && args[0] == "reverse" {
@@ -80,6 +84,18 @@ type tmuxRunner func(args ...string) (string, error)
 type sessionPane struct {
 	pane    string
 	program agentProgram
+	// surface names the pane's surface when several surfaces of the bay run
+	// an agent, else "".
+	surface string
+}
+
+// sessionName is how a notice names the session in the bay ref. surface is
+// "" when the bay alone says which session it is.
+func sessionName(ref, surface string) string {
+	if surface == "" {
+		return "the session in " + ref
+	}
+	return "the session in " + ref + " (surface " + surface + ")"
 }
 
 // tellSession types line into the agent session of the bay ref, given as
@@ -93,10 +109,15 @@ func tellSession(ref, line string, find func(ref string) (s sessionPane, why str
 	if s.pane == "" {
 		return "no session in " + ref + " was told: " + why
 	}
-	if why, ok := typeInto(s, line, tmux); !ok {
-		return "the session in " + ref + " was not told, because " + why + "; the answer waits in docket"
+	name := sessionName(ref, s.surface)
+	r := typeInto(s, line, tmux)
+	switch {
+	case r.OK:
+		return "told " + name
+	case r.Unsure:
+		return name + ": " + r.Note + "; the answer waits in docket"
 	}
-	return "told the session in " + ref
+	return name + " was not told, because " + r.Note + "; the answer waits in docket"
 }
 
 // vimMode matches the mode that the footer of Claude Code and Antigravity
@@ -107,24 +128,55 @@ var vimMode = regexp.MustCompile(`-- [A-Z][A-Z ]* --`)
 // echoWait is how long typeInto waits for the input box to show the line.
 var echoWait = 3 * time.Second
 
-// typeInto gives line to the agent session in s and presses Enter, and
-// reports whether it did; when it did not, why says why. It gives nothing
-// to a session that is not plainly waiting for a line (see readInput) or
-// whose input box holds typed text.
+// typeWait is how long typeInto waits for another line to be given to the
+// same pane.
+const typeWait = 30 * time.Second
+
+// How a note begins when a line was pasted and not seen to be sent.
+const (
+	lineLeft    = "the line is still in its input box; send it or clear it there"
+	lineUnknown = "what became of the line is not known; look at the session"
+)
+
+// afterPaste is the result for a line that was pasted and not seen to be
+// sent. box is what the pane showed last, and why says what went wrong.
+func afterPaste(box inputBox, line string, program agentProgram, why string) tellResult {
+	lead := lineUnknown
+	if box.shows(line, program) {
+		lead = lineLeft
+	}
+	return tellResult{Unsure: true, Note: lead + ". " + why}
+}
+
+// typeInto gives line to the agent session in s and presses Enter. The
+// result is OK when it did, and Unsure when the line was pasted but Enter
+// was not pressed. Otherwise the session was given nothing. The note says
+// why the result is not OK. It gives nothing to a session that is not
+// plainly waiting for a line (see readInput) or whose input box holds typed
+// text. One line at a time is given to a pane, by any process.
 //
 // The line goes in as a bracketed paste, which a prompt does not take as
 // keys. Enter is pressed only once the input box shows the line and nothing
 // else, so a prompt that opens in between is not answered.
-func typeInto(s sessionPane, line string, tmux tmuxRunner) (why string, ok bool) {
+func typeInto(s sessionPane, line string, tmux tmuxRunner) tellResult {
+	release, err := holdLock(tellFile(s.pane, ".lock"), typeWait)
+	if err != nil {
+		return tellResult{Note: "its pane cannot be reserved for the line: " + err.Error()}
+	}
+	defer release()
 	box, why := readInput(s, tmux)
 	switch {
 	case why != "":
-		return why, false
+		return tellResult{Note: why}
+	case strings.Contains(box.text, unspaced(line)):
+		return tellResult{Unsure: true, Note: lineLeft + ". It was there before this try, so it was not pasted again"}
+	case tellLineText.MatchString(box.text):
+		return tellResult{Note: "its input box still holds an earlier line from a status page; send it or clear it there"}
 	case box.text != "":
-		return "its input box holds typed text", false
+		return tellResult{Note: "its input box holds typed text"}
 	}
 	if err := pasteInto(s.pane, line, tmux); err != nil {
-		return "typing failed: " + err.Error(), false
+		return tellResult{Note: "typing failed: " + err.Error()}
 	}
 	for end := time.Now().Add(echoWait); ; time.Sleep(50 * time.Millisecond) {
 		if box, why = readInput(s, tmux); why == "" && box.holds(line, s.program) {
@@ -134,19 +186,25 @@ func typeInto(s sessionPane, line string, tmux tmuxRunner) (why string, ok bool)
 			if why == "" {
 				why = "its input box does not show the line alone"
 			}
-			return "after the line was typed, " + why + ", so Enter was not pressed", false
+			return afterPaste(box, line, s.program, "After it was pasted, "+why+", so Enter was not pressed")
 		}
 	}
 	if _, err := tmux("send-keys", "-t", s.pane, "Enter"); err != nil {
-		return "Enter could not be pressed: " + err.Error(), false
+		box, _ = readInput(s, tmux)
+		return afterPaste(box, line, s.program, "Enter could not be pressed: "+err.Error())
 	}
-	return "", true
+	return tellResult{OK: true}
 }
+
+// onPrompt is readInput's why for a session that shows a prompt instead of
+// its input box.
+const onPrompt = "it waits on a prompt"
 
 // readInput reads the input box of the session in s. why says why the
 // session does not take a line: its pane is in tmux's copy mode, its
 // program does not take a bracketed paste, it shows a prompt instead of its
-// input box, or its footer shows a vim mode other than insert mode.
+// input box, or its footer shows a vim mode other than insert mode. The box
+// is returned in that last case too.
 func readInput(s sessionPane, tmux tmuxRunner) (box inputBox, why string) {
 	out, err := tmux("display-message", "-p", "-t", s.pane, "#{pane_in_mode} #{bracket_paste_flag} #{pane_width}")
 	if err != nil {
@@ -171,11 +229,11 @@ func readInput(s sessionPane, tmux tmuxRunner) (box inputBox, why string) {
 	}
 	box, ok := findInputBox(s.program, screen, width)
 	if !ok {
-		return inputBox{}, "it waits on a prompt"
+		return inputBox{}, onPrompt
 	}
 	for _, l := range box.footer {
 		if m := vimMode.FindString(l); m != "" && m != "-- INSERT --" {
-			return inputBox{}, "its input is in vim's " + strings.ToLower(strings.Trim(m, "- ")) + " mode"
+			return box, "its input is in vim's " + strings.ToLower(strings.Trim(m, "- ")) + " mode"
 		}
 	}
 	return box, ""
@@ -229,7 +287,11 @@ func sessionPaneIn(eng *engine.Engine, sys occupant.System, ref string) (s sessi
 		return sessionPane{}, "no surface in the bay runs " + agentProgramNames()
 	}
 	program, _ := agentProgramOf(filepath.Base(proc.Comm))
-	return sessionPane{surf.Tmux.PaneID, program}, ""
+	s = sessionPane{pane: surf.Tmux.PaneID, program: program}
+	if place.agentCount() > 1 {
+		s.surface = surf.Name
+	}
+	return s, ""
 }
 
 // inputBox is what an agent program's input box shows.
@@ -243,7 +305,19 @@ type inputBox struct {
 
 // holds reports whether the box shows line and nothing else.
 func (b inputBox) holds(line string, program agentProgram) bool {
-	return b.text == unspaced(line) || program.longPaste != nil && program.longPaste.MatchString(b.text)
+	return b.text != "" && (b.text == unspaced(line) || b.text == program.pasted(b.text))
+}
+
+// shownEnd is the fewest bytes of a line's end that shows takes for the
+// line.
+const shownEnd = 10
+
+// shows reports whether the line is in the box, alone or with other text.
+// A box too small for the line shows only its end.
+func (b inputBox) shows(line string, program agentProgram) bool {
+	want := unspaced(line)
+	return strings.Contains(b.text, want) || program.pasted(b.text) != "" ||
+		len(b.text) >= shownEnd && strings.HasSuffix(want, b.text)
 }
 
 // maxFooter is the most lines, not counting blank ones, that a footer has.

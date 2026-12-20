@@ -262,17 +262,13 @@ func (p *whoPlace) program(s *manifest.Surface, names map[string]bool) *occupant
 // claude -p, does not count. proc is nil when there is none. Several candidates are an
 // error that lists them.
 func (p *whoPlace) pickAgent() (surf *manifest.Surface, proc *occupant.Process, err error) {
-	all := map[string]bool{}
-	for _, a := range agentPrograms {
-		all[a.comm] = true
-	}
 	if def := p.bay.FindSurface(defaultWhoSurface); def != nil {
-		if proc := p.program(def, all); proc != nil {
+		if proc := p.agent(def); proc != nil {
 			return def, proc, nil
 		}
 	}
 	claude := func(s *manifest.Surface) *occupant.Process {
-		if proc := p.program(s, all); proc != nil && filepath.Base(proc.Comm) == claudeProgram.comm {
+		if proc := p.agent(s); proc != nil && filepath.Base(proc.Comm) == claudeProgram.comm {
 			return proc
 		}
 		return nil
@@ -281,9 +277,24 @@ func (p *whoPlace) pickAgent() (surf *manifest.Surface, proc *occupant.Process, 
 	if err != nil || proc != nil {
 		return surf, proc, err
 	}
-	return pickWhoSurface(p.bay, "an agent", func(s *manifest.Surface) *occupant.Process {
-		return p.program(s, all)
-	})
+	return pickWhoSurface(p.bay, "an agent", p.agent)
+}
+
+// agent returns the process of the agent program that runs in the
+// surface's pane, or nil.
+func (p *whoPlace) agent(s *manifest.Surface) *occupant.Process {
+	return p.program(s, agentComms())
+}
+
+// agentCount returns how many surfaces of the bay run an agent program.
+func (p *whoPlace) agentCount() int {
+	n := 0
+	for k := range p.bay.Surfaces {
+		if p.agent(&p.bay.Surfaces[k]) != nil {
+			n++
+		}
+	}
+	return n
 }
 
 func runWho(eng *engine.Engine, sys occupant.System, target string) (*whoResult, error) {

@@ -50,6 +50,7 @@ const (
 type areaSession struct {
 	Ref     string    // the area's primary bay, as dock/bay; "" for the desk and for an area with no bay
 	Surface string    // the surface bay records for the session's pane, or ""
+	Several bool      // more than one pane of the bay runs an agent
 	Pane    string    // the session's tmux pane, or "" when no Claude runs
 	Working bool      // the session is busy, not waiting for input
 	Active  time.Time // when the conversation last changed; zero when unknown
@@ -63,7 +64,10 @@ func (s areaSession) name() string {
 	if s.Ref == "" {
 		return "the desk"
 	}
-	return "the session in " + s.Ref
+	if !s.Several {
+		return sessionName(s.Ref, "")
+	}
+	return sessionName(s.Ref, s.Surface)
 }
 
 // tellResult is what came of a message to an area's session.
@@ -101,9 +105,9 @@ type areaTeller struct {
 	// find returns the area's session, found afresh. An error means it
 	// cannot be known whether the area has one.
 	find func(area string) (areaSession, error)
-	// tell types line into the session and reports whether the line left
-	// its input box, and why not when it did not.
-	tell func(s areaSession, line string) (why string, ok bool)
+	// tell types line into the session. The result is OK when the line left
+	// its input box; otherwise the note says why not.
+	tell func(s areaSession, line string) tellResult
 	// holds reports whether the session's conversation holds a message
 	// whose whole text is text.
 	holds func(s areaSession, text string) bool
@@ -145,10 +149,16 @@ func (t areaTeller) tellArea(area, line, from string, resume *attempt) (tellResu
 		if err := t.save(attempt{Kind: kindType, Conversation: s.Conversation, At: t.now().Unix()}); err != nil {
 			return tellResult{Note: s.name() + " was not told, because the progress of the message cannot be written: " + err.Error()}, nil
 		}
-		if why, ok := t.tell(s, line); !ok {
-			return tellResult{Note: s.name() + " was not told, because " + why}, nil
+		r := t.tell(s, line)
+		switch {
+		case r.OK:
+			r.Note = "told " + s.name()
+		case r.Unsure:
+			r.Note = s.name() + ": " + r.Note
+		default:
+			r.Note = s.name() + " was not told, because " + r.Note
 		}
-		return tellResult{OK: true, Note: "told " + s.name()}, nil
+		return r, nil
 	}
 	if err := t.save(attempt{Kind: kindStart, At: t.now().Unix()}); err != nil {
 		return tellResult{}, fmt.Errorf("the progress of the message cannot be written: %w", err)
@@ -305,6 +315,7 @@ func findAreaSession(area string) (areaSession, error) {
 		pid  int
 	}
 	var claudes []found
+	agents := 0
 	for win := range windows {
 		out, err := realTmux("list-panes", "-t", win, "-F", "#{pane_id}\t#{pane_pid}")
 		if err != nil {
@@ -315,6 +326,9 @@ func findAreaSession(area string) (areaSession, error) {
 			pid, err := strconv.Atoi(pidText)
 			if err != nil {
 				continue
+			}
+			if occupant.FindProgram(procs, pid, agentComms()) != nil {
+				agents++
 			}
 			if p := occupant.FindClaude(procs, pid); p != nil {
 				claudes = append(claudes, found{pane, p.PID})
@@ -340,7 +354,7 @@ func findAreaSession(area string) (areaSession, error) {
 			return areaSession{}, fmt.Errorf("several panes of %s run Claude (%s), and none is the surface named agent", s.Ref, strings.Join(names, ", "))
 		}
 	}
-	s.Pane, s.Surface = chosen.pane, surfaceOf[chosen.pane]
+	s.Pane, s.Surface, s.Several = chosen.pane, surfaceOf[chosen.pane], agents > 1
 	if rec, err := processRecordOf(chosen.pid); err == nil {
 		s.Working, s.Conversation = rec.Status == "busy", rec.Conversation
 		s.Active = conversationTime(rec.Conversation)
@@ -419,17 +433,28 @@ func findDeskSession() (areaSession, error) {
 	return areaSession{}, nil
 }
 
+// leaveWait is how long tellPane gives a line to leave the input box.
+var leaveWait = 1500 * time.Millisecond
+
 // tellPane types line into the session's pane with the sender the status
-// page uses for answers, then checks that the line left the input box.
-func tellPane(s areaSession, line string) (string, bool) {
-	if why, ok := typeInto(sessionPane{s.Pane, claudeProgram}, line, realTmux); !ok {
-		return why, false
+// page uses for answers, then checks that the line left the input box. A
+// prompt in place of the box counts as that: Enter was pressed on the line
+// before the prompt showed.
+func tellPane(s areaSession, line string, tmux tmuxRunner) tellResult {
+	pane := sessionPane{pane: s.Pane, program: claudeProgram}
+	r := typeInto(pane, line, tmux)
+	if !r.OK {
+		return r
 	}
-	time.Sleep(1500 * time.Millisecond)
-	if box, why := readInput(sessionPane{s.Pane, claudeProgram}, realTmux); why == "" && box.text != "" {
-		return "it was typed, but the line is still in its input box", false
+	time.Sleep(leaveWait)
+	box, why := readInput(pane, tmux)
+	switch {
+	case box.shows(line, pane.program):
+		return afterPaste(box, line, pane.program, "Enter was pressed, but the line did not leave the box")
+	case why == "" || why == onPrompt:
+		return r
 	}
-	return "", true
+	return afterPaste(box, line, pane.program, "Enter was pressed, but after that "+why)
 }
 
 // realAreaTeller is the teller that acts on bay, tmux and docket.
@@ -438,7 +463,7 @@ func realAreaTeller() areaTeller {
 		now:     time.Now,
 		hasRole: hasAreaRole,
 		find:    findAreaSession,
-		tell:    tellPane,
+		tell:    func(s areaSession, line string) tellResult { return tellPane(s, line, realTmux) },
 		holds:   conversationHolds,
 		alive:   waitAlive,
 		start: func(area string, s areaSession, prompt string) error {
@@ -718,21 +743,34 @@ const tellLockWait = 5 * time.Minute
 // holdTellLock takes the area's lock, waiting for a message being given to
 // it, and returns the function that lets it go.
 func holdTellLock(area string) (func(), error) {
-	if err := os.MkdirAll(tellDir(), 0o755); err != nil {
+	release, err := holdLock(tellFile(area, ".lock"), tellLockWait)
+	if errors.Is(err, errLockHeld) {
+		return nil, fmt.Errorf("another message to %s has been in progress for %s", areaLabel(area), tellLockWait)
+	}
+	return release, err
+}
+
+// errLockHeld is holdLock's error when the lock stayed held.
+var errLockHeld = errors.New("another line is being given to it")
+
+// holdLock takes the lock file at path, waiting at most wait for another
+// holder, and returns the function that lets it go.
+func holdLock(path string, wait time.Duration) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(tellFile(area, ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	until := time.Now().Add(tellLockWait)
+	until := time.Now().Add(wait)
 	for {
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
 			return func() { f.Close() }, nil
 		}
 		if time.Now().After(until) {
 			f.Close()
-			return nil, fmt.Errorf("another message to %s has been in progress for %s", areaLabel(area), tellLockWait)
+			return nil, errLockHeld
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -781,7 +819,11 @@ func runTell(t areaTeller, area, text, from, id string) (tellResult, error) {
 		return *settled, nil
 	}
 	if st, ok := findTell(readTellLog(area), id); ok && (st.OK || st.Unsure) {
-		return tellResult{OK: st.OK, Unsure: st.Unsure, Note: st.Note + " (given earlier)"}, nil
+		when := " (given earlier)"
+		if st.Unsure {
+			when = " (seen by an earlier run; nothing was given now)"
+		}
+		return tellResult{OK: st.OK, Unsure: st.Unsure, Note: st.Note + when}, nil
 	}
 	return giveTell(t, tellStatus{ID: id, Area: area, Text: text, From: from, At: now.Unix()}, nil)
 }

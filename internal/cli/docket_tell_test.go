@@ -58,7 +58,7 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 	}
 	find := func(ref string) (sessionPane, string) {
 		if ref == "loom/b7" {
-			return sessionPane{"%9", claudeProgram}, ""
+			return sessionPane{pane: "%9", program: claudeProgram}, ""
 		}
 		return sessionPane{}, "no Claude process in the surface's pane"
 	}
@@ -75,6 +75,10 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 	got, pane = run(tellScreen("\x1b[39m❯ wait"))
 	if !strings.Contains(got, "holds typed text") || pane.wrote() {
 		t.Errorf("a typed box: %q %q", got, pane.calls)
+	}
+	got, pane = run(tellScreen("\x1b[39m❯ " + tellLine(docket.PageEntry{Item: "restart", ID: "d2"}, "reversed")))
+	if !strings.Contains(got, "still holds an earlier line from a status page; send it or clear it there") || pane.wrote() {
+		t.Errorf("an earlier line in the box: %q %q", got, pane.calls)
 	}
 	got, pane = run(" \x1b[38;5;153m❯\x1b[39m 1. Yes\n")
 	if !strings.Contains(got, "waits on a prompt") || pane.wrote() {
@@ -100,6 +104,17 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 			t.Errorf("tellBay(%q, %v) = %q, want %q", c.bay, c.bays, got, c.want)
 		}
 	}
+	several := func(string) (sessionPane, string) {
+		return sessionPane{pane: "%9", program: claudeProgram, surface: "shell"}, ""
+	}
+	pane = &fakePane{width: 20, screen: tellScreen("❯ "), shows: func(text string) string { return tellScreen("❯ " + text) }}
+	if got := tellSession("loom/b7", line, several, pane.tmux); got != "told the session in loom/b7 (surface shell)" {
+		t.Errorf("several agents in the bay: %q", got)
+	}
+	pane = &fakePane{width: 20, screen: tellScreen("❯ "), shows: func(text string) string { return tellScreen("❯ wait " + text) }}
+	if got := tellSession("loom/b7", line, several, pane.tmux); !strings.HasPrefix(got, "the session in loom/b7 (surface shell): "+lineLeft) || pane.sent != "" {
+		t.Errorf("a line left in the box: %q, sent %q", got, pane.sent)
+	}
 	failing := func(args ...string) (string, error) { return "", errors.New("no such pane") }
 	if got := tellSession("loom/b7", line, find, failing); !strings.Contains(got, "no such pane") {
 		t.Errorf("tmux fails: %q", got)
@@ -115,9 +130,9 @@ func TestTypeIntoRefusesAnyVimModeButInsert(t *testing.T) {
 	} {
 		pane := &fakePane{width: 20, screen: tellScreen("\x1b[39m❯ ") + footer,
 			shows: func(text string) string { return tellScreen("\x1b[39m❯ " + text) }}
-		got, ok := typeInto(sessionPane{"%9", claudeProgram}, "hello", pane.tmux)
-		if ok != (why == "") || !strings.Contains(got, why) || pane.wrote() != ok {
-			t.Errorf("%q: %v %q %q", footer, ok, got, pane.calls)
+		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, "hello", pane.tmux)
+		if r.OK != (why == "") || r.Unsure || !strings.Contains(r.Note, why) || pane.wrote() != r.OK {
+			t.Errorf("%q: %+v %q", footer, r, pane.calls)
 		}
 	}
 }

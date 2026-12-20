@@ -27,7 +27,12 @@ type PageView struct {
 	// is for typingOn.
 	choosing string
 	notice   string
-	request  PageRequest
+	// held are notices that wait until no line is typed and no other notice
+	// is shown.
+	held []string
+	// telling is true while a session is being told.
+	telling bool
+	request PageRequest
 	// unfocused is true while the keyboard is in another pane.
 	unfocused bool
 	// pressed is where the left mouse button was last pressed, as
@@ -89,6 +94,14 @@ func (v *PageView) Request() PageRequest { return v.request }
 
 // SetNotice sets the line shown at the foot of the page until the next key.
 func (v *PageView) SetNotice(text string) { v.notice = text }
+
+// HoldNotice shows text as SetNotice does, but not before the person has
+// finished the line being typed and pressed a key on the notice shown now.
+func (v *PageView) HoldNotice(text string) { v.held = append(v.held, text) }
+
+// SetTelling says whether a session is being told. While one is, the bar
+// says so when it has nothing else to show than the keys.
+func (v *PageView) SetTelling(telling bool) { v.telling = telling }
 
 // SetPage replaces the page. The chosen entry stays chosen when the new
 // page still has it; otherwise the entry at the same place is chosen.
@@ -545,6 +558,9 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 	if chosen && entry.Line >= v.top && entry.Line < v.top+v.body {
 		cursor = entry.Line - v.top
 	}
+	if v.choosing == "" && v.typing == "" && v.notice == "" && len(v.held) > 0 {
+		v.notice, v.held = v.held[0], v.held[1:]
+	}
 	var bar []Span
 	switch {
 	case v.choosing != "":
@@ -554,6 +570,8 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 		bar = []Span{{label + tailText(v.typed, width-TextWidth(label)-1) + "_", ""}}
 	case v.notice != "":
 		bar = []Span{{" " + v.notice, ""}}
+	case v.telling:
+		bar = []Span{{" telling the session …", "dim"}}
 	case v.unfocused:
 		bar = []Span{{" " + PageFocusHint, "dim"}}
 	case v.record != nil:

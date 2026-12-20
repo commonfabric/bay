@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/commonfabric/bay/internal/occupant"
 )
@@ -82,11 +84,14 @@ func (p *fakePane) wrote() bool {
 	})
 }
 
-// shortEcho makes typeInto give up at once when the line does not show.
+// shortEcho makes typeInto give up at once when the line does not show, and
+// tellPane look at once whether it left. It keeps their locks in a folder
+// of the test.
 func shortEcho(t *testing.T) {
-	old := echoWait
-	echoWait = 0
-	t.Cleanup(func() { echoWait = old })
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	echo, leave := echoWait, leaveWait
+	echoWait, leaveWait = 0, 0
+	t.Cleanup(func() { echoWait, leaveWait = echo, leave })
 }
 
 func TestInputBoxOfOtherPrograms(t *testing.T) {
@@ -159,27 +164,30 @@ func TestTypeIntoPressesEnterOnlyOnItsOwnLine(t *testing.T) {
 			pane  fakePane
 			why   string // "" when the line is sent
 			wrote bool
+			lead  string // how the note of an unsure result begins, or ""
 		}{
-			{"waiting", fakePane{shows: shows}, "", true},
-			{"the line wraps", fakePane{shows: func(string) string { return shows("item 1 was\n  answered;") }}, "", true},
-			{"copy mode", fakePane{mode: "1", shows: shows}, "copy mode", false},
-			{"no bracketed paste", fakePane{paste: "0", shows: shows}, "does not take pasted text", false},
-			{"a failed paste", fakePane{fail: "paste-buffer", shows: shows}, "tmux failed", true},
-			{"a prompt opens", fakePane{shows: func(string) string { return prompt(fullRule, program.marker) }}, "it waits on a prompt, so Enter was not pressed", true},
-			{"someone types too", fakePane{shows: func(l string) string { return shows("wait " + l) }}, "does not show the line alone, so Enter was not pressed", true},
-			{"the paste is lost", fakePane{shows: func(string) string { return shows("") }}, "does not show the line alone", true},
+			{"waiting", fakePane{shows: shows}, "", true, ""},
+			{"the line wraps", fakePane{shows: func(string) string { return shows("item 1 was\n  answered;") }}, "", true, ""},
+			{"copy mode", fakePane{mode: "1", shows: shows}, "copy mode", false, ""},
+			{"no bracketed paste", fakePane{paste: "0", shows: shows}, "does not take pasted text", false, ""},
+			{"a failed paste", fakePane{fail: "paste-buffer", shows: shows}, "tmux failed", true, ""},
+			{"a prompt opens", fakePane{shows: func(string) string { return prompt(fullRule, program.marker) }}, "it waits on a prompt, so Enter was not pressed", true, lineUnknown},
+			{"someone types too", fakePane{shows: func(l string) string { return shows("wait " + l) }}, "does not show the line alone, so Enter was not pressed", true, lineLeft},
+			{"the paste is lost", fakePane{shows: func(string) string { return shows("") }}, "does not show the line alone", true, lineUnknown},
+			{"a low box shows only the end", fakePane{shows: func(string) string { return shows("1 was answered;") }}, "does not show the line alone", true, lineLeft},
+			{"Enter fails", fakePane{fail: "send-keys", shows: shows}, "Enter could not be pressed: tmux failed", true, lineLeft},
 		} {
 			pane := c.pane
 			pane.width, pane.screen = 40, shows("")
-			why, ok := typeInto(sessionPane{"%9", program}, line, pane.tmux)
+			r := typeInto(sessionPane{pane: "%9", program: program}, line, pane.tmux)
 			want := line
 			if c.why != "" {
 				want = ""
 			}
-			if ok != (c.why == "") || !strings.Contains(why, c.why) || pane.sent != want || pane.wrote() != c.wrote {
-				t.Errorf("%s, %s: %v %q, sent %q, %q", comm, c.name, ok, why, pane.sent, pane.calls)
+			if r.OK != (c.why == "") || r.Unsure != (c.lead != "") || !strings.HasPrefix(r.Note, c.lead) || !strings.Contains(r.Note, c.why) || pane.sent != want || pane.wrote() != c.wrote {
+				t.Errorf("%s, %s: %+v, sent %q, %q", comm, c.name, r, pane.sent, pane.calls)
 			}
-			if c.pane.fail != "" && pane.calls[len(pane.calls)-1] != "delete-buffer -b bay-tell-9" {
+			if c.pane.fail == "paste-buffer" && pane.calls[len(pane.calls)-1] != "delete-buffer -b bay-tell-9" {
 				t.Errorf("%s, %s: the buffer is left: %q", comm, c.name, pane.calls)
 			}
 		}
@@ -188,12 +196,51 @@ func TestTypeIntoPressesEnterOnlyOnItsOwnLine(t *testing.T) {
 
 func TestTypeIntoKnowsClaudesFormOfALongPaste(t *testing.T) {
 	shortEcho(t)
-	for shown, want := range map[string]bool{"[Pasted text #3]": true, "[Pasted text #12 +4 lines]": true, "[Pasted text #3] wait": false} {
+	for shown, want := range map[string]bool{"[Pasted text #3]": true, "[Pasted text #12 +4 lines]": true, "[Pasted text #3] wait": false, "wait [Pasted text #3]": false} {
 		pane := &fakePane{width: 40, screen: claudeScreen(fullRule, "❯ "),
 			shows: func(string) string { return claudeScreen(fullRule, "❯ "+shown) }}
-		if why, ok := typeInto(sessionPane{"%9", claudeProgram}, strings.Repeat("long ", 300), pane.tmux); ok != want {
-			t.Errorf("%q: %v %q", shown, ok, why)
+		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, strings.Repeat("long ", 300), pane.tmux)
+		if r.OK != want || strings.HasPrefix(r.Note, lineLeft) == want {
+			t.Errorf("%q: %+v", shown, r)
 		}
+	}
+}
+
+func TestTypeIntoDoesNotPasteALineThatIsInTheBoxAlready(t *testing.T) {
+	shortEcho(t)
+	const line = "item 1 was answered"
+	for typed, unsure := range map[string]bool{line: true, line + " wait": true, "item 2 was answered": false, "[Pasted text #1]": false, "d": false} {
+		pane := &fakePane{width: 40, screen: claudeScreen(fullRule, "❯ "+typed)}
+		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, line, pane.tmux)
+		if r.OK || r.Unsure != unsure || strings.HasPrefix(r.Note, lineLeft) != unsure || pane.wrote() {
+			t.Errorf("%q: %+v, %q", typed, r, pane.calls)
+		}
+	}
+}
+
+func TestTypeIntoGivesAPaneOneLineAtATime(t *testing.T) {
+	shortEcho(t)
+	release, err := holdLock(tellFile("%9", ".lock"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := &fakePane{width: 40, screen: claudeScreen(fullRule, "❯ "),
+		shows: func(l string) string { return claudeScreen(fullRule, "❯ "+l) }}
+	var held atomic.Bool
+	held.Store(true)
+	tmux := func(args ...string) (string, error) {
+		if held.Load() {
+			t.Error("the pane was used while another line was being given to it")
+		}
+		return pane.tmux(args...)
+	}
+	done := make(chan tellResult)
+	go func() { done <- typeInto(sessionPane{pane: "%9", program: claudeProgram}, "hello", tmux) }()
+	time.Sleep(50 * time.Millisecond)
+	held.Store(false)
+	release()
+	if r := <-done; !r.OK {
+		t.Errorf("after the other line: %+v", r)
 	}
 }
 
@@ -213,19 +260,26 @@ func TestSessionPaneFindsTheBaysAgent(t *testing.T) {
 		surface string
 		comm    string
 		why     string
+		several bool // the notice has to name the surface
 	}{
-		{"Antigravity", child("agent", "agy", 500), "agent", "agy", ""},
-		{"Codex by its path, in a shell surface", child("shell", "/opt/bin/codex", 500), "shell", "codex", ""},
-		{"the surface named agent wins over Claude elsewhere", append(child("agent", "agy", 500), child("shell", "claude", 600)...), "agent", "agy", ""},
-		{"Claude wins over another program when none is in agent", append(child("agent2", "codex", 500), child("shell", "claude", 600)...), "shell", "claude", ""},
-		{"two that are not Claude, none in agent", append(child("agent2", "codex", 500), child("shell", "agy", 600)...), "", "", "several surfaces run an agent"},
-		{"claude -p beneath another agent is not the session", append(child("shell", "agy", 500), occupant.Process{PID: 700, PPID: 500, Comm: "claude"}), "shell", "agy", ""},
-		{"no agent", nil, "", "", "no surface in the bay runs Claude, Antigravity or Codex"},
+		{"Antigravity", child("agent", "agy", 500), "agent", "agy", "", false},
+		{"Codex by its path, in a shell surface", child("shell", "/opt/bin/codex", 500), "shell", "codex", "", false},
+		{"the surface named agent wins over Claude elsewhere", append(child("agent", "agy", 500), child("shell", "claude", 600)...), "agent", "agy", "", true},
+		{"Claude wins over another program when none is in agent", append(child("agent2", "codex", 500), child("shell", "claude", 600)...), "shell", "claude", "", true},
+		{"two that are not Claude, none in agent", append(child("agent2", "codex", 500), child("shell", "agy", 600)...), "", "", "several surfaces run an agent", false},
+		{"claude -p beneath another agent is not the session", append(child("shell", "agy", 500), occupant.Process{PID: 700, PPID: 500, Comm: "claude"}), "shell", "agy", "", false},
+		{"no agent", nil, "", "", "no surface in the bay runs Claude, Antigravity or Codex", false},
 	} {
 		s, why := sessionPaneIn(eng, &whoFakeSystem{procs: c.procs}, "labs/b1001")
-		want := ""
+		want, named := "", ""
 		if c.surface != "" {
 			want = bay.FindSurface(c.surface).Tmux.PaneID
+		}
+		if c.several {
+			named = c.surface
+		}
+		if s.surface != named {
+			t.Errorf("%s: names the surface %q, want %q", c.name, s.surface, named)
 		}
 		if s.pane != want || s.program.comm != c.comm || !strings.Contains(why, c.why) || (why == "") != (c.why == "") {
 			t.Errorf("%s: pane %q (%s), why %q; want %q (%s), %q", c.name, s.pane, s.program.comm, why, want, c.comm, c.why)

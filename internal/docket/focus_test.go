@@ -55,3 +55,39 @@ func TestAStatusPagesBarNamesTheKeyThatBringsTheKeyboardWhileItIsElsewhere(t *te
 		t.Fatalf("a notice without the keyboard: %q", got)
 	}
 }
+
+func TestAHeldNoticeWaitsForTheLineAndTheNoticeBeforeIt(t *testing.T) {
+	v := NewPageView("a")
+	v.SetPage(Page{Lines: []Line{{}}, Entries: []PageEntry{{Item: "a", ID: "q1", Kind: KindQuestion}}})
+	bar := func() string {
+		lines, _ := v.Render(200, 3)
+		return lines[len(lines)-1].String()
+	}
+	v.SetTelling(true)
+	if got := bar(); !strings.Contains(got, "telling the session") {
+		t.Errorf("while a session is told: %q", got)
+	}
+	v.Key("a")
+	v.Key("n")
+	v.HoldNotice("first")
+	v.HoldNotice("second")
+	if got := bar(); !strings.Contains(got, "your answer: n") {
+		t.Errorf("while a line is typed: %q", got)
+	}
+	v.Key("o")
+	v.Key("esc")
+	for _, want := range []string{"first", "second", "telling the session"} {
+		if got := bar(); !strings.Contains(got, want) {
+			t.Errorf("bar %q, want %q", got, want)
+		}
+		// The notice stays over a redraw.
+		if got := bar(); !strings.Contains(got, want) {
+			t.Errorf("redrawn bar %q, want %q", got, want)
+		}
+		v.Key("j")
+	}
+	v.SetTelling(false)
+	if got := bar(); strings.Contains(got, "telling") {
+		t.Errorf("after it was told: %q", got)
+	}
+}

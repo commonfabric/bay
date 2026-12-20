@@ -20,6 +20,7 @@ type fakeTeller struct {
 	started  areaSession
 	notAlive string // why alive fails, or ""
 	notTold  string // why tell fails, or ""
+	unsure   bool   // a tell that fails may have arrived
 	holds    bool   // what holds answers
 	// stopAt makes save panic with errStopped once it has saved an attempt
 	// of that kind, as if the run were killed then.
@@ -34,9 +35,9 @@ func (f *fakeTeller) teller(now time.Time, role bool) areaTeller {
 		now:     func() time.Time { return now },
 		hasRole: func() bool { return role },
 		find:    func(string) (areaSession, error) { return f.found, nil },
-		tell: func(s areaSession, line string) (string, bool) {
+		tell: func(s areaSession, line string) tellResult {
 			f.calls = append(f.calls, "tell "+s.Pane+" "+line)
-			return f.notTold, f.notTold == ""
+			return tellResult{OK: f.notTold == "", Unsure: f.unsure, Note: f.notTold}
 		},
 		holds: func(s areaSession, text string) bool { return f.holds },
 		start: func(area string, s areaSession, prompt string) error {
@@ -73,6 +74,7 @@ func TestTellAreaTellsOrStartsAndNeverCloses(t *testing.T) {
 	}{
 		{"working", areaSession{Ref: "bay/b9", Pane: "%1", Working: true}, "tell %1 hi", "told the session in bay/b9"},
 		{"idle for hours: told, not replaced", areaSession{Ref: "bay/b9", Pane: "%1", Active: now.Add(-5 * time.Hour)}, "tell %1 hi", "told the session in bay/b9"},
+		{"one of several agents in the bay", areaSession{Ref: "bay/b9", Surface: "agent", Several: true, Pane: "%1"}, "tell %1 hi", "told the session in bay/b9 (surface agent)"},
 		{"the desk, idle for hours", areaSession{Pane: "%7", Active: now.Add(-5 * time.Hour)}, "tell %7 hi", "told the desk"},
 		{"a bay in which no Claude runs", areaSession{Ref: "bay/b9"}, "start tooling in bay/b9|alive", "started the session in bay/b9"},
 		{"no bay", areaSession{}, "start tooling in |alive", "started the session in bay/b2000"},
@@ -108,6 +110,49 @@ func TestTellAreaTellsOrStartsAndNeverCloses(t *testing.T) {
 	f = &fakeTeller{found: areaSession{Ref: "bay/b9", Pane: "%1"}, notTold: "its pane is in tmux's copy mode"}
 	if r, _ := f.teller(now, true).tellArea("tooling", "hi", fromMike, nil); r.OK || r.Unsure || !strings.Contains(r.Note, "copy mode") {
 		t.Errorf("refused: %+v", r)
+	}
+	// A line that was pasted and not sent may still arrive.
+	f = &fakeTeller{found: areaSession{Ref: "bay/b9", Pane: "%1"}, notTold: lineLeft, unsure: true}
+	if r, _ := f.teller(now, true).tellArea("tooling", "hi", fromMike, nil); r.OK || !r.Unsure || r.Note != "the session in bay/b9: "+lineLeft {
+		t.Errorf("left in the box: %+v", r)
+	}
+}
+
+func TestTellPaneChecksThatTheLineLeft(t *testing.T) {
+	shortEcho(t)
+	const line = "read the reports"
+	box := func(text string) string { return claudeScreen(fullRule, "❯ "+text) }
+	for _, c := range []struct {
+		name   string
+		after  fakePane // the pane once Enter was pressed
+		result string
+		note   string
+	}{
+		{"it left", fakePane{screen: box("")}, "ok", ""},
+		{"it left, and someone types", fakePane{screen: box("wait")}, "ok", ""},
+		{"a prompt shows", fakePane{screen: prompt(fullRule, "❯")}, "ok", ""},
+		{"it stays", fakePane{screen: box(line)}, "unsure", lineLeft},
+		{"the screen cannot be read", fakePane{screen: box(""), fail: "capture-pane"}, "unsure", lineUnknown},
+		{"the pane is gone", fakePane{screen: box(""), fail: "display-message"}, "unsure", lineUnknown},
+		{"copy mode", fakePane{screen: box(""), mode: "1"}, "unsure", lineUnknown},
+	} {
+		pane := &fakePane{width: 40, screen: box(""), shows: box}
+		r := tellPane(areaSession{Pane: "%9"}, line, func(args ...string) (string, error) {
+			out, err := pane.tmux(args...)
+			if args[0] == "send-keys" {
+				pane.screen, pane.mode, pane.fail = c.after.screen, c.after.mode, c.after.fail
+			}
+			return out, err
+		})
+		got := "not given"
+		if r.OK {
+			got = "ok"
+		} else if r.Unsure {
+			got = "unsure"
+		}
+		if got != c.result || !strings.HasPrefix(r.Note, c.note) || pane.sent != line {
+			t.Errorf("%s: %+v, sent %q", c.name, r, pane.sent)
+		}
 	}
 }
 
@@ -293,6 +338,16 @@ func TestRunTellKeepsALogOfMessages(t *testing.T) {
 	}
 	if got := tellLogStates("tooling"); got != "m1=ok m2=ok" {
 		t.Errorf("log = %s", got)
+	}
+
+	// A line that was pasted and not sent is not given again under its id.
+	f.notTold, f.unsure = lineLeft, true
+	if r, _ := runTell(te, "tooling", "left", fromMike, "m3"); r.OK || !r.Unsure {
+		t.Errorf("left in the box: %+v", r)
+	}
+	f.calls, f.notTold, f.unsure = nil, "", false
+	if r, _ := runTell(te, "tooling", "left", fromMike, "m3"); len(f.calls) != 0 || r.OK || !r.Unsure || !strings.Contains(r.Note, "nothing was given now") {
+		t.Errorf("rerun of it: %q, %+v", f.calls, r)
 	}
 }
 

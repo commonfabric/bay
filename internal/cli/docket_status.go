@@ -212,6 +212,45 @@ func runDocket(args ...string) (string, error) {
 	return text, err
 }
 
+// pageTells tells sessions one at a time, in the order asked, off the
+// page's key loop. The loop receives from done what came of one, and gives
+// it to finish.
+type pageTells struct {
+	done    chan string
+	busy    bool
+	waiting []func() string
+}
+
+func newPageTells() *pageTells { return &pageTells{done: make(chan string, 1)} }
+
+// add runs tell after those added before it.
+func (p *pageTells) add(tell func() string) {
+	if p.busy {
+		p.waiting = append(p.waiting, tell)
+		return
+	}
+	p.busy = true
+	go func() { p.done <- tell() }()
+}
+
+// finish begins the next tell, once one is done.
+func (p *pageTells) finish() {
+	p.busy = false
+	if len(p.waiting) > 0 {
+		next := p.waiting[0]
+		p.waiting = p.waiting[1:]
+		p.add(next)
+	}
+}
+
+// drain waits until every tell is done, and gives say what came of each.
+func (p *pageTells) drain(say func(text string)) {
+	for p.busy {
+		say(<-p.done)
+		p.finish()
+	}
+}
+
 func runStatus(name string, closing bool) error {
 	stateDir, err := docket.StateDir()
 	if err != nil {
@@ -228,6 +267,13 @@ func runStatus(name string, closing bool) error {
 		}
 		return nil
 	}
+	// A page that is closed, or that the docket view replaces with another,
+	// finishes telling the sessions of the answers it recorded, and prints
+	// what came of it below the restored screen.
+	tells := newPageTells()
+	defer tells.drain(func(text string) { fmt.Println(text) })
+	ended := make(chan os.Signal, 1)
+	signal.Notify(ended, syscall.SIGHUP, syscall.SIGTERM)
 	old, err := term.MakeRaw(fd)
 	if err != nil {
 		return err
@@ -345,16 +391,19 @@ func runStatus(name string, closing bool) error {
 				if err != nil {
 					view.SetNotice("docket " + req.Args[0] + ": " + out)
 				} else if req.Tell {
-					view.SetNotice(tellEntry(req.Entry, req.Args, runDocket, func(ref, line string) string {
-						return tellSession(ref, line, findSessionPane, realTmux)
-					}))
+					tells.add(func() string {
+						return tellEntry(req.Entry, req.Args, runDocket, func(ref, line string) string {
+							return tellSession(ref, line, findSessionPane, realTmux)
+						})
+					})
+					view.SetTelling(tells.busy)
 				} else if req.Done != "" {
 					view.SetNotice(req.Done)
 				}
 				build()
 				// The entry acted on may have left the page, and the keys
-				// typed while docket ran, the session was told and the page
-				// was built were meant for the page that was drawn.
+				// typed while docket ran and the page was built were meant
+				// for the page that was drawn.
 				if focus, quit := discardTyped(keys); quit {
 					return nil
 				} else if focus != "" {
@@ -385,6 +434,12 @@ func runStatus(name string, closing bool) error {
 				out, _ := runDocket("show", name)
 				view.ShowRecord(plainLines(out, width-2))
 			}
+		case said := <-tells.done:
+			tells.finish()
+			view.HoldNotice(said)
+			view.SetTelling(tells.busy)
+		case <-ended:
+			return nil
 		case <-resized:
 			build()
 		case <-tick.C:
