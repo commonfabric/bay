@@ -61,6 +61,12 @@ func loginName(account string) string {
 	return "login " + account
 }
 
+// carryOnLockPath is the lock file that serializes carry-on and move
+// hand-overs so they cannot race on the same pane or conversation.
+func (e *Engine) carryOnLockPath() string {
+	return filepath.Join(filepath.Dir(e.manifestPath), "carry-on")
+}
+
 // SurfaceCarryOn lets the conversation of a Claude pane go on under another
 // login, in a new pane beside it. It copies the conversation into that
 // login's folder and starts Claude there, resuming the copy.
@@ -76,12 +82,6 @@ func loginName(account string) string {
 //
 // The conversation must have stopped at a usage limit that still holds,
 // unless Force is set.
-// carryOnLockPath is the lock file that serializes carry-on and move
-// hand-overs so they cannot race on the same pane or conversation.
-func (e *Engine) carryOnLockPath() string {
-	return filepath.Join(filepath.Dir(e.manifestPath), "carry-on")
-}
-
 func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
@@ -232,6 +232,8 @@ func (e *Engine) leftResume(m *manifest.Manifest, dock *manifest.Dock, bay *mani
 //     does not run it any more, the pane stays open, and the record says
 //     why.
 //
+// A move that its command did not finish ends as finishMove says.
+//
 // A hand-over that cannot be judged now is left for the next call.
 func (e *Engine) FinishCarryOns() error {
 	m, err := e.LoadManifest()
@@ -248,7 +250,11 @@ func (e *Engine) FinishCarryOns() error {
 				if s.CarriedOn == nil || (s.CarriedOn.LeftOpen != "" && bay.CarriedOnIn(s) != nil) {
 					continue
 				}
-				if err := e.finishCarryOn(dock, bay, s); err != nil {
+				finish := e.finishCarryOn
+				if s.CarriedOn.Moved && bay.CarriedOnIn(s) != nil {
+					finish = e.finishMove
+				}
+				if err := finish(dock, bay, s); err != nil {
 					errs = append(errs, fmt.Errorf("%s/%s:%s: %w", dock.Name, bay.ID, s.Name, err))
 				}
 			}
@@ -417,20 +423,30 @@ func (e *Engine) claudePID(dockName, bayID string, id int) (pid int, gone bool, 
 	return e.agentPID(dockName, bayID, id, "claude")
 }
 
-// agentPID is the process whose executable base name is comm in the pane of
-// the surface with the given ID, or 0. gone reports that the surface or its
-// pane is gone. A pane that is not shown to be the bay's is an error.
+// agentPID is the ID of agentProcess, or 0.
 func (e *Engine) agentPID(dockName, bayID string, id int, comm string) (pid int, gone bool, err error) {
+	p, gone, err := e.agentProcess(dockName, bayID, id, comm)
+	if p == nil {
+		return 0, gone, err
+	}
+	return p.PID, gone, err
+}
+
+// agentProcess is the process whose executable base name is comm in the
+// pane of the surface with the given ID, or nil. gone reports that the
+// surface or its pane is gone. A pane that is not shown to be the bay's is
+// an error.
+func (e *Engine) agentProcess(dockName, bayID string, id int, comm string) (p *occupant.Process, gone bool, err error) {
 	_, dock, bay, s, err := e.surfaceByID(dockName, bayID, id)
 	if err != nil {
-		return 0, false, err
+		return nil, false, err
 	}
 	if s == nil {
-		return 0, true, nil
+		return nil, true, nil
 	}
 	pids, err := e.LiveSurfacePanePIDs(dock, bay, s.Name)
 	if err != nil {
-		return 0, false, err
+		return nil, false, err
 	}
 	root, ok := pids[s.Name]
 	if !ok {
@@ -438,16 +454,16 @@ func (e *Engine) agentPID(dockName, bayID string, id int, comm string) (pid int,
 		if err == nil && exists {
 			err = fmt.Errorf("its pane %s is not the bay's", s.Tmux.PaneID)
 		}
-		return 0, err == nil, err
+		return nil, err == nil, err
 	}
 	procs, err := e.processes()
 	if err != nil {
-		return 0, false, err
+		return nil, false, err
 	}
 	if p := occupant.FindProgram(procs, root, map[string]bool{comm: true}); p != nil {
-		return p.PID, false, nil
+		return p, false, nil
 	}
-	return 0, false, nil
+	return nil, false, nil
 }
 
 // takeBack undoes the hand-over from the surface with the given ID: it
@@ -493,9 +509,10 @@ func (e *Engine) takeBack(dockName, bayID string, from int) error {
 	})
 }
 
-// notSession says why the Claude process in the pane of s is not the
-// session that on names, which ran when bay's list was made, or returns ""
-// when it is. An error says that this could not be read.
+// notSession says why the Claude process in the pane of s, or that of its
+// agent when its work was moved, is not the session that on names, which
+// ran when bay's list was made, or returns "" when it is. An error says that
+// this could not be read.
 func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, on *manifest.CarriedOn) (string, error) {
 	pids, err := e.LiveSurfacePanePIDs(dock, bay, s.Name)
 	if err != nil {
@@ -509,12 +526,25 @@ func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.
 	if err != nil {
 		return "", err
 	}
-	p := occupant.FindClaude(procs, pid)
+	comm, program, taken := "claude", "Claude", "copied"
+	if on.Moved && s.Agent != nil {
+		taken = "moved"
+		if comm = e.agentCommandName(*s.Agent); comm != "claude" {
+			program = comm
+		}
+	}
+	p := occupant.FindProgram(procs, pid, map[string]bool{comm: true})
+	if on.Moved && on.PID == 0 {
+		if p == nil {
+			return "", nil
+		}
+		return fmt.Sprintf("the %s in its pane (process %d) is not known to be the session that was moved", program, p.PID), nil
+	}
 	if p == nil {
-		return "no Claude runs in its pane", nil
+		return fmt.Sprintf("no %s runs in its pane", program), nil
 	}
 	if p.PID != on.PID || p.Start.After(time.Unix(on.Listed, 0)) {
-		return fmt.Sprintf("the Claude in its pane (process %d) is not the session that was copied (process %d)", p.PID, on.PID), nil
+		return fmt.Sprintf("the %s in its pane (process %d) is not the session that was %s (process %d)", program, p.PID, taken, on.PID), nil
 	}
 	return "", nil
 }

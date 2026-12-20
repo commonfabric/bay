@@ -42,8 +42,11 @@ type SurfaceInfo struct {
 	State   string         `json:"state,omitempty"` // the lifecycle state the agent in the surface set
 
 	// LeftOpen says why the pane is open although its conversation was
-	// carried on in another pane.
+	// carried on, or its work moved, in another pane.
 	LeftOpen string `json:"left_open,omitempty"`
+	// Moved says that the pane's work was moved to another pane of the bay
+	// (SurfaceMove), and the pane is still open.
+	Moved bool `json:"moved,omitempty"`
 }
 
 // BayInfo holds summary information about a bay.
@@ -550,6 +553,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 		}
 		if s.CarriedOn != nil {
 			sInfo.LeftOpen = s.CarriedOn.LeftOpen
+			sInfo.Moved = s.CarriedOn.Moved
 		}
 		if s.Command != nil {
 			sInfo.Command = *s.Command

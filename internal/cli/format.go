@@ -804,7 +804,12 @@ func FormatBayShow(dockName string, bay *engine.BayInfo, long bool) string {
 		writeAlignedLine(&b, sr.prefix, sr.prefixWidth, sr.metaCols, sfAlign, sfColWidths)
 	}
 	for _, s := range bay.Surfaces {
-		if s.LeftOpen != "" {
+		switch {
+		case s.Moved && s.LeftOpen != "":
+			fmt.Fprintf(&b, "\n%s is still open, although its work was moved to another pane: %s. Both sessions may run; close the one you do not want.\n", s.Name, s.LeftOpen)
+		case s.Moved:
+			fmt.Fprintf(&b, "\n%s is still open, although its work was moved to another pane. Bay's monitor closes it when that agent runs and this one is idle.\n", s.Name)
+		case s.LeftOpen != "":
 			fmt.Fprintf(&b, "\n%s is still open, although its conversation was carried on under another login: %s.\n", s.Name, s.LeftOpen)
 		}
 	}

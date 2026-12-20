@@ -70,6 +70,7 @@ func mockMoveProcesses(eng *Engine, runsAgent func(s *manifest.Surface) bool) {
 }
 
 func setFreshClaude(eng *Engine, dock, bayID, paneID, surface, login, transcriptPath, status string) {
+	shell, _ := eng.Tmux.GetPanePID(paneID)
 	eng.RunningFresh = func() *running.List {
 		return &running.List{
 			Made: listMadeAt.UTC().Format(time.RFC3339),
@@ -80,7 +81,7 @@ func setFreshClaude(eng *Engine, dock, bayID, paneID, surface, login, transcript
 				PaneID:  paneID,
 				Agent: &running.Agent{
 					Program:      running.Claude,
-					PID:          4242,
+					PID:          100000 + shell,
 					Login:        login,
 					Conversation: "sess",
 					File:         transcriptPath,

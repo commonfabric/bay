@@ -27,6 +27,12 @@ new pane beside the earlier one, confirms it runs, and then closes the
 earlier pane. If the new agent fails to start, the new pane is removed
 and the earlier session stays as it was.
 
+The earlier pane is named <name>-moving until it closes. Bay does not
+close it while its session works, or when the session went on after the
+handoff: the command then says that both panes are open, and bay show
+says why. A pane moved with --force in the middle of a turn is closed
+by bay's monitor when that turn ends.
+
 Without --agent or --account, bay prefers another login of the same
 program with quota below 90%, and falls back to fallback_agents when all
 logins of the current program are at 90% or more. Without --force, the
@@ -80,11 +86,15 @@ more.
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Moved %s/%s:%s from %s to %s (handoff: %s)\n",
 				dockName, bayName, surfaceName, res.FromAgent, dest, res.HandoffPath)
-			if res.StartErr != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "Warning: it is not known whether %s started in the new pane (%v); the earlier pane was left open.\n", res.ToAgent, res.StartErr)
+			open := moveOpenNote(res)
+			if open != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), "Warning: "+open)
 			}
 			if res.Item != "" {
 				note := fmt.Sprintf("Moved pane %s from %s to %s (handoff %s).", surfaceName, res.FromAgent, dest, res.HandoffPath)
+				if open != "" {
+					note += " " + open
+				}
 				_ = exec.Command("docket", "log", res.Item, note).Run()
 			}
 			return nil
@@ -98,4 +108,19 @@ more.
 	cmd.Flags().BoolVar(&fresh, "fresh", false, "start a fresh session with a handoff extract for same-program Claude moves")
 	cmd.Flags().BoolVar(&force, "force", false, "move even when not at a usage limit or 90%+ quota")
 	return cmd
+}
+
+// moveOpenNote says why the earlier pane of a move is still open and what
+// becomes of it. It is empty when bay closed that pane.
+func moveOpenNote(res *engine.SurfaceMoveResult) string {
+	switch {
+	case res.StartErr != nil:
+		return fmt.Sprintf("It is not known whether %s started in the new pane (%v), so the earlier pane is still open, as %s. Bay's monitor closes it once %s runs and the earlier session is idle, or undoes the move when %s did not start.",
+			res.ToAgent, res.StartErr, res.Earlier, res.ToAgent, res.ToAgent)
+	case res.LeftOpen != "":
+		return fmt.Sprintf("Both panes are open and both sessions may run: %s. Bay does not close the earlier pane, %s; close the one you do not want.", res.LeftOpen, res.Earlier)
+	case res.CloseErr != nil:
+		return fmt.Sprintf("Both panes are open and both sessions may run (%v). Bay's monitor closes the earlier pane, %s, once its session is idle.", res.CloseErr, res.Earlier)
+	}
+	return ""
 }

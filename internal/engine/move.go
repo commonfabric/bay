@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,7 +32,8 @@ type SurfaceMoveOptions struct {
 	// extract when moving between logins of the same Claude program.
 	Fresh bool
 	// Force moves a pane even when it is mid-turn or its login is not at
-	// a usage limit or at or above quota.FullAt.
+	// a usage limit or at or above quota.FullAt. A pane that is mid-turn is
+	// closed when its turn ends.
 	Force bool
 	// DataDir is bay's data directory where handoff files are saved.
 	// Defaults to config.DefaultDataDir().
@@ -48,9 +50,18 @@ type SurfaceMoveResult struct {
 	ToAccount   string
 	HandoffPath string
 	SameProgram bool
+	// Earlier is the earlier pane's name since the hand-over.
+	Earlier string
 	// StartErr says why it is not known whether the replacement agent
-	// started in the new pane. When non-nil, the earlier pane is left open.
+	// started in the new pane. The earlier pane is then open, and
+	// FinishCarryOns ends the move.
 	StartErr error
+	// LeftOpen says why bay does not close the earlier pane, so that both
+	// sessions run. Empty when bay closed it or closes it later.
+	LeftOpen string
+	// CloseErr says why the earlier pane is not closed yet. FinishCarryOns
+	// closes it when it can.
+	CloseErr error
 }
 
 // SurfaceMove moves the work of an agent pane to another login or agent
@@ -63,6 +74,11 @@ type SurfaceMoveResult struct {
 // agent in a new pane beside the old one, confirms it runs before ending
 // the earlier session, and undoes the new pane if starting or saving
 // bay's record fails.
+//
+// The save that records the new pane also records the hand-over on the
+// earlier one, as a carry-on does (manifest.CarriedOn), so that nothing
+// starts the same work again, and FinishCarryOns ends a move that stopped
+// part way. The earlier pane is closed only as endMove says.
 func (e *Engine) SurfaceMove(opts SurfaceMoveOptions) (*SurfaceMoveResult, error) {
 	if opts.DataDir == "" {
 		opts.DataDir = config.DefaultDataDir()
@@ -147,6 +163,8 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 	if runAgent != nil && runAgent.File != "" {
 		transcriptPath = runAgent.File
 	}
+	// The conversation as the handoff has it, or an earlier state of it.
+	size, sum := digest(transcriptPath)
 
 	atLimit := false
 	if !opts.Force {
@@ -202,16 +220,46 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 		return nil, err
 	}
 	list2 := e.freshRunning()
+	cur := runAgent
+	if list2 != nil {
+		cur = nil
+		if p := paneInList(list2, opts.Dock, bay2, s2); p != nil {
+			cur = p.Agent
+		}
+	}
+	atLimit2, idleErr := e.checkMoveIdleOrLimit(opts.Dock, bay2, s2, fromProgram, list2, now)
+	_, sum2 := digest(transcriptPath)
+	same := sum2 == sum && sameSession(runAgent, cur)
 	if !opts.Force {
-		atLimit2, err := e.checkMoveIdleOrLimit(opts.Dock, bay2, s2, fromProgram, list2, now)
+		err := idleErr
+		switch {
+		case err != nil:
+		case atLimit && !atLimit2:
+			err = fmt.Errorf("surface %q is no longer stopped at a usage limit; try again or give --force", s2.Name)
+		case !same:
+			err = fmt.Errorf("the session in %q went on while the move was prepared; try again or give --force", s2.Name)
+		}
 		if err != nil {
 			_ = os.Remove(handoffPath)
 			return nil, err
 		}
-		if atLimit && !atLimit2 {
-			_ = os.Remove(handoffPath)
-			return nil, fmt.Errorf("surface %q is no longer stopped at a usage limit; try again or give --force", s2.Name)
+	}
+	on := manifest.CarriedOn{
+		Moved: true, Working: idleErr != nil || !same,
+		Name: s2.Name, State: s2.State, Listed: now.Unix(),
+	}
+	if cur != nil {
+		on.Conversation, on.File, on.PID = cur.Conversation, cur.File, cur.PID
+		if made := listMade(list2); !made.IsZero() {
+			on.Listed = made.Unix()
 		}
+	} else if list2 == nil {
+		if p, _, err := e.agentProcess(opts.Dock, opts.Bay, fromID, e.agentCommandName(fromAgent)); err == nil && p != nil {
+			on.PID = p.PID
+		}
+	}
+	if !on.Working {
+		on.Size, on.SHA256 = size, sum
 	}
 
 	var left *manifest.LeftConversation
@@ -242,7 +290,8 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 		pane:    paneID,
 		agent:   fromAgent,
 		account: fromAccount,
-		name:    s2.Name,
+		at:      now,
+		on:      on,
 		left:    left,
 	}
 	prompt := moveOpeningPrompt(bay2.Item, fromAgent, toAgent, handoffPath)
@@ -269,6 +318,7 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 		ToAccount:   toAccount,
 		HandoffPath: handoffPath,
 		SameProgram: sameProgram,
+		Earlier:     mv.oldName,
 	}
 	started, startErr := e.agentStarted(opts.Dock, opts.Bay, mv.to, toComm)
 	if startErr != nil {
@@ -276,30 +326,27 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 		return res, nil
 	}
 	if !started {
-		if undoErr := e.undoMove(opts.Dock, opts.Bay, mv); undoErr != nil {
+		if undoErr := e.takeBack(opts.Dock, opts.Bay, mv.from); undoErr != nil {
 			return nil, fmt.Errorf("the new pane's %s did not start; the earlier pane %s was not given its name back: %w: %w", toAgent, mv.oldName, errNotSaved, undoErr)
 		}
 		_ = os.Remove(handoffPath)
-		return nil, fmt.Errorf("the new pane's %s did not start, or ended at once; the pane %s is left as it was", toAgent, mv.name)
+		return nil, fmt.Errorf("the new pane's %s did not start, or ended at once; the pane %s is left as it was", toAgent, mv.on.Name)
 	}
-	if err := e.closeMovedPane(opts.Dock, opts.Bay, mv); err != nil {
-		return nil, err
-	}
+	res.LeftOpen, res.CloseErr = e.endMove(opts.Dock, opts.Bay, mv.from, nowOf())
 	return res, nil
 }
 
-// moving tracks an in-flight SurfaceMove between the old surface and the
-// replacement surface opened beside it.
+// moving is the work of a pane on its way to a new pane of the same bay.
 type moving struct {
 	from    int    // the ID of the old surface
 	pane    string // the old surface's tmux pane
 	agent   string // the old surface's agent name
 	account string // the old surface's account
-	name    string // the old surface's original name
-	state   string // the old surface's lifecycle state
-	left    *manifest.LeftConversation
-	to      int    // the new surface's ID, once recorded
-	oldName string // the old surface's temporary name during the move
+	at      time.Time
+	on      manifest.CarriedOn         // what the old surface records, but for the new one's ID
+	left    *manifest.LeftConversation // what the bay keeps; nil for nothing
+	to      int                        // the new surface's ID, once recorded
+	oldName string                     // the old surface's name, once recorded
 }
 
 func (mv *moving) splitTarget(bay *manifest.Bay) *manifest.Surface {
@@ -309,97 +356,219 @@ func (mv *moving) splitTarget(bay *manifest.Bay) *manifest.Surface {
 	return nil
 }
 
+// handOver gives the old surface's name and lifecycle state to to, which is
+// not in the bay yet.
 func (mv *moving) handOver(bay *manifest.Bay, to *manifest.Surface) error {
 	s := bay.FindSurfaceByID(mv.from)
 	if s == nil || s.Tmux == nil || s.Tmux.PaneID != mv.pane ||
 		s.Agent == nil || *s.Agent != mv.agent || s.Account != mv.account {
-		return fmt.Errorf("surface %q changed while preparing the move; try again", mv.name)
+		return fmt.Errorf("surface %q changed while preparing the move; try again", mv.on.Name)
 	}
 	if err := checkNoCarryOnInProgress(bay, s); err != nil {
 		return err
 	}
-	mv.state = s.State
 	s.Name = uniqueSurfaceName(bay, s.Name+"-moving")
 	mv.oldName = s.Name
+	mv.on.State = s.State
 	to.State, s.State = s.State, ""
+	to.CarriedAt = mv.at.Unix()
 	return nil
 }
 
+// record notes on the old surface that its work goes on in to, and that the
+// bay keeps its conversation.
 func (mv *moving) record(bay *manifest.Bay, to *manifest.Surface) {
-	if mv.left != nil {
-		bay.KeepLeft(*mv.left)
+	if s := bay.FindSurfaceByID(mv.from); s != nil {
+		mv.on.Surface = to.ID
+		s.CarriedOn = &mv.on
+		if mv.left != nil {
+			bay.KeepLeft(*mv.left)
+		}
 	}
 	mv.to = to.ID
 }
 
-// undoMove rolls back a move whose replacement agent did not start: it
-// closes the new pane when still open, removes its surface, restores the
-// earlier surface's name and lifecycle state, and drops the Left entry.
-func (e *Engine) undoMove(dockName, bayID string, mv *moving) error {
-	_, dock, bay, next, err := e.surfaceByID(dockName, bayID, mv.to)
-	if err != nil {
-		return err
+// errStillWorks means that the session of a pane whose work was moved with
+// force has not ended its turn.
+var errStillWorks = errors.New("its session is not known to be idle yet")
+
+// endMove closes the pane of the surface from, whose work goes on in an
+// agent that runs in another pane, and removes the surface.
+//
+// The pane is closed only when the session in it is the one that was moved,
+// is idle or stopped at a usage limit, and has added nothing to its
+// conversation since. Otherwise the pane stays open, the record says why,
+// and so does leftOpen. An error means that the pane is open and can be
+// closed later: the session cannot be read now, or it was moved with force
+// while it worked and has not ended its turn (errStillWorks).
+func (e *Engine) endMove(dockName, bayID string, from int, now time.Time) (leftOpen string, err error) {
+	_, dock, bay, s, err := e.surfaceByID(dockName, bayID, from)
+	if err != nil || s == nil || s.CarriedOn == nil || s.Tmux == nil {
+		return "", err
 	}
-	if next != nil && next.Tmux != nil && next.Tmux.PaneID != "" {
-		if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), next.Tmux.WindowID, next.Tmux.PaneID); err != nil {
+	if s.CarriedOn.LeftOpen != "" {
+		return s.CarriedOn.LeftOpen, nil
+	}
+	if exists, err := e.Tmux.PaneExists(s.Tmux.PaneID); err != nil {
+		return "", err
+	} else if !exists {
+		return "", e.removeMoved(dockName, bayID, from)
+	}
+	why, err := e.movedOn(dock, bay, s, now)
+	if err != nil {
+		return "", err
+	}
+	if why != "" {
+		return why, e.leaveOpen(dockName, bayID, from, why)
+	}
+	if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID); err != nil {
+		return "", err
+	}
+	return "", e.removeMoved(dockName, bayID, from)
+}
+
+// movedOn says why the pane of s, whose work was moved, is not to be closed,
+// or returns "" when it is. An error says that this is not known yet.
+func (e *Engine) movedOn(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface, now time.Time) (string, error) {
+	on := s.CarriedOn
+	if why, err := e.notSession(dock, bay, s, on); err != nil || why != "" {
+		return why, err
+	}
+	if s.Agent == nil {
+		return "its pane is not an agent pane", nil
+	}
+	program := e.Config.AgentProgram(*s.Agent)
+	// Only Claude names its status. Another program that was idle at the
+	// hand-over is idle while its conversation is unchanged.
+	if program == "claude" || on.SHA256 == "" {
+		list := e.freshRunning()
+		_, err := e.checkMoveIdleOrLimit(dock.Name, bay, s, program, list, now)
+		if err == nil && program == "claude" && on.PID != 0 && paneClaude(list, dock.Name, bay, s) == nil {
+			err = notReadError{fmt.Errorf("bay's list of what runs in each pane names no Claude in %q", s.Name)}
+		}
+		var unread notReadError
+		switch {
+		case err == nil:
+		case on.Working:
+			return "", errStillWorks
+		case errors.As(err, &unread):
+			return "", err
+		default:
+			return "its session began to work after its work was moved", nil
+		}
+	}
+	if on.SHA256 != "" {
+		if _, sum := digest(on.File); sum != on.SHA256 {
+			return "its conversation changed after its work was moved", nil
+		}
+	}
+	return "", nil
+}
+
+// removeMoved removes the closed surface from, whose work was moved. The
+// surface that took its work over takes its place in the window's layout.
+func (e *Engine) removeMoved(dockName, bayID string, from int) error {
+	return e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
+		old := bay.FindSurfaceByID(from)
+		if old == nil {
+			return nil
+		}
+		if next := bay.CarriedOnIn(old); next != nil && old.Tmux != nil && next.Tmux != nil && next.Tmux.SplitFrom == old.ID {
+			next.Tmux.SplitFrom = old.Tmux.SplitFrom
+			next.Tmux.SplitDir = old.Tmux.SplitDir
+		}
+		return bay.RemoveSurface(old.Name)
+	})
+}
+
+// finishMove ends a move that its command did not finish, where it can end
+// now: the surface s handed its work to another surface of bay.
+//
+//   - When the agent runs in the other pane, endMove ends the move.
+//   - When it did not start there in the time that a move waits, and the
+//     moved session still runs in its own pane, the other pane is closed and
+//     s gets its name and lifecycle state back.
+//
+// It does nothing while a move or a carry-on is under way.
+func (e *Engine) finishMove(dock *manifest.Dock, bay *manifest.Bay, s *manifest.Surface) error {
+	dockName, bayID, from := dock.Name, bay.ID, s.ID
+	err := manifest.TryLock(e.carryOnLockPath(), func() error {
+		_, dock, bay, s, err := e.surfaceByID(dockName, bayID, from)
+		if err != nil || s == nil || s.CarriedOn == nil || s.Tmux == nil {
 			return err
 		}
-	}
-	return e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
-		if mv.left != nil {
-			bay.DropLeft(mv.left.File)
+		next := bay.CarriedOnIn(s)
+		if next == nil || next.Agent == nil {
+			return nil
 		}
-		if next := bay.FindSurfaceByID(mv.to); next != nil {
-			if err := bay.RemoveSurface(next.Name); err != nil {
+		comm := e.agentCommandName(*next.Agent)
+		if comm == "" {
+			return nil
+		}
+		p, gone, err := e.agentProcess(dockName, bayID, next.ID, comm)
+		if err != nil || gone {
+			return err
+		}
+		if p == nil {
+			if time.Since(time.Unix(next.CarriedAt, 0)) <= e.carryWait.limit || s.CarriedOn.PID == 0 {
+				return nil
+			}
+			if why, err := e.notSession(dock, bay, s, s.CarriedOn); err != nil || why != "" {
 				return err
 			}
+			return e.takeBack(dockName, bayID, from)
 		}
-		if old := bay.FindSurfaceByID(mv.from); old != nil {
-			if bay.FindSurface(mv.name) == nil {
-				old.Name = mv.name
-			}
-			if old.State == "" {
-				old.State = mv.state
-			}
+		if time.Since(p.Start) < e.carryWait.settle {
+			return nil
+		}
+		if _, err := e.endMove(dockName, bayID, from, time.Now()); !errors.Is(err, errStillWorks) {
+			return err
 		}
 		return nil
 	})
+	if errors.Is(err, manifest.ErrLocked) {
+		return nil
+	}
+	return err
 }
 
-// closeMovedPane ends the earlier pane once the replacement agent has been
-// confirmed running, and removes its surface entry while preserving the
-// layout root relationship on the replacement surface.
-func (e *Engine) closeMovedPane(dockName, bayID string, mv *moving) error {
-	_, dock, bay, old, err := e.surfaceByID(dockName, bayID, mv.from)
-	if err != nil || old == nil {
-		return err
+// digest is the size and the SHA-256 of the file at path, or 0 and "" when
+// it cannot be read.
+func digest(path string) (int64, string) {
+	if path == "" {
+		return 0, ""
 	}
-	if old.Tmux != nil && old.Tmux.PaneID != "" {
-		if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), old.Tmux.WindowID, old.Tmux.PaneID); err != nil {
-			return err
-		}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, ""
 	}
-	return e.withBay(dockName, bayID, func(bay *manifest.Bay) error {
-		oldNow := bay.FindSurfaceByID(mv.from)
-		if oldNow == nil {
-			return nil
-		}
-		if nextNow := bay.FindSurfaceByID(mv.to); nextNow != nil && oldNow.Tmux != nil && nextNow.Tmux != nil && nextNow.Tmux.SplitFrom == oldNow.ID {
-			nextNow.Tmux.SplitFrom = oldNow.Tmux.SplitFrom
-			nextNow.Tmux.SplitDir = oldNow.Tmux.SplitDir
-		}
-		return bay.RemoveSurface(oldNow.Name)
-	})
+	return int64(len(data)), sumOf(data)
 }
 
-// checkNoCarryOnInProgress refuses both panes of a carry-on hand-over that
-// is still under way (both the stopped pane and the new pane carrying it on).
+// sameSession reports whether a and b, either of which can be nil for no
+// agent, are the same process with the same conversation.
+func sameSession(a, b *running.Agent) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.PID == b.PID && a.Conversation == b.Conversation && a.File == b.File
+}
+
+// checkNoCarryOnInProgress refuses both panes of a hand-over, by a carry-on
+// or a move, while both are open.
 func checkNoCarryOnInProgress(bay *manifest.Bay, s *manifest.Surface) error {
+	kind := func(on *manifest.CarriedOn) string {
+		if on.Moved {
+			return "move"
+		}
+		return "carry-on"
+	}
 	if next := bay.CarriedOnIn(s); next != nil {
-		return fmt.Errorf("surface %q is part of a carry-on that is under way (continues in %q); finish or close %q first", s.Name, next.Name, next.Name)
+		return fmt.Errorf("surface %q is part of a %s that is under way (continues in %q); finish or close %q first", s.Name, kind(s.CarriedOn), next.Name, next.Name)
 	}
 	if prev := lastBefore(bay, s.ID); prev != nil {
-		return fmt.Errorf("surface %q is part of a carry-on that is under way (from %q); wait for the carry-on to finish or close %q first", s.Name, prev.Name, prev.Name)
+		k := kind(prev.CarriedOn)
+		return fmt.Errorf("surface %q is part of a %s that is under way (from %q); wait for the %s to finish or close %q first", s.Name, k, prev.Name, k, prev.Name)
 	}
 	return nil
 }
@@ -419,18 +588,23 @@ func paneInList(list *running.List, dock string, bay *manifest.Bay, s *manifest.
 	return nil
 }
 
+// notReadError is an error that says that what a session does cannot be
+// read.
+type notReadError struct{ error }
+
 // checkMoveIdleOrLimit verifies that surface s is safe to move without
 // --force: for Claude it reads the fresh running list's Status and limitOf
 // (ignoring tmux bells and @bay-waiting marks, which fail both ways); for
 // other programs without a session Status it falls back to tmux waiting state.
+// The error is a notReadError when it is not known what the session does.
 func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifest.Surface, program string, list *running.List, now time.Time) (atLimit bool, err error) {
 	if program == "claude" {
 		if list == nil {
-			return false, fmt.Errorf("bay cannot make a list of what runs in each pane now, so it is not known whether %q is idle; try again or give --force", s.Name)
+			return false, notReadError{fmt.Errorf("bay cannot make a list of what runs in each pane now, so it is not known whether %q is idle; try again or give --force", s.Name)}
 		}
 		p := paneInList(list, dock, bay, s)
 		if p == nil {
-			return false, fmt.Errorf("bay's list of what runs in each pane does not name %q; try again or give --force", s.Name)
+			return false, notReadError{fmt.Errorf("bay's list of what runs in each pane does not name %q; try again or give --force", s.Name)}
 		}
 		if p.Agent == nil {
 			return false, nil
@@ -447,13 +621,16 @@ func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifes
 		if p.Agent.Status == "idle" || p.Agent.Status == "waiting" {
 			return false, nil
 		}
-		return false, fmt.Errorf("surface %q is not known to be idle (Claude status %q); wait for its turn to finish or give --force", s.Name, p.Agent.Status)
+		return false, notReadError{fmt.Errorf("surface %q is not known to be idle (Claude status %q); wait for its turn to finish or give --force", s.Name, p.Agent.Status)}
 	}
 	if p := paneInList(list, dock, bay, s); p != nil && p.Agent == nil {
 		return false, nil
 	}
 	waiting, err := e.Tmux.WaitingOrBellPaneIDs(dock)
-	if err != nil || !waiting[s.Tmux.PaneID] {
+	if err != nil {
+		return false, notReadError{fmt.Errorf("it is not known whether %q waits for input: %w", s.Name, err)}
+	}
+	if !waiting[s.Tmux.PaneID] {
 		return false, fmt.Errorf("surface %q appears to be mid-turn (not waiting for input); wait for its turn to finish or give --force", s.Name)
 	}
 	return false, nil

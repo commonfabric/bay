@@ -944,6 +944,23 @@ new agent fails to start, the earlier pane stays as it was. Without
 `--agent` or `--account`, it prefers another login of the same program
 under 90% before falling back to `fallback_agents`.
 
+The earlier pane is named `<name>-moving` until it closes. Just before
+bay closes it, bay checks again that the pane runs the same session, that
+the session is idle or stopped at a usage limit, and that its
+conversation has not changed since the handoff. When one of these is not
+so, both panes stay open: the new agent keeps the work, the command says
+that both sessions may run, and `bay show` says why. Bay does not close
+that pane later; close the one you do not want. When you close the new
+one, the earlier pane gets its name back. `--force` moves a session that
+is in the middle of a turn, and bay's monitor closes its pane when that
+turn ends.
+
+When the command stops part way, or cannot read whether the new agent
+started, bay's monitor ends the move: it closes the earlier pane by the
+same checks, or closes the new pane when the agent did not start there.
+Until then neither the automatic carry-on nor `bay recover` starts the
+moved work again in the earlier pane.
+
 Claude keeps memories in the login's folder, so sessions under two
 logins would each see only their own. When bay starts a Claude agent
 under a login other than `~/.claude`, it starts it with Claude's
@@ -2818,9 +2835,10 @@ resume command, and the pane returns to the shell when it ends. An agent
 pane the list does not name resumes its agent's latest conversation
 (`--continue` for Claude Code). So does an agent pane whose
 conversation's file is gone; recovery warns about it. A pane whose
-session was carried on in another pane (see `bay sf carry-on`) starts
-nothing, unless the list names another conversation in it. The pane that
-carries it on resumes the conversation. When the list is from before the
+session was carried on in another pane (see `bay sf carry-on`), or whose
+work was moved to one (`bay sf move`), starts nothing, unless the list
+names another conversation in it. The pane that carries it on resumes the
+conversation. When the list is from before the
 hand-over, that pane resumes its login's newest conversation in the
 folder, and recovery warns about it. A
 conversation that worked in another folder than the bay's, such as a

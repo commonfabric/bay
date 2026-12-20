@@ -492,8 +492,9 @@ login (`bay sf carry-on`). Each entry has the conversation's `id`, its
 `login` folder, its `file`, `left_at` (unix seconds) and `resume`, the
 shell command that resumes it. `since`, when present, is when the pane it
 left had itself taken the conversation over. A surface has `left_open`
-when its conversation was carried on and bay does not close its pane; it
-says why.
+when its conversation was carried on, or its work moved (`bay sf move`),
+and bay does not close its pane; it says why. `moved` is true on a surface
+whose work was moved to another pane and that is still open.
 
 ## Default target rules
 
@@ -1492,7 +1493,17 @@ stays as it was. Without `--agent` or `--account`, bay prefers another
 login of the same program under 90% used before falling back to
 `fallback_agents`. Without `--force`, the pane must be stopped at a
 usage limit, or idle on a login at 90% or more (refusing panes in an
-active carry-on).
+active carry-on or move).
+
+The earlier pane is named `<name>-moving` until it closes. Bay closes it
+only while it runs the session that was moved, that session is idle or at
+a usage limit, and its conversation is what the handoff was made from.
+Otherwise the command prints a warning that both panes are open and exits
+with 0, and `left_open` on the surface in `bay show --json` says why;
+close the pane that is not wanted. With `--force`, a session in the middle
+of a turn is moved, and bay's monitor closes its pane when the turn ends.
+The monitor also ends a move whose command stopped part way. An agent that
+moves its own pane is closed by the command.
 
 #### `bay surface rename [old] <new> [--bay BAY] [--dock DOCK]`
 

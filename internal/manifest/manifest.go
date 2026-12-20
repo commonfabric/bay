@@ -519,12 +519,12 @@ type Surface struct {
 	// bay replaces any that the manifest holds.
 	Conversation *Conversation `json:"conversation,omitempty"`
 
-	// CarriedOn says that the pane's conversation goes on in another pane
-	// of the bay, under another login. Nil when it does not.
+	// CarriedOn says that the pane's conversation, or its work, goes on in
+	// another pane of the bay. Nil when it does not.
 	CarriedOn *CarriedOn `json:"carried_on,omitempty"`
 
-	// CarriedAt is when this pane took over a conversation from another
-	// login, unix seconds; 0 when it did not. A usage-limit notice in its
+	// CarriedAt is when this pane took over a conversation or work from
+	// another pane, unix seconds; 0 when it did not. A usage-limit notice in its
 	// conversation from before then is about the earlier login.
 	CarriedAt int64 `json:"carried_at,omitempty"`
 
@@ -578,6 +578,10 @@ func (s *Surface) UnmarshalJSON(data []byte) error {
 
 // CarriedOn is the hand-over of a pane's conversation to another pane of
 // its bay. The pane is closed once Claude has answered in the other one.
+//
+// When Moved is set, the other pane has the pane's work and not its
+// conversation: an agent there started from a handoff file. The pane is
+// then closed once that agent runs.
 type CarriedOn struct {
 	Conversation string `json:"conversation"` // the conversation's ID in the pane it left
 	Surface      int    `json:"surface"`      // the ID of the surface that has it now
@@ -597,6 +601,15 @@ type CarriedOn struct {
 	// LeftOpen says why bay does not close the pane. Empty while the
 	// hand-over goes on.
 	LeftOpen string `json:"left_open,omitempty"`
+	// Moved says that the other pane started from a handoff file. File,
+	// Size and SHA256 are then those of the conversation that the handoff
+	// was made from, and are empty where it is not known; PID is 0 when no
+	// agent ran in the pane.
+	Moved bool `json:"moved,omitempty"`
+	// Working says that the session was not known to be idle when its work
+	// was moved. Bay closes the pane when its turn ends, and Size and
+	// SHA256 are empty.
+	Working bool `json:"working,omitempty"`
 }
 
 // LeftConversation is a Claude conversation that went on as a copy under
@@ -624,8 +637,8 @@ func (b *Bay) DropLeft(file string) {
 	b.Left = slices.DeleteFunc(b.Left, func(c LeftConversation) bool { return c.File == file })
 }
 
-// CarriedOnIn returns the surface of the bay in which the conversation of s
-// goes on. It is nil when s has not been carried on, and when that surface
+// CarriedOnIn returns the surface of the bay in which the conversation or
+// the work of s goes on. It is nil when s has not been carried on, and when that surface
 // is closed. See also CarriedOnFrom.
 func (b *Bay) CarriedOnIn(s *Surface) *Surface {
 	if s.CarriedOn == nil {
@@ -638,9 +651,15 @@ func (b *Bay) CarriedOnIn(s *Surface) *Surface {
 // another pane of the bay, and runs nothing else: conversation is the one
 // that runs in it now, or "" when none does. It is false for the
 // same conversation when the pane is left open, because its own session may
-// go on.
+// go on. Where the conversation of a pane whose work was moved is not
+// recorded, any conversation counts as that one.
 func (b *Bay) CarriedOnFrom(s *Surface, conversation string) bool {
-	return b.CarriedOnIn(s) != nil && (conversation == "" || (conversation == s.CarriedOn.Conversation && s.CarriedOn.LeftOpen == ""))
+	if b.CarriedOnIn(s) == nil {
+		return false
+	}
+	on := s.CarriedOn
+	same := conversation == on.Conversation || (on.Moved && on.Conversation == "")
+	return conversation == "" || (same && on.LeftOpen == "")
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.
