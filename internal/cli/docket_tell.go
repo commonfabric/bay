@@ -3,11 +3,14 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/occupant"
 )
 
@@ -73,132 +76,221 @@ func follows(item, ref string, run func(args ...string) (string, error)) bool {
 // tmuxRunner runs tmux with the given arguments and returns its output.
 type tmuxRunner func(args ...string) (string, error)
 
-// tellSession types line into the Claude session of the bay ref, given as
+// sessionPane is a pane and the agent program that runs in it.
+type sessionPane struct {
+	pane    string
+	program agentProgram
+}
+
+// tellSession types line into the agent session of the bay ref, given as
 // dock/bay, and returns what the status page says about it. find returns
-// the pane of the bay's Claude session, or "" and why there is none.
-func tellSession(ref, line string, find func(ref string) (pane, why string), tmux tmuxRunner) string {
+// the pane of the bay's session, or a zero sessionPane and why there is none.
+func tellSession(ref, line string, find func(ref string) (s sessionPane, why string), tmux tmuxRunner) string {
 	if ref == "" {
 		return "the entry records no bay and its item has no single bay, so no session was told"
 	}
-	pane, why := find(ref)
-	if pane == "" {
+	s, why := find(ref)
+	if s.pane == "" {
 		return "no session in " + ref + " was told: " + why
 	}
-	if why, ok := typeInto(pane, line, tmux); !ok {
+	if why, ok := typeInto(s, line, tmux); !ok {
 		return "the session in " + ref + " was not told, because " + why + "; the answer waits in docket"
 	}
 	return "told the session in " + ref
 }
 
-// vimMode matches the mode Claude Code's footer shows while its input
-// uses vim keys. Only insert mode takes typed text as text.
+// vimMode matches the mode that the footer of Claude Code and Antigravity
+// shows while the input uses vim keys. Only insert mode takes typed text as
+// text.
 var vimMode = regexp.MustCompile(`-- [A-Z][A-Z ]* --`)
 
-// typeInto types line into the Claude Code session in pane and presses
-// Enter, and reports whether it did; when it did not, why says why. It
-// types nothing into a session that is not plainly waiting for a line: a
-// pane in tmux's copy mode, a session showing a prompt instead of its
-// input box, an input box that holds typed text (a dim suggestion is not
-// typed text), or input in any vim mode but insert mode.
-func typeInto(pane, line string, tmux tmuxRunner) (why string, ok bool) {
-	screen, err := tmux("capture-pane", "-p", "-e", "-t", pane)
-	if err != nil {
-		return "its screen cannot be read: " + err.Error(), false
-	}
-	box, typed, below := inputBoxLines(screen)
+// echoWait is how long typeInto waits for the input box to show the line.
+var echoWait = 3 * time.Second
+
+// typeInto gives line to the agent session in s and presses Enter, and
+// reports whether it did; when it did not, why says why. It gives nothing
+// to a session that is not plainly waiting for a line (see readInput) or
+// whose input box holds typed text.
+//
+// The line goes in as a bracketed paste, which a prompt does not take as
+// keys. Enter is pressed only once the input box shows the line and nothing
+// else, so a prompt that opens in between is not answered.
+func typeInto(s sessionPane, line string, tmux tmuxRunner) (why string, ok bool) {
+	box, why := readInput(s, tmux)
 	switch {
-	case !box:
-		return "it waits on a prompt", false
-	case typed:
+	case why != "":
+		return why, false
+	case box.text != "":
 		return "its input box holds typed text", false
 	}
-	for _, l := range below {
-		if m := vimMode.FindString(stripStyles(l)); m != "" && m != "-- INSERT --" {
-			return "its input is in vim's " + strings.ToLower(strings.Trim(m, "- ")) + " mode", false
+	if err := pasteInto(s.pane, line, tmux); err != nil {
+		return "typing failed: " + err.Error(), false
+	}
+	for end := time.Now().Add(echoWait); ; time.Sleep(50 * time.Millisecond) {
+		if box, why = readInput(s, tmux); why == "" && box.holds(line, s.program) {
+			break
+		}
+		if time.Now().After(end) {
+			if why == "" {
+				why = "its input box does not show the line alone"
+			}
+			return "after the line was typed, " + why + ", so Enter was not pressed", false
 		}
 	}
-	mode, err := tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}")
+	if _, err := tmux("send-keys", "-t", s.pane, "Enter"); err != nil {
+		return "Enter could not be pressed: " + err.Error(), false
+	}
+	return "", true
+}
+
+// readInput reads the input box of the session in s. why says why the
+// session does not take a line: its pane is in tmux's copy mode, its
+// program does not take a bracketed paste, it shows a prompt instead of its
+// input box, or its footer shows a vim mode other than insert mode.
+func readInput(s sessionPane, tmux tmuxRunner) (box inputBox, why string) {
+	out, err := tmux("display-message", "-p", "-t", s.pane, "#{pane_in_mode} #{bracket_paste_flag} #{pane_width}")
 	if err != nil {
-		return "its pane cannot be read: " + err.Error(), false
+		return inputBox{}, "its pane cannot be read: " + err.Error()
 	}
-	if strings.TrimSpace(mode) == "1" {
-		return "its pane is in tmux's copy mode", false
+	state := strings.Fields(out)
+	if len(state) != 3 {
+		return inputBox{}, "its pane cannot be read: tmux said " + strconv.Quote(strings.TrimSpace(out))
 	}
+	width, err := strconv.Atoi(state[2])
+	switch {
+	case err != nil:
+		return inputBox{}, "its pane cannot be read: " + err.Error()
+	case state[0] != "0":
+		return inputBox{}, "its pane is in tmux's copy mode"
+	case state[1] != "1":
+		return inputBox{}, "its program does not take pasted text now"
+	}
+	screen, err := tmux("capture-pane", "-p", "-e", "-t", s.pane)
+	if err != nil {
+		return inputBox{}, "its screen cannot be read: " + err.Error()
+	}
+	box, ok := findInputBox(s.program, screen, width)
+	if !ok {
+		return inputBox{}, "it waits on a prompt"
+	}
+	for _, l := range box.footer {
+		if m := vimMode.FindString(l); m != "" && m != "-- INSERT --" {
+			return inputBox{}, "its input is in vim's " + strings.ToLower(strings.Trim(m, "- ")) + " mode"
+		}
+	}
+	return box, ""
+}
+
+// pasteInto gives line to the program in pane as a bracketed paste, by way
+// of a tmux buffer that it removes.
+func pasteInto(pane, line string, tmux tmuxRunner) error {
 	// "--" ends tmux's options, so a line that begins with a dash is text.
 	// tmux takes an argument's final ";" as the end of a command, and
 	// "\;" as a ";".
 	if strings.HasSuffix(line, ";") {
 		line = strings.TrimSuffix(line, ";") + `\;`
 	}
-	if _, err := tmux("send-keys", "-t", pane, "-l", "--", line); err != nil {
-		return "typing failed: " + err.Error(), false
+	buffer := "bay-tell-" + strings.TrimPrefix(pane, "%")
+	if _, err := tmux("set-buffer", "-b", buffer, "--", line); err != nil {
+		return err
 	}
-	if _, err := tmux("send-keys", "-t", pane, "Enter"); err != nil {
-		return "Enter could not be pressed: " + err.Error(), false
+	if _, err := tmux("paste-buffer", "-p", "-d", "-b", buffer, "-t", pane); err != nil {
+		_, _ = tmux("delete-buffer", "-b", buffer)
+		return err
 	}
-	return "", true
+	return nil
 }
 
-// findSessionPane returns the tmux pane of the Claude session in the bay
-// ref, given as dock/bay, or "" and why there is none.
-func findSessionPane(ref string) (pane, why string) {
-	dock, bay, ok := strings.Cut(ref, "/")
-	if !ok {
-		return "", ref + " is not a bay"
-	}
+// findSessionPane returns the pane of the agent session in the bay ref,
+// given as dock/bay, or a zero sessionPane and why there is none.
+func findSessionPane(ref string) (s sessionPane, why string) {
 	eng, err := newEngine()
 	if err != nil {
-		return "", err.Error()
+		return sessionPane{}, err.Error()
 	}
-	res, err := runWho(eng, occupant.RealSystem{}, dock+":"+bay)
+	return sessionPaneIn(eng, occupant.RealSystem{}, ref)
+}
+
+// sessionPaneIn is findSessionPane on the given engine and system.
+func sessionPaneIn(eng *engine.Engine, sys occupant.System, ref string) (s sessionPane, why string) {
+	dock, bay, ok := strings.Cut(ref, "/")
+	if !ok {
+		return sessionPane{}, ref + " is not a bay"
+	}
+	place, err := findWhoPlace(eng, sys, dock+":"+bay)
 	if err != nil {
-		return "", err.Error()
+		return sessionPane{}, err.Error()
 	}
-	if !res.Occupied || res.Pane == "" {
-		return "", res.Reason
+	surf, proc, err := place.pickAgent()
+	switch {
+	case err != nil:
+		return sessionPane{}, err.Error()
+	case proc == nil:
+		return sessionPane{}, "no surface in the bay runs " + agentProgramNames()
 	}
-	return res.Pane, ""
+	program, _ := agentProgramOf(filepath.Base(proc.Comm))
+	return sessionPane{surf.Tmux.PaneID, program}, ""
 }
 
-// inputBox finds Claude Code's input box on a screen captured with its
-// styles (tmux capture-pane -e). The box is the lines between two rules
-// whose first line begins with ❯. box is false when there is none, as
-// while the session waits on a prompt. typed reports whether the box holds
-// text drawn without the dim style: a dim line is a suggestion that typing
-// replaces.
-func inputBox(screen string) (box, typed bool) {
-	box, typed, _ = inputBoxLines(screen)
-	return box, typed
+// inputBox is what an agent program's input box shows.
+type inputBox struct {
+	// text is the typed text, without spaces and line ends. Dim text is a
+	// suggestion that typing replaces, and is left out.
+	text string
+	// footer is the lines below the box that are not blank.
+	footer []string
 }
 
-// inputBoxLines is inputBox, and also returns the screen's lines below the
-// box's closing rule: the footer. below is nil when there is no box.
-func inputBoxLines(screen string) (box, typed bool, below []string) {
+// holds reports whether the box shows line and nothing else.
+func (b inputBox) holds(line string, program agentProgram) bool {
+	return b.text == unspaced(line) || program.longPaste != nil && program.longPaste.MatchString(b.text)
+}
+
+// maxFooter is the most lines, not counting blank ones, that a footer has.
+// What follows the text of a permission prompt is longer.
+const maxFooter = 3
+
+// menuLine matches a line of a menu: a numbered choice, or the chosen line.
+var menuLine = regexp.MustCompile(`^\s*([❯›>]|\d+\.\s)`)
+
+// findInputBox finds the program's input box on a screen captured with its
+// styles (tmux capture-pane -e) from a pane width cells wide. The box is the
+// lines between the screen's last two rules. The rules fill the pane's
+// width, the program's marker begins the line below the first, and only a
+// short footer follows the second. ok is false when there is none, as while
+// the session waits on a prompt.
+func findInputBox(program agentProgram, screen string, width int) (box inputBox, ok bool) {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	plain := make([]string, len(lines))
 	for k, l := range lines {
-		plain[k] = strings.TrimSpace(stripStyles(l))
+		plain[k] = strings.TrimRight(stripStyles(l), " ")
 	}
-	end := -1
-	for k := len(lines) - 1; k >= 0; k-- {
-		if !strings.HasPrefix(plain[k], "─") {
+	rule := strings.Repeat("─", width)
+	end := len(lines) - 1
+	for ; end >= 0 && plain[end] != rule; end-- {
+		if strings.TrimSpace(plain[end]) == "" {
 			continue
 		}
-		if end < 0 {
-			end = k
-			continue
+		if len(box.footer) == maxFooter || menuLine.MatchString(plain[end]) {
+			return inputBox{}, false
 		}
-		if k+1 < end && strings.HasPrefix(plain[k+1], "❯") {
-			for _, l := range lines[k+1 : end] {
-				if undimmed(strings.Replace(l, "❯", "", 1)) != "" {
-					return true, true, lines[end+1:]
-				}
-			}
-			return true, false, lines[end+1:]
-		}
-		end = k
+		box.footer = append(box.footer, plain[end])
 	}
-	return false, false, nil
+	start := end - 1
+	for start >= 0 && plain[start] != rule && !(program.namedRule && isNamedRule(plain[start], width)) {
+		start--
+	}
+	if start < 0 || end-start < 2 || !strings.HasPrefix(plain[start+1], program.marker) {
+		return inputBox{}, false
+	}
+	// A style lasts over the end of a line, so the box is read whole.
+	box.text = undimmed(strings.Replace(strings.Join(lines[start+1:end], "\n"), program.marker, "", 1))
+	return box, true
+}
+
+// isNamedRule reports whether l is a rule that holds a session's name.
+func isNamedRule(l string, width int) bool {
+	return strings.HasSuffix(l, " ─") && docket.TextWidth(l) == width
 }
 
 // stripStyles removes the SGR escape sequences from s.
@@ -209,16 +301,19 @@ func stripStyles(s string) string {
 }
 
 // undimmed returns the visible text of s drawn without the dim style,
-// without spaces.
+// without spaces and line ends.
 func undimmed(s string) string {
 	var b strings.Builder
 	walkStyles(s, func(r rune, dim bool) {
-		if !dim && r != ' ' && r != ' ' {
+		if !dim {
 			b.WriteRune(r)
 		}
 	})
-	return b.String()
+	return unspaced(b.String())
 }
+
+// unspaced returns s without its white space.
+func unspaced(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // walkStyles calls f with each visible rune of s and whether the dim style
 // is on for it. It reads SGR sequences (ESC [ ... m) and skips any other

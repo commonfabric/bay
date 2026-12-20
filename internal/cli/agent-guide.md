@@ -1144,16 +1144,18 @@ JSON (`--json`):
 ```
 
 An unoccupied surface has `"occupied": false`, a `reason`, and no
-`address`. It has a `pid` (and the session fields) only when a Claude
-process is in the pane but no messaging socket of its own is open.
+`address`. It has a `pid` (and the session fields) when a Claude
+process is in the pane but no messaging socket of its own is open. It has a
+`pid` and an `agent` of `agy` or `codex` when that program runs in the
+surface: it cannot be reached with `SendMessage`.
 `login` is the process's `CLAUDE_CONFIG_DIR` (`~/.claude` when unset).
 `session_name`, `status` and `version` come from Claude Code's own
 session record in that directory. Any of them may be missing. `status`
 is whatever Claude Code records: `busy`, `idle`, `waiting` and `shell`
 have been seen.
 
-`agent` is the kind of agent found in the surface (`claude`; no other
-kind is detected yet), and `transport` says how to send to `address`:
+`agent` is the kind of agent found in the surface (`claude`, `agy` for
+Antigravity, or `codex`), and `transport` says how to send to `address`:
 `claude-uds` means Claude Code's `SendMessage` with `to` set to the
 address. Read `transport` rather than assuming one, since other agents
 and transports may be added.
@@ -1299,9 +1301,10 @@ again. It begins where the last one ended, so nothing between is lost, and
 it leaves out what your own session did.
 
 When no session in the bay follows the item and the person answers or
-reverses an entry on the page, the page types one line into the Claude
-session of the bay the entry came from, or of the item's bay when the entry
-records none and the item has exactly one:
+reverses an entry on the page, the page types one line into the agent
+session (Claude Code, Antigravity or Codex) of the bay the entry came from,
+or of the item's bay when the entry records none and the item has exactly
+one:
 
     docket: <item> <id> was answered on the status page. Run docket show <item> and act on it.
 
@@ -1324,7 +1327,8 @@ prints what was done. It never closes a session.
   the surface named `agent` gets it; otherwise it is an error naming the
   panes. Nothing is typed into a session showing a prompt, an input box
   holding typed text, a pane in tmux's copy mode, or input in any vim
-  mode but insert mode.
+  mode but insert mode. Enter is pressed only when the input box then
+  shows the line and nothing else.
 - When none runs, a session is started with the area's first instruction
   and the line: an agent surface in the bay, or a new bay with `bay
   start`. For the desk, `docket desk`. It then waits up to 90 seconds for

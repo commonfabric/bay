@@ -422,15 +422,11 @@ func findDeskSession() (areaSession, error) {
 // tellPane types line into the session's pane with the sender the status
 // page uses for answers, then checks that the line left the input box.
 func tellPane(s areaSession, line string) (string, bool) {
-	if why, ok := typeInto(s.Pane, line, realTmux); !ok {
+	if why, ok := typeInto(sessionPane{s.Pane, claudeProgram}, line, realTmux); !ok {
 		return why, false
 	}
 	time.Sleep(1500 * time.Millisecond)
-	screen, err := realTmux("capture-pane", "-p", "-e", "-t", s.Pane)
-	if err != nil {
-		return "it was typed, but whether it left the input box cannot be read: " + err.Error(), false
-	}
-	if box, typed := inputBox(screen); box && typed {
+	if box, why := readInput(sessionPane{s.Pane, claudeProgram}, realTmux); why == "" && box.text != "" {
 		return "it was typed, but the line is still in its input box", false
 	}
 	return "", true
