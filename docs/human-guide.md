@@ -935,12 +935,14 @@ reset, and groups consolidated summaries by parent area (`--notify`
 delivers one notice per owning area session).
 
 `bay sf move [surface] [--agent <agent>] [--account <account>] [--fresh] [--force]`
-replaces the agent in an existing pane with another login or agent
-program, seeded from the item record, git state, a mechanical extract of
-the prior conversation (up to 40,000 characters), and the original
-transcript path. Without `--agent` or `--account`, it prefers another
-login of the same program under 90% before falling back to
-`fallback_agents`.
+moves the work of an agent pane to another login or agent program,
+seeded from the item record, git state, a mechanical extract of the
+prior conversation (up to 40,000 characters), and the original
+transcript path. Bay starts the replacement agent in a new pane beside
+the old one, confirms it runs, and then closes the earlier pane; if the
+new agent fails to start, the earlier pane stays as it was. Without
+`--agent` or `--account`, it prefers another login of the same program
+under 90% before falling back to `fallback_agents`.
 
 Claude keeps memories in the login's folder, so sessions under two
 logins would each see only their own. When bay starts a Claude agent

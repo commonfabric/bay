@@ -10,6 +10,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/quota"
+	"github.com/commonfabric/bay/internal/running"
 )
 
 func TestBuildLiveQuotaPlan_FindsLiveAgentPanes(t *testing.T) {
@@ -77,5 +78,33 @@ func TestBuildLiveQuotaPlan_FindsLiveAgentPanes(t *testing.T) {
 	}
 	if plan.Actions[1].Pane.Item != "back-1" || plan.Actions[1].Action != "pause" {
 		t.Errorf("action[1] = %+v, want pause back-1", plan.Actions[1])
+	}
+
+	// When front-1's Claude transcript ends in an active usage-limit notice,
+	// buildLiveQuotaPlan recommends bay sf carry-on before move --fresh.
+	tr := filepath.Join(dir, "stopped.jsonl")
+	limLine := `{"type":"assistant","error":"rate_limit","timestamp":"2026-12-19T09:50:00Z","message":{"content":[{"type":"text","text":"You've hit your weekly limit · resets Dec 21 at 2am (UTC)"}]}}` + "\n"
+	if err := os.WriteFile(tr, []byte(limLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontBay := m.FindDock("labs").Bays[0]
+	eng.Running = func() *running.List {
+		return &running.List{
+			Panes: []running.Pane{{
+				Dock: "labs", Bay: frontBay.ID, Surface: "agent",
+				Agent: &running.Agent{Program: running.Claude, Login: claudeMain, File: tr},
+			}},
+		}
+	}
+	limitPlan, _, err := buildLiveQuotaPlan(eng, store, filepath.Join(dir, "missing-shares.json"), nil, 90, now)
+	if err != nil {
+		t.Fatalf("buildLiveQuotaPlan (at limit): %v", err)
+	}
+	if len(limitPlan.Actions) < 1 || !strings.HasPrefix(limitPlan.Actions[0].Command, "bay sf carry-on ") {
+		t.Errorf("stopped Claude action[0] = %+v, want bay sf carry-on", limitPlan.Actions)
 	}
 }

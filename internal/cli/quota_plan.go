@@ -108,6 +108,9 @@ func buildLiveQuotaPlan(eng *engine.Engine, store quota.Store, sharesPath string
 				if s.Type != manifest.SurfaceTypeAgent || s.Agent == nil || *s.Agent == "" {
 					continue
 				}
+				if bay.CarriedOnIn(&s) != nil {
+					continue
+				}
 				if _, ok := live[s.Name]; !ok {
 					continue
 				}
@@ -120,7 +123,8 @@ func buildLiveQuotaPlan(eng *engine.Engine, store quota.Store, sharesPath string
 				login := surfaceLogin(eng.Config, program, s, runAgent)
 				atLimit := false
 				if runAgent != nil && runAgent.Program == running.Claude && runAgent.File != "" {
-					if lim := transcript.LastLimit(runAgent.File, now); lim != nil && (lim.End().IsZero() || now.Before(lim.End())) {
+					if lim := transcript.LastLimit(runAgent.File, now); lim.Holds(now) && lim.Kind != "" &&
+						(s.CarriedAt == 0 || !lim.At.Before(time.Unix(s.CarriedAt, 0))) {
 						atLimit = true
 					}
 				}

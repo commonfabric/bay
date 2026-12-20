@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os/exec"
+	"time"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
@@ -16,19 +17,21 @@ func newSurfaceMoveCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "move [surface]",
 		Short: "Move an agent pane to another login or agent program",
-		Long: `Replace the agent in a pane with another login or agent program, keeping
-the same pane and worktree.
+		Long: `Move an agent pane to another login or agent program, keeping the same
+bay and worktree.
 
-For a move to another agent program (or with --fresh), bay writes a
-handoff file containing the docket item reference, git state, a
-mechanical extract of the prior conversation (up to 40,000 characters),
-and the original transcript path, and starts the new agent reading it.
+Bay writes a handoff file containing the docket item reference, git
+state, a mechanical extract of the prior conversation (up to 40,000
+characters), and the original transcript path, starts the new agent in a
+new pane beside the earlier one, confirms it runs, and then closes the
+earlier pane. If the new agent fails to start, the new pane is removed
+and the earlier session stays as it was.
 
 Without --agent or --account, bay prefers another login of the same
 program with quota below 90%, and falls back to fallback_agents when all
 logins of the current program are at 90% or more. Without --force, the
-pane must be stopped at a usage limit, or idle (waiting for input) on a
-login at 90% or more.
+pane must be stopped at a usage limit, or idle on a login at 90% or
+more.
 
   bay sf move agent --agent codex
   bay sf move agent --account claude2 --fresh
@@ -67,12 +70,19 @@ login at 90% or more.
 				return err
 			}
 
+			if _, err := saveRunning(time.Now()); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the list of what runs in each pane was not saved again: %v\n", err)
+			}
+
 			dest := res.ToAgent
 			if res.ToAccount != "" {
 				dest += " (account " + res.ToAccount + ")"
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Moved %s/%s:%s from %s to %s (handoff: %s)\n",
 				dockName, bayName, surfaceName, res.FromAgent, dest, res.HandoffPath)
+			if res.StartErr != nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "Warning: it is not known whether %s started in the new pane (%v); the earlier pane was left open.\n", res.ToAgent, res.StartErr)
+			}
 			if res.Item != "" {
 				note := fmt.Sprintf("Moved pane %s from %s to %s (handoff %s).", surfaceName, res.FromAgent, dest, res.HandoffPath)
 				_ = exec.Command("docket", "log", res.Item, note).Run()

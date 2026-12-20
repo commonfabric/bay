@@ -117,6 +117,53 @@ func TestBuildPlan_FallbackWhenAllSameProgramFull(t *testing.T) {
 	}
 }
 
+func TestBuildPlan_StoppedClaudeSuggestsCarryOn(t *testing.T) {
+	later := now.Add(48 * time.Hour)
+	cands := []Candidate{
+		{Program: "claude", Login: "/claude"},
+		{Program: "claude", Account: "claude2", Login: "/claude2"},
+		{Program: "codex", Login: "/codex"},
+	}
+	readings := map[string]Reading{
+		"/claude":  {Program: "claude", Login: "/claude", UsedPercent: 60, ResetsAt: later, ReadAt: now},
+		"/claude2": {Program: "claude", Login: "/claude2", UsedPercent: 20, ResetsAt: later, ReadAt: now},
+		"/codex":   {Program: "codex", Login: "/codex", UsedPercent: 10, ResetsAt: later, ReadAt: now},
+	}
+	plan := BuildPlan(PlanInput{
+		Panes: []PaneInfo{
+			{Dock: "loom", BayID: "b1", Surface: "agent", Item: "stopped-item", Area: "people", Level: "front", Group: "core", GroupShare: 70, Agent: "claude", Program: "claude", Login: "/claude", AtLimit: true},
+		},
+		Candidates: cands,
+		Readings:   readings,
+		Fallbacks:  []FallbackAgent{{Agent: "codex", Program: "codex"}},
+		Threshold:  90,
+		Now:        now,
+	})
+	if len(plan.Actions) != 1 {
+		t.Fatalf("actions = %+v, want 1", plan.Actions)
+	}
+	wantCmd := "bay sf carry-on agent --dock loom --bay b1 --account claude2"
+	if plan.Actions[0].Command != wantCmd {
+		t.Errorf("stopped Claude command = %q, want %q", plan.Actions[0].Command, wantCmd)
+	}
+
+	// When all other Claude logins are full too, fall back to codex via bay sf move.
+	readings["/claude2"] = Reading{Program: "claude", Login: "/claude2", UsedPercent: 95, ResetsAt: later, ReadAt: now}
+	fbPlan := BuildPlan(PlanInput{
+		Panes: []PaneInfo{
+			{Dock: "loom", BayID: "b1", Surface: "agent", Item: "stopped-item", Area: "people", Level: "front", Group: "core", GroupShare: 70, Agent: "claude", Program: "claude", Login: "/claude", AtLimit: true},
+		},
+		Candidates: cands,
+		Readings:   readings,
+		Fallbacks:  []FallbackAgent{{Agent: "codex", Program: "codex"}},
+		Threshold:  90,
+		Now:        now,
+	})
+	if len(fbPlan.Actions) != 1 || fbPlan.Actions[0].Command != "bay sf move agent --dock loom --bay b1 --agent codex" {
+		t.Errorf("fallback stopped Claude = %+v", fbPlan.Actions)
+	}
+}
+
 func TestLoadSharesAndGroupFor(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shares.json")
 	raw := `{"groups":{"core":{"share":70,"items":["people"],"docks":["loom"]},"tooling":{"share":20,"items":["tooling"],"docks":["bay"]},"other":{"share":10,"items":[],"docks":[]}}}`

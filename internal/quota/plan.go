@@ -259,8 +259,13 @@ func BuildPlan(in PlanInput) Plan {
 			act.TargetAccount = dest.Account
 			act.TargetLogin = dest.Login
 			act.SameProgram = true
-			act.Reason = "same-program login has quota below 90%"
-			act.Command = formatMoveCommand(p, "", dest.Account, p.Program == "claude", needsForce)
+			if p.Program == "claude" && p.AtLimit {
+				act.Reason = "stopped at limit; carry on to same-program login below 90%"
+				act.Command = formatCarryOnCommand(p, dest.Account)
+			} else {
+				act.Reason = "same-program login has quota below 90%"
+				act.Command = formatMoveCommand(p, "", dest.Account, p.Program == "claude", needsForce)
+			}
 		} else if fb, dest, ok := pickFallbackTarget(p, in.Fallbacks, in.Candidates, in.Readings, now); ok {
 			act.Action = "migrate"
 			act.TargetAgent = fb.Agent
@@ -386,6 +391,14 @@ func pickFallbackTarget(p PaneInfo, fallbacks []FallbackAgent, cands []Candidate
 		}
 	}
 	return FallbackAgent{}, Candidate{}, false
+}
+
+func formatCarryOnCommand(p PaneInfo, targetAccount string) string {
+	parts := []string{"bay", "sf", "carry-on", p.Surface, "--dock", p.Dock, "--bay", p.BayID}
+	if targetAccount != "" {
+		parts = append(parts, "--account", targetAccount)
+	}
+	return strings.Join(parts, " ")
 }
 
 func formatMoveCommand(p PaneInfo, targetAgent, targetAccount string, fresh, force bool) string {
