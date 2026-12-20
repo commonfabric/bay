@@ -154,6 +154,12 @@ func TestTellPaneChecksThatTheLineLeft(t *testing.T) {
 			t.Errorf("%s: %+v, sent %q", c.name, r, pane.sent)
 		}
 	}
+	// Enter does not take away the short form of a long line.
+	pane := &fakePane{width: 40, screen: box(""), shows: func(string) string { return box("[Pasted text #1]") }}
+	r := tellPane(areaSession{Pane: "%9"}, strings.Repeat("long ", 200), pane.tmux)
+	if r.OK || !r.Unsure || !strings.HasPrefix(r.Note, lineLeft) || pane.sent == "" {
+		t.Errorf("a long line stays: %+v, sent %.20q", r, pane.sent)
+	}
 }
 
 func TestTellAreaRefuses(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
@@ -186,9 +187,9 @@ const (
 
 // afterPaste is the result for a line that was pasted and not seen to be
 // sent. box is what the pane showed last, and why says what went wrong.
-func afterPaste(box inputBox, line, why string) tellResult {
+func afterPaste(box inputBox, line string, program agentProgram, why string) tellResult {
 	lead := lineUnknown
-	if box.shows(line) {
+	if box.keeps(line, program) {
 		lead = lineLeft
 	}
 	return tellResult{Unsure: true, Note: lead + ". " + why}
@@ -224,24 +225,24 @@ func typeInto(s sessionPane, line string, tmux tmuxRunner) tellResult {
 	}
 	if err := pasteInto(s.pane, line, tmux); unfinished(err) {
 		box, _ = readInput(s, tmux)
-		return afterPaste(box, line, "Pasting it failed: "+err.Error())
+		return afterPaste(box, line, s.program, "Pasting it failed: "+err.Error())
 	} else if err != nil {
 		return tellResult{Note: "typing failed: " + err.Error()}
 	}
 	for end := time.Now().Add(echoWait); ; time.Sleep(50 * time.Millisecond) {
-		if box, why = readInput(s, tmux); why == "" && box.holds(line) {
+		if box, why = readInput(s, tmux); why == "" && box.holds(line, s.program) {
 			break
 		}
 		if time.Now().After(end) {
 			if why == "" {
 				why = "its input box does not show the line alone"
 			}
-			return afterPaste(box, line, "After it was pasted, "+why+", so Enter was not pressed")
+			return afterPaste(box, line, s.program, "After it was pasted, "+why+", so Enter was not pressed")
 		}
 	}
 	if _, err := tmux("send-keys", "-t", s.pane, "Enter"); err != nil {
 		box, _ = readInput(s, tmux)
-		return afterPaste(box, line, "Pressing Enter failed: "+err.Error())
+		return afterPaste(box, line, s.program, "Pressing Enter failed: "+err.Error())
 	}
 	return tellResult{OK: true}
 }
@@ -355,7 +356,23 @@ type inputBox struct {
 }
 
 // holds reports whether the box shows line and nothing else.
-func (b inputBox) holds(line string) bool { return b.text == unspaced(line) }
+func (b inputBox) holds(line string, program agentProgram) bool {
+	return b.text == unspaced(line) || utf8.RuneCountInString(line) >= longLine &&
+		program.longPaste != nil && program.longPaste.MatchString(b.text)
+}
+
+// longLine is the fewest characters of a line for which holds accepts the
+// program's short form of a long paste. The form does not say whose paste
+// it is: when the line's own paste was lost and the person pasted a long
+// text at that moment, the person's text passes for the line. The box was
+// empty just before the line was pasted, so this is very unlikely. The
+// status page's lines are shorter, so for them the form never counts.
+const longLine = 400
+
+// keeps reports whether a line that was pasted is still in the box.
+func (b inputBox) keeps(line string, program agentProgram) bool {
+	return b.shows(line) || b.holds(line, program)
+}
 
 // shownMin is the fewest bytes, without spaces, of a line that shows finds
 // among other text. A shorter one can be part of what someone typed.
@@ -365,7 +382,7 @@ const shownMin = 20
 // text.
 func (b inputBox) shows(line string) bool {
 	want := unspaced(line)
-	return b.holds(line) || len(want) >= shownMin && strings.Contains(b.text, want)
+	return b.text == want || len(want) >= shownMin && strings.Contains(b.text, want)
 }
 
 // maxFooter is the most lines, not counting blank ones, that a footer has.

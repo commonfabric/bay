@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/occupant"
 )
 
@@ -194,15 +195,39 @@ func TestTypeIntoPressesEnterOnlyOnItsOwnLine(t *testing.T) {
 	}
 }
 
-func TestTypeIntoDoesNotTakeAShortenedPasteForItsLine(t *testing.T) {
+func TestTypeIntoTakesAShortenedPasteOnlyForALongLine(t *testing.T) {
 	shortEcho(t)
-	for _, line := range []string{"item 1 was answered", strings.Repeat("long ", 300)} {
-		pane := &fakePane{width: 40, screen: claudeScreen(fullRule, "❯ "),
-			shows: func(string) string { return claudeScreen(fullRule, "❯ [Pasted text #1]") }}
-		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, line, pane.tmux)
-		if r.OK || !r.Unsure || !strings.HasPrefix(r.Note, lineUnknown) || pane.sent != "" {
-			t.Errorf("%.20q: %+v, sent %q", line, r, pane.sent)
+	long := strings.Repeat("é", longLine)
+	answer := tellLine(docket.PageEntry{Item: "restart", ID: "q1"}, "answered")
+	for _, c := range []struct {
+		name, line, shown string
+		program           agentProgram
+		sent              bool
+	}{
+		{"a long line", long, "[Pasted text #1]", claudeProgram, true},
+		{"a long line, with a count of lines", long, "[Pasted text #12 +4 lines]", claudeProgram, true},
+		{"a line one character shorter", strings.Repeat("é", longLine-1), "[Pasted text #1]", claudeProgram, false},
+		{"a line of the status page", answer, "[Pasted text #1]", claudeProgram, false},
+		{"other text after it", long, "[Pasted text #1] wait", claudeProgram, false},
+		{"other text before it", long, "wait [Pasted text #1]", claudeProgram, false},
+		{"another program", long, "[Pasted text #1]", codexProgram, false},
+	} {
+		box := func(text string) string {
+			if c.program.comm == codexProgram.comm {
+				return codexScreen("› " + text)
+			}
+			return claudeScreen(fullRule, "❯ "+text)
 		}
+		pane := &fakePane{width: 40, screen: box(""), shows: func(string) string { return box(c.shown) }}
+		r := typeInto(sessionPane{pane: "%9", program: c.program}, c.line, pane.tmux)
+		if r.OK != c.sent || (pane.sent != "") != c.sent || !c.sent && !strings.HasPrefix(r.Note, lineUnknown) {
+			t.Errorf("%s: %+v, sent %.20q", c.name, r, pane.sent)
+		}
+	}
+	// The form in the box before the paste is someone's own.
+	pane := &fakePane{width: 40, screen: claudeScreen(fullRule, "❯ [Pasted text #1]")}
+	if r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, long, pane.tmux); r.OK || r.Unsure || pane.wrote() {
+		t.Errorf("a paste in the box already: %+v, %q", r, pane.calls)
 	}
 }
 

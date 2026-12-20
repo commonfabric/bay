@@ -449,12 +449,12 @@ func tellPane(s areaSession, line string, tmux tmuxRunner) tellResult {
 	time.Sleep(leaveWait)
 	box, why := readInput(pane, tmux)
 	switch {
-	case box.shows(line):
-		return afterPaste(box, line, "Enter was pressed, but the line did not leave the box")
+	case box.keeps(line, pane.program):
+		return afterPaste(box, line, pane.program, "Enter was pressed, but the line did not leave the box")
 	case why == "" || why == onPrompt:
 		return r
 	}
-	return afterPaste(box, line, "Enter was pressed, but after that "+why)
+	return afterPaste(box, line, pane.program, "Enter was pressed, but after that "+why)
 }
 
 // realAreaTeller is the teller that acts on bay, tmux and docket.

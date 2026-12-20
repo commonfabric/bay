@@ -2084,8 +2084,11 @@ there`. Do that, because the session is told of no later answer while its box
 holds text. For a later answer the page says that the box still holds an earlier
 line. bay never clears the box. When a prompt opened in place of the box,
 or the pane cannot be read, the page says that what became of the line is not
-known; look at the session. It says the same when Claude shows a long line as
-`[Pasted text #1]`, because that can be a paste of yours. When docket does not
+known; look at the session. It says the same when the box shows
+`[Pasted text #1]`, because that can be a paste of yours. Claude shows a long
+message of `bay docket tell` in that form too. For a message of 400 characters
+or more, bay takes the form for its own line when nothing else is in the box,
+and presses Enter. When docket does not
 say in time whether the session follows the item, the page types nothing and
 says that it is not known.
 
