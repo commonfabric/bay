@@ -534,12 +534,6 @@ func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.
 		}
 	}
 	p := occupant.FindProgram(procs, pid, map[string]bool{comm: true})
-	if on.Moved && on.PID == 0 {
-		if p == nil {
-			return "", nil
-		}
-		return fmt.Sprintf("the %s in its pane (process %d) is not known to be the session that was moved", program, p.PID), nil
-	}
 	if p == nil {
 		return fmt.Sprintf("no %s runs in its pane", program), nil
 	}

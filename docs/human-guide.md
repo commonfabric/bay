@@ -947,18 +947,23 @@ under 90% before falling back to `fallback_agents`.
 The earlier pane is named `<name>-moving` until it closes. Just before
 bay closes it, bay checks again that the pane runs the same session, that
 the session is idle or stopped at a usage limit, and that its
-conversation has not changed since the handoff. When one of these is not
-so, both panes stay open: the new agent keeps the work, the command says
-that both sessions may run, and `bay show` says why. Bay does not close
-that pane later; close the one you do not want. When you close the new
+conversation is the same one and has not changed since the handoff. When
+one of these is not so, or bay could not read the conversation, both
+panes stay open: the new agent keeps the work, the command says that both
+sessions may run, and `bay show` says why. Bay does not close that pane
+later; close the one you do not want. When you close the new
 one, the earlier pane gets its name back. `--force` moves a session that
-is in the middle of a turn, and bay's monitor closes its pane when that
-turn ends.
+is in the middle of a turn. Bay's monitor then closes the pane of a Claude
+when that turn ends, and not while it waits for an answer, such as to a
+permission question. Bay cannot tell when another program ends its turn,
+so it leaves that pane open. It also leaves a Codex pane open when only
+its window, and not the pane, showed that it waits for you. It leaves the pane of an Antigravity session
+open after every move.
 
 When the command stops part way, or cannot read whether the new agent
 started, bay's monitor ends the move: it closes the earlier pane by the
-same checks, or closes the new pane when the agent did not start there.
-Until then neither the automatic carry-on nor `bay recover` starts the
+same checks once the new agent runs. When no agent runs in the new pane,
+both panes stay open, and `bay show` says so. Until the move ends, neither the automatic carry-on nor `bay recover` starts the
 moved work again in the earlier pane.
 
 Claude keeps memories in the login's folder, so sessions under two

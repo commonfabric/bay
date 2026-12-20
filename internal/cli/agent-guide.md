@@ -1501,9 +1501,12 @@ a usage limit, and its conversation is what the handoff was made from.
 Otherwise the command prints a warning that both panes are open and exits
 with 0, and `left_open` on the surface in `bay show --json` says why;
 close the pane that is not wanted. With `--force`, a session in the middle
-of a turn is moved, and bay's monitor closes its pane when the turn ends.
-The monitor also ends a move whose command stopped part way. An agent that
-moves its own pane is closed by the command.
+of a turn is moved; bay's monitor closes the pane of a Claude when the
+turn ends, and leaves that of another program open. The pane of an
+Antigravity session stays open after every move.
+The monitor also ends a move whose command stopped part way. While
+both panes are open, neither can be moved again, unless no agent runs in
+the earlier one.
 
 #### `bay surface rename [old] <new> [--bay BAY] [--dock DOCK]`
 

@@ -21,7 +21,7 @@ func TestMoveOpenNote(t *testing.T) {
 	left.LeftOpen = "it works"
 	later.CloseErr = errors.New("not read")
 	for want, res := range map[string]engine.SurfaceMoveResult{
-		"undoes the move":                        started,
+		"otherwise both panes stay open":         started,
 		"Bay does not close the earlier pane":    left,
 		"Bay's monitor closes the earlier pane,": later,
 	} {
@@ -33,7 +33,7 @@ func TestMoveOpenNote(t *testing.T) {
 
 func TestFormatBayShow_MovedPane(t *testing.T) {
 	bay := &engine.BayInfo{ID: "b1", Type: "worktree", Path: "~/x", SyncStatus: "ok"}
-	for left, want := range map[string]string{"": "monitor closes it", "it works": "it works. Both sessions may run"} {
+	for left, want := range map[string]string{"": "monitor closes it", "it works": "it works. Close the pane you do not want"} {
 		bay.Surfaces = []engine.SurfaceInfo{{Name: "agent-moving", Type: "agent", Status: "ok", Moved: true, LeftOpen: left}}
 		if out := stripANSI(FormatBayShow("api", bay, false)); !strings.Contains(out, "agent-moving is still open, although its work was moved") || !strings.Contains(out, want) {
 			t.Errorf("left open %q: bay show has\n%s", left, out)

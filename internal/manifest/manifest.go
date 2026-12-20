@@ -604,11 +604,11 @@ type CarriedOn struct {
 	// Moved says that the other pane started from a handoff file. File,
 	// Size and SHA256 are then those of the conversation that the handoff
 	// was made from, and are empty where it is not known; PID is 0 when no
-	// agent ran in the pane.
+	// agent was seen in the pane.
 	Moved bool `json:"moved,omitempty"`
 	// Working says that the session was not known to be idle when its work
-	// was moved. Bay closes the pane when its turn ends, and Size and
-	// SHA256 are empty.
+	// was moved. Bay closes the pane of a Claude when its turn ends, and
+	// leaves that of another program open. Size and SHA256 are empty.
 	Working bool `json:"working,omitempty"`
 }
 

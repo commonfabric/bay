@@ -30,8 +30,9 @@ and the earlier session stays as it was.
 The earlier pane is named <name>-moving until it closes. Bay does not
 close it while its session works, or when the session went on after the
 handoff: the command then says that both panes are open, and bay show
-says why. A pane moved with --force in the middle of a turn is closed
-by bay's monitor when that turn ends.
+says why. With --force in the middle of a turn, bay's monitor closes
+the pane of a Claude when that turn ends; the pane of another program
+stays open.
 
 Without --agent or --account, bay prefers another login of the same
 program with quota below 90%, and falls back to fallback_agents when all
@@ -115,8 +116,8 @@ more.
 func moveOpenNote(res *engine.SurfaceMoveResult) string {
 	switch {
 	case res.StartErr != nil:
-		return fmt.Sprintf("It is not known whether %s started in the new pane (%v), so the earlier pane is still open, as %s. Bay's monitor closes it once %s runs and the earlier session is idle, or undoes the move when %s did not start.",
-			res.ToAgent, res.StartErr, res.Earlier, res.ToAgent, res.ToAgent)
+		return fmt.Sprintf("It is not known whether %s started in the new pane (%v), so the earlier pane is still open, as %s. Bay's monitor closes it once %s runs and the earlier session is idle; otherwise both panes stay open.",
+			res.ToAgent, res.StartErr, res.Earlier, res.ToAgent)
 	case res.LeftOpen != "":
 		return fmt.Sprintf("Both panes are open and both sessions may run: %s. Bay does not close the earlier pane, %s; close the one you do not want.", res.LeftOpen, res.Earlier)
 	case res.CloseErr != nil:

@@ -31,13 +31,17 @@ type moveRun struct {
 	onWait func() error
 	// starts says whether the new program runs in its pane.
 	starts bool
+	conv   string // the ID of the conversation that the list names
+	// program runs in the old pane, and next in the new one, as nextPID.
+	program, next string
+	nextPID       int
 }
 
 func newMoveRun(t *testing.T) *moveRun {
 	t.Helper()
 	eng, bay, file, second := carryOnBay(t, limitLine)
 	hasQuota(eng, second, 20, 0)
-	r := &moveRun{eng: eng, bay: bay, old: agentSurface(t, eng, bay.ID), file: file, status: "idle", starts: true}
+	r := &moveRun{eng: eng, bay: bay, old: agentSurface(t, eng, bay.ID), file: file, status: "idle", starts: true, conv: "conv1", program: "claude", next: "codex", nextPID: 900}
 	setSurface(t, eng, bay.ID, r.old.Name, func(s *manifest.Surface) { s.State = "building" })
 	main := filepath.Dir(filepath.Dir(filepath.Dir(file)))
 	eng.RunningFresh = func() *running.List {
@@ -46,13 +50,14 @@ func newMoveRun(t *testing.T) *moveRun {
 		}
 		return &running.List{Made: listMadeAt.UTC().Format(time.RFC3339), Panes: []running.Pane{{
 			Dock: "labs", Bay: bay.ID, Surface: "agent", PaneID: r.old.Tmux.PaneID,
-			Agent: &running.Agent{Program: running.Claude, PID: 700, Login: main, Conversation: "conv1", File: file, Status: r.status},
+			Agent: &running.Agent{Program: r.program, PID: 700, Login: main, Conversation: r.conv, File: file, Status: r.status},
 		}}}
 	}
 	eng.processes = func() ([]occupant.Process, error) {
 		procs := []occupant.Process{}
 		if exists, _ := eng.Tmux.PaneExists(r.old.Tmux.PaneID); exists {
 			procs = claudeIn(t, eng, r.old.Tmux.PaneID, 700, claudeStart)
+			procs[1].Comm = r.program
 		}
 		next := r.now(t).FindSurface("agent")
 		if next == nil || next.ID == r.old.ID {
@@ -66,7 +71,7 @@ func newMoveRun(t *testing.T) *moveRun {
 		if shell, err := eng.Tmux.GetPanePID(next.Tmux.PaneID); err == nil {
 			procs = append(procs, occupant.Process{PID: shell, PPID: 1, Comm: "zsh"})
 			if r.starts {
-				procs = append(procs, occupant.Process{PID: 900, PPID: shell, Comm: "codex", Start: claudeStart})
+				procs = append(procs, occupant.Process{PID: r.nextPID, PPID: shell, Comm: r.next, Start: claudeStart})
 			}
 		}
 		return procs, nil
@@ -87,7 +92,7 @@ func (r *moveRun) now(t *testing.T) *manifest.Bay {
 func (r *moveRun) move(t *testing.T, force bool) (*SurfaceMoveResult, error) {
 	t.Helper()
 	return r.eng.SurfaceMove(SurfaceMoveOptions{
-		Dock: "labs", Bay: r.bay.ID, Surface: "agent", Agent: "codex",
+		Dock: "labs", Bay: r.bay.ID, Surface: "agent", Agent: r.next,
 		Force: force, DataDir: t.TempDir(), Now: carryOnNow,
 	})
 }
@@ -193,6 +198,17 @@ func TestSurfaceMove_LeavesSessionThatWentOn(t *testing.T) {
 		"busy": {func(_ *testing.T, r *moveRun) { r.status = "busy" }, "began to work"},
 		"answered": {func(t *testing.T, r *moveRun) { appendTo(t, r.file, answerLine) },
 			"conversation changed"},
+		"waits for an answer": {func(t *testing.T, r *moveRun) {
+			r.status = "waiting"
+			// The limit notice is not the last line any more.
+			if err := os.WriteFile(r.file, []byte(answerLine+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "waits for an answer"},
+		"cleared": {func(_ *testing.T, r *moveRun) { r.conv = "conv2" }, "conversation that was moved"},
+		"no digest": {func(t *testing.T, r *moveRun) {
+			setSurface(t, r.eng, r.bay.ID, "agent-moving", func(s *manifest.Surface) { s.CarriedOn.SHA256 = "" })
+		}, "could not be read"},
 		"another process": {func(t *testing.T, r *moveRun) {
 			setSurface(t, r.eng, r.bay.ID, "agent-moving", func(s *manifest.Surface) { s.CarriedOn.PID = 701 })
 		}, "not the session that was moved"},
@@ -214,14 +230,14 @@ func TestSurfaceMove_LeavesSessionThatWentOn(t *testing.T) {
 			if !strings.Contains(res.LeftOpen, c.want) || res.CloseErr != nil || res.Earlier != "agent-moving" {
 				t.Errorf("result = %+v, want left open: %s", res, c.want)
 			}
-			r.status = "idle"
+			r.status, r.conv = "idle", "conv1"
 			for range 2 {
 				bay, err := finish(t, r.eng, r.bay.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
 				old, next := bay.FindSurfaceByID(r.old.ID), bay.FindSurface("agent")
-				if len(*r.kills) != 0 || old == nil || next == nil || *next.Agent != "codex" || old.CarriedOn.LeftOpen != res.LeftOpen {
+				if len(*r.kills) != 0 || old == nil || next == nil || next.ID == old.ID || old.CarriedOn.LeftOpen != res.LeftOpen {
 					t.Fatalf("killed %v, surfaces %+v; want both panes", *r.kills, bay.Surfaces)
 				}
 			}
@@ -253,7 +269,7 @@ func TestSurfaceMove_UnreadSessionClosesLater(t *testing.T) {
 }
 
 // A session moved with force in the middle of a turn is closed when the turn
-// ends.
+// ends, and not while Claude waits for an answer.
 func TestSurfaceMove_ForceWaitsForTurn(t *testing.T) {
 	r := newMoveRun(t)
 	r.status = "busy"
@@ -265,8 +281,17 @@ func TestSurfaceMove_ForceWaitsForTurn(t *testing.T) {
 		t.Errorf("result = %+v, want a session that still works", res)
 	}
 	r.handedOver(t)
-	if _, err := finish(t, r.eng, r.bay.ID); err != nil || len(*r.kills) != 0 {
-		t.Fatalf("finish during the turn: %v, killed %v", err, *r.kills)
+	for _, status := range []string{"busy", "shell", "waiting"} {
+		r.status = status
+		if r.status == "waiting" {
+			// The limit notice is not the last line any more.
+			if err := os.WriteFile(r.file, []byte(answerLine+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := finish(t, r.eng, r.bay.ID); err != nil || len(*r.kills) != 0 {
+			t.Fatalf("finish while the status is %s: %v, killed %v", status, err, *r.kills)
+		}
 	}
 	appendTo(t, r.file, answerLine)
 	r.status = "idle"
@@ -278,7 +303,8 @@ func TestSurfaceMove_ForceWaitsForTurn(t *testing.T) {
 
 // Where the start of the new program cannot be confirmed, the monitor ends
 // the move when the processes can be read again: it closes the old pane when
-// the program runs, and undoes the move when it does not.
+// the program runs. When it does not, it can have run and ended, so both
+// panes stay, and the record says why.
 func TestSurfaceMove_UnknownStartIsFinished(t *testing.T) {
 	for _, starts := range []bool{true, false} {
 		r := newMoveRun(t)
@@ -301,38 +327,204 @@ func TestSurfaceMove_UnknownStartIsFinished(t *testing.T) {
 			r.ended(t)
 			continue
 		}
-		if len(*r.kills) != 1 || (*r.kills)[0] == r.old.Tmux.PaneID {
-			t.Errorf("killed %v, want only the new pane", *r.kills)
+		old := after.FindSurfaceByID(r.old.ID)
+		if len(*r.kills) != 0 || old == nil || after.FindSurface("agent") == nil || !strings.Contains(old.CarriedOn.LeftOpen, "no codex runs in the pane") {
+			t.Errorf("killed %v, surfaces %+v; want both panes and the reason", *r.kills, after.Surfaces)
 		}
-		asBefore(t, r.bay, &r.old, "building", after)
 	}
 }
 
 // A program that has not started yet is left until the time that a move
-// waits is over, and a new pane is not closed when the moved session does
-// not run any more.
+// waits is over, and the move ends when it starts.
 func TestFinishMove_NotStartedYet(t *testing.T) {
-	for name, change := range map[string]func(*manifest.Surface, *manifest.Surface){
-		"in time":         func(_, next *manifest.Surface) { next.CarriedAt = time.Now().Add(time.Minute).Unix() },
-		"session is gone": func(old, next *manifest.Surface) { old.CarriedOn.PID, next.CarriedAt = 701, 1 },
+	r := newMoveRun(t)
+	r.starts = false
+	r.onWait = func() error { return errors.New("no processes") }
+	if _, err := r.move(t, false); err != nil {
+		t.Fatal(err)
+	}
+	r.onWait = nil
+	setSurface(t, r.eng, r.bay.ID, "agent", func(s *manifest.Surface) { s.CarriedAt = time.Now().Add(time.Minute).Unix() })
+	after, err := finish(t, r.eng, r.bay.ID)
+	if old := after.FindSurfaceByID(r.old.ID); err != nil || len(*r.kills) != 0 || old == nil || old.CarriedOn.LeftOpen != "" {
+		t.Fatalf("%v, killed %v, surfaces %+v; want a move under way", err, *r.kills, after.Surfaces)
+	}
+	r.starts = true
+	if _, err := finish(t, r.eng, r.bay.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.ended(t)
+}
+
+// A new agent that ran and then quit keeps its pane, although the old one
+// waits for its turn to end.
+func TestFinishMove_AgentQuitLater(t *testing.T) {
+	r := newMoveRun(t)
+	r.status = "busy"
+	if _, err := r.move(t, true); err != nil {
+		t.Fatal(err)
+	}
+	r.starts = false
+	setSurface(t, r.eng, r.bay.ID, "agent", func(s *manifest.Surface) { s.CarriedAt = 1 })
+	for range 2 {
+		if after, err := finish(t, r.eng, r.bay.ID); err != nil || len(*r.kills) != 0 || after.FindSurface("agent") == nil || after.FindSurface("agent-moving") == nil {
+			t.Fatalf("%v, killed %v, surfaces %+v; want both panes", err, *r.kills, after.Surfaces)
+		}
+	}
+}
+
+// An agent that starts again as another process while the command waits
+// keeps its pane.
+func TestSurfaceMove_AgentStartsAgain(t *testing.T) {
+	r := newMoveRun(t)
+	r.eng.carryWait.settle = 50 * time.Millisecond
+	reads := 0
+	r.onWait = func() error {
+		if reads++; reads == 3 {
+			r.nextPID++
+		}
+		return nil
+	}
+	res, err := r.move(t, false)
+	if err != nil || res.StartErr == nil {
+		t.Fatalf("move = %+v, %v; want a start that is not confirmed", res, err)
+	}
+	r.handedOver(t)
+	if _, err := finish(t, r.eng, r.bay.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.ended(t)
+}
+
+// movesOther makes the old pane run program, idle by its own mark or not.
+func (r *moveRun) movesOther(t *testing.T, program, agent string, idle bool) {
+	t.Helper()
+	r.program, r.next, r.status = program, "claude", ""
+	setSurface(t, r.eng, r.bay.ID, "agent", func(s *manifest.Surface) { s.Agent, s.Account = &agent, "" })
+	if idle {
+		if err := r.eng.Tmux.SetPaneOption(r.old.Tmux.PaneID, "@bay-waiting", "1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Bay has no proof that a turn of Codex ended, and none that Antigravity is
+// idle. The bell of their window can be that of the new pane.
+func TestSurfaceMove_OtherPrograms(t *testing.T) {
+	for name, c := range map[string]struct {
+		program, agent string
+		idle, closes   bool
+		bell           bool // another pane of the window rang before the move
+	}{
+		"codex in a turn":             {"codex", "codex", false, false, false},
+		"codex in a turn beside bell": {"codex", "codex", false, false, true},
+		"idle codex":                  {"codex", "codex", true, true, false},
+		"idle agy":                    {"agy", "antigravity", true, false, false},
 	} {
+		t.Run(name, func(t *testing.T) {
+			r := newMoveRun(t)
+			r.movesOther(t, c.program, c.agent, c.idle)
+			ring := func() error {
+				return r.eng.Tmux.SetWindowOption(r.old.Tmux.WindowID, "@bay-bell", "1")
+			}
+			if c.bell {
+				if err := ring(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.onWait = ring
+			res, err := r.move(t, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := finish(t, r.eng, r.bay.ID); err != nil {
+				t.Fatal(err)
+			}
+			closed := len(*r.kills) == 1 && (*r.kills)[0] == r.old.Tmux.PaneID
+			if closed != c.closes || len(*r.kills) > 1 || (res.LeftOpen == "") != c.closes {
+				t.Errorf("result = %+v, killed %v; want closed: %v", res, *r.kills, c.closes)
+			}
+		})
+	}
+}
+
+// The shell that recovery leaves in an old pane does not keep the new pane
+// from being moved again, and an agent there does. The old pane then waits
+// for the pane that has the work now.
+func TestSurfaceMove_PastEmptyPane(t *testing.T) {
+	for _, empty := range []bool{true, false} {
 		r := newMoveRun(t)
-		r.starts = false
-		r.onWait = func() error { return errors.New("no processes") }
-		if _, err := r.move(t, false); err != nil {
+		r.status = "busy"
+		if _, err := r.move(t, true); err != nil {
 			t.Fatal(err)
 		}
-		r.onWait = nil
-		if err := r.eng.withBay("labs", r.bay.ID, func(b *manifest.Bay) error {
-			change(b.FindSurface("agent-moving"), b.FindSurface("agent"))
-			return nil
-		}); err != nil {
+		second := r.now(t).FindSurface("agent")
+		read := r.eng.processes
+		r.eng.processes = func() ([]occupant.Process, error) {
+			procs, err := read()
+			procs = slices.DeleteFunc(procs, func(p occupant.Process) bool { return empty && p.PID == 700 })
+			if third := r.now(t).FindSurface("agent"); err == nil && third.ID != second.ID {
+				procs = append(procs, claudeIn(t, r.eng, second.Tmux.PaneID, 901, claudeStart)...)
+				procs[len(procs)-1].Comm = "codex"
+			}
+			return procs, err
+		}
+		_, err := r.move(t, true)
+		bay := r.now(t)
+		old := bay.FindSurfaceByID(r.old.ID)
+		if !empty {
+			if err == nil || !strings.Contains(err.Error(), "part of a move") || len(bay.Surfaces) != len(r.bay.Surfaces)+1 {
+				t.Errorf("a move beside a session that runs: %v", err)
+			}
+			continue
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
-		after, err := finish(t, r.eng, r.bay.ID)
-		if err != nil || len(*r.kills) != 0 || len(after.Surfaces) != len(r.bay.Surfaces)+1 {
-			t.Errorf("%s: %v, killed %v, surfaces %+v", name, err, *r.kills, after.Surfaces)
+		third := bay.FindSurface("agent")
+		if third.ID == second.ID || old == nil || old.CarriedOn.Surface != third.ID {
+			t.Errorf("surfaces = %+v, want the first pane to wait for the third", bay.Surfaces)
 		}
+	}
+}
+
+// When the pane that has the work last is closed, the name goes back to the
+// pane that had the work before it, and not to the first one.
+func TestFinishMove_ChainGivesNameToLast(t *testing.T) {
+	r := newMoveRun(t)
+	r.status = "busy"
+	if _, err := r.move(t, true); err != nil {
+		t.Fatal(err)
+	}
+	var second int
+	if err := r.eng.withBay("labs", r.bay.ID, func(b *manifest.Bay) error {
+		s := b.FindSurface("agent")
+		second = s.ID
+		third := *s
+		s.Name = "agent-stopped"
+		id, err := b.AddSurface(third)
+		s = b.FindSurfaceByID(second)
+		repoint(b, second, id)
+		s.CarriedOn = &manifest.CarriedOn{Conversation: "c", Surface: id, Name: "agent"}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The third pane's program does not run, and then the pane is gone.
+	r.starts = false
+	if _, err := finish(t, r.eng, r.bay.ID); err != nil {
+		t.Fatal(err)
+	}
+	if bay := r.now(t); bay.FindSurface("agent") == nil || bay.FindSurfaceByID(second).Name != "agent-stopped" || len(*r.kills) != 0 {
+		t.Fatalf("surfaces = %+v, killed %v", bay.Surfaces, *r.kills)
+	}
+	closeSurface(t, r.eng, r.bay.ID, "agent")
+	bay, err := finish(t, r.eng, r.bay.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := bay.FindSurface("agent"); s == nil || s.ID != second {
+		t.Errorf("surfaces = %+v, want the name at the second pane", bay.Surfaces)
 	}
 }
 
