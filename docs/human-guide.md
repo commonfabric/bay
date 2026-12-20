@@ -2878,7 +2878,8 @@ The record used to be one file, `manifest.json`, with closed bays in
 `archive.json`. The first bay command that finds no older bay program
 using the same data folder moves them into the record. A program counts
 as older when it runs another bay program file, or this program's file
-as it was before it last changed. That is how a long-running `bay docket
+as it was before it last changed. A bay program whose file cannot be
+found also counts as older. That is how a long-running `bay docket
 view` shows up after bay is installed again: restart it. The move
 builds the record, reads it back, and compares it with the two files.
 It stops at any difference and keeps the files. Then it renames each

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // RealSystem reads the live machine with ps and lsof.
@@ -53,6 +54,17 @@ func ParsePS(out []byte) []Process {
 		procs = append(procs, Process{PID: pid, PPID: ppid, Start: start, Comm: strings.Join(f[7:], " ")})
 	}
 	return procs
+}
+
+// Executable is the path of the program file that the process pid runs,
+// from the system. Process.Comm can be only the name the program was
+// started by. The error is os.ErrProcessDone when the process has exited.
+func (RealSystem) Executable(pid int) (string, error) {
+	path, err := executable(pid)
+	if err != nil && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		return "", os.ErrProcessDone
+	}
+	return path, err
 }
 
 // UnixSockets lists the named unix sockets the process has open.

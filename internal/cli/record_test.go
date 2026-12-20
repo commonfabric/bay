@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,5 +75,115 @@ func TestFindOlderBayPrograms_OnlyThisDataFolder(t *testing.T) {
 	}
 	if len(names) != 0 {
 		t.Errorf("found %v", names)
+	}
+}
+
+// waitingBayEnv makes the test binary stand in for a bay program that
+// runs until its input ends.
+const waitingBayEnv = "BAY_TEST_WAITING_BAY"
+
+func runWaitingBay() {
+	if os.Getenv(waitingBayEnv) == "" {
+		return
+	}
+	fmt.Println("ready")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
+}
+
+// copyTestBinary copies the test binary to dir/bay, last changed an hour
+// ago.
+func copyTestBinary(t *testing.T, dir string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "bay")
+	if err := os.WriteFile(path, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// startBayByName has a shell start the bay in dir by its bare name,
+// through PATH, with the data home xdg.
+func startBayByName(t *testing.T, dir, xdg string) {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", "-c", "exec bay")
+	cmd.Env = append(os.Environ(), "PATH="+dir, "XDG_DATA_HOME="+xdg, waitingBayEnv+"=1")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close(); _ = cmd.Wait() })
+	if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" {
+		t.Fatalf("bay did not start: %q, %v", line, err)
+	}
+}
+
+// A bay started by its bare name is judged by the program file it runs.
+func TestBayProgramsOlderThan_StartedByName(t *testing.T) {
+	installed := copyTestBinary(t, t.TempDir())
+	other := copyTestBinary(t, t.TempDir())
+	tests := []struct {
+		name   string
+		start  string
+		change func(t *testing.T)
+		want   string
+	}{
+		{name: "this program file", start: installed},
+		{name: "another program file", start: other, want: "another program file"},
+		{name: "a file changed since the start", start: installed, want: "an older build",
+			change: func(t *testing.T) {
+				later := time.Now().Add(time.Minute)
+				if err := os.Chtimes(installed, later, later); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{name: "a removed file", start: other, want: "pid ",
+			change: func(t *testing.T) {
+				if err := os.Remove(other); err != nil {
+					t.Fatal(err)
+				}
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			xdg := t.TempDir()
+			startBayByName(t, filepath.Dir(tt.start), xdg)
+			if tt.change != nil {
+				tt.change(t)
+			}
+			names, err := bayProgramsOlderThan(installed, filepath.Join(xdg, "bay"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("found %q", names)
+			if tt.want == "" {
+				if len(names) != 0 {
+					t.Errorf("found %q, want none", names)
+				}
+				return
+			}
+			if len(names) != 1 || !strings.Contains(names[0], tt.want) {
+				t.Errorf("found %q, want one with %q", names, tt.want)
+			}
+		})
 	}
 }
