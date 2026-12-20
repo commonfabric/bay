@@ -14,7 +14,6 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/quota"
 	"github.com/commonfabric/bay/internal/running"
-	"github.com/commonfabric/bay/internal/transcript"
 	"github.com/spf13/cobra"
 )
 
@@ -30,11 +29,21 @@ at a limit notice.
 
 On-screen and front items are recommended for migration in priority group
 order (core, tooling, other from load-gate's shares.json), preferring
-another login of the same program before fallback_agents. Back and other
-non-front items are marked to pause until reset so they do not exhaust
-alternate logins. Recommendations are grouped by parent area so one
-consolidated notice can escalate up the docket tree instead of every
-session asking separately.`,
+another login of the same program before the fallback_agents of the pane's
+dock. Back and other non-front items are marked to pause until reset so
+they do not exhaust alternate logins.
+
+The plan sends a login one pane for each 10% of its quota left below 90%,
+rounded up: 5 panes at 40% used, and 1 at 85%. The panes get the room in
+priority order, and a pane for which no login has room waits. The panes
+that a login already has are not counted.
+
+A Codex pane counts as stopped at its limit only when its own session file
+says so.
+
+Recommendations are grouped by parent area, the area with the most urgent
+action first, so one consolidated notice can escalate up the docket tree
+instead of every session asking separately.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			eng, err := newEngine()
@@ -121,13 +130,6 @@ func buildLiveQuotaPlan(eng *engine.Engine, store quota.Store, sharesPath string
 					runAgent = p.Agent
 				}
 				login := surfaceLogin(eng.Config, program, s, runAgent)
-				atLimit := false
-				if runAgent != nil && runAgent.Program == running.Claude && runAgent.File != "" {
-					if lim := transcript.LastLimit(runAgent.File, now); lim.Holds(now) && lim.Kind != "" &&
-						(s.CarriedAt == 0 || !lim.At.Before(time.Unix(s.CarriedAt, 0))) {
-						atLimit = true
-					}
-				}
 				paneID := ""
 				if s.Tmux != nil {
 					paneID = s.Tmux.PaneID
@@ -145,24 +147,17 @@ func buildLiveQuotaPlan(eng *engine.Engine, store quota.Store, sharesPath string
 					Agent:      agent,
 					Program:    program,
 					Login:      login,
-					AtLimit:    atLimit,
+					AtLimit:    engine.StoppedAtLimit(runAgent, &s, now),
+					Fallbacks:  eng.FallbackAgents(dock.Name, agent, true),
 				})
 			}
 		}
-	}
-
-	dockName, _ := resolveCurrentDock(eng)
-	primary := eng.DefaultAgent(dockName)
-	var fallbacks []quota.FallbackAgent
-	for _, fb := range eng.Config.ResolvedFallbackAgents(dockName, primary) {
-		fallbacks = append(fallbacks, quota.FallbackAgent{Agent: fb, Program: eng.Config.AgentProgram(fb)})
 	}
 
 	plan := quota.BuildPlan(quota.PlanInput{
 		Panes:      panes,
 		Candidates: cands,
 		Readings:   stored,
-		Fallbacks:  fallbacks,
 		Threshold:  threshold,
 		Now:        now,
 	})

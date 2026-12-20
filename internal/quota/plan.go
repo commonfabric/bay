@@ -1,10 +1,13 @@
 package quota
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -130,6 +133,9 @@ type PaneInfo struct {
 	Program    string
 	Login      string
 	AtLimit    bool // true if the pane's transcript currently ends in a limit notice
+	// Fallbacks are the agents of other programs that the pane's work may
+	// go to, in order.
+	Fallbacks []FallbackAgent `json:"-"`
 }
 
 // FallbackAgent pairs an alternate agent name with its underlying program.
@@ -144,7 +150,6 @@ type PlanInput struct {
 	Panes      []PaneInfo
 	Candidates []Candidate
 	Readings   map[string]Reading
-	Fallbacks  []FallbackAgent
 	Threshold  float64
 	Now        time.Time
 }
@@ -183,11 +188,22 @@ type Plan struct {
 	Escalations []AreaEscalation `json:"escalations"`
 }
 
+// PercentPerPane is the share of a login's quota that BuildPlan sets aside
+// for each pane it sends there.
+const PercentPerPane = 10.0
+
+// paneRoom is how many panes a plan may send to a login with used percent
+// used: one for each PercentPerPane left below FullAt, rounded up.
+func paneRoom(used float64) int {
+	return max(0, int(math.Ceil((FullAt-used)/PercentPerPane)))
+}
+
 // BuildPlan computes which running panes sit on logins at or above
 // Threshold (or stopped at a limit notice), orders migrations by priority
 // (on-screen first, then front items by group share), pauses non-front
 // work until reset, prefers same-program logins before fallback agents,
-// and groups consolidated escalations by owning area.
+// sends each login only as many panes as paneRoom gives it, and groups
+// consolidated escalations by owning area, most urgent first.
 func BuildPlan(in PlanInput) Plan {
 	now := in.Now
 	if now.IsZero() {
@@ -215,18 +231,13 @@ func BuildPlan(in PlanInput) Plan {
 	sort.Slice(lowLogins, func(i, j int) bool { return lowLogins[i].Login < lowLogins[j].Login })
 
 	var actions []PlannedAction
-	for _, p := range in.Panes {
+	assigned := map[string]int{}
+	for _, p := range byPriority(in.Panes) {
 		r, isLow := lowByLogin[p.Login]
 		if !isLow && !p.AtLimit {
 			continue
 		}
-		tier := 2
-		switch {
-		case p.OnScreen:
-			tier = 0
-		case p.Level == "front":
-			tier = 1
-		}
+		tier := p.tier()
 		used := r.UsedAt(now)
 		if p.AtLimit && used < 100 {
 			used = 100
@@ -252,7 +263,13 @@ func BuildPlan(in PlanInput) Plan {
 		// Eligible to migrate: prefer another login of the same program under
 		// FullAt, then fall back to alternate programs in Fallbacks order.
 		needsForce := !p.AtLimit && used < FullAt
-		if dest, ok := pickSameProgramTarget(p, in.Candidates, in.Readings, now); ok {
+		full := false
+		pick := func(program string) (Candidate, bool) {
+			dest, under, ok := pickLogin(program, p.Login, assigned, in.Candidates, in.Readings, now)
+			full = full || (under && !ok)
+			return dest, ok
+		}
+		if dest, ok := pick(p.Program); ok {
 			act.Action = "migrate"
 			act.TargetAgent = p.Agent
 			act.TargetProgram = p.Program
@@ -266,39 +283,34 @@ func BuildPlan(in PlanInput) Plan {
 				act.Reason = "same-program login has quota below 90%"
 				act.Command = formatMoveCommand(p, "", dest.Account, p.Program == "claude", needsForce)
 			}
-		} else if fb, dest, ok := pickFallbackTarget(p, in.Fallbacks, in.Candidates, in.Readings, now); ok {
+		} else if fb, dest, ok := pickFallback(p.Fallbacks, pick); ok {
 			act.Action = "migrate"
 			act.TargetAgent = fb.Agent
 			act.TargetProgram = fb.Program
 			act.TargetAccount = dest.Account
 			act.TargetLogin = dest.Login
 			act.SameProgram = false
-			act.Reason = fmt.Sprintf("all %s logins are at 90%%+; fall back to %s", p.Program, fb.Agent)
+			act.Reason = fmt.Sprintf("no other %s login has room below 90%%; fall back to %s", p.Program, fb.Agent)
 			act.Command = formatMoveCommand(p, fb.Agent, dest.Account, false, needsForce)
 		} else {
 			act.Action = "wait"
 			act.Reason = "no alternate login or fallback agent has quota below 90%"
+			if full {
+				act.Reason = "the plan already sends every login below 90% as many panes as it has room for"
+			}
+		}
+		if act.Action == "migrate" {
+			assigned[act.TargetLogin]++
 		}
 		actions = append(actions, act)
 	}
 
 	sort.SliceStable(actions, func(i, j int) bool {
-		ai, aj := actions[i], actions[j]
-		if actionOrder(ai.Action) != actionOrder(aj.Action) {
-			return actionOrder(ai.Action) < actionOrder(aj.Action)
-		}
-		if ai.Tier != aj.Tier {
-			return ai.Tier < aj.Tier
-		}
-		if ai.Pane.GroupShare != aj.Pane.GroupShare {
-			return ai.Pane.GroupShare > aj.Pane.GroupShare
-		}
-		if ai.Pane.Item != aj.Pane.Item {
-			return ai.Pane.Item < aj.Pane.Item
-		}
-		return ai.Pane.Dock+"/"+ai.Pane.BayID+":"+ai.Pane.Surface < aj.Pane.Dock+"/"+aj.Pane.BayID+":"+aj.Pane.Surface
+		return actionOrder(actions[i].Action) < actionOrder(actions[j].Action)
 	})
 
+	// Actions are in order of urgency, so the areas, in the order that their
+	// first actions come, are too.
 	byArea := map[string]*AreaEscalation{}
 	var areaOrder []string
 	for _, a := range actions {
@@ -321,7 +333,6 @@ func BuildPlan(in PlanInput) Plan {
 			esc.Pause = append(esc.Pause, a)
 		}
 	}
-	sort.Strings(areaOrder)
 	escalations := make([]AreaEscalation, 0, len(areaOrder))
 	for _, area := range areaOrder {
 		escalations = append(escalations, *byArea[area])
@@ -346,48 +357,61 @@ func actionOrder(a string) int {
 	}
 }
 
-func pickSameProgramTarget(p PaneInfo, cands []Candidate, readings map[string]Reading, now time.Time) (Candidate, bool) {
-	best := -1
-	for i, c := range cands {
-		if c.Program != p.Program || c.Login == p.Login {
-			continue
-		}
-		r, ok := readings[c.Login]
-		if !ok || r.UsedAt(now) >= FullAt {
-			continue
-		}
-		if best < 0 || better(r, readings[cands[best].Login], now) {
-			best = i
-		}
+// tier is the pane's priority: 0 on screen, 1 front, 2 other.
+func (p PaneInfo) tier() int {
+	switch {
+	case p.OnScreen:
+		return 0
+	case p.Level == "front":
+		return 1
 	}
-	if best < 0 {
-		return Candidate{}, false
-	}
-	return cands[best], true
+	return 2
 }
 
-func pickFallbackTarget(p PaneInfo, fallbacks []FallbackAgent, cands []Candidate, readings map[string]Reading, now time.Time) (FallbackAgent, Candidate, bool) {
-	seen := map[string]bool{p.Program: true}
-	for _, fb := range fallbacks {
-		if fb.Program == "" || seen[fb.Program] {
+// byPriority returns panes in the order that a plan gives them logins: by
+// tier, then by group share, then by name.
+func byPriority(panes []PaneInfo) []PaneInfo {
+	out := slices.Clone(panes)
+	slices.SortStableFunc(out, func(a, b PaneInfo) int {
+		return cmp.Or(
+			cmp.Compare(a.tier(), b.tier()),
+			cmp.Compare(b.GroupShare, a.GroupShare),
+			cmp.Compare(a.Item, b.Item),
+			cmp.Compare(a.Dock+"/"+a.BayID+":"+a.Surface, b.Dock+"/"+b.BayID+":"+b.Surface),
+		)
+	})
+	return out
+}
+
+// pickLogin is the best login of program that is below FullAt, is not the
+// login current, and has room for a pane beside those assigned to it. under
+// reports whether any other login is below FullAt, with room or not.
+func pickLogin(program, current string, assigned map[string]int, cands []Candidate, readings map[string]Reading, now time.Time) (best Candidate, under, ok bool) {
+	for _, c := range cands {
+		if c.Program != program || c.Login == current {
 			continue
 		}
-		seen[fb.Program] = true
-		best := -1
-		for i, c := range cands {
-			if c.Program != fb.Program {
-				continue
-			}
-			r, ok := readings[c.Login]
-			if !ok || r.UsedAt(now) >= FullAt {
-				continue
-			}
-			if best < 0 || better(r, readings[cands[best].Login], now) {
-				best = i
-			}
+		r, have := readings[c.Login]
+		if !have || r.UsedAt(now) >= FullAt {
+			continue
 		}
-		if best >= 0 {
-			return fb, cands[best], true
+		under = true
+		if assigned[c.Login] >= paneRoom(r.UsedAt(now)) {
+			continue
+		}
+		if !ok || better(r, readings[best.Login], now) {
+			best, ok = c, true
+		}
+	}
+	return best, under, ok
+}
+
+// pickFallback is the first of fallbacks for whose program pick finds a
+// login, and that login.
+func pickFallback(fallbacks []FallbackAgent, pick func(program string) (Candidate, bool)) (FallbackAgent, Candidate, bool) {
+	for _, fb := range fallbacks {
+		if dest, ok := pick(fb.Program); ok {
+			return fb, dest, true
 		}
 	}
 	return FallbackAgent{}, Candidate{}, false

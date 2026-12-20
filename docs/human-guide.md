@@ -937,8 +937,15 @@ missing readings. `bay quota plan` inspects running panes on logins at
 or above 90% used (or stopped at a limit notice), orders migrations for
 on-screen and front items by priority group (`core`, `tooling`, `other`
 from load-gate's `shares.json`), marks non-front sessions to pause until
-reset, and groups consolidated summaries by parent area (`--notify`
-delivers one notice per owning area session).
+reset, and groups consolidated summaries by parent area, the area with the
+most urgent action first (`--notify` delivers one notice per owning area
+session). A pane goes to another login of its program, then to the
+`fallback_agents` of its own dock. The plan sends a login one pane for
+each 10% of its quota left below 90%, rounded up: 5 panes at 40% used, and
+1 at 85%. The panes get the room in priority order, and a pane for which no
+login has room waits. The panes that a login already has are not counted. A
+Codex pane counts as stopped at its limit only when its own session file
+says so.
 
 `bay sf move [surface] [--agent <agent>] [--account <account>] [--fresh] [--force]`
 moves the work of an agent pane to another login or agent program,

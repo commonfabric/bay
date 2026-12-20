@@ -1617,10 +1617,16 @@ notice. Recommends migrating on-screen and `front` items in priority
 group order (`core`, `tooling`, `other` from `~/.local/share/load-sampler/shares.json`),
 preferring another login of the same program (`bay sf carry-on` for a
 Claude pane stopped at its limit, or `bay sf move ... --fresh` when
-below the limit) before `fallback_agents`, and marks non-front (`back`,
-`paused`, `idea`, or unlinked) sessions to pause until reset. Groups
-consolidated summaries by parent area; with `--notify`, sends one short
-notice to each owning area's running session.
+below the limit) before the `fallback_agents` of the pane's dock, and
+marks non-front (`back`, `paused`, `idea`, or unlinked) sessions to pause
+until reset. Groups
+consolidated summaries by parent area, in order of their most urgent
+action, as in `actions`. The plan sends a login one pane for each 10% of
+its quota left below 90%, rounded up (5 panes at 40% used, 1 at 85%), in
+priority order; a pane for which no login has room waits. The panes that a
+login already has are not counted. A Codex pane counts as stopped at its
+limit only when its own session file says so. With `--notify`, sends one
+short notice to each owning area's running session.
 
 #### `bay edit [bay] [--dock] [--editor CMD] [--window|--split h|v]`
 

@@ -648,6 +648,7 @@ func paneInList(list *running.List, dock string, bay *manifest.Bay, s *manifest.
 // --force: for Claude it reads the fresh running list's Status and limitOf
 // (ignoring tmux bells and @bay-waiting marks, which fail both ways); for
 // other programs without a session Status it falls back to tmux waiting state.
+// atLimit is that of StoppedAtLimit.
 func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifest.Surface, program string, list *running.List, now time.Time) (atLimit bool, err error) {
 	if program == "claude" {
 		if list == nil {
@@ -674,7 +675,8 @@ func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifes
 		}
 		return false, fmt.Errorf("surface %q is not known to be idle (Claude status %q); wait for its turn to finish or give --force", s.Name, p.Agent.Status)
 	}
-	if p := paneInList(list, dock, bay, s); p != nil && p.Agent == nil {
+	p := paneInList(list, dock, bay, s)
+	if p != nil && p.Agent == nil {
 		return false, nil
 	}
 	waiting, err := e.Tmux.WaitingOrBellPaneIDs(dock)
@@ -684,7 +686,7 @@ func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifes
 	if !waiting[s.Tmux.PaneID] {
 		return false, fmt.Errorf("surface %q appears to be mid-turn (not waiting for input); wait for its turn to finish or give --force", s.Name)
 	}
-	return false, nil
+	return p != nil && StoppedAtLimit(p.Agent, s, now), nil
 }
 
 // agentCommandName returns the executable base name for agentName, as
@@ -787,16 +789,13 @@ func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, 
 		if account, ok := e.otherLogin(fromProgram, fromLogin, now); ok {
 			return fromAgent, account, nil
 		}
-		for _, fb := range e.Config.ResolvedFallbackAgents(dockName, fromAgent) {
-			if !e.takesPrompt(fb) {
-				continue
-			}
-			cands := LoginCandidates(e.Config, e.Config.AgentProgram(fb))
+		for _, fb := range e.FallbackAgents(dockName, fromAgent, true) {
+			cands := LoginCandidates(e.Config, fb.Program)
 			if len(cands) == 0 {
 				continue
 			}
 			if ch, ok := e.Logins.Choose(context.Background(), cands); ok && ch.Reading.UsedAt(now) < quota.FullAt {
-				return fb, ch.Account, nil
+				return fb.Agent, ch.Account, nil
 			}
 		}
 	}

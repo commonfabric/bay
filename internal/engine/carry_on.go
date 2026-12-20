@@ -585,6 +585,16 @@ func limitOf(a *running.Agent, s *manifest.Surface, now time.Time) *transcript.L
 	return limit
 }
 
+// StoppedAtLimit reports whether a, the agent in surface s, is stopped at a
+// usage limit that still holds: a Claude as limitOf says, and a Codex whose
+// own session file says so. It is false for other programs.
+func StoppedAtLimit(a *running.Agent, s *manifest.Surface, now time.Time) bool {
+	if a != nil && a.Program == running.Codex {
+		return transcript.LastCodexLimit(ownConversation(a), now).Holds(now)
+	}
+	return limitOf(a, s, now) != nil
+}
+
 // errNoLogin means that no other login can take a conversation over now.
 var errNoLogin = errors.New("no login to carry on under")
 
