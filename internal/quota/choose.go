@@ -49,8 +49,10 @@ type Chooser struct {
 
 // Choose returns the login to start under: of the logins less than FullAt
 // used, the one whose weekly quota resets soonest; when every login is at
-// least that full, the one least used. A login with no reading, even after
-// asking it, is not chosen. ok is false when no candidate has a reading.
+// least that full, the one least used. A login whose reading no longer says
+// how much is used is chosen before a full one only, so that its agent gives
+// a new reading. A login with no reading, even after asking it, is not
+// chosen. ok is false when no candidate has a reading.
 func (c Chooser) Choose(ctx context.Context, cands []Candidate) (Choice, bool) {
 	now := time.Now()
 	if c.Now != nil {
@@ -117,11 +119,12 @@ func (c Chooser) Choose(ctx context.Context, cands []Candidate) (Choice, bool) {
 // better reports whether login reading a is to be chosen over b.
 func better(a, b Reading, now time.Time) bool {
 	ua, ub := a.UsedAt(now), b.UsedAt(now)
-	fa, fb := ua >= FullAt, ub >= FullAt
+	roomA, roomB := a.HasRoom(now), b.HasRoom(now)
 	switch {
-	case fa != fb:
-		return !fa
-	case fa:
+	case roomA != roomB:
+		return roomA
+	case !roomA:
+		// A login whose use is not known counts as 0 here, before a full one.
 		return ua < ub
 	}
 	ra, rb := a.NextReset(now), b.NextReset(now)

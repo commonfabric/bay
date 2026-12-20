@@ -36,10 +36,11 @@ they do not exhaust alternate logins.
 The plan sends a login one pane for each 10% of its quota left below 90%,
 rounded up: 5 panes at 40% used, and 1 at 85%. The panes get the room in
 priority order, and a pane for which no login has room waits. The panes
-that a login already has are not counted.
+that a login already has are not counted. The plan sends nothing to a login
+that a pane shows to be at a usage limit, nor to one whose use is not known.
 
 A Codex pane counts as stopped at its limit only when its own session file
-says so.
+says so: until the limit resets, or for a day when the file gives no reset.
 
 Recommendations are grouped by parent area, the area with the most urgent
 action first, so one consolidated notice can escalate up the docket tree
@@ -99,8 +100,20 @@ func buildLiveQuotaPlan(eng *engine.Engine, store quota.Store, sharesPath string
 	}
 
 	var cands []quota.Candidate
+	excluded := eng.LimitedLogins(runningList, now, m)
 	for _, program := range config.KnownQuotaPrograms {
-		cands = append(cands, engine.LoginCandidates(eng.Config, program)...)
+		for _, c := range engine.LoginCandidates(eng.Config, program) {
+			// The command that the plan prints names the login it chose. A
+			// login that no account can name is not chosen.
+			if c.Account == "" {
+				name, ok := eng.Config.DefaultAccountName(program)
+				if !ok {
+					excluded[c.Login] = true
+				}
+				c.Account = name
+			}
+			cands = append(cands, c)
+		}
 	}
 
 	var panes []quota.PaneInfo
@@ -158,6 +171,7 @@ func buildLiveQuotaPlan(eng *engine.Engine, store quota.Store, sharesPath string
 		Panes:      panes,
 		Candidates: cands,
 		Readings:   stored,
+		Excluded:   excluded,
 		Threshold:  threshold,
 		Now:        now,
 	})

@@ -67,7 +67,12 @@ first agent in fallback_agents with a login under 90% used.
 Readings come from Claude's status line (bay quota statusline) or a
 one-message request, from Codex's newest session file, and from
 agy usage --json. --refresh updates stale or missing readings now;
-without it, bay quota shows the stored readings only.`,
+without it, bay quota shows the stored readings only.
+
+A Codex login that its workspace stops, with no credits left or at its
+usage limit, counts as full for a day after Codex wrote so. Then its use is
+not known: bay starts an agent there only when no login is known to be
+under 90% used.`,
 		GroupID: "infra",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -97,7 +102,7 @@ without it, bay quota shows the stored readings only.`,
 			dockName, _ := resolveCurrentDock(eng)
 			chosenAgent, chosenLogin := pickDefaultForDisplay(eng, dockName, summaries, now)
 			if asJSON {
-				return writeQuotaJSON(cmd.OutOrStdout(), summaries, chosenAgent, chosenLogin)
+				return writeQuotaJSON(cmd.OutOrStdout(), summaries, chosenAgent, chosenLogin, now)
 			}
 			writeQuotaText(cmd.OutOrStdout(), summaries, chosenAgent, chosenLogin, now)
 			return nil
@@ -121,11 +126,11 @@ func pickDefaultForDisplay(eng *engine.Engine, dockName string, summaries []prog
 	if !havePrimary || !ps.HasChoice {
 		return "", ""
 	}
-	if ps.Choice.Reading.UsedAt(now) < quota.FullAt {
+	if ps.Choice.Reading.HasRoom(now) {
 		return primary, ps.Choice.Login
 	}
 	for _, fb := range eng.FallbackAgents(dockName, primary, false) {
-		if fs, ok := byProgram[fb.Program]; ok && fs.HasChoice && fs.Choice.Reading.UsedAt(now) < quota.FullAt {
+		if fs, ok := byProgram[fb.Program]; ok && fs.HasChoice && fs.Choice.Reading.HasRoom(now) {
 			return fb.Agent, fs.Choice.Login
 		}
 	}
@@ -152,13 +157,22 @@ func writeQuotaText(w io.Writer, summaries []programQuotaSummary, chosenAgent, c
 				fmt.Fprintf(w, "%s %-11s %-12s %-34s no reading\n", mark, s.Program, name, c.Login)
 				continue
 			}
+			read := fmt.Sprintf("read %s ago (%s)", now.Sub(r.ReadAt).Round(time.Minute), r.Source)
+			if r.Stop != nil {
+				state, until := "100% used ", "counts as full until"
+				if !r.Known(now) {
+					state, until = "not known ", "counted as full until"
+				}
+				fmt.Fprintf(w, "%s %-11s %-12s %-34s %s %s; %s %s  %s\n", mark, s.Program, name, c.Login, state,
+					r.Stop.Reason, until, r.Stop.Until.Local().Format("Mon Jan 2 15:04"), read)
+				continue
+			}
 			reset := "-"
 			if rt := r.NextReset(now); !rt.IsZero() {
 				reset = rt.Local().Format("Mon Jan 2 15:04")
 			}
-			fmt.Fprintf(w, "%s %-11s %-12s %-34s %3.0f%% used  resets %-16s  read %s ago (%s)\n",
-				mark, s.Program, name, c.Login, r.UsedAt(now), reset,
-				now.Sub(r.ReadAt).Round(time.Minute), r.Source)
+			fmt.Fprintf(w, "%s %-11s %-12s %-34s %3.0f%% used  resets %-16s  %s\n",
+				mark, s.Program, name, c.Login, r.UsedAt(now), reset, read)
 		}
 	}
 	if chosenAgent != "" {
@@ -166,12 +180,13 @@ func writeQuotaText(w io.Writer, summaries []programQuotaSummary, chosenAgent, c
 	}
 }
 
-func writeQuotaJSON(w io.Writer, summaries []programQuotaSummary, chosenAgent, chosenLogin string) error {
+func writeQuotaJSON(w io.Writer, summaries []programQuotaSummary, chosenAgent, chosenLogin string, now time.Time) error {
 	type login struct {
 		Program string         `json:"program"`
 		Account string         `json:"account"`
 		Login   string         `json:"login"`
 		Reading *quota.Reading `json:"reading,omitempty"`
+		Stop    *quota.Stop    `json:"stop,omitempty"`
 		Chosen  bool           `json:"chosen"`
 	}
 	out := struct {
@@ -190,7 +205,10 @@ func writeQuotaJSON(w io.Writer, summaries []programQuotaSummary, chosenAgent, c
 				Chosen:  chosenLogin != "" && c.Login == chosenLogin,
 			}
 			if r, have := s.Choice.Readings[c.Login]; have {
-				l.Reading = &r
+				l.Stop, r.Stop = r.Stop, nil
+				if l.Stop == nil || now.Before(l.Stop.Until) {
+					l.Reading = &r
+				}
 			}
 			out.Logins = append(out.Logins, l)
 		}

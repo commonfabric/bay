@@ -742,7 +742,7 @@ func (e *Engine) otherLogin(program, login string, now time.Time) (account strin
 		return "", false
 	}
 	ch, ok := e.Logins.Choose(context.Background(), others)
-	if !ok || ch.Reading.UsedAt(now) >= quota.FullAt {
+	if !ok || !ch.Reading.HasRoom(now) {
 		return "", false
 	}
 	return ch.Account, true
@@ -751,8 +751,12 @@ func (e *Engine) otherLogin(program, login string, now time.Time) (account strin
 // resolveMoveTarget is the agent and account that a pane's work moves to.
 // It never returns the program and login that the pane already runs.
 func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, reqAgent, reqAccount string, now time.Time) (string, string, error) {
+	toProgram := fromProgram
+	if reqAgent != "" {
+		toProgram = e.Config.AgentProgram(reqAgent)
+	}
 	if reqAccount != "" {
-		if prog, dir, ok := e.Config.AccountFolder(reqAccount); ok && prog == fromProgram && filepath.Clean(dir) == filepath.Clean(fromLogin) {
+		if prog, dir, ok := e.Config.AccountLogin(reqAccount, toProgram); ok && prog == fromProgram && filepath.Clean(dir) == filepath.Clean(fromLogin) {
 			return "", "", fmt.Errorf("the pane already runs under account %q; give another --account, or --agent for another program", reqAccount)
 		}
 	}
@@ -763,7 +767,7 @@ func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, 
 		account := reqAccount
 		switch {
 		case account != "":
-		case e.Config.AgentProgram(reqAgent) == fromProgram:
+		case toProgram == fromProgram:
 			var ok bool
 			if account, ok = e.otherLogin(fromProgram, fromLogin, now); !ok {
 				return "", "", fmt.Errorf("no other %s login with quota below %.0f%% found; give --account, or --agent for another program", fromProgram, quota.FullAt)
@@ -774,7 +778,7 @@ func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, 
 		return reqAgent, account, nil
 	}
 	if reqAccount != "" {
-		prog, _, ok := e.Config.AccountFolder(reqAccount)
+		prog, _, ok := e.Config.AccountLogin(reqAccount, toProgram)
 		if !ok {
 			return "", "", fmt.Errorf("account %q is not configured; add [accounts.%s] to the config", reqAccount, reqAccount)
 		}
@@ -794,7 +798,7 @@ func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, 
 			if len(cands) == 0 {
 				continue
 			}
-			if ch, ok := e.Logins.Choose(context.Background(), cands); ok && ch.Reading.UsedAt(now) < quota.FullAt {
+			if ch, ok := e.Logins.Choose(context.Background(), cands); ok && ch.Reading.HasRoom(now) {
 				return fb.Agent, ch.Account, nil
 			}
 		}

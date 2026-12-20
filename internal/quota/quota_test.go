@@ -589,3 +589,75 @@ func TestParseAntigravityUsage_KeepsWeeklyFigures(t *testing.T) {
 		t.Errorf("reading = %+v", r)
 	}
 }
+
+// A login that its workspace stops is full for a day. Then its use is not
+// known: it comes after the logins with room, and before the full ones.
+func TestWorkspaceStopEnds(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"timestamp":"` + now.Format(time.RFC3339) + `",` + strings.TrimPrefix(codexRecord("codex", "workspace_member_credits_depleted", 10, 20, now.Add(time.Hour), now.Add(48*time.Hour)), "{")
+	if err := os.WriteFile(filepath.Join(home, "sessions", "r.jsonl"), []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	end := now.Add(24 * time.Hour)
+	for _, at := range []time.Time{now, end.Add(-time.Second), end, end.AddDate(0, 0, 30)} {
+		r, err := ReadCodex(home, at)
+		if err != nil || r.Stop == nil || !r.Stop.Until.Equal(end) || !strings.Contains(r.Stop.Reason, "no credits left") {
+			t.Fatalf("read at %s = %+v, %v", at, r, err)
+		}
+		holds := at.Before(end)
+		if r.Known(at) != holds || r.HasRoom(at) || (r.UsedAt(at) == 100) != holds {
+			t.Errorf("at %s: known %v, room %v, used %v", at, r.Known(at), r.HasRoom(at), r.UsedAt(at))
+		}
+	}
+
+	stopped, _ := ReadCodex(home, now)
+	after := end.Add(time.Hour)
+	if noReset := (Reading{UsedPercent: 50}); better(stopped, noReset, after) || !better(noReset, stopped, after) {
+		t.Error("a login whose use is not known came before one with room")
+	}
+	for _, tc := range []struct {
+		used float64
+		want string
+	}{{95, home}, {89, "/other"}} {
+		other := Reading{Program: "codex", Login: "/other", UsedPercent: tc.used, ResetsAt: after.Add(48 * time.Hour), ReadAt: after}
+		c := chooser(t, []Reading{other, stopped}, nil)
+		c.Now = func() time.Time { return after }
+		if ch, ok := c.Choose(context.Background(), []Candidate{{Login: "/other"}, {Login: home}}); !ok || ch.Login != tc.want {
+			t.Errorf("with the other login at %v%%: chose %q, want %q", tc.used, ch.Login, tc.want)
+		}
+		plan := BuildPlan(PlanInput{
+			Panes:      []PaneInfo{{Level: "front", Program: "codex", Login: "/full", AtLimit: true}},
+			Candidates: []Candidate{{Program: "codex", Login: home}},
+			Readings:   map[string]Reading{home: stopped},
+			Now:        after,
+		})
+		if plan.Actions[0].Action != "wait" || len(plan.LowLogins) != 0 {
+			t.Errorf("plan = %+v; want no move to a login whose use is not known", plan)
+		}
+	}
+}
+
+// A file of readings written before readings had a stop is read, and the
+// same record read again adds the stop to it.
+func TestStoreAddsStopToEarlierReading(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "quota.json")}
+	old := `{"logins":[{"program":"codex","login":"/c","used_percent":100,"resets_at":"0001-01-01T00:00:00Z","read_at":"` + now.Format(time.RFC3339) + `","source":"session"}]}`
+	if err := os.WriteFile(s.Path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.Load()
+	if err != nil || all["/c"].UsedAt(now) != 100 {
+		t.Fatalf("old file = %+v, %v", all, err)
+	}
+	r := all["/c"]
+	r.Stop = &Stop{Reason: "why", Until: now.Add(time.Hour)}
+	if err := s.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.Load(); err != nil || all["/c"].Stop == nil || !all["/c"].Stop.Until.Equal(r.Stop.Until) {
+		t.Errorf("saved again = %+v, %v", all["/c"], err)
+	}
+}

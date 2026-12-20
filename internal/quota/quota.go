@@ -38,6 +38,15 @@ type Reading struct {
 	// the weekly figures, which apply once the shorter window has reset. It
 	// is empty when they are not known.
 	Weekly *Window `json:"weekly,omitempty"`
+	// Stop is set when the login is stopped by something other than a quota
+	// window, so that nothing says when it ends. UsedPercent is then 100.
+	Stop *Stop `json:"stop,omitempty"`
+}
+
+// Stop is why a login counts as full, and until when bay takes it to be so.
+type Stop struct {
+	Reason string    `json:"reason"`
+	Until  time.Time `json:"until"`
 }
 
 // Window is the share of one quota window used, and when it resets.
@@ -50,6 +59,9 @@ type Window struct {
 // resets, then the weekly one. Once the week has reset, nothing is used,
 // and the next reset counts on from the last one by weeks.
 func (r Reading) at(now time.Time) Window {
+	if !r.Known(now) {
+		return Window{}
+	}
 	passed := func(t time.Time) bool { return !t.IsZero() && !now.Before(t) }
 	w := Window{UsedPercent: r.UsedPercent, ResetsAt: r.ResetsAt}
 	if r.Weekly != nil && passed(w.ResetsAt) {
@@ -62,7 +74,18 @@ func (r Reading) at(now time.Time) Window {
 	return w
 }
 
-// UsedAt is the share used at now.
+// Known reports whether the reading still says how much is used at now. It
+// does not once its Stop has ended.
+func (r Reading) Known(now time.Time) bool {
+	return r.Stop == nil || now.Before(r.Stop.Until)
+}
+
+// HasRoom reports whether the login is known to be below FullAt at now.
+func (r Reading) HasRoom(now time.Time) bool {
+	return r.Known(now) && r.UsedAt(now) < FullAt
+}
+
+// UsedAt is the share used at now. It is 0 when that is not Known.
 func (r Reading) UsedAt(now time.Time) float64 { return r.at(now).UsedPercent }
 
 // NextReset is the first reset after now. It is zero when it is not known.
@@ -129,7 +152,7 @@ func (s Store) Save(r Reading) error {
 			if r.Source == "statusline" && newer(old, r) {
 				return nil
 			}
-			if old.UsedPercent == r.UsedPercent && old.ResetsAt.Equal(r.ResetsAt) && r.ReadAt.Sub(old.ReadAt) < unchangedWrite {
+			if old.UsedPercent == r.UsedPercent && old.ResetsAt.Equal(r.ResetsAt) && (old.Stop == nil) == (r.Stop == nil) && r.ReadAt.Sub(old.ReadAt) < unchangedWrite {
 				return nil
 			}
 		}

@@ -17,6 +17,10 @@ type AccountConfig struct {
 	ConfigDir string `toml:"config_dir"`
 }
 
+// DefaultAccount names the login in a program's own default folder, unless
+// the config has an account of that name.
+const DefaultAccount = "default"
+
 // accountPrograms lists, for each program that has logins, the variable
 // that names a login's folder and the folder the program uses when the
 // variable is unset.
@@ -59,13 +63,16 @@ func (c *Config) AgentProgram(agentName string) string {
 // to be left unset: Claude started with CLAUDE_CONFIG_DIR set to ~/.claude
 // does not find the login kept there. It is an error when the account is
 // not configured, is for another program than the agent runs, or its
-// folder does not exist.
+// folder does not exist. DefaultAccount needs no configuration.
 func (c *Config) AccountEnv(accountName, agentName string) (key, value string, err error) {
+	program := c.AgentProgram(agentName)
 	account, ok := c.Accounts[accountName]
+	if own, known := accountPrograms[program]; !ok && known && accountName == DefaultAccount {
+		account, ok = AccountConfig{Program: program, ConfigDir: own.defaultDir}, true
+	}
 	if !ok {
 		return "", "", fmt.Errorf("account %q is not configured; add [accounts.%s] to the config", accountName, accountName)
 	}
-	program := c.AgentProgram(agentName)
 	if program != account.Program {
 		return "", "", fmt.Errorf("account %q is a %s login, and agent %q runs %q", accountName, account.Program, agentName, program)
 	}
@@ -114,6 +121,28 @@ func (c *Config) AccountFolder(accountName string) (program, dir string, ok bool
 		return "", "", false
 	}
 	return a.Program, filepath.Clean(ExpandPath(a.ConfigDir)), true
+}
+
+// AccountLogin is AccountFolder for an account that an agent of the given
+// program starts under, which can be DefaultAccount.
+func (c *Config) AccountLogin(accountName, agentProgram string) (program, dir string, ok bool) {
+	if name, free := c.DefaultAccountName(agentProgram); free && name != "" && accountName == name {
+		return agentProgram, ProgramDefaultFolder(agentProgram), true
+	}
+	return c.AccountFolder(accountName)
+}
+
+// DefaultAccountName is the name that --account takes for the login in
+// program's own default folder. It is "" for a program with only that login.
+// ok is false when the config gives the name to another login.
+func (c *Config) DefaultAccountName(program string) (name string, ok bool) {
+	if _, known := accountPrograms[program]; !known {
+		return "", true
+	}
+	if _, taken := c.Accounts[DefaultAccount]; taken {
+		return "", false
+	}
+	return DefaultAccount, true
 }
 
 // ProgramDefaultFolder is the folder program keeps its login in when its

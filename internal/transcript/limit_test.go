@@ -229,12 +229,26 @@ func TestLastCodexLimit(t *testing.T) {
 		"turn ended normally": {record("codex", 100), done},
 		"another error":       {record("codex", 100), overload},
 		"error with fields":   {record("codex", 100), object},
-		"no window is full":   {record("codex", 80), stop},
-		"no record":           {noWindow, stop},
+		"turn being set up":   {noWindow, stop, `{"type":"turn_context"}`},
+		"message since":       {noWindow, stop, `{"type":"response_item","payload":{"type":"message","role":"user"}}`},
+		"stop with no time":   {record("codex", 100), strings.Replace(stop, `"timestamp":"2026-11-30T10:00:01Z",`, "", 1)},
 		"full, not stopped":   {started, record("codex", 100)},
 	} {
 		if got := LastCodexLimit(writeTranscript(t, lines...), testNow); got.Holds(testNow) {
 			t.Errorf("%s: %+v; want no limit", name, got)
+		}
+	}
+	// With no reset in the file, the limit ends a day after the stop.
+	dayAfter := time.Date(2026, 12, 1, 10, 0, 1, 0, time.UTC)
+	for name, lines := range map[string][]string{
+		"only a record with no window": {started, noWindow, stop, after},
+		"no record":                    {started, stop},
+		"no window is full":            {started, record("codex", 80), stop},
+		"the full window had reset":    {strings.Replace(record("codex", 100), fmt.Sprint(reset.Unix()), fmt.Sprint(reset.AddDate(0, 0, -7).Unix()), 1), started, stop},
+	} {
+		got := LastCodexLimit(writeTranscript(t, lines...), testNow)
+		if got == nil || !got.Until.Equal(dayAfter) || !got.Holds(testNow) || got.Holds(dayAfter) {
+			t.Errorf("%s: %+v; want a limit until %s", name, got, dayAfter)
 		}
 	}
 	if got := LastCodexLimit("", testNow); got != nil {

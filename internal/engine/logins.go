@@ -16,8 +16,8 @@ import (
 )
 
 // chooseAgentAndAccount picks the agent and login to start when no
-// --account was given. When explicitAgent is false and every login of
-// agentName's program has a reading at or above quota.FullAt, it checks
+// --account was given. When explicitAgent is false and the readings show no
+// login of agentName's program below quota.FullAt, it checks
 // the configured fallback_agents in order and uses the first one with a
 // login below quota.FullAt (skipping any that cannot take a prompt when
 // needPrompt is true). Otherwise it stays on agentName, choosing among
@@ -45,7 +45,7 @@ func (e *Engine) chooseAgentAndAccount(dockName, agentName string, explicitAgent
 		return agentName, ""
 	}
 	now := time.Now()
-	if len(fallbacks) > 0 && ch.Reading.UsedAt(now) >= quota.FullAt {
+	if len(fallbacks) > 0 && !ch.Reading.HasRoom(now) {
 		if fbAgent, fbAccount, switched := e.chooseFallback(program, fallbacks); switched {
 			return fbAgent, fbAccount
 		}
@@ -85,11 +85,11 @@ func (e *Engine) chooseFallback(primaryProgram string, fallbacks []quota.Fallbac
 			continue
 		}
 		ch, ok := e.Logins.Choose(context.Background(), cands)
-		if !ok || ch.Reading.UsedAt(now) >= quota.FullAt {
+		if !ok || !ch.Reading.HasRoom(now) {
 			continue
 		}
 		account := ch.Account
-		fmt.Fprintf(e.stderr(), "bay: all %s logins are at %.0f%%+ weekly quota; starting %s under %s (%s)\n",
+		fmt.Fprintf(e.stderr(), "bay: no %s login is known to be below %.0f%% of its quota; starting %s under %s (%s)\n",
 			primaryProgram, quota.FullAt, fb.Agent, describeLogin(account), describeReading(ch.Reading, now))
 		return fb.Agent, account, true
 	}
@@ -104,6 +104,12 @@ func describeLogin(account string) string {
 }
 
 func describeReading(r quota.Reading, now time.Time) string {
+	if !r.Known(now) {
+		return "its use is not known"
+	}
+	if r.Stop != nil {
+		return r.Stop.Reason
+	}
 	reset := r.NextReset(now)
 	if reset.IsZero() {
 		return fmt.Sprintf("%.0f%% of its quota used", r.UsedAt(now))

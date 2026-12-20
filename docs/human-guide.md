@@ -890,6 +890,8 @@ after a tmux restart, and `bay sf restore` after a close. When the
 account's folder is the program's own default (`~/.claude`, `~/.codex`),
 bay starts the agent with the variable removed, because Claude started
 with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there.
+`--account default` names that login of Claude or Codex without an entry in
+`[accounts]`; an account of yours with the name `default` takes its place.
 With no `--account`, bay chooses the login when the agent's program has
 two or more logins: the configured accounts for that program, and its
 default login (`~/.claude` or `~/.codex`) when no account names it. Of
@@ -925,7 +927,10 @@ Bay reads weekly usage across Claude, Codex, and Antigravity:
   `<codex_home>/sessions` at no cost. It uses the limit that all of the
   login's work counts against, not the separate limit of one model. A
   login whose workspace has no credits left, or is at its usage limit,
-  counts as 100% used with no known reset, until Codex writes otherwise.
+  counts as 100% used for a day after Codex wrote so, and `bay quota` says
+  why and until when. After that day its use is not known. Bay then starts
+  an agent there only when no login is known to be under 90%, and the agent
+  gives a new reading. `bay quota plan` and `bay sf move` do not choose it.
 - **Antigravity:** bay runs `agy usage --json` at no token cost.
 
 For Codex and Antigravity, a 5-hour window that is full counts while the
@@ -943,9 +948,12 @@ session). A pane goes to another login of its program, then to the
 `fallback_agents` of its own dock. The plan sends a login one pane for
 each 10% of its quota left below 90%, rounded up: 5 panes at 40% used, and
 1 at 85%. The panes get the room in priority order, and a pane for which no
-login has room waits. The panes that a login already has are not counted. A
-Codex pane counts as stopped at its limit only when its own session file
-says so.
+login has room waits. The panes that a login already has are not counted.
+The plan sends nothing to a login that a pane shows to be at a usage limit,
+as `bay sf carry-on` does, whatever its reading says. A Codex pane counts as
+stopped at its limit only when its own session file says so: until the
+limit resets, or for a day when the file gives no reset. Each command names
+the login that the plan chose, with `--account`.
 
 `bay sf move [surface] [--agent <agent>] [--account <account>] [--fresh] [--force]`
 moves the work of an agent pane to another login or agent program,
