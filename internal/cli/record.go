@@ -91,33 +91,54 @@ func recordMoveProblem(p config.Paths) string {
 // use the data folder dataDir and run a program other than this one, or
 // this program's file as it was before it last changed.
 func findOlderBayPrograms(dataDir string) ([]string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return bayProgramsOlderThan(self, dataDir)
+}
+
+// bayProgramsOlderThan is findOlderBayPrograms for the program file self.
+// A process whose program file cannot be found counts as older.
+func bayProgramsOlderThan(self, dataDir string) ([]string, error) {
 	sys := occupant.RealSystem{}
 	procs, err := sys.Processes()
 	if err != nil {
 		return nil, err
 	}
-	self, _ := os.Executable()
-	self = realPath(self)
+	selfInfo, err := os.Stat(self)
+	if err != nil {
+		return nil, err
+	}
 	want := realPath(dataDir)
 	var names []string
 	for _, p := range procs {
 		if p.PID == os.Getpid() || filepath.Base(p.Comm) != "bay" {
 			continue
 		}
-		exe := realPath(p.Comm)
-		info, statErr := os.Stat(exe)
-		current := exe == self && statErr == nil && !info.ModTime().After(p.Start)
-		if current {
+		file, why := p.Comm, ""
+		exe, err := sys.Executable(p.PID)
+		if errors.Is(err, os.ErrProcessDone) {
 			continue
+		}
+		if err != nil {
+			why = "its program file is unknown"
+		} else {
+			file = exe
+			info, err := os.Stat(exe)
+			switch {
+			case err != nil || !os.SameFile(info, selfInfo):
+				why = "another program file"
+			case info.ModTime().After(p.Start):
+				why = "an older build"
+			default:
+				continue
+			}
 		}
 		if dir, err := processDataDir(sys, p.PID); err == nil && realPath(dir) != want {
 			continue
 		}
-		why := "an older build"
-		if exe != self {
-			why = "another program file"
-		}
-		names = append(names, fmt.Sprintf("pid %d, %s (%s), started %s", p.PID, p.Comm, why, p.Start.Local().Format("Jan 2 15:04")))
+		names = append(names, fmt.Sprintf("pid %d, %s (%s), started %s", p.PID, file, why, p.Start.Local().Format("Jan 2 15:04")))
 	}
 	return names, nil
 }

@@ -16,6 +16,7 @@ import (
 // the program that a headless test starts.
 func TestMain(m *testing.M) {
 	runHeadlessFixture()
+	runWaitingBay()
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "the test binary was started as a command: %q\n", flag.Args())
