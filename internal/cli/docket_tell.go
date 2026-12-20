@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
@@ -44,37 +48,77 @@ func tellBay(entry docket.PageEntry) string {
 }
 
 // tellEntry tells the session that has to act on entry what docket's
-// command args did to it, and returns what the status page says about it.
+// command args did to it. The note is what the status page says about it.
 // When the session runs docket follow on the item, that tells it, and
-// nothing is typed. Otherwise tell types a line into the session of a bay.
-// run runs docket.
-func tellEntry(entry docket.PageEntry, args []string, run func(args ...string) (string, error), tell func(ref, line string) string) string {
+// nothing is typed. Nothing is typed either when it is not known whether it
+// does. Otherwise tell types a line into the session of a bay. run runs
+// docket.
+func tellEntry(entry docket.PageEntry, args []string, run func(args ...string) (string, error), tell func(ref, line string) tellResult) tellResult {
 	ref := tellBay(entry)
-	if ref != "" && follows(entry.Item, ref, run) {
-		return "the session in " + ref + " follows " + entry.Item + ", so docket tells it in about a minute"
+	if ref != "" {
+		following, known := follows(entry.Item, ref, run)
+		switch {
+		case !known:
+			return tellResult{Unsure: true, Note: "it is not known whether the session in " + ref + " follows " + entry.Item +
+				", so nothing was typed; look at the session; the answer waits in docket"}
+		case following:
+			return tellResult{OK: true, Note: "the session in " + ref + " follows " + entry.Item + ", so docket tells it in about a minute"}
+		}
 	}
 	return tell(ref, tellLine(entry, tellVerb(args)))
 }
 
 // follows reports whether a session in the bay ref runs docket follow on
-// the item. It reports false when docket cannot say.
-func follows(item, ref string, run func(args ...string) (string, error)) bool {
+// the item. It reports false when docket has no answer, as when it has no
+// such command, and known false when the command did not finish.
+func follows(item, ref string, run func(args ...string) (string, error)) (following, known bool) {
 	out, err := run("follows", item, "--json")
 	if err != nil {
-		return false
+		return false, !unfinished(err)
 	}
 	var found []struct {
 		Bay string `json:"bay"`
 	}
 	if json.Unmarshal([]byte(out), &found) != nil {
-		return false
+		return false, true
 	}
 	for _, f := range found {
 		if f.Bay == ref {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
+}
+
+// tellTimeout bounds each tmux command that gives a line to a session.
+var tellTimeout = 5 * time.Second
+
+// tellTmux is realTmux with groupCommand.
+func tellTmux(args ...string) (string, error) {
+	return tmuxOutput(groupCommand(tellTimeout, "tmux", args...))
+}
+
+// groupCommand returns a command that runs in its own process group, so
+// that closing the page's terminal does not end it. The group is killed
+// when the command takes longer than limit.
+func groupCommand(limit time.Duration, name string, args ...string) *exec.Cmd {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	context.AfterFunc(ctx, cancel)
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+// unfinished reports whether err is of a command that began and was stopped
+// before it ended, so that what it did is not known.
+func unfinished(err error) bool {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return !exit.Exited()
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay)
 }
 
 // tmuxRunner runs tmux with the given arguments and returns its output.
@@ -99,25 +143,27 @@ func sessionName(ref, surface string) string {
 }
 
 // tellSession types line into the agent session of the bay ref, given as
-// dock/bay, and returns what the status page says about it. find returns
+// dock/bay. The note is what the status page says about it. find returns
 // the pane of the bay's session, or a zero sessionPane and why there is none.
-func tellSession(ref, line string, find func(ref string) (s sessionPane, why string), tmux tmuxRunner) string {
+func tellSession(ref, line string, find func(ref string) (s sessionPane, why string), tmux tmuxRunner) tellResult {
 	if ref == "" {
-		return "the entry records no bay and its item has no single bay, so no session was told"
+		return tellResult{Note: "the entry records no bay and its item has no single bay, so no session was told"}
 	}
 	s, why := find(ref)
 	if s.pane == "" {
-		return "no session in " + ref + " was told: " + why
+		return tellResult{Note: "no session in " + ref + " was told: " + why}
 	}
 	name := sessionName(ref, s.surface)
 	r := typeInto(s, line, tmux)
 	switch {
 	case r.OK:
-		return "told " + name
+		r.Note = "told " + name
 	case r.Unsure:
-		return name + ": " + r.Note + "; the answer waits in docket"
+		r.Note = name + ": " + r.Note + "; the answer waits in docket"
+	default:
+		r.Note = name + " was not told, because " + r.Note + "; the answer waits in docket"
 	}
-	return name + " was not told, because " + r.Note + "; the answer waits in docket"
+	return r
 }
 
 // vimMode matches the mode that the footer of Claude Code and Antigravity
@@ -130,7 +176,7 @@ var echoWait = 3 * time.Second
 
 // typeWait is how long typeInto waits for another line to be given to the
 // same pane.
-const typeWait = 30 * time.Second
+const typeWait = 15 * time.Second
 
 // How a note begins when a line was pasted and not seen to be sent.
 const (
@@ -140,20 +186,21 @@ const (
 
 // afterPaste is the result for a line that was pasted and not seen to be
 // sent. box is what the pane showed last, and why says what went wrong.
-func afterPaste(box inputBox, line string, program agentProgram, why string) tellResult {
+func afterPaste(box inputBox, line, why string) tellResult {
 	lead := lineUnknown
-	if box.shows(line, program) {
+	if box.shows(line) {
 		lead = lineLeft
 	}
 	return tellResult{Unsure: true, Note: lead + ". " + why}
 }
 
 // typeInto gives line to the agent session in s and presses Enter. The
-// result is OK when it did, and Unsure when the line was pasted but Enter
-// was not pressed. Otherwise the session was given nothing. The note says
-// why the result is not OK. It gives nothing to a session that is not
-// plainly waiting for a line (see readInput) or whose input box holds typed
-// text. One line at a time is given to a pane, by any process.
+// result is OK when it did, and Unsure when the line was pasted, or may have
+// been, but Enter is not known to have been pressed. Otherwise the session
+// was given nothing. The note says why the result is not OK. It gives
+// nothing to a session that is not plainly waiting for a line (see
+// readInput) or whose input box holds typed text. One line at a time is
+// given to a pane, by any process.
 //
 // The line goes in as a bracketed paste, which a prompt does not take as
 // keys. Enter is pressed only once the input box shows the line and nothing
@@ -168,30 +215,33 @@ func typeInto(s sessionPane, line string, tmux tmuxRunner) tellResult {
 	switch {
 	case why != "":
 		return tellResult{Note: why}
-	case strings.Contains(box.text, unspaced(line)):
+	case box.shows(line):
 		return tellResult{Unsure: true, Note: lineLeft + ". It was there before this try, so it was not pasted again"}
 	case tellLineText.MatchString(box.text):
 		return tellResult{Note: "its input box still holds an earlier line from a status page; send it or clear it there"}
 	case box.text != "":
 		return tellResult{Note: "its input box holds typed text"}
 	}
-	if err := pasteInto(s.pane, line, tmux); err != nil {
+	if err := pasteInto(s.pane, line, tmux); unfinished(err) {
+		box, _ = readInput(s, tmux)
+		return afterPaste(box, line, "Pasting it failed: "+err.Error())
+	} else if err != nil {
 		return tellResult{Note: "typing failed: " + err.Error()}
 	}
 	for end := time.Now().Add(echoWait); ; time.Sleep(50 * time.Millisecond) {
-		if box, why = readInput(s, tmux); why == "" && box.holds(line, s.program) {
+		if box, why = readInput(s, tmux); why == "" && box.holds(line) {
 			break
 		}
 		if time.Now().After(end) {
 			if why == "" {
 				why = "its input box does not show the line alone"
 			}
-			return afterPaste(box, line, s.program, "After it was pasted, "+why+", so Enter was not pressed")
+			return afterPaste(box, line, "After it was pasted, "+why+", so Enter was not pressed")
 		}
 	}
 	if _, err := tmux("send-keys", "-t", s.pane, "Enter"); err != nil {
 		box, _ = readInput(s, tmux)
-		return afterPaste(box, line, s.program, "Enter could not be pressed: "+err.Error())
+		return afterPaste(box, line, "Pressing Enter failed: "+err.Error())
 	}
 	return tellResult{OK: true}
 }
@@ -240,7 +290,8 @@ func readInput(s sessionPane, tmux tmuxRunner) (box inputBox, why string) {
 }
 
 // pasteInto gives line to the program in pane as a bracketed paste, by way
-// of a tmux buffer that it removes.
+// of a tmux buffer that it removes. An error is unfinished only when the
+// paste may have happened.
 func pasteInto(pane, line string, tmux tmuxRunner) error {
 	// "--" ends tmux's options, so a line that begins with a dash is text.
 	// tmux takes an argument's final ";" as the end of a command, and
@@ -250,7 +301,7 @@ func pasteInto(pane, line string, tmux tmuxRunner) error {
 	}
 	buffer := "bay-tell-" + strings.TrimPrefix(pane, "%")
 	if _, err := tmux("set-buffer", "-b", buffer, "--", line); err != nil {
-		return err
+		return errors.New(err.Error())
 	}
 	if _, err := tmux("paste-buffer", "-p", "-d", "-b", buffer, "-t", pane); err != nil {
 		_, _ = tmux("delete-buffer", "-b", buffer)
@@ -304,20 +355,17 @@ type inputBox struct {
 }
 
 // holds reports whether the box shows line and nothing else.
-func (b inputBox) holds(line string, program agentProgram) bool {
-	return b.text != "" && (b.text == unspaced(line) || b.text == program.pasted(b.text))
-}
+func (b inputBox) holds(line string) bool { return b.text == unspaced(line) }
 
-// shownEnd is the fewest bytes of a line's end that shows takes for the
-// line.
-const shownEnd = 10
+// shownMin is the fewest bytes, without spaces, of a line that shows finds
+// among other text. A shorter one can be part of what someone typed.
+const shownMin = 20
 
-// shows reports whether the line is in the box, alone or with other text.
-// A box too small for the line shows only its end.
-func (b inputBox) shows(line string, program agentProgram) bool {
+// shows reports whether the whole line is in the box, alone or with other
+// text.
+func (b inputBox) shows(line string) bool {
 	want := unspaced(line)
-	return strings.Contains(b.text, want) || program.pasted(b.text) != "" ||
-		len(b.text) >= shownEnd && strings.HasSuffix(want, b.text)
+	return b.holds(line) || len(want) >= shownMin && strings.Contains(b.text, want)
 }
 
 // maxFooter is the most lines, not counting blank ones, that a footer has.

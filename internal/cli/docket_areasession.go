@@ -449,12 +449,12 @@ func tellPane(s areaSession, line string, tmux tmuxRunner) tellResult {
 	time.Sleep(leaveWait)
 	box, why := readInput(pane, tmux)
 	switch {
-	case box.shows(line, pane.program):
-		return afterPaste(box, line, pane.program, "Enter was pressed, but the line did not leave the box")
+	case box.shows(line):
+		return afterPaste(box, line, "Enter was pressed, but the line did not leave the box")
 	case why == "" || why == onPrompt:
 		return r
 	}
-	return afterPaste(box, line, pane.program, "Enter was pressed, but after that "+why)
+	return afterPaste(box, line, "Enter was pressed, but after that "+why)
 }
 
 // realAreaTeller is the teller that acts on bay, tmux and docket.
@@ -463,7 +463,7 @@ func realAreaTeller() areaTeller {
 		now:     time.Now,
 		hasRole: hasAreaRole,
 		find:    findAreaSession,
-		tell:    func(s areaSession, line string) tellResult { return tellPane(s, line, realTmux) },
+		tell:    func(s areaSession, line string) tellResult { return tellPane(s, line, tellTmux) },
 		holds:   conversationHolds,
 		alive:   waitAlive,
 		start: func(area string, s areaSession, prompt string) error {
@@ -625,6 +625,48 @@ func tellDir() string { return filepath.Join(bayPaths().DataDir, "area-tell") }
 // tellFile is the area's file with the ending ext: ".log" for its log of
 // messages and ".lock" for its lock.
 func tellFile(area, ext string) string { return filepath.Join(tellDir(), area+ext) }
+
+// unseenFile holds the outcomes that a closed page could not show, one a
+// line. An area's name never begins with "%".
+func unseenFile() string { return tellFile("%unseen", ".txt") }
+
+// saveUnseen keeps text, with the time, for the next page to show.
+func saveUnseen(text string, now time.Time) error {
+	release, err := holdLock(tellFile("%unseen", ".lock"), typeWait)
+	if err != nil {
+		return err
+	}
+	defer release()
+	f, err := os.OpenFile(unseenFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, now.Format("15:04")+" "+strings.Join(strings.Fields(text), " "))
+	return errors.Join(err, f.Close())
+}
+
+// takeUnseen returns the kept outcomes and removes them, so that one page
+// shows each. Outcomes are dropped when the last of them is older than
+// tellKeep.
+func takeUnseen(now time.Time) []string {
+	if _, err := os.Stat(unseenFile()); err != nil {
+		return nil
+	}
+	release, err := holdLock(tellFile("%unseen", ".lock"), 0)
+	if err != nil {
+		return nil
+	}
+	defer release()
+	info, err := os.Stat(unseenFile())
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(unseenFile())
+	if err != nil || os.Remove(unseenFile()) != nil || now.Sub(info.ModTime()) > tellKeep {
+		return nil
+	}
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
+}
 
 // tellKeep is how long a message stays in its area's log.
 const tellKeep = 24 * time.Hour

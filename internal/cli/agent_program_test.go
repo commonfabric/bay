@@ -153,7 +153,7 @@ func TestTypeIntoPressesEnterOnlyOnItsOwnLine(t *testing.T) {
 		"codex":  func(text string) string { return codexScreen("\x1b[1m›\x1b[0m " + text) },
 		"claude": func(text string) string { return claudeScreen(fullRule, "\x1b[39m❯ "+text) },
 	}
-	const line = "item 1 was answered;"
+	const line = "item number 1 was answered;"
 	for comm, shows := range screens {
 		program, ok := agentProgramOf(comm)
 		if !ok {
@@ -167,15 +167,15 @@ func TestTypeIntoPressesEnterOnlyOnItsOwnLine(t *testing.T) {
 			lead  string // how the note of an unsure result begins, or ""
 		}{
 			{"waiting", fakePane{shows: shows}, "", true, ""},
-			{"the line wraps", fakePane{shows: func(string) string { return shows("item 1 was\n  answered;") }}, "", true, ""},
+			{"the line wraps", fakePane{shows: func(string) string { return shows("item number 1 was\n  answered;") }}, "", true, ""},
 			{"copy mode", fakePane{mode: "1", shows: shows}, "copy mode", false, ""},
 			{"no bracketed paste", fakePane{paste: "0", shows: shows}, "does not take pasted text", false, ""},
 			{"a failed paste", fakePane{fail: "paste-buffer", shows: shows}, "tmux failed", true, ""},
 			{"a prompt opens", fakePane{shows: func(string) string { return prompt(fullRule, program.marker) }}, "it waits on a prompt, so Enter was not pressed", true, lineUnknown},
 			{"someone types too", fakePane{shows: func(l string) string { return shows("wait " + l) }}, "does not show the line alone, so Enter was not pressed", true, lineLeft},
 			{"the paste is lost", fakePane{shows: func(string) string { return shows("") }}, "does not show the line alone", true, lineUnknown},
-			{"a low box shows only the end", fakePane{shows: func(string) string { return shows("1 was answered;") }}, "does not show the line alone", true, lineLeft},
-			{"Enter fails", fakePane{fail: "send-keys", shows: shows}, "Enter could not be pressed: tmux failed", true, lineLeft},
+			{"a low box shows only the end", fakePane{shows: func(string) string { return shows("1 was answered;") }}, "does not show the line alone", true, lineUnknown},
+			{"Enter fails", fakePane{fail: "send-keys", shows: shows}, "Pressing Enter failed: tmux failed", true, lineLeft},
 		} {
 			pane := c.pane
 			pane.width, pane.screen = 40, shows("")
@@ -194,22 +194,80 @@ func TestTypeIntoPressesEnterOnlyOnItsOwnLine(t *testing.T) {
 	}
 }
 
-func TestTypeIntoKnowsClaudesFormOfALongPaste(t *testing.T) {
+func TestTypeIntoDoesNotTakeAShortenedPasteForItsLine(t *testing.T) {
 	shortEcho(t)
-	for shown, want := range map[string]bool{"[Pasted text #3]": true, "[Pasted text #12 +4 lines]": true, "[Pasted text #3] wait": false, "wait [Pasted text #3]": false} {
+	for _, line := range []string{"item 1 was answered", strings.Repeat("long ", 300)} {
 		pane := &fakePane{width: 40, screen: claudeScreen(fullRule, "❯ "),
-			shows: func(string) string { return claudeScreen(fullRule, "❯ "+shown) }}
-		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, strings.Repeat("long ", 300), pane.tmux)
-		if r.OK != want || strings.HasPrefix(r.Note, lineLeft) == want {
-			t.Errorf("%q: %+v", shown, r)
+			shows: func(string) string { return claudeScreen(fullRule, "❯ [Pasted text #1]") }}
+		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, line, pane.tmux)
+		if r.OK || !r.Unsure || !strings.HasPrefix(r.Note, lineUnknown) || pane.sent != "" {
+			t.Errorf("%.20q: %+v, sent %q", line, r, pane.sent)
+		}
+	}
+}
+
+func TestInputBoxShowsOnlyAWholeLine(t *testing.T) {
+	const line = "docket: restart q1 was answered on the status page. Run docket show restart and act on it."
+	for _, c := range []struct {
+		text, line string
+		want       bool
+	}{
+		{line, line, true},
+		{"wait " + line + " please", line, true},
+		{"and act on it.", line, false},
+		{"Run docket show restart and act on it.", line, false},
+		{"[Pasted text #1]", line, false},
+		{"hi", "hi", true},
+		{"this is mine", "hi", false},
+		{"", line, false},
+	} {
+		if got := (inputBox{text: unspaced(c.text)}).shows(c.line); got != c.want {
+			t.Errorf("%q shows %q: %v", c.text, c.line, got)
+		}
+	}
+}
+
+func TestTypeIntoIsUnsureWhenACommandDidNotFinish(t *testing.T) {
+	shortEcho(t)
+	_, stopped := groupCommand(time.Millisecond, "sleep", "30").Output()
+	const line = "item 1 was answered"
+	box := func(text string) string { return claudeScreen(fullRule, "❯ "+text) }
+	for _, c := range []struct {
+		command string // the tmux command that does not finish
+		does    bool   // it did its work all the same
+		unsure  bool
+		lead    string
+	}{
+		{"display-message", false, false, ""},
+		{"set-buffer", true, false, ""},
+		{"paste-buffer", true, true, lineLeft},
+		{"paste-buffer", false, true, lineUnknown},
+		{"send-keys", false, true, lineLeft},
+		{"send-keys", true, true, lineUnknown},
+	} {
+		pane := &fakePane{width: 40, screen: box(""), shows: box}
+		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, line, func(args ...string) (string, error) {
+			if args[0] != c.command {
+				return pane.tmux(args...)
+			}
+			if c.does {
+				_, _ = pane.tmux(args...)
+				if args[0] == "send-keys" {
+					pane.screen = box("")
+				}
+			}
+			return "", fmt.Errorf("tmux %s did not finish: %w", args[0], stopped)
+		})
+		if r.OK || r.Unsure != c.unsure || !strings.HasPrefix(r.Note, c.lead) || !strings.Contains(r.Note, "did not finish") {
+			t.Errorf("%s, done %v: %+v", c.command, c.does, r)
 		}
 	}
 }
 
 func TestTypeIntoDoesNotPasteALineThatIsInTheBoxAlready(t *testing.T) {
 	shortEcho(t)
-	const line = "item 1 was answered"
-	for typed, unsure := range map[string]bool{line: true, line + " wait": true, "item 2 was answered": false, "[Pasted text #1]": false, "d": false} {
+	const line = "item number 1 was answered"
+	for typed, unsure := range map[string]bool{line: true, line + " wait": true, "item number 2 was answered": false, "[Pasted text #1]": false, "d": false} {
 		pane := &fakePane{width: 40, screen: claudeScreen(fullRule, "❯ "+typed)}
 		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, line, pane.tmux)
 		if r.OK || r.Unsure != unsure || strings.HasPrefix(r.Note, lineLeft) != unsure || pane.wrote() {

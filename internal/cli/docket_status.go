@@ -199,12 +199,10 @@ func plainLines(text string, width int) []docket.Line {
 // printed nothing, as when docket is not installed or does not finish in
 // time, the text says why.
 func runDocket(args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), docketTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "docket", args...).CombinedOutput()
+	out, err := groupCommand(docketTimeout, "docket", args...).CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	switch {
-	case ctx.Err() != nil:
+	case unfinished(err):
 		text = strings.TrimSpace(text + " did not finish in " + docketTimeout.String())
 	case err != nil && text == "":
 		text = err.Error()
@@ -216,15 +214,15 @@ func runDocket(args ...string) (string, error) {
 // page's key loop. The loop receives from done what came of one, and gives
 // it to finish.
 type pageTells struct {
-	done    chan string
+	done    chan tellResult
 	busy    bool
-	waiting []func() string
+	waiting []func() tellResult
 }
 
-func newPageTells() *pageTells { return &pageTells{done: make(chan string, 1)} }
+func newPageTells() *pageTells { return &pageTells{done: make(chan tellResult, 1)} }
 
 // add runs tell after those added before it.
-func (p *pageTells) add(tell func() string) {
+func (p *pageTells) add(tell func() tellResult) {
 	if p.busy {
 		p.waiting = append(p.waiting, tell)
 		return
@@ -244,7 +242,7 @@ func (p *pageTells) finish() {
 }
 
 // drain waits until every tell is done, and gives say what came of each.
-func (p *pageTells) drain(say func(text string)) {
+func (p *pageTells) drain(say func(r tellResult)) {
 	for p.busy {
 		say(<-p.done)
 		p.finish()
@@ -268,10 +266,22 @@ func runStatus(name string, closing bool) error {
 		return nil
 	}
 	// A page that is closed, or that the docket view replaces with another,
-	// finishes telling the sessions of the answers it recorded, and prints
-	// what came of it below the restored screen.
+	// finishes telling the sessions of the answers it recorded. It prints
+	// what came of it below the restored screen. What the person has to see
+	// and a terminal that is gone cannot show is kept for the next page.
 	tells := newPageTells()
-	defer tells.drain(func(text string) { fmt.Println(text) })
+	view := docket.NewPageView(name)
+	say := func(text string, needed bool) {
+		if _, err := fmt.Println(text); err != nil && needed {
+			_ = saveUnseen(text, time.Now())
+		}
+	}
+	defer tells.drain(func(r tellResult) { say(r.Note, !r.OK) })
+	defer func() {
+		for _, text := range view.Unshown() {
+			say(text, true)
+		}
+	}()
 	ended := make(chan os.Signal, 1)
 	signal.Notify(ended, syscall.SIGHUP, syscall.SIGTERM)
 	old, err := term.MakeRaw(fd)
@@ -282,7 +292,6 @@ func runStatus(name string, closing bool) error {
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h")
 	defer fmt.Print("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
-	view := docket.NewPageView(name)
 	// In the docket view the page's bar shows its keys only while the
 	// keyboard is on the right side, so the page asks for reports of the
 	// pane gaining and losing the keyboard.
@@ -307,6 +316,9 @@ func runStatus(name string, closing bool) error {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}
 		view.SetPage(page)
+		for _, text := range takeUnseen(time.Now()) {
+			view.HoldNotice(text, true)
+		}
 	}
 	last := ""
 	draw := func() {
@@ -391,9 +403,9 @@ func runStatus(name string, closing bool) error {
 				if err != nil {
 					view.SetNotice("docket " + req.Args[0] + ": " + out)
 				} else if req.Tell {
-					tells.add(func() string {
-						return tellEntry(req.Entry, req.Args, runDocket, func(ref, line string) string {
-							return tellSession(ref, line, findSessionPane, realTmux)
+					tells.add(func() tellResult {
+						return tellEntry(req.Entry, req.Args, runDocket, func(ref, line string) tellResult {
+							return tellSession(ref, line, findSessionPane, tellTmux)
 						})
 					})
 					view.SetTelling(tells.busy)
@@ -436,7 +448,7 @@ func runStatus(name string, closing bool) error {
 			}
 		case said := <-tells.done:
 			tells.finish()
-			view.HoldNotice(said)
+			view.HoldNotice(said.Note, !said.OK)
 			view.SetTelling(tells.busy)
 		case <-ended:
 			return nil

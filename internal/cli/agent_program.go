@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/commonfabric/bay/internal/running"
@@ -21,28 +20,15 @@ type agentProgram struct {
 	// namedRule says that the box's upper rule can hold the session's name,
 	// which leaves at least a space and one line character at its end.
 	namedRule bool
-	// longPaste finds what the box shows, without spaces, in place of a
-	// long paste. It is nil when the program's form is not known.
-	longPaste *regexp.Regexp
 }
 
 var (
-	claudeProgram = agentProgram{comm: running.Claude, name: "Claude", marker: "❯", namedRule: true,
-		longPaste: regexp.MustCompile(`\[Pastedtext#\d+(\+\d+lines)?\]`)}
+	claudeProgram = agentProgram{comm: running.Claude, name: "Claude", marker: "❯", namedRule: true}
 	// The screens of these two were read on Antigravity 1.6.1 and Codex
 	// 0.178.0.
 	antigravityProgram = agentProgram{comm: running.Antigravity, name: "Antigravity", marker: ">"}
 	codexProgram       = agentProgram{comm: running.Codex, name: "Codex", marker: "›"}
 )
-
-// pasted returns what stands for a long paste in text, which is an input
-// box's text without spaces, or "".
-func (p agentProgram) pasted(text string) string {
-	if p.longPaste == nil {
-		return ""
-	}
-	return p.longPaste.FindString(text)
-}
 
 // agentPrograms are the programs whose sessions can be given a line.
 var agentPrograms = []agentProgram{claudeProgram, antigravityProgram, codexProgram}

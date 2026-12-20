@@ -1351,7 +1351,9 @@ break, is refused. `--from` says who wrote the line; a new session's first
 instruction says so, and only `mike` is presented as Mike's message.
 Messages to one area are given one at a time. `--id` names a message: a
 rerun of an id that was given, or may have arrived, gives nothing, and a
-rerun of one that was not given gives it again. Each change to a message
+rerun of one that was not given gives it again. After an `unsure` outcome,
+look at the session: when it does not have the line and its input box does
+not hold it, give the line again with a new `--id`. Each change to a message
 is a JSON line in `~/.local/share/bay/area-tell/<area>.log` (`id`, `area`,
 `text`, `from`, `at`, `pid`, `done`, `ok`, `unsure`, `note`, and `attempt`
 while it is being given); a message's state is its last line, and

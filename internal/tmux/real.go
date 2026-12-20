@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -26,7 +27,8 @@ var timeout = 20 * time.Second
 
 // command is exec.Command for tmux. A question to tmux is stopped when it
 // takes longer than timeout. A command that may wait for the person, such
-// as a popup, is not bounded.
+// as a popup, is not bounded. A question runs in its own process group, so
+// that closing the terminal of the program that asks does not end it.
 func command(args ...string) *exec.Cmd {
 	asks := strings.HasPrefix(args[0], "list-") || strings.HasPrefix(args[0], "show") ||
 		args[0] == "has-session" || args[0] == "kill-window" ||
@@ -38,6 +40,7 @@ func command(args ...string) *exec.Cmd {
 	context.AfterFunc(ctx, cancel)
 	cmd := exec.CommandContext(ctx, "tmux", args...)
 	cmd.WaitDelay = time.Second
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
 }
 

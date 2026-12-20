@@ -69,8 +69,11 @@ func TestAHeldNoticeWaitsForTheLineAndTheNoticeBeforeIt(t *testing.T) {
 	}
 	v.Key("a")
 	v.Key("n")
-	v.HoldNotice("first")
-	v.HoldNotice("second")
+	v.HoldNotice("first", true)
+	v.HoldNotice("second", false)
+	if got := v.Unshown(); !slices.Equal(got, []string{"first"}) {
+		t.Errorf("not shown yet: %q", got)
+	}
 	if got := bar(); !strings.Contains(got, "your answer: n") {
 		t.Errorf("while a line is typed: %q", got)
 	}
@@ -85,6 +88,9 @@ func TestAHeldNoticeWaitsForTheLineAndTheNoticeBeforeIt(t *testing.T) {
 			t.Errorf("redrawn bar %q, want %q", got, want)
 		}
 		v.Key("j")
+	}
+	if got := v.Unshown(); got != nil {
+		t.Errorf("after both were shown: %q", got)
 	}
 	v.SetTelling(false)
 	if got := bar(); strings.Contains(got, "telling") {
