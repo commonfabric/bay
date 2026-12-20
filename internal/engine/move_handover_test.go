@@ -486,13 +486,13 @@ func TestSurfaceMove_PastEmptyPane(t *testing.T) {
 			t.Fatal(err)
 		}
 		second := r.now(t).FindSurface("agent")
+		r.next = "claude"
 		read := r.eng.processes
 		r.eng.processes = func() ([]occupant.Process, error) {
 			procs, err := read()
 			procs = slices.DeleteFunc(procs, func(p occupant.Process) bool { return empty && p.PID == 700 })
 			if third := r.now(t).FindSurface("agent"); err == nil && third.ID != second.ID {
 				procs = append(procs, claudeIn(t, r.eng, second.Tmux.PaneID, 901, claudeStart)...)
-				procs[len(procs)-1].Comm = "codex"
 			}
 			return procs, err
 		}

@@ -942,7 +942,16 @@ transcript path. Bay starts the replacement agent in a new pane beside
 the old one, confirms it runs, and then closes the earlier pane when
 Claude runs in it; if the new agent fails to start, the earlier pane stays as it was. Without
 `--agent` or `--account`, it prefers another login of the same program
-under 90% before falling back to `fallback_agents`.
+under 90% before falling back to `fallback_agents`. The work never moves
+to the login that the pane already runs under: bay refuses an `--account`
+that names it, and `--agent` with the pane's own program needs another
+login under 90%.
+
+The handoff has an extract, and the path of the transcript, only of the
+conversation that bay knows ran in the pane. When bay does not know it, as
+when it found only the newest conversation in the folder, or cannot read
+it, the handoff has no extract and says why. Bay does not read the
+conversations of Antigravity.
 
 The earlier pane is named `<name>-moving` until it closes. Bay closes
 only the pane of a Claude. It cannot tell whether Codex, Antigravity or

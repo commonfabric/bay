@@ -1491,7 +1491,13 @@ earlier one, confirms it runs, and then closes the earlier pane when
 Claude runs in it. If the new agent does not start, the new pane is removed and the earlier pane
 stays as it was. Without `--agent` or `--account`, bay prefers another
 login of the same program under 90% used before falling back to
-`fallback_agents`. Without `--force`, the pane must be stopped at a
+`fallback_agents`. The work never moves to the login that the pane
+already runs under: an `--account` that names it is refused, and `--agent`
+with the pane's own program needs another login under 90%. The handoff
+has an extract and a transcript path only when bay knows which
+conversation ran in the pane (not when it found only the newest one in
+the folder), and an extract only for Claude and Codex; without an extract
+it says why. Without `--force`, the pane must be stopped at a
 usage limit, or idle on a login at 90% or more (refusing panes in an
 active carry-on or move).
 

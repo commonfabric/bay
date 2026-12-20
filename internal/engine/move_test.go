@@ -16,6 +16,7 @@ import (
 	"github.com/commonfabric/bay/internal/quota"
 	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/transcript"
 )
 
 func moveTestEngine(t *testing.T) (*Engine, string, string) {
@@ -86,6 +87,7 @@ func setFreshClaude(eng *Engine, dock, bayID, paneID, surface, login, transcript
 					Conversation: "sess",
 					File:         transcriptPath,
 					Status:       status,
+					Found:        running.FoundRecord,
 				},
 			}},
 		}
@@ -696,5 +698,143 @@ func TestSurfaceMove_RefusesHealthyWithoutForceAndGuardsSameProgramClaude(t *tes
 	}
 	if !res.SameProgram || res.ToAccount != "second" {
 		t.Errorf("result = %+v", res)
+	}
+}
+
+// movedHandoff moves the agent pane of a new bay, whose running agent is a
+// and whose folder has a newer conversation of another pane, and returns
+// the handoff that bay wrote.
+func movedHandoff(t *testing.T, agent, target string, a running.Agent) string {
+	t.Helper()
+	eng, home, _ := moveTestEngine(t)
+	mockMoveProcesses(eng, nil)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, line := range map[string]string{
+		filepath.Join(home, ".claude", "projects", transcript.ClaudeDir(bay.Path), "other.jsonl"): `{"type":"user","origin":{"kind":"human"},"message":{"content":"words of another pane"}}`,
+		filepath.Join(home, ".codex", "sessions", "rollout-other.jsonl"): `{"type":"session_meta","payload":{"cwd":"` + bay.Path + `","source":"cli"}}` + "\n" +
+			`{"type":"event_msg","payload":{"type":"user_message","message":"words of another pane"}}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.File == "" && a.Found == running.FoundNewest {
+		a.File = filepath.Join(home, ".codex", "sessions", "rollout-other.jsonl")
+	}
+	s := agentSurface(t, eng, bay.ID)
+	eng.RunningFresh = func() *running.List {
+		return &running.List{
+			Made:  listMadeAt.UTC().Format(time.RFC3339),
+			Panes: []running.Pane{{Dock: "labs", Bay: bay.ID, Surface: s.Name, PaneID: s.Tmux.PaneID, Agent: &a}},
+		}
+	}
+	res, err := eng.SurfaceMove(SurfaceMoveOptions{
+		Dock: "labs", Bay: bay.ID, Surface: s.Name, Agent: target, Force: true, DataDir: t.TempDir(), Now: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("SurfaceMove: %v", err)
+	}
+	doc, err := os.ReadFile(res.HandoffPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(doc)
+}
+
+// A handoff holds only the conversation that bay knows ran in the pane.
+func TestSurfaceMove_HandoffHoldsOnlyThePanesConversation(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "empty.jsonl")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		from, to string
+		agent    running.Agent
+		why      string
+	}{
+		"not known":        {"claude", "codex", running.Agent{Program: running.Claude, Found: running.FoundNone}, "does not know which conversation"},
+		"newest in folder": {"codex", "claude", running.Agent{Program: running.Codex, Found: running.FoundNewest}, "does not know which conversation"},
+		"no such file":     {"claude", "codex", running.Agent{Program: running.Claude, Found: running.FoundRecord, File: filepath.Join(t.TempDir(), "gone.jsonl")}, "could not read"},
+		"no messages":      {"claude", "codex", running.Agent{Program: running.Claude, Found: running.FoundRecord, File: empty}, "found no messages"},
+		"agy":              {"antigravity", "claude", running.Agent{Program: running.Antigravity, Found: running.FoundOpenFile, File: empty}, "does not read the conversations of agy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := movedHandoff(t, tc.from, tc.to, tc.agent)
+			if strings.Contains(doc, "another pane") || strings.Contains(doc, "rollout-other") {
+				t.Errorf("the handoff has another pane's conversation:\n%s", doc)
+			}
+			if !strings.Contains(doc, "no extract of the earlier conversation") || !strings.Contains(doc, tc.why) {
+				t.Errorf("the handoff does not say %q:\n%s", tc.why, doc)
+			}
+		})
+	}
+}
+
+func TestSurfaceMove_HandoffOfCodexReadsItsOwnFile(t *testing.T) {
+	own := filepath.Join(t.TempDir(), "rollout-own.jsonl")
+	lines := `{"type":"event_msg","payload":{"type":"user_message","message":"words of this pane"}}` + "\n" +
+		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"reply in this pane"}}` + "\n"
+	if err := os.WriteFile(own, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc := movedHandoff(t, "codex", "claude", running.Agent{Program: running.Codex, Found: running.FoundOpenFile, File: own})
+	for _, want := range []string{"words of this pane", "reply in this pane", own} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("the handoff has no %q:\n%s", want, doc)
+		}
+	}
+	if strings.Contains(doc, "another pane") || strings.Contains(doc, "no extract") {
+		t.Errorf("handoff:\n%s", doc)
+	}
+}
+
+// The work of a pane never moves to the login that the pane runs under.
+func TestResolveMoveTarget_LeavesTheCurrentLogin(t *testing.T) {
+	eng, home, secondDir := moveTestEngine(t)
+	eng.Config.Accounts["second"] = config.AccountConfig{Program: "claude", ConfigDir: secondDir}
+	claudeMain := filepath.Join(home, ".claude")
+	now := time.Now()
+	used := func(main, second float64) {
+		eng.Logins = &readingLogins{byLogin: map[string]quota.Reading{
+			claudeMain: {UsedPercent: main, ResetsAt: now.Add(time.Hour)},
+			secondDir:  {UsedPercent: second, ResetsAt: now.Add(time.Hour)},
+		}}
+	}
+	resolve := func(login, agent, account string) (string, string, error) {
+		return eng.resolveMoveTarget("labs", "claude", "claude", login, agent, account, now)
+	}
+
+	// The current login is the less used of the two.
+	used(90, 50)
+	if _, account, err := resolve(claudeMain, "claude", ""); err != nil || account != "second" {
+		t.Errorf("--agent claude = %q, %v; want second", account, err)
+	}
+	used(60, 50)
+	if _, account, err := resolve(secondDir+"/", "claude", ""); err != nil || account != "" {
+		t.Errorf("--agent claude from second = %q, %v; want the default login", account, err)
+	}
+	if _, account, err := resolve(secondDir+"/", "", ""); err != nil || account != "" {
+		t.Errorf("no flags from second = %q, %v; want the default login", account, err)
+	}
+	used(95, 92)
+	if _, account, err := resolve(claudeMain, "claude", ""); err == nil || !strings.Contains(err.Error(), "no other claude login") {
+		t.Errorf("--agent claude with every login full = %q, %v; want a refusal", account, err)
+	}
+	for _, agent := range []string{"", "claude"} {
+		if _, _, err := resolve(secondDir, agent, "second"); err == nil || !strings.Contains(err.Error(), "already runs under") {
+			t.Errorf("--agent %q --account second from second: %v; want a refusal", agent, err)
+		}
+		if _, account, err := resolve(claudeMain, agent, "second"); err != nil || account != "second" {
+			t.Errorf("--agent %q --account second = %q, %v", agent, account, err)
+		}
 	}
 }

@@ -112,13 +112,20 @@ func ExtractClaudeHandoff(path string, maxChars int) (HandoffExtract, error) {
 	return trimHandoff(summary, msgs, maxChars), nil
 }
 
-// ExtractConversationHandoff builds a HandoffExtract from a gathered
-// Conversation (used when a native Claude log is unavailable, such as for
-// Codex panes).
-func ExtractConversationHandoff(conv Conversation, maxChars int) HandoffExtract {
+// ExtractCodexHandoff reads a Codex session file and returns the person's
+// messages and Codex's last reply, trimmed from the oldest message to stay
+// within maxChars (default MaxHandoffChars when <= 0).
+func ExtractCodexHandoff(path string, maxChars int) (HandoffExtract, error) {
 	if maxChars <= 0 {
 		maxChars = MaxHandoffChars
 	}
+	f, err := os.Open(path)
+	if err != nil {
+		return HandoffExtract{}, err
+	}
+	f.Close()
+
+	conv := parseCodex(path)
 	var msgs []Message
 	for _, p := range conv.Prompts {
 		msgs = append(msgs, Message{Timestamp: p.Timestamp, From: "person", Text: p.Text})
@@ -126,7 +133,7 @@ func ExtractConversationHandoff(conv Conversation, maxChars int) HandoffExtract 
 	if conv.LastReply.Text != "" {
 		msgs = append(msgs, Message{Timestamp: conv.LastReply.Timestamp, From: "agent", Text: conv.LastReply.Text})
 	}
-	return trimHandoff(conv.Summary.Text, msgs, maxChars)
+	return trimHandoff("", msgs, maxChars), nil
 }
 
 func trimHandoff(summary string, msgs []Message, maxChars int) HandoffExtract {
@@ -182,6 +189,8 @@ type HandoffDocInput struct {
 	ChangedFiles   int
 	TranscriptPath string
 	Extract        HandoffExtract
+	// NoExtract says why Extract is empty.
+	NoExtract string
 }
 
 // FormatHandoffDoc renders a plain-markdown handoff document for the new
@@ -212,6 +221,10 @@ func FormatHandoffDoc(in HandoffDocInput) string {
 	}
 	if in.TranscriptPath != "" {
 		fmt.Fprintf(&b, "- Earlier conversation log (searchable): `%s`\n", in.TranscriptPath)
+	}
+
+	if in.NoExtract != "" {
+		fmt.Fprintf(&b, "\n## Earlier conversation\n\nThis file has no extract of the earlier conversation: %s.\n", in.NoExtract)
 	}
 
 	if in.Extract.Summary != "" {
