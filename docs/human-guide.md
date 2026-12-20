@@ -922,8 +922,14 @@ Bay reads weekly usage across Claude, Codex, and Antigravity:
   login with a one-message request (`claude -p`, about $0.005 of its
   quota, a few seconds) before it chooses.
 - **Codex:** bay reads the newest rollout log under
-  `<codex_home>/sessions` at no cost.
+  `<codex_home>/sessions` at no cost. It uses the limit that all of the
+  login's work counts against, not the separate limit of one model. A
+  login whose workspace has no credits left, or is at its usage limit,
+  counts as 100% used with no known reset, until Codex writes otherwise.
 - **Antigravity:** bay runs `agy usage --json` at no token cost.
+
+For Codex and Antigravity, a 5-hour window that is full counts while the
+week is not. Once it has reset, the weekly figures apply again.
 
 `bay quota` shows the stored readings across all programs and the agent
 and login bay would choose next; `bay quota --refresh` updates stale or

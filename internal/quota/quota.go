@@ -24,34 +24,49 @@ type Reading struct {
 	Program string `json:"program"`
 	// Login is the login's folder, an absolute path.
 	Login string `json:"login"`
-	// UsedPercent is the share of the weekly quota used, from 0 to 100.
+	// UsedPercent is the share of the quota used, from 0 to 100: of the
+	// weekly quota, unless Weekly is set.
 	UsedPercent float64 `json:"used_percent"`
-	// ResetsAt is when the weekly quota resets.
+	// ResetsAt is when that quota resets. It is zero when it is not known.
 	ResetsAt time.Time `json:"resets_at"`
 	// ReadAt is when the reading was taken.
 	ReadAt time.Time `json:"read_at"`
 	// Source is where the reading came from: "statusline" or "request".
 	Source string `json:"source"`
+	// Weekly is set when UsedPercent and ResetsAt are those of a shorter
+	// window, such as 5 hours, that is full while the week is not. It holds
+	// the weekly figures, which apply once the shorter window has reset. It
+	// is empty when they are not known.
+	Weekly *Window `json:"weekly,omitempty"`
 }
 
-// UsedAt is the share used at now: UsedPercent, or 0 once the quota has
-// reset.
-func (r Reading) UsedAt(now time.Time) float64 {
-	if !r.ResetsAt.IsZero() && !now.Before(r.ResetsAt) {
-		return 0
-	}
-	return r.UsedPercent
+// Window is the share of one quota window used, and when it resets.
+type Window struct {
+	UsedPercent float64   `json:"used_percent"`
+	ResetsAt    time.Time `json:"resets_at,omitzero"`
 }
 
-// NextReset is the first reset after now. A reading taken before a reset
-// that has passed counts the weekly window on from it.
-func (r Reading) NextReset(now time.Time) time.Time {
-	t := r.ResetsAt
-	for !t.IsZero() && !now.Before(t) {
-		t = t.Add(7 * 24 * time.Hour)
+// at is the window that applies at now: the shorter window until it
+// resets, then the weekly one. Once the week has reset, nothing is used,
+// and the next reset counts on from the last one by weeks.
+func (r Reading) at(now time.Time) Window {
+	passed := func(t time.Time) bool { return !t.IsZero() && !now.Before(t) }
+	w := Window{UsedPercent: r.UsedPercent, ResetsAt: r.ResetsAt}
+	if r.Weekly != nil && passed(w.ResetsAt) {
+		w = *r.Weekly
 	}
-	return t
+	for passed(w.ResetsAt) {
+		w.UsedPercent = 0
+		w.ResetsAt = w.ResetsAt.Add(7 * 24 * time.Hour)
+	}
+	return w
 }
+
+// UsedAt is the share used at now.
+func (r Reading) UsedAt(now time.Time) float64 { return r.at(now).UsedPercent }
+
+// NextReset is the first reset after now. It is zero when it is not known.
+func (r Reading) NextReset(now time.Time) time.Time { return r.at(now).ResetsAt }
 
 // file is the stored form of the readings.
 type file struct {

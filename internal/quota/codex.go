@@ -20,7 +20,10 @@ type codexRolloutLine struct {
 	} `json:"payload"`
 }
 
+// codexRateLimits is Codex's record of one limit. A session file can hold
+// records of several, told apart by limit_id.
 type codexRateLimits struct {
+	LimitID              string       `json:"limit_id"`
 	Primary              *codexWindow `json:"primary"`
 	Secondary            *codexWindow `json:"secondary"`
 	RateLimitReachedType *string      `json:"rate_limit_reached_type"`
@@ -30,6 +33,34 @@ type codexWindow struct {
 	UsedPercent   float64 `json:"used_percent"`
 	WindowMinutes int     `json:"window_minutes"`
 	ResetsAt      int64   `json:"resets_at"`
+}
+
+// weekMinutes is the length of a weekly window.
+const weekMinutes = 7 * 24 * 60
+
+// ofLogin reports whether the record is of the limit that all of the
+// login's work counts against, "codex". The others are of one model or of
+// a reserve. Older records name no limit.
+func (rl *codexRateLimits) ofLogin() bool {
+	return rl.LimitID == "" || rl.LimitID == "codex"
+}
+
+// reached is the kind of limit that stopped the login, or "". Codex writes
+// rate_limit_reached when a window is full, and one of these when the
+// login's workspace has nothing left to spend:
+// workspace_owner_credits_depleted, workspace_member_credits_depleted,
+// workspace_owner_usage_limit_reached, workspace_member_usage_limit_reached.
+func (rl *codexRateLimits) reached() string {
+	if rl.RateLimitReachedType == nil {
+		return ""
+	}
+	return strings.TrimSpace(*rl.RateLimitReachedType)
+}
+
+// outOfCredits reports whether the login is stopped by its workspace's
+// credits or usage limit, which no window's reset ends.
+func (rl *codexRateLimits) outOfCredits() bool {
+	return strings.HasPrefix(rl.reached(), "workspace_")
 }
 
 // maxCodexRolloutScan bounds how many newest rollout files ReadCodex
@@ -104,7 +135,7 @@ func newestCodexRollouts(root string, limit int) ([]string, error) {
 	return out, nil
 }
 
-// parseCodexRollout returns the last rate_limits reading in one Codex
+// parseCodexRollout returns the last reading of the login's limit in one Codex
 // rollout JSONL file, dated by that entry's timestamp (or the file's
 // modification time when the entry carries no timestamp).
 func parseCodexRollout(path, login string, now time.Time) (Reading, error) {
@@ -132,8 +163,9 @@ func parseCodexRollout(path, login string, now time.Time) (Reading, error) {
 		if json.Unmarshal(line, &entry) != nil || entry.Payload.RateLimits == nil {
 			continue
 		}
-		if entry.Payload.RateLimits.Primary != nil || entry.Payload.RateLimits.Secondary != nil {
-			last = entry.Payload.RateLimits
+		rl := entry.Payload.RateLimits
+		if rl.ofLogin() && (rl.Primary != nil || rl.Secondary != nil || rl.outOfCredits()) {
+			last = rl
 			lastTS = parseCodexTimestamp(entry.Timestamp)
 		}
 	}
@@ -168,97 +200,59 @@ func containsRateLimits(line []byte) bool {
 	return strings.Contains(string(line), `"rate_limits"`)
 }
 
-// readingFromCodexLimits picks the weekly window (largest WindowMinutes),
-// or a shorter active window only when the weekly window is still below
-// FullAt and the shorter window is at or above FullAt (or reached). A
-// full shorter window never hides a weekly window that is already at or
-// above FullAt.
+// readingFromCodexLimits returns the reading of the weekly window (the
+// longest one), or of a shorter active window when only that one is full.
+// A full shorter window never hides a full week. A login that is out of
+// credits is full, and its reset is not known.
 func readingFromCodexLimits(rl *codexRateLimits, login string, readAt, now time.Time) (Reading, error) {
-	var windows []*codexWindow
-	if rl.Primary != nil && rl.Primary.ResetsAt > 0 {
-		windows = append(windows, rl.Primary)
+	r := Reading{Program: "codex", Login: login, ReadAt: readAt, Source: "session"}
+	if rl.outOfCredits() {
+		r.UsedPercent = 100
+		return r, nil
 	}
-	if rl.Secondary != nil && rl.Secondary.ResetsAt > 0 {
-		windows = append(windows, rl.Secondary)
+	var windows []*codexWindow
+	for _, w := range []*codexWindow{rl.Primary, rl.Secondary} {
+		if w != nil && w.ResetsAt > 0 {
+			windows = append(windows, w)
+		}
 	}
 	if len(windows) == 0 {
 		return Reading{}, ErrNoReading
 	}
-	weekly := windows[0]
+	longest := windows[0]
 	for _, w := range windows[1:] {
-		if w.WindowMinutes > weekly.WindowMinutes {
-			weekly = w
+		if w.WindowMinutes > longest.WindowMinutes {
+			longest = w
 		}
 	}
-	weeklyResets := time.Unix(weekly.ResetsAt, 0)
-	weeklyUsed := clampPercent(weekly.UsedPercent)
-	if !now.Before(weeklyResets) {
-		weeklyUsed = 0
+	r.UsedPercent = clampPercent(longest.UsedPercent)
+	r.ResetsAt = time.Unix(longest.ResetsAt, 0)
+	if longest.WindowMinutes > 0 && longest.WindowMinutes < weekMinutes {
+		r.Weekly = &Window{}
 	}
-
-	reachedType := ""
-	if rl.RateLimitReachedType != nil {
-		reachedType = strings.TrimSpace(*rl.RateLimitReachedType)
-	}
-
-	chosen := weekly
-	chosenUsed := weeklyUsed
-	chosenResets := weeklyResets
-
-	if weeklyUsed < FullAt {
-		for _, w := range windows {
-			if w == weekly {
-				continue
-			}
-			wResets := time.Unix(w.ResetsAt, 0)
-			if !now.Before(wResets) {
-				continue
-			}
-			wUsed := clampPercent(w.UsedPercent)
-			if wUsed >= FullAt && wUsed > chosenUsed {
-				chosen = w
-				chosenUsed = wUsed
-				chosenResets = wResets
-			}
+	reached := rl.reached() != ""
+	if len(windows) == 1 {
+		if reached {
+			r.UsedPercent = 100
 		}
-		// When a limit was reached while the weekly window is below FullAt,
-		// clamp the active shorter window if one exists rather than falsely
-		// clamping the weekly window until next week.
-		if reachedType != "" && chosen == weekly {
-			var activeShort *codexWindow
-			for _, w := range windows {
-				if w != weekly && now.Before(time.Unix(w.ResetsAt, 0)) {
-					if activeShort == nil || w.UsedPercent > activeShort.UsedPercent {
-						activeShort = w
-					}
-				}
-			}
-			if activeShort != nil {
-				chosen = activeShort
-				chosenUsed = 100
-				chosenResets = time.Unix(activeShort.ResetsAt, 0)
-			} else if now.Before(weeklyResets) {
-				chosenUsed = 100
-			}
+		return r, nil
+	}
+	if r.UsedAt(now) >= FullAt {
+		return r, nil
+	}
+	for _, w := range windows {
+		resets := time.Unix(w.ResetsAt, 0)
+		if w == longest || !now.Before(resets) || (!reached && w.UsedPercent < FullAt) {
+			continue
 		}
-	} else if reachedType != "" && len(windows) == 1 && now.Before(weeklyResets) {
-		chosenUsed = 100
+		r.Weekly = &Window{UsedPercent: r.UsedPercent, ResetsAt: r.ResetsAt}
+		r.UsedPercent, r.ResetsAt = clampPercent(w.UsedPercent), resets
+		if reached {
+			r.UsedPercent = 100
+		}
+		break
 	}
-
-	// Preserve raw UsedPercent on Reading so UsedAt(now) computes 0 after reset
-	// while keeping the stored figure intact.
-	storedUsed := clampPercent(chosen.UsedPercent)
-	if chosenUsed == 100 && now.Before(chosenResets) {
-		storedUsed = 100
-	}
-	return Reading{
-		Program:     "codex",
-		Login:       login,
-		UsedPercent: storedUsed,
-		ResetsAt:    chosenResets,
-		ReadAt:      readAt,
-		Source:      "session",
-	}, nil
+	return r, nil
 }
 
 func clampPercent(v float64) float64 {

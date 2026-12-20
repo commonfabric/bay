@@ -1602,7 +1602,12 @@ readings now. JSON:
 ```
 
 `account` is `""` for the default login that no account names; `reading`
-is absent for a login with no reading.
+is absent for a login with no reading. When a 5-hour window of Codex or
+Antigravity is full and the week is not, `used_percent` and `resets_at`
+are those of the 5-hour window, and `reading.weekly` holds the weekly
+`used_percent` and `resets_at`, which apply after that reset (0 and absent
+when they are not known). A reset that is not known, as when a Codex
+workspace has no credits left, is `0001-01-01T00:00:00Z`.
 
 #### `bay quota plan [--threshold 90] [--json] [--notify]`
 
