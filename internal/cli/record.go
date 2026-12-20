@@ -116,6 +116,9 @@ func bayProgramsOlderThan(self, dataDir string) ([]string, error) {
 		if p.PID == os.Getpid() || filepath.Base(p.Comm) != "bay" {
 			continue
 		}
+		if dir, err := processDataDir(sys, p.PID); err == nil && realPath(dir) != want {
+			continue
+		}
 		file, why := p.Comm, ""
 		exe, err := sys.Executable(p.PID)
 		if errors.Is(err, os.ErrProcessDone) {
@@ -134,9 +137,6 @@ func bayProgramsOlderThan(self, dataDir string) ([]string, error) {
 			default:
 				continue
 			}
-		}
-		if dir, err := processDataDir(sys, p.PID); err == nil && realPath(dir) != want {
-			continue
 		}
 		names = append(names, fmt.Sprintf("pid %d, %s (%s), started %s", p.PID, file, why, p.Start.Local().Format("Jan 2 15:04")))
 	}
