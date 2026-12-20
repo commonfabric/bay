@@ -64,8 +64,10 @@ func ParseAntigravityUsage(out []byte, login string, now time.Time) (Reading, er
 		}
 	}
 	chosen := weekly
+	var weeklyWindow *Window
 	if chosen == nil {
 		chosen = short
+		weeklyWindow = &Window{}
 	}
 	if chosen == nil {
 		return Reading{}, ErrNoReading
@@ -76,6 +78,7 @@ func ParseAntigravityUsage(out []byte, login string, now time.Time) (Reading, er
 		shortUsed := clampPercent((1 - short.RemainingFraction) * 100)
 		shortResets := parseRFC3339(short.ResetTime)
 		if shortUsed >= FullAt && (shortResets.IsZero() || now.Before(shortResets)) && used < FullAt {
+			weeklyWindow = &Window{UsedPercent: used, ResetsAt: resets}
 			used = shortUsed
 			resets = shortResets
 		}
@@ -87,6 +90,7 @@ func ParseAntigravityUsage(out []byte, login string, now time.Time) (Reading, er
 		ResetsAt:    resets,
 		ReadAt:      now,
 		Source:      "agy-usage",
+		Weekly:      weeklyWindow,
 	}, nil
 }
 

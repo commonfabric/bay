@@ -1491,7 +1491,13 @@ earlier one, confirms it runs, and then closes the earlier pane when
 Claude runs in it. If the new agent does not start, the new pane is removed and the earlier pane
 stays as it was. Without `--agent` or `--account`, bay prefers another
 login of the same program under 90% used before falling back to
-`fallback_agents`. Without `--force`, the pane must be stopped at a
+`fallback_agents`. The work never moves to the login that the pane
+already runs under: an `--account` that names it is refused, and `--agent`
+with the pane's own program needs another login under 90%. The handoff
+has an extract and a transcript path only when bay knows which
+conversation ran in the pane (not when it found only the newest one in
+the folder), and an extract only for Claude and Codex; without an extract
+it says why. Without `--force`, the pane must be stopped at a
 usage limit, or idle on a login at 90% or more (refusing panes in an
 active carry-on or move).
 
@@ -1596,7 +1602,12 @@ readings now. JSON:
 ```
 
 `account` is `""` for the default login that no account names; `reading`
-is absent for a login with no reading.
+is absent for a login with no reading. When a 5-hour window of Codex or
+Antigravity is full and the week is not, `used_percent` and `resets_at`
+are those of the 5-hour window, and `reading.weekly` holds the weekly
+`used_percent` and `resets_at`, which apply after that reset (0 and absent
+when they are not known). A reset that is not known, as when a Codex
+workspace has no credits left, is `0001-01-01T00:00:00Z`.
 
 #### `bay quota plan [--threshold 90] [--json] [--notify]`
 
@@ -1606,10 +1617,16 @@ notice. Recommends migrating on-screen and `front` items in priority
 group order (`core`, `tooling`, `other` from `~/.local/share/load-sampler/shares.json`),
 preferring another login of the same program (`bay sf carry-on` for a
 Claude pane stopped at its limit, or `bay sf move ... --fresh` when
-below the limit) before `fallback_agents`, and marks non-front (`back`,
-`paused`, `idea`, or unlinked) sessions to pause until reset. Groups
-consolidated summaries by parent area; with `--notify`, sends one short
-notice to each owning area's running session.
+below the limit) before the `fallback_agents` of the pane's dock, and
+marks non-front (`back`, `paused`, `idea`, or unlinked) sessions to pause
+until reset. Groups
+consolidated summaries by parent area, in order of their most urgent
+action, as in `actions`. The plan sends a login one pane for each 10% of
+its quota left below 90%, rounded up (5 panes at 40% used, 1 at 85%), in
+priority order; a pane for which no login has room waits. The panes that a
+login already has are not counted. A Codex pane counts as stopped at its
+limit only when its own session file says so. With `--notify`, sends one
+short notice to each owning area's running session.
 
 #### `bay edit [bay] [--dock] [--editor CMD] [--window|--split h|v]`
 

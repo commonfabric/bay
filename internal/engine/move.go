@@ -199,7 +199,7 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 	}
 	toComm := e.agentCommandName(toAgent)
 
-	handoffPath, err := e.writeMoveHandoff(opts.DataDir, opts.Dock, bay, s, cwd, fromAgent, fromLogin, toAgent, toAccount, transcriptPath, now)
+	handoffPath, err := e.writeMoveHandoff(opts.DataDir, opts.Dock, bay, s, cwd, fromAgent, fromLogin, toAgent, toAccount, runAgent, now)
 	if err != nil {
 		return nil, fmt.Errorf("writing handoff: %w", err)
 	}
@@ -648,6 +648,7 @@ func paneInList(list *running.List, dock string, bay *manifest.Bay, s *manifest.
 // --force: for Claude it reads the fresh running list's Status and limitOf
 // (ignoring tmux bells and @bay-waiting marks, which fail both ways); for
 // other programs without a session Status it falls back to tmux waiting state.
+// atLimit is that of StoppedAtLimit.
 func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifest.Surface, program string, list *running.List, now time.Time) (atLimit bool, err error) {
 	if program == "claude" {
 		if list == nil {
@@ -674,7 +675,8 @@ func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifes
 		}
 		return false, fmt.Errorf("surface %q is not known to be idle (Claude status %q); wait for its turn to finish or give --force", s.Name, p.Agent.Status)
 	}
-	if p := paneInList(list, dock, bay, s); p != nil && p.Agent == nil {
+	p := paneInList(list, dock, bay, s)
+	if p != nil && p.Agent == nil {
 		return false, nil
 	}
 	waiting, err := e.Tmux.WaitingOrBellPaneIDs(dock)
@@ -684,7 +686,7 @@ func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifes
 	if !waiting[s.Tmux.PaneID] {
 		return false, fmt.Errorf("surface %q appears to be mid-turn (not waiting for input); wait for its turn to finish or give --force", s.Name)
 	}
-	return false, nil
+	return p != nil && StoppedAtLimit(p.Agent, s, now), nil
 }
 
 // agentCommandName returns the executable base name for agentName, as
@@ -723,13 +725,50 @@ func (e *Engine) requireLowQuota(program, login, surface string, now time.Time) 
 	return fmt.Errorf("surface %q is not stopped at a usage limit or at %.0f%%+ quota; give --force to move it anyway", surface, quota.FullAt)
 }
 
+// otherLogin is the account of the best login of program that is below
+// quota.FullAt and is not the one in folder login. ok is false when there
+// is none, and when no such login has a usage reading.
+func (e *Engine) otherLogin(program, login string, now time.Time) (account string, ok bool) {
+	if e.Logins == nil {
+		return "", false
+	}
+	var others []quota.Candidate
+	for _, c := range LoginCandidates(e.Config, program) {
+		if filepath.Clean(c.Login) != filepath.Clean(login) {
+			others = append(others, c)
+		}
+	}
+	if len(others) == 0 {
+		return "", false
+	}
+	ch, ok := e.Logins.Choose(context.Background(), others)
+	if !ok || ch.Reading.UsedAt(now) >= quota.FullAt {
+		return "", false
+	}
+	return ch.Account, true
+}
+
+// resolveMoveTarget is the agent and account that a pane's work moves to.
+// It never returns the program and login that the pane already runs.
 func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, reqAgent, reqAccount string, now time.Time) (string, string, error) {
+	if reqAccount != "" {
+		if prog, dir, ok := e.Config.AccountFolder(reqAccount); ok && prog == fromProgram && filepath.Clean(dir) == filepath.Clean(fromLogin) {
+			return "", "", fmt.Errorf("the pane already runs under account %q; give another --account, or --agent for another program", reqAccount)
+		}
+	}
 	if reqAgent != "" {
 		if err := e.validateAgentName(reqAgent); err != nil {
 			return "", "", err
 		}
 		account := reqAccount
-		if account == "" {
+		switch {
+		case account != "":
+		case e.Config.AgentProgram(reqAgent) == fromProgram:
+			var ok bool
+			if account, ok = e.otherLogin(fromProgram, fromLogin, now); !ok {
+				return "", "", fmt.Errorf("no other %s login with quota below %.0f%% found; give --account, or --agent for another program", fromProgram, quota.FullAt)
+			}
+		default:
 			_, account = e.chooseAgentAndAccount(dockName, reqAgent, true, true)
 		}
 		return reqAgent, account, nil
@@ -747,46 +786,59 @@ func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, 
 	// Neither --agent nor --account specified: prefer another login of the
 	// same program below FullAt, then walk fallback_agents.
 	if e.Logins != nil {
-		var otherSame []quota.Candidate
-		for _, c := range LoginCandidates(e.Config, fromProgram) {
-			if c.Login != fromLogin {
-				otherSame = append(otherSame, c)
-			}
+		if account, ok := e.otherLogin(fromProgram, fromLogin, now); ok {
+			return fromAgent, account, nil
 		}
-		if len(otherSame) > 0 {
-			if ch, ok := e.Logins.Choose(context.Background(), otherSame); ok && ch.Reading.UsedAt(now) < quota.FullAt {
-				return fromAgent, ch.Account, nil
-			}
-		}
-		for _, fb := range e.Config.ResolvedFallbackAgents(dockName, fromAgent) {
-			if !e.takesPrompt(fb) {
-				continue
-			}
-			cands := LoginCandidates(e.Config, e.Config.AgentProgram(fb))
+		for _, fb := range e.FallbackAgents(dockName, fromAgent, true) {
+			cands := LoginCandidates(e.Config, fb.Program)
 			if len(cands) == 0 {
 				continue
 			}
 			if ch, ok := e.Logins.Choose(context.Background(), cands); ok && ch.Reading.UsedAt(now) < quota.FullAt {
-				return fb, ch.Account, nil
+				return fb.Agent, ch.Account, nil
 			}
 		}
 	}
 	return "", "", fmt.Errorf("no alternate login or fallback agent with quota below %.0f%% found; specify --agent or --account", quota.FullAt)
 }
 
-func (e *Engine) writeMoveHandoff(dataDir, dockName string, bay *manifest.Bay, s *manifest.Surface, cwd, fromAgent, fromLogin, toAgent, toAccount, transcriptPath string, now time.Time) (string, error) {
-	var extract transcript.HandoffExtract
-	if transcriptPath != "" {
-		if ext, err := transcript.ExtractClaudeHandoff(transcriptPath, transcript.MaxHandoffChars); err == nil {
-			extract = ext
-		}
+// ownConversation is the file of the conversation that a, the agent of a
+// pane, has. It is empty when bay found the conversation only as the newest
+// one in the pane's folder, which can be that of another pane.
+func ownConversation(a *running.Agent) string {
+	if a == nil || (a.Found != running.FoundRecord && a.Found != running.FoundOpenFile) {
+		return ""
 	}
-	if len(extract.Messages) == 0 && extract.Summary == "" {
-		conv := transcript.Reader{}.Gather(cwd)
-		if !conv.IsEmpty() {
-			extract = transcript.ExtractConversationHandoff(conv, transcript.MaxHandoffChars)
-		}
+	return a.File
+}
+
+// handoffExtract is the extract of the conversation in path, which agent a
+// has. When there is none, why says the reason.
+func handoffExtract(a *running.Agent, path string) (ext transcript.HandoffExtract, why string) {
+	if path == "" {
+		return ext, "bay does not know which conversation ran in this pane"
 	}
+	var err error
+	switch a.Program {
+	case running.Claude:
+		ext, err = transcript.ExtractClaudeHandoff(path, transcript.MaxHandoffChars)
+	case running.Codex:
+		ext, err = transcript.ExtractCodexHandoff(path, transcript.MaxHandoffChars)
+	default:
+		return ext, fmt.Sprintf("bay does not read the conversations of %s", a.Program)
+	}
+	if err != nil {
+		return ext, "bay could not read the conversation log"
+	}
+	if len(ext.Messages) == 0 && ext.Summary == "" {
+		return ext, "bay found no messages in the conversation log"
+	}
+	return ext, ""
+}
+
+func (e *Engine) writeMoveHandoff(dataDir, dockName string, bay *manifest.Bay, s *manifest.Surface, cwd, fromAgent, fromLogin, toAgent, toAccount string, from *running.Agent, now time.Time) (string, error) {
+	transcriptPath := ownConversation(from)
+	extract, noExtract := handoffExtract(from, transcriptPath)
 
 	branch, _ := e.Git.CurrentBranch(cwd)
 	head, _ := e.Git.Head(cwd)
@@ -809,6 +861,7 @@ func (e *Engine) writeMoveHandoff(dataDir, dockName string, bay *manifest.Bay, s
 		ChangedFiles:   changed,
 		TranscriptPath: transcriptPath,
 		Extract:        extract,
+		NoExtract:      noExtract,
 	})
 
 	dir := filepath.Join(dataDir, "handoffs")
@@ -829,7 +882,7 @@ func (e *Engine) writeMoveHandoff(dataDir, dockName string, bay *manifest.Bay, s
 
 func moveOpeningPrompt(item, fromAgent, toAgent, handoffPath string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Continue the work in this bay (moved from %s to %s because of quota). Read the handoff file %s first — it has the git state, an extract of the earlier conversation, and the full transcript path.", fromAgent, toAgent, handoffPath)
+	fmt.Fprintf(&b, "Continue the work in this bay (moved from %s to %s because of quota). Read the handoff file %s first — it has the git state, and an extract of the earlier conversation and the path of its log when bay knows them.", fromAgent, toAgent, handoffPath)
 	if item != "" {
 		fmt.Fprintf(&b, " Then run `docket show %s` and continue from its record.", item)
 	}

@@ -95,8 +95,7 @@ without it, bay quota shows the stored readings only.`,
 			}
 			now := time.Now()
 			dockName, _ := resolveCurrentDock(eng)
-			primary := eng.DefaultAgent(dockName)
-			chosenAgent, chosenLogin := pickDefaultForDisplay(eng.Config, dockName, primary, summaries, now)
+			chosenAgent, chosenLogin := pickDefaultForDisplay(eng, dockName, summaries, now)
 			if asJSON {
 				return writeQuotaJSON(cmd.OutOrStdout(), summaries, chosenAgent, chosenLogin)
 			}
@@ -111,15 +110,13 @@ without it, bay quota shows the stored readings only.`,
 	return cmd
 }
 
-func pickDefaultForDisplay(cfg *config.Config, dockName, primary string, summaries []programQuotaSummary, now time.Time) (agent, login string) {
+func pickDefaultForDisplay(eng *engine.Engine, dockName string, summaries []programQuotaSummary, now time.Time) (agent, login string) {
 	byProgram := map[string]programQuotaSummary{}
 	for _, s := range summaries {
 		byProgram[s.Program] = s
 	}
-	if primary == "" {
-		primary = cfg.ResolvedDockAgent(dockName, "")
-	}
-	primaryProgram := cfg.AgentProgram(primary)
+	primary := eng.DefaultAgent(dockName)
+	primaryProgram := eng.Config.AgentProgram(primary)
 	ps, havePrimary := byProgram[primaryProgram]
 	if !havePrimary || !ps.HasChoice {
 		return "", ""
@@ -127,10 +124,9 @@ func pickDefaultForDisplay(cfg *config.Config, dockName, primary string, summari
 	if ps.Choice.Reading.UsedAt(now) < quota.FullAt {
 		return primary, ps.Choice.Login
 	}
-	for _, fb := range cfg.ResolvedFallbackAgents(dockName, primary) {
-		fp := cfg.AgentProgram(fb)
-		if fs, ok := byProgram[fp]; ok && fs.HasChoice && fs.Choice.Reading.UsedAt(now) < quota.FullAt {
-			return fb, fs.Choice.Login
+	for _, fb := range eng.FallbackAgents(dockName, primary, false) {
+		if fs, ok := byProgram[fb.Program]; ok && fs.HasChoice && fs.Choice.Reading.UsedAt(now) < quota.FullAt {
+			return fb.Agent, fs.Choice.Login
 		}
 	}
 	return primary, ps.Choice.Login

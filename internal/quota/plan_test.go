@@ -3,10 +3,19 @@ package quota
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+// withFallbacks gives every pane the fallbacks fbs.
+func withFallbacks(panes []PaneInfo, fbs ...FallbackAgent) []PaneInfo {
+	for i := range panes {
+		panes[i].Fallbacks = fbs
+	}
+	return panes
+}
 
 func TestBuildPlan_PriorityAndSameProgramPreference(t *testing.T) {
 	soon := now.Add(6 * time.Hour)
@@ -31,10 +40,9 @@ func TestBuildPlan_PriorityAndSameProgramPreference(t *testing.T) {
 		{Dock: "loom", BayID: "b5", Surface: "agent", Item: "healthy", Area: "people", Level: "front", Group: "core", GroupShare: 70, Agent: "opus", Program: "claude", Login: "/claude2"},
 	}
 	plan := BuildPlan(PlanInput{
-		Panes:      panes,
+		Panes:      withFallbacks(panes, FallbackAgent{Agent: "codex", Program: "codex"}, FallbackAgent{Agent: "antigravity", Program: "antigravity"}),
 		Candidates: cands,
 		Readings:   readings,
-		Fallbacks:  []FallbackAgent{{Agent: "codex", Program: "codex"}, {Agent: "antigravity", Program: "antigravity"}},
 		Threshold:  90,
 		Now:        now,
 	})
@@ -61,9 +69,9 @@ func TestBuildPlan_PriorityAndSameProgramPreference(t *testing.T) {
 			t.Errorf("action[%d] command = %q, want --account claude2 --fresh without --force", i, a.Command)
 		}
 	}
-	// Consolidated into 2 area escalations (people, tooling).
-	if len(plan.Escalations) != 2 || plan.Escalations[0].Area != "people" || plan.Escalations[1].Area != "tooling" {
-		t.Errorf("escalations = %+v, want [people, tooling]", plan.Escalations)
+	// Consolidated into 2 area escalations; tooling has the on-screen pane.
+	if len(plan.Escalations) != 2 || plan.Escalations[0].Area != "tooling" || plan.Escalations[1].Area != "people" {
+		t.Errorf("escalations = %+v, want [tooling, people]", plan.Escalations)
 	}
 }
 
@@ -82,12 +90,11 @@ func TestBuildPlan_FallbackWhenAllSameProgramFull(t *testing.T) {
 		"/agy":     {Program: "antigravity", Login: "/agy", UsedPercent: 15, ResetsAt: later, ReadAt: now},
 	}
 	plan := BuildPlan(PlanInput{
-		Panes: []PaneInfo{
+		Panes: withFallbacks([]PaneInfo{
 			{Dock: "loom", BayID: "b1", Surface: "agent", Item: "core-front", Area: "people", Level: "front", Group: "core", GroupShare: 70, Agent: "opus", Program: "claude", Login: "/claude"},
-		},
+		}, FallbackAgent{Agent: "codex", Program: "codex"}, FallbackAgent{Agent: "antigravity", Program: "antigravity"}),
 		Candidates: cands,
 		Readings:   readings,
-		Fallbacks:  []FallbackAgent{{Agent: "codex", Program: "codex"}, {Agent: "antigravity", Program: "antigravity"}},
 		Threshold:  90,
 		Now:        now,
 	})
@@ -130,12 +137,11 @@ func TestBuildPlan_StoppedClaudeSuggestsCarryOn(t *testing.T) {
 		"/codex":   {Program: "codex", Login: "/codex", UsedPercent: 10, ResetsAt: later, ReadAt: now},
 	}
 	plan := BuildPlan(PlanInput{
-		Panes: []PaneInfo{
+		Panes: withFallbacks([]PaneInfo{
 			{Dock: "loom", BayID: "b1", Surface: "agent", Item: "stopped-item", Area: "people", Level: "front", Group: "core", GroupShare: 70, Agent: "claude", Program: "claude", Login: "/claude", AtLimit: true},
-		},
+		}, FallbackAgent{Agent: "codex", Program: "codex"}),
 		Candidates: cands,
 		Readings:   readings,
-		Fallbacks:  []FallbackAgent{{Agent: "codex", Program: "codex"}},
 		Threshold:  90,
 		Now:        now,
 	})
@@ -150,12 +156,11 @@ func TestBuildPlan_StoppedClaudeSuggestsCarryOn(t *testing.T) {
 	// When all other Claude logins are full too, fall back to codex via bay sf move.
 	readings["/claude2"] = Reading{Program: "claude", Login: "/claude2", UsedPercent: 95, ResetsAt: later, ReadAt: now}
 	fbPlan := BuildPlan(PlanInput{
-		Panes: []PaneInfo{
+		Panes: withFallbacks([]PaneInfo{
 			{Dock: "loom", BayID: "b1", Surface: "agent", Item: "stopped-item", Area: "people", Level: "front", Group: "core", GroupShare: 70, Agent: "claude", Program: "claude", Login: "/claude", AtLimit: true},
-		},
+		}, FallbackAgent{Agent: "codex", Program: "codex"}),
 		Candidates: cands,
 		Readings:   readings,
-		Fallbacks:  []FallbackAgent{{Agent: "codex", Program: "codex"}},
 		Threshold:  90,
 		Now:        now,
 	})
@@ -182,5 +187,69 @@ func TestLoadSharesAndGroupFor(t *testing.T) {
 	}
 	if name, share := GroupFor(nil, "", groups); name != "other" || share != 10 {
 		t.Errorf("GroupFor(none) = (%s, %v), want (other, 10)", name, share)
+	}
+}
+
+func TestPaneRoom(t *testing.T) {
+	for used, want := range map[float64]int{0: 9, 40: 5, 80: 1, 79: 2, 85: 1, 89.9: 1, 90: 0, 100: 0} {
+		if got := paneRoom(used); got != want {
+			t.Errorf("paneRoom(%v) = %d, want %d", used, got, want)
+		}
+	}
+}
+
+// A login gets only as many panes as it has room for, the most urgent
+// first. The rest go to the next login, then to a fallback, then wait.
+func TestBuildPlan_LoginsHaveRoomForOnlySoManyPanes(t *testing.T) {
+	later := now.Add(48 * time.Hour)
+	reading := func(used float64) Reading { return Reading{UsedPercent: used, ResetsAt: later, ReadAt: now} }
+	codex := FallbackAgent{Agent: "codex", Program: "codex"}
+	pane := func(id, item string, share float64, fbs ...FallbackAgent) PaneInfo {
+		return PaneInfo{Dock: "d", BayID: id, Surface: "agent", Item: item, Level: "front", GroupShare: share, Agent: "claude", Program: "claude", Login: "/full", Fallbacks: fbs}
+	}
+	plan := BuildPlan(PlanInput{
+		Panes: []PaneInfo{
+			pane("b1", "e", 10, codex), pane("b2", "d", 10, codex), pane("b3", "c", 20), pane("b4", "b", 20, codex), pane("b5", "a", 70, codex),
+		},
+		Candidates: []Candidate{
+			{Program: "claude", Login: "/full"},
+			{Program: "claude", Account: "two", Login: "/two"},
+			{Program: "claude", Account: "three", Login: "/three"},
+			{Program: "codex", Login: "/codex"},
+		},
+		Readings: map[string]Reading{"/full": reading(100), "/two": reading(75), "/three": reading(85), "/codex": reading(85)},
+		Now:      now,
+	})
+	var got []string
+	for _, a := range plan.Actions {
+		got = append(got, a.Pane.Item+" "+a.Action+" "+a.TargetLogin)
+	}
+	want := []string{"a migrate /two", "b migrate /two", "c migrate /three", "d migrate /codex", "e wait "}
+	if !slices.Equal(got, want) {
+		t.Errorf("plan = %q, want %q", got, want)
+	}
+	if reason := plan.Actions[4].Reason; !strings.Contains(reason, "room") {
+		t.Errorf("reason to wait = %q", reason)
+	}
+}
+
+// The areas come in the order of their most urgent actions, as the actions
+// do.
+func TestBuildPlan_AreasInOrderOfUrgency(t *testing.T) {
+	pane := func(area, item, level string, share float64) PaneInfo {
+		return PaneInfo{Dock: "d", BayID: item, Surface: "agent", Item: item, Area: area, Level: level, GroupShare: share, Agent: "claude", Program: "claude", Login: "/full"}
+	}
+	plan := BuildPlan(PlanInput{
+		Panes:      []PaneInfo{pane("alpha", "p", "back", 70), pane("beta", "q", "front", 20), pane("gamma", "r", "front", 70), pane("", "s", "front", 10)},
+		Candidates: []Candidate{{Program: "claude", Login: "/full"}, {Program: "claude", Login: "/two"}},
+		Readings:   map[string]Reading{"/full": {UsedPercent: 100, ResetsAt: now.Add(time.Hour)}, "/two": {UsedPercent: 10, ResetsAt: now.Add(time.Hour)}},
+		Now:        now,
+	})
+	var got []string
+	for _, e := range plan.Escalations {
+		got = append(got, e.Area)
+	}
+	if want := []string{"gamma", "beta", "desk", "alpha"}; !slices.Equal(got, want) {
+		t.Errorf("areas = %q, want %q", got, want)
 	}
 }

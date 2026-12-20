@@ -922,8 +922,14 @@ Bay reads weekly usage across Claude, Codex, and Antigravity:
   login with a one-message request (`claude -p`, about $0.005 of its
   quota, a few seconds) before it chooses.
 - **Codex:** bay reads the newest rollout log under
-  `<codex_home>/sessions` at no cost.
+  `<codex_home>/sessions` at no cost. It uses the limit that all of the
+  login's work counts against, not the separate limit of one model. A
+  login whose workspace has no credits left, or is at its usage limit,
+  counts as 100% used with no known reset, until Codex writes otherwise.
 - **Antigravity:** bay runs `agy usage --json` at no token cost.
+
+For Codex and Antigravity, a 5-hour window that is full counts while the
+week is not. Once it has reset, the weekly figures apply again.
 
 `bay quota` shows the stored readings across all programs and the agent
 and login bay would choose next; `bay quota --refresh` updates stale or
@@ -931,8 +937,15 @@ missing readings. `bay quota plan` inspects running panes on logins at
 or above 90% used (or stopped at a limit notice), orders migrations for
 on-screen and front items by priority group (`core`, `tooling`, `other`
 from load-gate's `shares.json`), marks non-front sessions to pause until
-reset, and groups consolidated summaries by parent area (`--notify`
-delivers one notice per owning area session).
+reset, and groups consolidated summaries by parent area, the area with the
+most urgent action first (`--notify` delivers one notice per owning area
+session). A pane goes to another login of its program, then to the
+`fallback_agents` of its own dock. The plan sends a login one pane for
+each 10% of its quota left below 90%, rounded up: 5 panes at 40% used, and
+1 at 85%. The panes get the room in priority order, and a pane for which no
+login has room waits. The panes that a login already has are not counted. A
+Codex pane counts as stopped at its limit only when its own session file
+says so.
 
 `bay sf move [surface] [--agent <agent>] [--account <account>] [--fresh] [--force]`
 moves the work of an agent pane to another login or agent program,
@@ -942,7 +955,16 @@ transcript path. Bay starts the replacement agent in a new pane beside
 the old one, confirms it runs, and then closes the earlier pane when
 Claude runs in it; if the new agent fails to start, the earlier pane stays as it was. Without
 `--agent` or `--account`, it prefers another login of the same program
-under 90% before falling back to `fallback_agents`.
+under 90% before falling back to `fallback_agents`. The work never moves
+to the login that the pane already runs under: bay refuses an `--account`
+that names it, and `--agent` with the pane's own program needs another
+login under 90%.
+
+The handoff has an extract, and the path of the transcript, only of the
+conversation that bay knows ran in the pane. When bay does not know it, as
+when it found only the newest conversation in the folder, or cannot read
+it, the handoff has no extract and says why. Bay does not read the
+conversations of Antigravity.
 
 The earlier pane is named `<name>-moving` until it closes. Bay closes
 only the pane of a Claude. It cannot tell whether Codex, Antigravity or

@@ -3,6 +3,7 @@ package quota
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -382,7 +383,7 @@ func TestReadCodex(t *testing.T) {
 	// A full 5-hour window must never hide a weekly window already at >= FullAt:
 	// 40 min later the 5-hour reset passes, but weekly is still 95% full.
 	soonReset := now.Add(30 * time.Minute).Unix()
-	bothFullLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":100,"window_minutes":300,"resets_at":` + itoa64(soonReset) + `},"secondary":{"used_percent":95,"window_minutes":10080,"resets_at":` + itoa64(resets) + `},"rate_limit_reached_type":"primary"}}}`
+	bothFullLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":100,"window_minutes":300,"resets_at":` + itoa64(soonReset) + `},"secondary":{"used_percent":95,"window_minutes":10080,"resets_at":` + itoa64(resets) + `},"rate_limit_reached_type":"rate_limit_reached"}}}`
 	if err := os.WriteFile(emptyPath, []byte(bothFullLine+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +398,7 @@ func TestReadCodex(t *testing.T) {
 
 	// rate_limit_reached_type with weekly < FullAt clamps the active 5-hour window,
 	// not the weekly window.
-	reachedShortLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":60,"window_minutes":300,"resets_at":` + itoa64(soonReset) + `},"secondary":{"used_percent":20,"window_minutes":10080,"resets_at":` + itoa64(resets) + `},"rate_limit_reached_type":"primary"}}}`
+	reachedShortLine := `{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_percent":60,"window_minutes":300,"resets_at":` + itoa64(soonReset) + `},"secondary":{"used_percent":20,"window_minutes":10080,"resets_at":` + itoa64(resets) + `},"rate_limit_reached_type":"rate_limit_reached"}}}`
 	if err := os.WriteFile(emptyPath, []byte(reachedShortLine+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -478,4 +479,113 @@ func appendInt(v int64) []byte {
 		v /= 10
 	}
 	return buf[i:]
+}
+
+// Once a full 5-hour window has reset, the weekly figures apply.
+func TestReadingAfterShortReset(t *testing.T) {
+	week := now.Add(48 * time.Hour)
+	r := Reading{UsedPercent: 100, ResetsAt: now.Add(time.Hour), Weekly: &Window{UsedPercent: 70, ResetsAt: week}}
+	if r.UsedAt(now) != 100 || !r.NextReset(now).Equal(now.Add(time.Hour)) {
+		t.Errorf("before the short reset: %v used, resets %v", r.UsedAt(now), r.NextReset(now))
+	}
+	after := now.Add(2 * time.Hour)
+	if r.UsedAt(after) != 70 || !r.NextReset(after).Equal(week) {
+		t.Errorf("after the short reset: %v used, resets %v; want 70, %v", r.UsedAt(after), r.NextReset(after), week)
+	}
+	late := now.Add(72 * time.Hour)
+	if r.UsedAt(late) != 0 || !r.NextReset(late).Equal(week.Add(7*24*time.Hour)) {
+		t.Errorf("after the weekly reset: %v used, resets %v", r.UsedAt(late), r.NextReset(late))
+	}
+	// The login whose week ends first is chosen, not the one whose passed
+	// 5-hour reset lies closer.
+	other := Reading{UsedPercent: 10, ResetsAt: now.Add(24 * time.Hour)}
+	if better(r, other, after) {
+		t.Error("a login with a later weekly reset was preferred")
+	}
+	r.Weekly = &Window{}
+	if r.UsedAt(after) != 0 || !r.NextReset(after).IsZero() {
+		t.Errorf("weekly figures not known: %v used, resets %v; want 0 and no reset", r.UsedAt(after), r.NextReset(after))
+	}
+	s := Store{Path: filepath.Join(t.TempDir(), "quota.json")}
+	r.Login, r.Weekly = "/a", &Window{UsedPercent: 70, ResetsAt: week}
+	if err := s.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.Load(); err != nil || all["/a"].UsedAt(after) != 70 || !all["/a"].NextReset(after).Equal(week) {
+		t.Errorf("loaded %+v, %v", all["/a"], err)
+	}
+}
+
+func codexRecord(limitID, reached string, short, weekly float64, shortReset, weeklyReset time.Time) string {
+	null := func(s string) string {
+		if s == "" {
+			return "null"
+		}
+		return `"` + s + `"`
+	}
+	return fmt.Sprintf(`{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":%s,"primary":{"used_percent":%v,"window_minutes":300,"resets_at":%d},"secondary":{"used_percent":%v,"window_minutes":10080,"resets_at":%d},"rate_limit_reached_type":%s}}}`,
+		null(limitID), short, shortReset.Unix(), weekly, weeklyReset.Unix(), null(reached))
+}
+
+func TestReadCodex_LimitRecords(t *testing.T) {
+	soon, week := now.Add(time.Hour).Truncate(time.Second), now.Add(48*time.Hour).Truncate(time.Second)
+	after := now.Add(2 * time.Hour)
+	read := func(t *testing.T, at time.Time, lines ...string) Reading {
+		t.Helper()
+		home := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "sessions", "r.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r, err := ReadCodex(home, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	r := read(t, now, codexRecord("codex", "rate_limit_reached", 99, 70, soon, week))
+	if r.UsedAt(now) != 100 || !r.NextReset(now).Equal(soon) || r.UsedAt(after) != 70 || !r.NextReset(after).Equal(week) {
+		t.Errorf("5-hour window reached = %+v", r)
+	}
+	// Read after the 5-hour reset, the same record says nothing is full.
+	r = read(t, after, codexRecord("codex", "rate_limit_reached", 99, 70, soon, week))
+	if r.UsedAt(after) != 70 || !r.NextReset(after).Equal(week) {
+		t.Errorf("5-hour window reached and reset = %+v", r)
+	}
+	for _, kind := range []string{
+		"workspace_owner_credits_depleted", "workspace_member_credits_depleted",
+		"workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached",
+	} {
+		r := read(t, now, codexRecord("codex", kind, 10, 20, soon, week))
+		if r.UsedAt(after) != 100 || !r.NextReset(after).IsZero() {
+			t.Errorf("%s = %+v; want full after the 5-hour reset, with no known reset", kind, r)
+		}
+	}
+	r = read(t, now, `{"type":"event_msg","payload":{"rate_limits":{"limit_id":"codex","primary":null,"secondary":null,"rate_limit_reached_type":"workspace_member_credits_depleted"}}}`)
+	if r.UsedAt(now) != 100 {
+		t.Errorf("credits depleted with no window = %+v", r)
+	}
+	// Another limit's record does not stand for the login's.
+	r = read(t, now, codexRecord("codex", "", 10, 95, soon, week), codexRecord("codex_bengalfox", "", 0, 3, soon, week))
+	if r.UsedAt(now) != 95 {
+		t.Errorf("reading = %+v; want that of the limit codex, 95%%", r)
+	}
+}
+
+func TestParseAntigravityUsage_KeepsWeeklyFigures(t *testing.T) {
+	soon, week := now.Add(time.Hour).UTC().Truncate(time.Second), now.Add(48*time.Hour).UTC().Truncate(time.Second)
+	out := fmt.Sprintf(`{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[
+		{"id":"g-weekly","window":"weekly","remaining_fraction":0.3,"reset_time":%q},
+		{"id":"g-5h","window":"5h","remaining_fraction":0,"reset_time":%q}]}]}}}`, week.Format(time.RFC3339), soon.Format(time.RFC3339))
+	r, err := ParseAntigravityUsage([]byte(out), "/agy", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := now.Add(2 * time.Hour)
+	if r.UsedAt(now) != 100 || r.UsedAt(after) != 70 || !r.NextReset(after).Equal(week) {
+		t.Errorf("reading = %+v", r)
+	}
 }

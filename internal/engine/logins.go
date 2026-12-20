@@ -33,14 +33,9 @@ func (e *Engine) chooseAgentAndAccount(dockName, agentName string, explicitAgent
 	if len(cands) == 0 {
 		return agentName, ""
 	}
-	var fallbacks []string
+	var fallbacks []quota.FallbackAgent
 	if !explicitAgent {
-		for _, fb := range e.Config.ResolvedFallbackAgents(dockName, agentName) {
-			if needPrompt && !e.takesPrompt(fb) {
-				continue
-			}
-			fallbacks = append(fallbacks, fb)
-		}
+		fallbacks = e.FallbackAgents(dockName, agentName, needPrompt)
 	}
 	if len(cands) < 2 && len(fallbacks) == 0 {
 		return agentName, ""
@@ -63,16 +58,29 @@ func (e *Engine) chooseAgentAndAccount(dockName, agentName string, explicitAgent
 	return agentName, ch.Account
 }
 
-func (e *Engine) chooseFallback(primaryProgram string, fallbacks []string) (string, string, bool) {
-	now := time.Now()
-	seen := map[string]bool{primaryProgram: true}
-	for _, fb := range fallbacks {
-		p := e.Config.AgentProgram(fb)
-		if p == "" || seen[p] {
+// FallbackAgents lists, in order, the agents that the work of agentName in
+// dockName may go to when every login of its program is full. They are the
+// dock's fallback_agents, or the top-level ones when the dock sets none, one
+// for each program other than agentName's. needPrompt leaves out those that
+// take no first instruction.
+func (e *Engine) FallbackAgents(dockName, agentName string, needPrompt bool) []quota.FallbackAgent {
+	var out []quota.FallbackAgent
+	seen := map[string]bool{}
+	for _, name := range e.Config.ResolvedFallbackAgents(dockName, agentName) {
+		program := e.Config.AgentProgram(name)
+		if seen[program] || (needPrompt && !e.takesPrompt(name)) {
 			continue
 		}
-		seen[p] = true
-		cands := LoginCandidates(e.Config, p)
+		seen[program] = true
+		out = append(out, quota.FallbackAgent{Agent: name, Program: program})
+	}
+	return out
+}
+
+func (e *Engine) chooseFallback(primaryProgram string, fallbacks []quota.FallbackAgent) (string, string, bool) {
+	now := time.Now()
+	for _, fb := range fallbacks {
+		cands := LoginCandidates(e.Config, fb.Program)
 		if len(cands) == 0 {
 			continue
 		}
@@ -82,8 +90,8 @@ func (e *Engine) chooseFallback(primaryProgram string, fallbacks []string) (stri
 		}
 		account := ch.Account
 		fmt.Fprintf(e.stderr(), "bay: all %s logins are at %.0f%%+ weekly quota; starting %s under %s (%s)\n",
-			primaryProgram, quota.FullAt, fb, describeLogin(account), describeReading(ch.Reading, now))
-		return fb, account, true
+			primaryProgram, quota.FullAt, fb.Agent, describeLogin(account), describeReading(ch.Reading, now))
+		return fb.Agent, account, true
 	}
 	return "", "", false
 }

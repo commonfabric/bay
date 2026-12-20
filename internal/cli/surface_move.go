@@ -39,7 +39,11 @@ Without --agent or --account, bay prefers another login of the same
 program with quota below 90%, and falls back to fallback_agents when all
 logins of the current program are at 90% or more. Without --force, the
 pane must be stopped at a usage limit, or idle on a login at 90% or
-more.
+more. The work never moves to the login that the pane already runs under.
+
+The handoff has an extract only of the conversation that bay knows ran in
+the pane. When bay does not know it, as when it found only the newest
+conversation in the folder, or cannot read it, the handoff says so.
 
   bay sf move agent --agent codex
   bay sf move agent --account claude2 --fresh

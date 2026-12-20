@@ -103,6 +103,79 @@ func LastLimit(path string, now time.Time) *Limit {
 	return limit
 }
 
+// LastCodexLimit returns the usage limit that stopped the Codex session
+// whose file is at path. It returns nil unless the session's last turn
+// ended with Codex's usage_limit_exceeded error and the last record of the
+// login's limit before that shows a full window, whose reset is the limit's
+// end.
+func LastCodexLimit(path string, now time.Time) *Limit {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	type window struct {
+		UsedPercent float64 `json:"used_percent"`
+		ResetsAt    int64   `json:"resets_at"`
+	}
+	var stopped, limit *Limit
+	eachLineBackward(f, info.Size(), func(line []byte) bool {
+		var entry struct {
+			Type      string `json:"type"`
+			Timestamp string `json:"timestamp"`
+			Payload   struct {
+				Type  string `json:"type"`
+				Error struct {
+					Info json.RawMessage `json:"codex_error_info"`
+				} `json:"error"`
+				RateLimits *struct {
+					LimitID   string  `json:"limit_id"`
+					Primary   *window `json:"primary"`
+					Secondary *window `json:"secondary"`
+				} `json:"rate_limits"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &entry) != nil || entry.Type != "event_msg" {
+			return true
+		}
+		p := entry.Payload
+		if stopped == nil {
+			switch p.Type {
+			case "task_started", "turn_aborted":
+				return false
+			case "task_complete":
+				if string(p.Error.Info) != `"usage_limit_exceeded"` {
+					return false
+				}
+				stopped = &Limit{Kind: "usage", At: parseTime(entry.Timestamp)}
+				if stopped.At.After(now) {
+					stopped.At = now
+				}
+			}
+			return true
+		}
+		rl := p.RateLimits
+		if rl == nil || (rl.LimitID != "" && rl.LimitID != "codex") || (rl.Primary == nil && rl.Secondary == nil) {
+			return true
+		}
+		for _, w := range []*window{rl.Primary, rl.Secondary} {
+			if w == nil || w.UsedPercent < 100 || w.ResetsAt <= 0 {
+				continue
+			}
+			if until := time.Unix(w.ResetsAt, 0); until.After(stopped.Until) {
+				stopped.Until = until
+				limit = stopped
+			}
+		}
+		return false
+	})
+	return limit
+}
+
 // LastAnswer is when Claude wrote its last message in the conversation
 // whose transcript is at path. Entries that the program wrote in Claude's
 // place, such as the notice of a usage limit, are left out. It is zero when the last limitTailBytes hold none.

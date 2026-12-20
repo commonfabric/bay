@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -202,5 +203,41 @@ func TestEachLineBackward_LongLineIsCopiedOnce(t *testing.T) {
 	// The pieces, then the joined line.
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > uint64(3*len(text)) {
 		t.Errorf("%d bytes allocated to read %d", allocated, len(text))
+	}
+}
+
+func TestLastCodexLimit(t *testing.T) {
+	reset := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	record := func(id string, used int) string {
+		return fmt.Sprintf(`{"timestamp":"2026-11-30T10:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":%q,"primary":{"used_percent":%d,"window_minutes":10080,"resets_at":%d},"secondary":null}}}`, id, used, reset.Unix())
+	}
+	const (
+		noWindow = `{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null}}}`
+		stop     = `{"timestamp":"2026-11-30T10:00:01Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"m","codex_error_info":"usage_limit_exceeded"}}}`
+		overload = `{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"m","codex_error_info":"server_overloaded"}}}`
+		object   = `{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"m","codex_error_info":{"http_connection_failed":{}}}}}`
+		done     = `{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"usage_limit_exceeded"}}`
+		started  = `{"type":"event_msg","payload":{"type":"task_started"}}`
+		after    = `{"type":"event_msg","payload":{"type":"item_completed"}}`
+	)
+	got := LastCodexLimit(writeTranscript(t, started, record("codex", 100), record("codex_bengalfox", 3), noWindow, stop, after), testNow)
+	if got == nil || !got.Until.Equal(reset) || !got.Holds(testNow) || got.Holds(reset) {
+		t.Errorf("stopped session = %+v; want a limit until %s", got, reset)
+	}
+	for name, lines := range map[string][]string{
+		"went on":             {record("codex", 100), stop, started},
+		"turn ended normally": {record("codex", 100), done},
+		"another error":       {record("codex", 100), overload},
+		"error with fields":   {record("codex", 100), object},
+		"no window is full":   {record("codex", 80), stop},
+		"no record":           {noWindow, stop},
+		"full, not stopped":   {started, record("codex", 100)},
+	} {
+		if got := LastCodexLimit(writeTranscript(t, lines...), testNow); got.Holds(testNow) {
+			t.Errorf("%s: %+v; want no limit", name, got)
+		}
+	}
+	if got := LastCodexLimit("", testNow); got != nil {
+		t.Errorf("no file: %+v", got)
 	}
 }
