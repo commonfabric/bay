@@ -14,6 +14,12 @@ func WithLock(path string, fn func() error) error {
 	return withLock(path, 0, fn)
 }
 
+// TryLock is WithLock that does not wait: it returns ErrLocked when another
+// holder has the lock.
+func TryLock(path string, fn func() error) error {
+	return withLock(path, time.Nanosecond, fn)
+}
+
 // ErrLocked means that another process held the lock for the whole wait.
 var ErrLocked = errors.New("the manifest is locked by another process")
 

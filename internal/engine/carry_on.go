@@ -61,6 +61,12 @@ func loginName(account string) string {
 	return "login " + account
 }
 
+// carryOnLockPath is the lock file that serializes carry-on and move
+// hand-overs so they cannot race on the same pane or conversation.
+func (e *Engine) carryOnLockPath() string {
+	return filepath.Join(filepath.Dir(e.manifestPath), "carry-on")
+}
+
 // SurfaceCarryOn lets the conversation of a Claude pane go on under another
 // login, in a new pane beside it. It copies the conversation into that
 // login's folder and starts Claude there, resuming the copy.
@@ -84,7 +90,7 @@ func (e *Engine) SurfaceCarryOn(opts CarryOnOptions) (*CarryOnResult, error) {
 	var res *CarryOnResult
 	// One hand-over begins at a time, so that two do not copy the same
 	// conversation.
-	if err := manifest.WithLock(filepath.Join(filepath.Dir(e.manifestPath), "carry-on"), func() (err error) {
+	if err := manifest.WithLock(e.carryOnLockPath(), func() (err error) {
 		c, res, err = e.beginCarryOn(opts)
 		return err
 	}); err != nil {
@@ -168,7 +174,7 @@ func (e *Engine) beginCarryOn(opts CarryOnOptions) (*carrying, *CarryOnResult, e
 	}
 
 	c := &carrying{
-		from: s.ID, pane: s.Tmux.PaneID, at: opts.Now,
+		from: s.ID, pane: s.Tmux.PaneID, agent: *s.Agent, account: s.Account, at: opts.Now,
 		on: manifest.CarriedOn{
 			Conversation: sess.Conversation, File: sess.File, Size: size, SHA256: sum,
 			Name: s.Name, State: s.State, PID: sess.PID, Listed: listMade(list).Unix(),
@@ -226,6 +232,8 @@ func (e *Engine) leftResume(m *manifest.Manifest, dock *manifest.Dock, bay *mani
 //     does not run it any more, the pane stays open, and the record says
 //     why.
 //
+// A move that its command did not finish ends as finishMove says.
+//
 // A hand-over that cannot be judged now is left for the next call.
 func (e *Engine) FinishCarryOns() error {
 	m, err := e.LoadManifest()
@@ -242,7 +250,11 @@ func (e *Engine) FinishCarryOns() error {
 				if s.CarriedOn == nil || (s.CarriedOn.LeftOpen != "" && bay.CarriedOnIn(s) != nil) {
 					continue
 				}
-				if err := e.finishCarryOn(dock, bay, s); err != nil {
+				finish := e.finishCarryOn
+				if s.CarriedOn.Moved && bay.CarriedOnIn(s) != nil {
+					finish = e.finishMove
+				}
+				if err := finish(dock, bay, s); err != nil {
 					errs = append(errs, fmt.Errorf("%s/%s:%s: %w", dock.Name, bay.ID, s.Name, err))
 				}
 			}
@@ -371,11 +383,23 @@ var carryOnWait = startWait{limit: 45 * time.Second, settle: 5 * time.Second, ev
 // gone, or the wait is over. An error says that tmux or the processes could
 // not be read at the end of the wait.
 func (e *Engine) claudeStarted(dockName, bayID string, id int) (bool, error) {
+	return e.agentStarted(dockName, bayID, id, "claude")
+}
+
+// agentStarted waits until an agent whose executable base name is comm has
+// started in the pane of the surface with the given ID and stayed alive for
+// carryWait.settle. It reports false when the process ended, or the pane is
+// gone, or the wait is over. An error says that tmux or the processes could
+// not be read at the end of the wait.
+func (e *Engine) agentStarted(dockName, bayID string, id int, comm string) (bool, error) {
+	if comm == "" {
+		return false, nil
+	}
 	w := e.carryWait
 	var pid int
 	var since time.Time
 	for end := time.Now().Add(w.limit); ; time.Sleep(w.every) {
-		now, gone, err := e.claudePID(dockName, bayID, id)
+		now, gone, err := e.agentPID(dockName, bayID, id, comm)
 		switch {
 		case err != nil:
 		case gone, pid != 0 && now != pid:
@@ -396,16 +420,33 @@ func (e *Engine) claudeStarted(dockName, bayID string, id int) (bool, error) {
 // ID, or 0. gone reports that the surface or its pane is gone. A pane that
 // is not shown to be the bay's is an error.
 func (e *Engine) claudePID(dockName, bayID string, id int) (pid int, gone bool, err error) {
+	return e.agentPID(dockName, bayID, id, "claude")
+}
+
+// agentPID is the ID of agentProcess, or 0.
+func (e *Engine) agentPID(dockName, bayID string, id int, comm string) (pid int, gone bool, err error) {
+	p, gone, err := e.agentProcess(dockName, bayID, id, comm)
+	if p == nil {
+		return 0, gone, err
+	}
+	return p.PID, gone, err
+}
+
+// agentProcess is the process whose executable base name is comm in the
+// pane of the surface with the given ID, or nil. gone reports that the
+// surface or its pane is gone. A pane that is not shown to be the bay's is
+// an error.
+func (e *Engine) agentProcess(dockName, bayID string, id int, comm string) (p *occupant.Process, gone bool, err error) {
 	_, dock, bay, s, err := e.surfaceByID(dockName, bayID, id)
 	if err != nil {
-		return 0, false, err
+		return nil, false, err
 	}
 	if s == nil {
-		return 0, true, nil
+		return nil, true, nil
 	}
 	pids, err := e.LiveSurfacePanePIDs(dock, bay, s.Name)
 	if err != nil {
-		return 0, false, err
+		return nil, false, err
 	}
 	root, ok := pids[s.Name]
 	if !ok {
@@ -413,16 +454,16 @@ func (e *Engine) claudePID(dockName, bayID string, id int) (pid int, gone bool, 
 		if err == nil && exists {
 			err = fmt.Errorf("its pane %s is not the bay's", s.Tmux.PaneID)
 		}
-		return 0, err == nil, err
+		return nil, err == nil, err
 	}
 	procs, err := e.processes()
 	if err != nil {
-		return 0, false, err
+		return nil, false, err
 	}
-	if p := occupant.FindClaude(procs, root); p != nil {
-		return p.PID, false, nil
+	if p := occupant.FindProgram(procs, root, map[string]bool{comm: true}); p != nil {
+		return p, false, nil
 	}
-	return 0, false, nil
+	return nil, false, nil
 }
 
 // takeBack undoes the hand-over from the surface with the given ID: it
@@ -489,7 +530,11 @@ func (e *Engine) notSession(dock *manifest.Dock, bay *manifest.Bay, s *manifest.
 		return "no Claude runs in its pane", nil
 	}
 	if p.PID != on.PID || p.Start.After(time.Unix(on.Listed, 0)) {
-		return fmt.Sprintf("the Claude in its pane (process %d) is not the session that was copied (process %d)", p.PID, on.PID), nil
+		taken := "copied"
+		if on.Moved {
+			taken = "moved"
+		}
+		return fmt.Sprintf("the Claude in its pane (process %d) is not the session that was %s (process %d)", p.PID, taken, on.PID), nil
 	}
 	return "", nil
 }
@@ -764,6 +809,8 @@ func carryOnNote(account string) string {
 type carrying struct {
 	from    int    // the ID of the stopped surface
 	pane    string // the stopped surface's tmux pane
+	agent   string // the stopped surface's agent name
+	account string // the stopped surface's account
 	at      time.Time
 	on      manifest.CarriedOn        // what the stopped surface records, but for the new one's ID
 	left    manifest.LeftConversation // what the bay keeps
@@ -783,10 +830,11 @@ func (c *carrying) splitTarget(bay *manifest.Bay) *manifest.Surface {
 
 // handOver gives the stopped surface's name and lifecycle state to to,
 // which is not in the bay yet. It is an error when the stopped surface is
-// gone, or its conversation has changed or been carried on since.
+// gone, or its agent, account or conversation has changed or been carried on since.
 func (c *carrying) handOver(bay *manifest.Bay, to *manifest.Surface) error {
 	s := bay.FindSurfaceByID(c.from)
-	if s == nil || s.Tmux == nil || s.Tmux.PaneID != c.pane {
+	if s == nil || s.Tmux == nil || s.Tmux.PaneID != c.pane ||
+		s.Agent == nil || *s.Agent != c.agent || s.Account != c.account {
 		return fmt.Errorf("the stopped pane was closed, or made again")
 	}
 	if next := bay.CarriedOnIn(s); next != nil {

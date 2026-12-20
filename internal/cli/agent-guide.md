@@ -492,8 +492,9 @@ login (`bay sf carry-on`). Each entry has the conversation's `id`, its
 `login` folder, its `file`, `left_at` (unix seconds) and `resume`, the
 shell command that resumes it. `since`, when present, is when the pane it
 left had itself taken the conversation over. A surface has `left_open`
-when its conversation was carried on and bay does not close its pane; it
-says why.
+when its conversation was carried on, or its work moved (`bay sf move`),
+and bay does not close its pane; it says why. `moved` is true on a surface
+whose work was moved to another pane and that is still open.
 
 ## Default target rules
 
@@ -1479,6 +1480,33 @@ Bound to `Option+z` in tmux (mirror of `Option+w`, which closes a surface).
 
 Print details for a surface. Defaults to the current pane's surface.
 
+#### `bay surface move [surface] [--agent AGENT] [--account ACCOUNT] [--fresh] [--force] [--bay BAY] [--dock DOCK]`
+
+Move the work of an agent pane to another login or agent program. For
+cross-program moves (and same-program moves with `--fresh`), bay writes
+a handoff markdown file (docket item pointer, git state, mechanical
+extract of the prior conversation up to 40,000 characters, and the
+original transcript path), starts the new agent in a new pane beside the
+earlier one, confirms it runs, and then closes the earlier pane when
+Claude runs in it. If the new agent does not start, the new pane is removed and the earlier pane
+stays as it was. Without `--agent` or `--account`, bay prefers another
+login of the same program under 90% used before falling back to
+`fallback_agents`. Without `--force`, the pane must be stopped at a
+usage limit, or idle on a login at 90% or more (refusing panes in an
+active carry-on or move).
+
+The earlier pane is named `<name>-moving` until it closes. Bay closes only
+the pane of a Claude, and only while it runs the session that was moved,
+in the same unchanged conversation, idle or at a usage limit. The pane of
+Codex, Antigravity or another program always stays open, because bay
+cannot tell whether it is idle. When the pane stays open, the command
+prints a warning and exits with 0, and `left_open` on the surface in
+`bay show --json` says why; close the pane that is not wanted. With
+`--force`, a Claude in the middle of a turn is moved, and bay's monitor
+closes its pane when the turn ends. The monitor also ends the move of a
+Claude whose command stopped part way. While both panes are open, neither
+can be moved again, unless no agent runs in the earlier one.
+
 #### `bay surface rename [old] <new> [--bay BAY] [--dock DOCK]`
 
 Rename a surface. With one arg, renames the current surface.
@@ -1569,6 +1597,19 @@ readings now. JSON:
 
 `account` is `""` for the default login that no account names; `reading`
 is absent for a login with no reading.
+
+#### `bay quota plan [--threshold 90] [--json] [--notify]`
+
+Inspect running agent panes on logins at or above `--threshold` (default
+90% used, leaving 10% headroom for handoff) or stopped at a limit
+notice. Recommends migrating on-screen and `front` items in priority
+group order (`core`, `tooling`, `other` from `~/.local/share/load-sampler/shares.json`),
+preferring another login of the same program (`bay sf carry-on` for a
+Claude pane stopped at its limit, or `bay sf move ... --fresh` when
+below the limit) before `fallback_agents`, and marks non-front (`back`,
+`paused`, `idea`, or unlinked) sessions to pause until reset. Groups
+consolidated summaries by parent area; with `--notify`, sends one short
+notice to each owning area's running session.
 
 #### `bay edit [bay] [--dock] [--editor CMD] [--window|--split h|v]`
 

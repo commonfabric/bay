@@ -157,6 +157,9 @@ type SurfaceAddOptions struct {
 	// carry, when not nil, starts the agent on a copy of the conversation
 	// of another pane of the bay, beside that pane.
 	carry *carrying
+	// move, when not nil, starts a replacement agent in a new pane beside
+	// the surface being moved, taking over its name and lifecycle state.
+	move *moving
 	// background opens the pane without making it, or its window, the one
 	// that the person types in.
 	background bool
@@ -193,7 +196,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		if err := e.validateAgentName(agent); err != nil {
 			return err
 		}
-		if opts.Account == "" && !opts.Resume && opts.carry == nil {
+		if opts.Account == "" && !opts.Resume && opts.carry == nil && opts.move == nil {
 			agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback, opts.Prompt != "")
 		}
 	}
@@ -270,6 +273,8 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		parent := e.preferredSplitTarget(bay)
 		if opts.carry != nil {
 			parent = opts.carry.splitTarget(bay)
+		} else if opts.move != nil {
+			parent = opts.move.splitTarget(bay)
 		}
 		if parent != nil {
 			tmuxWindowID = parent.Tmux.WindowID
@@ -396,6 +401,10 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			if err := opts.carry.handOver(bay, &surface); err != nil {
 				return err
 			}
+		} else if opts.move != nil {
+			if err := opts.move.handOver(bay, &surface); err != nil {
+				return err
+			}
 		}
 		surface.Name = uniqueSurfaceName(bay, name)
 		id, err := bay.AddSurface(surface)
@@ -405,6 +414,8 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		surface.ID = id
 		if opts.carry != nil {
 			opts.carry.record(bay, &surface)
+		} else if opts.move != nil {
+			opts.move.record(bay, &surface)
 		}
 		bay.LastActive = time.Now().Unix()
 		// Adding a surface cancels any scheduled auto-close — the user

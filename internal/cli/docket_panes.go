@@ -59,7 +59,7 @@ func agentPanes(dock string, bay *manifest.Bay, list *running.List) []agentPane 
 		}
 		p := agentPane{name: s.Name, state: s.State}
 		p.asks = slices.ContainsFunc(surfaces, func(from manifest.Surface) bool {
-			return from.CarriedOn != nil && from.CarriedOn.Surface == s.ID && from.CarriedOn.LeftOpen == ""
+			return from.CarriedOn != nil && from.CarriedOn.Surface == s.ID && !from.CarriedOn.Moved && from.CarriedOn.LeftOpen == ""
 		})
 		if s.CarriedAt != 0 {
 			p.carriedAt = time.Unix(s.CarriedAt, 0)

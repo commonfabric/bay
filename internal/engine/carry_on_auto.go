@@ -104,7 +104,7 @@ func waitingCarryOns(m *manifest.Manifest) []string {
 			bay := &m.Docks[i].Bays[j]
 			for k := range bay.Surfaces {
 				s := &bay.Surfaces[k]
-				if next := bay.CarriedOnIn(s); next != nil && s.CarriedOn.LeftOpen == "" {
+				if next := bay.CarriedOnIn(s); next != nil && !s.CarriedOn.Moved && s.CarriedOn.LeftOpen == "" {
 					waiting = append(waiting, m.Docks[i].Name+"/"+bay.ID+":"+next.Name)
 				}
 			}

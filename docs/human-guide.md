@@ -927,7 +927,46 @@ Bay reads weekly usage across Claude, Codex, and Antigravity:
 
 `bay quota` shows the stored readings across all programs and the agent
 and login bay would choose next; `bay quota --refresh` updates stale or
-missing readings.
+missing readings. `bay quota plan` inspects running panes on logins at
+or above 90% used (or stopped at a limit notice), orders migrations for
+on-screen and front items by priority group (`core`, `tooling`, `other`
+from load-gate's `shares.json`), marks non-front sessions to pause until
+reset, and groups consolidated summaries by parent area (`--notify`
+delivers one notice per owning area session).
+
+`bay sf move [surface] [--agent <agent>] [--account <account>] [--fresh] [--force]`
+moves the work of an agent pane to another login or agent program,
+seeded from the item record, git state, a mechanical extract of the
+prior conversation (up to 40,000 characters), and the original
+transcript path. Bay starts the replacement agent in a new pane beside
+the old one, confirms it runs, and then closes the earlier pane when
+Claude runs in it; if the new agent fails to start, the earlier pane stays as it was. Without
+`--agent` or `--account`, it prefers another login of the same program
+under 90% before falling back to `fallback_agents`.
+
+The earlier pane is named `<name>-moving` until it closes. Bay closes
+only the pane of a Claude. It cannot tell whether Codex, Antigravity or
+another program is idle, so their pane always stays open after a move:
+the command and `bay show` say so, and you close it.
+
+Just before bay closes the pane of a Claude, it checks again that the
+pane runs the same session in the same conversation, that the session is
+idle or stopped at a usage limit, and that the conversation has not
+changed since the handoff. When one of these is not so, or bay could not
+read the conversation, both panes stay open: the new agent keeps the
+work, the command says that both sessions may run, and `bay show` says
+why. Bay does not close that pane later; close the one you do not want.
+When you close the new one, the earlier pane gets its name back.
+`--force` moves a session that is in the middle of a turn. Bay's monitor
+then closes the pane of a Claude when that turn ends, and not while it
+waits for an answer, such as to a permission question.
+
+When the command stops part way, or cannot read whether the new agent
+started, bay's monitor ends the move of a Claude: it closes the earlier
+pane by the same checks once the new agent runs. When no agent runs in
+the new pane, both panes stay open, and `bay show` says so. Until the
+move ends, neither the automatic carry-on nor `bay recover` starts the
+moved work again in the earlier pane.
 
 Claude keeps memories in the login's folder, so sessions under two
 logins would each see only their own. When bay starts a Claude agent
@@ -2218,6 +2257,7 @@ bay backup status [--snapshots]             # when copies were last made
 bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]
                                             # put a copy back on a new machine
 bay quota [--refresh] [--json]              # each login's quota usage across programs, and what bay would choose
+bay quota plan [--threshold 90] [--json] [--notify]  # priority-ordered migration and pause plan grouped by area
 bay quota statusline                        # Claude's status line command: save the usage it reports
 bay running save                            # save a list of what runs in each pane now
 bay running show [--all] [--json]           # show the newest saved list
@@ -2802,9 +2842,10 @@ resume command, and the pane returns to the shell when it ends. An agent
 pane the list does not name resumes its agent's latest conversation
 (`--continue` for Claude Code). So does an agent pane whose
 conversation's file is gone; recovery warns about it. A pane whose
-session was carried on in another pane (see `bay sf carry-on`) starts
-nothing, unless the list names another conversation in it. The pane that
-carries it on resumes the conversation. When the list is from before the
+session was carried on in another pane (see `bay sf carry-on`), or whose
+work was moved to one (`bay sf move`), starts nothing, unless the list
+names another conversation in it. The pane that carries it on resumes the
+conversation. When the list is from before the
 hand-over, that pane resumes its login's newest conversation in the
 folder, and recovery warns about it. A
 conversation that worked in another folder than the bay's, such as a
