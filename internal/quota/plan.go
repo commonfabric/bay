@@ -150,8 +150,10 @@ type PlanInput struct {
 	Panes      []PaneInfo
 	Candidates []Candidate
 	Readings   map[string]Reading
-	Threshold  float64
-	Now        time.Time
+	// Excluded holds the login folders that the plan sends no pane to.
+	Excluded  map[string]bool
+	Threshold float64
+	Now       time.Time
 }
 
 // PlannedAction is the recommended quota action for one affected pane.
@@ -265,7 +267,7 @@ func BuildPlan(in PlanInput) Plan {
 		needsForce := !p.AtLimit && used < FullAt
 		full := false
 		pick := func(program string) (Candidate, bool) {
-			dest, under, ok := pickLogin(program, p.Login, assigned, in.Candidates, in.Readings, now)
+			dest, under, ok := pickLogin(program, p.Login, assigned, in, now)
 			full = full || (under && !ok)
 			return dest, ok
 		}
@@ -294,9 +296,9 @@ func BuildPlan(in PlanInput) Plan {
 			act.Command = formatMoveCommand(p, fb.Agent, dest.Account, false, needsForce)
 		} else {
 			act.Action = "wait"
-			act.Reason = "no alternate login or fallback agent has quota below 90%"
+			act.Reason = "no alternate login or fallback agent is known to have quota below 90% and not to be at a usage limit"
 			if full {
-				act.Reason = "the plan already sends every login below 90% as many panes as it has room for"
+				act.Reason = "the plan already sends every login that it can use as many panes as it has room for"
 			}
 		}
 		if act.Action == "migrate" {
@@ -384,22 +386,22 @@ func byPriority(panes []PaneInfo) []PaneInfo {
 }
 
 // pickLogin is the best login of program that is below FullAt, is not the
-// login current, and has room for a pane beside those assigned to it. under
-// reports whether any other login is below FullAt, with room or not.
-func pickLogin(program, current string, assigned map[string]int, cands []Candidate, readings map[string]Reading, now time.Time) (best Candidate, under, ok bool) {
-	for _, c := range cands {
-		if c.Program != program || c.Login == current {
+// login current or excluded, and has room for a pane beside those assigned
+// to it. under reports whether there is such a login, with room or not.
+func pickLogin(program, current string, assigned map[string]int, in PlanInput, now time.Time) (best Candidate, under, ok bool) {
+	for _, c := range in.Candidates {
+		if c.Program != program || c.Login == current || in.Excluded[c.Login] {
 			continue
 		}
-		r, have := readings[c.Login]
-		if !have || r.UsedAt(now) >= FullAt {
+		r, have := in.Readings[c.Login]
+		if !have || !r.HasRoom(now) {
 			continue
 		}
 		under = true
 		if assigned[c.Login] >= paneRoom(r.UsedAt(now)) {
 			continue
 		}
-		if !ok || better(r, readings[best.Login], now) {
+		if !ok || better(r, in.Readings[best.Login], now) {
 			best, ok = c, true
 		}
 	}

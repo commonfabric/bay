@@ -1216,3 +1216,38 @@ func TestSurfaceCarryOn_NearlyFullLogin(t *testing.T) {
 		}
 	}
 }
+
+// A login that a stopped Codex shows to be at its limit is limited, as that
+// of a stopped Claude is.
+func TestLimitedLogins_Codex(t *testing.T) {
+	eng, _ := accountEngine(t)
+	file := filepath.Join(t.TempDir(), "rollout.jsonl")
+	line := `{"timestamp":"` + carryOnNow.Add(-time.Hour).Format(time.RFC3339) + `","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded"}}}`
+	if err := os.WriteFile(file, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := &running.List{Panes: []running.Pane{{Agent: &running.Agent{Program: running.Codex, Login: "/codex/", File: file, Found: running.FoundOpenFile}}}}
+	if got := eng.LimitedLogins(list, carryOnNow, m); !got["/codex"] {
+		t.Errorf("limited = %v, want /codex", got)
+	}
+}
+
+func TestCarryOnLogin_Default(t *testing.T) {
+	eng, secondDir := accountEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	opts := CarryOnOptions{Account: "default", Now: carryOnNow}
+	if c, err := eng.carryOnLogin(nil, nil, "claude", opts, secondDir); err != nil || c.Account != "default" || c.Login != filepath.Join(home, ".claude") {
+		t.Errorf("from second = %+v, %v", c, err)
+	}
+	if _, err := eng.carryOnLogin(nil, nil, "claude", opts, filepath.Join(home, ".claude")); err == nil || !strings.Contains(err.Error(), "already runs under") {
+		t.Errorf("from the default login: %v; want a refusal", err)
+	}
+}

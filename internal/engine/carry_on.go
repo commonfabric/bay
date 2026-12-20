@@ -608,13 +608,13 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent st
 		if err := e.checkAccount(agent, requested); err != nil {
 			return quota.Candidate{}, err
 		}
-		_, dir, _ := e.Config.AccountFolder(requested)
+		_, dir, _ := e.Config.AccountLogin(requested, e.Config.AgentProgram(agent))
 		if filepath.Clean(dir) == current {
 			return quota.Candidate{}, fmt.Errorf("the conversation already runs under login %q", requested)
 		}
 		return quota.Candidate{Account: requested, Login: dir}, nil
 	}
-	limited := limitedLogins(list, now, m, e.archivedBays())
+	limited := e.LimitedLogins(list, now, m)
 	var free []quota.Candidate
 	var full []string
 	for _, cand := range LoginCandidates(e.Config, "claude") {
@@ -639,7 +639,7 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent st
 		if !ok {
 			return free[0], nil
 		}
-		if ch.Reading.UsedAt(now) >= quota.FullAt {
+		if !ch.Reading.HasRoom(now) {
 			return quota.Candidate{}, fmt.Errorf("%w: no other Claude login has quota to spare; the best one is %s (%s), and --account uses it all the same", errNoLogin, loginName(ch.Account), describeReading(ch.Reading, now))
 		}
 		return ch.Candidate, nil
@@ -649,8 +649,15 @@ func (e *Engine) carryOnLogin(m *manifest.Manifest, list *running.List, agent st
 	return quota.Candidate{}, fmt.Errorf("there is no other Claude login; name one in [accounts] in the config")
 }
 
+// LimitedLogins returns the login folders that are shown to be at a usage
+// limit, as a carry-on leaves them out: by an agent that list names, and by
+// the record of the open bays in m and of the closed ones.
+func (e *Engine) LimitedLogins(list *running.List, now time.Time, m *manifest.Manifest) map[string]bool {
+	return limitedLogins(list, now, m, e.archivedBays())
+}
+
 // limitedLogins returns the login folders that are shown to be at a usage
-// limit: by the Claude that runs in a pane that list names, or by a
+// limit: by the agent that runs in a pane that list names, or by a Claude
 // conversation that went on under another login, in a bay of one of the
 // manifests. The first manifest is that of the open bays.
 func limitedLogins(list *running.List, now time.Time, open *manifest.Manifest, closed *manifest.Manifest) map[string]bool {
@@ -684,7 +691,7 @@ func limitedLogins(list *running.List, now time.Time, open *manifest.Manifest, c
 				}
 			}
 		}
-		if limitOf(p.Agent, s, now) != nil {
+		if StoppedAtLimit(p.Agent, s, now) {
 			limited[filepath.Clean(p.Agent.Login)] = true
 		}
 	}

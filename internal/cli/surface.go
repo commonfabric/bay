@@ -737,7 +737,7 @@ out one that another pane shows to be at a usage limit.
 		},
 	}
 
-	cmd.Flags().StringVar(&account, "account", "", "the login to carry on under, a key of [accounts]")
+	cmd.Flags().StringVar(&account, "account", "", "the login to carry on under, a key of [accounts], or \"default\" for Claude's own")
 	cmd.Flags().BoolVar(&force, "force", false, "carry on a conversation that is not stopped at a usage limit; its pane is closed once the new one works, whatever its session is doing")
 	cmd.Flags().StringVar(&bayFlag, "bay", "", "bay ID (disambiguates with --dock)")
 	cmd.Flags().StringVar(&dockFlag, "dock", "", "dock name (only valid with --bay or a bay prefix)")

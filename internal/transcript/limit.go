@@ -103,11 +103,16 @@ func LastLimit(path string, now time.Time) *Limit {
 	return limit
 }
 
+// UnknownEnd is how long a limit is taken to last when Codex does not say
+// when it ends.
+const UnknownEnd = 24 * time.Hour
+
 // LastCodexLimit returns the usage limit that stopped the Codex session
 // whose file is at path. It returns nil unless the session's last turn
-// ended with Codex's usage_limit_exceeded error and the last record of the
-// login's limit before that shows a full window, whose reset is the limit's
-// end.
+// ended with Codex's usage_limit_exceeded error, at a time that the file
+// gives, and no turn has begun since. The limit ends when the last record
+// of the login's limit before the stop says that a full window resets, and
+// UnknownEnd after the stop when it says none.
 func LastCodexLimit(path string, now time.Time) *Limit {
 	f, err := os.Open(path)
 	if err != nil {
@@ -122,7 +127,7 @@ func LastCodexLimit(path string, now time.Time) *Limit {
 		UsedPercent float64 `json:"used_percent"`
 		ResetsAt    int64   `json:"resets_at"`
 	}
-	var stopped, limit *Limit
+	var limit *Limit
 	eachLineBackward(f, info.Size(), func(line []byte) bool {
 		var entry struct {
 			Type      string `json:"type"`
@@ -139,11 +144,15 @@ func LastCodexLimit(path string, now time.Time) *Limit {
 				} `json:"rate_limits"`
 			} `json:"payload"`
 		}
-		if json.Unmarshal(line, &entry) != nil || entry.Type != "event_msg" {
+		if json.Unmarshal(line, &entry) != nil {
 			return true
 		}
+		if entry.Type != "event_msg" {
+			// Either of these after the end of a turn is of a new one.
+			return limit != nil || (entry.Type != "turn_context" && entry.Type != "response_item")
+		}
 		p := entry.Payload
-		if stopped == nil {
+		if limit == nil {
 			switch p.Type {
 			case "task_started", "turn_aborted":
 				return false
@@ -151,10 +160,14 @@ func LastCodexLimit(path string, now time.Time) *Limit {
 				if string(p.Error.Info) != `"usage_limit_exceeded"` {
 					return false
 				}
-				stopped = &Limit{Kind: "usage", At: parseTime(entry.Timestamp)}
-				if stopped.At.After(now) {
-					stopped.At = now
+				at := parseTime(entry.Timestamp)
+				if at.IsZero() {
+					return false
 				}
+				if at.After(now) {
+					at = now
+				}
+				limit = &Limit{Kind: "usage", At: at, Until: at.Add(UnknownEnd)}
 			}
 			return true
 		}
@@ -162,14 +175,17 @@ func LastCodexLimit(path string, now time.Time) *Limit {
 		if rl == nil || (rl.LimitID != "" && rl.LimitID != "codex") || (rl.Primary == nil && rl.Secondary == nil) {
 			return true
 		}
+		var until time.Time
 		for _, w := range []*window{rl.Primary, rl.Secondary} {
 			if w == nil || w.UsedPercent < 100 || w.ResetsAt <= 0 {
 				continue
 			}
-			if until := time.Unix(w.ResetsAt, 0); until.After(stopped.Until) {
-				stopped.Until = until
-				limit = stopped
+			if reset := time.Unix(w.ResetsAt, 0); reset.After(until) {
+				until = reset
 			}
+		}
+		if until.After(limit.At) {
+			limit.Until = until
 		}
 		return false
 	})

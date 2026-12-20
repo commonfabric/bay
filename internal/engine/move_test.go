@@ -838,3 +838,48 @@ func TestResolveMoveTarget_LeavesTheCurrentLogin(t *testing.T) {
 		}
 	}
 }
+
+// --account default moves to the program's own login, and is refused when
+// the pane already runs there.
+func TestSurfaceMove_AccountDefault(t *testing.T) {
+	eng, home, secondDir := moveTestEngine(t)
+	mockMoveProcesses(eng, nil)
+	now := time.Now()
+	claudeMain := filepath.Join(home, ".claude")
+	if _, _, err := eng.resolveMoveTarget("labs", "claude", "claude", claudeMain, "", "default", now); err == nil || !strings.Contains(err.Error(), "already runs under") {
+		t.Errorf("from the default login: %v; want a refusal", err)
+	}
+	if agent, account, err := eng.resolveMoveTarget("labs", "claude", "claude", claudeMain, "codex", "default", now); err != nil || agent != "codex" || account != "default" {
+		t.Errorf("to codex = %q, %q, %v", agent, account, err)
+	}
+
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude", Account: "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := agentSurface(t, eng, bay.ID)
+	setFreshClaude(eng, "labs", bay.ID, s.Tmux.PaneID, "agent", secondDir, "", "idle")
+	if _, err := eng.SurfaceMove(SurfaceMoveOptions{
+		Dock: "labs", Bay: bay.ID, Surface: "agent", Account: "default", Fresh: true, Force: true, DataDir: t.TempDir(), Now: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := m.FindDock("labs").FindBayByID(bay.ID).FindSurface("agent")
+	if moved.Account != "default" {
+		t.Errorf("recorded account = %q, want default", moved.Account)
+	}
+	started := false
+	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+		started = started || c.Method == "RespawnPane" && c.Args[0] == moved.Tmux.PaneID && strings.Contains(c.Args[2], "env -u CLAUDE_CONFIG_DIR ")
+	}
+	if !started {
+		t.Error("the new agent was not started with CLAUDE_CONFIG_DIR removed")
+	}
+}

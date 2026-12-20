@@ -186,3 +186,89 @@ func TestBuildLiveQuotaPlan_FallbackIsThatOfThePane(t *testing.T) {
 		}
 	}
 }
+
+// planBay is a bay of agent on an engine with the logins main, the default
+// one, and two, each with the stored use given, and the plan for it.
+func planBay(t *testing.T, accounts map[string]config.AccountConfig, mainUsed, twoUsed float64) (eng *engine.Engine, ids []string, home string, build func() quota.Plan) {
+	t.Helper()
+	eng, _, _, dir := testNavEngine(t)
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DOCKET_STATE", filepath.Join(dir, "docket"))
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	store := quota.Store{Path: filepath.Join(dir, "quota.json")}
+	for name, used := range map[string]float64{".claude": mainUsed, ".claude2": twoUsed} {
+		login := filepath.Join(home, name)
+		if err := os.MkdirAll(login, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(quota.Reading{Program: "claude", Login: login, UsedPercent: used, ResetsAt: now.Add(24 * time.Hour), ReadAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.Config.Accounts = accounts
+	for _, account := range []string{"two", ""} {
+		bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Agent: "claude", Account: account})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, bay.ID)
+	}
+	return eng, ids, home, func() quota.Plan {
+		t.Helper()
+		m, err := eng.LoadManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pane := m.FindDock("labs").FindBayByID(ids[0]).Surfaces[0].Tmux.PaneID
+		plan, _, err := buildLiveQuotaPlan(eng, store, filepath.Join(dir, "none.json"), map[string]bool{pane: true}, 90, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+}
+
+func accountTwo() map[string]config.AccountConfig {
+	return map[string]config.AccountConfig{"two": {Program: "claude", ConfigDir: "~/.claude2"}}
+}
+
+// The plan names the default login in the command, so that the command does
+// not choose again.
+func TestBuildLiveQuotaPlan_NamesTheDefaultLogin(t *testing.T) {
+	eng, ids, home, build := planBay(t, accountTwo(), 20, 95)
+	plan := build()
+	if len(plan.Actions) != 1 || plan.Actions[0].TargetLogin != filepath.Join(home, ".claude") ||
+		plan.Actions[0].Command != "bay sf move agent --dock labs --bay "+ids[0]+" --account default --fresh" {
+		t.Errorf("plan = %+v; want a move to the default login by name", plan.Actions)
+	}
+
+	// An account with that name for another login takes it, and then the
+	// plan does not choose the login that it cannot name.
+	eng.Config.Accounts["default"] = config.AccountConfig{Program: "codex", ConfigDir: home}
+	if plan := build(); len(plan.Actions) != 1 || plan.Actions[0].Action != "wait" {
+		t.Errorf("plan = %+v; want the pane to wait", plan.Actions)
+	}
+}
+
+// A login whose own pane is stopped at its limit gets no pane, however low
+// its stored reading is.
+func TestBuildLiveQuotaPlan_LeavesOutLoginAtItsLimit(t *testing.T) {
+	eng, ids, home, build := planBay(t, accountTwo(), 20, 95)
+	file := filepath.Join(t.TempDir(), "stopped.jsonl")
+	notice := `{"type":"assistant","error":"rate_limit","timestamp":"2026-12-19T09:50:00Z","message":{"content":[{"type":"text","text":"You've hit your weekly limit · resets Dec 21 at 2am (UTC)"}]}}`
+	if err := os.WriteFile(file, []byte(notice+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng.Running = func() *running.List {
+		return &running.List{Panes: []running.Pane{{
+			Dock: "labs", Bay: ids[1], Surface: "agent",
+			Agent: &running.Agent{Program: running.Claude, Login: filepath.Join(home, ".claude"), File: file},
+		}}}
+	}
+	for _, a := range build().Actions {
+		if a.Pane.BayID == ids[0] && a.Action != "wait" {
+			t.Errorf("action = %+v; want the pane to wait", a)
+		}
+	}
+}

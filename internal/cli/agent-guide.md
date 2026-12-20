@@ -1415,6 +1415,9 @@ folder is the program's default, and records the account on the pane, so
 recovery and `bay sf restore` start the pane under the same login. An
 account that is not configured, is for another program, or whose folder
 is not absolute or is missing is refused before anything is made.
+`--account default` names the program's own login (`~/.claude` or
+`~/.codex`) without an entry in `[accounts]`, unless the config has an
+account of that name.
 `bay spinoff --wait` refuses `--account`, since it starts no agent.
 Without `--account`, an agent whose program has two or more logins (the
 configured accounts for that program, plus its default folder when no
@@ -1610,8 +1613,14 @@ is absent for a login with no reading. When a 5-hour window of Codex or
 Antigravity is full and the week is not, `used_percent` and `resets_at`
 are those of the 5-hour window, and `reading.weekly` holds the weekly
 `used_percent` and `resets_at`, which apply after that reset (0 and absent
-when they are not known). A reset that is not known, as when a Codex
-workspace has no credits left, is `0001-01-01T00:00:00Z`.
+when they are not known). A reset that is not known is
+`0001-01-01T00:00:00Z`.
+
+A Codex login whose workspace has no credits left, or is at its usage
+limit, has `stop` beside `reading`: `{"reason": "the workspace has no
+credits left", "until": "2026-12-21T09:00:00Z"}`. It counts as 100% used
+until then, a day after Codex wrote so. After that its use is not known:
+`stop` stays and `reading` is absent, until Codex writes a new record.
 
 #### `bay quota plan [--threshold 90] [--json] [--notify]`
 
@@ -1628,9 +1637,13 @@ consolidated summaries by parent area, in order of their most urgent
 action, as in `actions`. The plan sends a login one pane for each 10% of
 its quota left below 90%, rounded up (5 panes at 40% used, 1 at 85%), in
 priority order; a pane for which no login has room waits. The panes that a
-login already has are not counted. A Codex pane counts as stopped at its
-limit only when its own session file says so. With `--notify`, sends one
-short notice to each owning area's running session.
+login already has are not counted. The plan sends nothing to a login that a
+pane shows to be at a usage limit, nor to one whose use is not known. A
+Codex pane counts as stopped at its limit only when its own session file
+says so: until the limit resets, or for a day when the file gives no reset.
+Each `command` names the chosen login with `--account`, which is `default`
+for the program's own folder when no account names it. With `--notify`,
+sends one short notice to each owning area's running session.
 
 #### `bay edit [bay] [--dock] [--editor CMD] [--window|--split h|v]`
 

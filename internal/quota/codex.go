@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/commonfabric/bay/internal/transcript"
 )
 
 type codexRolloutLine struct {
@@ -57,10 +59,19 @@ func (rl *codexRateLimits) reached() string {
 	return strings.TrimSpace(*rl.RateLimitReachedType)
 }
 
-// outOfCredits reports whether the login is stopped by its workspace's
-// credits or usage limit, which no window's reset ends.
-func (rl *codexRateLimits) outOfCredits() bool {
-	return strings.HasPrefix(rl.reached(), "workspace_")
+// workspaceStop says why the login is stopped by its workspace's credits or
+// usage limit, which no window's reset ends. It is empty when it is not.
+func (rl *codexRateLimits) workspaceStop() string {
+	kind := rl.reached()
+	switch {
+	case !strings.HasPrefix(kind, "workspace_"):
+		return ""
+	case strings.HasSuffix(kind, "_credits_depleted"):
+		return "the workspace has no credits left"
+	case strings.HasSuffix(kind, "_usage_limit_reached"):
+		return "the workspace is at its usage limit"
+	}
+	return "the workspace is stopped (" + kind + ")"
 }
 
 // maxCodexRolloutScan bounds how many newest rollout files ReadCodex
@@ -164,7 +175,7 @@ func parseCodexRollout(path, login string, now time.Time) (Reading, error) {
 			continue
 		}
 		rl := entry.Payload.RateLimits
-		if rl.ofLogin() && (rl.Primary != nil || rl.Secondary != nil || rl.outOfCredits()) {
+		if rl.ofLogin() && (rl.Primary != nil || rl.Secondary != nil || rl.workspaceStop() != "") {
 			last = rl
 			lastTS = parseCodexTimestamp(entry.Timestamp)
 		}
@@ -202,12 +213,13 @@ func containsRateLimits(line []byte) bool {
 
 // readingFromCodexLimits returns the reading of the weekly window (the
 // longest one), or of a shorter active window when only that one is full.
-// A full shorter window never hides a full week. A login that is out of
-// credits is full, and its reset is not known.
+// A full shorter window never hides a full week. A login that its workspace
+// stops is full until transcript.UnknownEnd after Codex wrote the record.
 func readingFromCodexLimits(rl *codexRateLimits, login string, readAt, now time.Time) (Reading, error) {
 	r := Reading{Program: "codex", Login: login, ReadAt: readAt, Source: "session"}
-	if rl.outOfCredits() {
+	if reason := rl.workspaceStop(); reason != "" {
 		r.UsedPercent = 100
+		r.Stop = &Stop{Reason: reason, Until: readAt.Add(transcript.UnknownEnd)}
 		return r, nil
 	}
 	var windows []*codexWindow

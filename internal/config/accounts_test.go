@@ -128,3 +128,39 @@ fallback_agents = []
 		t.Errorf("Validate() = %q, want unknown fallback agent error", errs)
 	}
 }
+
+// DefaultAccount names a program's own login, unless the config has an
+// account of that name.
+func TestDefaultAccount(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	c := &Config{Accounts: map[string]AccountConfig{}}
+	if _, _, err := c.AccountEnv(DefaultAccount, "claude"); err == nil {
+		t.Error("the login's folder does not exist: no error")
+	}
+	other := filepath.Join(home, "other")
+	for _, dir := range []string{filepath.Join(home, ".claude"), other} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if key, value, err := c.AccountEnv(DefaultAccount, "claude"); err != nil || key != "CLAUDE_CONFIG_DIR" || value != "" {
+		t.Errorf("AccountEnv(default) = %q, %q, %v; want the variable unset", key, value, err)
+	}
+	if program, dir, ok := c.AccountLogin(DefaultAccount, "claude"); !ok || program != "claude" || dir != filepath.Join(home, ".claude") {
+		t.Errorf("AccountLogin(default) = %q, %q, %v", program, dir, ok)
+	}
+	if name, ok := c.DefaultAccountName("antigravity"); name != "" || !ok {
+		t.Errorf("a program with one login: name %q, %v", name, ok)
+	}
+	c.Accounts[DefaultAccount] = AccountConfig{Program: "claude", ConfigDir: other}
+	if _, value, err := c.AccountEnv(DefaultAccount, "claude"); err != nil || value != other {
+		t.Errorf("configured account default = %q, %v; want %s", value, err, other)
+	}
+	if _, dir, _ := c.AccountLogin(DefaultAccount, "claude"); dir != other {
+		t.Errorf("configured account default is in %q, want %s", dir, other)
+	}
+	if _, ok := c.DefaultAccountName("claude"); ok {
+		t.Error("the name is free, though the config uses it")
+	}
+}
