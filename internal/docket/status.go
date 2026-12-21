@@ -402,7 +402,7 @@ func StatusPage(src PageSource, name string, width int) (Page, error) {
 		return Page{}, fmt.Errorf("docket has no item named %q", name)
 	}
 	b := &pageBuilder{src: src, width: width}
-	record := filepath.Join(src.StateDir, "items", name, "record.md")
+	record := filepath.Join(ItemDir(src.StateDir, item), "record.md")
 	state, err := recordSection(record, "State")
 	if err != nil {
 		return Page{}, err
@@ -768,10 +768,10 @@ const StandsLines = 6
 // State section of the item's record, with its date. The date is the one
 // the State begins with, or else the day the record was last written. It
 // reports whether the State is longer than what it shows.
-func (b *pageBuilder) stands(name, state string) bool {
+func (b *pageBuilder) stands(item Item, state string) bool {
 	title := "Where this stands"
 	if !datedRe.MatchString(state) {
-		if info, err := os.Stat(filepath.Join(b.src.StateDir, "items", name, "record.md")); err == nil && state != "" {
+		if info, err := os.Stat(filepath.Join(ItemDir(b.src.StateDir, item), "record.md")); err == nil && state != "" {
 			title += " (record last written " + info.ModTime().In(b.src.Now.Location()).Format("2006-01-02") + ")"
 		}
 	}
@@ -797,13 +797,13 @@ func (b *pageBuilder) stands(name, state string) bool {
 
 // firstLine returns the first line of the State section of an item's
 // record, or "".
-func (b *pageBuilder) firstLine(name string) string {
-	state, err := recordSection(filepath.Join(b.src.StateDir, "items", name, "record.md"), "State")
+func (b *pageBuilder) firstLine(item Item) string {
+	state, err := recordSection(filepath.Join(ItemDir(b.src.StateDir, item), "record.md"), "State")
 	if err != nil {
 		return ""
 	}
 	line, _, _ := strings.Cut(state, "\n")
-	return b.marked(b.src.Items[name], strings.TrimSpace(line))
+	return b.marked(item, strings.TrimSpace(line))
 }
 
 func (b *pageBuilder) item(item Item, state, history string) {
@@ -822,7 +822,7 @@ func (b *pageBuilder) item(item Item, state, history string) {
 		b.notClosed(item)
 	}
 
-	cut := b.stands(item.Name, state)
+	cut := b.stands(item, state)
 	open := shown(item)
 	inOrder(open)
 	major := only(open, Question.Major)
@@ -984,7 +984,7 @@ func (b *pageBuilder) childLine(c child) {
 		parts = append(parts, count(c.normal, "decision")+" to acknowledge on its page")
 	}
 	text := strings.Join(parts, "; ")
-	stands := b.firstLine(c.item.Name)
+	stands := b.firstLine(c.item)
 	switch {
 	case c.stopped && c.item.Remaining != nil && *c.item.Remaining != "":
 		stands = "Left: " + *c.item.Remaining
@@ -1051,7 +1051,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 
 	cut := false
 	if state != "" || area.Name != RootItem {
-		cut = b.stands(area.Name, state)
+		cut = b.stands(area, state)
 	}
 	if area.Status == "closed" {
 		b.halfClosed(area)
@@ -1404,7 +1404,7 @@ func (b *pageBuilder) review(area Item) {
 			ItemBays: it.BayRefs(), Advice: it.Advice})
 		b.line("question", "  "+it.Name+"  "+strings.Join(parts, " · "))
 		b.indented("", entryIndent, it.Title)
-		purpose, _ := recordSection(filepath.Join(b.src.StateDir, "items", it.Name, "record.md"), "Purpose")
+		purpose, _ := recordSection(filepath.Join(ItemDir(b.src.StateDir, it), "record.md"), "Purpose")
 		if purpose = strings.TrimSpace(purpose); purpose != "" && purpose != it.Title {
 			b.indented("", entryIndent, "Why: "+purpose)
 		}
