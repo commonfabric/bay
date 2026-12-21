@@ -1032,11 +1032,12 @@ func (st tellStatus) stopped() bool {
 // pageSessionLines are the session lines of the page of name, or nil when
 // it is not an area's page or the desk's.
 func pageSessionLines(stateDir string, items map[string]docket.Item, name string) []string {
-	if item, ok := items[name]; !ok || item.Kind != "area" && name != docket.RootItem {
+	item, ok := items[name]
+	if !ok || item.Kind != "area" && name != docket.RootItem {
 		return nil
 	}
 	s, found := areaSessions.get(name)
-	reports, _ := docket.UnhandledReports(stateDir, name)
+	reports, _ := docket.UnhandledReports(stateDir, item)
 	return areaSessionLines(name, s, found, pageMessages(name), reports, time.Now())
 }
 

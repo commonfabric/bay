@@ -2,8 +2,9 @@
 // windows where the work on them happens.
 //
 // Docket keeps one directory per item under its state directory, each
-// holding an item.json. This package reads those files and never writes
-// them.
+// holding an item.json. A directory is named by the item's fixed id, or,
+// in a store that keys items by name, by the item's name. This package
+// reads those files and never writes them.
 package docket
 
 import (
@@ -20,11 +21,13 @@ import (
 
 // Item is the part of a docket item that the sidebar shows.
 type Item struct {
+	ID        string     `json:"id"` // the item's fixed id, or "" in a store that keys items by name
 	Name      string     `json:"name"`
 	Title     string     `json:"title"`
 	Kind      string     `json:"kind"` // "area" or "goal"
 	Parent    *string    `json:"parent"`
 	Order     []string   `json:"order"`
+	Place     string     `json:"place"`  // the item's place among its siblings, sorted in byte order
 	Status    string     `json:"status"` // "open" or "closed"
 	Level     string     `json:"level"`  // "front", "paused", "idea", "back" or "shelved"
 	Work      string     `json:"work"`   // "running", "ready" or "held"
@@ -56,6 +59,21 @@ type Item struct {
 	// dock/bay. The primary bay is in it with an empty role. It is nil when
 	// the bays were not read from bay's manifest.
 	Roles map[string]string `json:"-"`
+
+	// Folder is the name of the item's directory under items: its id, or
+	// its name in a store that keys items by name. It is "" for an item
+	// that was not read from a file.
+	Folder string `json:"-"`
+}
+
+// ItemDir returns the directory of item under stateDir: its folder, or
+// its name when it has no folder.
+func ItemDir(stateDir string, item Item) string {
+	folder := item.Folder
+	if folder == "" {
+		folder = item.Name
+	}
+	return filepath.Join(stateDir, "items", folder)
 }
 
 // Advice is the recommendation for an idea's or paused item's next
@@ -309,10 +327,13 @@ func LoadRootOrder(stateDir string) ([]string, error) {
 	return root.Order, nil
 }
 
-// Children returns the items directly under parent in docket's order: the
-// parent's own order list first, then by creation time and name. An empty
-// parent names the top of the tree, whose order is the root item's, or
-// rootOrder when there is no root item. The root item is no one's child.
+// Children returns the items directly under parent in docket's order.
+// When the parent has an order list, its items come first in that order,
+// then the others by creation time and name. Otherwise the items sort by
+// place in byte order, then by id; the items with no place come last, by
+// creation time and name. An empty parent names the top of the tree, whose
+// order list is the root item's, or rootOrder when there is no root item.
+// The root item is no one's child.
 func Children(items map[string]Item, rootOrder []string, parent string) []Item {
 	var kids []Item
 	for _, item := range items {
@@ -329,6 +350,29 @@ func Children(items map[string]Item, rootOrder []string, parent string) []Item {
 	} else if parent == "" {
 		order = rootOrder
 	}
+	byCreation := func(a, b Item) bool {
+		if a.Created != b.Created {
+			return a.Created < b.Created
+		}
+		return a.Name < b.Name
+	}
+	if len(order) == 0 {
+		sort.Slice(kids, func(a, b int) bool {
+			ka, kb := kids[a], kids[b]
+			switch {
+			case (ka.Place == "") != (kb.Place == ""):
+				return ka.Place != ""
+			case ka.Place == "":
+				return byCreation(ka, kb)
+			case ka.Place != kb.Place:
+				return ka.Place < kb.Place
+			case ka.ID != kb.ID:
+				return ka.ID < kb.ID
+			}
+			return byCreation(ka, kb)
+		})
+		return kids
+	}
 	rank := map[string]int{}
 	for k, name := range order {
 		rank[name] = k
@@ -343,10 +387,7 @@ func Children(items map[string]Item, rootOrder []string, parent string) []Item {
 		if pa, pb := pos(kids[a]), pos(kids[b]); pa != pb {
 			return pa < pb
 		}
-		if kids[a].Created != kids[b].Created {
-			return kids[a].Created < kids[b].Created
-		}
-		return kids[a].Name < kids[b].Name
+		return byCreation(kids[a], kids[b])
 	})
 	return kids
 }
