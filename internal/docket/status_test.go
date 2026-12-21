@@ -1807,3 +1807,23 @@ func TestAClickOnAStatusPageChoosesTheEntryUnderItAndADragChoosesNothing(t *test
 		t.Errorf("a click on the third line drawn of a scrolled page put the cursor at %d, want 2", got)
 	}
 }
+
+func TestStatusPageReadsTheRecordInTheItemsFolder(t *testing.T) {
+	dir := t.TempDir()
+	writeItemFile(t, dir, "goal000000000000", `{"id":"goal000000000000","name":"goal","kind":"goal","status":"open","level":"front"}`)
+	record := "# Goal\n\n## Purpose\n\nWhy.\n\n## State\n\n2026-12-01: kept in the id's folder.\n"
+	if err := os.WriteFile(filepath.Join(dir, "items", "goal000000000000", "record.md"), []byte(record), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items, err := LoadItems(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := StatusPage(PageSource{StateDir: dir, Items: items, Now: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)}, "goal", 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := pageText(page); !strings.Contains(text, "kept in the id's folder") {
+		t.Errorf("the page does not show the State:\n%s", text)
+	}
+}

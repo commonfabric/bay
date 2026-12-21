@@ -420,7 +420,7 @@ func (s starter) show(name string) error {
 	if err != nil {
 		return err
 	}
-	record, err := os.ReadFile(filepath.Join(s.stateDir, "items", item.Name, "record.md"))
+	record, err := os.ReadFile(filepath.Join(docket.ItemDir(s.stateDir, item), "record.md"))
 	if err != nil {
 		return err
 	}
