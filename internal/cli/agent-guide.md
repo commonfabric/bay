@@ -1267,7 +1267,12 @@ child and of the items beneath it, at most five for a child. Under "From
 below" it has one line for each child. A decision is major when it was
 recorded with `docket decided --weight major`, or its text begins
 "EXCEPTION TO A STATED RULE"; one recorded with `--weight minor` is never
-shown on a page. A question is laid out in parts when its text names them
+shown on a page. Questions are ordered by weight (`docket ask --weight
+major|normal|minor`, changed with `docket weigh`): after those that stop
+all work, the major ones come first, then the normal ones, each the oldest
+first, on an area's page across all its children. A minor question, one
+whose answer would only override a recommendation the work already goes
+on with, is shown further down under "Can wait". A question is laid out in parts when its text names them
 ("Context:", "Options:" with "(a)", "(b)", "Recommendation:"), so write
 questions that way. A pointer to another item's entry, written as the
 item's name, a space and the entry's id (`answer-once q5`), is shown with

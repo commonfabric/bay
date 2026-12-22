@@ -251,9 +251,12 @@ On a status page:
                   offers to keep them
   y               under Review: do what is recommended; a drop of an
                   item with bays goes to the list as x does
-  Enter           go to the entry's item in the list and show its window;
-                  on an alert, the item
-                  that owns the fix; with no entry, the page's own item
+  Enter           on another item's entry, as on an area's page, go to
+                  that item and show its status page; '' comes back. On
+                  the page's own item's entry, go to the item and show
+                  its window; on an alert, the item that owns the fix;
+                  with no entry, the page's own item
+  ''              go back to the row the last jump left
   o               show the item's whole record; o again returns
   s               show the row's window again
   !               go to the status page for the whole tree, or back from

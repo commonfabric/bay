@@ -426,6 +426,15 @@ func runStatus(name string, closing bool) error {
 				if !toList([]string{"F12", "@"}, []string{"-l", item}, []string{"Enter"}) {
 					view.SetNotice("this page is not in the docket view; " + item + " is the item to go to")
 				}
+			case docket.PageItem:
+				item := view.Request().Item
+				if !toList([]string{"F12", "#"}, []string{"-l", item}, []string{"Enter"}) {
+					view.SetNotice("this page is not in the docket view; 'bay docket status " + item + "' shows its page")
+				}
+			case docket.PageBack:
+				if !toList([]string{"F12", "'"}, []string{"'"}) {
+					view.SetNotice("this page is not in the docket view; there is no row to go back to")
+				}
 			case docket.PageClose:
 				item := view.Request().Item
 				// The list asks how to close the item, so the keyboard
