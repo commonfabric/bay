@@ -2247,9 +2247,51 @@ after either side restarts or changes login, should run `bay who` on the
 signed bay address again.
 
 Caveat: Claude Code's `SendMessage` documentation does not describe
-`uds:` addressing. It has been tested on Claude Code 2.1.329 only,
-across both logins. Older sessions may not accept it. `version` in the
+`uds:` addressing. It has been tested on Claude Code 2.1.329 and
+2.1.355, across both logins. Older sessions may not accept it. `version` in the
 `bay who` and `bay peers` output shows what the target runs.
+
+### Wait for something in another bay
+
+Bay does not send events itself. Two Claude Code mechanisms cover
+waiting, and both work across logins:
+
+- **Ask the other agent to tell you.** For anything that agent can see
+  (a PR merging, tests passing, a stage finished), say in your message
+  what to wait for and ask it to `SendMessage` you when it happens. Sign
+  the message with your bay address so the agent can find you again with
+  `bay who` if your session restarts.
+- **Subscribe to the end of its turn.** Pass `notify_when_idle: true` to
+  `SendMessage`. You get one `[Cross-session idle notice]`. Use it as a
+  backstop, in case the agent stops or exits without messaging you. It
+  is one-shot. To keep watching, subscribe again with your next message
+  to that agent, not on its own: after an "is idle now" notice the
+  session is idle, and a subscription without a message fires at once.
+
+When the notice comes depends on the other session's state:
+
+- Send a message with the subscription. The message starts a turn, and
+  the notice says "is idle now" when that turn ends.
+- A subscription without a message to a session that is already idle
+  (`status` is `idle` in `bay who`) fires at once. It reports the turn
+  that ended before you subscribed, so it does not wait for anything.
+  Subscribe without a message only to a busy session.
+- If the session exits before its turn ends, the notice says "has exited
+  ... before going idle". Run `bay who` on the bay address to see whether
+  a new session took its place.
+
+Across logins, two things differ from messaging within one login:
+
+- `SendMessage` reports that idle-notice support is "unknown" and that a
+  notice may never come, because "no readable session-registry record
+  vouches for it": the other session's record is in the other login's
+  directory. The notices do arrive.
+- An "is idle now" notice has no summary of the turn. Within one login
+  it includes one ("Its harness reports: ...").
+
+Don't wait by running `bay who` or `bay peers` in a loop, or by sending
+"are you done?" messages. Tested on Claude Code 2.1.355, with the
+receiving session on each login in turn.
 
 ### Navigate to a waiting agent
 
