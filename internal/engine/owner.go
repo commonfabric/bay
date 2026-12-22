@@ -30,6 +30,10 @@ func stampOf(bayID string, s *manifest.Surface) string {
 	return bayID + "/" + strconv.Itoa(s.ID)
 }
 
+// SurfaceStamp is stampOf for a command outside the engine: the value of
+// tmux.PaneSurfaceOption that shows a pane to be the surface's.
+func SurfaceStamp(bayID string, s *manifest.Surface) string { return stampOf(bayID, s) }
+
 // stampPane writes the surface's stamp on the pane that was made for it.
 func (e *Engine) stampPane(bayID string, s *manifest.Surface) {
 	if stamp := stampOf(bayID, s); stamp != "" && s.Tmux != nil && s.Tmux.PaneID != "" {

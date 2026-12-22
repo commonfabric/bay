@@ -125,12 +125,7 @@ func newDocketView() (*docket.View, error) {
 			if bay == nil {
 				return "", false
 			}
-			var windows []string
-			for _, s := range bay.Surfaces {
-				if s.Tmux != nil && s.Tmux.WindowID != "" {
-					windows = append(windows, s.Tmux.WindowID)
-				}
-			}
+			windows := ownWindows(realTmux, dockName, bay)
 			if len(windows) == 0 {
 				return "", false
 			}
@@ -353,6 +348,34 @@ func (b *bayWindows) waiting(marks *tmuxMarks) map[string]bool {
 // flaggedWindows returns the windows, as session and window id joined by a
 // tab, that rang the terminal bell or that have a pane bay marks as
 // waiting. It returns nil when tmux cannot list them.
+// ownWindows returns the windows recorded for the bay's surfaces that are
+// shown to be the bay's own: the surface's recorded pane is in the recorded
+// window of the dock's session, and has the surface's stamp. tmux gives the
+// same ids to other panes and windows after it restarts, so a recorded id
+// alone can name another bay's window.
+func ownWindows(t docket.Tmux, dock string, bay *manifest.Bay) []string {
+	out, err := t("list-panes", "-s", "-t", "="+dock, "-F", "#{window_id} #{pane_id} #{"+tmux.PaneSurfaceOption+"}")
+	if err != nil {
+		return nil
+	}
+	live := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		live[strings.TrimSpace(line)] = true
+	}
+	var windows []string
+	for i := range bay.Surfaces {
+		r := bay.Surfaces[i].Tmux
+		stamp := engine.SurfaceStamp(bay.ID, &bay.Surfaces[i])
+		if r == nil || r.WindowID == "" || r.PaneID == "" || stamp == "" || slices.Contains(windows, r.WindowID) {
+			continue
+		}
+		if live[r.WindowID+" "+r.PaneID+" "+stamp] {
+			windows = append(windows, r.WindowID)
+		}
+	}
+	return windows
+}
+
 func flaggedWindows() map[string]bool {
 	if marks := readTmuxMarks(); marks != nil {
 		return marks.windows
@@ -1344,6 +1367,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 		showMessage(noticeMillis, strings.Join(strings.Fields(text), " "))
 	}
 	note := ""
+	shownOnce := false // the list has shown a row since it started
 	// showRow shows the cursor's row on the right side. After !, the desk's
 	// row shows the status page for the whole tree, whatever the right side
 	// shows for other rows.
@@ -1356,6 +1380,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 		if err != nil {
 			note = err.Error()
 		} else {
+			shownOnce = true
+			sidebar.Showed()
 			state.Row = sidebar.ShownKey()
 			_ = saveViewState(bayPaths().DocketViewRow, state)
 		}
@@ -1442,7 +1468,27 @@ func runSidebar(view *docket.View, stateDir string) error {
 	defer tick.Stop()
 
 	jobs := newListJobs()
-	owed := false // the cursor moved and its row has not been shown
+	var shows putOff
+	// settle carries out what an event asks of the right side, then shows
+	// the note and the prompt.
+	settle := func(action docket.Action) {
+		if action == docket.Show || action == docket.ShowAndFocus {
+			showRow(action == docket.ShowAndFocus)
+			// A collapsed list, or one hidden by a zoomed right
+			// pane, cannot show where the cursor is, so the row's
+			// name is shown for a moment.
+			if note == "" && (sidebar.Collapsed() || view.ListHidden()) {
+				row := sidebar.Current()
+				note = row.Name
+				if row.Area {
+					note = "area: " + row.Name
+				}
+			}
+		}
+		flash(note)
+		note = ""
+		showPrompt()
+	}
 	draw()
 	for {
 		select {
@@ -1450,19 +1496,24 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if !ok {
 				return nil
 			}
-			if key == "focus-in" || key == "focus-out" {
-				sidebar.SetFocused(key == "focus-in")
+			// These events move no row. Each still settles a show put off
+			// while it waited behind them.
+			if key == "focus-in" || key == "focus-out" || key == "ctrl-c" || strings.HasPrefix(key, "release:") {
+				switch {
+				case key == "ctrl-c":
+					// The view's tmux keys send keys to this pane, so the
+					// list keeps running.
+					note = "the list keeps running; ? shows how to leave the view"
+				case strings.HasPrefix(key, "release:"):
+					// The list acts on a mouse press, so its release
+					// does nothing.
+				default:
+					sidebar.SetFocused(key == "focus-in")
+				}
+				if action := shows.after(docket.None, len(keys)); action != docket.None || note != "" {
+					settle(action)
+				}
 				draw()
-				continue
-			}
-			// The list acts on a mouse press, so its release does nothing.
-			if strings.HasPrefix(key, "release:") {
-				continue
-			}
-			if key == "ctrl-c" {
-				// The view's tmux keys send keys to this pane, so the list
-				// keeps running.
-				flash("the list keeps running; ? shows how to leave the view")
 				continue
 			}
 			note = ""
@@ -1550,7 +1601,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 					action = docket.Show
 				}
 			case docket.ShowOpenEntries:
-				err = view.ShowPage(sidebar.Shown(), view.StatusCommand(sidebar.Asked())+" --closing")
+				if err = view.ShowPage(sidebar.Shown(), view.StatusCommand(sidebar.Asked())+" --closing"); err == nil {
+					sidebar.Showed()
+				}
 			case docket.InspectFinish:
 				row := sidebar.Current()
 				name, _, _ := strings.Cut(row.Name, " ")
@@ -1649,32 +1702,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if action != docket.Show && action != docket.ShowAndFocus {
 				action = docket.None
 			}
-			// While more keys are waiting, only the cursor moves. The row
-			// is shown once the keys stop, so a held key does not show
-			// every row it passes.
-			if action == docket.Show && len(keys) > 0 {
-				owed = true
-				action = docket.None
-			} else if action == docket.None && owed && len(keys) == 0 {
-				action = docket.Show
-			}
-			if action == docket.Show || action == docket.ShowAndFocus {
-				owed = false
-				showRow(action == docket.ShowAndFocus)
-				// A collapsed list, or one hidden by a zoomed right
-				// pane, cannot show where the cursor is, so the row's
-				// name is shown for a moment.
-				if note == "" && (sidebar.Collapsed() || view.ListHidden()) {
-					row := sidebar.Current()
-					note = row.Name
-					if row.Area {
-						note = "area: " + row.Name
-					}
-				}
-			}
-			flash(note)
-			note = ""
-			showPrompt()
+			settle(shows.after(action, len(keys)))
 		case b := <-branches:
 			sidebar.BranchChecked(b.ask, b.unmerged)
 			showPrompt()
@@ -1722,6 +1750,32 @@ func runSidebar(view *docket.View, stateDir string) error {
 			changed = sidebar.SetPanes(windows.paneFacts(marks, time.Now())) || changed
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
+			// The list starts on the row the right side showed before. At
+			// its first tick, once the view's panes are made, it shows
+			// that row again, as its window may have changed while no list
+			// ran. When that row could not be found, the right side asks
+			// for a row to be chosen.
+			if !shownOnce {
+				shownOnce = true
+				switch {
+				case sidebar.Showing() == "":
+					if err := view.ShowPage(docket.Row{}, docket.RecordWelcome); err != nil {
+						flash(err.Error())
+					}
+				case sidebar.ShowsOther() == "":
+					settle(docket.Show)
+				}
+				changed = true
+			}
+			// The right side's window can change without the list: it
+			// closes, and tmux shows another window of the right pane's
+			// session. The right side is made to show its row again.
+			if restored, shown, err := view.Restore(); restored {
+				if err != nil {
+					shown = err.Error()
+				}
+				flash(strings.TrimSpace("the right side's window changed, so it shows its row again. " + shown))
+			}
 			if itemsChanged.stale() {
 				reload()
 				changed = true
@@ -1795,4 +1849,28 @@ func viewBayKeys() []docket.BayKey {
 		})
 	}
 	return keys
+}
+
+// putOff decides when the list shows the cursor's row. While more keys
+// wait, only the cursor moves, so a held key does not show every row it
+// passes. The row is shown after the last key waiting, whatever that key
+// is: a mouse release or a focus report settles a show as a key does.
+type putOff struct {
+	owed bool // the cursor moved and its row has not been shown
+}
+
+// after returns what to do once an event that asked for action is
+// handled, given how many keys wait behind it.
+func (p *putOff) after(action docket.Action, waiting int) docket.Action {
+	switch {
+	case action == docket.Show && waiting > 0:
+		p.owed = true
+		return docket.None
+	case action == docket.None && p.owed && waiting == 0:
+		action = docket.Show
+	}
+	if action == docket.Show || action == docket.ShowAndFocus {
+		p.owed = false
+	}
+	return action
 }
