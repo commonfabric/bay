@@ -2264,7 +2264,9 @@ waiting, and both work across logins:
 - **Subscribe to the end of its turn.** Pass `notify_when_idle: true` to
   `SendMessage`. You get one `[Cross-session idle notice]`. Use it as a
   backstop, in case the agent stops or exits without messaging you. It
-  is one-shot: subscribe again after each notice to keep watching.
+  is one-shot. To keep watching, subscribe again with your next message
+  to that agent, not on its own: after an "is idle now" notice the
+  session is idle, and a subscription without a message fires at once.
 
 When the notice comes depends on the other session's state:
 

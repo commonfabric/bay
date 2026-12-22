@@ -1409,8 +1409,11 @@ Code's documented interface. It was tested on Claude Code 2.1.329 and
 To wait for something in another bay, an agent either asks the other
 agent to message it when that thing happens, or subscribes with
 `SendMessage`'s `notify_when_idle` to get one notice when the other
-session's turn ends or the session exits. The notice says which. Both
-work across logins. Bay does not send events itself. This was tested
+session's turn ends or the session exits. The notice says which. A
+subscription sent without a message to a session that is already idle
+fires at once and reports the turn that already ended, so an agent
+subscribes along with a message that starts a turn. Both work across
+logins. Bay does not send events itself. This was tested
 on Claude Code 2.1.355.
 
 ### .worktreeinclude
