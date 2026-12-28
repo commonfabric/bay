@@ -379,7 +379,7 @@ possible can run at the same time.
 
 - **Detached blocks after a restart.** If the Rex server does not
   restore detached blocks, there are two choices. Bay could keep every
-  tab in a window that the app shows as a tab, which means more than 90
+  tab in a window that the app shows as a tab, which means more than 130
   tabs on this computer today. Or bay could rebuild hidden tabs' blocks
   after each Rex restart, as it rebuilds tmux windows today. Stage 1
   checks this.
