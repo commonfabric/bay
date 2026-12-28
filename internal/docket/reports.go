@@ -19,8 +19,8 @@ type reportEvent struct {
 // UnhandledReports returns how many of the area's reports have not been
 // handled. An area with no reports file has none. A line that cannot be
 // read, or whose event this program does not know, is left out.
-func UnhandledReports(stateDir, area string) (int, error) {
-	data, err := os.ReadFile(filepath.Join(stateDir, "items", area, "reports.jsonl"))
+func UnhandledReports(stateDir string, area Item) (int, error) {
+	data, err := os.ReadFile(filepath.Join(ItemDir(stateDir, area), "reports.jsonl"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}

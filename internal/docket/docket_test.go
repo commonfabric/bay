@@ -2960,7 +2960,7 @@ func TestPageViewHasNoKeyToMessageASession(t *testing.T) {
 
 func TestUnhandledReports(t *testing.T) {
 	dir := t.TempDir()
-	if n, err := UnhandledReports(dir, "tooling"); n != 0 || err != nil {
+	if n, err := UnhandledReports(dir, Item{Name: "tooling"}); n != 0 || err != nil {
 		t.Errorf("no file: %d, %v", n, err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "items", "tooling"), 0o755); err != nil {
@@ -2977,7 +2977,7 @@ not json
 	if err := os.WriteFile(filepath.Join(dir, "items", "tooling", "reports.jsonl"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := UnhandledReports(dir, "tooling"); n != 2 || err != nil {
+	if n, err := UnhandledReports(dir, Item{Name: "tooling"}); n != 2 || err != nil {
 		t.Errorf("got %d, %v; want 2", n, err)
 	}
 }
