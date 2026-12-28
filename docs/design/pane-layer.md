@@ -29,11 +29,14 @@ three main reasons:
   find, mouse selection and copy are the terminal's own, and the view
   needs no second client.
 - **Layouts survive a restart.** The Rex server restores sessions,
-  windows and panes after a restart.
+  windows and panes after a restart, with the same ids and the same
+  placement. The programs in them do not survive: each pane starts
+  again as a login shell (see "Results of stage 1").
 - **Bay gets a cleaner interface.** Rex has a JSON API and a stream of
   events, where tmux has command strings and polling.
 
-Rex is closed and young, and its license is not published. Mike does
+Rex is closed and young, and its license can be withdrawn at any time
+(see "The license" below). Mike does
 not want to be stranded if Rex becomes unavailable or its terms become
 unfriendly. He also does not want to copy every Rex feature into a tmux
 version in advance, because that would remove the reason to use Rex.
@@ -158,6 +161,31 @@ Checked against Rex 1.0.1 and its documentation from 2026-12-14 to
   a tab in the app.
 - **No checks.** Rex's documentation says it has no accounts and no
   license checks.
+- **Limits.** By default a server refuses a 65th window in a session,
+  a 65th pane in a window, and a 1,025th block across all sessions
+  (`rex server run --max-windows`, `--max-panes`, `--max-blocks`).
+  Detached blocks count toward the block limit.
+
+### The license
+
+Rex's End User License Agreement (superlogical.com/terms, last updated
+2026-12-18) says, in summary. This is a reading of the text, not legal
+advice.
+
+- Rex is free to use, personally or commercially, on any number of
+  one's own devices, servers included. Paid plug-ins may be offered
+  later.
+- The source is not open. The license covers the executable only.
+- The license is revocable. Superlogical may end it at any time by
+  written notice, and the user must then destroy every copy. It also
+  ends on any breach.
+- Superlogical may change the terms by posting them; using Rex after
+  that accepts them. Superlogical may change or discontinue any part of
+  Rex without notice.
+- The user may not use Rex to develop a product that could compete with
+  Rex, directly or indirectly. Bay manages tmux sessions and windows,
+  which overlaps with what Rex does. Whether bay counts is a question
+  for Mike, and perhaps for a lawyer, before stage 5.
 
 ## The layer
 
@@ -370,9 +398,11 @@ To keep this path working:
 - any operation added later is added to that table in the same pull
   request.
 
-To keep the risk small in time, keep the installed Rex version and turn
-off the app's automatic updates. A newer version or license would then
-not affect what is installed.
+Keeping the installed Rex version and turning off automatic updates
+protects against a change in what Rex does, because Rex has no license
+checks. It does not protect against a change in the terms: if
+Superlogical ends the license, Rex must be removed. The way out above is
+therefore the real protection, and it must stay quick.
 
 ## Stages
 
@@ -381,14 +411,10 @@ on screen", rewrites the docket view's use of tmux. The stages below
 are arranged so that work is not done twice, and so that as many as
 possible can run at the same time.
 
-1. **Checks, no code.** Can start now. Confirm Rex's license terms.
-   Confirm that the Mac server runs without a graphical login, which
-   matters for a second Mac. Confirm in the Rex app how a plain drag
-   and a Shift-drag behave on a status page. Confirm that detached
-   blocks come back after the Rex server restarts; Rex's documentation
-   says it restores sessions, tabs and panes, and does not mention
-   detached blocks. Confirm how an agent redraws when its block is
-   placed at a new size.
+1. **Checks, no code.** Done on 2026-12-28, except three checks: the
+   Mac server without a graphical login, which needs a second Mac, and
+   mouse selection and redrawing, which need the Rex app and move to
+   stage 5's trial. See "Results of stage 1".
 2. **The layer under the engine and the monitor, tmux only.** Can start
    now. Add `internal/panes` with the operations above, over
    `internal/tmux`. Move the engine, the monitor, navigation, the CLI
@@ -413,14 +439,47 @@ possible can run at the same time.
    session. This depends on running items on another computer
    (commonfabric/bay#451).
 
+## Results of stage 1
+
+Checked on 2026-12-28 with Rex 1.0.1, on a private Rex server with its
+own socket and state folder, so that Mike's own Rex sessions were not
+touched.
+
+- **Detached blocks survive a restart.** After the server stopped and
+  started again, a detached block came back detached, with the same id.
+  A placed block came back in its place. This was true both when the
+  server was killed and when it was stopped with `rex server stop`.
+- **Programs do not survive a restart.** Each block came back running a
+  new login shell. Rex's log says it does not replay the command a
+  block was created with. The screen and scrollback from before were
+  gone. After `rex server stop`, the shell started in the folder the
+  block had been in. After the server was killed, it started in the
+  home folder.
+- **What follows for bay.** A Rex restart is like a tmux restart for the
+  programs, and unlike it for the layout. Bay resumes each pane's agent
+  from the list of what runs in each pane, as `bay recover` does under
+  tmux. Because the ids and placement survive, bay types the resume
+  command into the same block instead of making new ones. Rex's own way
+  to restart programs (resume rules, OSC 7577) is not needed, which
+  keeps rule 3: the list of what runs in each pane stays the source.
+- **The license.** See "The license" above.
+
 ## Open questions
 
-- **Detached blocks after a restart.** If the Rex server does not
-  restore detached blocks, there are two choices. Bay could keep every
-  tab in a window that the app shows as a tab, which means more than 130
-  tabs on this computer today. Or bay could rebuild hidden tabs' blocks
-  after each Rex restart, as it rebuilds tmux windows today. Stage 1
-  checks this.
+- **The Mac server without a graphical login.** Not checked: no
+  second Mac was reachable on 2026-12-28. `rex server install` supports
+  only Linux and Windows, and Rex's documentation describes no way to
+  start the Mac server at boot. Over SSH, Rex starts the user's
+  personal server when none is running, which may be enough. This
+  matters only for a second Mac.
+- **Mouse selection on a status page.** Not checked; it needs the Rex
+  app. It can be checked in stage 5's trial.
+- **Redrawing at a new size.** Partly checked. Without an app
+  connected, a block keeps its size when it is detached and placed
+  again (80 by 24), and the program receives no resize. With the app,
+  the app sets the size of the panes it shows; Rex reports a change of
+  size as an event (`size_changed`), and programs receive the usual
+  resize signal. How agents redraw is checked in stage 5's trial.
 - **Messages.** It is not checked whether a Lua action can raise the
   app's notice. If it cannot, short messages become short popups.
 - **Speed of the rex command.** Running the `rex` command once per call
