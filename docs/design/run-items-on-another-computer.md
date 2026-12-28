@@ -466,8 +466,12 @@ Asked of Mike in docket, on this item:
   survive a move, and no computer should be the main one. The design
   above follows his answers: fixed ids under names, a list of computers
   that settles name clashes, and a tree whose shape is kept in the
-  children. q9 asks Mike to accept that design, and q10 asks how a
-  `main-red-<repo>` claim behaves while computers are cut off.
+  children. Mike accepted that design on 2026-12-28 (q9). The fixed ids
+  and the tree kept in the children are built first, on the laptop alone,
+  as the docket item `item-ids-and-tree-in-children`. The list of
+  computers that settles name clashes is built with the docket service in
+  stage 1. q10 asks how a `main-red-<repo>` claim behaves while computers
+  are cut off.
 
 Decided without asking: items that need a copy of real personal data stay
 on the laptop. Loom items on a host use Loom's seeded test world. This is
