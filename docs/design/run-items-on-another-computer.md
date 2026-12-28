@@ -268,8 +268,8 @@ when it moves to another computer.
 The name stays what Mike and agents type. The id is what docket uses
 underneath:
 
-- The item's folder is `items/<id>/`, and docket keeps a table from
-  names to ids.
+- The item's folder is `items/<id>/`. Docket finds an item's id from
+  its name by reading every item's record when a command runs.
 - Every place where one item refers to another uses the id: a child's
   parent, a hold on another item, a question another item points to.
 - So renaming an item writes only that item's record. Today a rename
