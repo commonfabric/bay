@@ -309,6 +309,22 @@ depends on Rex's own tab marks.
   (`rex -S <host> -C <client> do session.select`). This needs Rex's
   Remote Control setting, which is off by default.
 
+Which front end can show which computer:
+
+| Front end | A computer on tmux | A computer on Rex |
+|---|---|---|
+| The Rex app | a Rex pane or window that runs `ssh -t <host> tmux attach` | the computer's `bay` session, by switching host |
+| A plain terminal, such as Ghostty | a terminal window that runs `ssh -t <host> tmux attach -t <dock>`, as commonfabric/bay#451 proposes | not possible: Rex has no text-based viewer. Bay can still read and type into the panes through `rex -S <host>` |
+
+Without the Rex app, another computer is therefore viewed only when it
+uses tmux, and in a window of its own, not beside the docket list.
+commonfabric/bay#451 chose a window of its own so that two tmux servers
+do not both read the same keys. The docket view's right side already
+runs a second tmux client, attached to the local `_docket-aux`. That
+client could instead run over SSH and attach to the host's
+`_docket-aux`, which would show a remote item beside the list. That is
+not part of this design; it belongs to commonfabric/bay#451.
+
 ## Leaving Rex
 
 Leaving Rex on a computer takes these steps:
