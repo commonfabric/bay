@@ -105,7 +105,7 @@ Counted on main at 7ed8e74, 2026-12-28.
 | Where | What | Size |
 |---|---|---|
 | `internal/tmux` | The `Interface` used by the engine, the monitor, navigation and the CLI: sessions, windows, panes, typing, reading, options, popups, messages | 59 operations |
-| `internal/docket/view.go` | The docket view's own commands, run directly: linking windows into `_docket-right`, the second tmux client in the right pane, key tables, mouse bindings | 62 calls |
+| `internal/docket/view.go` | The docket view's own commands, run directly: linking windows into `_docket-item`, the second tmux client in the right pane, key tables, mouse bindings | 62 calls |
 | `internal/cli/setup.go`, `internal/tmux/keybind.go` | The block bay writes into `~/.tmux.conf`: key bindings, the status line (`status-right` runs `bay status-line`), hooks, and checks of the tmux version | about 45 bindings and settings, and 6 direct calls |
 | `internal/cli/docket.go`, `internal/cli/quota_plan.go`, `internal/palette/hotkeys.go`, `internal/engine/dock.go` | Small direct uses: attaching to the view, listing panes, listing keys, opening a terminal that attaches to a dock | 5 calls |
 | tmux options | Markers stored on tmux objects: `@bay-waiting`, `@bay-placeholder`, `@bay-session-id`, `@bay-bell`, `@bay-dock-editor`, `@bay-surface`, `@bay-start-pending` | 7 markers |
@@ -177,15 +177,17 @@ proves too slow.
 | Item | the item's record; no tmux object | the item's record; no Rex object |
 | Tab | a tmux window | the tab's blocks. They are detached, except while the tab is shown |
 | Pane | a tmux pane | a block |
-| Docket view | session `_docket`: the list on the left, and a second tmux client on the right that shows `_docket-right` | one window in the `bay` session: the list's block on the left, and the shown tab's blocks on the right |
-| Status page, desk | windows in `_docket-right` and `_docket-desk` | blocks in the `bay` session, detached while not shown |
+| Docket view | session `_docket`: the list on the left, and a second tmux client on the right that shows `_docket-item` | one window in the `bay` session: the list's block on the left, and the shown tab's blocks on the right |
+| Status page, desk | windows in `_docket-item` and `_docket-desk` | blocks in the `bay` session, detached while not shown |
 
 All of a computer's tabs share one Rex session, because Rex moves
 panes only within a session.
 
 This document uses the docket view's session names that Mike chose on
-2026-12-28. `_docket-right` holds the one window shown on the right
-side; today it is called `_docket-aux`. Its `status` window shows a
+2026-12-28. The docket view's two sides are the list, on the left,
+and the item side, on the right, which shows the item chosen in the
+list. `_docket-item` holds the one window shown on the item side;
+today it is called `_docket-aux`. Its `status` window shows a
 status page; today it is called `record`. `_docket-computers` is new
 and holds one viewer per computer (see "Other computers"). The rename
 is done in `one-coherent-design.md` step 3.
@@ -229,7 +231,7 @@ form, which keeps rule 2.
 | Open a tab, shown or hidden | `new-window` (with `-d` for hidden) | `session.new_block` for each pane (hidden), then place them to show the tab |
 | Close a tab | `kill-window` | close each of its blocks |
 | Rename or reorder tabs | `rename-window`, `move-window` | the item's record only; the docket view's header of tabs shows the order |
-| Show a tab beside the list | link the window into `_docket-right` and select it in the right pane's client | hide the tab shown before, then `session.move_block` for each of the tab's panes, top to bottom |
+| Show a tab beside the list | link the window into `_docket-item` and select it in the right pane's client | hide the tab shown before, then `session.move_block` for each of the tab's panes, top to bottom |
 | Hide a shown tab | link another window in its place | read the heights, then `session.detach_block` for each pane |
 | Add a pane to a tab | `split-window -v` | `rex split -b <block> --split=below` |
 | Close a pane | `kill-pane` | `rex block close` |
@@ -320,12 +322,12 @@ Which front end can show which computer:
 
 | Front end | A computer on tmux | A computer on Rex |
 |---|---|---|
-| The Rex app | beside the list: a detached Rex block per computer runs `ssh -t <host> tmux attach -t _docket-right`, and is placed on the right when one of that computer's items is chosen | the computer's own `bay` session, by switching host; not beside this computer's list |
+| The Rex app | beside the list: a detached Rex block per computer runs `ssh -t <host> tmux attach -t _docket-item`, and is placed on the right when one of that computer's items is chosen | the computer's own `bay` session, by switching host; not beside this computer's list |
 | A plain terminal, such as Ghostty | beside the list: a viewer pane per computer in `_docket-computers`, swapped into the right side | not possible: Rex has no text-based viewer. Bay can still read and type into the panes through `rex -S <host>` |
 
 Showing another computer's item beside the list takes two choices: which
 computer, then which of that computer's tabs. The second choice is made
-by the other computer's own bay, in its own `_docket-right` session.
+by the other computer's own bay, in its own `_docket-item` session.
 The first choice needs a viewer for each computer that is kept running
 while it is not shown:
 
