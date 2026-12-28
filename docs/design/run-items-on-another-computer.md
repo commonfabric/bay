@@ -380,7 +380,7 @@ earlier in the list keeps the name. The other session is told that its
 claim was renamed, logs what it found on the claim that kept the name,
 and stops work on the fix. This is an exception to the rule that only
 one session works on a red main. It happens only while computers are cut
-off from each other. This item's q10 asks Mike to accept it.
+off from each other. Mike accepted it on 2026-12-28 (this item's q10).
 
 Holds that name another item are checked against the items the computer
 knows. A loop made by two computers at once is rare, and
@@ -470,8 +470,10 @@ Asked of Mike in docket, on this item:
   and the tree kept in the children are built first, on the laptop alone,
   as the docket item `item-ids-and-tree-in-children`. The list of
   computers that settles name clashes is built with the docket service in
-  stage 1. q10 asks how a `main-red-<repo>` claim behaves while computers
-  are cut off.
+  stage 1. Mike also accepted (q10) that two computers that are cut off
+  may each claim a `main-red-<repo>` failure, as "Names that clash"
+  describes. When stage 1 builds this, the instructions that tell agents
+  how to claim a red main must say so.
 
 Decided without asking: items that need a copy of real personal data stay
 on the laptop. Loom items on a host use Loom's seeded test world. This is
