@@ -1198,6 +1198,12 @@ neon-astra` prints the instruction. An agent opened with no first
 instruction, as `bay agent neon-astra` does, has the helpers but is not
 told of them.
 
+The lead's own program can stop it with a question. Antigravity asks
+whether you trust a new worktree's folder, and asks permission before it
+runs `bay agent --headless`. Answer in the lead's pane. Its second question
+offers to allow commands that start with `bay`, for the conversation or
+always.
+
 You choose what happens when a model's quota runs out, for each model:
 
 - `helpers` lists agents in order of preference. Bay takes the first whose

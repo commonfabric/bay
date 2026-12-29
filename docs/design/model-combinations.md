@@ -36,7 +36,12 @@ Tested on 2026-12-28 with step 1 built, on a throwaway repository with one
 function to rewrite: Neon wrote the brief, Astra committed the change in its
 clone, and Neon checked and merged it.
 
-Not tested: any real piece of work, or a lead in a tmux pane.
+Tested the same day in a tmux pane, with `bay start --agent neon-astra`: Neon
+got its instruction, made a branch and wrote a brief. Antigravity then asked
+permission to run `bay agent --headless`, and the test ended there. Without a
+pane it had not asked.
+
+Not tested: any real piece of work, or a round started from a lead's pane.
 
 In that trial `agy` ran Neon's first bay command in a
 sandbox, and the round failed because it could not read the load gate's
