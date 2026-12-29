@@ -231,6 +231,10 @@ type Bay struct {
 	PendingSurfaces []PendingLaunch    `json:"pending_surfaces"`
 	Worktree        *WorktreeAttrs     `json:"worktree,omitempty"` // type=worktree only
 
+	// ClosedOrder, in the archive, is the bay's place among the closed bays
+	// of its dock, as the record's files give it; 0 for a bay just added.
+	ClosedOrder int64 `json:"-"`
+
 	// DeprecatedStatus exists only for v2→v3 manifest migration. Cleared after
 	// migration. The "status" JSON tag is reserved by this field.
 	DeprecatedStatus string `json:"status,omitempty"`

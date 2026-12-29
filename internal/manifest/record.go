@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 )
@@ -15,9 +16,10 @@ import (
 //	record/schema.json                  what each file and field means
 //	record/whole.json                   the order of the docks; the describe status
 //	record/docks/<dock>/dock.json       the dock, its panes, the queue of closed panes
-//	record/docks/<dock>/bays/<id>.json  one bay and its panes and windows
+//	record/docks/<dock>/bays/<id>.json  one bay with no docket item, and its panes and windows
+//	(docket's items)/<item>/tabs/       the bays that have an item; see tabs.go
 //	record/docks/<dock>/state.json      what holds only while things run
-//	record/docks/<dock>/closed.json     the dock's closed bays
+//	record/docks/<dock>/closed.json     the dock's closed bays; see closed_tabs.go
 //	record/locks/                       the locks
 //
 // dock.json and the bay files hold the facts that stay true across a
@@ -33,6 +35,8 @@ const RecordDir = "record"
 
 type recordWhole struct {
 	Format   int             `json:"format"`
+	ID       string          `json:"id,omitempty"`    // the record's id, which its files in docket's items give
+	Items    string          `json:"items,omitempty"` // docket's items folder, relative to the record's; "" while no bay's file is there
 	Docks    []string        `json:"docks"`
 	Describe *DescribeStatus `json:"describe_status,omitempty"`
 }
@@ -55,6 +59,8 @@ type recordDock struct {
 type recordBay struct {
 	Format            int                `json:"format"`
 	ID                string             `json:"id"`
+	Dock              string             `json:"dock,omitempty"`   // in an item's folder only
+	Record            string             `json:"record,omitempty"` // in an item's folder only
 	Name              string             `json:"name"`
 	Type              BayType            `json:"type"`
 	Path              string             `json:"path,omitempty"`
@@ -130,6 +136,10 @@ type recordState struct {
 }
 
 type recordBayState struct {
+	// ItemFolder is the folder, in docket's items, where the bay's file
+	// was when this was written. A reader looks there first.
+	ItemFolder string `json:"item_folder,omitempty"`
+
 	LastFocused             int                        `json:"last_focused,omitempty"`
 	LastActive              int64                      `json:"last_active,omitempty"`
 	PRCheckedAt             int64                      `json:"pr_checked_at,omitempty"`
@@ -154,8 +164,8 @@ func (s recordBayState) empty() bool {
 }
 
 type recordClosed struct {
-	Format int   `json:"format"`
-	Bays   []Bay `json:"bays"`
+	Format int         `json:"format"`
+	Bays   []closedBay `json:"bays"`
 }
 
 // recordFiles is a set of the record's files, by path in the record's
@@ -361,8 +371,10 @@ func splitTree(surfaces []Surface, members []int) ([]recordSplit, error) {
 	return roots, nil
 }
 
-// decodeRecord builds a Manifest from the files of its open docks.
-func decodeRecord(files recordFiles) (*Manifest, error) {
+// decodeRecord builds a Manifest from the files of its open docks. tabs
+// holds the bays that have their file in an item's folder, by the path
+// that bayFile gives; each counts before a file at that path.
+func decodeRecord(files recordFiles, tabs map[string]recordBay) (*Manifest, error) {
 	m := New()
 	var whole recordWhole
 	if err := get(files, wholeFile, &whole); err != nil {
@@ -370,7 +382,7 @@ func decodeRecord(files recordFiles) (*Manifest, error) {
 	}
 	m.Describe = whole.Describe
 	for _, name := range whole.Docks {
-		d, err := decodeDock(files, name)
+		d, err := decodeDock(files, tabs, name)
 		if err != nil {
 			return nil, err
 		}
@@ -383,7 +395,7 @@ func decodeRecord(files recordFiles) (*Manifest, error) {
 }
 
 // decodeDock reads one open dock from files.
-func decodeDock(files recordFiles, name string) (*Dock, error) {
+func decodeDock(files recordFiles, tabs map[string]recordBay, name string) (*Dock, error) {
 	var rd recordDock
 	if err := get(files, dockFile(name), &rd); err != nil {
 		return nil, err
@@ -410,9 +422,11 @@ func decodeDock(files recordFiles, name string) (*Dock, error) {
 		return nil, fmt.Errorf("%s: %w", dockFile(name), err)
 	}
 	for _, id := range rd.Bays {
-		var rb recordBay
-		if err := get(files, bayFile(name, id), &rb); err != nil {
-			return nil, err
+		rb, ok := tabs[bayFile(name, id)]
+		if !ok {
+			if err := get(files, bayFile(name, id), &rb); err != nil {
+				return nil, err
+			}
 		}
 		b, err := decodeBay(rb, st.Bays[id])
 		if err != nil {
@@ -500,46 +514,6 @@ func decodePanes(panes []recordPane, windows []recordWindow, state map[string]re
 	return out, nil
 }
 
-// encodeClosed gives the files that hold the closed bays of archive.
-func encodeClosed(archive *Manifest) (recordFiles, error) {
-	files := recordFiles{}
-	for i := range archive.Docks {
-		d := &archive.Docks[i]
-		if err := checkFileName("dock", d.Name); err != nil {
-			return nil, err
-		}
-		if _, dup := files[closedFile(d.Name)]; dup {
-			return nil, fmt.Errorf("the closed bays name dock %s twice", d.Name)
-		}
-		if err := put(files, closedFile(d.Name), recordClosed{Format: RecordFormat, Bays: d.Bays}); err != nil {
-			return nil, err
-		}
-	}
-	return files, nil
-}
-
-// decodeClosed builds the archive of closed bays from files, its docks in
-// order of name.
-func decodeClosed(files recordFiles) (*Manifest, error) {
-	m := New()
-	var names []string
-	for path := range files {
-		if dir, file := filepath.Split(path); file == "closed.json" {
-			names = append(names, filepath.Base(filepath.Clean(dir)))
-		}
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		var rc recordClosed
-		if err := get(files, closedFile(name), &rc); err != nil {
-			return nil, err
-		}
-		m.Docks = append(m.Docks, Dock{Name: name, Bays: rc.Bays})
-	}
-	ensureV7Defaults(m)
-	return m, nil
-}
-
 // checkFileName refuses a name that cannot be a file's name in the
 // record's folder.
 func checkFileName(what, name string) error {
@@ -562,6 +536,8 @@ func put(files recordFiles, path string, v any) error {
 // there.
 var errNoFile = errors.New("the record has no such file")
 
+// get decodes the file at path into v, a pointer to a struct with the
+// field Format.
 func get(files recordFiles, path string, v any) error {
 	data, ok := files[path]
 	if !ok {
@@ -570,11 +546,13 @@ func get(files recordFiles, path string, v any) error {
 	if err := json.Unmarshal(data, v); err != nil {
 		return fmt.Errorf("reading %s: %w", path, err)
 	}
-	var head struct {
-		Format int `json:"format"`
-	}
-	if json.Unmarshal(data, &head) == nil && head.Format > RecordFormat {
-		return fmt.Errorf("%s is in a newer record format (%d) than this bay reads (%d); install a newer bay", path, head.Format, RecordFormat)
+	return checkFormat(path, int(reflect.ValueOf(v).Elem().FieldByName("Format").Int()))
+}
+
+// checkFormat refuses a file of a newer format than this bay reads.
+func checkFormat(path string, format int) error {
+	if format > tabsFormat {
+		return fmt.Errorf("%s is in a newer record format (%d) than this bay reads (%d); install a newer bay", path, format, tabsFormat)
 	}
 	return nil
 }

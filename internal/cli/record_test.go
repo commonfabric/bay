@@ -61,8 +61,13 @@ func TestMoveRecord(t *testing.T) {
 		t.Fatalf("Load: %+v, %v", m, err)
 	}
 	out.Reset()
-	if !checkRecord(&out, p) || !strings.Contains(out.String(), "[OK] record") {
+	if !checkRecord(&out, p) || !strings.Contains(out.String(), "[OK] record") || !strings.Contains(out.String(), "every running bay program is this build") {
 		t.Errorf("bay doctor: %s", out.String())
+	}
+	older = []string{"pid 14"}
+	out.Reset()
+	if !checkRecord(&out, p) || !strings.Contains(out.String(), "pid 14") {
+		t.Errorf("bay doctor with another build running: %s", out.String())
 	}
 }
 

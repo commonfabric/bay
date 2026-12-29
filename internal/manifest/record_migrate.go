@@ -22,8 +22,8 @@ const movedNotice = "This file is no longer bay's record.\n" +
 	"The last record this file held is beside it, with .migrated after its name.\n"
 
 // ErrOlderPrograms means that the record was not moved, because bay
-// programs that read manifest.json still run.
-var ErrOlderPrograms = errors.New("bay programs that read manifest.json still run")
+// programs of another build, which may not read the moved record, still run.
+var ErrOlderPrograms = errors.New("older bay programs still run")
 
 // IsMovedNotice reports whether data is what manifest.json holds once the
 // record has moved.
@@ -78,7 +78,7 @@ func buildRecord(manifestPath, archivePath string) error {
 	if err != nil {
 		return fmt.Errorf("the record cannot hold %s: %w", manifestPath, err)
 	}
-	closedFiles, err := encodeClosed(closed)
+	closedFiles, err := store{closed: true}.encodeClosed(closed, nil)
 	if err != nil {
 		return fmt.Errorf("the record cannot hold %s: %w", archivePath, err)
 	}

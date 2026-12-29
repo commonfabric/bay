@@ -26,6 +26,17 @@ const archiveName = "archive.json"
 type store struct {
 	root   string // the record's folder; "" while manifest.json holds it
 	closed bool   // the archive of closed bays, not the open docks
+	items  string // docket's items folder, for the files kept there; set while writing
+	// copying is set while bays' files move to docket's items: the old
+	// files stay until whole.json names the new ones.
+	copying bool
+	// parsed, when set, takes the bays that a read found in docket's items,
+	// so that decode does not parse their files again.
+	parsed map[string]recordBay
+	// useHints lets a read look for bays' files in docket's items only
+	// where state.json says they are. A change looks at every item, so that
+	// it also finds a second file of a bay, and removes it.
+	useHints bool
 }
 
 // storeFor gives the store of the manifest or archive at path. A data
@@ -121,15 +132,16 @@ func (s store) load() (*Manifest, recordFiles, error) {
 }
 
 func (s store) loadOnce() (*Manifest, recordFiles, error) {
+	s.parsed = map[string]recordBay{}
 	files, err := s.read()
 	if err != nil {
 		return nil, nil, err
 	}
 	var m *Manifest
 	if s.closed {
-		m, err = decodeClosed(files)
+		m, err = s.decodeClosed(files)
 	} else {
-		m, err = decodeRecord(files)
+		m, err = s.decode(files)
 	}
 	return m, files, err
 }
@@ -149,6 +161,12 @@ func (s store) read() (recordFiles, error) {
 		files[rel] = data
 		return nil
 	}
+	if err := add(wholeFile); err != nil {
+		return nil, err
+	}
+	if _, ok := files[wholeFile]; !ok {
+		return nil, fmt.Errorf("the record has no %s", filepath.Join(s.root, wholeFile))
+	}
 	docks, err := os.ReadDir(filepath.Join(s.root, "docks"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("reading the record: %w", err)
@@ -161,13 +179,15 @@ func (s store) read() (recordFiles, error) {
 				}
 			}
 		}
+		if err := s.addClosedTabs(files); err != nil {
+			return nil, err
+		}
+		// Closed bays that moved to docket's items since whole.json was
+		// read are in none of these files.
+		if !s.movedAsIn(files) {
+			return nil, fmt.Errorf("%w: closed bays moved while they were read", errNoFile)
+		}
 		return files, nil
-	}
-	if err := add(wholeFile); err != nil {
-		return nil, err
-	}
-	if _, ok := files[wholeFile]; !ok {
-		return nil, fmt.Errorf("the record has no %s", filepath.Join(s.root, wholeFile))
 	}
 	for _, d := range docks {
 		if !d.IsDir() {
@@ -190,19 +210,39 @@ func (s store) read() (recordFiles, error) {
 			}
 		}
 	}
+	if err := s.addTabs(files); err != nil {
+		return nil, err
+	}
 	return files, nil
 }
 
-// encode gives the files that hold m in this store.
-func (s store) encode(m *Manifest) (recordFiles, error) {
-	if s.closed {
-		return encodeClosed(m)
+// movedAsIn reports whether whole.json still names docket's items as files
+// has it.
+func (s store) movedAsIn(files recordFiles) bool {
+	data, err := os.ReadFile(filepath.Join(s.root, wholeFile))
+	if err != nil {
+		return true
 	}
-	return encodeRecord(m)
+	was, _ := s.itemsOf(files)
+	is, _ := s.itemsOf(recordFiles{wholeFile: data})
+	return was == is
+}
+
+// encode gives the files that hold m in this store, whose files are before
+// now.
+func (s store) encode(m *Manifest, before recordFiles) (recordFiles, error) {
+	if s.closed {
+		return s.encodeClosed(m, before)
+	}
+	return s.encodeOpen(m, before)
 }
 
 // inDock reports whether the file at rel belongs to the dock named dock.
 func inDock(rel, dock string) bool {
+	if _, ok := tabItem(rel); ok {
+		of, _, _ := bayOf(rel)
+		return of == dock
+	}
 	return strings.HasPrefix(rel, dockDir(dock)+string(filepath.Separator))
 }
 
@@ -219,6 +259,12 @@ func (s store) write(before, after recordFiles, scope func(rel string) bool) err
 			if _, ok := after[rel]; !ok {
 				removedDocks = append(removedDocks, filepath.Base(filepath.Dir(rel)))
 			}
+		}
+	}
+
+	if !s.copying {
+		if err := s.moveChanged(before, after, scope); err != nil {
+			return err
 		}
 	}
 
@@ -265,7 +311,10 @@ func (s store) write(before, after recordFiles, scope func(rel string) bool) err
 		return strings.Compare(a, b)
 	})
 	for _, rel := range gone {
-		if err := os.Remove(filepath.Join(s.root, rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := beforeStep(); err != nil {
+			return err
+		}
+		if err := os.Remove(s.path(rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("removing %s: %w", rel, err)
 		}
 	}
@@ -292,7 +341,7 @@ func (s store) touchChanged() error {
 // writeFile writes one file of the record whole: a temporary file, made
 // durable and renamed over the old one.
 func (s store) writeFile(rel string, data []byte) error {
-	path := filepath.Join(s.root, rel)
+	path := s.path(rel)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("writing %s: %w", rel, err)
@@ -303,9 +352,16 @@ func (s store) writeFile(rel string, data []byte) error {
 	return nil
 }
 
+// beforeStep runs before each file of the record is written or removed. A
+// test replaces it to stop a change part way.
+var beforeStep = func() error { return nil }
+
 // writeDurably writes data to path in dir by way of a temporary file in
 // dir.
 func writeDurably(dir, path string, data []byte) error {
+	if err := beforeStep(); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, ".write-*")
 	if err != nil {
 		return err
@@ -344,8 +400,9 @@ func writeDurably(dir, path string, data []byte) error {
 //     shared by every other change, so that a change to the whole record
 //     runs alone;
 //   - items.lock: a change under a rule that spans docks;
-//   - open-<dock>.lock and closed-<dock>.lock: a change to one dock's open
-//     or closed bays.
+//   - open-<dock>.lock: a change to one dock's open bays;
+//   - closed.lock: a change to closed bays, since those of several docks
+//     can be in one item's file.
 //
 // They are taken in that order, so that no two changes wait for each
 // other.
@@ -357,7 +414,7 @@ func (s store) lockPath(name string) string { return filepath.Join(s.root, Recor
 
 func (s store) dockLock(dock string) string {
 	if s.closed {
-		return s.lockPath("closed-" + dock + ".lock")
+		return s.lockPath("closed.lock")
 	}
 	return s.lockPath("open-" + dock + ".lock")
 }
@@ -445,8 +502,22 @@ func (s store) updateDock(path, dock string, wait time.Duration, items bool, fn 
 	if !s.closed && had && m.FindDock(dock) == nil {
 		return fmt.Errorf("dock %s is gone: a dock is removed by a change to the whole record", dock)
 	}
-	return s.save(path, m, before, func(rel string) bool { return inDock(rel, dock) })
+	return s.save(path, m, before, func(rel string) bool { return s.closed || inDock(rel, dock) })
 }
+
+// WithRecordLock runs fn while nothing else changes the record beside the
+// manifest at path.
+func WithRecordLock(path string, fn func() error) error {
+	s := storeFor(path)
+	unlock, err := s.lock(0, []string{s.lockPath(allLock)}, []int{syscall.LOCK_EX})
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
+func isCrossDevice(err error) bool { return errors.Is(err, syscall.EXDEV) }
 
 // withItems runs fn under the lock of the rules that span docks.
 func (s store) withItems(fn func() error) error {
@@ -466,13 +537,14 @@ func (s store) save(path string, m *Manifest, before recordFiles, scope func(rel
 		AssignBayIDs(&m.Docks[i])
 	}
 	ensureV7Defaults(m)
-	after, err := s.encode(m)
+	after, err := s.encode(m, before)
 	if err != nil {
 		return err
 	}
 	if !s.closed {
-		backupRecordIfNeeded(path, func() (*Manifest, error) { return decodeRecord(before) })
+		backupRecordIfNeeded(path, func() (*Manifest, error) { return s.decode(before) })
 	}
+	s.items, _ = s.itemsOf(before)
 	return s.write(before, after, scope)
 }
 
@@ -492,6 +564,7 @@ func loadStore(path string) (*Manifest, error) {
 			return nil, fmt.Errorf("%s says the record moved, but %s has no %s", path, RecordDir, SchemaFile)
 		}
 	}
+	s.useHints = true
 	m, _, err := s.load()
 	return m, err
 }

@@ -489,7 +489,7 @@ func TestRecord_RefusesANewerFormat(t *testing.T) {
 	path := migrated(t, richManifest(), nil)
 	file := filepath.Join(filepath.Dir(path), RecordDir, bayFile("labs", "w3"))
 	data, _ := os.ReadFile(file)
-	data = []byte(strings.Replace(string(data), `"format": 1`, `"format": 2`, 1))
+	data = []byte(strings.Replace(string(data), `"format": 1`, `"format": 3`, 1))
 	if err := os.WriteFile(file, data, 0o644); err != nil {
 		t.Fatal(err)
 	}

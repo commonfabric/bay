@@ -176,14 +176,31 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 		{"docket", src.DocketDir, filepath.Join(src.DocketDir, ".lock"), func(rel string) bool { return filepath.Base(rel) == ".lock" }},
 	}
 	warn := func(w string) { res.Warnings = append(res.Warnings, w) }
-	for _, c := range copies {
-		if c.path == "" || !exists(c.path) {
-			continue
+	// Bay's record spans its own folder and docket's, so the locks of both
+	// are held until both are copied.
+	if err := func() error {
+		for _, c := range copies {
+			if c.path == "" || c.lock == "" || !exists(c.path) {
+				continue
+			}
+			unlock, err := flockWait(c.lock, stateLockWait)
+			if err != nil {
+				return fmt.Errorf("copying %s: %w", c.path, err)
+			}
+			defer unlock()
 		}
-		if err := copyUnderLock(c.lock, c.path, filepath.Join(stateDir, c.name), c.skip, warn); err != nil {
-			return res, fmt.Errorf("copying %s: %w", c.path, err)
+		for _, c := range copies {
+			if c.path == "" || !exists(c.path) {
+				continue
+			}
+			if err := copyTree(c.path, filepath.Join(stateDir, c.name), c.skip, warn); err != nil {
+				return fmt.Errorf("copying %s: %w", c.path, err)
+			}
+			idx.State = append(idx.State, StateCopy{Name: c.name, Path: c.path})
 		}
-		idx.State = append(idx.State, StateCopy{Name: c.name, Path: c.path})
+		return nil
+	}(); err != nil {
+		return res, err
 	}
 
 	list, err := running.Newest(src.DataDir)
