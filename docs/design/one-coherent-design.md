@@ -308,7 +308,7 @@ or `▷` on a front item, and nothing acts on it.
 - After four hours unattended, the program sends one report to the lead of the
   item above, which starts that lead if it is not running. The lead continues
   the item, holds it, pauses it, or closes it. It does not send a second report
-  until something about the item changes. (one-coherent-design-for-bay q11)
+  until something about the item changes. (Decided, q11, 2026-12-29)
 - A hold names the item it waits for, or a date to look again. When that item
   closes or the date comes, the hold is released, the item's lead is told, and
   the item is unattended if nobody takes it up. A hold with neither counts as
@@ -704,6 +704,9 @@ server, then `docket migrate --dry-run` on the real data.
   a rename, but it does not say what the worktree is for. (q10)
 - A separate priority field: the level, the order in the list and the share of
   the machine already say it, and a fourth value could contradict them.
+- Resuming an unattended item's own session: it would also restart work that
+  should be paused or closed. (q11)
+- Only showing unattended items to Mike: he would have to act on each one. (q11)
 - Letting other programs read docket's files: the load gate broke in that way.
 - Restarting every session in its new place during the move: it would
   interrupt the agents that are working, and moving the windows does not.
