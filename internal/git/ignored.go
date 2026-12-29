@@ -76,16 +76,40 @@ func (r *Real) IgnoredFiles(path string, except Except) (Ignored, error) {
 	return found, nil
 }
 
-// find counts what git ignores at the scan's root, given the names git lists
-// as ignored there.
-func (s *scan) find(names []string, files map[string]string) (Ignored, error) {
-	tracked, err := gitOutput(s.root, "ls-files", "-z", "--stage")
+// Listing is what git lists of a worktree in which bay runs no git command.
+type Listing struct {
+	Ignored []string // files and folders that git ignores, without a trailing slash
+	Stage   string   // the output of git ls-files -z --stage
+	Fold    bool     // core.ignorecase
+}
+
+// IgnoredListed is IgnoredFiles for a worktree that git has listed. It
+// runs no git command, so a matched folder that holds a git repository is
+// counted. The files are not read, and only except.Patterns applies.
+func IgnoredListed(root string, listing Listing, except Except) (Ignored, error) {
+	ps, err := CompilePatterns(except.Patterns, listing.Fold)
 	if err != nil {
 		return Ignored{}, err
 	}
+	s := scan{root: root, ps: ps, checked: map[string]string{}, noHash: true, noGit: true}
+	return s.findListed(listing.Ignored, listing.Stage, nil)
+}
+
+// find counts what git ignores at the scan's root, given the names git lists
+// as ignored there.
+func (s *scan) find(names []string, files map[string]string) (Ignored, error) {
+	stage, err := gitOutput(s.root, "ls-files", "-z", "--stage")
+	if err != nil {
+		return Ignored{}, err
+	}
+	return s.findListed(names, stage, files)
+}
+
+// findListed is find, given also the output of git ls-files -z --stage.
+func (s *scan) findListed(names []string, stage string, files map[string]string) (Ignored, error) {
 	s.tracked = map[string]bool{}
 	var submodules []string
-	for entry := range strings.SplitSeq(tracked, "\x00") {
+	for entry := range strings.SplitSeq(stage, "\x00") {
 		info, name, ok := strings.Cut(entry, "\t")
 		if !ok {
 			continue
@@ -185,6 +209,7 @@ type scan struct {
 	why     []string          // why matched folders of the name being counted were counted
 	hash    hash.Hash
 	noHash  bool
+	noGit   bool // no git command is run, so a repository cannot be checked
 
 	checkout, include string
 	copied            map[string]bool // what the patterns match; nil before they are asked
@@ -363,7 +388,7 @@ func (s *scan) losesRepository(dir string) (string, error) {
 // and with no transport but https and ssh, so a repository whose remote is
 // on this machine cannot be checked.
 func (s *scan) loses(repo string, mark fs.DirEntry) string {
-	if mark.Name() != ".git" {
+	if s.noGit || mark.Name() != ".git" {
 		return "cannot be checked"
 	}
 	path := filepath.Join(s.root, repo)

@@ -39,7 +39,8 @@ bay recover        # rebuild docks/bays/surfaces after a reboot
   can edit and commit in a private clone, including its `.git` folder.
   Codex's repository writes are limited to that clone. Bay brings back
   a changed tip as a new branch such as `implement/r12`. Bay keeps clones
-  at `headless/reviews/<round>/clone` beside its manifest. Treat the clone
+  at `headless/reviews/<round>/clone` beside its manifest
+  until `bay agent remove-clone` removes them. Treat the clone
   as the round's and inspect it before running Git there. Hooks and
   configuration written during a round can run code on later Git commands.
 
