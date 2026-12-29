@@ -17,11 +17,24 @@ import (
 type silentTmux struct {
 	*tmux.Mock
 	silent bool
+	// unreachable reports every session as missing and the server as not
+	// answering, as real tmux does when it cannot be reached.
+	unreachable bool
+}
+
+func (s *silentTmux) ServerRunning() (bool, error) {
+	if s.unreachable {
+		return false, errors.New("no answer")
+	}
+	return s.Mock.ServerRunning()
 }
 
 func (s *silentTmux) HasSession(name string) (bool, error) {
 	if s.silent {
 		return false, errors.New("no answer")
+	}
+	if s.unreachable {
+		return false, nil
 	}
 	return s.Mock.HasSession(name)
 }
@@ -91,8 +104,12 @@ func TestSessionsGone_AfterNoDockHasASessionForTheLimit(t *testing.T) {
 	if at(60) {
 		t.Fatal("gone when tmux did not answer")
 	}
-	mock.silent = false
-	if !at(61) {
+	mock.silent, mock.unreachable = false, true
+	if at(61) {
+		t.Fatal("gone when the server could not be reached")
+	}
+	mock.unreachable = false
+	if !at(62) {
 		t.Fatal("not gone a limit after the session ended")
 	}
 }

@@ -331,7 +331,9 @@ func (m *Monitor) sessionsGone(now time.Time) bool {
 		}
 		unanswered = unanswered || err != nil
 	}
-	if unanswered {
+	// has-session fails in the same way for a missing session and for a
+	// server that cannot be reached, so the server is asked too.
+	if running, err := m.tmux.ServerRunning(); unanswered || err != nil || !running {
 		return false
 	}
 	if m.noSessionsSince.IsZero() {

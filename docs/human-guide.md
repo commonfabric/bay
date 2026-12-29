@@ -2745,6 +2745,10 @@ It also ends itself, and says so, in two other cases:
   at its next check, 3 seconds later by default. The log goes with the
   directory.
 
+While no monitor runs, the work it does in the background pauses:
+backups, merge detection, branch sync and the scheduled cleanup of closed
+items' bays. It goes on when the next bay command starts the monitor.
+
 Set the environment variable `BAY_NO_MONITOR_AUTOSTART` to any value, such
 as `1`, to keep bay commands, `bay recover` included, from starting the
 monitor. `bay monitor start` still starts it. Set it in a test or a trial

@@ -2112,11 +2112,8 @@ minutes, once none of its docks has had its tmux session for 10 minutes,
 or once its data directory was removed or replaced; the next bay command
 starts it again.
 
-When you run bay in a test or a trial with a private `HOME` or
-`XDG_DATA_HOME`, set `BAY_NO_MONITOR_AUTOSTART=1` for it, or run `bay
-monitor stop` with the same environment before you finish. Otherwise the
-first bay command starts a second monitor for that directory. The variable
-keeps every command except `bay monitor start` from starting the monitor.
+In a trial or test that runs bay with a private `HOME` or `XDG_DATA_HOME`,
+set `BAY_NO_MONITOR_AUTOSTART=1`, or run `bay monitor stop` in it at the end.
 
 A monitor, worker or popup that bay starts gets `--config <absolute path>`
 when the command that started it was given `--config`, so it reads the
