@@ -147,6 +147,32 @@ func TestMoveTabs_Closed(t *testing.T) {
 	}
 }
 
+// A bay program without closed.lock holds only the dock's own lock while it
+// changes closed bays. A change here waits for it, in both forms of the
+// record.
+func TestClosed_WaitsForTheDocksLock(t *testing.T) {
+	moved, _ := tabbed(t)
+	for name, path := range map[string]string{"not moved": migrated(t, richManifest(), closedArchive()), "moved": moved} {
+		lock := filepath.Join(filepath.Dir(path), RecordDir, RecordLocksDir, "closed-labs.lock")
+		unlock, err := lockFile(lock, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change := func(wait time.Duration) error {
+			return UpdateDockWithin(archiveOf(path), "labs", wait, func(m *Manifest, d *Dock) (bool, error) {
+				return true, d.AddBay(Bay{ID: "b90", Type: BayTypeWorktree})
+			})
+		}
+		if err := change(100 * time.Millisecond); !errors.Is(err, ErrLocked) {
+			t.Errorf("%s: a change while the dock's lock is held: %v", name, err)
+		}
+		unlock()
+		if err := change(time.Second); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // Bays of two docks that close at once on one item are both kept.
 func TestTabs_CloseAtOnce(t *testing.T) {
 	path, _ := tabbed(t)

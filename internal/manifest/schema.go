@@ -90,7 +90,7 @@ const schemaJSON = `{
       "about": "An empty file whose change time is that of the last change to the record."
     },
     "locks/": {
-      "about": "Empty files that bay locks: all.lock (a change to the whole record runs alone), items.lock (a change under a rule that spans docks), open-<dock>.lock (a change to one dock), closed.lock (a change to closed bays)."
+      "about": "Empty files that bay locks: all.lock (a change to the whole record runs alone), items.lock (a change under a rule that spans docks), closed.lock (a change to closed bays), open-<dock>.lock and closed-<dock>.lock (a change to one dock)."
     }
   }
 }

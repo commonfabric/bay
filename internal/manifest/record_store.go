@@ -400,9 +400,11 @@ func writeDurably(dir, path string, data []byte) error {
 //     shared by every other change, so that a change to the whole record
 //     runs alone;
 //   - items.lock: a change under a rule that spans docks;
-//   - open-<dock>.lock: a change to one dock's open bays;
 //   - closed.lock: a change to closed bays, since those of several docks
-//     can be in one item's file.
+//     can be in one item's file;
+//   - open-<dock>.lock and closed-<dock>.lock: a change to one dock's open
+//     or closed bays. closed-<dock>.lock is the only lock that a bay
+//     program without closed.lock takes for closed bays.
 //
 // They are taken in that order, so that no two changes wait for each
 // other.
@@ -414,7 +416,7 @@ func (s store) lockPath(name string) string { return filepath.Join(s.root, Recor
 
 func (s store) dockLock(dock string) string {
 	if s.closed {
-		return s.lockPath("closed.lock")
+		return s.lockPath("closed-" + dock + ".lock")
 	}
 	return s.lockPath("open-" + dock + ".lock")
 }
@@ -480,6 +482,9 @@ func (s store) updateDock(path, dock string, wait time.Duration, items bool, fn 
 	hows := []int{syscall.LOCK_SH}
 	if items {
 		paths, hows = append(paths, s.lockPath("items.lock")), append(hows, syscall.LOCK_EX)
+	}
+	if s.closed {
+		paths, hows = append(paths, s.lockPath("closed.lock")), append(hows, syscall.LOCK_EX)
 	}
 	paths, hows = append(paths, s.dockLock(dock)), append(hows, syscall.LOCK_EX)
 	unlock, err := s.lock(wait, paths, hows)

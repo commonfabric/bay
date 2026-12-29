@@ -176,22 +176,21 @@ func Stage(ctx context.Context, src Source) (Result, error) {
 		{"docket", src.DocketDir, filepath.Join(src.DocketDir, ".lock"), func(rel string) bool { return filepath.Base(rel) == ".lock" }},
 	}
 	warn := func(w string) { res.Warnings = append(res.Warnings, w) }
-	// Bay's record spans its own folder and docket's, so the locks of both
-	// are held until both are copied.
+	// Bay's record can have files in docket's folder, which only bay writes,
+	// so bay's lock is held until docket's folder is copied too. Docket's
+	// lock is held for docket's folder alone, since a docket command waits
+	// for it only a few seconds.
 	if err := func() error {
-		for _, c := range copies {
-			if c.path == "" || c.lock == "" || !exists(c.path) {
-				continue
-			}
-			unlock, err := flockWait(c.lock, stateLockWait)
-			if err != nil {
-				return fmt.Errorf("copying %s: %w", c.path, err)
-			}
-			defer unlock()
-		}
 		for _, c := range copies {
 			if c.path == "" || !exists(c.path) {
 				continue
+			}
+			if c.lock != "" {
+				unlock, err := flockWait(c.lock, stateLockWait)
+				if err != nil {
+					return fmt.Errorf("copying %s: %w", c.path, err)
+				}
+				defer unlock()
 			}
 			if err := copyTree(c.path, filepath.Join(stateDir, c.name), c.skip, warn); err != nil {
 				return fmt.Errorf("copying %s: %w", c.path, err)

@@ -1393,10 +1393,11 @@ ignores, branches other than a bay's own that are on no remote, commits
 in submodules, files stored with Git LFS, or work done after the last
 copy.
 
-Making a copy holds bay's lock and docket's at the same time, and so does
-putting one back, because a bay's file can be in the folder of its docket
-item. A docket or bay command that changes something waits until the files
-are copied.
+Making a copy holds bay's lock until docket's folder is copied too, because
+a bay's file can be in the folder of its docket item. Docket's lock is held
+while docket's folder is copied. Putting a copy back holds both locks until
+the files are in place. A bay or docket command that changes something waits
+for its lock.
 
 ## Agent integration
 
