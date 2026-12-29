@@ -194,7 +194,11 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 		}
 		switch {
 		case monErr != nil || !assessment.Running:
-			fmt.Fprintln(w, "[WARN] monitor not running")
+			if monitorAutostartOff() {
+				fmt.Fprintf(w, "[WARN] monitor not running; bay commands do not start it while %s is set\n", noMonitorAutostartEnv)
+			} else {
+				fmt.Fprintln(w, "[WARN] monitor not running")
+			}
 			ok = false
 		case monitorAssessmentDegraded(assessment):
 			fmt.Fprintf(w, "[WARN] %s\n", lowerFirst(formatMonitorStatusOneLine(assessment)))

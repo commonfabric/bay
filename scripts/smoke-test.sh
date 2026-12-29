@@ -12,6 +12,8 @@ echo ""
 # Isolated config/data dirs
 export XDG_CONFIG_HOME=$(mktemp -d)
 export XDG_DATA_HOME=$(mktemp -d)
+# Keep these commands from starting a monitor for the temporary data dir.
+export BAY_NO_MONITOR_AUTOSTART=1
 trap "rm -rf $XDG_CONFIG_HOME $XDG_DATA_HOME /tmp/bay-smoke-repo" EXIT
 
 # Build bay
