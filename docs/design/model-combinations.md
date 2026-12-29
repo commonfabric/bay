@@ -32,9 +32,13 @@ Codex 0.178.0:
 - A second message to the same Codex conversation kept the context of the
   first. Bay's rounds do not offer this yet.
 
-Not tested: Neon directing a round that edits code, or any real piece of work.
+Tested on 2026-12-28 with step 1 built, on a throwaway repository with one
+function to rewrite: Neon wrote the brief, Astra committed the change in its
+clone, and Neon checked and merged it.
 
-In a first trial with the built step, `agy` ran Neon's first bay command in a
+Not tested: any real piece of work, or a lead in a tmux pane.
+
+In that trial `agy` ran Neon's first bay command in a
 sandbox, and the round failed because it could not read the load gate's
 settings. The lead is therefore told to run bay outside any sandbox.
 
