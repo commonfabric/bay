@@ -1731,8 +1731,10 @@ The agent is `codex`, `claude` or a profile of one, such as `opus`. With
 none named, the round goes to the helper that the agent in your pane has
 for the role: the first in its `helpers` list whose login is under 90%
 used, where each helper is followed by its own `fallback_agents`. An agent
-that took a lead's place has the lead's helpers. Without such a helper it goes to Codex. When every helper's login is
-used up, the command fails and names the reset times.
+that took a lead's place has the lead's helpers. Without such a helper the
+round goes to Codex. So does a round that names the bay with `--bay` from a
+pane outside it. When every helper's login is used up, the command fails
+and names the reset times.
 Use `--brief -` for stdin and `--model MODEL` to select another model; name
 the agent too when the round would go to a helper.
 For a round, a profile may set only a model and a reasoning effort.

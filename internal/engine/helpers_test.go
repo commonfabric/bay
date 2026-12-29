@@ -54,21 +54,34 @@ func TestACombinationsLeadIsToldOfItsHelpers(t *testing.T) {
 }
 
 func TestLeadAgent(t *testing.T) {
+	eng, _ := accountEngine(t)
+	addCombination(eng)
+	eng.Config.Agents["other"] = config.AgentConfig{Extends: "claude", Helpers: map[string][]string{"review": {"astra"}}}
 	surface := func(agent, lead, pane string) manifest.Surface {
 		return manifest.Surface{Agent: &agent, Lead: lead, Tmux: &manifest.TmuxAttrs{PaneID: pane}}
 	}
-	bay := &manifest.Bay{Surfaces: []manifest.Surface{
-		surface("neon-astra", "", "%1"), surface("claude", "", "%2"), surface("opus", "neon-astra", "%3"),
-		{Tmux: &manifest.TmuxAttrs{PaneID: "%4"}}, {},
-	}}
-	for pane, want := range map[string]string{
-		"%1": "neon-astra", "%2": "claude", "%3": "neon-astra",
-		"%4": "", // a shell
-		"%9": "", // a pane of another bay
-		"":   "", // no pane
+	lead, standIn := surface("neon-astra", "", "%1"), surface("opus", "neon-astra", "%2")
+	plain, other := surface("claude", "", "%3"), surface("other", "", "%4")
+	shell := manifest.Surface{Tmux: &manifest.TmuxAttrs{PaneID: "%5"}}
+	for _, c := range []struct {
+		name, pane      string
+		inside, outside string
+		surfaces        []manifest.Surface
+	}{
+		{"the lead's pane", "%1", "neon-astra", "neon-astra", []manifest.Surface{plain, lead, other}},
+		{"the pane of an agent in the lead's place", "%2", "neon-astra", "neon-astra", []manifest.Surface{standIn, other}},
+		{"a pane whose agent has no helpers", "%3", "claude", "claude", []manifest.Surface{lead, plain}},
+		{"a shell beside the lead", "%5", "neon-astra", "", []manifest.Surface{shell, plain, lead}},
+		{"another bay's pane", "%9", "neon-astra", "", []manifest.Surface{lead, standIn}},
+		{"another bay's pane, and two leads", "%9", "", "", []manifest.Surface{lead, other, lead}},
+		{"no pane and no lead", "", "", "", []manifest.Surface{plain, shell}},
 	} {
-		if got := LeadAgent(bay, pane); got != want {
-			t.Errorf("pane %q: %q, want %q", pane, got, want)
+		bay := &manifest.Bay{Surfaces: c.surfaces}
+		if got := eng.LeadAgent(bay, c.pane, true); got != c.inside {
+			t.Errorf("%s, inside: %q, want %q", c.name, got, c.inside)
+		}
+		if got := eng.LeadAgent(bay, c.pane, false); got != c.outside {
+			t.Errorf("%s, outside: %q, want %q", c.name, got, c.outside)
 		}
 	}
 }
@@ -167,7 +180,7 @@ func TestACombinationsOwnFallback(t *testing.T) {
 		if got := lastCommand(eng); !strings.Contains(got, "astra, else opus") {
 			t.Errorf("%s: it was told %q", how, got)
 		}
-		if got := LeadAgent(&manifest.Bay{Surfaces: []manifest.Surface{s}}, s.Tmux.PaneID); got != "neon-astra" {
+		if got := eng.LeadAgent(&manifest.Bay{Surfaces: []manifest.Surface{s}}, s.Tmux.PaneID, false); got != "neon-astra" {
 			t.Errorf("%s: its rounds go to the helpers of %q", how, got)
 		}
 	}

@@ -141,10 +141,10 @@ instruction that bay adds says this.
 
 ### What enforces it
 
-A round that names no agent, started from the lead's pane, gets the
-combination's helper. A round started from anywhere else goes to Codex. The
-division of work is an instruction: the lead could still write code itself.
-The rounds and commits show whether it did.
+A round that names no agent, started in the lead's bay, gets the
+combination's helper. A round that names the bay from outside it goes to
+Codex. The division of work is an instruction: the lead could still write
+code itself. The rounds and commits show whether it did.
 
 ### Quota and logins (decided, q3)
 

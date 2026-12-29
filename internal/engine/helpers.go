@@ -52,16 +52,33 @@ func LeadOf(s *manifest.Surface) string {
 	return cmp.Or(s.Lead, *s.Agent)
 }
 
-// LeadAgent returns the agent whose helpers do the rounds started from the
-// tmux pane, or "" when no agent of the bay is in that pane.
-func LeadAgent(bay *manifest.Bay, pane string) string {
+// LeadAgent returns the agent whose helpers do a round of the bay: the
+// one in the tmux pane that starts it. When the bay has no agent in that
+// pane, and inside says that the round is started in the bay's folder, it is
+// the only agent of the bay that has helpers. Otherwise it is "".
+func (e *Engine) LeadAgent(bay *manifest.Bay, pane string, inside bool) string {
+	only := ""
 	for i := range bay.Surfaces {
 		s := &bay.Surfaces[i]
-		if pane != "" && s.Tmux != nil && s.Tmux.PaneID == pane {
-			return LeadOf(s)
+		lead := LeadOf(s)
+		if lead == "" {
+			continue
 		}
+		if pane != "" && s.Tmux != nil && s.Tmux.PaneID == pane {
+			return lead
+		}
+		if len(e.Config.HelperRoles(lead)) == 0 {
+			continue
+		}
+		if only != "" && only != lead {
+			inside = false
+		}
+		only = lead
 	}
-	return ""
+	if !inside {
+		return ""
+	}
+	return only
 }
 
 // leadFor returns what Surface.Lead is for an agent that takes the place of

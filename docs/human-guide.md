@@ -1193,8 +1193,9 @@ fallback_agents = ["opus"]
 `bay start <item> --agent neon-astra` then opens Neon on the item. Its
 first instruction also says who its helpers are, how to give them work,
 and to make only small edits itself. When Neon starts a round and names no
-agent, bay uses the helper for the role. A round started from any other
-pane, such as one in another bay, goes to Codex, as without a combination.
+agent, bay uses the helper for the role. The same holds for a round started
+from a shell in Neon's bay. A round that names the bay with `--bay` from a
+pane outside it goes to Codex, as without a combination.
 Name the agent when you give a round `--model`.
 
 `bay start --show <item> --agent neon-astra` prints the instruction; without

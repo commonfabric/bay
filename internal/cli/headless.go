@@ -71,7 +71,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		if err != nil {
 			return err
 		}
-		round, err := roundAgent(eng, bay, role, model, args)
+		round, err := roundAgent(eng, bay, !cmd.Flags().Changed("bay"), role, model, args)
 		if err != nil {
 			return err
 		}
@@ -114,14 +114,15 @@ func addHeadlessCommands(cmd *cobra.Command) {
 }
 
 // roundAgent returns the agent that does a round: the one named, or else
-// the helper for the role of the agent in the pane it is started from, or else
-// Codex. A model belongs to one program, so with a helper to choose, model is
-// an error.
-func roundAgent(eng *engine.Engine, bay *manifest.Bay, role, model string, args []string) (config.RoundAgent, error) {
+// the helper that LeadAgent's agent has for the role, or else Codex. inside
+// says that the round names no bay, so that it is for the current one. A
+// model belongs to one program, so with a helper to choose, model is an
+// error.
+func roundAgent(eng *engine.Engine, bay *manifest.Bay, inside bool, role, model string, args []string) (config.RoundAgent, error) {
 	if len(args) > 0 {
 		return eng.Config.ResolveRoundAgent(args[0])
 	}
-	if helpers := eng.Config.Helpers(engine.LeadAgent(bay, os.Getenv("TMUX_PANE")), role); len(helpers) > 0 {
+	if helpers := eng.Config.Helpers(eng.LeadAgent(bay, os.Getenv("TMUX_PANE"), inside), role); len(helpers) > 0 {
 		if model != "" {
 			return config.RoundAgent{}, fmt.Errorf("--model needs the agent it is for, such as `bay agent codex --headless --model %s`, because this round would go to a helper (%s)", model, strings.Join(helpers, ", else "))
 		}

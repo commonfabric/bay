@@ -57,8 +57,12 @@ helpers = { review = ["astra"] }
 	cmd := f.start()
 	cmd.Args = append(cmd.Args, "--model", "model-x")
 	f.run(cmd, "--model needs the agent it is for", false)
-	// A round started from another bay's pane goes to Codex.
+	// A pane that the bay does not have, in the bay's folder, is the lead's.
 	f.setenv("TMUX_PANE", "%elsewhere")
+	cmd = f.start()
+	cmd.Args = append(cmd.Args, "--model", "model-x")
+	f.run(cmd, "--model needs the agent it is for", false)
+	// A round for the bay, named from another bay's pane, goes to Codex.
 	cmd = f.start()
 	cmd.Args = append(cmd.Args, "--bay", "b1001", "--dock", "labs")
 	f.run(cmd, "r3\n", true)
