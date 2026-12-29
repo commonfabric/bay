@@ -511,7 +511,11 @@ type Surface struct {
 	// Account is the login the agent was started under, a key of the
 	// config's accounts table; empty for the program's default login.
 	// Every start of the agent in this pane uses it, resumes included.
-	Account string  `json:"account,omitempty"`
+	Account string `json:"account,omitempty"`
+	// Lead is the agent with helpers whose place Agent took when the
+	// quota ran out. The pane has Lead's helpers and fallbacks. Empty when
+	// Agent stands for itself.
+	Lead    string  `json:"lead,omitempty"`
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
 	// Conversation is the agent conversation that ran in the pane when
@@ -716,6 +720,7 @@ type ClosedSurface struct {
 	Type        SurfaceType `json:"type"`                   // agent / shell / cmd / editor
 	Agent       string      `json:"agent,omitempty"`        // type=agent
 	Account     string      `json:"account,omitempty"`      // type=agent: the login, as Surface.Account
+	Lead        string      `json:"lead,omitempty"`         // type=agent: as Surface.Lead
 	Command     string      `json:"command,omitempty"`      // type=cmd or type=editor
 	SplitDir    string      `json:"split_dir,omitempty"`    // "" = root pane, "h"/"v" = split
 	LayoutGroup int         `json:"layout_group,omitempty"` // original tmux window membership; restore re-joins siblings if any survive

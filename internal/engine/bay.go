@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -107,9 +108,11 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	if err := e.checkAccount(agentName, opts.Account); err != nil {
 		return nil, err
 	}
+	lead := agentName
 	if opts.Account == "" && !opts.Shell {
 		agentName, opts.Account = e.chooseAgentAndAccount(dockName, agentName, opts.Agent != "" && !e.Config.OwnFallbacks(agentName), opts.Prompt != "")
 	}
+	lead = e.leadFor(lead, agentName)
 
 	if opts.Dir != "" {
 		// External bay.
@@ -250,12 +253,13 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		surfaceName = "shell"
 	}
 
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, opts.Account, "", bayPath, agentArgs, launchArgs, e.WithHelpers(opts.Prompt, agentName), false)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, opts.Account, "", bayPath, agentArgs, launchArgs, e.WithHelpers(opts.Prompt, cmp.Or(lead, agentName)), false)
 	if err != nil {
 		rollbackWindow()
 		return nil, err
 	}
 	surface.Name = surfaceName
+	surface.Lead = lead
 	surface.Tmux.PaneID = tmuxPaneID
 	surface.Tmux.WindowID = windowID
 	surface.Tmux.LayoutGroup = 1

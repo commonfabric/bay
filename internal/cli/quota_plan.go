@@ -161,7 +161,7 @@ func buildLiveQuotaPlan(eng *engine.Engine, store quota.Store, sharesPath string
 					Program:    program,
 					Login:      login,
 					AtLimit:    engine.StoppedAtLimit(runAgent, &s, now),
-					Fallbacks:  eng.FallbackAgents(dock.Name, agent, true),
+					Fallbacks:  eng.SurfaceFallbacks(dock.Name, &s),
 				})
 			}
 		}

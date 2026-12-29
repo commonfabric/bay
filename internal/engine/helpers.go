@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,44 +38,84 @@ func (e *Engine) WithHelpers(prompt, agentName string) string {
 				"Read the diff and run the checks yourself before you merge that branch. To correct the work, merge it and start another round.")
 		}
 	}
-	b.WriteString(" When bay says that no helper has quota left, do what you can without one, and then hold the item until the reset that bay names.")
+	b.WriteString(" When bay says that no helper can take the round, do what you can without one, and then hold the item until the reset that bay names, if it names one.")
 	return b.String()
 }
 
-// LeadAgent returns the agent whose helpers do the rounds of the bay: the
-// one in the pane, or, when the bay does not have that pane, the only
-// agent of the bay that has helpers. It is "" for neither.
-func (e *Engine) LeadAgent(bay *manifest.Bay, pane string) string {
-	leads := map[string]bool{}
-	for _, s := range bay.Surfaces {
-		if s.Agent == nil {
-			continue
-		}
-		if pane != "" && s.Tmux != nil && s.Tmux.PaneID == pane {
-			return *s.Agent
-		}
-		if len(e.Config.HelperRoles(*s.Agent)) > 0 {
-			leads[*s.Agent] = true
-		}
-	}
-	if len(leads) != 1 {
+// LeadOf returns the agent whose helpers and fallbacks the pane has: the
+// one whose place its agent took, or else its agent. It is "" for a pane
+// that runs no agent.
+func LeadOf(s *manifest.Surface) string {
+	if s.Agent == nil {
 		return ""
 	}
-	for lead := range leads {
-		return lead
+	return cmp.Or(s.Lead, *s.Agent)
+}
+
+// LeadAgent returns the agent whose helpers do the rounds started from the
+// tmux pane, or "" when no agent of the bay is in that pane.
+func LeadAgent(bay *manifest.Bay, pane string) string {
+	for i := range bay.Surfaces {
+		s := &bay.Surfaces[i]
+		if pane != "" && s.Tmux != nil && s.Tmux.PaneID == pane {
+			return LeadOf(s)
+		}
 	}
 	return ""
 }
 
+// leadFor returns what Surface.Lead is for an agent that takes the place of
+// lead: lead when it has helpers and is another agent, and otherwise "".
+func (e *Engine) leadFor(lead, agent string) string {
+	if lead == agent || len(e.Config.HelperRoles(lead)) == 0 {
+		return ""
+	}
+	return lead
+}
+
+// leadAfterMove is leadFor when the work of a pane moves to agent. A move
+// to an agent that has helpers of its own, and is not a fallback of lead,
+// ends lead's part in the work.
+func (e *Engine) leadAfterMove(dockName, lead, agent string) string {
+	if len(e.Config.HelperRoles(agent)) > 0 && !slices.Contains(e.Config.ResolvedFallbackAgents(dockName, lead), agent) {
+		return ""
+	}
+	return e.leadFor(lead, agent)
+}
+
+// SurfaceFallbacks is FallbackAgents for the agent of a pane, which takes a
+// first instruction. For an agent in the place of its lead, they are the
+// lead and then the lead's fallbacks, without those of the program that the
+// pane runs.
+func (e *Engine) SurfaceFallbacks(dockName string, s *manifest.Surface) []quota.FallbackAgent {
+	if s.Agent == nil {
+		return nil
+	}
+	if s.Lead == "" {
+		return e.FallbackAgents(dockName, *s.Agent, true)
+	}
+	all := e.FallbackAgents(dockName, s.Lead, true)
+	if _, ok := e.Config.ResolveAgent(s.Lead); ok {
+		all = append([]quota.FallbackAgent{{Agent: s.Lead, Program: e.Config.AgentProgram(s.Lead)}}, all...)
+	}
+	current := e.Config.AgentProgram(*s.Agent)
+	return slices.DeleteFunc(all, func(fb quota.FallbackAgent) bool { return fb.Program == current })
+}
+
 // ChooseHelper returns the first of the named agents whose login has room,
 // or whose use is not known. When all are nearly full, it returns the first
-// that is not used up. It is an error when all are.
+// that is not used up. It passes over disabled agents. It is an error when
+// none is left.
 func (e *Engine) ChooseHelper(names []string) (config.RoundAgent, error) {
 	var nearlyFull *config.RoundAgent
-	var used []string
+	var passed []string
 	now := time.Now()
 	for _, name := range names {
 		round, err := e.Config.ResolveRoundAgent(name)
+		if errors.Is(err, config.ErrDisabled) {
+			passed = append(passed, name+": disabled")
+			continue
+		}
 		if err != nil {
 			return round, err
 		}
@@ -87,10 +130,10 @@ func (e *Engine) ChooseHelper(names []string) (config.RoundAgent, error) {
 		if nearlyFull == nil && ch.Reading.Stop == nil && ch.Reading.UsedAt(now) < 100 {
 			nearlyFull = &round
 		}
-		used = append(used, name+": "+describeReading(ch.Reading, now))
+		passed = append(passed, name+": "+describeReading(ch.Reading, now))
 	}
 	if nearlyFull != nil {
 		return *nearlyFull, nil
 	}
-	return config.RoundAgent{}, fmt.Errorf("no helper has quota left (%s)", strings.Join(used, "; "))
+	return config.RoundAgent{}, fmt.Errorf("no helper can take the round (%s)", strings.Join(passed, "; "))
 }

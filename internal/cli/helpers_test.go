@@ -53,6 +53,20 @@ helpers = { review = ["astra"] }
 	// A named agent needs no lead.
 	f.run(f.start("astra", "second"), "r2\n", true)
 	f.run(f.command("agent", "wait", "second"), "", true)
+	// A model is for a named program.
+	cmd := f.start()
+	cmd.Args = append(cmd.Args, "--model", "model-x")
+	f.run(cmd, "--model needs the agent it is for", false)
+	// A round started from another bay's pane goes to Codex.
+	f.setenv("TMUX_PANE", "%elsewhere")
+	cmd = f.start()
+	cmd.Args = append(cmd.Args, "--bay", "b1001", "--dock", "labs")
+	f.run(cmd, "r3\n", true)
+	// The test's Codex ends with an error for any model but model-test.
+	f.run(f.command("agent", "wait", "r3"), "review round failed", false)
+	if r := f.show("r3"); r.Program != "codex" || r.Model != "" || r.Agent != "" {
+		t.Errorf("from outside the bay: record = %+v", r)
+	}
 }
 
 // The config accepts a helper for a role exactly when a headless round
@@ -75,10 +89,18 @@ func TestHelperRolesMatchHeadlessRounds(t *testing.T) {
 func TestStartShowAddsTheHelpers(t *testing.T) {
 	f := newSpinoffFixture(t)
 	f.eng.Config.Agents["neon-astra"] = config.AgentConfig{Extends: "antigravity", Helpers: map[string][]string{"implement": {"codex"}}}
-	if err := f.show("search", "neon-astra"); err != nil {
+	if err := f.show("search", "", "neon-astra"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(f.out.String(), "To implement (codex): `bay agent --headless --role implement") {
 		t.Errorf("output = %q", f.out)
+	} // With no agent named, it is the dock's.
+	f.out.Reset()
+	f.eng.Config.Docks = map[string]config.DockConfig{"labs": {Agent: "neon-astra"}}
+	if err := f.show("search", "labs", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "To implement (codex)") {
+		t.Errorf("for the dock's agent, output = %q", f.out)
 	}
 }

@@ -1193,8 +1193,12 @@ fallback_agents = ["opus"]
 `bay start <item> --agent neon-astra` then opens Neon on the item. Its
 first instruction also says who its helpers are, how to give them work,
 and to make only small edits itself. When Neon starts a round and names no
-agent, bay uses the helper for the role. `bay start --show <item> --agent
-neon-astra` prints the instruction. An agent opened with no first
+agent, bay uses the helper for the role. A round started from any other
+pane, such as one in another bay, goes to Codex, as without a combination.
+Name the agent when you give a round `--model`.
+
+`bay start --show <item> --agent neon-astra` prints the instruction; without
+`--agent` it prints that of the dock's agent. An agent opened with no first
 instruction, as `bay agent neon-astra` does, has the helpers but is not
 told of them.
 
@@ -1212,9 +1216,14 @@ You choose what happens when a model's quota runs out, for each model:
   round is refused with the reset time, and the lead is told to wait.
 - `fallback_agents` on an agent lists what takes the place of that agent
   itself, when every login of its program is at 90% or more. It applies
-  also when you name the agent with `--agent`. The fallback brings its own
-  helpers, or none. An agent with `helpers` and no `fallback_agents` of its
-  own is never replaced: the dock's and the top-level lists do not apply.
+  also when you name the agent with `--agent`. The fallback replaces only
+  the lead's model: it directs the lead's helpers, and has the lead's
+  fallbacks. `bay sf move` keeps the helpers too, except when you name an
+  agent that has helpers of its own and is not one of the fallbacks. A
+  helper's own `fallback_agents` are tried right after that helper, without
+  those that cannot do the role in a round. An agent with `helpers` and no
+  `fallback_agents` of its own is never replaced: the dock's and the
+  top-level lists do not apply.
 
 Only Codex can implement in a round; Codex and Claude can review. Quota is
 counted for each login, so another model of the same program is no way

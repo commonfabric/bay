@@ -54,26 +54,21 @@ func TestACombinationsLeadIsToldOfItsHelpers(t *testing.T) {
 }
 
 func TestLeadAgent(t *testing.T) {
-	eng, _ := accountEngine(t)
-	addCombination(eng)
-	eng.Config.Agents["other"] = config.AgentConfig{Extends: "claude", Helpers: map[string][]string{"review": {"astra"}}}
-	surface := func(agent, pane string) manifest.Surface {
-		return manifest.Surface{Agent: &agent, Tmux: &manifest.TmuxAttrs{PaneID: pane}}
+	surface := func(agent, lead, pane string) manifest.Surface {
+		return manifest.Surface{Agent: &agent, Lead: lead, Tmux: &manifest.TmuxAttrs{PaneID: pane}}
 	}
-	lead, plain, other := surface("neon-astra", "%1"), surface("claude", "%2"), surface("other", "%3")
-	shell := manifest.Surface{Tmux: &manifest.TmuxAttrs{PaneID: "%4"}}
-	for _, c := range []struct {
-		name, pane, want string
-		surfaces         []manifest.Surface
-	}{
-		{"the pane's own agent", "%1", "neon-astra", []manifest.Surface{plain, lead}},
-		{"a pane whose agent has no helpers", "%2", "claude", []manifest.Surface{lead, plain}},
-		{"a pane that is not the bay's", "%9", "neon-astra", []manifest.Surface{shell, plain, lead}},
-		{"no pane, and two leads", "", "", []manifest.Surface{lead, other}},
-		{"no lead", "", "", []manifest.Surface{plain, shell}},
+	bay := &manifest.Bay{Surfaces: []manifest.Surface{
+		surface("neon-astra", "", "%1"), surface("claude", "", "%2"), surface("opus", "neon-astra", "%3"),
+		{Tmux: &manifest.TmuxAttrs{PaneID: "%4"}}, {},
+	}}
+	for pane, want := range map[string]string{
+		"%1": "neon-astra", "%2": "claude", "%3": "neon-astra",
+		"%4": "", // a shell
+		"%9": "", // a pane of another bay
+		"":   "", // no pane
 	} {
-		if got := eng.LeadAgent(&manifest.Bay{Surfaces: c.surfaces}, c.pane); got != c.want {
-			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		if got := LeadAgent(bay, pane); got != want {
+			t.Errorf("pane %q: %q, want %q", pane, got, want)
 		}
 	}
 }
@@ -109,6 +104,15 @@ func TestChooseHelper(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
+	eng.Logins = nil
+	eng.Config.Agents["astra"] = config.AgentConfig{Extends: "codex", Disabled: true}
+	if got, err := eng.ChooseHelper([]string{"astra", "opus"}); err != nil || got.Name != "opus" {
+		t.Errorf("with astra disabled: %+v, %v; want opus", got, err)
+	}
+	if got, err := eng.ChooseHelper([]string{"astra"}); err == nil || !strings.Contains(err.Error(), "astra: disabled") {
+		t.Errorf("with every helper disabled: %+v, %v", got, err)
+	}
+	addCombination(eng)
 	// A round runs under the login that its starter's environment names.
 	t.Setenv("CODEX_HOME", filepath.Join(home, "second"))
 	logins := &readingLogins{}
@@ -118,38 +122,137 @@ func TestChooseHelper(t *testing.T) {
 	}
 }
 
-// A combination named with --agent goes to its own fallback, and to no
-// other.
-func TestACombinationsOwnFallback(t *testing.T) {
-	eng, _ := accountEngine(t)
+// fullLead is an engine in which neon-astra has helpers and the fallback
+// opus, and only Antigravity's quota is used up.
+func fullLead(t *testing.T) (eng *Engine, agy, claude, codex string) {
+	t.Helper()
+	eng, _ = accountEngine(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	agy, codex := filepath.Join(home, ".gemini/antigravity-cli"), filepath.Join(home, ".codex")
-	for _, dir := range []string{agy, codex} {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	agy, claude, codex = filepath.Join(home, ".gemini/antigravity-cli"), filepath.Join(home, ".claude"), filepath.Join(home, ".codex")
+	for _, dir := range []string{agy, claude, codex} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	addCombination(eng)
-	eng.Stderr = io.Discard
+	setFallbacks(eng, "opus")
+	eng.Config.Accounts = nil
 	eng.Config.FallbackAgents = []string{"codex"}
+	eng.Stderr = io.Discard
 	future := time.Now().Add(48 * time.Hour)
 	eng.Logins = &readingLogins{byLogin: map[string]quota.Reading{
-		agy: {UsedPercent: 100, ResetsAt: future}, codex: {UsedPercent: 10, ResetsAt: future},
+		agy: {UsedPercent: 100, ResetsAt: future}, claude: {UsedPercent: 10, ResetsAt: future}, codex: {UsedPercent: 10, ResetsAt: future},
 	}}
+	return eng, agy, claude, codex
+}
+
+func setFallbacks(eng *Engine, own ...string) {
+	ac := eng.Config.Agents["neon-astra"]
+	ac.FallbackAgents = own
+	eng.Config.Agents["neon-astra"] = ac
+}
+
+// A combination named with --agent goes to its own fallback, and to no
+// other. The fallback takes the lead's place and directs its helpers.
+func TestACombinationsOwnFallback(t *testing.T) {
+	eng, _, _, _ := fullLead(t)
+	check := func(how string, s manifest.Surface, agent, lead string) {
+		t.Helper()
+		if *s.Agent != agent || s.Lead != lead {
+			t.Errorf("%s: started %s with the lead %q, want %s with %q", how, *s.Agent, s.Lead, agent, lead)
+		}
+		if got := lastCommand(eng); !strings.Contains(got, "astra, else opus") {
+			t.Errorf("%s: it was told %q", how, got)
+		}
+		if got := LeadAgent(&manifest.Bay{Surfaces: []manifest.Surface{s}}, s.Tmux.PaneID); got != "neon-astra" {
+			t.Errorf("%s: its rounds go to the helpers of %q", how, got)
+		}
+	}
 	for _, c := range []struct {
-		own  []string
-		want string
-	}{{nil, "neon-astra"}, {[]string{"astra"}, "astra"}} {
-		ac := eng.Config.Agents["neon-astra"]
-		ac.FallbackAgents = c.own
-		eng.Config.Agents["neon-astra"] = ac
-		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "neon-astra"})
+		own         []string
+		agent, lead string
+	}{{nil, "neon-astra", ""}, {[]string{"opus"}, "opus", "neon-astra"}} {
+		setFallbacks(eng, c.own...)
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "neon-astra", Prompt: "Go."})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := *agentSurface(t, eng, bay.ID).Agent; got != c.want {
-			t.Errorf("with its own fallbacks %v it started %s, want %s", c.own, got, c.want)
+		check("a new bay", agentSurface(t, eng, bay.ID), c.agent, c.lead)
+		if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeAgent, Name: "second", Agent: "neon-astra", Prompt: "Go."}); err != nil {
+			t.Fatal(err)
+		}
+		now, err := eng.BayShow("labs", bay.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check("a new pane", *now.FindSurface("second"), c.agent, c.lead)
+	}
+}
+
+// A closed pane comes back with its lead.
+func TestARestoredPaneKeepsItsLead(t *testing.T) {
+	eng, _, _, _ := fullLead(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeAgent, Name: "lead", Agent: "neon-astra", Prompt: "Go."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SurfaceClose("labs", bay.ID, "lead", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SurfaceRestore("labs"); err != nil {
+		t.Fatal(err)
+	}
+	now, err := eng.BayShow("labs", bay.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := now.FindSurface("lead"); s == nil || *s.Agent != "opus" || s.Lead != "neon-astra" {
+		t.Errorf("restored %+v", s)
+	}
+}
+
+func TestAMoveKeepsTheLead(t *testing.T) {
+	eng, _, _, _ := fullLead(t)
+	helpers := map[string][]string{"review": {"opus"}}
+	eng.Config.Agents["other"] = config.AgentConfig{Extends: "codex", Helpers: helpers}
+	eng.Config.Agents["leading-opus"] = config.AgentConfig{Extends: "claude", Helpers: helpers}
+	setFallbacks(eng, "leading-opus")
+	for _, c := range []struct{ lead, to, want string }{
+		{"neon-astra", "neon-astra", ""},
+		{"neon-astra", "codex", "neon-astra"},
+		{"neon-astra", "leading-opus", "neon-astra"}, // its fallback, whatever helpers that has
+		{"neon-astra", "other", ""},                  // another combination
+		{"claude", "codex", ""},
+	} {
+		if got := eng.leadAfterMove("labs", c.lead, c.to); got != c.want {
+			t.Errorf("%s moved to %s has the lead %q, want %q", c.lead, c.to, got, c.want)
+		}
+	}
+}
+
+// The fallbacks of a pane whose agent took its lead's place are the lead's.
+func TestSurfaceFallbacks(t *testing.T) {
+	eng, _, _, _ := fullLead(t)
+	setFallbacks(eng, "opus", "astra")
+	for _, c := range []struct{ agent, lead, want string }{
+		{"neon-astra", "", "opus astra"},
+		{"opus", "neon-astra", "neon-astra astra"},
+		{"astra", "neon-astra", "neon-astra opus"},
+		{"opus", "", "codex"},
+		{"opus", "removed", "codex"},
+	} {
+		var got []string
+		for _, fb := range eng.SurfaceFallbacks("labs", &manifest.Surface{Agent: &c.agent, Lead: c.lead}) {
+			got = append(got, fb.Agent)
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%s in the place of %q: %v, want %s", c.agent, c.lead, got, c.want)
 		}
 	}
 }

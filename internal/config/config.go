@@ -764,9 +764,9 @@ func (c *Config) ResolvedDockAgent(dockName, manifestDefault string) string {
 
 // ResolvedFallbackAgents returns the ordered list of alternate agents bay
 // may fall back to when every login of primaryAgent's program is at or
-// above the full threshold. The agent's own fallback_agents come first, then
-// the dock's, then the top-level ones; an empty list (or omitting all)
-// disables fallback. An agent with helpers uses only its own.
+// above the full threshold. One list applies: the agent's own
+// fallback_agents if it sets them or has helpers, else the dock's if it sets
+// them, else the top-level one. An empty list disables fallback.
 func (c *Config) ResolvedFallbackAgents(dockName, primaryAgent string) []string {
 	primaryProgram := c.AgentProgram(primaryAgent)
 	var raw []string

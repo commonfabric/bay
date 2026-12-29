@@ -141,8 +141,10 @@ instruction that bay adds says this.
 
 ### What enforces it
 
-A round that names no model gets the combination's helper. The division of work is an instruction: the lead could still write
-code itself. The rounds and commits show whether it did.
+A round that names no agent, started from the lead's pane, gets the
+combination's helper. A round started from anywhere else goes to Codex. The
+division of work is an instruction: the lead could still write code itself.
+The rounds and commits show whether it did.
 
 ### Quota and logins (decided, q3)
 
@@ -150,6 +152,9 @@ code itself. The rounds and commits show whether it did.
 - What happens when a model's quota runs out is the user's choice, made for
   each model where the combination is defined. A role's helpers are a list,
   in order of preference. The lead has its own `fallback_agents`.
+- A fallback replaces a model, not the combination. The agent that takes the
+  lead's place directs the lead's helpers. A helper's own `fallback_agents`
+  are tried right after that helper.
 - With no fallback given, bay does not replace a model: the lead's program
   stays, and a round is refused with the reset time. `bay quota plan` and
   `bay sf move` follow the lead's own list too.

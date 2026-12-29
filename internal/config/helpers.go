@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,6 +14,9 @@ var roundRoles = map[string][]string{
 	"claude": {"review"},
 }
 
+// ErrDisabled means that the config disables an agent.
+var ErrDisabled = errors.New("is disabled")
+
 // RoundAgent is what a named agent runs as in a headless round.
 type RoundAgent struct {
 	Name    string
@@ -23,10 +27,26 @@ type RoundAgent struct {
 }
 
 // Helpers returns the agents that agentName gives work of the role to, in
-// order of preference.
+// order of preference. Each helper is followed by those of its own
+// fallback_agents that can do the role in a headless round.
 func (c *Config) Helpers(agentName, role string) []string {
 	ac, _ := c.lookupAgentConfig(agentName)
-	return ac.Helpers[role]
+	var names []string
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, helper := range ac.Helpers[role] {
+		add(helper)
+		own, _ := c.lookupAgentConfig(helper)
+		for _, fb := range own.FallbackAgents {
+			if round, err := c.ResolveRoundAgent(fb); err == nil && slices.Contains(roundRoles[round.Program], role) {
+				add(fb)
+			}
+		}
+	}
+	return names
 }
 
 // HelperRoles returns the roles that agentName has helpers for, sorted.
@@ -46,7 +66,7 @@ func (c *Config) HelperRoles(agentName string) []string {
 // its place. An agent with helpers does, also when it lists none.
 func (c *Config) OwnFallbacks(agentName string) bool {
 	ac, _ := c.lookupAgentConfig(agentName)
-	return ac.FallbackAgents != nil || len(ac.Helpers) > 0
+	return ac.FallbackAgents != nil || len(c.HelperRoles(agentName)) > 0
 }
 
 // ResolveRoundAgent returns what the agent name runs as in a headless
@@ -57,7 +77,7 @@ func (c *Config) ResolveRoundAgent(name string) (RoundAgent, error) {
 	round := RoundAgent{Name: name, Program: name}
 	ac, ok := c.lookupAgentConfig(name)
 	if ok && ac.Disabled {
-		return round, fmt.Errorf("agent %q is disabled", name)
+		return round, fmt.Errorf("agent %q %w", name, ErrDisabled)
 	}
 	if !ok || ac.Extends == "" {
 		return round, nil

@@ -93,9 +93,27 @@ func TestOwnFallbacks(t *testing.T) {
 			t.Errorf("fallbacks of %s = %q, want %q", agent, got, want)
 		}
 	}
+	// A list with no helper in it does not make an agent a combination.
+	c.Agents["emptied"] = AgentConfig{Extends: "antigravity", Helpers: map[string][]string{"implement": {}}}
+	if got := strings.Join(c.ResolvedFallbackAgents("labs", "emptied"), ","); got != "claude" {
+		t.Errorf("fallbacks of an agent with an empty helper list = %q, want claude", got)
+	}
 	// An entry that adjusts a built-in profile keeps its helpers.
 	c.Agents["opus"] = AgentConfig{Helpers: map[string][]string{"implement": {"astra"}}}
 	if got := c.Helpers("opus", "implement"); len(got) != 1 || got[0] != "astra" {
 		t.Errorf("Helpers(opus) = %v", got)
+	}
+}
+
+func TestHelpersOwnFallbacks(t *testing.T) {
+	c := parseCombination(t)
+	c.Agents["astra"] = AgentConfig{Extends: "codex", FallbackAgents: []string{"antigravity", "opus", "codex"}}
+	c.Agents["lead"] = AgentConfig{Extends: "claude", Helpers: map[string][]string{
+		"review": {"astra", "sonnet", "opus"}, "implement": {"astra"},
+	}}
+	for role, want := range map[string]string{"review": "astra opus codex sonnet", "implement": "astra codex"} {
+		if got := strings.Join(c.Helpers("lead", role), " "); got != want {
+			t.Errorf("Helpers(lead, %s) = %q, want %q", role, got, want)
+		}
 	}
 }

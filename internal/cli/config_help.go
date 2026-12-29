@@ -69,6 +69,9 @@ COMBINATIONS OF MODELS
   helpers = { implement = ["astra"], review = ["opus"] }
   fallback_agents = ["opus"]      # takes this agent's own place
 
+  The agent that takes its place directs the same helpers. A helper's
+  own fallback_agents are tried right after that helper.
+
   Without fallback_agents of its own, an agent with helpers is never
   replaced. 'bay start <item> --agent neon-astra' starts it.
 

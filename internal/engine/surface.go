@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -63,6 +64,7 @@ func closedEntryForSurface(bayID string, s *manifest.Surface, closedAt int64) (m
 	if s.Agent != nil {
 		entry.Surface.Agent = *s.Agent
 		entry.Surface.Account = s.Account
+		entry.Surface.Lead = s.Lead
 	}
 	if s.Command != nil {
 		entry.Surface.Command = *s.Command
@@ -154,6 +156,8 @@ type SurfaceAddOptions struct {
 	// fresh. Ignored for non-agent surfaces.
 	Resume bool
 
+	// lead is Surface.Lead of an agent surface.
+	lead string
 	// carry, when not nil, starts the agent on a copy of the conversation
 	// of another pane of the bay, beside that pane.
 	carry *carrying
@@ -197,7 +201,9 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			return err
 		}
 		if opts.Account == "" && !opts.Resume && opts.carry == nil && opts.move == nil {
+			asked := agent
 			agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback && !e.Config.OwnFallbacks(agent), opts.Prompt != "")
+			opts.lead = e.leadFor(asked, agent)
 		}
 	}
 	m, err := e.LoadManifest()
@@ -363,7 +369,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 
 	prompt := opts.Prompt
 	if opts.carry == nil {
-		prompt = e.WithHelpers(prompt, agent)
+		prompt = e.WithHelpers(prompt, cmp.Or(opts.lead, agent))
 	}
 
 	// Launch the surface process.
@@ -373,6 +379,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		return err
 	}
 	surface.Name = uniqueSurfaceName(bay, name)
+	surface.Lead = opts.lead
 	surface.Tmux.PaneID = tmuxPaneID
 	surface.Tmux.WindowID = tmuxWindowID
 	surface.Tmux.LayoutGroup = layoutGroup
@@ -960,6 +967,7 @@ func (e *Engine) restoreSurfaceEntry(dockName string, entry *manifest.ClosedEntr
 		Name:               cs.Name,
 		Agent:              cs.Agent,
 		Account:            cs.Account,
+		lead:               cs.Lead,
 		Command:            cs.Command,
 		SplitDir:           cs.SplitDir,
 		RestoreLayoutGroup: cs.LayoutGroup,
