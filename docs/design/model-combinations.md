@@ -34,6 +34,10 @@ Codex 0.178.0:
 
 Not tested: Neon directing a round that edits code, or any real piece of work.
 
+In a first trial with the built step, `agy` ran Neon's first bay command in a
+sandbox, and the round failed because it could not read the load gate's
+settings. The lead is therefore told to run bay outside any sandbox.
+
 Gaps in bay that both designs meet:
 
 - A round takes a program and `--model`, not a named agent with a fixed model.

@@ -24,6 +24,7 @@ func (e *Engine) WithHelpers(prompt, agentName string) string {
 	b.WriteString(prompt)
 	b.WriteString(" You direct helper models in this work. A helper works in a round: write a brief to a file and run the command for its role, " +
 		"which prints a round number such as r12. Then run `bay agent wait <number> --print`, in the background when it can outlast a tool call. " +
+		"Run bay commands outside any sandbox of your own, because a round started inside one inherits its limits. " +
 		"The helper sees only the brief and the committed files, so say in the brief what to do, where, what done means and which checks to run.")
 	for _, role := range roles {
 		names := strings.Join(e.Config.Helpers(agentName, role), ", else ")
