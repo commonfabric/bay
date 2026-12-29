@@ -36,8 +36,10 @@ func TestACombinationsLeadIsToldOfItsHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := lastCommand(eng); !strings.Contains(got, "Take over the item. You direct") || !strings.Contains(got, told) || !strings.Contains(got, "astra, else opus") {
-		t.Errorf("a new bay's lead got %q", got)
+	for _, want := range []string{"Take over the item. You direct", told, "astra, else opus", "bay agent remove-clone <number>", "git branch -d implement/<number>"} {
+		if got := lastCommand(eng); !strings.Contains(got, want) {
+			t.Errorf("a new bay's lead got %q, without %q", got, want)
+		}
 	}
 	for agent, want := range map[string]bool{"neon-astra": true, "antigravity": false} {
 		if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeAgent, Name: "x", Agent: agent, Prompt: "Take over the item."}); err != nil {

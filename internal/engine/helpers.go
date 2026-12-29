@@ -35,7 +35,9 @@ func (e *Engine) WithHelpers(prompt, agentName string) string {
 		if role == "implement" {
 			b.WriteString(" Give this helper every change larger than a merge conflict, a comment or a fix of a few lines. " +
 				"It starts from your last commit in a clone of its own, without network access, and its commits come back as the branch implement/<number>. " +
-				"Read the diff and run the checks yourself before you merge that branch. To correct the work, merge it and start another round.")
+				"Read the diff and run the checks yourself before you merge that branch. To correct the work, merge it and start another round. " +
+				"The work is not done until its rounds are cleaned up: once a round's branch is merged, run `bay agent remove-clone <number>` and `git branch -d implement/<number>`. " +
+				"Do the same for a round whose work you do not use. When either command refuses, do not force it: say in the item's State what is left and why.")
 		}
 	}
 	b.WriteString(" When bay says that no helper can take the round, do what you can without one, and then hold the item until the reset that bay names, if it names one.")

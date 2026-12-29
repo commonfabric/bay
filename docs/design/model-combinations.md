@@ -115,7 +115,9 @@ combination survives a restart with no new stored field.
    a branch, such as `implement/r12`.
 6. Neon reads the diff, runs the tests, and merges the branch into the item's
    branch or sends a correction to the same round (step 2 of the build).
-7. Neon pushes, opens the PR and keeps the item's record, as any lead does.
+7. Neon removes the round's clone (`bay agent remove-clone r12`) and its
+   branch. The work is not done until every round is cleaned up.
+8. Neon pushes, opens the PR and keeps the item's record, as any lead does.
 
 Neon's own reading of the diff is the review by a different model. A
 combination can also name a `review` helper for a third opinion.

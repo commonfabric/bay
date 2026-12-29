@@ -961,7 +961,9 @@ whose last bay was closed. The bay begins at the default branch as last
 fetched, or with `--branch <branch>` at a branch that a closed bay left. `--agent` names the agent,
 and `--account` the login it runs under (see `bay surface new`).
 An agent with `helpers` in the config directs other models: its first
-instruction also names them and says how to give them rounds.
+instruction also names them and says how to give them rounds and to clean
+up after them: `bay agent remove-clone <number>` and
+`git branch -d implement/<number>` once a round's branch is merged.
 Without `--dock`, the dock is that of the item's last closed bay, or the
 first recommended for the item (`docket site <item> dock <dock>`; an item
 can have several), or the one all bays of its area are in, or the current
