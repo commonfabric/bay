@@ -298,7 +298,7 @@ func SessionHolds(t panes.Host, dock *manifest.Dock) bool {
 // has the dock's name and not the ID the dock's record has is another
 // session. A record without an ID is matched by name alone. An error means
 // that tmux did not answer.
-func DockSessionRuns(t tmux.Interface, dock *manifest.Dock) (bool, error) {
+func DockSessionRuns(t panes.Host, dock *manifest.Dock) (bool, error) {
 	switch sessionState(t, ownerOf(dock)) {
 	case idsHold:
 		return true, nil

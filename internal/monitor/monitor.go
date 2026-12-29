@@ -318,7 +318,7 @@ func (m *Monitor) sessionsGone(now time.Time) bool {
 	}
 	unanswered := false
 	for i := range mf.Docks {
-		runs, err := engine.DockSessionRuns(m.tmux, &mf.Docks[i])
+		runs, err := engine.DockSessionRuns(m.host, &mf.Docks[i])
 		if runs {
 			m.noSessionsSince = time.Time{}
 			return false
@@ -327,7 +327,7 @@ func (m *Monitor) sessionsGone(now time.Time) bool {
 	}
 	// has-session fails in the same way for a missing session and for a
 	// server that cannot be reached, so the server is asked too.
-	if running, err := m.tmux.ServerRunning(); unanswered || err != nil || !running {
+	if running, err := m.host.Running(); unanswered || err != nil || !running {
 		return false
 	}
 	if m.noSessionsSince.IsZero() {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -60,7 +61,7 @@ func monitorOfDock(t *testing.T, id string) (*Monitor, *silentTmux) {
 	if err := mock.NewSession("someone-elses"); err != nil {
 		t.Fatal(err)
 	}
-	return New(mock, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1), mock
+	return New(panes.Tmux(mock), manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1), mock
 }
 
 func startSession(t *testing.T, mock *silentTmux, id string) {
