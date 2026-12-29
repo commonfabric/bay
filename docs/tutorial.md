@@ -261,7 +261,8 @@ the tip of its branch, Bay brings it back as a new branch such as
 
 `show` gives you the commit list, the branch name or import error, and the
 clone path. Bay keeps clones at `headless/reviews/<round>/clone` beside
-the manifest in its state directory. Treat the clone as the round's and
+the manifest in its state directory until `bay agent remove-clone r12`
+removes them. It refuses while a clone holds work found nowhere else. Treat the clone as the round's and
 inspect it before running Git there. Hooks and configuration written
 during the round can run code on later Git commands.
 

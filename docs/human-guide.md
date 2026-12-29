@@ -512,7 +512,8 @@ disk the same way. When a later copy lacks the round's commit, Bay keeps the ear
 copy.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the
-manifest and leaves it there after the round. Treat the clone as the
+manifest and leaves it there after the round, until you remove it with
+`bay agent remove-clone`. Treat the clone as the
 round's and inspect it before running Git there. Hooks and configuration
 written during the round can run code on later Git commands.
 
@@ -1719,24 +1720,47 @@ their clone after the gate admits them.
   rounds whose clone is kept, with what each clone holds: brought back,
   not brought back, commits off its branch, submodule commits,
   uncommitted changes, or not checked when the runner ended before it
-  could look. "Commits off its branch" counts every commit that any ref,
+  could look. It also gives the disk space that removing the clone would
+  free. "Commits off its branch" counts every commit that any ref,
   reflog or HEAD in the clone reaches and that neither the round's
   branch nor your repository holds. "Submodule commits" means the
   branch records submodule commits, which may exist only in the clone.
 - `bring-back` brings a finished implement round's commits back as the
   new branch `implement/<round>`, as the runner does when the round
   ends. Use it when that failed, for example because a branch of that
-  name existed, or when the runner was killed. Bay does not remove
-  clones; remove one yourself once `ls --clones` shows nothing in it
-  that you need. Files that the clone's `.gitignore` excludes are not
-  counted, so look for those yourself.
+  name existed, or when the runner was killed. 
+- `remove-clone` deletes the clones of one or more finished implement
+  rounds, with Bay's copies of their commits and the rounds' temporary
+  folders. The record, brief, events and result stay. Bay looks at the
+  clone again first, and refuses when it holds work that is nowhere else:
+  - commits that no branch or other ref of your repository has, apart
+    from those of a branch that was already brought back;
+  - uncommitted files;
+  - files that Git ignores, apart from those that `.bayignore`, the dock's
+    `bayignore` setting and Bay's built-in patterns let a closing bay
+    lose;
+  - a merge, rebase or similar operation that was begun and not ended;
+  - a submodule's repository, another repository or another worktree,
+    which Bay does not look into;
+  - an incomplete Git log, which can hide a dropped commit.
+
+  It also refuses a `broken-off` round, because its agent may still be
+  working in the clone, and a clone it cannot check. The refusal lists
+  what it found. `--force` deletes the clone without checking. Files in
+  the temporary folder are not checked. If a removal is interrupted, run
+  the command again to finish it. A removal first moves the clone to
+  `clone.removed` beside it. Bay refuses a folder of that name that its
+  records do not say a removal made; to have it checked, move it back to
+  `clone`. Bay also refuses, even with `--force`, a round whose recorded
+  clone is not in the round's own folder, as after Bay's data folder was
+  moved by hand. `bring-back` refuses such a round too.
 - `stop` requests a stop and waits up to 15 seconds for the round to
   end. A round at the gate stops before it starts Codex. For a running
   round, Bay sends Codex SIGINT and gives it up to 10 seconds to exit
   before sending SIGKILL. A round whose Codex finished with a result
   before the stop reached it ends as `done`.
 
-`wait`, `show`, `ls`, `stop`, and `bring-back` are reserved program names for
+`wait`, `show`, `ls`, `stop`, `bring-back`, and `remove-clone` are reserved program names for
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 

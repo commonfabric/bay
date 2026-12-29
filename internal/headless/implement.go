@@ -190,27 +190,11 @@ func (r *Record) collectImplementation(dir string) (bringBackErr, inspectErr err
 // back. It holds the round's runner lock, so it runs only when no runner
 // does, and it records what it did beside the round's record.
 func (s Store) BringBack(id string) (Record, error) {
-	dir, err := filepath.Abs(s.reviewDir(id))
-	if err != nil {
-		return Record{}, err
-	}
-	lock, err := openLock(runnerLock(dir), os.O_RDWR, syscall.LOCK_EX, 0)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return Record{}, fmt.Errorf("round %s is still running", id)
-	}
-	if err != nil {
-		return Record{}, err
-	}
-	defer lock.Close()
-	// Read under the lock, so that a bring-back that finished meanwhile
-	// is seen.
-	r, err := s.Show(id)
+	r, dir, lock, err := s.lockFinished(id)
 	if err != nil {
 		return r, err
 	}
-	if r.Implementation == nil {
-		return r, fmt.Errorf("round %s is not an implement round", id)
-	}
+	defer lock.Close()
 	if r.ResultBranch != "" {
 		return r, fmt.Errorf("round %s was brought back as %s", id, r.ResultBranch)
 	}
@@ -227,8 +211,47 @@ func (s Store) BringBack(id string) (Record, error) {
 	return r, nil
 }
 
-// laterPath holds what a later bring-back found and did. The runner
-// writes record.json only; bay agent bring-back writes this file only.
+// lockFinished takes the runner lock of an implement round that no runner
+// holds, and then reads its record, so that what another command did
+// meanwhile is seen. It refuses a round whose recorded clone is not in the
+// round's own folder.
+func (s Store) lockFinished(id string) (r Record, dir string, lock *os.File, err error) {
+	dir, err = filepath.Abs(s.reviewDir(id))
+	if err != nil {
+		return r, dir, nil, err
+	}
+	lock, err = openLock(runnerLock(dir), os.O_RDWR, syscall.LOCK_EX, 0)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		if r, err := s.Show(id); err == nil && !r.active() {
+			return r, dir, nil, fmt.Errorf("round %s has ended, but its runner or another bay command still holds it; try again", id)
+		}
+		return r, dir, nil, fmt.Errorf("round %s is still running", id)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return r, dir, nil, fmt.Errorf("round %s not found", id)
+	}
+	if err != nil {
+		return r, dir, nil, err
+	}
+	r, err = s.Show(id)
+	if err == nil && r.Implementation == nil {
+		err = fmt.Errorf("round %s is not an implement round", id)
+	}
+	// The lock covers this round's folder only, and the paths of the clone,
+	// the snapshots and the temporary folder all come from the recorded one.
+	if own := filepath.Join(dir, "clone"); err == nil && r.Clone != own {
+		err = fmt.Errorf("round %s records its clone at %q, not in its own folder at %q, so nothing was changed", id, r.Clone, own)
+	}
+	if err != nil {
+		lock.Close()
+		return r, dir, nil, err
+	}
+	return r, dir, lock, nil
+}
+
+// laterPath holds what a later bring-back, or the removal of the clone,
+// found and did. The runner writes record.json only; bay agent bring-back
+// and bay agent remove-clone write this file only.
 func laterPath(dir string) string { return filepath.Join(dir, "bring-back.json") }
 
 func (r *Record) recordCollection(bringBackErr, inspectErr error) {
@@ -295,13 +318,15 @@ func (r *Record) bringBack(dir string, s *snapshot, ref, commit string) error {
 
 // statusWithoutFilters runs git status with the filters that the
 // repository's configuration names turned off, and without looking into
-// submodules, whose configuration is not read here.
-func statusWithoutFilters(git func(args ...string) (string, error)) (string, error) {
+// submodules, whose configuration is not read here. The options come after
+// its own, and override them.
+func statusWithoutFilters(git func(args ...string) (string, error), options ...string) (string, error) {
 	off, err := filtersOff(git)
 	if err != nil {
 		return "", err
 	}
-	return git(append(off, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all")...)
+	args := append(off, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all")
+	return git(append(args, options...)...)
 }
 
 // filtersOff returns the options that turn off each clean, smudge and
@@ -337,13 +362,17 @@ func symbolicHead(head string, err error) (string, error) {
 }
 
 // CommitSummary reads the commits and ancestry of the recorded result
-// from the round's snapshot.
+// from the round's snapshot, or from the repository once the snapshot was
+// removed with the clone.
 func (r Record) CommitSummary() (log string, rewound bool, err error) {
 	if r.ResultCommit == "" || r.BaseCommit == r.ResultCommit {
 		return "", false, nil
 	}
 	s := snapshot{dir: r.snapshotPath()}
-	dir := filepath.Dir(s.dir)
+	dir := filepath.Dir(r.Clone)
+	if r.CloneRemoved != nil {
+		s.dir = r.Repository
+	}
 	log, logErr := s.git(dir, "log", "--oneline", "--no-decorate", "--no-show-signature", r.BaseCommit+".."+r.ResultCommit, "--")
 	_, ancestryErr := s.git(dir, "merge-base", "--is-ancestor", r.BaseCommit, r.ResultCommit)
 	if gitExited(ancestryErr, 1) {

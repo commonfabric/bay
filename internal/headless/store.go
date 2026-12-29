@@ -75,6 +75,8 @@ type Implementation struct {
 	Submodules     []string    `json:"submodule_commits,omitempty"`
 	BringBackError string      `json:"bring_back_error,omitempty"`
 	InspectError   string      `json:"inspect_error,omitempty"`
+	RemovalBegun   bool        `json:"clone_removal_begun,omitempty"`
+	CloneRemoved   *time.Time  `json:"clone_removed,omitempty"`
 }
 
 func (r Record) ID() string   { return "r" + strconv.Itoa(r.Number) }

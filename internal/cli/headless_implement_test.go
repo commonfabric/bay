@@ -281,6 +281,22 @@ func TestHeadlessImplementDoesNotBlockClose(t *testing.T) {
 	f.git(f.repo, "rev-parse", "--verify", "refs/heads/implement/r1")
 }
 
+// killRunner kills the runner of a round.
+func (f implementFixture) killRunner(id string) {
+	f.t.Helper()
+	var pid int
+	if _, err := fmt.Sscan(f.read("runner-"+id), &pid); err != nil || pid <= 0 {
+		f.t.Fatalf("bad runner pid %d: %v", pid, err)
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := proc.Kill(); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func TestHeadlessImplementRunnerDeathLeavesClone(t *testing.T) {
 	t.Parallel()
 	f := newImplementFixture(t, "implement-two")
@@ -288,17 +304,7 @@ func TestHeadlessImplementRunnerDeathLeavesClone(t *testing.T) {
 	refs := f.git(f.repo, "show-ref")
 	f.run(f.startImplement("--model", "model-test"), "r1\n", true)
 	f.waitRunning("r1")
-	var pid int
-	if _, err := fmt.Sscan(f.read("runner-r1"), &pid); err != nil || pid <= 0 {
-		t.Fatalf("bad runner pid %d: %v", pid, err)
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := proc.Kill(); err != nil {
-		t.Fatal(err)
-	}
+	f.killRunner("r1")
 	f.run(f.command("agent", "wait", "r1"), "implement round broken-off", false)
 	r := f.show("r1")
 	if r.Implementation == nil || r.State != headless.BrokenOff || f.git(r.Clone, "log", "-1", "--format=%s") != "second implementation commit" {
