@@ -213,10 +213,15 @@ func (h tmuxHost) Message(msg string, durationMs int) error {
 func (h tmuxHost) MessageAsync(msg string, durationMs int) error {
 	return h.t.DisplayMessageAsync(tmux.MessageText(msg), durationMs)
 }
-func (h tmuxHost) PopupCommand(cmd string) error    { return h.t.DisplayPopup(cmd) }
-func (h tmuxHost) Popup(title, cmd string) error    { return h.t.Popup(title, cmd) }
-func (h tmuxHost) ScreenWidth() (int, error)        { return h.t.ClientWidth() }
-func (h tmuxHost) TabBarReserved() (int, error)     { return h.t.StatusReservedCells() }
+func (h tmuxHost) PopupCommand(cmd string) error { return h.t.DisplayPopup(cmd) }
+func (h tmuxHost) Popup(title, cmd string) error {
+	return h.t.Popup(tmux.FormatText(title), cmd)
+}
+func (h tmuxHost) ScreenWidth() (int, error)    { return h.t.ClientWidth() }
+func (h tmuxHost) TabBarReserved() (int, error) { return h.t.StatusReservedCells() }
+
+// Keys, ShownPanes, AttachArgs and Attach ask the tmux server on PATH
+// directly, not the tmux.Interface the host was made with.
 func (h tmuxHost) Keys() map[string]string          { return tmux.BayKeys() }
 func (h tmuxHost) AttachArgs(group string) []string { return []string{"tmux", "attach", "-t", group} }
 func (h tmuxHost) Attach(group, tabName string) error {
