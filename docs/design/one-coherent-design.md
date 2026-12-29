@@ -155,13 +155,15 @@ folder is called:
 - Today's `b<number>` folders stay where they are, and their tabs hold those
   paths.
 
-The proposed name is `b<number>`, as now, from the same counter as today, also
-for a second worktree of the same item. The number is only a folder name: the
-list, the header and the commands show the tab's name. The other choice is the
-item's name when the worktree is made, with `-2`, `-3` and so on for further
-ones. It can be read in a shell prompt, but it is wrong after a rename, and an
-item that starts without a name would keep a folder named `untitled-1`.
-(Proposed; one-coherent-design-for-bay q10)
+A new worktree's folder takes the item's name at the time it is made, such as
+`labs-worktrees/collection-naming`. When that name was used before in the same
+repository's folder, it takes the next free number: `collection-naming-2`, then
+`collection-naming-3`. This covers a second worktree of the same item, and a
+later item with the same name. Names of closed tabs count as used. An item that
+starts without a name keeps a folder such as `untitled-1` after it gets its
+name. The list, the header and the commands show the tab's name, so an old
+folder name is seen only in a shell prompt, an editor's title and a path.
+(Decided, q10, 2026-12-29)
 
 A tab's name is its repository's name, such as `labs`. A second worktree of the
 same repository is asked for a name, and gets `labs-2` without one. The notes
@@ -422,9 +424,10 @@ Rules:
   moves to another item by renaming its file, so it is never in two items.
 - Until step 3 a tab is a bay, and its file is named `<dock>-<bay id>.json`. In
   step 3 the file takes the tab's number, `b<number>.json`. A tab for the notes
-  or a directory takes a number from the same counter. A bay with an id below
-  1001, which is unique only within its dock, gets a new number for its file and
-  keeps its directory.
+  or a directory takes a number from the same counter. The number names only
+  this file; a new worktree's folder is named after its item. A bay with an id
+  below 1001, which is unique only within its dock, gets a new number for its
+  file and keeps its directory.
 - When step 3 renames a tab's file, it writes the address the tab had as a bay,
   such as `labs/b3`, in a field `was`. A command that is given the old address
   finds the tab.
@@ -696,8 +699,9 @@ server, then `docket migrate --dry-run` on the real data.
   happens.
 - Asking which worktree to use each time an agent, shell or editor is opened:
   the tab that is shown already says it.
-- Naming a worktree's folder by the item's fixed id: nobody can read it, and it
-  has no advantage over a number.
+- Naming a worktree's folder by the item's fixed id: nobody can read it.
+- Naming a new worktree's folder by a number, as today: it is never wrong after
+  a rename, but it does not say what the worktree is for. (q10)
 - A separate priority field: the level, the order in the list and the share of
   the machine already say it, and a fourth value could contradict them.
 - Letting other programs read docket's files: the load gate broke in that way.
