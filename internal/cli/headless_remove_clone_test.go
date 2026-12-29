@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/headless"
@@ -256,9 +257,18 @@ func TestRemoveCloneFinishesAnInterruptedRemoval(t *testing.T) {
 	f.initRepository()
 	r := f.finishImplement(true)
 	f.run(f.command("agent", "remove-clone", "r1"), "1 uncommitted file: leftover", false)
-	if err := os.Rename(r.Clone, r.Clone+".removed"); err != nil {
+	moved := r.Clone + ".removed"
+	if err := os.Rename(r.Clone, moved); err != nil {
 		t.Fatal(err)
 	}
+	// Without the mark in the record, bay did not check the moved clone.
+	f.run(f.command("agent", "ls", "--all", "--clones"), "not by bay", true)
+	f.run(f.command("agent", "remove-clone", "r1"), "was not checked", false)
+	if _, err := os.Stat(filepath.Join(moved, "leftover")); err != nil {
+		t.Fatal(err)
+	}
+	r.RemovalBegun = true
+	f.writeLater(r)
 	f.run(f.command("agent", "ls", "--all", "--clones"), "removal not finished, see bay agent remove-clone r1", true)
 	f.run(f.command("agent", "remove-clone", "r1"), "r1\tremoved\t", true)
 	f.checkAbsent(r.Clone + ".removed")
@@ -276,4 +286,78 @@ func TestRemoveCloneRefusesABrokenOffRound(t *testing.T) {
 	f.write("release", "")
 	f.waitForFile(filepath.Join("data", "bay", "headless", "reviews", "r1", "result.md"))
 	f.run(f.command("agent", "remove-clone", "--force", "r1"), "r1\tremoved\t", true)
+}
+
+// writeLater writes the round's record of what a later command did.
+func (f implementFixture) writeLater(r headless.Record) {
+	f.t.Helper()
+	data, err := json.Marshal(headless.Record{Implementation: r.Implementation})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(r.BriefPath), "bring-back.json"), data, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestRemoveCloneRefusesAMovedCloneBesideAClone(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	f.initRepository()
+	r := f.finishImplement(true, "--model", "model-test")
+	moved := r.Clone + ".removed"
+	if err := os.Mkdir(moved, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.command("agent", "remove-clone", "r1"), moved, false)
+	for _, path := range []string{r.Clone, moved} {
+		if _, err := os.Stat(path); err != nil {
+			t.Error(err)
+		}
+	}
+	f.run(f.command("agent", "remove-clone", "--force", "r1"), "r1\tremoved\t", true)
+	f.checkAbsent(moved)
+	if !f.show("r1").RemovalBegun {
+		t.Error("the removal did not record that it began")
+	}
+}
+
+func TestRemoveCloneRefusesACloneOutsideTheRoundsFolder(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	f.initRepository()
+	r := f.finishImplement(true, "--model", "model-test")
+	own := r.Clone
+	elsewhere := filepath.Join(f.dir, "elsewhere", "clone")
+	if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{elsewhere, ""} {
+		r.Clone = path
+		f.writeLater(r)
+		for _, args := range [][]string{{"r1"}, {"--force", "r1"}} {
+			f.run(f.command(append([]string{"agent", "remove-clone"}, args...)...), "not in its own folder", false)
+		}
+	}
+	for _, path := range []string{own, elsewhere} {
+		if _, err := os.Stat(path); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestRemoveCloneSaysWhenAnotherCommandHoldsTheRound(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	f.initRepository()
+	r := f.finishImplement(true, "--model", "model-test")
+	lock, err := os.Open(filepath.Join(filepath.Dir(r.Clone), "runner.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.command("agent", "remove-clone", "r1"), "another bay command still holds it", false)
 }

@@ -1679,7 +1679,12 @@ their clone after the gate admits them.
   working in the clone, and a clone it cannot check. The refusal lists
   what it found. `--force` deletes the clone without checking. Files in
   the temporary folder are not checked. If a removal is interrupted, run
-  the command again to finish it.
+  the command again to finish it. A removal first moves the clone to
+  `clone.removed` beside it. Bay refuses a folder of that name that its
+  records do not say a removal made; to have it checked, move it back to
+  `clone`. Bay also refuses, even with `--force`, a round whose recorded
+  clone is not in the round's own folder, as after Bay's data folder was
+  moved by hand.
 - `stop` requests a stop and waits up to 15 seconds for the round to
   end. A round at the gate stops before it starts Codex. For a running
   round, Bay sends Codex SIGINT and gives it up to 10 seconds to exit

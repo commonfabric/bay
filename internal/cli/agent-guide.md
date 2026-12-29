@@ -1757,14 +1757,17 @@ could not; it refuses while the round runs and once its branch was
 brought back. `remove-clone <number>...`
 deletes finished rounds' clones, with Bay's copies of their commits and
 the rounds' temporary folders, and prints the space freed. The record and
-result stay, and `clone_removed` in the record gives the time. It refuses,
+result stay. In the record, `clone_removal_begun` is true once a removal
+began to delete, and `clone_removed` gives the time. It refuses,
 and lists what it found, when a clone holds commits that no ref of the
 repository has (apart from a branch already brought back), uncommitted
 files, ignored files that no `.bayignore` or `bayignore` pattern names, an
 operation begun and not ended, a submodule's or another repository,
 another worktree, or an incomplete Git log. It also refuses a
-`broken-off` round, whose agent may still be running, and a clone it
-cannot check. `--force` deletes without checking and loses that work: ask
+`broken-off` round, whose agent may still be running, a clone it
+cannot check, and a `clone.removed` folder that no recorded removal made.
+Even with `--force` it refuses a round whose recorded clone is not in the
+round's own folder. Otherwise `--force` deletes without checking and loses that work: ask
 the person before you use it. A round awaiting its first
 record reads as `waiting` while its runner
 holds its lock or its folder is under 15 seconds old. After that it

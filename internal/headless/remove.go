@@ -22,15 +22,25 @@ const maxShownNames = 10
 // clone at its own path is always whole.
 func (r Record) removedPath() string { return r.Clone + ".removed" }
 
-// CloneKept reports whether the round has a clone, or part of one whose
-// removal did not finish.
+// CloneKept reports whether the round has a clone, or a folder at the path
+// where a removal moves it.
 func (r Record) CloneKept() bool {
-	return r.Implementation != nil && (exists(r.Clone) || r.RemovalUnfinished())
+	return r.Implementation != nil && (exists(r.Clone) || exists(r.removedPath()))
 }
 
 // RemovalUnfinished reports whether a removal of the clone stopped after
-// its checks and before everything was deleted.
-func (r Record) RemovalUnfinished() bool { return !exists(r.Clone) && exists(r.removedPath()) }
+// its checks and before everything was deleted. A folder at the moved
+// clone's path does not tell this alone: the record must say that a removal
+// began.
+func (r Record) RemovalUnfinished() bool {
+	return r.RemovalBegun && !exists(r.Clone) && exists(r.removedPath())
+}
+
+// CloneMoved reports whether a folder is at the moved clone's path, and no
+// clone at its own, without a removal that the record says began.
+func (r Record) CloneMoved() bool {
+	return !r.RemovalBegun && !exists(r.Clone) && exists(r.removedPath())
+}
 
 func exists(path string) bool {
 	_, err := os.Lstat(path)
@@ -82,13 +92,24 @@ func (s Store) RemoveClone(id string, force bool, ignorable func(Record) ([]stri
 		return 0, err
 	}
 	defer lock.Close()
+	// The lock covers this round's folder only, and every path that is
+	// checked and deleted comes from the recorded one.
+	if own := filepath.Join(dir, "clone"); r.Clone != own {
+		return 0, fmt.Errorf("round %s records its clone at %q, not in its own folder at %q, so nothing was removed", id, r.Clone, own)
+	}
 	if !r.CloneKept() {
 		return 0, fmt.Errorf("round %s has no clone", id)
 	}
 	if !force && !r.RemovalUnfinished() {
-		losses, err := r.cloneLosses(dir, ignorable)
-		if err != nil {
-			losses = append(losses, "what else it holds could not be checked: "+err.Error())
+		var losses []string
+		if exists(r.Clone) {
+			losses, err = r.cloneLosses(dir, ignorable)
+			if err != nil {
+				losses = append(losses, "what else it holds could not be checked: "+err.Error())
+			}
+		}
+		if exists(r.removedPath()) {
+			losses = append(losses, r.removedPath()+", which no removal by bay is recorded to have put there, and which was not checked")
 		}
 		if len(losses) > 0 {
 			return 0, fmt.Errorf("the clone of round %s was not removed. It holds:\n  %s\n--force removes it anyway", id, strings.Join(losses, "\n  "))
@@ -98,7 +119,16 @@ func (s Store) RemoveClone(id string, force bool, ignorable func(Record) ([]stri
 	if err != nil {
 		return 0, err
 	}
+	later := func() error {
+		return writeReviewRecord(laterPath(dir), &Record{Implementation: r.Implementation})
+	}
 	if exists(r.Clone) {
+		// Recorded before the move, so that a moved clone without this
+		// mark is known to be one that bay did not check.
+		r.RemovalBegun = true
+		if err := later(); err != nil {
+			return 0, err
+		}
 		if err := removeTree(r.removedPath()); err != nil {
 			return 0, err
 		}
@@ -107,7 +137,7 @@ func (s Store) RemoveClone(id string, force bool, ignorable func(Record) ([]stri
 		}
 	}
 	r.CloneRemoved = new(time.Now().UTC())
-	if err := writeReviewRecord(laterPath(dir), &Record{Implementation: r.Implementation}); err != nil {
+	if err := later(); err != nil {
 		return 0, err
 	}
 	for _, folder := range r.cloneFolders() {

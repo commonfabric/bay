@@ -543,6 +543,8 @@ func cloneState(r headless.Record) string {
 	switch {
 	case r.RemovalUnfinished():
 		return "removal not finished, see bay agent remove-clone " + r.ID()
+	case r.CloneMoved():
+		return "moved to " + r.Clone + ".removed, not by bay"
 	case r.State == headless.Waiting || r.State == headless.Running:
 		words = append(words, "running")
 	case r.ResultBranch != "":

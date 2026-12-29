@@ -221,6 +221,9 @@ func (s Store) lockFinished(id string) (r Record, dir string, lock *os.File, err
 	}
 	lock, err = openLock(runnerLock(dir), os.O_RDWR, syscall.LOCK_EX, 0)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
+		if r, err := s.Show(id); err == nil && !r.active() {
+			return r, dir, nil, fmt.Errorf("round %s has ended, but its runner or another bay command still holds it; try again", id)
+		}
 		return r, dir, nil, fmt.Errorf("round %s is still running", id)
 	}
 	if errors.Is(err, os.ErrNotExist) {
