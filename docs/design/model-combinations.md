@@ -1,7 +1,8 @@
 # Combinations of models: two designs
 
 Written 2026-12-22 for the docket item model-combinations. Nothing here is
-built or approved. Design A is recommended.
+built. Mike chose Design A on 2026-12-28 (q1). Still open: what happens when
+one model's quota runs out (q3), and which item builds it (q4).
 
 ## Purpose
 
@@ -66,7 +67,7 @@ Antigravity also offers "Orchestrator (Neon)", which pairs a planning model
 with an executing model. Google's list of executing models has no GPT model,
 so it does not provide this combination.
 
-## Design A: the lead directs, and bay supplies the helpers (recommended)
+## Design A: the lead directs, and bay supplies the helpers (decided, q1)
 
 ### Naming and storage
 
@@ -119,12 +120,18 @@ combination, and works from a Claude session.
   helper's model added.
 - `bay agent stop r12` ends a round. To change its direction, he tells Neon.
 
+### What the lead may edit (decided, q2)
+
+The lead hands out the implementation. It may make small edits itself: a merge
+conflict, a comment, or a fix of a few lines for a failing check. The
+instruction that bay adds says this.
+
 ### What enforces it
 
 A round that names no model gets the combination's helper. The division of work is an instruction: the lead could still write
 code itself. The rounds and commits show whether it did.
 
-### Quota and logins
+### Quota and logins (proposed, q3)
 
 - Bay chooses among logins of the same program as it does now.
 - A combination names its models on purpose, so bay does not replace either
@@ -151,7 +158,7 @@ one combination is better, because the items differ.
    those messages, so this part can be built first.
 3. The record of rounds, time and tokens for each item.
 
-## Design B: bay runs the loop
+## Design B: bay runs the loop (not chosen)
 
 Mike runs a command such as `bay run <item> --plan plan.md --agent neon-astra`.
 A bay program, not a model, moves the work through fixed stages: Neon turns
