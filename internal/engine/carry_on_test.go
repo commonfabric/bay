@@ -220,7 +220,7 @@ func killed(eng *Engine) *[]string {
 func TestSurfaceCarryOn_NewPane(t *testing.T) {
 	eng, bay, file, second := carryOnBay(t, limitLine)
 	old := agentSurface(t, eng, bay.ID)
-	setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State = "building" })
+	setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State, s.Lead = "building", "neon-astra" })
 	mock := mockOf(eng)
 	from := len(mock.Calls)
 	orig, _ := os.ReadFile(file)
@@ -240,7 +240,7 @@ func TestSurfaceCarryOn_NewPane(t *testing.T) {
 	if stopped.ID != old.ID || stopped.Tmux.PaneID != old.Tmux.PaneID || stopped.Account != "main" || stopped.State != "" {
 		t.Errorf("stopped pane = %+v", stopped)
 	}
-	if now.ID == old.ID || now.Tmux.PaneID == old.Tmux.PaneID || now.Account != "second" || now.State != "building" || now.CarriedAt != carryOnNow.Unix() {
+	if now.ID == old.ID || now.Tmux.PaneID == old.Tmux.PaneID || now.Account != "second" || now.State != "building" || now.Lead != "neon-astra" || now.CarriedAt != carryOnNow.Unix() {
 		t.Errorf("new pane = %+v", now)
 	}
 	if now.Tmux.WindowID != old.Tmux.WindowID || now.Tmux.SplitFrom != old.ID {

@@ -85,7 +85,7 @@ To start a session for an item that is already there, use bay start.`,
 				sessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 			}
 			if show != "" {
-				return s.show(show)
+				return s.show(show, o.Dock, o.Agent)
 			}
 			o.Recommended = cmd.Flags().Changed("dock")
 			if o.Dock == "" && !o.Wait && start == "" {

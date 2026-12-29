@@ -82,7 +82,11 @@ func formatReview(record headless.Record, now time.Time) (reviewLine, bool) {
 	if record.Name != "" {
 		id += " " + record.Name
 	}
-	line := reviewLine{number: record.Number, label: Span{id + " " + record.RoundRole() + " " + state, style}}
+	role := record.RoundRole()
+	if model := record.ModelLabel(); model != "" {
+		role += " " + model
+	}
+	line := reviewLine{number: record.Number, label: Span{id + " " + role + " " + state, style}}
 	if !stamp.IsZero() {
 		line.age = " " + prefix + reviewDuration(max(0, now.Sub(stamp))) + suffix
 	}

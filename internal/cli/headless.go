@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&enabled, "headless", false, "run a round outside tmux (Codex, or Claude for reviews)")
 	cmd.Flags().StringVar(&brief, "brief", "", "round brief file, or - for stdin")
 	cmd.Flags().StringVar(&role, "role", headless.Review, "headless round role (review or implement)")
-	cmd.Flags().StringVar(&model, "model", "", "Codex model for this round")
+	cmd.Flags().StringVar(&model, "model", "", "model for this round, in place of the agent's")
 	cmd.MarkFlagFilename("brief")
 	cmd.RegisterFlagCompletionFunc("role", cobra.FixedCompletions([]string{headless.Review, headless.Implement}, cobra.ShellCompDirectiveNoFileComp))
 
@@ -42,13 +43,6 @@ func addHeadlessCommands(cmd *cobra.Command) {
 			if cmd.Flags().Changed(name) {
 				return fmt.Errorf("--%s cannot be used with --headless", name)
 			}
-		}
-		program := "codex"
-		if len(args) > 0 {
-			program = args[0]
-		}
-		if err := headless.ValidateRound(program, role); err != nil {
-			return err
 		}
 		if strings.HasPrefix(model, "-") {
 			return fmt.Errorf("--model %q starts with -; give a model name", model)
@@ -77,8 +71,22 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		if err != nil {
 			return err
 		}
-		if eng.Config.Agents[program].Disabled {
-			return fmt.Errorf("agent %q is disabled", program)
+		round, err := roundAgent(eng, bay, !cmd.Flags().Changed("bay"), role, model, args)
+		if err != nil {
+			return err
+		}
+		if err := headless.ValidateRound(round.Program, role); err != nil {
+			return err
+		}
+		if eng.Config.Agents[round.Program].Disabled {
+			return fmt.Errorf("agent %q is disabled", round.Program)
+		}
+		if model != "" && model != round.Model {
+			round.Model = model
+			round.Name = round.Program
+		}
+		if round.Name == round.Program {
+			round.Name = ""
 		}
 		for _, surface := range bay.Surfaces {
 			if name != "" && surface.Name == name {
@@ -90,8 +98,9 @@ func addHeadlessCommands(cmd *cobra.Command) {
 			return err
 		}
 		record := headless.Record{
-			Dock: dock, BayID: bay.ID, Worktree: config.ExpandPath(bay.Path), Program: program, Role: role, Model: model, Name: name,
-			OwnerID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
+			Dock: dock, BayID: bay.ID, Worktree: config.ExpandPath(bay.Path), Program: round.Program, Role: role,
+			Model: round.Model, Effort: round.Effort, Agent: round.Name, Name: name,
+			OwnerID: cmp.Or(os.Getenv("ANTIGRAVITY_CONVERSATION_ID"), os.Getenv("CLAUDE_CODE_SESSION_ID")),
 		}
 		id, err := reviewStore().Start(record, prompt, exe)
 		if err != nil {
@@ -102,6 +111,24 @@ func addHeadlessCommands(cmd *cobra.Command) {
 	}
 
 	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newBringBackCmd(), newRemoveCloneCmd())
+}
+
+// roundAgent returns the agent that does a round: the one named, or else
+// the helper that LeadAgent's agent has for the role, or else Codex. inside
+// says that the round names no bay, so that it is for the current one. A
+// model belongs to one program, so with a helper to choose, model is an
+// error.
+func roundAgent(eng *engine.Engine, bay *manifest.Bay, inside bool, role, model string, args []string) (config.RoundAgent, error) {
+	if len(args) > 0 {
+		return eng.Config.ResolveRoundAgent(args[0])
+	}
+	if helpers := eng.Config.Helpers(eng.LeadAgent(bay, os.Getenv("TMUX_PANE"), inside), role); len(helpers) > 0 {
+		if model != "" {
+			return config.RoundAgent{}, fmt.Errorf("--model needs the agent it is for, such as `bay agent codex --headless --model %s`, because this round would go to a helper (%s)", model, strings.Join(helpers, ", else "))
+		}
+		return eng.ChooseHelper(helpers)
+	}
+	return eng.Config.ResolveRoundAgent("codex")
 }
 
 func headlessTarget(cmd *cobra.Command) (*engine.Engine, string, *manifest.Bay, error) {
@@ -330,8 +357,8 @@ func newReviewShowCmd() *cobra.Command {
 			enc.SetIndent("", "  ")
 			return enc.Encode(r)
 		}
-		_, err = fmt.Fprintf(out, "%s\t%s\t%s/%s\nWorktree: %s\nBrief: %s\nEvents: %s\nStderr: %s\nResult: %s\n",
-			r.ID(), r.State, r.Dock, r.BayID, r.Worktree, r.BriefPath, r.EventsPath, r.StderrPath, r.ResultPath)
+		_, err = fmt.Fprintf(out, "%s\t%s\t%s/%s\nProgram: %s\nModel: %s\nWorktree: %s\nBrief: %s\nEvents: %s\nStderr: %s\nResult: %s\n",
+			r.ID(), r.State, r.Dock, r.BayID, r.Program, cmp.Or(r.Model, "the program's own choice"), r.Worktree, r.BriefPath, r.EventsPath, r.StderrPath, r.ResultPath)
 		if err == nil && r.Error != "" {
 			_, err = fmt.Fprintln(out, r.Error)
 		}
@@ -425,7 +452,7 @@ func newReviewListCmd() *cobra.Command {
 			if name == "" {
 				name = "-"
 			}
-			if _, err := fmt.Fprintf(out, "%s\t%s\t%s/%s\t%s\t%s\n", r.ID(), r.State, r.Dock, r.BayID, r.RoundRole(), name); err != nil {
+			if _, err := fmt.Fprintf(out, "%s\t%s\t%s/%s\t%s\t%s\t%s\n", r.ID(), r.State, r.Dock, r.BayID, r.RoundRole(), name, cmp.Or(r.ModelLabel(), "-")); err != nil {
 				return err
 			}
 		}

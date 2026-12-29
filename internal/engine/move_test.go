@@ -107,7 +107,8 @@ func TestSurfaceMove_CrossProgramWithHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := agentSurface(t, eng, bay.ID)
-	setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State = "building" })
+	addCombination(eng)
+	setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State, s.Lead = "building", "neon-astra" })
 
 	// Write a Claude transcript ending in a rate_limit notice.
 	tr := filepath.Join(t.TempDir(), "sess.jsonl")
@@ -156,6 +157,9 @@ func TestSurfaceMove_CrossProgramWithHandoff(t *testing.T) {
 	if s == nil || s.Agent == nil || *s.Agent != "codex" || s.State != "building" {
 		t.Fatalf("updated surface = %+v, want codex with state building", s)
 	}
+	if s.Lead != "neon-astra" {
+		t.Errorf("the new pane's lead = %q, want neon-astra", s.Lead)
+	}
 	if s.Tmux.PaneID == old.Tmux.PaneID {
 		t.Errorf("expected replacement agent to run in a new pane, got old pane %s", old.Tmux.PaneID)
 	}
@@ -175,8 +179,8 @@ func TestSurfaceMove_CrossProgramWithHandoff(t *testing.T) {
 	if lastRespawnPane != s.Tmux.PaneID {
 		t.Errorf("RespawnPane targeted %s, want new pane %s (old was %s)", lastRespawnPane, s.Tmux.PaneID, old.Tmux.PaneID)
 	}
-	if !strings.HasPrefix(lastRespawnCmd, "codex ") || !strings.Contains(lastRespawnCmd, res.HandoffPath) {
-		t.Errorf("respawn command = %q, want codex with handoff path", lastRespawnCmd)
+	if !strings.HasPrefix(lastRespawnCmd, "codex ") || !strings.Contains(lastRespawnCmd, res.HandoffPath) || !strings.Contains(lastRespawnCmd, "astra, else opus") {
+		t.Errorf("respawn command = %q, want codex with handoff path and helpers", lastRespawnCmd)
 	}
 }
 
@@ -811,7 +815,7 @@ func TestResolveMoveTarget_LeavesTheCurrentLogin(t *testing.T) {
 		}}
 	}
 	resolve := func(login, agent, account string) (string, string, error) {
-		return eng.resolveMoveTarget("labs", "claude", "claude", login, agent, account, now)
+		return eng.resolveMoveTarget("labs", "claude", "claude", login, agent, account, nil, now)
 	}
 
 	// The current login is the less used of the two.
@@ -847,10 +851,10 @@ func TestSurfaceMove_AccountDefault(t *testing.T) {
 	mockMoveProcesses(eng, nil)
 	now := time.Now()
 	claudeMain := filepath.Join(home, ".claude")
-	if _, _, err := eng.resolveMoveTarget("labs", "claude", "claude", claudeMain, "", "default", now); err == nil || !strings.Contains(err.Error(), "already runs under") {
+	if _, _, err := eng.resolveMoveTarget("labs", "claude", "claude", claudeMain, "", "default", nil, now); err == nil || !strings.Contains(err.Error(), "already runs under") {
 		t.Errorf("from the default login: %v; want a refusal", err)
 	}
-	if agent, account, err := eng.resolveMoveTarget("labs", "claude", "claude", claudeMain, "codex", "default", now); err != nil || agent != "codex" || account != "default" {
+	if agent, account, err := eng.resolveMoveTarget("labs", "claude", "claude", claudeMain, "codex", "default", nil, now); err != nil || agent != "codex" || account != "default" {
 		t.Errorf("to codex = %q, %q, %v", agent, account, err)
 	}
 

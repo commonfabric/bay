@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,5 +87,19 @@ func TestInspectBaseAcceptsABareRepository(t *testing.T) {
 	base, err := inspectBase(bare)
 	if err != nil || base.BaseCommit == "" || base.BaseDirty {
 		t.Fatalf("bare repository base = %+v, %v", base, err)
+	}
+}
+
+func TestRoundArgsCarryTheEffort(t *testing.T) {
+	r := &Record{Role: Review, Model: "m", Effort: "high"}
+	for program, want := range map[string]string{"codex": "-c model_reasoning_effort=high", "claude": "--effort high"} {
+		a, err := programAdapter(program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, err := a.startArgs(r)
+		if err != nil || !strings.Contains(strings.Join(args, " "), want) {
+			t.Errorf("%s args = %q, %v; want %q", program, args, err, want)
+		}
 	}
 }
