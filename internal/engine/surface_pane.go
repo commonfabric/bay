@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // LiveSurfacePanePIDs maps each of a bay's tmux surfaces to the root
@@ -100,16 +100,16 @@ func (e *Engine) BayPanes(dock *manifest.Dock, bay *manifest.Bay) (*BayPanes, er
 	}
 	// Every pane tmux has, in one question that fails when it cannot be
 	// answered, so that "not there" is never an error.
-	all, err := e.Tmux.ListAllPanes()
+	all, err := e.Panes.ListAllPanes()
 	if err != nil {
 		return nil, fmt.Errorf("listing tmux's panes: %w", err)
 	}
-	windows, panes := map[string]bool{}, map[string]bool{}
+	windows, livePanes := map[string]bool{}, map[string]bool{}
 	for _, p := range all {
-		windows[p.WindowID], panes[p.ID] = true, true
+		windows[p.TabID], livePanes[p.ID] = true, true
 	}
 	seen := false
-	panesOf := map[string][]tmux.Pane{}
+	panesOf := map[string][]panes.Pane{}
 	for _, s := range bay.Surfaces {
 		if s.Tmux == nil {
 			continue
@@ -119,7 +119,7 @@ func (e *Engine) BayPanes(dock *manifest.Dock, bay *manifest.Bay) (*BayPanes, er
 		if win != "" && q.inSession[win] {
 			list, ok := panesOf[win]
 			if !ok {
-				if list, err = e.Tmux.ListPanes(win); err != nil {
+				if list, err = e.Panes.ListPanes(win); err != nil {
 					return nil, fmt.Errorf("listing panes of window %s: %w", win, err)
 				}
 				panesOf[win] = list
@@ -138,7 +138,7 @@ func (e *Engine) BayPanes(dock *manifest.Dock, bay *manifest.Bay) (*BayPanes, er
 		} else if windows[win] {
 			foreign("window " + win)
 		}
-		if !found && panes[pane] {
+		if !found && livePanes[pane] {
 			foreign("pane " + pane)
 		}
 	}
@@ -200,21 +200,21 @@ func (e *Engine) newPaneQuery(dock *manifest.Dock) (*paneQuery, error) {
 	if dock.SessionID == "" {
 		return nil, nil
 	}
-	ok, err := e.Tmux.HasSession(dock.Name)
+	ok, err := e.Panes.HasGroup(dock.Name)
 	if err != nil {
 		return nil, fmt.Errorf("checking tmux session %q: %w", dock.Name, err)
 	}
 	if !ok {
 		return nil, nil
 	}
-	marker, err := e.Tmux.GetSessionOption(dock.Name, sessionIDOption)
+	marker, err := e.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
 	if err != nil {
 		return nil, fmt.Errorf("reading tmux session %q marker: %w", dock.Name, err)
 	}
 	if marker != dock.SessionID {
 		return nil, nil
 	}
-	windows, err := e.Tmux.ListWindows(dock.Name)
+	windows, err := e.Panes.ListTabs(dock.Name)
 	if err != nil {
 		return nil, fmt.Errorf("listing windows of tmux session %q: %w", dock.Name, err)
 	}
@@ -260,7 +260,7 @@ func (q *paneQuery) windowPanes(windowID string) (map[string]int, error) {
 	if panes, ok := q.panes[windowID]; ok {
 		return panes, nil
 	}
-	list, err := q.e.Tmux.ListPanes(windowID)
+	list, err := q.e.Panes.ListPanes(windowID)
 	if err != nil {
 		err = fmt.Errorf("listing panes of window %s: %w", windowID, err)
 		q.failed[windowID] = err

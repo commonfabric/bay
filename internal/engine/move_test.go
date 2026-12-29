@@ -13,6 +13,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/quota"
 	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
@@ -49,7 +50,7 @@ func mockMoveProcesses(eng *Engine, runsAgent func(s *manifest.Surface) bool) {
 					if s.Tmux == nil || s.Tmux.PaneID == "" {
 						continue
 					}
-					shell, err := eng.Tmux.GetPanePID(s.Tmux.PaneID)
+					shell, err := eng.Panes.ProcessOf(s.Tmux.PaneID)
 					if err != nil {
 						continue
 					}
@@ -71,7 +72,7 @@ func mockMoveProcesses(eng *Engine, runsAgent func(s *manifest.Surface) bool) {
 }
 
 func setFreshClaude(eng *Engine, dock, bayID, paneID, surface, login, transcriptPath, status string) {
-	shell, _ := eng.Tmux.GetPanePID(paneID)
+	shell, _ := eng.Panes.ProcessOf(paneID)
 	eng.RunningFresh = func() *running.List {
 		return &running.List{
 			Made: listMadeAt.UTC().Format(time.RFC3339),
@@ -123,7 +124,7 @@ func TestSurfaceMove_CrossProgramWithHandoff(t *testing.T) {
 	claudeMain := filepath.Join(home, ".claude")
 	setFreshClaude(eng, "labs", bay.ID, old.Tmux.PaneID, "agent", claudeMain, tr, "idle")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	fromCall := len(mockTmux.Calls)
 	dataDir := t.TempDir()
 	res, err := eng.SurfaceMove(SurfaceMoveOptions{
@@ -398,7 +399,7 @@ func TestSurfaceMove_RefusesWhenResumedDuringChoose(t *testing.T) {
 				t.Fatalf("expected refusal when session resumed (%s) during Choose", resumedStatus)
 			}
 			// Old pane must still exist and remain Claude.
-			if exists, _ := eng.Tmux.PaneExists(old.Tmux.PaneID); !exists {
+			if exists, _ := eng.Panes.PaneExists(old.Tmux.PaneID); !exists {
 				t.Errorf("old pane %s was killed despite session resuming", old.Tmux.PaneID)
 			}
 			s := agentSurface(t, eng, bay.ID)
@@ -435,10 +436,10 @@ func TestSurfaceMove_ClaudeIdleFromRunningStatus(t *testing.T) {
 
 	// Case A: busy or shell Claude in a window with BOTH @bay-waiting and a
 	// bell must STILL be refused.
-	if err := eng.Tmux.SetPaneOption(s.Tmux.PaneID, "@bay-waiting", "1"); err != nil {
+	if err := eng.Panes.SetMarker(panes.OnPane(s.Tmux.PaneID), "@bay-waiting", "1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.Tmux.SetWindowOption(s.Tmux.WindowID, "@bay-bell", "1"); err != nil {
+	if err := eng.Panes.SetMarker(panes.OnTab(s.Tmux.WindowID), "@bay-bell", "1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, st := range []string{"busy", "shell", ""} {
@@ -452,13 +453,13 @@ func TestSurfaceMove_ClaudeIdleFromRunningStatus(t *testing.T) {
 
 	// Case B: idle Claude WITHOUT @bay-waiting and WITHOUT bell (e.g. an
 	// on-screen pane whose mark was cleared on focus) must SUCCEED.
-	if err := eng.Tmux.SetPaneOption(s.Tmux.PaneID, "@bay-waiting", "0"); err != nil {
+	if err := eng.Panes.SetMarker(panes.OnPane(s.Tmux.PaneID), "@bay-waiting", "0"); err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.Tmux.SetWindowOption(s.Tmux.WindowID, "@bay-bell", "0"); err != nil {
+	if err := eng.Panes.SetMarker(panes.OnTab(s.Tmux.WindowID), "@bay-bell", "0"); err != nil {
 		t.Fatal(err)
 	}
-	if waiting, _ := eng.Tmux.WaitingOrBellPaneIDs("labs"); waiting[s.Tmux.PaneID] {
+	if waiting, _ := eng.Panes.WaitingPanes("labs"); waiting[s.Tmux.PaneID] {
 		t.Fatalf("expected pane to have no @bay-waiting or bell")
 	}
 	setFreshClaude(eng, "labs", bay.ID, s.Tmux.PaneID, "agent", claudeMain, "", "idle")
@@ -512,9 +513,9 @@ func TestSurfaceMove_StartsNewPaneAndKeepsOldOnStartFailure(t *testing.T) {
 	setFreshClaude(eng, "labs", bay.ID, old.Tmux.PaneID, "agent", claudeMain, tr, "idle")
 
 	// Simulate a missing program: the new pane exits immediately on respawn.
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	var diedPane string
-	eng.Tmux = respawnDies{mock, &diedPane}
+	eng.Panes = panes.Tmux(respawnDies{mock, &diedPane})
 	mockMoveProcesses(eng, func(s *manifest.Surface) bool { return s.ID == old.ID })
 
 	_, err = eng.SurfaceMove(SurfaceMoveOptions{
@@ -570,7 +571,7 @@ func TestSurfaceMove_ManifestSaveFailureLeavesNoUnrecordedAgent(t *testing.T) {
 	}
 	setFreshClaude(eng, "labs", bay.ID, old.Tmux.PaneID, "agent", filepath.Join(home, ".claude"), tr, "idle")
 
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	data := filepath.Dir(eng.manifestPath)
 	setMode := func(mode os.FileMode) {
 		if err := filepath.WalkDir(data, func(path string, d fs.DirEntry, err error) error {
@@ -585,10 +586,10 @@ func TestSurfaceMove_ManifestSaveFailureLeavesNoUnrecordedAgent(t *testing.T) {
 	t.Cleanup(func() { setMode(0o755) })
 
 	var opened []string
-	eng.Tmux = splitThen{mock, func(pane string) {
+	eng.Panes = panes.Tmux(splitThen{mock, func(pane string) {
 		opened = append(opened, pane)
 		setMode(0o555)
-	}}
+	}})
 
 	_, err = eng.SurfaceMove(SurfaceMoveOptions{
 		Dock: "labs", Bay: bay.ID, Surface: "agent",
@@ -880,7 +881,7 @@ func TestSurfaceMove_AccountDefault(t *testing.T) {
 		t.Errorf("recorded account = %q, want default", moved.Account)
 	}
 	started := false
-	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+	for _, c := range mockOf(eng).Calls {
 		started = started || c.Method == "RespawnPane" && c.Args[0] == moved.Tmux.PaneID && strings.Contains(c.Args[2], "env -u CLAUDE_CONFIG_DIR ")
 	}
 	if !started {

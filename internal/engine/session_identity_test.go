@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // seedSurfaceBay adds a bay with one surface whose recorded PaneID
@@ -41,7 +41,7 @@ func seedSurfaceBay(t *testing.T, eng *Engine, dockName, bayName string) {
 
 func seedLiveSurfaceBay(t *testing.T, eng *Engine, dockName, bayName string) {
 	t.Helper()
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession(dockName); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestSyncAll_PreservesSurfacesAfterServerRestart(t *testing.T) {
 
 	// Tmux has the dock's session name but no @bay-session-id marker
 	// (fresh session after a restart).
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
@@ -147,11 +147,11 @@ func TestSyncAll_PreservesSurfacesWhenMarkerSetButManifestEmpty(t *testing.T) {
 	// Manifest SessionID stays empty (testEngine seeds it that way) —
 	// simulates pre-merge state during recover.
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
-	if err := mockTmux.SetSessionOption("labs", sessionIDOption, "fresh-uuid"); err != nil {
+	if err := mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "fresh-uuid"); err != nil {
 		t.Fatalf("set marker: %v", err)
 	}
 
@@ -177,11 +177,11 @@ func TestSyncAll_PreservesSurfacesOnMismatchedMarker(t *testing.T) {
 	seedSurfaceBay(t, eng, "labs", "auth-fix")
 	setSessionID(t, eng, "labs", "manifest-uuid")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
-	if err := mockTmux.SetSessionOption("labs", sessionIDOption, "different-uuid"); err != nil {
+	if err := mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "different-uuid"); err != nil {
 		t.Fatalf("set marker: %v", err)
 	}
 
@@ -201,11 +201,11 @@ func TestSyncAll_StripsDeadSurfacesWhenMarkerMatches(t *testing.T) {
 	seedSurfaceBay(t, eng, "labs", "auth-fix")
 	setSessionID(t, eng, "labs", "shared-uuid")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
-	if err := mockTmux.SetSessionOption("labs", sessionIDOption, "shared-uuid"); err != nil {
+	if err := mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "shared-uuid"); err != nil {
 		t.Fatalf("set marker: %v", err)
 	}
 
@@ -226,7 +226,7 @@ func TestSyncAll_PreservesStaleSurfacesInLegacyEmptyState(t *testing.T) {
 	seedSurfaceBay(t, eng, "labs", "auth-fix")
 	// SessionID stays empty.
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
@@ -287,8 +287,8 @@ func TestEnsureSession_TagsNewSession(t *testing.T) {
 	if got != "fresh-uuid" {
 		t.Errorf("returned id = %q, want fresh-uuid", got)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
-	marker, _ := mockTmux.GetSessionOption("new-dock", sessionIDOption)
+	mockTmux := mockOf(eng)
+	marker, _ := mockTmux.GetSessionOption("new-dock", panes.GroupIDMarker)
 	if marker != "fresh-uuid" {
 		t.Errorf("tmux marker = %q, want fresh-uuid", marker)
 	}
@@ -299,9 +299,9 @@ func TestEnsureSession_TagsNewSession(t *testing.T) {
 func TestEnsureSession_NoOpOnMatchingMarker(t *testing.T) {
 	eng, _ := testEngine(t)
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	_ = mockTmux.NewSession("labs")
-	_ = mockTmux.SetSessionOption("labs", sessionIDOption, "stable-uuid")
+	_ = mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "stable-uuid")
 
 	got, err := eng.ensureSession("labs", "stable-uuid")
 	if err != nil {
@@ -311,7 +311,7 @@ func TestEnsureSession_NoOpOnMatchingMarker(t *testing.T) {
 		t.Errorf("returned id = %q, want stable-uuid", got)
 	}
 	// Marker unchanged.
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "stable-uuid" {
 		t.Errorf("marker churned: %q, want stable-uuid", marker)
 	}
@@ -324,9 +324,9 @@ func TestEnsureSession_NoOpOnMatchingMarker(t *testing.T) {
 func TestEnsureSession_AdoptsExistingMarker(t *testing.T) {
 	eng, _ := testEngine(t)
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	_ = mockTmux.NewSession("labs")
-	_ = mockTmux.SetSessionOption("labs", sessionIDOption, "existing-uuid")
+	_ = mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "existing-uuid")
 
 	got, err := eng.ensureSession("labs", "")
 	if err != nil {
@@ -344,7 +344,7 @@ func TestEnsureSession_ClaimsUntaggedSession(t *testing.T) {
 	eng, _ := testEngine(t)
 	withDeterministicSessionID(t, "claimed-uuid")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	_ = mockTmux.NewSession("labs")
 
 	got, err := eng.ensureSession("labs", "")
@@ -354,7 +354,7 @@ func TestEnsureSession_ClaimsUntaggedSession(t *testing.T) {
 	if got != "claimed-uuid" {
 		t.Errorf("returned id = %q, want claimed-uuid", got)
 	}
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "claimed-uuid" {
 		t.Errorf("marker = %q, want claimed-uuid", marker)
 	}
@@ -368,9 +368,9 @@ func TestEnsureSession_ReclaimsMismatchedMarker(t *testing.T) {
 	eng, _ := testEngine(t)
 	withDeterministicSessionID(t, "reclaimed-uuid")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	_ = mockTmux.NewSession("labs")
-	_ = mockTmux.SetSessionOption("labs", sessionIDOption, "stranded-uuid")
+	_ = mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "stranded-uuid")
 
 	got, err := eng.ensureSession("labs", "manifest-uuid")
 	if err != nil {
@@ -379,7 +379,7 @@ func TestEnsureSession_ReclaimsMismatchedMarker(t *testing.T) {
 	if got != "reclaimed-uuid" {
 		t.Errorf("returned id = %q, want reclaimed-uuid", got)
 	}
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "reclaimed-uuid" {
 		t.Errorf("marker = %q, want reclaimed-uuid", marker)
 	}
@@ -410,8 +410,8 @@ func TestDockNew_PopulatesSessionID(t *testing.T) {
 	if dock.SessionID != "new-dock-uuid" {
 		t.Errorf("dock.SessionID = %q, want new-dock-uuid", dock.SessionID)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
-	marker, _ := mockTmux.GetSessionOption("new-dock", sessionIDOption)
+	mockTmux := mockOf(eng)
+	marker, _ := mockTmux.GetSessionOption("new-dock", panes.GroupIDMarker)
 	if marker != "new-dock-uuid" {
 		t.Errorf("marker = %q, want new-dock-uuid", marker)
 	}
@@ -435,14 +435,14 @@ func TestSyncAll_NoMidRecoverCleanup(t *testing.T) {
 	seedSurfaceBay(t, eng, "labs", "auth-fix")
 	setSessionID(t, eng, "labs", "pre-crash-uuid")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 	// Tmux has been re-tagged by ensureSession but mergeRecoveredDockState
 	// hasn't run yet — manifest still points at the old SessionID AND old
 	// (now-dangling) pane IDs.
-	_ = mockTmux.SetSessionOption("labs", sessionIDOption, "post-recover-uuid")
+	_ = mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "post-recover-uuid")
 
 	eng.SyncAll()
 
@@ -467,7 +467,7 @@ func TestBayNew_DoesNotPersistSessionIDWhenSessionExists(t *testing.T) {
 
 	// Simulate a same-name session that came back up empty after a
 	// tmux restart — no marker.
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
@@ -504,8 +504,8 @@ func TestBayNew_DoesNotPersistSessionIDWhenCreatingSessionWithLegacySurfaces(t *
 		t.Errorf("BayNew persisted SessionID for legacy surfaces: got %q, want empty", dock.SessionID)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	mockTmux := mockOf(eng)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "created-session-uuid" {
 		t.Errorf("created session marker = %q, want created-session-uuid", marker)
 	}
@@ -525,7 +525,7 @@ func TestBayNew_DoesNotPersistSessionIDWhenCreatingSessionWithLegacySurfaces(t *
 func TestSyncAll_BackfillsLegacySessionID(t *testing.T) {
 	eng, _ := testEngine(t)
 	// Pre-rollout state: manifest with no SessionID, untagged session.
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
@@ -538,7 +538,7 @@ func TestSyncAll_BackfillsLegacySessionID(t *testing.T) {
 	if dock.SessionID != "backfill-uuid" {
 		t.Errorf("legacy SessionID not backfilled: got %q, want backfill-uuid", dock.SessionID)
 	}
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "backfill-uuid" {
 		t.Errorf("tmux marker not set during backfill: got %q, want backfill-uuid", marker)
 	}
@@ -565,8 +565,8 @@ func TestSyncAll_DoesNotBackfillLegacyWhenSurfacesRecorded(t *testing.T) {
 	if dock.SessionID != "" {
 		t.Errorf("legacy SessionID backfilled despite recorded surfaces: got %q, want empty", dock.SessionID)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	mockTmux := mockOf(eng)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "" {
 		t.Errorf("tmux marker set despite recorded surfaces: got %q, want empty", marker)
 	}
@@ -618,7 +618,7 @@ func TestRecover_InvalidatesStaleTmuxIDsOnSessionTakeover(t *testing.T) {
 	}
 
 	// Simulate server takeover: a new same-name session with no marker.
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
@@ -643,7 +643,7 @@ func TestRecover_InvalidatesStaleTmuxIDsOnSessionTakeover(t *testing.T) {
 func TestSyncAll_DoesNotBackfillLegacyWhenSurfacesStale(t *testing.T) {
 	eng, _ := testEngine(t)
 	seedSurfaceBay(t, eng, "labs", "auth-fix")
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
@@ -655,7 +655,7 @@ func TestSyncAll_DoesNotBackfillLegacyWhenSurfacesStale(t *testing.T) {
 	if dock.SessionID != "" {
 		t.Errorf("stale legacy SessionID backfilled: got %q, want empty", dock.SessionID)
 	}
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "" {
 		t.Errorf("stale legacy tmux marker set: got %q, want empty", marker)
 	}
@@ -672,7 +672,7 @@ func TestSyncAll_DoesNotBackfillLegacyWhenSurfacesStale(t *testing.T) {
 func TestSyncAll_DoesNotBackfillWhenManifestSet(t *testing.T) {
 	eng, _ := testEngine(t)
 	setSessionID(t, eng, "labs", "manifest-uuid")
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
@@ -685,7 +685,7 @@ func TestSyncAll_DoesNotBackfillWhenManifestSet(t *testing.T) {
 	if dock.SessionID != "manifest-uuid" {
 		t.Errorf("non-legacy SessionID was changed: got %q, want manifest-uuid", dock.SessionID)
 	}
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "" {
 		t.Errorf("tmux marker should remain empty on mismatched manifest: got %q", marker)
 	}

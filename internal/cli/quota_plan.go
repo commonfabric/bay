@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
@@ -51,7 +49,7 @@ instead of every session asking separately.`,
 			if err != nil {
 				return err
 			}
-			plan, items, err := buildLiveQuotaPlan(eng, quotaStore(), quota.DefaultSharesPath(), onScreenPanes(), threshold, time.Now())
+			plan, items, err := buildLiveQuotaPlan(eng, quotaStore(), quota.DefaultSharesPath(), eng.Panes.ShownPanes(), threshold, time.Now())
 			if err != nil {
 				return err
 			}
@@ -215,21 +213,6 @@ func itemPriorityInfo(items map[string]docket.Item, name string) (level string, 
 		cur = *it.Parent
 	}
 	return level, chain, area
-}
-
-func onScreenPanes() map[string]bool {
-	out, err := exec.Command("tmux", "list-panes", "-a", "-F", "#{pane_id} #{session_attached} #{window_active}").Output()
-	if err != nil {
-		return nil
-	}
-	res := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 3 && fields[1] != "0" && fields[2] == "1" {
-			res[fields[0]] = true
-		}
-	}
-	return res
 }
 
 func writeQuotaPlanText(w io.Writer, plan quota.Plan) {

@@ -289,7 +289,7 @@ func (e *Engine) finishCarryOn(dock *manifest.Dock, bay *manifest.Bay, s *manife
 	if data, err := os.ReadFile(on.File); err != nil || sumOf(data) != on.SHA256 {
 		return e.leaveOpen(dock.Name, bay.ID, s.ID, "its conversation changed after it was copied")
 	}
-	if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID); err != nil {
+	if _, err := e.Panes.ClosePaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID); err != nil {
 		return err
 	}
 	return e.withBay(dock.Name, bay.ID, func(bay *manifest.Bay) error {
@@ -451,7 +451,7 @@ func (e *Engine) agentProcess(dockName, bayID string, id int, comm string) (p *o
 	}
 	root, ok := pids[s.Name]
 	if !ok {
-		exists, err := e.Tmux.PaneExists(s.Tmux.PaneID)
+		exists, err := e.Panes.PaneExists(s.Tmux.PaneID)
 		if err == nil && exists {
 			err = fmt.Errorf("its pane %s is not the bay's", s.Tmux.PaneID)
 		}
@@ -477,7 +477,7 @@ func (e *Engine) takeBack(dockName, bayID string, from int) error {
 		return err
 	}
 	if next := bay.CarriedOnIn(s); next != nil && next.Tmux != nil {
-		if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), next.Tmux.WindowID, next.Tmux.PaneID); err != nil {
+		if _, err := e.Panes.ClosePaneOf(bayOwner(dock, bay), next.Tmux.WindowID, next.Tmux.PaneID); err != nil {
 			return err
 		}
 	}

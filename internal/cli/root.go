@@ -19,7 +19,6 @@ import (
 	"github.com/commonfabric/bay/internal/picker"
 	"github.com/commonfabric/bay/internal/quota"
 	"github.com/commonfabric/bay/internal/running"
-	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 )
 
@@ -98,7 +97,7 @@ func newEngine() (*engine.Engine, error) {
 		}
 	}
 
-	t := dockTmux{Interface: tmuxpkg.NewReal(), manifestFile: p.ManifestFile}
+	t := dockPanes{Host: newHost(), manifestFile: p.ManifestFile}
 	g := gitpkg.NewReal()
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)

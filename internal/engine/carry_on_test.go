@@ -14,6 +14,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/quota"
 	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
@@ -114,7 +115,7 @@ func withCarried(t *testing.T, eng *Engine, procs []occupant.Process) func() ([]
 		all := slices.Clone(procs)
 		for _, b := range m.FindDock("labs").Bays {
 			for _, s := range b.Surfaces {
-				shell, err := eng.Tmux.GetPanePID(s.Tmux.PaneID)
+				shell, err := eng.Panes.ProcessOf(s.Tmux.PaneID)
 				known := slices.ContainsFunc(procs, func(p occupant.Process) bool { return p.PID == shell })
 				if s.CarriedAt != 0 && err == nil && !known {
 					all = append(all, claudeIn(t, eng, s.Tmux.PaneID, 100000+shell, carryOnNow)...)
@@ -133,7 +134,7 @@ var testRuns = map[*Engine]map[[2]string]running.Agent{}
 // the pane's shell, started at start.
 func claudeIn(t *testing.T, eng *Engine, pane string, pid int, start time.Time) []occupant.Process {
 	t.Helper()
-	shell, err := eng.Tmux.GetPanePID(pane)
+	shell, err := eng.Panes.ProcessOf(pane)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +209,7 @@ func finish(t *testing.T, eng *Engine, bayID string) (*manifest.Bay, error) {
 // killed records the targets of the mock's kills.
 func killed(eng *Engine) *[]string {
 	var kills []string
-	eng.Tmux.(*tmux.Mock).OnKill = func(_, target string) { kills = append(kills, target) }
+	mockOf(eng).OnKill = func(_, target string) { kills = append(kills, target) }
 	return &kills
 }
 
@@ -220,7 +221,7 @@ func TestSurfaceCarryOn_NewPane(t *testing.T) {
 	eng, bay, file, second := carryOnBay(t, limitLine)
 	old := agentSurface(t, eng, bay.ID)
 	setSurface(t, eng, bay.ID, old.Name, func(s *manifest.Surface) { s.State, s.Lead = "building", "neon-astra" })
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	from := len(mock.Calls)
 	orig, _ := os.ReadFile(file)
 	kills := killed(eng)
@@ -516,7 +517,7 @@ func TestCarryOnStopped(t *testing.T) {
 		t.Fatal("the stopped pane is not found")
 	}
 
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	done, err := eng.CarryOnStopped(carryOnNow, open)
 	if err != nil || len(done) != 1 || done[0].Err != nil || !done[0].Began || done[0].Limit != "weekly" || done[0].Result.Account != "second" {
 		t.Fatalf("done = %+v, %v", done, err)
@@ -701,7 +702,7 @@ func TestCarryOnStopped_NotSaved(t *testing.T) {
 	eng, bay, file, second := carryOnBay(t, limitLine)
 	hasQuota(eng, second, 10, 0)
 	stoppedBays(t, eng, bay, file, 2)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	data := filepath.Dir(eng.manifestPath)
 	setMode := func(mode os.FileMode) {
 		if err := filepath.WalkDir(data, func(path string, d fs.DirEntry, err error) error {
@@ -715,7 +716,7 @@ func TestCarryOnStopped_NotSaved(t *testing.T) {
 	}
 	t.Cleanup(func() { setMode(0o755) })
 	var opened []string
-	eng.Tmux = splitThen{mock, func(pane string) { opened = append(opened, pane); setMode(0o555) }}
+	eng.Panes = panes.Tmux(splitThen{mock, func(pane string) { opened = append(opened, pane); setMode(0o555) }})
 	done, err := eng.CarryOnStopped(carryOnNow, open)
 	if err != nil || len(done) != 1 || !errors.Is(done[0].Err, errNotSaved) || done[0].Began || len(opened) != 1 {
 		t.Fatalf("done = %+v, %v; opened %v", done, err, opened)
@@ -755,7 +756,7 @@ func TestSurfaceAdd_RecordedThoughTheSaveFails(t *testing.T) {
 	if s == nil {
 		t.Fatal("the pane is not recorded")
 	}
-	if there, _ := eng.Tmux.PaneExists(s.Tmux.PaneID); !there || !strings.Contains(warned.String(), "did not finish") {
+	if there, _ := eng.Panes.PaneExists(s.Tmux.PaneID); !there || !strings.Contains(warned.String(), "did not finish") {
 		t.Errorf("the pane is there: %v; warned %q", there, warned.String())
 	}
 }
@@ -841,7 +842,7 @@ func TestSurfaceCarryOn_UndoesTheCopy(t *testing.T) {
 	before := list()
 	// A narrow window cannot be split.
 	setSurface(t, eng, bay.ID, name, func(s *manifest.Surface) { s.Account = "main" })
-	eng.Tmux = noSplit{eng.Tmux}
+	eng.Panes = panes.Tmux(noSplit{tmuxOf(eng)})
 	for range 3 {
 		if _, _, err := carry(t, eng, bay.ID, name, nil); err == nil || !strings.Contains(err.Error(), "no space") {
 			t.Fatalf("err = %v", err)
@@ -866,7 +867,7 @@ func (noSplit) SplitWindowOf(tmux.Owner, string, string, string, string, bool, b
 // the person there.
 func TestSurfaceAdd_BackgroundWindow(t *testing.T) {
 	eng, bay, _, _ := carryOnBay(t, limitLine)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	from := len(mock.Calls)
 	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeShell, Name: "x", background: true}); err != nil {
 		t.Fatal(err)
@@ -934,14 +935,14 @@ func TestSurfaceCarryOn_Once(t *testing.T) {
 	}
 	appendTo(t, copied, `{"type":"user","message":{"content":"later"}}`)
 	before, _ := os.ReadFile(copied)
-	panes := len(eng.Tmux.(*tmux.Mock).Calls)
+	panes := len(mockOf(eng).Calls)
 	if _, _, err := carry(t, eng, bay.ID, name, nil); err == nil || !strings.Contains(err.Error(), "turns the stopped one lacks") {
 		t.Fatalf("err = %v, want a refusal", err)
 	}
 	if after, _ := os.ReadFile(copied); string(after) != string(before) {
 		t.Errorf("the copy that went on was changed to %q", after)
 	}
-	for _, c := range eng.Tmux.(*tmux.Mock).Calls[panes:] {
+	for _, c := range mockOf(eng).Calls[panes:] {
 		if c.Method == "SplitWindowOf" || c.Method == "SplitWindow" {
 			t.Errorf("a pane was opened: %v", c)
 		}
@@ -983,7 +984,7 @@ func TestFinishCarryOns_ClosesOnlyTheCopiedSession(t *testing.T) {
 			eng.processes = withCarried(t, eng, procs)
 		}, "no Claude runs", false},
 		{"another server's pane", func(t *testing.T, eng *Engine, pane, file string) {
-			if err := eng.Tmux.(*tmux.Mock).SetSessionOption("labs", tmux.SessionIDOption, "other"); err != nil {
+			if err := mockOf(eng).SetSessionOption("labs", tmux.SessionIDOption, "other"); err != nil {
 				t.Fatal(err)
 			}
 		}, "not the bay's", true},

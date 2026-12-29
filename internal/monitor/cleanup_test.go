@@ -4,10 +4,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 func TestCleanupRunsOneAtATimeAndNotTooOften(t *testing.T) {
-	m := New(nil, "", "", "", 1)
+	m := New(panes.Tmux(nil), "", "", "", 1)
 	now := time.Now()
 	m.dispatchCleanup(now) // none is set
 	var runs atomic.Int32

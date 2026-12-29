@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 )
@@ -71,7 +72,7 @@ func TestRecover_ResumesFromList(t *testing.T) {
 	t.Setenv("HOME", home)
 	bay, agent, shell := recoverBay(t, eng)
 
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	mock.Reset()
 	eng.RecoverFrom = &running.List{Panes: []running.Pane{
 		{Dock: "labs", Bay: bay.ID, Surface: agent, Agent: &running.Agent{Program: "claude", Login: login, Conversation: "conv-a", Working: true}},
@@ -125,7 +126,7 @@ func TestRecover_ResumesLatest(t *testing.T) {
 	recoverBay(t, eng)
 	recoverBay(t, eng)
 
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	mock.Reset()
 	results, err := eng.Recover()
 	if err != nil {
@@ -201,7 +202,7 @@ func TestRecover_StartsWhatAnEarlierOneLeft(t *testing.T) {
 	eng, login := accountEngine(t)
 	t.Setenv("HOME", t.TempDir())
 	bay, agent, _ := recoverBay(t, eng)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	if err := mock.KillSession("labs"); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +233,7 @@ func TestRecover_StartsWhatAnEarlierOneLeft(t *testing.T) {
 	if err := eng.SendStart(again[0]); err != nil {
 		t.Fatal(err)
 	}
-	if mark, _ := mock.GetPaneOption(again[0].Pane, PendingStartOption); mark != "" {
+	if mark, _ := mock.GetPaneOption(again[0].Pane, panes.PendingStartMarker); mark != "" {
 		t.Errorf("the pane is still marked after its command was typed: %q", mark)
 	}
 	if after := collect(); len(after) != 0 {
@@ -245,7 +246,7 @@ func TestRecover_StartsWhatAnEarlierOneLeft(t *testing.T) {
 // its mark.
 func TestSendStart_OnlyAtAShell(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	bay, agent, _ := recoverBay(t, eng)
 	pane := ""
 	for _, s := range agentBay(t, eng, bay.ID).Surfaces {
@@ -253,7 +254,7 @@ func TestSendStart_OnlyAtAShell(t *testing.T) {
 			pane = s.Tmux.PaneID
 		}
 	}
-	if err := mock.SetPaneOption(pane, PendingStartOption, "1"); err != nil {
+	if err := mock.SetPaneOption(pane, panes.PendingStartMarker, "1"); err != nil {
 		t.Fatal(err)
 	}
 	mock.SetPaneCommand(pane, "claude")
@@ -267,7 +268,7 @@ func TestSendStart_OnlyAtAShell(t *testing.T) {
 			t.Errorf("typed into a pane where claude runs: %v", c.Args)
 		}
 	}
-	if mark, _ := mock.GetPaneOption(pane, PendingStartOption); mark != "" {
+	if mark, _ := mock.GetPaneOption(pane, panes.PendingStartMarker); mark != "" {
 		t.Errorf("mark = %q", mark)
 	}
 	for _, shell := range []string{"zsh", "-zsh", "bash", "/bin/sh"} {

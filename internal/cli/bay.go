@@ -19,7 +19,6 @@ import (
 	"github.com/commonfabric/bay/internal/nav"
 	"github.com/commonfabric/bay/internal/picker"
 	"github.com/commonfabric/bay/internal/prepare"
-	"github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -94,7 +93,7 @@ func newBayNewCmd() *cobra.Command {
 			if !quiet {
 				fmt.Printf("Created %s:%s\n", opts.Dock, engine.BayCompactLabel(bay))
 				printPrepareStartedSummary(eng, opts.Dock, bay.ID)
-				currentSession, tmuxErr := eng.Tmux.CurrentSession()
+				currentSession, tmuxErr := eng.Panes.CurrentGroup()
 				if tmuxErr != nil {
 					fmt.Printf("\nAttach with:\n  tmux attach -t %s\n", opts.Dock)
 				} else if currentSession != opts.Dock {
@@ -189,7 +188,7 @@ popup that asks as 'bay close' does at a terminal.`,
 			if clean || done || all {
 				dockName := dockFlag
 				if dockName == "" {
-					sess, tmuxErr := eng.Tmux.CurrentSession()
+					sess, tmuxErr := eng.Panes.CurrentGroup()
 					if tmuxErr == nil {
 						m, _ := eng.LoadManifest()
 						if m != nil && m.FindDock(sess) != nil {
@@ -301,7 +300,7 @@ func runBayCloseWith(eng *engine.Engine, dockName, bayID string, force, tap, ask
 func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	bay, err := eng.BayShow(dockName, bayID)
 	if err != nil {
-		_ = eng.Tmux.DisplayMessage(keyText(err.Error()), int(refusalShown/time.Millisecond))
+		_ = eng.Panes.Message(keyText(err.Error()), int(refusalShown/time.Millisecond))
 		return err
 	}
 	if err := eng.CloseRefused(dockName, bayID); err != nil {
@@ -317,7 +316,7 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 		return nil
 	}
 	// The close may take a while.
-	_ = eng.Tmux.DisplayMessage(keyText(fmt.Sprintf("closing %s:%s", dockName, bayID)), 5000)
+	_ = eng.Panes.Message(keyText(fmt.Sprintf("closing %s:%s", dockName, bayID)), 5000)
 	if bay.Type == manifest.BayTypeWorktree {
 		// What the bay holds now, if anything, is asked about.
 		if err := eng.BayClose(dockName, bayID, false); err != nil {
@@ -332,9 +331,9 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	return runBayCloseWith(eng, dockName, bayID, force, false, false)
 }
 
-// keyText is text with names in it, for tmux's display-message: the names
-// as manifest.ShownName shows them, and the whole as tmuxText writes it.
-func keyText(text string) string { return tmuxText(manifest.ShownName(text)) }
+// keyText is text with names in it, for a message: the names as
+// manifest.ShownName shows them.
+func keyText(text string) string { return manifest.ShownName(text) }
 
 // askInPopup asks in a tmux popup what 'bay close' asks at a terminal.
 var askInPopup = func(eng *engine.Engine, dockName, bayID string) error {
@@ -342,7 +341,7 @@ var askInPopup = func(eng *engine.Engine, dockName, bayID string) error {
 	if err != nil {
 		return err
 	}
-	return eng.Tmux.Popup(tmux.FormatText(manifest.ShownName(" close "+dockName+":"+bayID+" ")), popupCommand(self, dockName, bayID))
+	return eng.Panes.Popup(manifest.ShownName(" close "+dockName+":"+bayID+" "), popupCommand(self, dockName, bayID))
 }
 
 // popupCommand is the shell command that a popup runs to ask about closing
@@ -614,7 +613,7 @@ func newBayShowCmd() *cobra.Command {
 				// bay now (rather than inside the popup) lets the
 				// popup inherit an explicit dock/name and avoids
 				// re-resolving against a possibly-different CWD.
-				return eng.Tmux.DisplayPopup(fmt.Sprintf("bay show %s --popup-body --dock %s", bayID, dockName))
+				return eng.Panes.PopupCommand(fmt.Sprintf("bay show %s --popup-body --dock %s", bayID, dockName))
 			}
 
 			if popupBody {
@@ -644,7 +643,7 @@ func newBayShowCmd() *cobra.Command {
 					// `#(cmd)` format cache (the earlier approach)
 					// meant the first keypress showed empty and later
 					// keypresses showed stale cached output.
-					return eng.Tmux.DisplayMessage(tmuxText(stripANSI(out)), 5000)
+					return eng.Panes.Message(stripANSI(out), 5000)
 				}
 				if plain {
 					out = stripANSI(out)
@@ -1196,7 +1195,7 @@ func resolveCurrentDock(eng *engine.Engine) (string, error) {
 	// works even from a run-shell keybinding (it anchors to the
 	// invoking session), and errors outside tmux.
 	trySession := func() string {
-		if sess, err := eng.Tmux.CurrentSession(); err == nil && m != nil && m.FindDock(sess) != nil {
+		if sess, err := eng.Panes.CurrentGroup(); err == nil && m != nil && m.FindDock(sess) != nil {
 			return sess
 		}
 		return ""
@@ -1353,7 +1352,7 @@ func newBayPrevCmd() *cobra.Command {
 // opens a tmux display-popup with "bay go". Avoids flashing an
 // empty popup when there's nothing to pick.
 func bayGoPick(eng *engine.Engine) error {
-	currentSession, err := eng.Tmux.CurrentSession()
+	currentSession, err := eng.Panes.CurrentGroup()
 	if err != nil {
 		return nil
 	}
@@ -1361,7 +1360,7 @@ func bayGoPick(eng *engine.Engine) error {
 	if err != nil {
 		return nil
 	}
-	entries := nav.CollectEntries(m, eng.Tmux)
+	entries := nav.CollectEntries(m, eng.Panes)
 	count := 0
 	for _, e := range entries {
 		if e.DockName == currentSession && e.TmuxWindowID != "" {
@@ -1371,12 +1370,12 @@ func bayGoPick(eng *engine.Engine) error {
 	if count < 2 {
 		return nil
 	}
-	return eng.Tmux.DisplayPopup("bay go")
+	return eng.Panes.PopupCommand("bay go")
 }
 
 // bayGo implements bay picker scoped to the current dock.
 func bayGo(eng *engine.Engine, args []string, waiting, nextWaiting bool) error {
-	currentSession, err := eng.Tmux.CurrentSession()
+	currentSession, err := eng.Panes.CurrentGroup()
 	if err != nil {
 		return fmt.Errorf("bay go requires tmux — use bay ls to see bays")
 	}
@@ -1386,7 +1385,7 @@ func bayGo(eng *engine.Engine, args []string, waiting, nextWaiting bool) error {
 		return err
 	}
 
-	entries := nav.CollectEntries(m, eng.Tmux)
+	entries := nav.CollectEntries(m, eng.Panes)
 
 	// Filter to current dock, excluding bays with no tmux presence.
 	var dockEntries []nav.Entry
@@ -1398,7 +1397,7 @@ func bayGo(eng *engine.Engine, args []string, waiting, nextWaiting bool) error {
 	entries = dockEntries
 
 	if nextWaiting {
-		currentWinID, _ := eng.Tmux.CurrentWindowID()
+		currentWinID, _ := eng.Panes.CurrentTab()
 		entry, _ := nav.NextWaiting(entries, currentWinID)
 		if entry == nil {
 			return nil
@@ -1434,7 +1433,7 @@ func bayGo(eng *engine.Engine, args []string, waiting, nextWaiting bool) error {
 		entries = nav.FuzzyMatch(entries, query)
 	}
 
-	currentWinID, _ := eng.Tmux.CurrentWindowID()
+	currentWinID, _ := eng.Panes.CurrentTab()
 
 	switch len(entries) {
 	case 0:
@@ -1443,7 +1442,7 @@ func bayGo(eng *engine.Engine, args []string, waiting, nextWaiting bool) error {
 		if entries[0].TmuxWindowID == currentWinID {
 			return nil // already here
 		}
-		return eng.Tmux.SelectWindow(currentSession, entries[0].TmuxWindowID)
+		return eng.Panes.SelectTab(currentSession, entries[0].TmuxWindowID)
 	default:
 		return pickBay(eng, entries)
 	}
@@ -1452,7 +1451,7 @@ func bayGo(eng *engine.Engine, args []string, waiting, nextWaiting bool) error {
 // bayCycle moves to next/prev bay in the current dock and flashes the
 // new position via the cycling indicator.
 func bayCycle(eng *engine.Engine, forward bool) error {
-	currentSession, err := eng.Tmux.CurrentSession()
+	currentSession, err := eng.Panes.CurrentGroup()
 	if err != nil {
 		return fmt.Errorf("not in a tmux session")
 	}
@@ -1462,7 +1461,7 @@ func bayCycle(eng *engine.Engine, forward bool) error {
 		return err
 	}
 
-	entries := nav.CollectEntries(m, eng.Tmux)
+	entries := nav.CollectEntries(m, eng.Panes)
 
 	var dockEntries []nav.Entry
 	for _, e := range entries {
@@ -1475,7 +1474,7 @@ func bayCycle(eng *engine.Engine, forward bool) error {
 		return nil
 	}
 
-	currentWinID, _ := eng.Tmux.CurrentWindowID()
+	currentWinID, _ := eng.Panes.CurrentTab()
 	cur := -1
 	for i, e := range dockEntries {
 		if e.TmuxWindowID == currentWinID {
@@ -1495,19 +1494,19 @@ func bayCycle(eng *engine.Engine, forward bool) error {
 		}
 	}
 
-	return eng.Tmux.SelectWindow(currentSession, dockEntries[next].TmuxWindowID)
+	return eng.Panes.SelectTab(currentSession, dockEntries[next].TmuxWindowID)
 }
 
 // pickBay shows the built-in picker for bay selection.
 func pickBay(eng *engine.Engine, entries []nav.Entry) error {
-	currentWinID, _ := eng.Tmux.CurrentWindowID()
+	currentWinID, _ := eng.Panes.CurrentTab()
 	items, currentIdx := formatBayItems(entries, currentWinID)
 
 	selected, err := defaultPicker.Pick(items, picker.Options{Prompt: "bay> ", Selected: currentIdx})
 	if err != nil || selected < 0 {
 		return nil
 	}
-	return eng.Tmux.SelectWindow(entries[selected].DockName, entries[selected].TmuxWindowID)
+	return eng.Panes.SelectTab(entries[selected].DockName, entries[selected].TmuxWindowID)
 }
 
 func formatBayItems(entries []nav.Entry, currentWinID string) ([]picker.Item, int) {

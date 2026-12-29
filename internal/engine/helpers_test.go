@@ -11,7 +11,6 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/quota"
-	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func addCombination(eng *Engine) {
@@ -21,7 +20,7 @@ func addCombination(eng *Engine) {
 
 func lastCommand(eng *Engine) string {
 	last := ""
-	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+	for _, c := range mockOf(eng).Calls {
 		if c.Method == "RespawnPane" {
 			last = c.Args[2]
 		}

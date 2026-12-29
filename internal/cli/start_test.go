@@ -11,6 +11,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/git"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -98,7 +99,7 @@ func (d *duringLaunch) NewWindowInBackground(session, name, cwd string) (string,
 
 func TestOnlyOneOfTwoStartsOfAnItemAtOnceMakesABay(t *testing.T) {
 	f := newSpinoffFixture(t)
-	hook := &duringLaunch{Interface: f.eng.Tmux}
+	hook := &duringLaunch{Interface: tmuxOf(f.eng)}
 	ran := false
 	hook.then = func() {
 		ran = true
@@ -106,7 +107,7 @@ func TestOnlyOneOfTwoStartsOfAnItemAtOnceMakesABay(t *testing.T) {
 			t.Errorf("the start in between: %v", err)
 		}
 	}
-	f.eng.Tmux = hook
+	f.eng.Panes = panes.Tmux(hook)
 	err := f.start("search", "labs", "", "")
 	if !ran {
 		t.Fatal("the second start did not run")
@@ -452,7 +453,7 @@ func TestAFailedStartAndTheDocksSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			ws, _ := f.tmux.ListWindows("labs")
-			if err := f.tmux.SetWindowOption(ws[0].ID, "@bay-placeholder", "1"); err != nil {
+			if err := f.tmux.SetWindowOption(ws[0].ID, panes.PlaceholderMarker, "1"); err != nil {
 				t.Fatal(err)
 			}
 		}

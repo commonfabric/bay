@@ -17,6 +17,7 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -73,7 +74,7 @@ func setup(t *testing.T) *fixture {
 	g.SetGlobalIgnored(true)
 	tm := tmux.NewMock()
 	cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
-	eng := engine.New(cfg, filepath.Join(dir, "config.toml"), mp, filepath.Join(dir, "archive.json"), tm, g)
+	eng := engine.New(cfg, filepath.Join(dir, "config.toml"), mp, filepath.Join(dir, "archive.json"), panes.Tmux(tm), g)
 	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
 		t.Fatal(err)
@@ -952,7 +953,7 @@ func TestWindowIDsReusedDuringThePass(t *testing.T) {
 	for n := range 5 {
 		f := setup(t)
 		sw := &swapTmux{Mock: f.tmux, n: n}
-		f.eng.Tmux = sw
+		f.eng.Panes = panes.Tmux(sw)
 		f.c.Run()
 		if ok, _ := f.tmux.WindowExists(f.bay.Surfaces[0].Tmux.WindowID); !ok {
 			t.Errorf("after %d listings the window was killed", n)
@@ -963,7 +964,7 @@ func TestWindowIDsReusedDuringThePass(t *testing.T) {
 	}
 	f := setup(t)
 	sw := &swapTmux{Mock: f.tmux, n: 100}
-	f.eng.Tmux = sw
+	f.eng.Panes = panes.Tmux(sw)
 	f.wantClosed()
 	if ok, _ := f.tmux.WindowExists(f.bay.Surfaces[0].Tmux.WindowID); ok {
 		t.Error("the bay's own window is left")
@@ -1149,7 +1150,7 @@ func (noPanes) ListAllPanes() ([]tmux.Pane, error) { return nil, errors.New("no 
 
 func TestATmuxThatCannotBeAskedKeepsTheBay(t *testing.T) {
 	f := setup(t)
-	f.eng.Tmux = noPanes{f.tmux}
+	f.eng.Panes = panes.Tmux(noPanes{f.tmux})
 	f.wantKept(manifest.BlockError)
 	f = setup(t)
 	if err := f.tmux.KillSession("labs"); err != nil {

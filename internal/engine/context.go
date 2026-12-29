@@ -59,9 +59,9 @@ func (e *Engine) CurrentContext() (*Context, error) {
 		ctx.Path = config.CanonicalPath(cwd)
 	}
 
-	currentSession, _ := e.Tmux.CurrentSession()
-	currentWindowID, _ := e.Tmux.CurrentWindowID()
-	currentPaneID, _ := e.Tmux.CurrentPaneID()
+	currentSession, _ := e.Panes.CurrentGroup()
+	currentWindowID, _ := e.Panes.CurrentTab()
+	currentPaneID, _ := e.Panes.CurrentPaneID()
 
 	// A tracked home tmux surface is the current bay context regardless of
 	// where the shell in that pane has cd'd.
