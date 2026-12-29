@@ -79,12 +79,12 @@ result. "Decided" marks what he agreed to before; the rest is proposed.
 
 | Key | What it makes | In |
 |---|---|---|
-| Option+C, or `i` in the list | An item: work, a note, an idea or an area | The tree |
+| Option+c, or `i` in the list | An item: work, a note, an idea or an area | The tree |
 | `S` in the list | The item's lead. When the lead runs, `S` goes to it | The item |
-| Option+c, then `w`, `n` or `d` | A tab: a worktree, the notes, or another directory | The item |
+| Option+C, then `w`, `n` or `d` | A tab: a worktree, the notes, or another directory | The item |
 | Option+a | An agent that knows the item. In the lead's own tab, when the lead is stopped, it resumes the lead | The tab shown |
 | Option+A | A blank agent. (Decided that a separate key does this, q2) | The tab shown |
-| Option+o, then `c`, `x`, `g`, `f` or `o` | The same as Option+a, with that program. With Shift, the same as Option+A | The tab shown |
+| Option+o, then an agent's letter | The same as Option+a, with that agent. With Shift, the same as Option+A. See "Choosing an agent" | The tab shown |
 | Option+s, Option+e | A shell, an editor | The tab shown |
 | Option+E | An editor on all of the item's worktrees | The tab shown |
 
@@ -92,16 +92,16 @@ result. "Decided" marks what he agreed to before; the rest is proposed.
 item has no tab, it makes a worktree in the usual repository for the lead.
 Option+a puts one more agent where Mike is looking, and never makes a worktree.
 
-In the line that Option+C opens, Option+o and a letter choose the program for the
-new item's agent.
+In the line that Option+c opens, Option+o and a letter choose the agent for the
+new item.
 
 ### The same keys on each kind of item
 
 | | Item with tabs | Item with no tabs | Area | The top item (the desk) | Paused item or idea | Closed item |
 |---|---|---|---|---|---|---|
-| Option+C, `i` | A new item beside it, under the same area | The same | A new item directly beneath it | A new item at the top level | As for an item | A new item beside it. `N` makes one that is linked to it |
+| Option+c, `i` | A new item beside it, under the same area | The same | A new item directly beneath it | A new item at the top level | As for an item | A new item beside it. `N` makes one that is linked to it |
 | `S` | Goes to the lead, or resumes it | Starts the lead in a new worktree | Starts, resumes or goes to its lead. The first time, in a notes tab, because it directs work and seldom changes files | As for an area | Starts the lead and brings the item to the front, and says so | Refused: `R` reopens it |
-| Option+c | A new tab | Its first tab | The same. `w` offers the area's usual repository | The same. `w` asks which repository | A new tab. The level does not change | Refused, as above |
+| Option+C | A new tab | Its first tab | The same. `w` offers the area's usual repository | The same. `w` asks which repository | A new tab. The level does not change | Refused, as above |
 | Option+a, Option+A, Option+o | In the tab shown | In a notes tab, opened first. The first agent is the lead | As for an item | As for an item | As for an item, and brings it to the front, and says so | Refused, as above |
 | Option+s, Option+e | In the tab shown | In a notes tab, opened first | As for an item | As for an item | As for an item. The level does not change | In a tab that is still open; otherwise refused |
 | Option+E | All worktrees | Says that there is none | As for an item | As for an item | As for an item | Those still open |
@@ -127,14 +127,15 @@ so `S`, `w`, `n` and `d` work in it without Option, and the tab lists them.
   it too. Files that git ignores are not saved. (Decided)
 
 Each closes one kind of thing: a pane, a tab, or an item. The same three can be
-made: Option+a, Option+s or Option+e; Option+c; Option+C.
+made: Option+a, Option+s or Option+e; Option+C; Option+c.
 
 ### Keys that move
 
 - Option+h / Option+l: one step along the row list, tab 1, tab 2, ... (Decided)
 - Option+d: between the list and the tab last used, in one step from any tab.
-- Option+j / Option+k: move between panes. Option+J / Option+K: move between
-  items. (As today)
+- Option+j / Option+k: move between items, as `j` and `k` do in the list.
+  Option+J / Option+K: move between panes. This is the reverse of today; see
+  "Which commands get the small letter". Mike is asked about it.
 - Option+[ / Option+]: reorder tabs. (Decided) `[` and `]` in the list reorder
   items, as today.
 - Option+g and Option+/: go to the list and search, as `/` does.
@@ -147,17 +148,130 @@ made: Option+a, Option+s or Option+e; Option+c; Option+C.
 Every other key in the list and on the status page stays as it is. `w` in the
 list is new ("Seeing what runs now").
 
+### Choosing an agent
+
+Mike asked on 2026-12-29 where the keys for agents belong, because there are now
+many, with combinations of models. Today five agents have a letter in the
+program's code, and an agent in the config has none.
+
+A combination is an agent with a name, like any other (model-combinations.md). So
+each choice is one name and needs one letter, and letters do not multiply. The
+letter goes in the config, with the agent:
+
+```toml
+default_agent = "opus"
+
+[agents.neon-astra]
+extends = "antigravity"
+launch_args = ["--model", "gemini-4-neon-high"]
+helpers = { implement = ["astra"] }
+key = "n"
+```
+
+- The built-in agents keep `c`, `x`, `g`, `f` and `o`. The config can change a
+  letter, or remove it with `key = ""`.
+- A key is one small letter. Its capital opens the same agent blank.
+- Two agents with one letter are a mistake in the config. The popup still opens,
+  gives the letter to neither, and says so. `docket doctor` says so too.
+- The program reads the config when Option+o is pressed. A change works at once,
+  without `docket setup` and without starting tmux again.
+- An agent with no letter is still in the popup, behind `/`.
+- Option+a, Option+c and `S` use the item's usual agent. An area can name one, as
+  it can name a usual repository, and the items beneath inherit it. Otherwise it
+  is `default_agent`.
+
+Only agents have keys in the config. The other keys are the same for every
+user of the program, and are changed in its code.
+
+On the command line, Tab completes the names, as `bay agent` does now, and shows
+what each one is: `neon-astra  antigravity, astra implements`. This holds for
+`docket agent <name>`, and for `--agent` of `docket new` and `docket start`.
+
+### What helps with the keys
+
+Today Option+o shows one line of text for two seconds at the edge of the screen:
+
+    agent: c Claude, x Codex, g Antigravity, f Fable, o Opus | Shift=window | b=bay | h=home
+
+It is fixed text in the program, so it cannot show agents from the config, and it
+has little room left. A small popup takes its place:
+
+    +- Agent in this tab: labs ----------------------------+
+    |  o  opus          claude            default          |
+    |  c  claude        claude                             |
+    |  f  fable         claude                             |
+    |  x  codex         codex                              |
+    |  g  antigravity   antigravity       no quota reading |
+    |  n  neon-astra    antigravity, astra implements      |
+    |                                                      |
+    |  /  others (3)    Shift: blank agent    Esc: cancel  |
+    +------------------------------------------------------+
+
+- It stays until a key is pressed. A letter chooses at once, without Enter.
+- `/` lists every agent, the ones used last at the top, and filters as Mike types.
+- The last column shows the default, and an agent whose logins are nearly out of
+  quota, from the readings that `bay quota` already keeps.
+- The title says where the agent opens. For a new item it says "Agent for the new
+  item".
+- Someone who knows the letter does not wait for the popup. Tried on 2026-12-29
+  on private tmux 3.7b servers: a letter pressed 1 ms or more after Option+o
+  reached the popup, also when its program took 0.3 seconds to start. A letter
+  sent in the same instant was lost, which fingers do not do.
+
+One rule holds for all help: a key that waits for a second key shows a popup with
+the choices, and any other key acts at once.
+
+| Where | Help |
+|---|---|
+| Option+o | The popup above |
+| Option+C | A popup of the same form: `w` worktree, with the repository and branch it would use; `n` notes; `d` directory or checkout |
+| Option+' and Option+M | A popup of the marks that exist, with the item each one names. Today: one line of text |
+| Option+c | The line itself names its keys: Tab, Shift+Tab, Option+o, Enter, Escape |
+| An item with no tabs | The "empty" tab lists its keys |
+| Option+p | The palette: every command for the item, tab and pane shown, with its key. It is also the place to look up a key |
+| `?` in the list | All keys, as now, in the groups of this section |
+
+The text of each popup, the palette and `?` come from one table in the program,
+so that they cannot disagree.
+
+### Which commands get the small letter
+
+The rule: of two commands on one letter, the small letter is the one used more.
+The capital is the rarer one, or the one that removes more.
+
+Key presses are not recorded today. What exists was counted on 2026-12-29: 123 of
+127 windows had one pane and 4 had two; six of about 107 items had more than one
+worktree; and bay's record, open and recently closed, held 232 agent panes, 120
+shells and 2 other commands. The panes include those that agents opened, so this
+shows what exists and not what was pressed.
+
+| Letter | Small | Capital | Changed? |
+|---|---|---|---|
+| c | A new item | A new tab in the item | Yes, from the first form of this section. New items are far more common than second worktrees, and Option+c stays "new work", as today |
+| j, k | Between items | Between panes | Yes, from today. Nearly every tab has one pane, so today's small letters mostly do nothing. It also makes Option+j do what `j` does |
+| a | An agent that knows the item | A blank agent | No |
+| e | An editor on the tab | An editor on all worktrees | No |
+| w | Close the pane | Close the tab and its worktree | No. The capital removes more |
+| s | A shell | None | |
+
+In Mike's own tmux sessions, outside docket, Option+j and Option+k still move
+between panes.
+
+The program counts how often each key is used, by day, on this computer only, and
+keeps no other detail. `docket keys` prints the counts. After four weeks they show
+whether a key has the wrong letter.
+
 ### Keys that go away
 
 | Key today | Why | Instead |
 |---|---|---|
-| Option+o, h, and its eight keys: the shell, editor or agent in a dock's main checkout ("home") | A dock is no longer a thing to be in, and no work is outside an item | Option+c, d and the repository's name opens the checkout as a tab. Then Option+s, Option+e or Option+a |
-| Option+o, b: a new bay with a chosen program | It makes an item, which Option+C does | Option+C, with Option+o in its line |
+| Option+o, h, and its eight keys: the shell, editor or agent in a dock's main checkout ("home") | A dock is no longer a thing to be in, and no work is outside an item | Option+C, d and the repository's name opens the checkout as a tab. Then Option+s, Option+e or Option+a |
+| Option+o, b: a new bay with a chosen program | It makes an item, which Option+c does | Option+c, with Option+o in its line |
 | Option+S: a second window for a shell | A tab is one window | Option+s |
 | Option+/: a bay's description for a moment | An item's title is in the list | Option+? for the status page |
 | Option+H, Option+L: the pane left or right | Panes in a tab are stacked | They still work in tmux sessions of Mike's own |
 | `B`, `X` in the list: an item's bays, and closing one with its changes | Bays are not rows | The header, and Option+W |
-| `S` for a second session with a role | `S` acts on the lead only | Option+a or Option+c, w. `docket start <item> --helper <name>` gives a name |
+| `S` for a second session with a role | `S` acts on the lead only | Option+a or Option+C, w. `docket start <item> --helper <name>` gives a name |
 
 No key opens a shell on another computer. A shell belongs to an item, and
 Option+s opens it on the item's home computer.
@@ -205,7 +319,7 @@ So a helper that changes files gets a tab with a worktree of its own. The lead
 may change files in a helper's worktree only after the helper has stopped.
 
 **Two panes on one worktree** are two panes in one tab. A tab stacks its panes
-top to bottom, so there is one order and Option+j and Option+k are enough.
+top to bottom, so there is one order, and one pair of keys moves through it.
 
 ## New worktrees
 
@@ -265,7 +379,7 @@ setup steps. Today's docks provide the first list. An area can name its usual
 repository, and items beneath it inherit that.
 
 To work in the main checkout of a repository, which today is the dock's `home`
-bay, open it as a directory tab: Option+c, d, then the repository's name.
+bay, open it as a directory tab: Option+C, d, then the repository's name.
 Several items may have a directory tab on the same checkout. Closing such a tab
 never deletes files.
 
@@ -276,12 +390,12 @@ never deletes files.
   tell whether the work belongs to an existing item. (That last condition is
   proposed.)
 - Creating an item starts a session only when chosen: start, or only note it.
-- Option+C and `i` create an item directly under an area, or beside an item that
+- Option+c and `i` create an item directly under an area, or beside an item that
   is not an area. (Proposed)
 
 ### Creating an item in one step (proposed)
 
-Option+C works anywhere in the view, and `i` does the same in the list. It
+Option+c works anywhere in the view, and `i` does the same in the list. It
 opens one line:
 
     New item under docket  [start]: _
@@ -291,9 +405,9 @@ opens one line:
   text as its first instruction.
 - Tab changes the word in brackets: `start`, `note` (a front item with no
   session), `idea`, or `area` (an ongoing item).
-- Option+o and a letter choose the program for the agent.
-- Shift+Tab searches for another place in the tree, which can be any open item. The first offer is the
-  nearest ongoing item at or above the one shown.
+- Option+o and a letter choose the agent.
+- Shift+Tab searches for another place in the tree, which can be any open item.
+  The first offer is the nearest ongoing item at or above the one shown.
 - Escape gives up, and nothing is made.
 - Enter on an empty line makes an item named `untitled-1`, with a worktree and
   a blank agent. This is what Option+C does with bays today. The lead gives the
@@ -641,8 +755,8 @@ session's name:
 - `docket migrate --dry-run` also searches the open items' records, the agent
   instructions and the tmux settings for targets that name a dock's session, and
   lists them. A search on 2026-12-29 for tmux targets (`-t`) that name a dock
-  found none in any of these. An agent corrects the ones in records. Mike approves changes to his
-  instructions.
+  found none in any of these. An agent corrects the ones in records. Mike
+  approves changes to his instructions.
 
 A tmux command that an agent gives without a target acts on the session's
 current window, and not on the agent's own. The move does not cause this: a
@@ -707,16 +821,17 @@ there drafts it, and he approves it.
 
 | Today | Afterwards |
 |---|---|
-| Option+c, a new bay with a shell | Option+C for new work. Option+c, w for one more worktree in the same item |
-| Option+C, a new bay with an agent | Option+C, then the text or an empty line |
+| Option+c, a new bay with a shell | Option+c, then the text or an empty line. Option+C, w for one more worktree in the same item |
+| Option+C, a new bay with an agent | The same as Option+c, which starts an agent |
 | Option+a, Option+s, Option+e | The same, in the tab shown |
 | Option+A and Option+S, a second window on a bay | Another pane in the tab. Option+A opens a blank agent; Option+S goes away |
 | Option+E, an editor on the whole dock | An editor on all of the item's worktrees |
 | Option+o, then a letter for a program | The same: that program as a helper in the tab shown. With Shift, a blank agent |
-| Option+o, b, then a letter | Option+C, with Option+o and the letter in its line |
-| Option+o, h, then a key, for the main checkout | Option+c, d and the repository's name, then Option+a, Option+s or Option+e |
+| Option+o, b, then a letter | Option+c, with Option+o and the letter in its line |
+| Option+o, h, then a key, for the main checkout | Option+C, d and the repository's name, then Option+a, Option+s or Option+e |
 | Option+h and Option+l, between the list and the window | One step along the list, tab 1, tab 2, and so on |
-| Option+j, Option+k, Option+J, Option+K, Option+r, Option+g | The same |
+| Option+j, Option+k, Option+J, Option+K | Exchanged: the small letters move between items and the capitals between panes |
+| Option+r, Option+g | The same |
 | Option+H and Option+L, the pane left or right | No use in a tab, because its panes are stacked. They still work in tmux sessions of your own |
 | Option+w, Option+W, Option+z | As "Keys" says |
 | Option+/, a bay's description | Option+? shows the item's status page, as now. Option+/ searches |
@@ -794,7 +909,7 @@ Each step leaves both commands working. Each is one item or more.
      agents, shells and editors, and `docket migrate`. It is built on the pane
      layer (pane-layer.md), and it renames the view's sessions as that document
      says.
-   - A new item, creating items in one step: `docket new`, Option+C, and the
+   - A new item, creating items in one step: `docket new`, Option+c, and the
      list of repositories. Until the move, `docket new --start` makes a bay.
      After the move, `bay new` makes an item.
    - A new item, leads that keep work moving: unattended items, holds that end,
@@ -826,8 +941,14 @@ server, then `docket migrate --dry-run` on the real data.
   happens.
 - Asking which worktree to use each time an agent, shell or editor is opened:
   the tab that is shown already says it.
+- Keys in the config for every command: only the agents differ from one user's
+  config to another's, and the help must match the keys.
+- Letters given to agents automatically: they would change when an agent is added.
+- A tmux menu in place of the popup: when the program makes it, a letter typed
+  quickly falls into the pane beneath (tried on 2026-12-29). When it is written
+  into tmux beforehand, it is out of date after a change of the config.
 - Keys for the main checkout of a repository: it is one directory among others,
-  and Option+c, d opens any of them.
+  and Option+C, d opens any of them.
 - Different keys for areas and for other items: an area is an item (q3), and Mike
   would have to look at the kind of a row before each key.
 - Naming a worktree's folder by the item's fixed id: nobody can read it.
