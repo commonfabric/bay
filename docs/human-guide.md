@@ -2855,6 +2855,11 @@ bay-name portion first, then shortens branch/status metadata.
 Pass `#{status-right-length}` so tmux tells bay how much space is
 available.
 
+Tmux reads the output of a `#()` command as a format, so bay writes each
+`#` in a form that tmux draws as a plain `#`. Outside tmux you see that
+form: `bay status-line pr` prints `####42`, which the status line shows as
+`#42`. For a script, use `bay show --json` instead.
+
 **Pass `--window #{window_id}`.** Tmux caches `#()` output per client
 keyed by the literal command string, and only refreshes on the
 `status-interval` tick (default 15s). Without an interpolated

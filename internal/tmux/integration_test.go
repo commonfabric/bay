@@ -1351,6 +1351,24 @@ func TestIntegration_FormatTextIsDrawnAsItIs(t *testing.T) {
 	}
 }
 
+// TestIntegration_StatusCommandTextIsDrawnAsItIs has a #() command in the
+// status line print what FormatText writes, and reads the status line from
+// the client's screen.
+func TestIntegration_StatusCommandTextIsDrawnAsItIs(t *testing.T) {
+	s, _, _ := setupSession(t)
+	path := filepath.Join(t.TempDir(), "text")
+	if err := os.WriteFile(path, []byte(FormatText("QQ"+textForTmux+"ZZ")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.mustCmd("set-option", "-g", "status-interval", "1")
+	s.mustCmd("set-option", "-g", "status-right-length", "190")
+	s.mustCmd("set-option", "-g", "status-right", "#(cat '"+path+"')")
+	d := attachClient(t, s)
+	if got := d.find(t); got != drawnForTmux {
+		t.Errorf("drawn %q\n want %q", got, drawnForTmux)
+	}
+}
+
 // TestIntegration_RespawnPaneSetsEnv pins the -e flag against real tmux:
 // the variable must reach the respawned process, and a value containing
 // a space must survive intact. That second half is the reason the launch
