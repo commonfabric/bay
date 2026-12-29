@@ -101,7 +101,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		return err
 	}
 
-	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newBringBackCmd())
+	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newBringBackCmd(), newRemoveCloneCmd())
 }
 
 func headlessTarget(cmd *cobra.Command) (*engine.Engine, string, *manifest.Bay, error) {
@@ -236,7 +236,7 @@ func reviewStore() headless.Store { return headless.NewStore(bayPaths().Manifest
 
 func reservedReviewProgram(name string) bool {
 	switch name {
-	case "wait", "show", "ls", "stop", "bring-back":
+	case "wait", "show", "ls", "stop", "bring-back", "remove-clone":
 		return true
 	}
 	return false
@@ -377,7 +377,7 @@ func printImplementation(out io.Writer, r headless.Record) error {
 	if r.InspectError != "" {
 		fmt.Fprintln(&report, "Inspection error:", r.InspectError)
 	}
-	if r.DirtyAfter != nil && *r.DirtyAfter {
+	if r.DirtyAfter != nil && *r.DirtyAfter && r.CloneRemoved == nil {
 		fmt.Fprintln(&report, "uncommitted changes left in", r.Clone)
 	}
 	if r.HeadOnBranch != nil && !*r.HeadOnBranch {
@@ -389,7 +389,11 @@ func printImplementation(out io.Writer, r headless.Record) error {
 	if r.Stray != "" {
 		fmt.Fprintf(&report, "Commits in the clone that were not brought back:\n%s\n", r.Stray)
 	}
-	fmt.Fprintln(&report, "Clone:", r.Clone)
+	if r.CloneRemoved != nil {
+		fmt.Fprintln(&report, "Clone: removed", r.CloneRemoved.Local().Format("2006-01-02 15:04"))
+	} else {
+		fmt.Fprintln(&report, "Clone:", r.Clone)
+	}
 	_, err = io.WriteString(out, report.String())
 	return err
 }
@@ -411,24 +415,10 @@ func newReviewListCmd() *cobra.Command {
 		}
 		out := cmd.OutOrStdout()
 		if clones {
-			records = slices.DeleteFunc(records, func(r headless.Record) bool {
-				if r.Implementation == nil {
-					return true
-				}
-				_, err := os.Stat(r.Clone)
-				return err != nil
-			})
+			return printClones(out, records, asJSON)
 		}
 		if asJSON {
 			return json.NewEncoder(out).Encode(records)
-		}
-		if clones {
-			for _, r := range records {
-				if _, err := fmt.Fprintf(out, "%s\t%s/%s\t%s\t%s\n", r.ID(), r.Dock, r.BayID, cloneState(r), r.Clone); err != nil {
-					return err
-				}
-			}
-			return nil
 		}
 		for _, r := range records {
 			name := r.Name
@@ -443,7 +433,87 @@ func newReviewListCmd() *cobra.Command {
 	})
 	cmd.Flags().BoolVar(&all, "all", false, "list rounds across all bays")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print round records as JSON")
-	cmd.Flags().BoolVar(&clones, "clones", false, "list implement rounds whose clone is kept, and what each clone holds")
+	cmd.Flags().BoolVar(&clones, "clones", false, "list implement rounds whose clone is kept, what each clone holds and its disk use")
+	return cmd
+}
+
+// keptClone is a round whose clone is kept, as ls --clones --json gives it.
+type keptClone struct {
+	headless.Record
+	CloneBytes int64 `json:"clone_bytes"`
+}
+
+func printClones(out io.Writer, records []headless.Record, asJSON bool) error {
+	kept := []keptClone{}
+	for _, r := range records {
+		if !r.CloneKept() {
+			continue
+		}
+		size, err := r.CloneBytes()
+		if err != nil {
+			return fmt.Errorf("measuring the clone of %s: %w", r.ID(), err)
+		}
+		kept = append(kept, keptClone{r, size})
+	}
+	if asJSON {
+		return json.NewEncoder(out).Encode(kept)
+	}
+	for _, r := range kept {
+		if _, err := fmt.Fprintf(out, "%s\t%s/%s\t%s\t%s\t%s\n", r.ID(), r.Dock, r.BayID, cloneState(r.Record), diskSize(r.CloneBytes), r.Clone); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// diskSize is a number of bytes in the unit that suits it.
+func diskSize(bytes int64) string {
+	switch {
+	case bytes >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(bytes)/(1<<30))
+	case bytes >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(bytes)/(1<<20))
+	}
+	return fmt.Sprintf("%d KB", (bytes+1023)/1024)
+}
+
+func newRemoveCloneCmd() *cobra.Command {
+	var force bool
+	cmd := newReviewCommand("remove-clone <number>...", "Delete finished implement rounds' clones, unless they hold work that is nowhere else", cobra.MinimumNArgs(1), func(cmd *cobra.Command, args []string) error {
+		eng, err := newEngine()
+		if err != nil {
+			return err
+		}
+		m, err := eng.LoadManifest()
+		if err != nil {
+			return err
+		}
+		ignorable := func(r headless.Record) ([]string, error) {
+			checkout := ""
+			if dock := m.FindDock(r.Dock); dock != nil {
+				checkout = config.ExpandPath(dock.Path)
+			}
+			return config.Bayignore(eng.Config, r.Dock, checkout)
+		}
+		var failed error
+		for _, arg := range args {
+			id, err := roundID(arg)
+			if err != nil {
+				failed = errors.Join(failed, err)
+				continue
+			}
+			freed, err := reviewStore().RemoveClone(id, force, ignorable)
+			if err != nil {
+				failed = errors.Join(failed, err)
+				continue
+			}
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\tremoved\t%s\n", id, diskSize(freed)); err != nil {
+				return errors.Join(failed, err)
+			}
+		}
+		return failed
+	})
+	cmd.Flags().BoolVar(&force, "force", false, "delete the clone and any work in it, without checking")
 	return cmd
 }
 
@@ -471,6 +541,10 @@ func newBringBackCmd() *cobra.Command {
 func cloneState(r headless.Record) string {
 	var words []string
 	switch {
+	case r.RemovalUnfinished():
+		return "removal not finished, see bay agent remove-clone " + r.ID()
+	case r.CloneMoved():
+		return "moved to " + r.Clone + ".removed, not by bay"
 	case r.State == headless.Waiting || r.State == headless.Running:
 		words = append(words, "running")
 	case r.ResultBranch != "":
