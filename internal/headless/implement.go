@@ -213,7 +213,8 @@ func (s Store) BringBack(id string) (Record, error) {
 
 // lockFinished takes the runner lock of an implement round that no runner
 // holds, and then reads its record, so that what another command did
-// meanwhile is seen.
+// meanwhile is seen. It refuses a round whose recorded clone is not in the
+// round's own folder.
 func (s Store) lockFinished(id string) (r Record, dir string, lock *os.File, err error) {
 	dir, err = filepath.Abs(s.reviewDir(id))
 	if err != nil {
@@ -235,6 +236,11 @@ func (s Store) lockFinished(id string) (r Record, dir string, lock *os.File, err
 	r, err = s.Show(id)
 	if err == nil && r.Implementation == nil {
 		err = fmt.Errorf("round %s is not an implement round", id)
+	}
+	// The lock covers this round's folder only, and the paths of the clone,
+	// the snapshots and the temporary folder all come from the recorded one.
+	if own := filepath.Join(dir, "clone"); err == nil && r.Clone != own {
+		err = fmt.Errorf("round %s records its clone at %q, not in its own folder at %q, so nothing was changed", id, r.Clone, own)
 	}
 	if err != nil {
 		lock.Close()

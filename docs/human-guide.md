@@ -1684,7 +1684,7 @@ their clone after the gate admits them.
   records do not say a removal made; to have it checked, move it back to
   `clone`. Bay also refuses, even with `--force`, a round whose recorded
   clone is not in the round's own folder, as after Bay's data folder was
-  moved by hand.
+  moved by hand. `bring-back` refuses such a round too.
 - `stop` requests a stop and waits up to 15 seconds for the round to
   end. A round at the gate stops before it starts Codex. For a running
   round, Bay sends Codex SIGINT and gives it up to 10 seconds to exit
