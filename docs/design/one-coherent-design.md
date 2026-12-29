@@ -1,10 +1,14 @@
 # One design for bay and docket
 
 Captured 2026-12-20, from discussion with Mike from 2026-12-17 to 2026-12-20
-(docket item one-coherent-design-for-bay, questions q1 to q9). Nothing is
-built. "Decided" marks what Mike agreed to. "Proposed" marks what was put to
-him and settled only as part of the whole; each step's item may ask again
-before it builds it.
+(docket item one-coherent-design-for-bay, questions q1 to q9). Completed
+2026-12-29 with the sections on panes, creating items, managing the work,
+the record's layout, moving today's bays, the effects elsewhere, and how each
+thing done today is done afterwards.
+
+Only step 1 of "Getting there" is built. "Decided" marks what Mike agreed to.
+"Proposed" marks what he has not ruled on by itself. The sections added on
+2026-12-29 are proposed unless they say otherwise.
 
 ## Why
 
@@ -24,12 +28,19 @@ starts from an item and not from a worktree.
 - **Worktree**: a checkout of a repository. One tab owns it, one to one.
   (Decided)
 - **Repository**: where worktrees come from.
+- **Lead**: the agent session that keeps an item's record. Any other session in
+  the item is a **helper**.
 - **Host**: a computer that holds worktrees and runs sessions. Each item has one
   home computer, inherited from its area unless set; all its tabs, worktrees and
   sessions are there, and it moves whole and rarely. (Decided, q8, 2026-12-20:
   this keeps items small enough not to need two computers.)
 
 Docks and bays go away as concepts. (Proposed; follows from Mike's direction)
+A dock becomes an entry in the list of repositories. A bay becomes a tab.
+
+Every session, tab and worktree belongs to an item. There is no way to work
+outside an item. Mike is bay's only user (agreed 2026-11-23), so the program
+does not need a mode without items.
 
 ## Tabs (decided)
 
@@ -52,9 +63,13 @@ Docks and bays go away as concepts. (Proposed; follows from Mike's direction)
 - Option+j / Option+k: move between panes. Option+J / Option+K: move between
   items. (As today)
 - Option+a / Option+s / Option+e: agent, shell, editor in the current tab.
-  (Proposed)
+  (Proposed; see "Opening agents, shells and editors")
+- Option+A: a blank agent in the current tab. (Decided that a separate key does
+  this, q2; the key is proposed)
+- Option+E: an editor on all of the item's worktrees. (Proposed)
 - Option+c, then w, n or d: a new tab for a worktree, the notes, or another
   directory. (Proposed)
+- Option+C: a new item. (Proposed; see "Creating items")
 - Option+w: close the pane. Refuses on the last pane when the worktree has
   uncommitted changes or unpushed commits. (Decided)
 - Option+W: close the tab and remove its worktree. Asks for a second press
@@ -64,11 +79,76 @@ Docks and bays go away as concepts. (Proposed; follows from Mike's direction)
   local repository for 30 days before a worktree is removed, so this restores
   it too. Files that git ignores are not saved. (Decided)
 
+Option+S has no use, because a tab is one window and there is no second window
+to open.
+
+Option+[ needs a trial before it is built. Terminals send it as Escape followed
+by `[`, which is also how the arrow keys and other special keys begin. tmux
+accepts the binding, but whether it tells the two apart reliably in Ghostty has
+not been tried. If it does not, Option+{ and Option+} are used.
+
+## Opening agents, shells and editors in an item with several worktrees
+
+Mike asked on 2026-12-29 whether he must choose a worktree first. He does not.
+There is always one tab that the key acts on:
+
+| Where the keyboard is | What Option+a, Option+s and Option+e act on |
+|---|---|
+| In a tab | That tab |
+| In the item list | The tab shown beside the list. This is the tab last used in the item under the cursor |
+| On a status page | The tab last used in that item. The tab is then shown |
+| In an item with no tabs | A notes tab, which is opened first |
+
+To use another worktree, move to its tab with Option+l and press the key there.
+On the command line, `docket agent`, `docket shell` and `docket edit` take
+`--tab <name>`. Without it they act on the caller's own tab, or on the item's
+last used tab when the caller is not in the item.
+
+The notes tab is the default for an item with no tabs because it creates
+nothing that must be cleaned up. An agent that starts there can add a worktree
+to its item when it finds that it needs one.
+
+**An agent that works in two worktrees.** A session belongs to one tab, and its
+working directory is that tab's directory. It may also read and change the
+other worktrees of its own item. It may not change the worktrees of any other
+item. When a session starts:
+
+- it is told the name, directory, repository and branch of each tab of its item;
+- a program that limits which directories it can use is given all of the
+  item's worktrees;
+- when a worktree is added later, sessions already running are told. A program
+  that cannot add a directory while it runs gets it when it is next resumed.
+
+Two agents that change the same worktree at once can damage each other's work.
+So a helper that changes files gets a tab with a worktree of its own. The lead
+may change files in a helper's worktree only after the helper has stopped.
+
+**Two panes on one worktree** are two panes in one tab. A tab stacks its panes
+top to bottom, so there is one order and Option+j and Option+k are enough.
+
 ## New worktrees
 
 The prompt is filled in with the area's usual repository and a new branch named
 after the item, from the latest main. It also takes an existing branch or a PR
 number. (Proposed)
+
+The prompt also says what opens in the tab: an agent when the item has no lead
+session, and a shell otherwise. Tab changes it. (Proposed)
+
+The worktree's directory is `<repository>-worktrees/b<number>`, as now. The
+number comes from the same counter as today and is never given out again. The
+number is a directory name only: the list, the header and the commands show the
+tab's name. The directory is not named after the item, because an item can be
+renamed and a directory in use cannot. Claude Code files its conversations by
+directory, so a changed or reused directory name would lose a conversation or
+resume the wrong one. (Proposed; one-coherent-design-for-bay q10)
+
+A tab's name is its repository's name, such as `labs`. A second worktree of the
+same repository is asked for a name, and gets `labs-2` without one. The notes
+tab is `notes`. (Proposed)
+
+After a merge, `docket tab tidy` puts the worktree back on the latest main and
+deletes the merged branch, as `bay tidy` does. (Proposed)
 
 An agent can add a worktree to its own item without asking, which adds a tab.
 It can remove one that is merged and holds nothing unsaved. Anything that would
@@ -81,6 +161,11 @@ the checkout on each host, the place of its worktrees, its main branch and its
 setup steps. Today's docks provide the first list. An area can name its usual
 repository, and items beneath it inherit that.
 
+To work in the main checkout of a repository, which today is the dock's `home`
+bay, open it as a directory tab: Option+c, d, then the repository's name.
+Several items may have a directory tab on the same checkout. Closing such a tab
+never deletes files.
+
 ## Creating items (decided)
 
 - Mike describes work to an area's or the overseer's session. It creates and
@@ -89,6 +174,42 @@ repository, and items beneath it inherit that.
   proposed.)
 - Creating an item starts a session only when chosen: start, or only note it.
 - A key in the list creates an item directly under an area. (Proposed)
+
+### Creating an item in one step (proposed)
+
+Option+C works anywhere in the view, and `i` does the same in the list. It
+opens one line:
+
+    New item under docket  [start]: _
+
+- Type what the work is and press Enter. The item appears in the list, its
+  worktree is made in the area's usual repository, and an agent starts with the
+  text as its first instruction.
+- Tab changes the word in brackets: `start`, `note` (a front item with no
+  session), `idea`, or `area` (an ongoing item).
+- Shift+Tab searches for another place in the tree. The first offer is the
+  nearest ongoing item at or above the one shown.
+- Escape gives up, and nothing is made.
+- Enter on an empty line makes an item named `untitled-1`, with a worktree and
+  a blank agent. This is what Option+C does with bays today. The lead gives the
+  item its name and purpose when the work is clear. The item's fixed id makes
+  the rename safe.
+
+An area with no usual repository gives the new item a notes tab.
+
+Creating must be as fast as `bay new` is now. Only two things happen before the
+pane appears: the item's folder is written, and git makes the worktree. Nothing
+in that path asks a model, uses the network, or runs a repository's setup
+steps. Fetching, setup and choosing a better name happen afterwards, in the
+background.
+
+The command is `docket new "<what the work is>"`, with `--under <item>`,
+`--start`, `--idea`, `--ongoing`, `--repo <name>` and `--name <name>`. Without
+`--start` it only notes the item. It takes the place of `docket capture`,
+`docket idea`, `bay new`, `bay start` on new work, and `bay spinoff`, each of
+which keeps working. `docket start <item>` starts the lead of an item that
+exists. The present form, `docket new <name> --title "<title>"`, still works,
+because `--title` marks it.
 
 ## Sessions in an item
 
@@ -101,7 +222,18 @@ repository, and items beneath it inherit that.
 - The first agent started in an item is its lead. Mike can make another session
   the lead. A helper is never promoted automatically. (Proposed)
 - Addresses: `item` is the item and its lead, `item:helper` a helper,
-  `item/tab` a tab. (Proposed)
+  `item/tab` a tab. (Proposed) Today `item/agent` names a pane. So that both
+  forms keep one meaning, tabs and panes share one set of names within an item,
+  and `item/<name>` finds either. A role that a bay has today, as in
+  `item:review`, becomes the name of the helper and of its tab.
+- An address does not name a computer. An item has one home computer, recorded
+  in the item, so the program finds it. This replaces the `mini:` part that
+  run-items-on-another-computer.md adds to bay addresses. (Proposed)
+- A session's state, such as `building` or `review`, is set with
+  `docket state`. The item's mark is worked out from its sessions, as a bay's
+  is from its panes today. (Proposed)
+- The item's title and its State take the place of a bay's description, and the
+  background job that writes descriptions ends. (Proposed)
 - A second agent opened with Option+a reads the item's record and is told that it
   is a helper. A separate key opens a blank agent. (Decided, q2, 2026-12-20)
 
@@ -120,6 +252,103 @@ repository, and items beneath it inherit that.
   (Decided, q4, 2026-12-20)
 - A lead directs the leads of the items directly beneath, and reports to the
   lead of the item above. The overseer is the lead of the top item. (Proposed)
+  Its session is the one that the desk's row opens today.
+
+## Managing the work (proposed)
+
+### Seeing what runs now
+
+- The list shows one mark for each item, which says who has the next move, as
+  now: Mike, an agent, something outside, or nobody.
+- `w` in the list shows only the items with a running session or headless
+  round, and `w` again shows all.
+- `docket running` prints every session and headless round: item, tab, program,
+  login, computer, state, and time in that state. `--json` gives the same to
+  programs. When the run queue exists, its waiting and running launches appear
+  here too.
+- The status page of an ongoing item collects what the items beneath it raise,
+  as it does now.
+
+### Making sure work closes
+
+The rule: **every open front item has somebody who moves it next.** That is one
+of:
+
+- an agent that is working;
+- Mike, through an open question or a trial;
+- the lead above, through a report that is not handled;
+- something outside, through a hold.
+
+The program can work this out for each item from its record and its sessions. A
+front item with none of the four is **unattended**. Today that is the mark `○`
+or `▷` on a front item, and nothing acts on it.
+
+- After four hours unattended, the program sends one report to the lead of the
+  item above, which starts that lead if it is not running. The lead continues
+  the item, holds it, pauses it, or closes it. It does not send a second report
+  until something about the item changes. (one-coherent-design-for-bay q11)
+- A hold names the item it waits for, or a date to look again. When that item
+  closes or the date comes, the hold is released, the item's lead is told, and
+  the item is unattended if nobody takes it up. A hold with neither counts as
+  a hold for seven days.
+- An item cannot be closed as finished while an item beneath it is open. The
+  command lists the open ones.
+- The lead above closes an item whose work is merged, with main passing, no
+  open question and nothing unsaved. Mike closes the items at the top level.
+  (As now)
+- Closing an item closes its tabs, with the checks that closing a docket item
+  makes today. A tab that holds something is kept, and the item shows as
+  half-closed until it is settled.
+- The limit of seven open front items directly beneath an ongoing item stays,
+  and so does the review of ideas and paused items every 28 days.
+
+### What a lead may do in its part of the tree
+
+This is the design for the item area-sessions-govern-their-subtree. Mike's
+direction of 2026-12-17: the tree is a hierarchy of authority, each lead manages
+the items directly beneath it, and each item reports up.
+
+- A lead may create, start, order, hold, pause, land and close the items
+  directly beneath it.
+- It may read anything further down. It changes an item further down only
+  through the lead between them. When there is none running, starting that lead
+  is the way to do it.
+- It answers what it can for the items beneath it, and passes to Mike only what
+  it cannot settle.
+- It keeps its State as an overview that Mike can read alone.
+- It is called by its item's name, not by a role.
+
+A lead of an ongoing item that has nothing to do stops 30 minutes after its last
+turn (Mike decided that it stops, q4; the time is proposed). It does not stop
+while text waits in its input box or while a command it started still runs,
+other than `docket follow`. When something resumes it within an hour of its last
+turn, the same conversation continues. Later than that, a new session starts
+from the record, because a long conversation is expensive to load again.
+
+### Priority
+
+Mike settled the rule in run-queue q1 (2026-12-15): launches go in three tiers,
+and each area has a share of the machine that he sets. This design gives that
+rule one place to be stored, so that nothing keeps a second list:
+
+- The **level** says whether an item is active: front, paused or idea.
+- The **order in the list** is the priority among items with the same parent.
+  Mike changes it anywhere with `[` and `]`. A lead changes it for the items
+  directly beneath it.
+- The **share** is a setting of an ongoing item, such as
+  `docket set tooling --share 20`. Items beneath it inherit it. This replaces
+  the names kept in the load gate's `shares.json`.
+
+`docket priority <item> --json` prints the item's level, its place, its share
+and its line of parents. The run queue, the choice of a login by quota, the
+order of restarting after a crash, and the list of what needs Mike all use it.
+No other program reads docket's files. This matters: the load gate read
+`items/<name>/item.json`, and when step 1 named the folders by id, the gate
+stopped finding every item's level (seen 2026-12-29).
+
+The run queue and the choice of logins stay as their own items design them
+(run-queue, agents-and-logins-by-quota). From this design they get the item and
+session that a request names, and `docket priority`.
 
 ## One program and one record (decided 2026-12-20, q5, q6, q7)
 
@@ -140,25 +369,278 @@ repository, and items beneath it inherit that.
 - Facts true of one computer only, such as tmux pane ids and process ids, stay
   in a separate file that is not shared with other computers.
 
-## Getting there (decided 2026-12-20, q9)
+### Which file holds which fact
 
-Each step leaves both commands working, and each is its own item.
+In docket's data folder:
+
+| File | What it holds | Written by |
+|---|---|---|
+| `items/<id>/item.json` | Name, title, parent, place, level, questions, links, holds. New: ongoing, usual repository, share, home computer, which session is the lead, whether the lead always runs | docket |
+| `items/<id>/record.md` | Purpose, State, History, Handoff | docket |
+| `items/<id>/sessions.jsonl` | The agent conversations that worked on the item: program, login, conversation id, start and end | docket |
+| `items/<id>/sent-reports.jsonl` | The reports the item has sent | docket |
+| `items/<id>/tabs/<tab>.json` | One open tab: its name, directory, worktree (repository, branch, PR, merged), and its panes with their programs, logins, states and order | bay |
+| `items/<id>/tabs/closed.json` | The item's closed tabs, in the order they closed | bay |
+
+In bay's data folder, for this computer only:
+
+| File | What it holds |
+|---|---|
+| `record/whole.json` | This record's own id, and where docket's items folder is |
+| `record/docks/<dock>/dock.json` | The checkout's place, the worktree folder, the default agent and the order of the open bays. From step 3 this is an entry in the list of repositories, and the order of tabs is kept in the item |
+| `record/docks/<dock>/state.json` | tmux ids, process ids, times of the last checks, setup steps. From step 3 there is one such file for the computer |
+| `record/locks/`, `running/` | The locks, and the list of what runs in each pane |
+
+"docket" and "bay" in the first table are the two programs of today. After step
+4 they are one program with one set of locks.
+
+Rules:
+
+- The folder that a tab's file is in is the only record of the tab's item. A tab
+  moves to another item by renaming its file, so it is never in two items.
+- Until step 3 a tab is a bay, and its file is named `<dock>-<bay id>.json`. In
+  step 3 the file takes the tab's number, `b<number>.json`. A tab for the notes
+  or a directory takes a number from the same counter. A bay with an id below
+  1001, which is unique only within its dock, gets a new number for its file and
+  keeps its directory.
+- A tab's file keeps the address the tab had as a bay, such as `labs/b3`, in a
+  field `was`. A command that is given the old address finds the tab.
+- Each tab's file gives the id of the computer's record it belongs to. Bay
+  ignores a tab that belongs to another record, and never changes it. So a trial
+  on a copy of the data cannot touch the live tabs, and a computer can hold
+  read-only copies of another computer's items.
+- A bay with no item keeps its file in bay's own record until step 3, which
+  gives it an item. On 2026-12-29 there were four.
+- Closed bays move into their items' folders as the second part of step 2. The
+  ones whose item docket does not have stay where they are.
+- The move into item folders runs by itself at the first command after the
+  install, once no older bay runs. It is checked in memory first, and the old
+  record is kept beside the new one. The record moved out of `manifest.json` in
+  the same way on 2026-12-20. No command moves it back.
+- Reading the record must not become slower in a way that the list or the
+  monitor shows. A first build of the move took 126 ms to read what took 28 ms
+  before (one run, on a busy machine, with 462 item folders). It is not
+  installed until that is repaired.
+
+## Moving today's bays, docks and tmux sessions (proposed)
+
+On 2026-12-29 there were 8 dock sessions in tmux with 128 windows and 132 panes,
+103 bays that name an item, and 4 that do not. No terminal was attached to a dock
+session: Mike works in the docket view only.
+
+### What each thing becomes
+
+| Today | Afterwards |
+|---|---|
+| A dock | An entry in the list of repositories, with the same checkout and worktree folder |
+| A dock's tmux session | Nothing. One session named `docket` holds the window of every tab on the computer |
+| An item's primary bay | A tab of the item, named after its repository. Its agent is the item's lead |
+| A bay with a role, such as `collection-naming:helper` | A tab of the same item, named after the role. Its agent is a helper |
+| The several bays of one item (six items have them) | The tabs of that item, with the primary bay first |
+| A bay for an area | A tab of that ongoing item |
+| A bay made with `--dir` | A directory tab |
+| A `home` bay | A directory tab on the checkout, in a new item named `<repository>-checkout` beneath the inbox |
+| Any other bay with no item | A new item beneath the inbox, with the bay's description as its title |
+| A bay of a closed item | A tab of that item, which stays half-closed |
+| An item of kind `area` | An item marked as ongoing |
+| The desk's window | The top item's lead, set to run always |
+| The levels `back` and `shelved` | Unchanged by the move. The item old-levels-review sorts them |
+
+Worktrees stay in their directories, so Claude Code's conversations, setup and
+Loom's pointer to a worktree are not affected. Nothing is stopped: a paused item
+whose agent runs keeps it until Mike next pauses the item.
+
+### How it is done
+
+`docket migrate` does it for the whole computer at one time.
+(one-coherent-design-for-bay q12)
+
+1. `docket migrate --dry-run` prints the table above with the real names, and
+   everything it cannot place. Mike reads it before the move.
+2. An agent runs the move on a copy: a private tmux server and a copy of both
+   data folders.
+3. The real run takes a backup, stops the monitor, and holds the program's locks
+   until it ends. Without this, the monitor could see a pane outside its dock's
+   session and take it for closed.
+4. For each bay it writes the tab's file, moves the window with
+   `tmux move-window`, and checks that each pane has the same pane id and process
+   id as before. It writes down each move as it is made. At the first difference
+   it stops.
+5. Windows that bay does not know stay in their old session and are listed. A
+   dock's session ends by itself when its last window leaves.
+6. The monitor starts again, and `docket doctor` compares tmux with the record.
+
+`docket migrate --undo` moves the windows back from the list written in step 4,
+and writes each bay's file again from its tab as the tab is then, so that later
+changes are kept. It is offered until the first tab is created or closed after
+the move. The backup is for a failure that undo cannot repair. A run that was
+cut off continues when the command is given again.
+
+Tried on 2026-12-29 on a private server with tmux 3.7b: a window with two panes,
+which was also linked into a second session as the docket view does, was moved to
+another session and back. The program in it went on running, the window, pane and
+process ids stayed the same, the link stayed, and the empty session ended.
+
+### Bay ids in what is already written
+
+Records, history lines, topics and commit messages that name a bay are not
+changed. `docket at bay labs/b3`, `docket show labs/b3` and any command that
+takes a bay find the tab by its `was` field, also after the tab has closed.
+Where docket shows which bay asked a question, it shows the item and session.
+
+## What changes elsewhere (proposed)
+
+Both forms work from the day of the move until the old form is removed. The
+`bay` command stays as a second name for the program, and each old command does
+what the table in the next section gives for it. When an agent uses an old
+command, the output ends with one line that names the new one. The program
+counts the use of old commands. When none was used for 14 days, the old form is
+proposed for removal.
+
+Files in `~/.config/agent-instructions` are Mike's. The step that needs a change
+there drafts it, and he approves it.
+
+| What | Today | Afterwards | Changed in step |
+|---|---|---|---|
+| `docket.md`, finding the item | `bay pwd`, then `docket at bay <dock>/<bay>`, then `docket site` | `docket show` with no name shows the session's own item. A session always has one | 3 |
+| `docket.md`, names used to Mike | The item, or the item with dock and bay | The item, `item/tab` or `item:helper` | 3 |
+| `docket.md`, states and closing | `bay state`; "set the bay's state" | `docket state`; the same words | 3 |
+| `docket.md`, installing | "Never install bay" | The same rule for `docket` | 5 |
+| `area-session.md` | The session of an area | The lead of an item with items beneath it, with the authority given above. The file keeps its name until step 5 | 3 |
+| `global.md`, load gate labels | `<bay>: <what>` | `<item>: <what>` | 3 |
+| `topics.md`, the agent's name on the topics board | `mike-{dock}:{bay}` | `mike-{item}`, and `mike-{item}:{helper}` for a helper. Old comments keep their names | 3 |
+| Skills `bay`, `docket` and `stage-loop` | Bay and docket commands | One skill, `docket`; `bay` points to it; `stage-loop` says "tab" | 3, 5 |
+| `CLAUDE.md` in each worktree folder, `CLAUDE.local.md` in each checkout | "Run `bay agent-guide`" | "Run `docket agent-guide`" | 5 |
+| Claude settings of both logins | Hooks `bay agent-session`, status line `bay quota statusline`, allowed command `bay describe` | The same commands under `docket`. The old ones work, so running sessions are not affected | 5 |
+| `~/.tmux.conf` | Bay's keys, which act only in a session with bay's marker; `status-right` | Written again by `docket setup`. The marker is set on the session `docket` and on the view's sessions | 3 |
+| `~/.zshrc` | `bay completion zsh` | `docket completion zsh`, for the whole program | 5 |
+| The status line of a dock's session | Bay's name, branch and PR | The header of tabs, and the branch and PR of the tab shown | 3 |
+| The monitor | Watches each dock's bays; closes a bay 60 seconds after its last pane ends | Watches each item's tabs. A tab stays when its last pane ends, as decided. It closes with Option+W, with its item, or when an agent removes a merged worktree | 3 |
+| The load gate | Reads `items/<name>/item.json` and `shares.json`, and the dock | Uses `docket priority`. This is needed now, before the other steps | Now |
+| Loom's pointer to a worktree | `loom-worktrees/b<number>` | The same directories | None |
+| Config `~/.config/bay/config.toml` | `[docks.<name>]` | `[repositories.<name>]`; the old name is still read | 3 |
+| `.bay.toml`, `.bayignore`, `.worktreeinclude` in a repository | Read by bay | The same files, and also `.docket.toml` and `.docketignore` | 5 |
+| Data folders `~/.local/share/bay` and `~/.local/share/docket` | Two folders | Two folders until step 5, then one, at docket's place. `DOCKET_STATE` still names it | 5 |
+| Backup and restore | Two folders with two locks | One copy that holds both locks, since a tab's file is then in docket's folder | 2 |
+| `bay recover` | A window for each bay, in its dock's session | A window for each tab, in the session `docket`. The order of starting agents is the same | 3 |
+| Pane layer and Rex | Groups are dock sessions | One group for the computer. The Rex session that pane-layer.md names `bay` is named `docket` | 3 |
+| Items on another computer | `bay start --host`, and addresses such as `mini:loom:b100` | `docket start <item> --host mini` sets the item's home. Other commands find it from the item | With its own item |
+| The repository `commonfabric/bay` | | Renamed to `commonfabric/docket`. GitHub forwards the old address. Mike does the rename | 5 |
+
+## How each thing done today is done afterwards (proposed)
+
+### For Mike, at the keyboard
+
+| Today | Afterwards |
+|---|---|
+| Option+c, a new bay with a shell | Option+C for new work. Option+c, w for one more worktree in the same item |
+| Option+C, a new bay with an agent | Option+C, then the text or an empty line |
+| Option+a, Option+s, Option+e | The same, in the tab shown |
+| Option+A and Option+S, a second window on a bay | Another pane in the tab. Option+A opens a blank agent |
+| Option+E, an editor on the whole dock | An editor on all of the item's worktrees |
+| Option+o, then a letter for a program | The same: that program as a helper in the tab shown. With Shift, a blank agent |
+| Option+o, b, then a letter | A new item with that program |
+| Option+o, h, then a letter | That program in a directory tab on the checkout, in the item shown |
+| Option+h and Option+l, between the list and the window | One step along the list, tab 1, tab 2, and so on |
+| Option+j, Option+k, Option+J, Option+K, Option+r, Option+g | The same |
+| Option+H and Option+L, the pane left or right | No use in a tab, because its panes are stacked. They still work in tmux sessions of your own |
+| Option+w, Option+W, Option+z | As "Keys" says |
+| Option+/ and Option+?, a bay's description | The item's status page |
+| Option+p, bay's command palette, which the view does not offer | A palette of docket's commands that acts on the item shown |
+| `S` in the list, a session for the item | The same. On an item with a lead, it starts a helper |
+| `B`, `X` and `↳` rows, for an item's bays | Gone. The header shows the tabs, and Option+W closes one |
+| `x`, `>`, `<`, `[`, `]`, `N`, `R`, `C`, marks and the hotlist | The same. `>` from front to paused also stops the item's agents, and asks first when one is working |
+| Attaching a terminal to a dock's session | `docket open <item>` shows one item's tabs in any terminal |
+
+### On the command line
+
+A tab is named by `--tab`, and an item by its name. Without them a command acts
+on the caller's own.
+
+| Today | Afterwards |
+|---|---|
+| `bay new` | `docket new --start "<work>"`, or `docket tab new` for one more worktree |
+| `bay new --branch`, `--dir` | `docket tab new --branch <branch>`, `--pr <number>`, `--dir <path>` |
+| `bay start <item>`, `--role`, `--show` | `docket start <item>`, `--helper <name>`, `--show` |
+| `bay spinoff` | `docket new --start --from-here`, which also takes the messages of the topic |
+| `bay close <id>`, `--force` | `docket tab close [<item>/<tab>]`, `--force` |
+| `bay close --done`, `--clean`, `--all` | Not needed: closing the item closes its tabs. `docket doctor` lists tabs that are merged and hold nothing |
+| `bay tidy`, `bay clean-review` | `docket tab tidy`, `docket tab clean-review` |
+| `bay item`, `bay role`, `docket site <item> bay` | Not needed. `docket tab move <tab> --to <item>` moves a tab |
+| `bay rename`, `bay describe` | `docket rename`, `docket set --title`. `docket tab rename` for a tab |
+| `bay state` | `docket state` |
+| `bay show`, `bay pwd` | `docket show` for the item; `docket tab show`; `docket pwd` for the caller's item, tab and pane |
+| `bay ls`, `bay tree` | `docket tab ls`, and `docket tree --tabs` for all items |
+| `bay go`, `bay next`, `bay prev`, `bay sf go`, `bay sf next`, `bay sf prev` | `docket go <item>[/<name>]`, with `--next-waiting`; the keys for the rest |
+| `bay home` | `docket tab new --dir <repository>` |
+| `bay agent`, `bay shell`, `bay edit` | `docket agent`, `docket shell`, `docket edit` |
+| `bay sf new cmd "<command>"` | `docket run "<command>"`, in a new pane of the tab |
+| `bay sf close`, `restore`, `rename`, `ls`, `show` | `docket pane close`, `restore`, `rename`, `ls`, `show` |
+| `bay sf carry-on`, `bay sf move` | `docket pane carry-on`, `docket pane move` |
+| `bay agent <program> --headless` and `wait`, `show`, `ls`, `stop`, `bring-back`, `remove-clone` | The same under `docket agent`. A round belongs to the item, and starts from the tab's worktree |
+| `bay who`, `bay peers` | `docket who <item>[:<helper>]`, `docket peers` |
+| `bay docket view`, `status`, `tell`, `check` | `docket view`, `docket status`, `docket tell <item>`, `docket check` |
+| `bay dock new`, `init`, `show`, `ls`, `rename`, `sync` | `docket repo add`, `init`, `show`, `ls`, `rename`, `sync` |
+| `bay dock tree` | `docket tab ls --repo <repository>` |
+| `bay dock close` | `docket repo remove`, which refuses while a tab uses the repository |
+| `bay dock recover`, `bay recover`, `bay running` | `docket recover`, and `docket running --saved` for the list saved before a crash |
+| `bay prepare` | `docket tab prepare` |
+| `bay quota`, `bay backup`, `bay monitor`, `bay doctor`, `bay config`, `bay setup`, `bay completion`, `bay version`, `bay agent-guide`, `bay palette`, `bay status-line` | The same words after `docket`. `docket doctor` makes both programs' checks |
+| `docket capture`, `docket idea` | `docket new`, `docket new --idea` |
+| `docket desk` | `docket start` on the top item |
+| All other docket commands | The same |
+
+JSON output keeps its present fields under the old command names. Under the new
+names it has `item`, `tab` and `pane` in place of `dock`, `bay_id` and
+`surface`.
+
+### Things an agent does
+
+| Today | Afterwards |
+|---|---|
+| Learns what it works on from `bay pwd` and `docket at bay` | Is told its item, its tabs and whether it leads. `docket show` prints the same |
+| Keeps the bay's description and state, and the item's State | Keeps the item's State and its own state word. A helper keeps only its own state word |
+| Works on a second repository by asking for another bay with a role | Runs `docket tab new --repo <name>` in its own item |
+| Starts a reviewer with `bay start <item> --role review` | `docket start <item> --helper review --new-worktree` |
+| Closes its bay when done | Reports that the item can close. The lead above closes it, and its tabs go with it |
+| Messages another session by its bay | `docket who <item>` gives the address, whichever computer and login it is on |
+
+## Getting there (decided 2026-12-20, q9; detail added 2026-12-29)
+
+Each step leaves both commands working. Each is one item or more.
 
 1. Fixed ids for items, with each item recording its own parent and place.
-   This is the change run-items-on-another-computer q9 proposes, and it can
-   land first.
+   Merged and installed 2026-12-28.
 2. One record: an item's folder holds its tabs, worktrees and sessions. Bay
    reads and writes them there, and its own record keeps only facts true of
-   one computer. The two records of which bay belongs to which item end.
-3. Tabs on screen: one tmux window per tab, the header, and the keys above.
-   Starting work means creating an item; `bay new` goes away.
+   one computer. The two records of which bay belongs to which item end. (Item
+   one-record-per-item)
+3. On screen, in three items that can go on at the same time after step 2:
+   - tabs-on-screen: one tmux window per tab, the header, the keys, opening
+     agents, shells and editors, and `docket migrate`. It is built on the pane
+     layer (pane-layer.md), and it renames the view's sessions as that document
+     says.
+   - A new item, creating items in one step: `docket new`, Option+C, and the
+     list of repositories. Until the move, `docket new --start` makes a bay.
+     After the move, `bay new` makes an item.
+   - A new item, leads that keep work moving: unattended items, holds that end,
+     leads that start and stop when needed, `docket priority` and shares, and
+     the new text of area-session.md. It takes over
+     area-sessions-govern-their-subtree.
 4. Docket's commands move into the Go program, a group at a time, reading
-   commands first. The Python script then only forwards, and is removed.
+   commands first. The Python script then only forwards, and is removed. (Item
+   docket-commands-in-go) It can go on at the same time as step 3. A command
+   that is new in step 3 is written in Go from the start.
 5. The program takes the name docket; `bay` stays as a second name for a time.
+   The data folders, config, hooks and repository are renamed. (Item
+   rename-to-docket)
 
-Steps 3 and 4 depend only on step 2 and can go on at the same time. The
-run-queue design resumes after step 2, since a request then names an item and
-a session.
+The load gate's use of docket's files is repaired now, without waiting for a
+step. The run-queue design resumes after step 2, since a request then names an
+item and a session.
+
+Mike tries step 3 before it lands: the tabs and keys on a copy with its own tmux
+server, then `docket migrate --dry-run` on the real data.
 
 ## Considered and rejected
 
@@ -168,3 +650,12 @@ a session.
 - One window per item with panes from several worktrees: crowded.
 - Worktrees as rows in the item list: mixes what the work is with where it
   happens.
+- Asking which worktree to use each time an agent, shell or editor is opened:
+  the tab that is shown already says it.
+- Naming a worktree's directory after its item: an item can be renamed, and
+  conversations are filed by directory.
+- A separate priority field: the level, the order in the list and the share of
+  the machine already say it, and a fourth value could contradict them.
+- Letting other programs read docket's files: the load gate broke in that way.
+- Restarting every session in its new place during the move: it would
+  interrupt the agents that are working, and moving the windows does not.
