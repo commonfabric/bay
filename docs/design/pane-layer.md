@@ -184,8 +184,10 @@ advice.
   Rex without notice.
 - The user may not use Rex to develop a product that could compete with
   Rex, directly or indirectly. Bay manages tmux sessions and windows,
-  which overlaps with what Rex does. Whether bay counts is a question
-  for Mike, and perhaps for a lawyer, before stage 5.
+  which overlaps with what Rex does. Mike ruled on 2026-12-28
+  (`borrow-from-rex` q5) that bay is internal tooling that augments
+  Rex and does not replace it or compete with it, so stage 5 may go
+  ahead.
 
 ## The layer
 
