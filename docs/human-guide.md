@@ -1172,6 +1172,53 @@ whatever model Claude Code would pick itself, and resumed sessions
 always continue on the model they were last using (launch args are
 never replayed on resume).
 
+### Combinations of models
+
+One model can direct another. A combination is an agent with `helpers`:
+the agents that it gives headless rounds to, for each of the roles
+`implement` and `review`.
+
+```toml
+[agents.astra]
+extends = "codex"
+launch_args = ["-m", "gpt-6.3-astra"]
+
+[agents.neon-astra]
+extends = "antigravity"
+launch_args = ["--model", "gemini-4-neon-high"]
+helpers = { implement = ["astra"] }
+fallback_agents = ["opus"]
+```
+
+`bay start <item> --agent neon-astra` then opens Neon on the item. Its
+first instruction also says who its helpers are, how to give them work,
+and to make only small edits itself. When Neon starts a round and names no
+agent, bay uses the helper for the role. `bay start --show <item> --agent
+neon-astra` prints the instruction. An agent opened with no first
+instruction, as `bay agent neon-astra` does, has the helpers but is not
+told of them.
+
+You choose what happens when a model's quota runs out, for each model:
+
+- `helpers` lists agents in order of preference. Bay takes the first whose
+  login is under 90% used, or whose use is not known. When all are over
+  90%, it takes the first that is not used up. When all are used up, the
+  round is refused with the reset time, and the lead is told to wait.
+- `fallback_agents` on an agent lists what takes the place of that agent
+  itself, when every login of its program is at 90% or more. It applies
+  also when you name the agent with `--agent`. The fallback brings its own
+  helpers, or none. An agent with `helpers` and no `fallback_agents` of its
+  own is never replaced: the dock's and the top-level lists do not apply.
+
+Only Codex can implement in a round; Codex and Claude can review. Quota is
+counted for each login, so another model of the same program is no way
+around a used-up one.
+
+For a round, a profile sets only the model (`-m`, `--model`) and the
+reasoning effort (`-c model_reasoning_effort=...` for Codex, `--effort` for
+Claude). Bay refuses a round for a profile with other arguments, a
+`command` or an `env`, because a round's permissions are bay's to set.
+
 ### Per-dock overrides (optional)
 
 Override the default agent or agent args for a specific dock:
@@ -1607,6 +1654,8 @@ bay rename [id] <new-name>      # rename bay (defaults to current)
 bay agent codex --headless --brief review.txt
 bay agent codex --headless --role implement --brief implement.txt
 bay agent claude --headless --brief review.txt
+bay agent astra --headless --role implement --brief implement.txt
+bay agent --headless --role implement --brief implement.txt
 bay agent wait r12 --timeout 10m
 bay agent wait r12 --print
 bay agent show r12 --json
@@ -1624,7 +1673,10 @@ The bay needs an absolute worktree path. `--role review` is the default and
 works outside Git repositories. `--role implement` requires a Git
 repository with a commit at HEAD. With either role, omitting `--bay`
 selects your current bay.
-`--model MODEL` selects the Codex model. If `load-gate` is on PATH, the
+The agent can be `codex`, `claude` or a profile of one. With none named,
+bay uses the helper that the agent in your pane has for the role (see
+[Combinations of models](#combinations-of-models)), or else Codex.
+`--model MODEL` selects the model in place of the agent's. If `load-gate` is on PATH, the
 round shows as `waiting` until Codex starts. Implement rounds create
 their clone after the gate admits them.
 
@@ -1644,7 +1696,8 @@ their clone after the gate admits them.
   record, including its timestamps, exit code, and conversation ID
   when available. You can use a round number after its bay closes.
 - `ls` shows rounds for the current bay: number, state, dock/bay, role,
-  and name (`-` for none).
+  name (`-` for none), and the profile or model the round was given (`-`
+  for the program's own choice).
   `--all` includes every saved round in the current Bay state, and
   `--json` returns an array of records. `--clones` lists the implement
   rounds whose clone is kept, with what each clone holds: brought back,

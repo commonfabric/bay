@@ -141,7 +141,8 @@ Bay records the owner session ID when `CLAUDE_CODE_SESSION_ID` is set.
 The round's program does not get that variable, the parent session's
 messaging variables, or `TMUX`.
 
-Headless rounds run Codex unless another program is named. Name `claude`
+Headless rounds run Codex unless another program is named, or the agent
+that starts one has a helper for the role (see Headless round commands). Name `claude`
 to run a review with Claude Code instead:
 `bay agent claude --headless --brief review.txt`. Bay runs Claude Code in
 print mode with only its Read, Grep and Glob tools, confined to the bay's
@@ -959,6 +960,8 @@ It works on any open item or area that has no primary bay, including one
 whose last bay was closed. The bay begins at the default branch as last
 fetched, or with `--branch <branch>` at a branch that a closed bay left. `--agent` names the agent,
 and `--account` the login it runs under (see `bay surface new`).
+An agent with `helpers` in the config directs other models: its first
+instruction also names them and says how to give them rounds.
 Without `--dock`, the dock is that of the item's last closed bay, or the
 first recommended for the item (`docket site <item> dock <dock>`; an item
 can have several), or the one all bays of its area are in, or the current
@@ -1724,7 +1727,13 @@ bay agent stop "$review"
 ```
 
 Start in the current bay or select one with `--bay ID [--dock DOCK]`.
-Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
+The agent is `codex`, `claude` or a profile of one, such as `opus`. With
+none named, the round goes to the helper that the agent in your pane has
+for the role: the first in its `helpers` list whose login is under 90%
+used. Without such a helper it goes to Codex. When every helper's login is
+used up, the command fails and names the reset times.
+Use `--brief -` for stdin and `--model MODEL` to select another model.
+For a round, a profile may set only a model and a reasoning effort.
 `--role` accepts `review` and `implement`. The default is `review`.
 An implement round requires a commit at HEAD and creates its clone
 after the load gate admits it. The start command prints the round
@@ -1741,7 +1750,8 @@ commits in the clone that were not brought back. `show`, `wait`,
 `stop` and `bring-back` take the round number, used across the current
 Bay state, or a name: a bare name in the current bay, or `item/name` or
 `item:role/name`. `ls` lists rounds for the current bay, one per line:
-number, state, dock/bay, role, and name (`-` for none). Pass
+number, state, dock/bay, role, name (`-` for none), and the profile or
+model it was given (`-` for the program's own choice). Pass
 `--all` to list the entire state directory. `ls --clones` lists implement
 rounds whose clone is kept, one per line: number, dock/bay, what the
 clone holds (`brought back as <branch>`, `not brought back`,

@@ -719,7 +719,7 @@ func TestHeadlessNamedAgent(t *testing.T) {
 	f.run(f.start("codex", "reviewer", "--model", "model-test"), "r1\n", true)
 	f.run(f.start("codex", "reviewer", "--model", "model-test"), "review r1 of this bay is named reviewer and has not finished", false)
 	f.waitRunning("r1")
-	f.run(f.command("agent", "ls"), "r1\trunning\tlabs/b1001\treview\treviewer\n", true)
+	f.run(f.command("agent", "ls"), "r1\trunning\tlabs/b1001\treview\treviewer\tmodel-test\n", true)
 	f.write("release", "")
 	r := f.show("r1")
 	f.run(f.command("agent", "wait", "my-item/reviewer"), r.ResultPath, true)

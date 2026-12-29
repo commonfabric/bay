@@ -108,7 +108,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		return nil, err
 	}
 	if opts.Account == "" && !opts.Shell {
-		agentName, opts.Account = e.chooseAgentAndAccount(dockName, agentName, opts.Agent != "", opts.Prompt != "")
+		agentName, opts.Account = e.chooseAgentAndAccount(dockName, agentName, opts.Agent != "" && !e.Config.OwnFallbacks(agentName), opts.Prompt != "")
 	}
 
 	if opts.Dir != "" {
@@ -250,7 +250,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		surfaceName = "shell"
 	}
 
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, opts.Account, "", bayPath, agentArgs, launchArgs, opts.Prompt, false)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, opts.Account, "", bayPath, agentArgs, launchArgs, e.WithHelpers(opts.Prompt, agentName), false)
 	if err != nil {
 		rollbackWindow()
 		return nil, err

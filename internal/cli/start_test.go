@@ -49,7 +49,7 @@ func TestStartAntigravity(t *testing.T) {
 
 func TestStartShowChangesNothing(t *testing.T) {
 	f := newSpinoffFixture(t)
-	if err := f.show("search"); err != nil {
+	if err := f.show("search", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{startPrompt("search"), "bay start search", "the record of search"} {

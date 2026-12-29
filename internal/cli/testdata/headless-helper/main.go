@@ -138,7 +138,7 @@ func fixtureCodex(dir string, args []string) error {
 	if !slices.Equal(args[resultIndex+1:], suffix) {
 		return fmt.Errorf("unexpected model or prompt %q", args)
 	}
-	for _, key := range []string{"TMUX", "TMUX_PANE"} {
+	for _, key := range []string{"TMUX", "TMUX_PANE", "ANTIGRAVITY_CONVERSATION_ID"} {
 		if _, ok := os.LookupEnv(key); ok {
 			return fmt.Errorf("%s was inherited", key)
 		}

@@ -197,7 +197,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			return err
 		}
 		if opts.Account == "" && !opts.Resume && opts.carry == nil && opts.move == nil {
-			agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback, opts.Prompt != "")
+			agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback && !e.Config.OwnFallbacks(agent), opts.Prompt != "")
 		}
 	}
 	m, err := e.LoadManifest()
@@ -361,8 +361,13 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		launchArgs = nil
 	}
 
+	prompt := opts.Prompt
+	if opts.carry == nil {
+		prompt = e.WithHelpers(prompt, agent)
+	}
+
 	// Launch the surface process.
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, opts.Account, cmd, cwd, agentArgs, launchArgs, opts.Prompt, opts.Resume)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, opts.Account, cmd, cwd, agentArgs, launchArgs, prompt, opts.Resume)
 	if err != nil {
 		rollbackSurface()
 		return err

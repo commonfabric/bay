@@ -73,6 +73,9 @@ func (codexAdapter) startArgs(r *Record) ([]string, error) {
 	if r.Model != "" {
 		args = append(args, "-m", r.Model)
 	}
+	if r.Effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+r.Effort)
+	}
 	return append(args, "-"), nil
 }
 
@@ -105,8 +108,18 @@ func (codexAdapter) conversationID(line []byte) string {
 	return ""
 }
 
+// ModelLabel says which model the round runs, as its agent's name when it has
+// one, and "" for the program's own choice.
+func (r Record) ModelLabel() string {
+	if r.Agent != "" {
+		return r.Agent
+	}
+	return r.Model
+}
+
 // sessionEnv lists the variables by which a pane or a Claude Code
 // session tells its child processes about itself. A round is neither's.
+// programEnv also leaves out Antigravity's, which begin ANTIGRAVITY_.
 var sessionEnv = []string{
 	"TMUX", "TMUX_PANE",
 	"CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
@@ -121,7 +134,7 @@ func programEnv(role string) []string {
 	}
 	return slices.DeleteFunc(base, func(item string) bool {
 		name, _, _ := strings.Cut(item, "=")
-		return slices.Contains(sessionEnv, name)
+		return slices.Contains(sessionEnv, name) || strings.HasPrefix(name, "ANTIGRAVITY_")
 	})
 }
 
@@ -173,6 +186,9 @@ func (claudeAdapter) startArgs(r *Record) ([]string, error) {
 		"--settings", `{"disableAllHooks":true}`, "--disallowedTools", "mcp__*"}
 	if r.Model != "" {
 		args = append(args, "--model", r.Model)
+	}
+	if r.Effort != "" {
+		args = append(args, "--effort", r.Effort)
 	}
 	return args, nil
 }

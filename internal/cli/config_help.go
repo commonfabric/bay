@@ -56,6 +56,22 @@ MODEL PROFILES
   ["--model", "opus"] for plain opus), replace it by setting command
   or extends, or remove it with disabled = true.
 
+COMBINATIONS OF MODELS
+
+  An agent can direct helpers, which work in headless rounds. The roles
+  are implement (Codex only) and review (Codex or Claude). Each role
+  lists agents in order of preference; the next is used when the login
+  of the one before is nearly full:
+
+  [agents.neon-astra]
+  extends = "antigravity"
+  launch_args = ["--model", "gemini-4-neon-high"]
+  helpers = { implement = ["astra"], review = ["opus"] }
+  fallback_agents = ["opus"]      # takes this agent's own place
+
+  Without fallback_agents of its own, an agent with helpers is never
+  replaced. 'bay start <item> --agent neon-astra' starts it.
+
 CUSTOM EDITORS (optional)
 
   Set default_editor to any command on your PATH. Built-in editors

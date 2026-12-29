@@ -1,8 +1,8 @@
 # Combinations of models: two designs
 
-Written 2026-12-22 for the docket item model-combinations. Nothing here is
-built. Mike chose Design A on 2026-12-28 (q1). Still open: what happens when
-one model's quota runs out (q3), and which item builds it (q4).
+Written 2026-12-22 for the docket item model-combinations. Mike chose
+Design A on 2026-12-28 (q1 to q4). Step 1 of its build is in the same PR as
+this document.
 
 ## Purpose
 
@@ -82,7 +82,7 @@ launch_args = ["-m", "gpt-6.3-astra"]
 [agents.neon-astra]
 extends = "antigravity"
 launch_args = ["--model", "gemini-4-neon-high"]
-helpers = { implement = "astra" }
+helpers = { implement = ["astra"] }
 ```
 
 Every place that takes an agent's name then takes a combination. Bay already
@@ -131,12 +131,18 @@ instruction that bay adds says this.
 A round that names no model gets the combination's helper. The division of work is an instruction: the lead could still write
 code itself. The rounds and commits show whether it did.
 
-### Quota and logins (proposed, q3)
+### Quota and logins (decided, q3)
 
 - Bay chooses among logins of the same program as it does now.
-- A combination names its models on purpose, so bay does not replace either
-  one with another program without Mike. This changes `bay quota plan` and
-  `bay sf move`, which can move work to another program.
+- What happens when a model's quota runs out is the user's choice, made for
+  each model where the combination is defined. A role's helpers are a list,
+  in order of preference. The lead has its own `fallback_agents`.
+- With no fallback given, bay does not replace a model: the lead's program
+  stays, and a round is refused with the reset time. `bay quota plan` and
+  `bay sf move` follow the lead's own list too.
+- Bay reads quota for each login, not for each model, and only Codex can
+  implement in a round. So a fallback for the implementer helps only when
+  another program can implement, which is not built.
 - Work on both sides spends quota: Neon's on Antigravity, Astra's on Codex.
 
 ### What is recorded
@@ -150,7 +156,7 @@ one combination is better, because the items differ.
 
 1. Named agents in rounds, the `helpers` field, the added instruction, the
    model in the list, the starting conversation of an `agy` or Codex lead, and
-   the quota rule. This is enough to try the example on a real item.
+   the fallbacks. This is enough to try the example on a real item.
 2. Corrections to the same round: `bay agent --headless --continue r12
    --brief fix.md`, in the same clone and conversation. The paused item
    headless-agents owns follow-ups and waits for bay's messages between

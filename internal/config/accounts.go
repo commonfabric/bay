@@ -42,6 +42,17 @@ var programDefaultFolders = map[string]string{
 	"antigravity": "~/.gemini/antigravity-cli",
 }
 
+// ProgramFolder is the login folder that program uses when it is started
+// with the variables that getenv reads.
+func ProgramFolder(program string, getenv func(string) string) string {
+	if own, ok := accountPrograms[program]; ok {
+		if dir := getenv(own.envVar); dir != "" {
+			return filepath.Clean(ExpandPath(dir))
+		}
+	}
+	return ProgramDefaultFolder(program)
+}
+
 // AgentProgram is the program an agent runs, as accounts and quota name
 // it: "claude", "codex", "antigravity" (for agy), or the base name of its
 // command. It is empty for an agent that is not known or configured.
