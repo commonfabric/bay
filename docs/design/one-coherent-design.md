@@ -379,16 +379,18 @@ In docket's data folder:
 | `items/<id>/record.md` | Purpose, State, History, Handoff | docket |
 | `items/<id>/sessions.jsonl` | The agent conversations that worked on the item: program, login, conversation id, start and end | docket |
 | `items/<id>/sent-reports.jsonl` | The reports the item has sent | docket |
-| `items/<id>/tabs/<tab>.json` | One open tab: its name, directory, worktree (repository, branch, PR, merged), and its panes with their programs, logins, states and order | bay |
+| `items/<id>/tabs/<tab>.json` | One open tab: its name, directory, worktree (repository, branch, PR, merged), and its panes with their programs, logins, states and order. Until step 3 also the bay's role | bay |
 | `items/<id>/tabs/closed.json` | The item's closed tabs, in the order they closed | bay |
 
 In bay's data folder, for this computer only:
 
 | File | What it holds |
 |---|---|
-| `record/whole.json` | This record's own id, and where docket's items folder is |
+| `record/whole.json` | This record's own id, where docket's items folder is, and the order of the docks. Until bay stops writing descriptions, also the health of the program that writes them |
 | `record/docks/<dock>/dock.json` | The checkout's place, the worktree folder, the default agent and the order of the open bays. From step 3 this is an entry in the list of repositories, and the order of tabs is kept in the item |
 | `record/docks/<dock>/state.json` | tmux ids, process ids, times of the last checks, setup steps. From step 3 there is one such file for the computer |
+| `record/docks/<dock>/bays/<id>.json` | A bay with no item. Until step 3 |
+| `record/docks/<dock>/closed.json` | Closed bays. After step 2, only those whose item docket does not have |
 | `record/locks/`, `running/` | The locks, and the list of what runs in each pane |
 
 "docket" and "bay" in the first table are the two programs of today. After step
@@ -403,24 +405,46 @@ Rules:
   or a directory takes a number from the same counter. A bay with an id below
   1001, which is unique only within its dock, gets a new number for its file and
   keeps its directory.
-- A tab's file keeps the address the tab had as a bay, such as `labs/b3`, in a
-  field `was`. A command that is given the old address finds the tab.
+- When step 3 renames a tab's file, it writes the address the tab had as a bay,
+  such as `labs/b3`, in a field `was`. A command that is given the old address
+  finds the tab.
 - Each tab's file gives the id of the computer's record it belongs to. Bay
-  ignores a tab that belongs to another record, and never changes it. So a trial
-  on a copy of the data cannot touch the live tabs, and a computer can hold
-  read-only copies of another computer's items.
+  ignores a tab that belongs to another record, and never changes it. So a
+  computer can hold read-only copies of another computer's items.
+- `whole.json` gives the place of docket's items folder relative to bay's
+  record. So a trial on a copy cannot touch the live tabs: a copy of both
+  folders side by side uses its own items, and a copy of bay's folder alone
+  stops with an error. The record's id does not give this protection, because a
+  copy has the same id.
 - A bay with no item keeps its file in bay's own record until step 3, which
   gives it an item. On 2026-12-29 there were four.
 - Closed bays move into their items' folders as the second part of step 2. The
   ones whose item docket does not have stay where they are.
-- The move into item folders runs by itself at the first command after the
-  install, once no older bay runs. It is checked in memory first, and the old
-  record is kept beside the new one. The record moved out of `manifest.json` in
-  the same way on 2026-12-20. No command moves it back.
 - Reading the record must not become slower in a way that the list or the
-  monitor shows. A first build of the move took 126 ms to read what took 28 ms
-  before (one run, on a busy machine, with 462 item folders). It is not
-  installed until that is repaired.
+  monitor shows. Measured on 2026-12-29 by the one-record-per-item session, on
+  three copies with 60 reads each, on a busy machine: the fastest read took 3.1
+  to 3.4 ms before the move and 11.8 to 14.7 ms after it. The median was 4.1 to
+  10.9 ms before and 14.4 to 38.5 ms after. The move is not installed until this
+  is repaired. The two places to repair are reading each `item.json` for the
+  item's name, and decoding each tab's file twice. Neither repair has been
+  tried.
+
+### The move into item folders runs by itself and has no undo command
+
+In step 2, the first bay command after the install moves the live record. Nobody
+is asked at that moment.
+
+- It waits until no older bay program runs. An older program then stops with
+  the message "install a newer bay".
+- It builds the new files in memory, compares them with the present record, and
+  stops at any difference.
+- It keeps the old record as one file beside the new one.
+- No command moves the data back. Going back means restoring that file by hand,
+  which loses every change made since the move.
+
+The record moved out of `manifest.json` in the same way on 2026-12-20. The
+reason is that no session then works on a record that has not moved. This is a
+different move from `docket migrate` in step 3, which Mike starts and can undo.
 
 ## Moving today's bays, docks and tmux sessions (proposed)
 
