@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 const standInEnv = "BAY_TEST_MONITOR_STAND_IN" // the mode, then the directory
@@ -37,7 +39,7 @@ func TestMonitorStandIn(t *testing.T) {
 		t.Skip("child process only")
 	}
 	pidPath := filepath.Join(dir, "monitor.pid")
-	m := New(nil, "", "", pidPath, 3600)
+	m := New(panes.Tmux(nil), "", "", pidPath, 3600)
 	if mode == "unlocked" {
 		status := RuntimeStatus{Schema: runtimeStatusSchema, PID: os.Getpid(), Version: "main", StartedAt: time.Now()}
 		if err := WriteRuntimeStatusAtomic(StatusPathFor(pidPath), status); err != nil {
@@ -145,7 +147,7 @@ func (s *standIn) exited(within time.Duration) bool {
 // exits, as a monitor does whose starter is still running.
 func TestStop_WaitsForTheMonitorToExitAndNotForItsReaping(t *testing.T) {
 	s := startStandIn(t, "exits")
-	m := New(nil, "", "", s.pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", s.pidPath, 1)
 	start := time.Now()
 	if err := m.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
@@ -169,7 +171,7 @@ func TestStop_KeepsThePIDFileOfAMonitorThatDoesNotExit(t *testing.T) {
 	StopWait = 200 * time.Millisecond
 	t.Cleanup(func() { StopWait = old })
 	s := startStandIn(t, "ignores")
-	m := New(nil, "", "", s.pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", s.pidPath, 1)
 	if err := m.Stop(); err == nil {
 		t.Fatal("Stop returned no error for a monitor that kept running")
 	}
@@ -183,7 +185,7 @@ func TestStop_KeepsThePIDFileOfAMonitorThatDoesNotExit(t *testing.T) {
 
 func TestStop_LeavesThePIDFileOfAMonitorStartedMeanwhile(t *testing.T) {
 	s := startStandIn(t, "replaces")
-	m := New(nil, "", "", s.pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", s.pidPath, 1)
 	if err := m.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
@@ -197,7 +199,7 @@ func TestStop_LeavesThePIDFileOfAMonitorStartedMeanwhile(t *testing.T) {
 // signals it and waits for it to exit.
 func TestStop_StopsAMonitorThatHoldsNoLock(t *testing.T) {
 	s := startStandIn(t, "unlocked")
-	m := New(nil, "", "", s.pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", s.pidPath, 1)
 	if running, pid, _ := m.Status(); !running || pid != s.cmd.Process.Pid {
 		t.Fatalf("Status = %v, %d; want running, %d", running, pid, s.cmd.Process.Pid)
 	}
@@ -252,7 +254,7 @@ func TestRunning_CountsALiveProcessThatBothFilesName(t *testing.T) {
 		t.Error("not running with both files naming a live process and no lock file")
 	}
 	// A lock file that is free changes nothing.
-	m := New(nil, "", "", pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", pidPath, 1)
 	if err := m.Lock(0); err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +288,7 @@ func TestStop_LeavesAProcessThatWasGivenADeadMonitorsPID(t *testing.T) {
 	if Running(pidPath) {
 		t.Error("a process that started after the monitor is taken for it")
 	}
-	m := New(nil, "", "", pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", pidPath, 1)
 	if err := m.Stop(); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("Stop: %v, want ErrNotRunning", err)
 	}
@@ -331,7 +333,7 @@ func TestStop_SignalsNothingWhenNoMonitorHoldsTheLock(t *testing.T) {
 	if err := WritePIDFile(pidPath, other.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
-	m := New(nil, "", "", pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", pidPath, 1)
 	if err := m.Stop(); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("Stop: %v, want ErrNotRunning", err)
 	}
@@ -349,7 +351,7 @@ func TestStop_ASecondStopEndsAMonitorThatIsStillCleaning(t *testing.T) {
 	StopWait = 300 * time.Millisecond
 	t.Cleanup(func() { StopWait = old })
 	s := startStandIn(t, "cleans")
-	m := New(nil, "", "", s.pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", s.pidPath, 1)
 	if err := m.Stop(); err == nil {
 		t.Fatal("the first Stop returned no error for a monitor still cleaning")
 	}
@@ -371,7 +373,7 @@ func TestLock_IsTakenAgainAfterAnExec(t *testing.T) {
 	if pid, _ := ReadPIDFile(s.pidPath); pid != s.cmd.Process.Pid {
 		t.Errorf("PID file names %d, want %d", pid, s.cmd.Process.Pid)
 	}
-	m := New(nil, "", "", s.pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", s.pidPath, 1)
 	if err := m.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
@@ -407,7 +409,7 @@ func TestRunning_IsWhetherTheLockIsHeld(t *testing.T) {
 	if Running(pidPath) {
 		t.Error("running with no lock file")
 	}
-	m := New(nil, "", "", pidPath, 1)
+	m := New(panes.Tmux(nil), "", "", pidPath, 1)
 	if err := m.Lock(0); err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +434,7 @@ func TestCancelOnSignal_CancelsAtTheFirstAndExitsAtTheSecond(t *testing.T) {
 	if err := WriteRuntimeStatusAtomic(statusPath, own); err != nil {
 		t.Fatal(err)
 	}
-	m := New(nil, "", "", "", 1)
+	m := New(panes.Tmux(nil), "", "", "", 1)
 	m.SetRuntimeStatus(statusPath, "v1")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -495,7 +497,7 @@ func runUntilStatusWritten(t *testing.T, m *Monitor, statusPath string) (stop fu
 
 func TestRun_RemovesItsOwnRuntimeStatusOnExit(t *testing.T) {
 	statusPath := filepath.Join(t.TempDir(), "monitor-status.json")
-	m := New(nil, "", "", "", 3600)
+	m := New(panes.Tmux(nil), "", "", "", 3600)
 	m.SetRuntimeStatus(statusPath, "v1")
 	stop := runUntilStatusWritten(t, m, statusPath)
 	_ = stop()
@@ -506,7 +508,7 @@ func TestRun_RemovesItsOwnRuntimeStatusOnExit(t *testing.T) {
 
 func TestRun_LeavesAnotherMonitorsRuntimeStatus(t *testing.T) {
 	statusPath := filepath.Join(t.TempDir(), "monitor-status.json")
-	m := New(nil, "", "", "", 3600)
+	m := New(panes.Tmux(nil), "", "", "", 3600)
 	m.SetRuntimeStatus(statusPath, "v1")
 	stop := runUntilStatusWritten(t, m, statusPath)
 	// A monitor started after this one writes its own status.
@@ -525,7 +527,7 @@ func TestRun_LeavesAnotherMonitorsRuntimeStatus(t *testing.T) {
 }
 
 func TestRun_FinishesARunningCleanupBeforeItReturns(t *testing.T) {
-	m := New(nil, "", "", "", 3600)
+	m := New(panes.Tmux(nil), "", "", "", 3600)
 	release := make(chan struct{})
 	sawStop := false
 	m.SetCleanup(func() { <-release; sawStop = m.Stopping() })
@@ -552,11 +554,11 @@ func TestRun_FinishesARunningCleanupBeforeItReturns(t *testing.T) {
 
 func TestLock_OneMonitorHoldsItAtATime(t *testing.T) {
 	pidPath := filepath.Join(t.TempDir(), "data", "monitor.pid")
-	first := New(nil, "", "", pidPath, 1)
+	first := New(panes.Tmux(nil), "", "", pidPath, 1)
 	if err := first.Lock(0); err != nil {
 		t.Fatalf("first Lock: %v", err)
 	}
-	second := New(nil, "", "", pidPath, 1)
+	second := New(panes.Tmux(nil), "", "", pidPath, 1)
 	if err := second.Lock(100 * time.Millisecond); !errors.Is(err, ErrAnotherMonitor) {
 		t.Fatalf("second Lock while the first holds it: %v, want ErrAnotherMonitor", err)
 	}
@@ -572,7 +574,7 @@ func TestLock_OneMonitorHoldsItAtATime(t *testing.T) {
 }
 
 func TestLockPathBesidePIDFile(t *testing.T) {
-	m := New(nil, "", "", "/data/bay/monitor.pid", 1)
+	m := New(panes.Tmux(nil), "", "", "/data/bay/monitor.pid", 1)
 	if got, want := m.LockPath(), "/data/bay/monitor.lock"; got != want {
 		t.Errorf("LockPath() = %q, want %q", got, want)
 	}

@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 func write(t *testing.T, path, text string) {
@@ -183,13 +183,13 @@ func TestBayNew_RefusesAnIDInUse(t *testing.T) {
 	eng, dir := testEngine(t)
 	ext := filepath.Join(dir, "plain")
 	os.MkdirAll(ext, 0o755)
-	mock := eng.Tmux.(*tmux.Mock)
-	eng.Tmux = windowHook{mock, func() {
+	mock := mockOf(eng)
+	eng.Panes = panes.Tmux(windowHook{mock, func() {
 		manifest.LockedUpdate(eng.manifestPath, func(m *manifest.Manifest) error {
 			m.Docks[0].Bays = append(m.Docks[0].Bays, manifest.Bay{ID: "b1001", Name: "old"})
 			return nil
 		})
-	}}
+	}})
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true, Dir: ext}); err == nil || !strings.Contains(err.Error(), "b1001") {
 		t.Errorf("err = %v, want a refusal of b1001", err)
 	}
@@ -297,13 +297,13 @@ func TestReserveBayID_FailedWrite(t *testing.T) {
 // The bay is not added after its number is stored: the number is skipped.
 func TestBayNew_FailureAfterReserving(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	old := eng.manifestPath
-	eng.Tmux = windowHook{mock, func() { eng.manifestPath = filepath.Join(old, "gone") }}
+	eng.Panes = panes.Tmux(windowHook{mock, func() { eng.manifestPath = filepath.Join(old, "gone") }})
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err == nil {
 		t.Fatal("expected a failure")
 	}
-	eng.manifestPath, eng.Tmux = old, mock
+	eng.manifestPath, eng.Panes = old, panes.Tmux(mock)
 	if id := reserve(t, eng); id != "b1002" {
 		t.Errorf("got %s, want b1002", id)
 	}

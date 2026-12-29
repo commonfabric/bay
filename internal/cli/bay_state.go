@@ -115,7 +115,7 @@ func resolveStateTarget(eng *engine.Engine, target, dockFlag string) (dock, bay 
 	if err != nil || target != "self" {
 		return dock, bay, pane, err
 	}
-	current, paneErr := eng.Tmux.CurrentPane()
+	current, paneErr := eng.Panes.CurrentPane()
 	if paneErr != nil {
 		return dock, bay, pane, nil
 	}

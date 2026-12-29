@@ -14,8 +14,8 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/monitor"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
-	"github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 )
 
@@ -240,29 +240,29 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 // failing to resolve the dock, and this is the line that tells the two
 // apart.
 func checkSessionMarker(eng *engine.Engine, dock *manifest.Dock, w io.Writer) bool {
-	exists, err := eng.Tmux.HasSession(dock.Name)
+	exists, err := eng.Panes.HasGroup(dock.Name)
 	if err == nil && !exists {
 		return true
 	}
 	marker := ""
 	if err == nil {
-		marker, err = eng.Tmux.GetSessionOption(dock.Name, tmux.SessionIDOption)
+		marker, err = eng.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
 	}
 	if err != nil {
 		fmt.Fprintf(w, "[WARN] dock %q: tmux did not answer when asked for the session's %s (%v); bay refuses to close panes there until it answers\n",
-			dock.Name, tmux.SessionIDOption, err)
+			dock.Name, panes.GroupIDMarker, err)
 		return false
 	}
 	if marker != "" && marker != dock.SessionID {
 		fmt.Fprintf(w, "[WARN] dock %q: tmux session is not the one bay recorded (its %s differs): tmux was restarted, or a recovery did not finish. Bay closes, splits and renames only the panes it can show to be its own; run `bay recover`\n",
-			dock.Name, tmux.SessionIDOption)
+			dock.Name, panes.GroupIDMarker)
 		return false
 	}
 	if marker != "" {
 		return true
 	}
 	fmt.Fprintf(w, "[WARN] dock %q: tmux session not tagged %s — bay's command keys are dead there (navigation keys still work); run `bay recover`\n",
-		dock.Name, tmux.SessionIDOption)
+		dock.Name, panes.GroupIDMarker)
 	return false
 }
 

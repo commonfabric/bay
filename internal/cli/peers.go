@@ -85,7 +85,7 @@ func runPeers(eng *engine.Engine, sys occupant.System, dockFilter string, warn i
 	if err != nil {
 		return nil, err
 	}
-	selfPane, _ := eng.Tmux.CurrentPaneID()
+	selfPane, _ := eng.Panes.CurrentPaneID()
 
 	// Pass 1: find each surface's Claude process. Pass 2 describes them
 	// all against one batched socket lookup.

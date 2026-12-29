@@ -6,18 +6,10 @@ import (
 	"fmt"
 
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 const placeholderName = "~"
-
-// sessionIDOption is the tmux session-scoped user option that bay sets
-// on every session it manages. Its value is the same UUID stored in
-// the matching Dock.SessionID. The two together let SyncAll detect a
-// tmux server restart that left a same-named session in its wake, and
-// bay's keybindings read the same marker to tell a session they should
-// fire in from one they should keep out of.
-const sessionIDOption = tmux.SessionIDOption
 
 // newSessionID generates a fresh session identity. var (not const-fn)
 // so tests can swap in deterministic IDs.
@@ -43,24 +35,24 @@ var newSessionID = func() string {
 //
 // Returns the UUID that the session's marker now holds.
 func (e *Engine) ensureSession(name, expectedSessionID string) (string, error) {
-	exists, err := e.Tmux.HasSession(name)
+	exists, err := e.Panes.HasGroup(name)
 	if err != nil {
 		return "", fmt.Errorf("checking tmux session: %w", err)
 	}
 	if !exists {
-		if err := e.Tmux.NewSession(name); err != nil {
+		if err := e.Panes.NewGroup(name); err != nil {
 			return "", fmt.Errorf("creating tmux session: %w", err)
 		}
 		// Tag the default window as a placeholder.
-		windows, err := e.Tmux.ListWindows(name)
+		windows, err := e.Panes.ListTabs(name)
 		if err == nil && len(windows) > 0 {
-			_ = e.Tmux.SetWindowOption(windows[0].ID, "@bay-placeholder", "1")
-			_ = e.Tmux.RenameWindow(windows[0].ID, placeholderName)
+			_ = e.Panes.SetMarker(panes.OnTab(windows[0].ID), panes.PlaceholderMarker, "1")
+			_ = e.Panes.RenameTab(windows[0].ID, placeholderName)
 		}
 		return e.tagSession(name)
 	}
 
-	marker, err := e.Tmux.GetSessionOption(name, sessionIDOption)
+	marker, err := e.Panes.Marker(panes.OnGroup(name), panes.GroupIDMarker)
 	if err != nil {
 		return "", fmt.Errorf("reading the tmux session's marker: %w", err)
 	}
@@ -86,7 +78,7 @@ func (e *Engine) ensureSession(name, expectedSessionID string) (string, error) {
 // that needs to (re-)tag.
 func (e *Engine) tagSession(name string) (string, error) {
 	id := newSessionID()
-	if err := e.Tmux.SetSessionOption(name, sessionIDOption, id); err != nil {
+	if err := e.Panes.SetMarker(panes.OnGroup(name), panes.GroupIDMarker, id); err != nil {
 		return "", fmt.Errorf("tagging tmux session: %w", err)
 	}
 	return id, nil
@@ -109,20 +101,20 @@ func (e *Engine) tagSession(name string) (string, error) {
 // Returns (id, sessionCreated, err). When the session already
 // existed, id echoes expectedSessionID and sessionCreated is false.
 func (e *Engine) ensureSessionForBay(name, expectedSessionID string) (string, bool, error) {
-	exists, err := e.Tmux.HasSession(name)
+	exists, err := e.Panes.HasGroup(name)
 	if err != nil {
 		return "", false, fmt.Errorf("checking tmux session: %w", err)
 	}
 	if exists {
 		return expectedSessionID, false, nil
 	}
-	if err := e.Tmux.NewSession(name); err != nil {
+	if err := e.Panes.NewGroup(name); err != nil {
 		return "", false, fmt.Errorf("creating tmux session: %w", err)
 	}
-	windows, lerr := e.Tmux.ListWindows(name)
+	windows, lerr := e.Panes.ListTabs(name)
 	if lerr == nil && len(windows) > 0 {
-		_ = e.Tmux.SetWindowOption(windows[0].ID, "@bay-placeholder", "1")
-		_ = e.Tmux.RenameWindow(windows[0].ID, placeholderName)
+		_ = e.Panes.SetMarker(panes.OnTab(windows[0].ID), panes.PlaceholderMarker, "1")
+		_ = e.Panes.RenameTab(windows[0].ID, placeholderName)
 	}
 	id, err := e.tagSession(name)
 	if err != nil {
@@ -191,27 +183,27 @@ func invalidateRecordedTmuxAttrs(dock *manifest.Dock) {
 // A placeholder is unused if cursor_y <= 1 (no commands have been run).
 // Called after creating a real window, so the session won't be empty.
 func (e *Engine) cleanPlaceholders(session string) {
-	windows, err := e.Tmux.ListWindows(session)
+	windows, err := e.Panes.ListTabs(session)
 	if err != nil {
 		return
 	}
 	for _, win := range windows {
-		val, err := e.Tmux.GetWindowOption(win.ID, "@bay-placeholder")
+		val, err := e.Panes.Marker(panes.OnTab(win.ID), panes.PlaceholderMarker)
 		if err != nil || val != "1" {
 			continue
 		}
 		// Check if the placeholder has been used
-		panes, err := e.Tmux.ListPanes(win.ID)
+		panes, err := e.Panes.ListPanes(win.ID)
 		if err != nil || len(panes) == 0 {
-			_ = e.Tmux.KillWindow(win.ID)
+			_ = e.Panes.CloseTab(win.ID)
 			continue
 		}
-		cursorY, err := e.Tmux.GetPaneCursorY(panes[0].ID)
+		cursorY, err := e.Panes.CursorRow(panes[0].ID)
 		if err != nil {
 			continue // can't determine, leave it
 		}
 		if cursorY <= 1 {
-			_ = e.Tmux.KillWindow(win.ID)
+			_ = e.Panes.CloseTab(win.ID)
 		}
 		// If cursor has moved, the user is using it — leave it alone
 	}
@@ -220,7 +212,7 @@ func (e *Engine) cleanPlaceholders(session string) {
 // ensurePlaceholderIfLastWindow checks if killing windowID would leave the
 // session empty, and if so, creates a placeholder first.
 func (e *Engine) ensurePlaceholderIfLastWindow(session, windowID string) {
-	windows, err := e.Tmux.ListWindows(session)
+	windows, err := e.Panes.ListTabs(session)
 	if err != nil {
 		return
 	}
@@ -230,7 +222,7 @@ func (e *Engine) ensurePlaceholderIfLastWindow(session, windowID string) {
 		if win.ID == windowID {
 			continue
 		}
-		val, _ := e.Tmux.GetWindowOption(win.ID, "@bay-placeholder")
+		val, _ := e.Panes.Marker(panes.OnTab(win.ID), panes.PlaceholderMarker)
 		if val != "1" {
 			remaining++
 		}
@@ -245,7 +237,7 @@ func (e *Engine) ensurePlaceholderIfLastWindow(session, windowID string) {
 // keepSessionWithout adds a placeholder to the session when windowID, which
 // is about to be killed, is its only window.
 func (e *Engine) keepSessionWithout(session, windowID string) {
-	windows, err := e.Tmux.ListWindows(session)
+	windows, err := e.Panes.ListTabs(session)
 	if err != nil {
 		return
 	}
@@ -259,17 +251,17 @@ func (e *Engine) keepSessionWithout(session, windowID string) {
 
 // addPlaceholder adds a placeholder window to the session.
 func (e *Engine) addPlaceholder(session string) {
-	phID, err := e.Tmux.NewWindow(session, placeholderName, "")
+	phID, err := e.Panes.OpenTab(session, placeholderName, "")
 	if err != nil {
 		return
 	}
-	_ = e.Tmux.SetWindowOption(phID, "@bay-placeholder", "1")
+	_ = e.Panes.SetMarker(panes.OnTab(phID), panes.PlaceholderMarker, "1")
 }
 
 // firstPane returns the first pane of a window. A window with no pane is an
 // error, because tmux takes an empty pane ID to mean the current pane.
 func (e *Engine) firstPane(windowID string) (string, error) {
-	panes, err := e.Tmux.ListPanes(windowID)
+	panes, err := e.Panes.ListPanes(windowID)
 	if err != nil {
 		return "", fmt.Errorf("listing the panes of the new window: %w", err)
 	}

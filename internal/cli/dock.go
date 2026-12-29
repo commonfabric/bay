@@ -173,7 +173,7 @@ func newDockLsCmd() *cobra.Command {
 					return fmt.Errorf("dock %q not found", args[0])
 				}
 				focus = ListFocus{Kind: FocusDock, Dock: dock.Name}
-			} else if sess, sessionErr := eng.Tmux.CurrentSession(); sessionErr == nil {
+			} else if sess, sessionErr := eng.Panes.CurrentGroup(); sessionErr == nil {
 				if dock := findDock(docks, sess); dock != nil {
 					focus = ListFocus{Kind: FocusDock, Dock: dock.Name}
 				}
@@ -223,7 +223,7 @@ func newDockShowCmd() *cobra.Command {
 			if len(args) > 0 {
 				name = args[0]
 			} else {
-				session, err := eng.Tmux.CurrentSession()
+				session, err := eng.Panes.CurrentGroup()
 				if err != nil {
 					return fmt.Errorf("not in a tmux session — pass a dock name")
 				}
@@ -257,7 +257,7 @@ func newDockShowCmd() *cobra.Command {
 			if terminal := eng.Config.ResolvedDockTerminal(name); terminal != "" {
 				rows = append(rows, showRow{"terminal", terminal})
 			}
-			exists, _ := eng.Tmux.HasSession(name)
+			exists, _ := eng.Panes.HasGroup(name)
 			if exists {
 				rows = append(rows, showRow{"session", "running"})
 			} else {
@@ -303,7 +303,7 @@ func newDockTreeCmd() *cobra.Command {
 			if len(args) > 0 {
 				dockName = args[0]
 			} else {
-				sess, tmuxErr := eng.Tmux.CurrentSession()
+				sess, tmuxErr := eng.Panes.CurrentGroup()
 				if tmuxErr != nil {
 					return fmt.Errorf("not in a tmux session — pass a dock name")
 				}

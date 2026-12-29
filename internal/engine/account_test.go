@@ -13,7 +13,6 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/quota"
-	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // accountEngine is a test engine with the account "second", a Claude
@@ -34,7 +33,7 @@ func respawnEnv(t *testing.T, eng *Engine, command string, from int) []string {
 	t.Helper()
 	var env []string
 	found := false
-	for _, c := range eng.Tmux.(*tmux.Mock).Calls[from:] {
+	for _, c := range mockOf(eng).Calls[from:] {
 		if c.Method == "RespawnPane" && len(c.Args) >= 3 && strings.Contains(c.Args[2], command) {
 			env, found = c.Args[3:], true
 		}
@@ -110,13 +109,13 @@ func TestLaunchEnv_AccountReplacesAgentEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+	for _, c := range mockOf(eng).Calls {
 		if c.Method == "RespawnPane" && len(c.Args) >= 3 && strings.HasPrefix(c.Args[2], "env -u CLAUDE_CONFIG_DIR claude") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("default login: no start began with env -u CLAUDE_CONFIG_DIR; calls=%+v", eng.Tmux.(*tmux.Mock).Calls)
+		t.Errorf("default login: no start began with env -u CLAUDE_CONFIG_DIR; calls=%+v", mockOf(eng).Calls)
 	}
 }
 
@@ -138,7 +137,7 @@ func TestSurfaceAdd_AccountAndRestore(t *testing.T) {
 	if err := eng.SurfaceClose("labs", bay.ID, "review", true); err != nil {
 		t.Fatal(err)
 	}
-	before := len(eng.Tmux.(*tmux.Mock).Calls)
+	before := len(mockOf(eng).Calls)
 	if _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +159,7 @@ func TestRecover_Account(t *testing.T) {
 	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	mock.Reset()
 	if _, err := eng.Recover(); err != nil {
 		t.Fatal(err)
@@ -188,7 +187,7 @@ func TestAccount_Refused(t *testing.T) {
 		{"no folder", BayNewOptions{Dock: "labs", Agent: "claude", Account: "gone"}, "its folder /nonexistent/bay-account does not exist"},
 		{"a shell", BayNewOptions{Dock: "labs", Shell: true, Account: "second"}, "an account is for an agent pane"},
 	} {
-		mock := eng.Tmux.(*tmux.Mock)
+		mock := mockOf(eng)
 		mock.Reset()
 		_, err := eng.BayNew(c.opts)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -290,13 +289,13 @@ func TestLoginArgsShareMemory(t *testing.T) {
 		t.Errorf("shared memory asked for login %q, want %q", gotLogin, dir)
 	}
 	found := false
-	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+	for _, c := range mockOf(eng).Calls {
 		if c.Method == "RespawnPane" && len(c.Args) >= 3 && strings.Contains(c.Args[2], `--settings '{"autoMemoryDirectory":"/main/projects/p/memory"}'`) {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("the agent was not started with the memory setting; calls=%+v", eng.Tmux.(*tmux.Mock).Calls)
+		t.Errorf("the agent was not started with the memory setting; calls=%+v", mockOf(eng).Calls)
 	}
 	if args := eng.loginArgs("claude", "", "/x"); args != nil {
 		t.Errorf("default login args = %v, want none", args)
@@ -462,7 +461,7 @@ func TestChooseAgentFallback_SingleConfiguredFallbackAccountKept(t *testing.T) {
 		t.Fatalf("fallback surface = agent %v account %q, want codex/cx", s.Agent, s.Account)
 	}
 	foundEnv := false
-	for _, c := range eng.Tmux.(*tmux.Mock).Calls {
+	for _, c := range mockOf(eng).Calls {
 		if c.Method != "RespawnPane" || len(c.Args) < 4 {
 			continue
 		}
@@ -473,6 +472,6 @@ func TestChooseAgentFallback_SingleConfiguredFallbackAccountKept(t *testing.T) {
 		}
 	}
 	if !foundEnv {
-		t.Errorf("fallback codex launch missing CODEX_HOME=%s; calls=%+v", codexWork, eng.Tmux.(*tmux.Mock).Calls)
+		t.Errorf("fallback codex launch missing CODEX_HOME=%s; calls=%+v", codexWork, mockOf(eng).Calls)
 	}
 }
