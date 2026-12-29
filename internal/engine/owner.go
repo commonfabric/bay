@@ -294,6 +294,22 @@ func SessionHolds(t panes.Host, dock *manifest.Dock) bool {
 	return sessionState(t, ownerOf(dock)) == idsHold
 }
 
+// DockSessionRuns reports whether dock's tmux session runs. A session that
+// has the dock's name and not the ID the dock's record has is another
+// session. A record without an ID is matched by name alone. An error means
+// that tmux did not answer.
+func DockSessionRuns(t panes.Host, dock *manifest.Dock) (bool, error) {
+	switch sessionState(t, ownerOf(dock)) {
+	case idsHold:
+		return true, nil
+	case idsUnanswered:
+		return false, fmt.Errorf("tmux did not answer whether the session %q runs", dock.Name)
+	case idsOfAnotherSession:
+		return dock.SessionID == "", nil
+	}
+	return false, nil
+}
+
 // OwnerOfBay returns the owner of the pane and window IDs recorded for the
 // bay.
 func OwnerOfBay(dock *manifest.Dock, bay *manifest.Bay) panes.Owner {

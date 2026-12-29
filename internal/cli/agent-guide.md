@@ -2122,9 +2122,16 @@ runs. `bay monitor stop` with no monitor running exits non-zero with
 `the monitor is not running`.
 
 The monitor exits by itself once tmux has reported no server for two
-minutes; the next bay command starts it again. A monitor, worker or
-popup that bay starts gets `--config <absolute path>` when the command
-that started it was given `--config`, so it reads the same config file.
+minutes, once none of its docks has had its tmux session for 10 minutes,
+or once its data directory was removed or replaced; the next bay command
+starts it again.
+
+In a trial or test that runs bay with a private `HOME` or `XDG_DATA_HOME`,
+set `BAY_NO_MONITOR_AUTOSTART=1`, or run `bay monitor stop` in it at the end.
+
+A monitor, worker or popup that bay starts gets `--config <absolute path>`
+when the command that started it was given `--config`, so it reads the
+same config file.
 
 The monitor started in the background never holds the caller's stdout,
 so capturing a bay command's output (`x=$(bay ls --json)`) returns when
