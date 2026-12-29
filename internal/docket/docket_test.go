@@ -2981,3 +2981,47 @@ not json
 		t.Errorf("got %d, %v; want 2", n, err)
 	}
 }
+
+func TestUnhandledReportsCountsReportsKeptInTheSendingItem(t *testing.T) {
+	dir := t.TempDir()
+	write := func(folder, file, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "items", folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "items", folder, file), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	area := Item{ID: "aaaa", Name: "tooling", Kind: "area", Folder: "aaaa"}
+	other := Item{ID: "dddd", Name: "other", Kind: "area", Folder: "dddd"}
+	// The area's own list: a report from before, handled; one not handled;
+	// a handled line before its report, which does not count; and the
+	// handling of alpha r1.
+	write("aaaa", "reports.jsonl", `{"event": "report", "id": "r1", "at": 1, "text": "a"}
+{"event": "handled", "id": "r1", "at": 2, "text": "done"}
+{"event": "report", "id": "r2", "at": 1, "text": "b"}
+{"event": "handled", "id": "r3", "at": 2, "text": "early"}
+{"event": "report", "id": "r3", "at": 3, "text": "c"}
+{"event": "handled", "id": "r1", "item": "bbbb", "at": 4, "text": "done"}
+`)
+	write("bbbb", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "x"}
+{"event": "report", "id": "r2", "to": "aaaa", "at": 3, "text": "y"}
+{"event": "report", "id": "r3", "to": "dddd", "at": 3, "text": "elsewhere"}
+`)
+	write("cccc", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "z"}
+not json
+{"event": "report", "id": "x2", "to": "aaaa", "at": 3, "text": "not a report number"}
+`)
+	// An item whose item.json cannot be read still sent its reports.
+	write("eeee", "item.json", "{")
+	write("eeee", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "w"}
+`)
+	// r2, r3, alpha r2, beta r1 and eeee r1.
+	if n, err := UnhandledReports(dir, area); n != 5 || err != nil {
+		t.Errorf("got %d, %v; want 5", n, err)
+	}
+	if n, err := UnhandledReports(dir, other); n != 1 || err != nil {
+		t.Errorf("other: got %d, %v; want 1", n, err)
+	}
+}
