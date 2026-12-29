@@ -106,6 +106,10 @@ func printRecoveryWarnings(warnings []string) {
 // started." on success and a warning on failure. ensureMonitor is the
 // quiet variant used by the auto-start hook.
 func startMonitor() {
+	if monitorAutostartOff() {
+		fmt.Printf("Monitor not started: %s is set.\n", noMonitorAutostartEnv)
+		return
+	}
 	mon, monErr := newMonitorWithConfig()
 	if monErr == nil {
 		running, _, _ := mon.Status()
