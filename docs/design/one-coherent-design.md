@@ -49,12 +49,30 @@ does not need a mode without items.
   the machine, and the exit of an agent. A tab with nothing running stays in
   the header; selecting it offers to resume its agent or open a shell.
 - The directory is a worktree, the item's notes folder, or another directory.
-- The header of tabs always shows, even for one tab.
+- The header of tabs always shows, even for one tab. See "The header of tabs".
 - Tabs are not rows in the item list.
 - The notes tab exists only when opened, and is easy to open.
 - An item with no tabs shows an "empty" tab that says how to open each kind.
   The status page shows only in status mode.
 - Pausing an item stops its agents and keeps its tabs.
+
+### The header of tabs (the look is proposed)
+
+The header is one row at the top of the right side, beside the list:
+
+    collection-naming   [labs]  labs-2 ▶  notes          fix-names  #494
+
+- It gives the item's name, then its tabs from left to right in their order. So
+  Option+h goes to the tab on the left, and Option+l to the tab on the right.
+  Option+[ and Option+] move the shown tab in the same directions.
+- The shown tab has a different background. The brackets stand for it here.
+- A tab in which an agent waits for Mike has the mark that the list uses.
+- The right end gives the branch and PR of the shown tab.
+- When the row is too narrow, the branch goes first, then the names of the other
+  tabs are cut short. `‹` and `›` say that there are more tabs on that side. The
+  shown tab's name always shows.
+- A click on a tab shows it.
+- The names of tabs are not in the list. The list shows items only.
 
 ## Keys
 
