@@ -346,6 +346,41 @@ func TestRemoveCloneRefusesACloneOutsideTheRoundsFolder(t *testing.T) {
 	}
 }
 
+func TestBringBackRefusesACloneOutsideTheRoundsFolder(t *testing.T) {
+	t.Parallel()
+	f := newImplementFixture(t, "implement-two")
+	parent, _ := f.initRepository()
+	f.git(f.repo, "branch", "implement/r1", parent)
+	r := f.finishImplement(false, "--model", "model-test")
+	f.git(f.repo, "branch", "-D", "implement/r1")
+	own := r.Clone
+
+	// The folder that the record names holds a whole clone, and a snapshot
+	// that a bring-back would tidy away.
+	elsewhere := filepath.Join(f.dir, "elsewhere")
+	if err := os.CopyFS(filepath.Join(elsewhere, "clone"), os.DirFS(own)); err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(elsewhere, "snapshot-1.git")
+	if err := os.Mkdir(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.Clone = filepath.Join(elsewhere, "clone")
+	f.writeLater(r)
+	f.run(f.command("agent", "bring-back", "r1"), "not in its own folder", false)
+	if _, err := os.Stat(left); err != nil {
+		t.Error(err)
+	}
+	f.checkAbsent(filepath.Join(elsewhere, "snapshot.git"))
+	if out := f.git(f.repo, "branch", "--list", "implement/r1"); out != "" {
+		t.Errorf("bring-back made %s", out)
+	}
+
+	r.Clone = own
+	f.writeLater(r)
+	f.run(f.command("agent", "bring-back", "r1"), "implement/r1\n", true)
+}
+
 func TestRemoveCloneSaysWhenAnotherCommandHoldsTheRound(t *testing.T) {
 	t.Parallel()
 	f := newImplementFixture(t, "implement-two")

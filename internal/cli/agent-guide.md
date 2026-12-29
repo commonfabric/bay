@@ -1772,7 +1772,7 @@ another worktree, or an incomplete Git log. It also refuses a
 `broken-off` round, whose agent may still be running, a clone it
 cannot check, and a `clone.removed` folder that no recorded removal made.
 Even with `--force` it refuses a round whose recorded clone is not in the
-round's own folder. Otherwise `--force` deletes without checking and loses that work: ask
+round's own folder, as `bring-back` does. Otherwise `--force` deletes without checking and loses that work: ask
 the person before you use it. A round awaiting its first
 record reads as `waiting` while its runner
 holds its lock or its folder is under 15 seconds old. After that it

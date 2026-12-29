@@ -92,11 +92,6 @@ func (s Store) RemoveClone(id string, force bool, ignorable func(Record) ([]stri
 		return 0, err
 	}
 	defer lock.Close()
-	// The lock covers this round's folder only, and every path that is
-	// checked and deleted comes from the recorded one.
-	if own := filepath.Join(dir, "clone"); r.Clone != own {
-		return 0, fmt.Errorf("round %s records its clone at %q, not in its own folder at %q, so nothing was removed", id, r.Clone, own)
-	}
 	if !r.CloneKept() {
 		return 0, fmt.Errorf("round %s has no clone", id)
 	}
