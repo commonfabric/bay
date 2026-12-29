@@ -6,9 +6,9 @@ Captured 2026-12-20, from discussion with Mike from 2026-12-17 to 2026-12-20
 the record's layout, moving today's bays, the effects elsewhere, and how each
 thing done today is done afterwards.
 
-Only step 1 of "Getting there" is built. "Decided" marks what Mike agreed to.
-"Proposed" marks what he has not ruled on by itself. The sections added on
-2026-12-29 are proposed unless they say otherwise.
+Mike approved the whole design on 2026-12-29 (q21). Only step 1 of "Getting
+there" is built. "Decided" marks what he chose by itself. "Approved" marks what
+he approved with the whole; a trial can still change it.
 
 ## Why
 
@@ -35,7 +35,7 @@ starts from an item and not from a worktree.
   sessions are there, and it moves whole and rarely. (Decided, q8, 2026-12-20:
   this keeps items small enough not to need two computers.)
 
-Docks and bays go away as concepts. (Proposed; follows from Mike's direction)
+Docks and bays go away as concepts. (Approved; follows from Mike's direction)
 A dock becomes an entry in the list of repositories. A bay becomes a tab.
 
 Every session, tab and worktree belongs to an item. There is no way to work
@@ -56,7 +56,7 @@ does not need a mode without items.
   The status page shows only in status mode.
 - Pausing an item stops its agents and keeps its tabs.
 
-### The header of tabs (the look is proposed)
+### The header of tabs (the look is approved, 2026-12-29)
 
 The header is one row at the top of the right side, beside the list:
 
@@ -78,7 +78,7 @@ The header is one row at the top of the right side, beside the list:
 
 Mike asked on 2026-12-29 for a pass over all keys, because some of today's
 commands belong to docks and bays and not to items (q20). This section is the
-result. "Decided" marks what he agreed to before; the rest is proposed.
+result. "Decided" marks what he agreed to before; the rest is approved with the whole.
 
 ### Rules
 
@@ -151,7 +151,7 @@ made: Option+a, Option+s or Option+e; Option+C; Option+c.
 
 The small letters change what is shown. The capitals move the keyboard between
 the panes on the screen. (Mike, q22, 2026-12-29, for j and k, and for the
-capitals H and L; the small h and l are proposed)
+capitals H and L; the small h and l were approved with the whole, q21)
 
 | | Left, right | Down, up |
 |---|---|---|
@@ -358,10 +358,10 @@ top to bottom, so there is one order, and one pair of keys moves through it.
 
 The prompt is filled in with the area's usual repository and a new branch named
 after the item, from the latest main. It also takes an existing branch or a PR
-number. (Proposed)
+number. (Approved)
 
 The prompt also says what opens in the tab: an agent when the item has no lead
-session, and a shell otherwise. Tab changes it. (Proposed)
+session, and a shell otherwise. Tab changes it. (Approved)
 
 ### Where worktrees go
 
@@ -395,16 +395,16 @@ folder name is seen only in a shell prompt, an editor's title and a path.
 
 A tab's name is its repository's name, such as `labs`. A second worktree of the
 same repository is asked for a name, and gets `labs-2` without one. The notes
-tab is `notes`. (Proposed)
+tab is `notes`. (Approved)
 
 After a merge, `docket tab tidy` puts the worktree back on the latest main and
-deletes the merged branch, as `bay tidy` does. (Proposed)
+deletes the merged branch, as `bay tidy` does. (Approved)
 
 An agent can add a worktree to its own item without asking, which adds a tab.
 It can remove one that is merged and holds nothing unsaved. Anything that would
 lose work needs Mike. (Decided)
 
-## Repositories (proposed)
+## Repositories (approved 2026-12-29)
 
 One list, separate from items and areas. Each entry has a name, the place of
 the checkout on each host, the place of its worktrees, its main branch and its
@@ -421,12 +421,12 @@ never deletes files.
 - Mike describes work to an area's or the overseer's session. It creates and
   places the item right away and tells him where. It asks only when it cannot
   tell whether the work belongs to an existing item. (That last condition is
-  proposed.)
+  approved.)
 - Creating an item starts a session only when chosen: start, or only note it.
 - Option+c and `i` create an item directly under an area, or beside an item that
-  is not an area. (Proposed)
+  is not an area. (Approved)
 
-### Creating an item in one step (proposed)
+### Creating an item in one step (approved 2026-12-29)
 
 Option+c works anywhere in the view, and `i` does the same in the list. It
 opens one line:
@@ -472,20 +472,20 @@ because `--title` marks it.
 - A half of the work that is big enough to need its own record becomes an item
   beneath. (Decided with q1)
 - The first agent started in an item is its lead. Mike can make another session
-  the lead. A helper is never promoted automatically. (Proposed)
+  the lead. A helper is never promoted automatically. (Approved)
 - Addresses: `item` is the item and its lead, `item:helper` a helper,
-  `item/tab` a tab. (Proposed) Today `item/agent` names a pane. So that both
+  `item/tab` a tab. (Approved) Today `item/agent` names a pane. So that both
   forms keep one meaning, tabs and panes share one set of names within an item,
   and `item/<name>` finds either. A role that a bay has today, as in
   `item:review`, becomes the name of the helper and of its tab.
 - An address does not name a computer. An item has one home computer, recorded
   in the item, so the program finds it. This replaces the `mini:` part that
-  run-items-on-another-computer.md adds to bay addresses. (Proposed)
+  run-items-on-another-computer.md adds to bay addresses. (Approved)
 - A session's state, such as `building` or `review`, is set with
   `docket state`. The item's mark is worked out from its sessions, as a bay's
-  is from its panes today. (Proposed)
+  is from its panes today. (Approved)
 - The item's title and its State take the place of a bay's description, and the
-  background job that writes descriptions ends. (Proposed)
+  background job that writes descriptions ends. (Approved)
 - A second agent opened with Option+a reads the item's record and is told that it
   is a helper. A separate key opens a blank agent. (Decided, q2, 2026-12-20)
 
@@ -503,10 +503,10 @@ because `--title` marks it.
   do. A setting keeps chosen ones, such as the overseer, always running.
   (Decided, q4, 2026-12-20)
 - A lead directs the leads of the items directly beneath, and reports to the
-  lead of the item above. The overseer is the lead of the top item. (Proposed)
+  lead of the item above. The overseer is the lead of the top item. (Approved)
   Its session is the one that the desk's row opens today.
 
-## Managing the work (proposed)
+## Managing the work (approved 2026-12-29)
 
 ### Seeing what runs now
 
@@ -571,7 +571,7 @@ the items directly beneath it, and each item reports up.
 - It is called by its item's name, not by a role.
 
 A lead of an ongoing item that has nothing to do stops 30 minutes after its last
-turn (Mike decided that it stops, q4; the time is proposed). It does not stop
+turn (Mike decided that it stops, q4; the time is approved with the whole). It does not stop
 while text waits in its input box or while a command it started still runs,
 other than `docket follow`. When something resumes it within an hour of its last
 turn, the same conversation continues. Later than that, a new session starts
@@ -699,7 +699,7 @@ The record moved out of `manifest.json` in the same way on 2026-12-20. The
 reason is that no session then works on a record that has not moved. This is a
 different move from `docket migrate` in step 3, which Mike starts and can undo.
 
-## Moving today's bays, docks and tmux sessions (proposed)
+## Moving today's bays, docks and tmux sessions (approved 2026-12-29)
 
 On 2026-12-29 there were 8 dock sessions in tmux with 128 windows and 132 panes,
 103 bays that name an item, and 4 that do not. No terminal was attached to a dock
@@ -809,7 +809,7 @@ changed. `docket at bay labs/b3`, `docket show labs/b3` and any command that
 takes a bay find the tab by its `was` field, also after the tab has closed.
 Where docket shows which bay asked a question, it shows the item and session.
 
-## What changes elsewhere (proposed)
+## What changes elsewhere (approved 2026-12-29)
 
 Both forms work from the day of the move until the old form is removed. The
 `bay` command stays as a second name for the program, and each old command does
@@ -848,7 +848,7 @@ there drafts it, and he approves it.
 | Items on another computer | `bay start --host`, and addresses such as `mini:loom:b100` | `docket start <item> --host mini` sets the item's home. Other commands find it from the item | With its own item |
 | The repository `commonfabric/bay` | | Renamed to `commonfabric/docket`. GitHub forwards the old address. Mike does the rename | 5 |
 
-## How each thing done today is done afterwards (proposed)
+## How each thing done today is done afterwards (approved 2026-12-29)
 
 ### For Mike, at the keyboard
 
