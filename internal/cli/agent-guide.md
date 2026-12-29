@@ -1372,7 +1372,8 @@ with `docket reports <area>`, and marks each one with
 `docket handled docket restart r2 "merged"`. A report made before reports
 were kept in the item that sends it, or docket's own report that a session
 was not started, has a number of the area's alone and is marked with
-`docket handled <area> <id> "<what was done>"`. An item's session tells its
+`docket handled <area> <area> <id> "<what was done>"`; the number alone also
+names it while no report an item sent to the area has the same number. An item's session tells its
 area about something that needs it, such as being ready for review or
 stalled, with `docket report <item> "<text>"`.
 
