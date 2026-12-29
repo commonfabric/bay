@@ -52,7 +52,8 @@ const PastList = "#{?#{==:#{client_session}," + ViewSession + "}," +
 	"#{W:#{P:#{?#{&&:#{pane_at_left},#{!=:#{window_zoomed_flag},1}},#{R: ,#{pane_width}} ,}}},}},}"
 
 // FormatText returns text that tmux draws as it is where it reads a
-// format, such as a popup's title. tmux reads # there as the start of a
+// format, such as a popup's title or the output of a status line's #()
+// command. tmux reads # there as the start of a
 // format. Where it draws the text, it halves a run of # twice, rounding
 // up, except a run directly before [, which it halves once. A run of #
 // is written four times as long, or twice as long before [. tmux shows

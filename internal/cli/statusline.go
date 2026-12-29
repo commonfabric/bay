@@ -35,6 +35,9 @@ The full field outputs label branch #PR status. Use --width to enable
 adaptive truncation (pass #{status-right-length} from tmux). Non-numeric
 width values are treated as 0 (full format, no truncation).
 
+tmux reads the output as a format, so each # is written so that tmux
+draws it as given: #42 is printed as ####42 and drawn as #42.
+
 Pass --window #{window_id} so each window gets its own #() cache entry
 in tmux; otherwise the status line can show stale data from a different
 window until the next status-interval tick.`,
@@ -102,9 +105,8 @@ window until the next status-interval tick.`,
 				return err
 			}
 
-			if out != "" {
-				fmt.Print(out)
-			}
+			// tmux reads a #() command's output as a format.
+			fmt.Fprint(cmd.OutOrStdout(), tmuxpkg.FormatText(out))
 			return nil
 		},
 	}
