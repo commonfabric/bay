@@ -135,13 +135,33 @@ number. (Proposed)
 The prompt also says what opens in the tab: an agent when the item has no lead
 session, and a shell otherwise. Tab changes it. (Proposed)
 
-The worktree's directory is `<repository>-worktrees/b<number>`, as now. The
-number comes from the same counter as today and is never given out again. The
-number is a directory name only: the list, the header and the commands show the
-tab's name. The directory is not named after the item, because an item can be
-renamed and a directory in use cannot. Claude Code files its conversations by
-directory, so a changed or reused directory name would lose a conversation or
-resume the wrong one. (Proposed; one-coherent-design-for-bay q10)
+### Where worktrees go
+
+Each repository has one worktree folder on each computer, such as
+`~/projects/labs-worktrees`. This continues today's arrangement: the folder is
+carried over from the dock to the repository's entry. All worktrees of that
+repository go there, whichever item they belong to.
+
+Inside it, each worktree has a folder of its own. These rules hold whatever the
+folder is called:
+
+- It never changes its name, also when the item is renamed or the tab moves to
+  another item. A running program's folder must not move, and Claude Code files
+  its conversations by folder. The tab's file holds the path.
+- A folder name is never given out twice. In a reused folder, an agent could
+  resume the conversation of the earlier work.
+- Two worktrees of one repository in one item are two folders side by side, each
+  with its own name.
+- Today's `b<number>` folders stay where they are, and their tabs hold those
+  paths.
+
+The proposed name is `b<number>`, as now, from the same counter as today, also
+for a second worktree of the same item. The number is only a folder name: the
+list, the header and the commands show the tab's name. The other choice is the
+item's name when the worktree is made, with `-2`, `-3` and so on for further
+ones. It can be read in a shell prompt, but it is wrong after a rename, and an
+item that starts without a name would keep a folder named `untitled-1`.
+(Proposed; one-coherent-design-for-bay q10)
 
 A tab's name is its repository's name, such as `labs`. A second worktree of the
 same repository is asked for a name, and gets `labs-2` without one. The notes
@@ -676,8 +696,8 @@ server, then `docket migrate --dry-run` on the real data.
   happens.
 - Asking which worktree to use each time an agent, shell or editor is opened:
   the tab that is shown already says it.
-- Naming a worktree's directory after its item: an item can be renamed, and
-  conversations are filed by directory.
+- Naming a worktree's folder by the item's fixed id: nobody can read it, and it
+  has no advantage over a number.
 - A separate priority field: the level, the order in the list and the share of
   the machine already say it, and a fourth value could contradict them.
 - Letting other programs read docket's files: the load gate broke in that way.
