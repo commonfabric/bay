@@ -131,11 +131,24 @@ made: Option+a, Option+s or Option+e; Option+C; Option+c.
 
 ### Keys that move
 
-- Option+h / Option+l: one step along the row list, tab 1, tab 2, ... (Decided)
-- Option+d: between the list and the tab last used, in one step from any tab.
-- Option+j / Option+k: move between items, as `j` and `k` do in the list.
-  Option+J / Option+K: move between panes. This is the reverse of today; see
-  "Which commands get the small letter". Mike is asked about it.
+The small letters change what is shown. The capitals move the keyboard between
+the panes on the screen. (Mike, q22, 2026-12-29, for j and k, and for the
+capitals H and L; the small h and l are proposed)
+
+| | Left, right | Down, up |
+|---|---|---|
+| Small: what is shown | Option+h, Option+l: the item's previous or next tab | Option+j, Option+k: the next or previous item, as `j` and `k` do in the list |
+| Capital: where the keyboard is | Option+H: to the list. Option+L: to the item | Option+J, Option+K: the pane below or above |
+
+- With a small letter the keyboard stays on the side where it is. So Mike can
+  look through items and their tabs from the list, or from a tab.
+- Option+H reaches the list in one press from any tab. In the first form of these
+  keys (decided 2026-12-17), Option+h went through each tab on the way.
+- At the first or last tab, Option+h and Option+l stay there and say so.
+- From the list, Option+J and Option+K go to the item's panes, as today's small
+  letters do.
+- Option+d: from the list to the item, or back. It does the same as Option+H and
+  Option+L without Shift, because this move is frequent. (As today)
 - Option+[ / Option+]: reorder tabs. (Decided) `[` and `]` in the list reorder
   items, as today.
 - Option+g and Option+/: go to the list and search, as `/` does.
@@ -248,14 +261,17 @@ shows what exists and not what was pressed.
 | Letter | Small | Capital | Changed? |
 |---|---|---|---|
 | c | A new item | A new tab in the item | Yes, from the first form of this section. New items are far more common than second worktrees, and Option+c stays "new work", as today |
-| j, k | Between items | Between panes | Yes, from today. Nearly every tab has one pane, so today's small letters mostly do nothing. It also makes Option+j do what `j` does |
+| j, k | Between items | Between panes | Yes, from today (Mike, q22). Nearly every tab has one pane, so today's small letters mostly do nothing. It also makes Option+j do what `j` does |
+| h, l | Between tabs | Between the list and the item | Yes, from today. The capitals follow j and k: Shift moves between the panes on the screen |
 | a | An agent that knows the item | A blank agent | No |
 | e | An editor on the tab | An editor on all worktrees | No |
 | w | Close the pane | Close the tab and its worktree | No. The capital removes more |
 | s | A shell | None | |
 
-In Mike's own tmux sessions, outside docket, Option+j and Option+k still move
-between panes.
+In Mike's own tmux sessions, outside docket, the keys stay as they are. Three of
+the four pairs agree with these: Option+h and Option+l change the window, and all
+the capitals move between panes. Only Option+j and Option+k differ: there they
+also move between panes.
 
 The program counts how often each key is used, by day, on this computer only, and
 keeps no other detail. `docket keys` prints the counts. After four weeks they show
@@ -269,7 +285,6 @@ whether a key has the wrong letter.
 | Option+o, b: a new bay with a chosen program | It makes an item, which Option+c does | Option+c, with Option+o in its line |
 | Option+S: a second window for a shell | A tab is one window | Option+s |
 | Option+/: a bay's description for a moment | An item's title is in the list | Option+? for the status page |
-| Option+H, Option+L: the pane left or right | Panes in a tab are stacked | They still work in tmux sessions of Mike's own |
 | `B`, `X` in the list: an item's bays, and closing one with its changes | Bays are not rows | The header, and Option+W |
 | `S` for a second session with a role | `S` acts on the lead only | Option+a or Option+C, w. `docket start <item> --helper <name>` gives a name |
 
@@ -829,10 +844,10 @@ there drafts it, and he approves it.
 | Option+o, then a letter for a program | The same: that program as a helper in the tab shown. With Shift, a blank agent |
 | Option+o, b, then a letter | Option+c, with Option+o and the letter in its line |
 | Option+o, h, then a key, for the main checkout | Option+C, d and the repository's name, then Option+a, Option+s or Option+e |
-| Option+h and Option+l, between the list and the window | One step along the list, tab 1, tab 2, and so on |
+| Option+h and Option+l, between the list and the window | Option+H and Option+L, or Option+d. The small letters move between the item's tabs |
 | Option+j, Option+k, Option+J, Option+K | Exchanged: the small letters move between items and the capitals between panes |
 | Option+r, Option+g | The same |
-| Option+H and Option+L, the pane left or right | No use in a tab, because its panes are stacked. They still work in tmux sessions of your own |
+| Option+H and Option+L, the pane left or right | The list or the item, which are the panes to the left and right |
 | Option+w, Option+W, Option+z | As "Keys" says |
 | Option+/, a bay's description | Option+? shows the item's status page, as now. Option+/ searches |
 | Option+p, bay's command palette, which the view does not offer | A palette of docket's commands that acts on the item shown |
@@ -941,6 +956,9 @@ server, then `docket migrate --dry-run` on the real data.
   happens.
 - Asking which worktree to use each time an agent, shell or editor is opened:
   the tab that is shown already says it.
+- Option+h and Option+l as one row of list, tab 1, tab 2 (decided 2026-12-17): it
+  mixes moving the keyboard with changing what is shown, and the list is several
+  presses away from a later tab. (q22)
 - Keys in the config for every command: only the agents differ from one user's
   config to another's, and the help must match the keys.
 - Letters given to agents automatically: they would change when an agent is added.
