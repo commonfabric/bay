@@ -96,6 +96,11 @@ type Monitor struct {
 	// noServerSince is when tmux first reported no server in the current
 	// run of such reports. Zero while the server runs.
 	noServerSince time.Time
+	// noSessionsSince is when no recorded dock was first found to have its
+	// tmux session, in the current run of such checks. Zero while one has.
+	noSessionsSince time.Time
+	// sessionsCheckedAt is when the docks' sessions were last looked for.
+	sessionsCheckedAt time.Time
 
 	runtimeStatusPath string
 	runtimeVersion    string
@@ -277,6 +282,90 @@ func (m *Monitor) serverGone(now time.Time) bool {
 	return now.Sub(m.noServerSince) >= NoServerLimit
 }
 
+// NoSessionsLimit is how long no recorded dock may have its tmux session
+// before Run returns.
+var NoSessionsLimit = 10 * time.Minute
+
+// sessionsCheckInterval is the least time between two looks for the docks'
+// sessions.
+const sessionsCheckInterval = time.Minute
+
+// ErrNoSessions is returned by Run when no recorded dock has had its tmux
+// session for NoSessionsLimit.
+var ErrNoSessions = errors.New("no dock has a tmux session")
+
+// ErrDataFolderGone is returned by Run when bay's data folder was removed
+// or replaced.
+var ErrDataFolderGone = errors.New("bay's data folder is gone")
+
+// EndedItself reports whether err is one that Run returns when the monitor
+// has nothing left to watch.
+func EndedItself(err error) bool {
+	return errors.Is(err, ErrNoServer) || errors.Is(err, ErrNoSessions) || errors.Is(err, ErrDataFolderGone)
+}
+
+// sessionsGone reports whether no recorded dock has had its tmux session at
+// every check since at least NoSessionsLimit before now. A check that the
+// manifest or tmux does not answer neither starts nor ends that time.
+func (m *Monitor) sessionsGone(now time.Time) bool {
+	if m.manifestPath == "" || now.Sub(m.sessionsCheckedAt) < sessionsCheckInterval {
+		return false
+	}
+	m.sessionsCheckedAt = now
+	mf, err := manifest.Load(m.manifestPath)
+	if err != nil {
+		return false
+	}
+	unanswered := false
+	for i := range mf.Docks {
+		runs, err := engine.DockSessionRuns(m.host, &mf.Docks[i])
+		if runs {
+			m.noSessionsSince = time.Time{}
+			return false
+		}
+		unanswered = unanswered || err != nil
+	}
+	// has-session fails in the same way for a missing session and for a
+	// server that cannot be reached, so the server is asked too.
+	if running, err := m.host.Running(); unanswered || err != nil || !running {
+		return false
+	}
+	if m.noSessionsSince.IsZero() {
+		m.noSessionsSince = now
+	}
+	return now.Sub(m.noSessionsSince) >= NoSessionsLimit
+}
+
+// dataFolder is the folder that has the PID file and the lock.
+func (m *Monitor) dataFolder() string { return filepath.Dir(m.pidPath) }
+
+// dataFolderGone reports whether the data folder does not exist, or is
+// another folder than started, which is what it was when Run began. An
+// error other than that it does not exist is not taken to mean either.
+func (m *Monitor) dataFolderGone(started os.FileInfo) bool {
+	if m.pidPath == "" {
+		return false
+	}
+	info, err := os.Stat(m.dataFolder())
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return started != nil && !os.SameFile(started, info)
+}
+
+// nothingToWatch returns why the monitor ends itself now, or nil.
+func (m *Monitor) nothingToWatch(folder os.FileInfo, now time.Time) error {
+	switch {
+	case m.dataFolderGone(folder):
+		return ErrDataFolderGone
+	case m.serverGone(now):
+		return ErrNoServer
+	case m.sessionsGone(now):
+		return ErrNoSessions
+	}
+	return nil
+}
+
 // SetRuntimeStatus enables monitor-owned runtime metadata.
 func (m *Monitor) SetRuntimeStatus(path, version string) {
 	m.runtimeStatusPath = path
@@ -284,8 +373,10 @@ func (m *Monitor) SetRuntimeStatus(path, version string) {
 }
 
 // Run is the main loop. It periodically checks all windows. It returns
-// when ctx is cancelled, and returns ErrNoServer once tmux has reported no
-// server for NoServerLimit. In either case a cleanup that runs begins no
+// when ctx is cancelled. It returns ErrNoServer once tmux has reported no
+// server for NoServerLimit, ErrNoSessions once no recorded dock has had its
+// tmux session for NoSessionsLimit, and ErrDataFolderGone once the data
+// folder was removed or replaced. In each case a cleanup that runs begins no
 // further bay, and Run returns once it has finished. The runtime status
 // file is removed only while it names this process.
 func (m *Monitor) Run(ctx context.Context) error {
@@ -293,6 +384,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 		defer m.removeOwnRuntimeStatus()
 	}
 	defer m.cleanups.Wait()
+	folder, _ := os.Stat(m.dataFolder())
 	// Resolve and stash the executable path once. Record the mtime
 	// baseline before the loop so a replacement landing during the
 	// first interval isn't silently adopted as the new baseline.
@@ -311,9 +403,9 @@ func (m *Monitor) Run(ctx context.Context) error {
 			m.stopping.Store(true)
 			return ctx.Err()
 		case <-ticker.C:
-			if m.serverGone(time.Now()) {
+			if err := m.nothingToWatch(folder, time.Now()); err != nil {
 				m.stopping.Store(true)
-				return ErrNoServer
+				return err
 			}
 			// If the bay binary has been replaced, exec the new one
 			// in place. syscall.Exec preserves the PID and falls

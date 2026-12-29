@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -141,7 +140,7 @@ func newMonitorRunCmd() *cobra.Command {
 			if err != nil && err == context.Canceled {
 				return nil
 			}
-			if errors.Is(err, monitor.ErrNoServer) {
+			if monitor.EndedItself(err) {
 				fmt.Fprintf(os.Stderr, "%s monitor: %v; stopping\n", time.Now().Format(time.RFC3339), err)
 				return nil
 			}
