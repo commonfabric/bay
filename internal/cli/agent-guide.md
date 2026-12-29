@@ -249,9 +249,12 @@ Important invariants:
   detects a merge.
 - Bay's record of docks and bays is a folder of JSON files,
   `~/.local/share/bay/record/`: `docks/<dock>/dock.json`, one
-  `docks/<dock>/bays/<id>.json` for each bay, `docks/<dock>/state.json`
-  for tmux ids and other running state, and `docks/<dock>/closed.json` for
-  closed bays. `record/schema.json` says what each field means. Read it
+  `docks/<dock>/bays/<id>.json` for each bay with no docket item,
+  `docks/<dock>/state.json` for tmux ids and other running state, and
+  `docks/<dock>/closed.json` for closed bays. A bay with an item has its file
+  in the item's folder, `~/.local/share/docket/items/<item
+  id>/tabs/<dock>-<bay id>.json`, and closed ones are in `closed.json` there.
+  Do not write these files. `record/schema.json` says what each field means. Read it
   with `bay show --json` or `bay ls --json` rather than the files. The
   record replaced `manifest.json`, which now holds a notice that is not
   JSON. The first bay command that finds no older bay program running
@@ -2105,7 +2108,8 @@ with the last error. It also warns when bay cannot tell whether a dock's
 session is its own, or cannot read tmux's panes, and so leaves the records of
 closed panes in place, and when a dock's tmux session is not the one bay
 recorded. It says whether the record has moved out of `manifest.json`,
-why not if not (such as an older bay program that still runs), and any
+why not if not (such as an older bay program that still runs), why bays'
+files have not moved to their items' folders if they have not, and any
 file or field of the record that its schema does not name. It lists the
 running bay programs that are not this build. If bay
 descriptions stop appearing, run this first.
