@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/config"
-	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func TestBuildAgentCommand_QuotesArgs(t *testing.T) {
@@ -124,7 +123,7 @@ func TestRecover_LaunchArgsNotReplayed(t *testing.T) {
 	}
 
 	// Simulate reboot.
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	if _, err := eng.Recover(); err != nil {
@@ -203,7 +202,7 @@ func TestLaunch_AgentSurfaceCarriesEnv(t *testing.T) {
 		t.Fatalf("BayNew: %v", err)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	found := false
 	for _, c := range mockTmux.Calls {
 		if c.Method != "RespawnPane" || len(c.Args) < 4 {
@@ -242,7 +241,7 @@ func TestRecover_EnvReplayed(t *testing.T) {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	if _, err := eng.Recover(); err != nil {

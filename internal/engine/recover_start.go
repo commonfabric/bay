@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
 )
 
@@ -49,10 +50,6 @@ var programAgents = map[string]string{
 	running.Codex:       "codex",
 	running.Antigravity: "antigravity",
 }
-
-// PendingStartOption is the tmux option on a pane that recovery made and
-// whose agent it has not started yet. A later recovery starts it.
-const PendingStartOption = "@bay-start-pending"
 
 // resumeTarget is a conversation to resume, as the list names it. folder
 // is the folder it works in, when the list records it.
@@ -229,22 +226,22 @@ func withLogin(env launchEnvironment, program, login string) launchEnvironment {
 }
 
 // SendStart types start's command into its pane, when a shell runs in the
-// pane's foreground, and removes the pane's PendingStartOption. It types
+// pane's foreground, and removes the pane's panes.PendingStartMarker. It types
 // nothing into a pane where another program runs, such as an agent
 // someone started there, and returns an error that says so.
 func (e *Engine) SendStart(start Start) error {
-	command, err := e.Tmux.PaneCommand(start.Pane)
+	command, err := e.Panes.ProgramOf(start.Pane)
 	if err != nil {
 		return err
 	}
 	if !isShell(command) {
-		_ = e.Tmux.SetPaneOption(start.Pane, PendingStartOption, "")
+		_ = e.Panes.SetMarker(panes.OnPane(start.Pane), panes.PendingStartMarker, "")
 		return fmt.Errorf("%s runs in the pane; its command was not typed", command)
 	}
-	if err := e.Tmux.SendKeys(start.Pane, start.Command); err != nil {
+	if err := e.Panes.Type(start.Pane, start.Command); err != nil {
 		return err
 	}
-	_ = e.Tmux.SetPaneOption(start.Pane, PendingStartOption, "")
+	_ = e.Panes.SetMarker(panes.OnPane(start.Pane), panes.PendingStartMarker, "")
 	return nil
 }
 
@@ -264,18 +261,18 @@ func isShell(command string) bool {
 }
 
 // collectStart starts start, or, when e.DeferStarts is set, marks its pane
-// with PendingStartOption and adds it to outcome.starts.
+// with panes.PendingStartMarker and adds it to outcome.starts.
 func (e *Engine) collectStart(start Start, outcome *recoverOutcome) error {
 	if !e.DeferStarts {
 		return e.SendStart(start)
 	}
-	_ = e.Tmux.SetPaneOption(start.Pane, PendingStartOption, "1")
+	_ = e.Panes.SetMarker(panes.OnPane(start.Pane), panes.PendingStartMarker, "1")
 	outcome.starts = append(outcome.starts, start)
 	return nil
 }
 
 // resumePending collects the starts of the panes of dock's bays that an
-// earlier recovery made and marked with PendingStartOption, and stopped
+// earlier recovery made and marked with panes.PendingStartMarker, and stopped
 // before it started their agents.
 func (e *Engine) resumePending(dock *manifest.Dock, m *manifest.Manifest, outcome *recoverOutcome) {
 	collected := map[string]bool{}
@@ -293,12 +290,12 @@ func (e *Engine) resumePending(dock *manifest.Dock, m *manifest.Manifest, outcom
 			if s.Tmux == nil || s.Tmux.PaneID == "" || collected[s.Tmux.PaneID] {
 				continue
 			}
-			if mark, err := e.Tmux.GetPaneOption(s.Tmux.PaneID, PendingStartOption); err != nil || mark != "1" {
+			if mark, err := e.Panes.Marker(panes.OnPane(s.Tmux.PaneID), panes.PendingStartMarker); err != nil || mark != "1" {
 				continue
 			}
 			start, err := e.startOf(dock.Name, bay, s, s.Tmux.PaneID, cwd, m, outcome.warn)
 			if err == nil && start == nil {
-				_ = e.Tmux.SetPaneOption(s.Tmux.PaneID, PendingStartOption, "")
+				_ = e.Panes.SetMarker(panes.OnPane(s.Tmux.PaneID), panes.PendingStartMarker, "")
 				continue
 			}
 			if err == nil {

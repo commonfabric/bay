@@ -9,7 +9,6 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func TestSurfaceClose_PushesUndoEntry(t *testing.T) {
@@ -206,7 +205,7 @@ func TestSurfaceRestore_DiscoveredDeadAgentQueuesUndo(t *testing.T) {
 		t.Fatalf("agent surface missing tmux attrs: %+v", bay.Surfaces)
 	}
 	agentLayoutGroup := agent.Tmux.LayoutGroup
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.KillPane(agent.Tmux.PaneID); err != nil {
 		t.Fatalf("KillPane: %v", err)
 	}
@@ -404,7 +403,7 @@ func TestSurfaceRestore_PreservesQueueOnAddFailure(t *testing.T) {
 // `split-window -fb` instead of creating a new window.
 func TestSurfaceRestore_RootPaneRejoinsWindow(t *testing.T) {
 	eng, _ := testEngine(t)
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -473,7 +472,7 @@ func TestSurfaceRestore_RootPaneRejoinsWindow(t *testing.T) {
 // window) when a sibling survives.
 func TestSurfaceRestore_SplitChildRejoinsWindow(t *testing.T) {
 	eng, _ := testEngine(t)
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -589,7 +588,7 @@ func TestSurfaceRestore_StackedRestoreRejoinsOriginalWindow(t *testing.T) {
 // With no sibling to split against, restore creates a new tmux window.
 func TestSurfaceRestore_FallsBackToNewWindowWhenLayoutGroupGone(t *testing.T) {
 	eng, _ := testEngine(t)
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -649,7 +648,7 @@ func TestSurfaceRestore_AgentResumesPriorSession(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.agent, func(t *testing.T) {
 			eng, _ := testEngine(t)
-			mockTmux := eng.Tmux.(*tmux.Mock)
+			mockTmux := mockOf(eng)
 
 			if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: tc.agent}); err != nil {
 				t.Fatalf("BayNew: %v", err)
@@ -699,7 +698,7 @@ func TestSurfaceRestore_AgentResumesPriorSession(t *testing.T) {
 // in-session model switch.
 func TestSurfaceRestore_LaunchArgsNotReplayed(t *testing.T) {
 	eng, _ := testEngine(t)
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	eng.Config.Agents["fable"] = config.AgentConfig{
 		Extends:    "claude",
 		LaunchArgs: []string{"--model", "fable"},

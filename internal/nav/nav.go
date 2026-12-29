@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // Entry represents a navigable bay.
@@ -47,7 +47,7 @@ func validHomeBay(dock *manifest.Dock, bay *manifest.Bay) bool {
 
 // CollectEntries builds a list of all navigation entries from the manifest.
 // Each bay becomes one entry.
-func CollectEntries(m *manifest.Manifest, tc tmux.Interface) []Entry {
+func CollectEntries(m *manifest.Manifest, h panes.Host) []Entry {
 	var entries []Entry
 
 	// Sort docks for deterministic output.
@@ -63,8 +63,8 @@ func CollectEntries(m *manifest.Manifest, tc tmux.Interface) []Entry {
 			continue
 		}
 
-		waitingWindows, _ := tc.WaitingOrBellWindowIDs(dockName)
-		waitingPanes, _ := tc.WaitingOrBellPaneIDs(dockName)
+		waitingWindows, _ := h.WaitingTabs(dockName)
+		waitingPanes, _ := h.WaitingPanes(dockName)
 
 		for i := range dock.Bays {
 			bay := &dock.Bays[i]
@@ -197,7 +197,7 @@ type SurfaceEntry struct {
 
 // CollectSurfaces builds a list of surface entries for a bay.
 // waitingPanes is a pre-computed set of pane IDs waiting by either
-// @bay-waiting or tmux's native bell flag (tmux.WaitingOrBellPaneIDs).
+// @bay-waiting or tmux's native bell flag (panes.Host.WaitingPanes).
 func CollectSurfaces(bay *manifest.Bay, currentPaneID string, waitingPanes map[string]bool) []SurfaceEntry {
 	var entries []SurfaceEntry
 	for _, s := range bay.Surfaces {

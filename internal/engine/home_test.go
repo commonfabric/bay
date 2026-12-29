@@ -9,7 +9,7 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/nav"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 func TestBayNew_RejectsHomeNameWithGuidance(t *testing.T) {
@@ -173,10 +173,10 @@ func TestBayClose_LastNonHomeCreatesHomeShell(t *testing.T) {
 		t.Fatalf("home surfaces = %+v, want one shell", home.Surfaces)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	windows, _ := mockTmux.ListWindows("labs")
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			t.Fatalf("placeholder %s should be replaced by home", w.ID)
 		}
@@ -241,10 +241,10 @@ func TestBayCloseBatch_LastNonHomeCreatesHomeShell(t *testing.T) {
 		t.Fatalf("home = %+v, want one shell surface", home)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	windows, _ := mockTmux.ListWindows("labs")
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			t.Fatalf("placeholder %s should be replaced by home", w.ID)
 		}
@@ -305,7 +305,7 @@ func TestSyncAll_StripsDeadHomeSurfaceWithLiveNonHome(t *testing.T) {
 		t.Fatalf("home = %+v, want one tmux surface", home)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.KillPane(home.Surfaces[0].Tmux.PaneID); err != nil {
 		t.Fatalf("KillPane(home): %v", err)
 	}
@@ -347,7 +347,7 @@ func TestSyncAll_PreservesRecordedHomeWhenSessionDead(t *testing.T) {
 		t.Fatalf("home = %+v, want one recorded surface", home)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.KillSession("labs"); err != nil {
 		t.Fatalf("KillSession: %v", err)
 	}
@@ -382,7 +382,7 @@ func TestHome_AfterNativeSessionDeathDropsStaleHomeRecords(t *testing.T) {
 	dockPath := m.FindDock("labs").Path
 	stalePane := m.FindDock("labs").FindBayByID(manifest.HomeBayID).Surfaces[0].Tmux.PaneID
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.KillSession("labs"); err != nil {
 		t.Fatalf("KillSession: %v", err)
 	}
@@ -430,7 +430,7 @@ func TestRecover_RestoresRecordedHomeSurfacesAtDockPath(t *testing.T) {
 
 	m, _ := eng.LoadManifest()
 	dockPath := m.FindDock("labs").Path
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	if _, err := eng.Recover(); err != nil {
@@ -490,7 +490,7 @@ func TestRecover_DoesNotMaterializeEmptyHome(t *testing.T) {
 	m, _ := eng.LoadManifest()
 	dockPath := m.FindDock("labs").Path
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 	if _, err := eng.Recover(); err != nil {
 		t.Fatalf("Recover: %v", err)
@@ -638,7 +638,7 @@ func TestBayCloseAll_ClosesHomeAfterNonHomeAndPersistsBeforeKill(t *testing.T) {
 
 	m, _ := eng.LoadManifest()
 	dockPath := m.FindDock("labs").Path
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Calls = nil
 	checkedBeforeKill := false
 	mockTmux.OnKill = func(method, target string) {
@@ -750,7 +750,7 @@ func TestSurfaceAdd_HomeMaterializesBay(t *testing.T) {
 		t.Fatalf("home surfaces = %+v, want one shell", home.Surfaces)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	sawMoveZero := false
 	sawNewWindowCWD := false
 	for _, call := range mockTmux.Calls {
@@ -785,7 +785,7 @@ func TestHome_FocusesExistingSurface(t *testing.T) {
 	}
 	winID := home.Surfaces[0].Tmux.WindowID
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Calls = nil
 	if err := eng.Home("labs"); err != nil {
 		t.Fatalf("Home focus: %v", err)
@@ -838,7 +838,7 @@ func TestBayClose_HomeClosesMaterializedSurfaces(t *testing.T) {
 	if got := len(mockGit.RemovedWorktrees()); got != 0 {
 		t.Fatalf("removed worktrees = %d, want 0", got)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if exists, _ := mockTmux.WindowExists(winID); exists {
 		t.Fatalf("home window %s still exists after close", winID)
 	}
@@ -874,13 +874,13 @@ func TestBayClose_HomeLastSurfaceRequiresConfirmation(t *testing.T) {
 	if home := m2.FindDock("labs").FindBayByID(manifest.HomeBayID); home == nil || len(home.Surfaces) != 1 {
 		t.Fatalf("home after rejected close = %+v, want unchanged", home)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if exists, _ := mockTmux.WindowExists(winID); !exists {
 		t.Fatalf("home window %s was killed after rejected close", winID)
 	}
 	windows, _ := mockTmux.ListWindows("labs")
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			t.Fatalf("rejected last-home close should not create placeholder %s", w.ID)
 		}
@@ -897,7 +897,7 @@ func TestBayClose_HomeForceDismissesLastHomeDock(t *testing.T) {
 	dockPath := m.FindDock("labs").Path
 	agent := m.FindDock("labs").Agent
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Calls = nil
 	checkedBeforeKill := false
 	mockTmux.OnKill = func(method, target string) {
@@ -956,7 +956,7 @@ func TestBayClose_HomeForceDismissesLastHomeDock(t *testing.T) {
 		if call.Method == "NewWindow" {
 			t.Fatalf("confirmed dismissal should not create a replacement window; calls: %+v", mockTmux.Calls)
 		}
-		if call.Method == "SetWindowOption" && len(call.Args) >= 3 && call.Args[1] == "@bay-placeholder" {
+		if call.Method == "SetWindowOption" && len(call.Args) >= 3 && call.Args[1] == panes.PlaceholderMarker {
 			t.Fatalf("confirmed dismissal should not create a placeholder; calls: %+v", mockTmux.Calls)
 		}
 	}
@@ -971,7 +971,7 @@ func TestBayClose_HomeForceRemovesPersistedHomeWhenSessionGone(t *testing.T) {
 	m, _ := eng.LoadManifest()
 	dockPath := m.FindDock("labs").Path
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.KillSession("labs"); err != nil {
 		t.Fatalf("seed KillSession: %v", err)
 	}
@@ -1002,12 +1002,12 @@ func TestBayClose_HomePlaceholderDoesNotPreventDismissal(t *testing.T) {
 	if err := eng.Home("labs"); err != nil {
 		t.Fatalf("Home: %v", err)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	placeholderID, err := mockTmux.NewWindow("labs", "~", "")
 	if err != nil {
 		t.Fatalf("NewWindow placeholder: %v", err)
 	}
-	if err := mockTmux.SetWindowOption(placeholderID, "@bay-placeholder", "1"); err != nil {
+	if err := mockTmux.SetWindowOption(placeholderID, panes.PlaceholderMarker, "1"); err != nil {
 		t.Fatalf("SetWindowOption placeholder: %v", err)
 	}
 
@@ -1037,7 +1037,7 @@ func TestBayClose_HomeArbitraryTildeWindowKeepsSessionLive(t *testing.T) {
 	home := m.FindDock("labs").FindBayByID(manifest.HomeBayID)
 	homeWinID := home.Surfaces[0].Tmux.WindowID
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	tildeID, err := mockTmux.NewWindow("labs", "~", m.FindDock("labs").Path)
 	if err != nil {
 		t.Fatalf("NewWindow arbitrary ~: %v", err)
@@ -1081,7 +1081,7 @@ func TestSurfaceClose_HomeLastSurfaceRequiresConfirmation(t *testing.T) {
 	if home := m2.FindDock("labs").FindBayByID(manifest.HomeBayID); home == nil || len(home.Surfaces) != 1 {
 		t.Fatalf("home after rejected surface close = %+v, want unchanged", home)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if exists, _ := mockTmux.WindowExists(winID); !exists {
 		t.Fatalf("home window %s was killed after rejected surface close", winID)
 	}
@@ -1128,7 +1128,7 @@ func TestSurfaceClose_HomeLastLivePaneRequiresConfirmationWithStaleRecordedSurfa
 	if home == nil || len(home.Surfaces) != 2 {
 		t.Fatalf("home after rejected close = %+v, want unchanged live+stale surfaces", home)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if exists, _ := mockTmux.WindowExists(winID); !exists {
 		t.Fatalf("home window %s was killed after rejected close", winID)
 	}
@@ -1169,7 +1169,7 @@ func TestHome_AfterDismissalRecreatesUsableHomeShell(t *testing.T) {
 		t.Fatalf("dismissed dock SessionID = %q, want cleared", got)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if has, _ := mockTmux.HasSession("labs"); has {
 		t.Fatal("session still exists after dismissal")
 	}
@@ -1207,7 +1207,7 @@ func TestHome_AfterDismissalRecreatesUsableHomeShell(t *testing.T) {
 	}
 	windows, _ := mockTmux.ListWindows("labs")
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			t.Fatalf("recreated home should not leave placeholder %s", w.ID)
 		}
@@ -1230,7 +1230,7 @@ func TestHomeVisibility_EmptyHiddenVisibleListed(t *testing.T) {
 		}
 	}
 	m, _ := eng.LoadManifest()
-	entries := nav.CollectEntries(m, eng.Tmux)
+	entries := nav.CollectEntries(m, eng.Panes)
 	for _, entry := range entries {
 		if entry.BayName == manifest.HomeBayID {
 			t.Fatalf("empty home should not appear in navigation entries: %+v", entries)
@@ -1259,7 +1259,7 @@ func TestHomeVisibility_EmptyHiddenVisibleListed(t *testing.T) {
 		t.Fatalf("visible home missing from list: %+v", infos[0].Bays)
 	}
 	m, _ = eng.LoadManifest()
-	entries = nav.CollectEntries(m, eng.Tmux)
+	entries = nav.CollectEntries(m, eng.Panes)
 	foundNav := false
 	for _, entry := range entries {
 		if entry.BayName == manifest.HomeBayID && entry.SurfaceCount == 1 {
@@ -1325,7 +1325,7 @@ func TestDockClose_HomeOnlyDockCloses(t *testing.T) {
 	if dock := m.FindDock("labs"); dock != nil {
 		t.Fatalf("dock still present after DockClose: %+v", dock)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if has, _ := mockTmux.HasSession("labs"); has {
 		t.Fatal("tmux session still exists after DockClose")
 	}
@@ -1371,7 +1371,7 @@ func TestResolveSelf_DockPathDoesNotInferHomeFromCWD(t *testing.T) {
 		t.Fatalf("CurrentContext from dock path = %#v, want dock-only context", ctx)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.SetCurrentSession("labs")
 	mockTmux.SetCurrentWindowID(home.Surfaces[0].Tmux.WindowID)
 	mockTmux.SetCurrentPaneID(home.Surfaces[0].Tmux.PaneID)
@@ -1418,7 +1418,7 @@ func TestCurrentContext_HomeTmuxIdentityWinsOverWorktreeCWD(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(oldWd) })
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.SetCurrentSession("labs")
 	mockTmux.SetCurrentWindowID(homeSurface.Tmux.WindowID)
 	mockTmux.SetCurrentPaneID(homeSurface.Tmux.PaneID)
@@ -1480,7 +1480,7 @@ func TestResolveSelf_HomeTmuxIdentityRejectsMalformedHome(t *testing.T) {
 		t.Fatalf("mutate manifest: %v", err)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.SetCurrentSession("labs")
 	mockTmux.SetCurrentWindowID(winID)
 	mockTmux.SetCurrentPaneID(paneID)
@@ -1497,7 +1497,7 @@ func TestResolveSelf_HomeTmuxIdentityRejectsMalformedHome(t *testing.T) {
 func TestSurfaceAdd_HomeClaimsExistingUntaggedSession(t *testing.T) {
 	eng, _ := testEngine(t)
 	withDeterministicSessionID(t, "home-session-uuid")
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.NewSession("labs"); err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -1519,7 +1519,7 @@ func TestSurfaceAdd_HomeClaimsExistingUntaggedSession(t *testing.T) {
 	if dock.SessionID != "home-session-uuid" {
 		t.Fatalf("dock.SessionID = %q, want home-session-uuid", dock.SessionID)
 	}
-	marker, _ := mockTmux.GetSessionOption("labs", sessionIDOption)
+	marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
 	if marker != "home-session-uuid" {
 		t.Fatalf("tmux marker = %q, want home-session-uuid", marker)
 	}

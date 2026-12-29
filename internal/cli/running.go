@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
-	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 )
 
@@ -73,8 +73,8 @@ func newRunningSaveCmd() *cobra.Command {
 // buildRunning makes a list of what runs in each pane of the tmux server
 // that t reads. started is when that server started; zero when it is not
 // known.
-func buildRunning(t tmuxpkg.Interface, manifestFile string, now, started time.Time) (*running.List, error) {
-	rows, err := t.ListPaneRows()
+func buildRunning(t panes.Host, manifestFile string, now, started time.Time) (*running.List, error) {
+	rows, err := t.PaneRows()
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ var viewRunning *liveRunning
 
 func newLiveRunning() *liveRunning {
 	return &liveRunning{build: func(now time.Time) (*running.List, error) {
-		return buildRunning(tmuxpkg.NewReal(), bayPaths().ManifestFile, now, time.Time{})
+		return buildRunning(newHost(), bayPaths().ManifestFile, now, time.Time{})
 	}}
 }
 
@@ -153,14 +153,14 @@ func saveRunning(now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	started, err := eng.Tmux.ServerStarted()
+	started, err := eng.Panes.Started()
 	if err == nil && started.IsZero() {
 		err = fmt.Errorf("tmux gave no time")
 	}
 	if err != nil {
 		return "", fmt.Errorf("not saved: when the tmux server started is not known: %w", err)
 	}
-	list, err := buildRunning(eng.Tmux, bayPaths().ManifestFile, now, started)
+	list, err := buildRunning(eng.Panes, bayPaths().ManifestFile, now, started)
 	if err != nil {
 		return "", err
 	}

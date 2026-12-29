@@ -13,8 +13,8 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
-	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // BayNewOptions are options for creating a new bay.
@@ -205,9 +205,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	// Create tmux window and position it at the end of existing bay
 	// windows so new bays appear rightmost in the tab bar.
 	initialWindowLabel := BayCompactLabel(&manifest.Bay{ID: bayID, Name: displayName, Path: bayPath})
-	newWindow := e.Tmux.NewWindow
+	newWindow := e.Panes.OpenTab
 	if opts.Background {
-		newWindow = e.Tmux.NewWindowInBackground
+		newWindow = e.Panes.OpenTabInBackground
 	}
 	windowID, err := newWindow(dockName, initialWindowLabel, bayPath)
 	if err != nil {
@@ -224,7 +224,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if !sessionCreated {
 			e.keepSessionWithout(dockName, windowID)
 		}
-		_ = e.Tmux.KillWindow(windowID)
+		_ = e.Panes.CloseTab(windowID)
 		rollbackWorktree()
 	}
 
@@ -334,7 +334,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	}
 	if finalName != displayName {
 		finalWindowLabel := BayCompactLabel(&manifest.Bay{ID: bayID, Name: finalName, Path: bayPath})
-		_ = e.Tmux.RenameWindow(windowID, finalWindowLabel)
+		_ = e.Panes.RenameTab(windowID, finalWindowLabel)
 	}
 
 	addedDock, err := e.LoadManifest()
@@ -417,7 +417,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 type closeBayResult struct {
 	windowIDs []string
 	// owner is the dock's session as it was recorded with windowIDs.
-	owner       tmux.Owner
+	owner       panes.Owner
 	dismissDock bool
 }
 
@@ -1424,8 +1424,8 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 	}
 	flush()
 
-	currentWindowID, _ := e.Tmux.CurrentWindowID()
-	dismissOwner := map[string]tmux.Owner{}
+	currentWindowID, _ := e.Panes.CurrentTab()
+	dismissOwner := map[string]panes.Owner{}
 	for _, p := range pending {
 		if p.result.dismissDock {
 			dismissOwner[p.dock] = p.result.owner
@@ -1670,9 +1670,9 @@ func (e *Engine) ResolveSelf() (string, string, error) {
 		return "", "", err
 	}
 
-	currentSession, _ := e.Tmux.CurrentSession()
-	winID, tmuxErr := e.Tmux.CurrentWindowID()
-	paneID, _ := e.Tmux.CurrentPaneID()
+	currentSession, _ := e.Panes.CurrentGroup()
+	winID, tmuxErr := e.Panes.CurrentTab()
+	paneID, _ := e.Panes.CurrentPaneID()
 	if match, ok, err := currentTmuxHomeMatch(m, currentSession, winID, paneID); err != nil {
 		return "", "", err
 	} else if ok {
@@ -1921,7 +1921,7 @@ func bayWindowLabel(bay *manifest.Bay) string {
 //
 // When primaryLabel is empty and no compact label is available, falls back to
 // the bay's ID so the tab still has a stable label.
-func (e *Engine) updateWindowNames(owner tmux.Owner, bay *manifest.Bay, primaryLabel string) {
+func (e *Engine) updateWindowNames(owner panes.Owner, bay *manifest.Bay, primaryLabel string) {
 	if primaryLabel == "" {
 		primaryLabel = bayWindowLabel(bay)
 	}
@@ -1939,9 +1939,9 @@ func (e *Engine) updateWindowNames(owner tmux.Owner, bay *manifest.Bay, primaryL
 	for _, s := range bay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" && !seen[s.Tmux.WindowID] {
 			if s.Tmux.LayoutGroup <= 1 {
-				_, _ = e.Tmux.RenameWindowOf(owner, s.Tmux.WindowID, primaryLabel)
+				_, _ = e.Panes.RenameTabOf(owner, s.Tmux.WindowID, primaryLabel)
 			} else if surfName := firstInGroup[s.Tmux.LayoutGroup]; surfName != "" {
-				_, _ = e.Tmux.RenameWindowOf(owner, s.Tmux.WindowID, ":"+surfName)
+				_, _ = e.Panes.RenameTabOf(owner, s.Tmux.WindowID, ":"+surfName)
 			}
 			seen[s.Tmux.WindowID] = true
 		}
@@ -1974,11 +1974,11 @@ const (
 // when the user next attaches than clobber all names to 3 chars in CI / bay
 // invocations from outside tmux.
 func (e *Engine) refreshDockWindowNames(dock *manifest.Dock) {
-	clientWidth, err := e.Tmux.ClientWidth()
+	clientWidth, err := e.Panes.ScreenWidth()
 	truncate := err == nil && clientWidth > 0
 	maxLen := 0
 	if truncate {
-		reserved, rerr := e.Tmux.StatusReservedCells()
+		reserved, rerr := e.Panes.TabBarReserved()
 		if rerr != nil || reserved <= 0 {
 			reserved = tabStatusBarOverheadFallback
 		}
@@ -2207,9 +2207,9 @@ func (e *Engine) positionNewWindow(dockName, windowID, bayID string, background 
 	}
 
 	if afterID != "" && afterID != windowID {
-		move := e.Tmux.MoveWindowAfter
+		move := e.Panes.MoveTabAfter
 		if background {
-			move = e.Tmux.MoveWindowAfterInBackground
+			move = e.Panes.MoveTabAfterInBackground
 		}
 		_ = move(dockName, windowID, afterID)
 	}

@@ -201,7 +201,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 
 	// Handle dock:name syntax for dock-level surfaces.
 	if sfName, ok := isDockSurface(args[0]); ok {
-		session, err := eng.Tmux.CurrentSession()
+		session, err := eng.Panes.CurrentGroup()
 		if err != nil {
 			return fmt.Errorf("not in a tmux session")
 		}
@@ -383,20 +383,20 @@ func notify(eng *engine.Engine, msg string) {
 func showNotOwner(eng *engine.Engine, err error) error {
 	var refused *engine.NotOwnerError
 	if errors.As(err, &refused) {
-		_ = eng.Tmux.DisplayMessageAsync(refused.Short(), 5000)
+		_ = eng.Panes.MessageAsync(refused.Short(), 5000)
 	}
 	return err
 }
 
 func notifyFor(eng *engine.Engine, msg string, durationMs int) {
-	_ = eng.Tmux.DisplayMessageAsync(tmuxText(msg), durationMs)
+	_ = eng.Panes.MessageAsync(msg, durationMs)
 	fmt.Fprintln(os.Stderr, msg)
 }
 
 // tmuxFlash shows a message in tmux.
 func tmuxFlash(eng *engine.Engine) flashFunc {
 	return func(msg string, durationMs int) error {
-		return eng.Tmux.DisplayMessage(tmuxText(msg), durationMs)
+		return eng.Panes.Message(msg, durationMs)
 	}
 }
 
@@ -771,8 +771,8 @@ func surfaceGo(eng *engine.Engine, args []string, nextWaiting bool) error {
 		return err
 	}
 
-	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	currentPaneID, _ := eng.Panes.CurrentPaneID()
+	waitingPanes, _ := eng.Panes.WaitingPanes(dockName)
 	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) == 0 {
@@ -822,8 +822,8 @@ func surfaceCycle(eng *engine.Engine, forward bool) error {
 		return err
 	}
 
-	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	currentPaneID, _ := eng.Panes.CurrentPaneID()
+	waitingPanes, _ := eng.Panes.WaitingPanes(dockName)
 	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) < 2 {
@@ -857,12 +857,12 @@ func focusSurface(eng *engine.Engine, entry *nav.SurfaceEntry, dockName, bayName
 // that pane's waiting mark, though the person is taken to another pane.
 func selectWindowAndPane(eng *engine.Engine, session, windowID, paneID string) error {
 	if paneID != "" {
-		if err := eng.Tmux.SelectPane(paneID); err != nil {
+		if err := eng.Panes.FocusPane(paneID); err != nil {
 			return err
 		}
 	}
 	if windowID != "" {
-		if err := eng.Tmux.SelectWindow(session, windowID); err != nil {
+		if err := eng.Panes.SelectTab(session, windowID); err != nil {
 			return err
 		}
 	}

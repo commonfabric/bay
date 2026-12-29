@@ -11,11 +11,12 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
 func TestRunArgs_PassesTheConfigFile(t *testing.T) {
-	m := New(nil, "", "", "", 1)
+	m := New(panes.Tmux(nil), "", "", "", 1)
 	if got, want := m.RunArgs("/bin/bay"), []string{"/bin/bay", "monitor", "run"}; !slices.Equal(got, want) {
 		t.Errorf("RunArgs without a config file = %q, want %q", got, want)
 	}
@@ -36,7 +37,7 @@ func withNoServerLimit(t *testing.T, limit time.Duration) {
 func TestServerGone_AfterTmuxReportsNoServerForTheLimit(t *testing.T) {
 	withNoServerLimit(t, time.Minute)
 	mock := tmux.NewMock()
-	m := New(mock, "", "", "", 1)
+	m := New(panes.Tmux(mock), "", "", "", 1)
 	t0 := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 
 	if m.serverGone(t0) {
@@ -76,7 +77,7 @@ func TestRun_ReturnsWhenTheServerIsGone(t *testing.T) {
 	if err := os.WriteFile(patternsPath, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := New(tmux.NewMock(), manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	m := New(panes.Tmux(tmux.NewMock()), manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -105,7 +106,7 @@ func TestRun_GoesOnWhileTheServerRuns(t *testing.T) {
 	if err := mock.NewSession("s"); err != nil {
 		t.Fatal(err)
 	}
-	m := New(mock, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	m := New(panes.Tmux(mock), manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

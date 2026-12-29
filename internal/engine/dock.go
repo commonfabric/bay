@@ -127,7 +127,7 @@ func (e *Engine) DockNew(name, path, worktreeDir, agent, terminal string) error 
 		return err
 	}
 
-	exists, err := e.Tmux.HasSession(name)
+	exists, err := e.Panes.HasGroup(name)
 	if err != nil {
 		return fmt.Errorf("checking tmux session: %w", err)
 	}
@@ -151,7 +151,7 @@ func (e *Engine) DockNew(name, path, worktreeDir, agent, terminal string) error 
 		if success {
 			return
 		}
-		_ = e.Tmux.KillSession(name)
+		_ = e.Panes.CloseGroup(name)
 		if host != nil && host.PID != 0 {
 			if proc, err := os.FindProcess(host.PID); err == nil {
 				_ = proc.Kill()
@@ -184,7 +184,7 @@ func (e *Engine) DockNew(name, path, worktreeDir, agent, terminal string) error 
 	if terminal != "" {
 		host = &manifest.GUIAttrs{AppCommand: terminal}
 		// Attempt to launch the terminal. Best-effort — don't fail dock creation.
-		if pid, err := launchTerminal(terminal, name); err == nil {
+		if pid, err := launchTerminal(terminal, e.Panes.AttachArgs(name)); err == nil {
 			host.PID = pid
 		}
 	}
@@ -242,10 +242,10 @@ func validateDockCheckoutPath(m *manifest.Manifest, path string) error {
 	return nil
 }
 
-// launchTerminal launches a terminal app attached to a tmux session.
-// Returns the PID of the launched process.
-var launchTerminal = func(terminal, session string) (int, error) {
-	cmd := exec.Command(terminal, "-e", "tmux", "attach", "-t", session)
+// launchTerminal launches a terminal app that runs attach, the command that
+// shows a group of tabs. Returns the PID of the launched process.
+var launchTerminal = func(terminal string, attach []string) (int, error) {
+	cmd := exec.Command(terminal, append([]string{"-e"}, attach...)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -261,9 +261,9 @@ func (e *Engine) DockRename(oldName, newName string) error {
 	}
 
 	// Rename tmux session.
-	exists, _ := e.Tmux.HasSession(oldName)
+	exists, _ := e.Panes.HasGroup(oldName)
 	if exists {
-		if err := e.Tmux.RenameSession(oldName, newName); err != nil {
+		if err := e.Panes.RenameGroup(oldName, newName); err != nil {
 			return fmt.Errorf("renaming tmux session: %w", err)
 		}
 	}
@@ -439,7 +439,7 @@ func (e *Engine) keepRefused(dock *manifest.Dock, bayID string) {
 // DockCloseFinish kills the dock's tmux session and its windows. Errors
 // are ignored: the session may already be gone.
 func (e *Engine) DockCloseFinish(name string) {
-	_ = e.Tmux.KillSession(name)
+	_ = e.Panes.CloseGroup(name)
 }
 
 // List returns all docks and bays with runtime status.
@@ -461,7 +461,7 @@ func (e *Engine) List() ([]DockInfo, error) {
 			Path:        dock.Path,
 			WorktreeDir: dock.EffectiveWorktreeDir(),
 		}
-		waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dock.Name)
+		waitingWindows, _ := e.Panes.WaitingTabs(dock.Name)
 
 		for _, s := range dock.Surfaces {
 			sInfo := SurfaceInfo{
@@ -560,7 +560,7 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 		}
 
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
-			exists, _ := e.Tmux.WindowExists(s.Tmux.WindowID)
+			exists, _ := e.Panes.TabExists(s.Tmux.WindowID)
 			if !exists {
 				sInfo.Status = manifest.SyncStatusStale
 				bayInfo.Stale = true
@@ -602,7 +602,7 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 		return nil, err
 	}
 	agent := e.resolvedDockAgent(dockName, m)
-	waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dockName)
+	waitingWindows, _ := e.Panes.WaitingTabs(dockName)
 	info := e.buildBayInfo(bay, agent, waitingWindows)
 	addRunning(e.runningNow(), dockName, &info)
 	info.Left = bay.Left

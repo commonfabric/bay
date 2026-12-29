@@ -10,6 +10,7 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -51,7 +52,7 @@ func testListEngine(t *testing.T) (*engine.Engine, string) {
 		filepath.Join(dir, "config.toml"),
 		manifestPath,
 		filepath.Join(dir, "archive.json"),
-		mockTmux,
+		panes.Tmux(mockTmux),
 		mockGit,
 	), dir
 }

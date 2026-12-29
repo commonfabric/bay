@@ -427,7 +427,7 @@ func (e *Engine) endMove(dockName, bayID string, from int, now time.Time) (leftO
 	if err != nil || s == nil || s.CarriedOn == nil || s.Tmux == nil {
 		return "", err
 	}
-	if exists, err := e.Tmux.PaneExists(s.Tmux.PaneID); err != nil {
+	if exists, err := e.Panes.PaneExists(s.Tmux.PaneID); err != nil {
 		return s.CarriedOn.LeftOpen, err
 	} else if !exists {
 		return "", e.removeMoved(dockName, bayID, from)
@@ -442,7 +442,7 @@ func (e *Engine) endMove(dockName, bayID string, from int, now time.Time) (leftO
 	if why != "" {
 		return why, e.leaveOpen(dockName, bayID, from, why)
 	}
-	if _, err := e.Tmux.KillPaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID); err != nil {
+	if _, err := e.Panes.ClosePaneOf(bayOwner(dock, bay), s.Tmux.WindowID, s.Tmux.PaneID); err != nil {
 		return "", err
 	}
 	return "", e.removeMoved(dockName, bayID, from)
@@ -679,7 +679,7 @@ func (e *Engine) checkMoveIdleOrLimit(dock string, bay *manifest.Bay, s *manifes
 	if p != nil && p.Agent == nil {
 		return false, nil
 	}
-	waiting, err := e.Tmux.WaitingOrBellPaneIDs(dock)
+	waiting, err := e.Panes.WaitingPanes(dock)
 	if err != nil {
 		return false, fmt.Errorf("it is not known whether %q waits for input: %w", s.Name, err)
 	}

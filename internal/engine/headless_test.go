@@ -49,7 +49,7 @@ func TestHeadlessAutomaticCloseKeepsPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock := reviewFolderLock(t, dir, bay.Path)
-	if err := eng.Tmux.KillPane(bay.Surfaces[0].Tmux.PaneID); err != nil {
+	if err := eng.Panes.ClosePane(bay.Surfaces[0].Tmux.PaneID); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()

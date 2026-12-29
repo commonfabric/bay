@@ -279,6 +279,25 @@ form, which keeps rule 2.
 | Ask the client's width | `#{client_width}` | not needed once the status line is gone; the list asks its own pane's width |
 | Which pane am I in | `TMUX_PANE`, `display-message -p` | `REX_BLOCK`, `rex whoami` |
 
+Stage 2 gave the layer these further operations. A group is the set of
+tabs that tmux keeps in one session, such as a dock's session. The Rex
+forms marked "to check" were not tried.
+
+| Operation | tmux | Rex |
+|---|---|---|
+| Make, close, rename, list or find a group, and the current group | `new-session`, `kill-session`, `rename-session`, `list-sessions`, `has-session`, `display-message -p '#{session_name}'` | bay's record only; all tabs share the `bay` session |
+| Is the host running, and when did it start | `list-sessions` succeeds; `#{start_time}` | `rex` reaches the server; the server's start time, to check |
+| Open a tab without leaving the current one | `new-window -d` | as for a hidden tab: `session.new_block` for each pane |
+| Move a tab after another, shown or not | `move-window -a`, with `-d` when not shown | the item's record only |
+| Find the editor's tab | the window that holds `@bay-dock-editor` | the marker in bay's file, as for other markers |
+| Draw a tab as needing attention | `window-status-style` | the docket list's mark, and the view window's label |
+| Read the cursor's row in a pane | `#{cursor_y}` | to check |
+| Find a pane's program | `#{pane_current_command}` | `block call process` |
+| List the panes on screen now | `list-panes -a` with `#{session_attached}` and `#{window_active}` | the blocks of the shown tab, which bay placed |
+| List bay's keys | `list-keys -T root` | bay's own key table, from which it writes `bay.lua` |
+| Show a group in a terminal | `tmux attach -t <session>` | the Rex app on the `bay` session, to check |
+| Ask the width the status line keeps | the widths of `status-left` and `status-right` | not needed once the status line is gone |
+
 ### Markers
 
 tmux options such as `@bay-waiting` and `@bay-placeholder` hold state

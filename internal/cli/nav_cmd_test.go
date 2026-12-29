@@ -14,6 +14,7 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
 	"github.com/commonfabric/bay/internal/nav"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -49,7 +50,7 @@ func testNavEngine(t *testing.T) (*engine.Engine, *tmux.Mock, *git.Mock, string)
 		filepath.Join(dir, "config.toml"),
 		manifestPath,
 		filepath.Join(dir, "archive.json"),
-		mockTmux,
+		panes.Tmux(mockTmux),
 		mockGit,
 	)
 	return eng, mockTmux, mockGit, dir
@@ -647,7 +648,7 @@ func TestAutoBootstrap_CreatesRepoAndDock(t *testing.T) {
 		configPath,
 		filepath.Join(dir, "manifest.json"),
 		filepath.Join(dir, "archive.json"),
-		mockTmux,
+		panes.Tmux(mockTmux),
 		mockGit,
 	)
 
@@ -686,7 +687,7 @@ func TestAutoBootstrap_NotInGitRepo(t *testing.T) {
 		filepath.Join(dir, "config.toml"),
 		filepath.Join(dir, "manifest.json"),
 		filepath.Join(dir, "archive.json"),
-		mockTmux,
+		panes.Tmux(mockTmux),
 		mockGit,
 	)
 
@@ -728,7 +729,7 @@ func TestAutoBootstrap_SkipsExistingDock(t *testing.T) {
 		filepath.Join(dir, "config.toml"),
 		manifestPath,
 		filepath.Join(dir, "archive.json"),
-		mockTmux,
+		panes.Tmux(mockTmux),
 		mockGit,
 	)
 
@@ -780,7 +781,7 @@ func TestAutoBootstrap_ReusesExistingDockByCheckoutPath(t *testing.T) {
 		filepath.Join(dir, "config.toml"),
 		manifestPath,
 		filepath.Join(dir, "archive.json"),
-		mockTmux,
+		panes.Tmux(mockTmux),
 		mockGit,
 	)
 

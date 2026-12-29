@@ -12,7 +12,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 const home = "/home/u"
@@ -92,8 +92,8 @@ func claudeFile(pid int, id, cwd, status string, start time.Time) string {
 		pid, id, cwd, start.Format("Mon Jan 2 15:04:05 2006"), status)
 }
 
-func row(session, window, pane string, pid int, folder string) tmux.PaneRow {
-	return tmux.PaneRow{Session: session, WindowID: window, WindowName: "w" + window, Layout: "L" + window, PaneID: pane, PID: pid, Folder: folder}
+func row(session, window, pane string, pid int, folder string) panes.PaneRow {
+	return panes.PaneRow{Group: session, TabID: window, TabName: "w" + window, Arrangement: "L" + window, PaneID: pane, PID: pid, Folder: folder}
 }
 
 func TestBuild(t *testing.T) {
@@ -146,7 +146,7 @@ func TestBuild(t *testing.T) {
 	dead.Dead = true
 	list, err := Build(Inputs{
 		Sys: sys, Manifest: m, Home: home, Host: "h", Now: t0,
-		Panes: []tmux.PaneRow{
+		Panes: []panes.PaneRow{
 			row("loom", "@1", "%1", 100, "/w/b1"), row("loom", "@2", "%2", 200, "/w/b2"),
 			row("loom", "@3", "%3", 300, "/w/b3"), row("loom", "@4", "%4", 400, "/w/b4"),
 			row("loom", "@5", "%5", 500, "/w/b5"), row("labs", "@6", "%6", 600, "/w/b6"),
@@ -214,7 +214,7 @@ func TestBuild(t *testing.T) {
 // cannot be read.
 func TestBuild_OpenFilesFail(t *testing.T) {
 	sys := &fakeSys{procs: []occupant.Process{proc(600, 1, "agy", t0)}, openErr: errors.New("lsof failed")}
-	list, err := Build(Inputs{Sys: sys, Home: home, Now: t0, Panes: []tmux.PaneRow{row("s", "@1", "%1", 600, "/w")}})
+	list, err := Build(Inputs{Sys: sys, Home: home, Now: t0, Panes: []panes.PaneRow{row("s", "@1", "%1", 600, "/w")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestBuild_LinkedWindow(t *testing.T) {
 	m.Docks = []manifest.Dock{{Name: "bay", Bays: []manifest.Bay{
 		{ID: "b9", Surfaces: []manifest.Surface{{Name: "agent", Tmux: &manifest.TmuxAttrs{PaneID: "%9"}}}},
 	}}}
-	list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []tmux.PaneRow{
+	list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []panes.PaneRow{
 		row("_docket-aux", "@9", "%9", 100, "/w/b9"),
 		row("_view", "@2", "%2", 200, "/w"),
 		row("bay", "@9", "%9", 100, "/w/b9"),
@@ -275,7 +275,7 @@ func TestBuild_PaneIDOfAnEarlierServer(t *testing.T) {
 	m.Docks = []manifest.Dock{{Name: "bay", Bays: []manifest.Bay{
 		{ID: "b9", Surfaces: []manifest.Surface{{Name: "agent", Tmux: &manifest.TmuxAttrs{PaneID: "%1"}}}},
 	}}}
-	list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []tmux.PaneRow{
+	list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []panes.PaneRow{
 		row("0", "@1", "%1", 100, "/w"),
 	}})
 	if err != nil {
@@ -305,8 +305,8 @@ func TestBuild_SessionOfAnEarlierServer(t *testing.T) {
 				{ID: "b9", Surfaces: []manifest.Surface{{Name: "agent", Tmux: &manifest.TmuxAttrs{PaneID: "%1"}}}},
 			}}}
 			r := row("bay", "@1", "%1", 100, "/w")
-			r.SessionID = c.live
-			list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []tmux.PaneRow{r}})
+			r.GroupID = c.live
+			list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []panes.PaneRow{r}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -338,7 +338,7 @@ func TestBuild_AntigravityIdle(t *testing.T) {
 		},
 		open: map[int][]string{600: {dir}},
 	}
-	list, err := Build(Inputs{Sys: sys, Home: home, Now: t0, Panes: []tmux.PaneRow{row("s", "@1", "%1", 600, "/w/b1150")}})
+	list, err := Build(Inputs{Sys: sys, Home: home, Now: t0, Panes: []panes.PaneRow{row("s", "@1", "%1", 600, "/w/b1150")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestBuild_CodexFallback(t *testing.T) {
 		mtimes: map[string]time.Time{second: t0.Add(30 * time.Minute), old: t0.Add(-time.Hour)},
 		env:    map[int]map[string]string{500: {"CODEX_HOME": home + "/.codex2"}, 600: {}},
 	}
-	list, err := Build(Inputs{Sys: sys, Panes: []tmux.PaneRow{row("s", "@1", "%5", 500, "/w/b5"), row("s", "@1", "%6", 600, "/w/b6")}, Home: home, Now: t0.Add(time.Hour)})
+	list, err := Build(Inputs{Sys: sys, Panes: []panes.PaneRow{row("s", "@1", "%5", 500, "/w/b5"), row("s", "@1", "%6", 600, "/w/b6")}, Home: home, Now: t0.Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
