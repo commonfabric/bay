@@ -58,34 +58,115 @@ does not need a mode without items.
 
 ## Keys
 
-- Option+h / Option+l: one step along the row list, tab 1, tab 2, ... (Decided)
-- Option+[ / Option+]: reorder tabs. (Decided)
-- Option+j / Option+k: move between panes. Option+J / Option+K: move between
-  items. (As today)
-- Option+a / Option+s / Option+e: agent, shell, editor in the current tab.
-  (Proposed; see "Opening agents, shells and editors")
-- Option+A: a blank agent in the current tab. (Decided that a separate key does
-  this, q2; the key is proposed)
-- Option+E: an editor on all of the item's worktrees. (Proposed)
-- Option+c, then w, n or d: a new tab for a worktree, the notes, or another
-  directory. (Proposed)
-- Option+C: a new item. (Proposed; see "Creating items")
+Mike asked on 2026-12-29 for a pass over all keys, because some of today's
+commands belong to docks and bays and not to items (q20). This section is the
+result. "Decided" marks what he agreed to before; the rest is proposed.
+
+### Rules
+
+1. Each key acts on one kind of thing: an item, a tab, a pane, or the view.
+   No key acts on a dock, a bay, a repository or a computer.
+2. A plain letter works in the list and acts on the item under the cursor. An
+   Option key works from both sides, and acts on the item shown and its tabs.
+3. An area is an item, so every key works on an area as on any other item. "The
+   same keys on each kind of item" gives the few differences.
+4. A key that cannot act says why. Today the keys that open or create something
+   act through the bay shown, so on an area or item with no bay they do nothing
+   and say nothing.
+5. A new pane opens on the item's home computer. No key chooses a computer.
+
+### Keys that create or open something
+
+| Key | What it makes | In |
+|---|---|---|
+| Option+C, or `i` in the list | An item: work, a note, an idea or an area | The tree |
+| `S` in the list | The item's lead. When the lead runs, `S` goes to it | The item |
+| Option+c, then `w`, `n` or `d` | A tab: a worktree, the notes, or another directory | The item |
+| Option+a | An agent that knows the item. In the lead's own tab, when the lead is stopped, it resumes the lead | The tab shown |
+| Option+A | A blank agent. (Decided that a separate key does this, q2) | The tab shown |
+| Option+o, then `c`, `x`, `g`, `f` or `o` | The same as Option+a, with that program. With Shift, the same as Option+A | The tab shown |
+| Option+s, Option+e | A shell, an editor | The tab shown |
+| Option+E | An editor on all of the item's worktrees | The tab shown |
+
+`S` and Option+a differ in what they act on. `S` starts the item's work: when the
+item has no tab, it makes a worktree in the usual repository for the lead.
+Option+a puts one more agent where Mike is looking, and never makes a worktree.
+
+In the line that Option+C opens, Option+o and a letter choose the program for the
+new item's agent.
+
+### The same keys on each kind of item
+
+| | Item with tabs | Item with no tabs | Area | The top item (the desk) | Paused item or idea | Closed item |
+|---|---|---|---|---|---|---|
+| Option+C, `i` | A new item beside it, under the same area | The same | A new item directly beneath it | A new item at the top level | As for an item | A new item beside it. `N` makes one that is linked to it |
+| `S` | Goes to the lead, or resumes it | Starts the lead in a new worktree | Starts, resumes or goes to its lead. The first time, in a notes tab, because it directs work and seldom changes files | As for an area | Starts the lead and brings the item to the front, and says so | Refused: `R` reopens it |
+| Option+c | A new tab | Its first tab | The same. `w` offers the area's usual repository | The same. `w` asks which repository | A new tab. The level does not change | Refused, as above |
+| Option+a, Option+A, Option+o | In the tab shown | In a notes tab, opened first. The first agent is the lead | As for an item | As for an item | As for an item, and brings it to the front, and says so | Refused, as above |
+| Option+s, Option+e | In the tab shown | In a notes tab, opened first | As for an item | As for an item | As for an item. The level does not change | In a tab that is still open; otherwise refused |
+| Option+E | All worktrees | Says that there is none | As for an item | As for an item | As for an item | Those still open |
+| `x` | Closes it | The same | Refused while an item beneath it is open, as now | Refused | Closes it | Finishes a half-closed item, as now |
+| `>`, `<` | Changes its level | The same | Changes only its own level, and says how many items beneath it still run | Refused | As for an item | Refused |
+
+Bringing an item to the front obeys the limit of seven front items beneath an
+area. An agent never runs in a paused item, because pausing stops its agents.
+
+An item with no tabs shows the "empty" tab. No program reads the keyboard there,
+so `S`, `w`, `n` and `d` work in it without Option, and the tab lists them.
+
+### Keys that close or restore
+
 - Option+w: close the pane. Refuses on the last pane when the worktree has
   uncommitted changes or unpushed commits. (Decided)
 - Option+W: close the tab and remove its worktree. Asks for a second press
   when nothing would be lost; otherwise shows what would be lost and asks.
   Closing a tab on a plain directory never deletes files. (Decided)
+- `x` in the list: close the item, with its tabs. (As today)
 - Option+z: restore the last closed pane or tab. Unsaved work is saved in the
   local repository for 30 days before a worktree is removed, so this restores
   it too. Files that git ignores are not saved. (Decided)
 
-Option+S has no use, because a tab is one window and there is no second window
-to open.
+Each closes one kind of thing: a pane, a tab, or an item. The same three can be
+made: Option+a, Option+s or Option+e; Option+c; Option+C.
 
-Option+[ needs a trial before it is built. Terminals send it as Escape followed
-by `[`, which is also how the arrow keys and other special keys begin. tmux
-accepts the binding, but whether it tells the two apart reliably in Ghostty has
-not been tried. If it does not, Option+{ and Option+} are used.
+### Keys that move
+
+- Option+h / Option+l: one step along the row list, tab 1, tab 2, ... (Decided)
+- Option+d: between the list and the tab last used, in one step from any tab.
+- Option+j / Option+k: move between panes. Option+J / Option+K: move between
+  items. (As today)
+- Option+[ / Option+]: reorder tabs. (Decided) `[` and `]` in the list reorder
+  items, as today.
+- Option+g and Option+/: go to the list and search, as `/` does.
+- Option+?: switch between the tab and the status page, as `s` does. (As today)
+- Option+r, Option+N, Option+P, Option+-, Option+comma, Option+period, Option+!,
+  Option+1 to 9, Option+', Option+M, Option+Space, Option+B and Option+D: as
+  today. They act on items or on the view, and areas are included.
+- Option+p: a palette of the commands for the item, tab and pane shown.
+
+Every other key in the list and on the status page stays as it is. `w` in the
+list is new ("Seeing what runs now").
+
+### Keys that go away
+
+| Key today | Why | Instead |
+|---|---|---|
+| Option+o, h, and its eight keys: the shell, editor or agent in a dock's main checkout ("home") | A dock is no longer a thing to be in, and no work is outside an item | Option+c, d and the repository's name opens the checkout as a tab. Then Option+s, Option+e or Option+a |
+| Option+o, b: a new bay with a chosen program | It makes an item, which Option+C does | Option+C, with Option+o in its line |
+| Option+S: a second window for a shell | A tab is one window | Option+s |
+| Option+/: a bay's description for a moment | An item's title is in the list | Option+? for the status page |
+| Option+H, Option+L: the pane left or right | Panes in a tab are stacked | They still work in tmux sessions of Mike's own |
+| `B`, `X` in the list: an item's bays, and closing one with its changes | Bays are not rows | The header, and Option+W |
+| `S` for a second session with a role | `S` acts on the lead only | Option+a or Option+c, w. `docket start <item> --helper <name>` gives a name |
+
+No key opens a shell on another computer. A shell belongs to an item, and
+Option+s opens it on the item's home computer.
+
+Terminals send Option+[ as Escape followed by `[`, which is also how the arrow
+keys and other special keys begin. Mike's own tmux settings already bind
+Option+[ and Option+] to reorder windows, with a wait of 10 ms after Escape. The
+view does not handle the two keys yet. An agent checks them in the view when it
+is built. If they are not told apart reliably, Option+{ and Option+} are used.
 
 ## Opening agents, shells and editors in an item with several worktrees
 
@@ -195,7 +276,8 @@ never deletes files.
   tell whether the work belongs to an existing item. (That last condition is
   proposed.)
 - Creating an item starts a session only when chosen: start, or only note it.
-- A key in the list creates an item directly under an area. (Proposed)
+- Option+C and `i` create an item directly under an area, or beside an item that
+  is not an area. (Proposed)
 
 ### Creating an item in one step (proposed)
 
@@ -209,7 +291,8 @@ opens one line:
   text as its first instruction.
 - Tab changes the word in brackets: `start`, `note` (a front item with no
   session), `idea`, or `area` (an ongoing item).
-- Shift+Tab searches for another place in the tree. The first offer is the
+- Option+o and a letter choose the program for the agent.
+- Shift+Tab searches for another place in the tree, which can be any open item. The first offer is the
   nearest ongoing item at or above the one shown.
 - Escape gives up, and nothing is made.
 - Enter on an empty line makes an item named `untitled-1`, with a worktree and
@@ -550,9 +633,15 @@ session's name:
 - `docket migrate` rewrites the top item's link to the desk's window
   (`_docket-desk:desk`). It turns an item's link to a dock into the item's usual
   repository. On 2026-12-29, 15 open items had such a link.
+- The window and pane ids in bay's record, the ids in the list of running
+  sessions, and the window id that the status line gives to bay stay correct. The
+  session names in that list are written again when the monitor starts.
+- A question, decision or report in docket names the bay and the conversation
+  that asked, and not a window. The `was` field finds the tab.
 - `docket migrate --dry-run` also searches the open items' records, the agent
   instructions and the tmux settings for targets that name a dock's session, and
-  lists them. An agent corrects the ones in records. Mike approves changes to his
+  lists them. A search on 2026-12-29 for tmux targets (`-t`) that name a dock
+  found none in any of these. An agent corrects the ones in records. Mike approves changes to his
   instructions.
 
 A tmux command that an agent gives without a target acts on the session's
@@ -621,18 +710,18 @@ there drafts it, and he approves it.
 | Option+c, a new bay with a shell | Option+C for new work. Option+c, w for one more worktree in the same item |
 | Option+C, a new bay with an agent | Option+C, then the text or an empty line |
 | Option+a, Option+s, Option+e | The same, in the tab shown |
-| Option+A and Option+S, a second window on a bay | Another pane in the tab. Option+A opens a blank agent |
+| Option+A and Option+S, a second window on a bay | Another pane in the tab. Option+A opens a blank agent; Option+S goes away |
 | Option+E, an editor on the whole dock | An editor on all of the item's worktrees |
 | Option+o, then a letter for a program | The same: that program as a helper in the tab shown. With Shift, a blank agent |
-| Option+o, b, then a letter | A new item with that program |
-| Option+o, h, then a letter | That program in a directory tab on the checkout, in the item shown |
+| Option+o, b, then a letter | Option+C, with Option+o and the letter in its line |
+| Option+o, h, then a key, for the main checkout | Option+c, d and the repository's name, then Option+a, Option+s or Option+e |
 | Option+h and Option+l, between the list and the window | One step along the list, tab 1, tab 2, and so on |
 | Option+j, Option+k, Option+J, Option+K, Option+r, Option+g | The same |
 | Option+H and Option+L, the pane left or right | No use in a tab, because its panes are stacked. They still work in tmux sessions of your own |
 | Option+w, Option+W, Option+z | As "Keys" says |
-| Option+/ and Option+?, a bay's description | The item's status page |
+| Option+/, a bay's description | Option+? shows the item's status page, as now. Option+/ searches |
 | Option+p, bay's command palette, which the view does not offer | A palette of docket's commands that acts on the item shown |
-| `S` in the list, a session for the item | The same. On an item with a lead, it starts a helper |
+| `S` in the list, a session for the item | Starts, resumes or goes to the item's lead. Option+a adds a helper |
 | `B`, `X` and `↳` rows, for an item's bays | Gone. The header shows the tabs, and Option+W closes one |
 | `x`, `>`, `<`, `[`, `]`, `N`, `R`, `C`, marks and the hotlist | The same. `>` from front to paused also stops the item's agents, and asks first when one is working |
 | Attaching a terminal to a dock's session | `docket open <item>` shows one item's tabs in any terminal |
@@ -737,6 +826,10 @@ server, then `docket migrate --dry-run` on the real data.
   happens.
 - Asking which worktree to use each time an agent, shell or editor is opened:
   the tab that is shown already says it.
+- Keys for the main checkout of a repository: it is one directory among others,
+  and Option+c, d opens any of them.
+- Different keys for areas and for other items: an area is an item (q3), and Mike
+  would have to look at the kind of a row before each key.
 - Naming a worktree's folder by the item's fixed id: nobody can read it.
 - Naming a new worktree's folder by a number, as today: it is never wrong after
   a rename, but it does not say what the worktree is for. (q10)
