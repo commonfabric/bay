@@ -154,7 +154,7 @@ var errNotBayPane = errors.New("is not a bay surface")
 // the caller's identity: an agent may have cd'd into another bay's
 // worktree, and a bay may have a surface literally named "self".
 func surfaceOfCurrentPane(eng *engine.Engine) (string, string, string, error) {
-	paneID, err := eng.Tmux.CurrentPaneID()
+	paneID, err := eng.Panes.CurrentPaneID()
 	if err != nil || paneID == "" {
 		return "", "", "", fmt.Errorf("cannot determine current pane")
 	}

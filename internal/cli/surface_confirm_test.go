@@ -10,6 +10,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // noFlash is a flashFunc that drops every message — used by tests that
@@ -504,7 +505,7 @@ func TestRunSurfaceClose_LastHomeDoubleTapDismissesDock(t *testing.T) {
 		if call.Method == "NewWindow" {
 			t.Fatalf("confirmed home close should not create a replacement window; calls: %+v", mockTmux.Calls)
 		}
-		if call.Method == "SetWindowOption" && len(call.Args) >= 3 && call.Args[1] == "@bay-placeholder" {
+		if call.Method == "SetWindowOption" && len(call.Args) >= 3 && call.Args[1] == panes.PlaceholderMarker {
 			t.Fatalf("confirmed home close should not create a placeholder; calls: %+v", mockTmux.Calls)
 		}
 	}

@@ -333,7 +333,7 @@ func resolveSurfaceArgOrSelf(eng *engine.Engine, posArg, bayFlag, dockFlag strin
 		return dockName, bayName, "self", nil
 	}
 	// Otherwise resolve to the surface owning the current tmux pane.
-	paneID, tmuxErr := eng.Tmux.CurrentPaneID()
+	paneID, tmuxErr := eng.Panes.CurrentPaneID()
 	if tmuxErr != nil {
 		return "", "", "", fmt.Errorf("cannot determine current pane")
 	}

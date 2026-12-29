@@ -56,7 +56,7 @@ type ListView struct {
 
 // SetCurrentContext populates the current dock/bay/surface for highlighting.
 func (v *ListView) SetCurrentContext(eng *engine.Engine) {
-	if session, err := eng.Tmux.CurrentSession(); err == nil {
+	if session, err := eng.Panes.CurrentGroup(); err == nil {
 		v.CurrentDock = session
 	}
 	if dock, bay, err := eng.ResolveSelf(); err == nil {

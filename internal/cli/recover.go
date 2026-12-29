@@ -31,12 +31,12 @@ agents start in batches, in docket's priority order.`,
 			list := prepareRecovery(eng, os.Stdout)
 
 			// Save current window so we can restore focus after recovery
-			currentWinID, _ := eng.Tmux.CurrentWindowID()
-			currentSession, _ := eng.Tmux.CurrentSession()
+			currentWinID, _ := eng.Panes.CurrentTab()
+			currentSession, _ := eng.Panes.CurrentGroup()
 
 			// Inside a dock: recover just that dock
 			var earlier []engine.Start
-			if session, sessionErr := eng.Tmux.CurrentSession(); sessionErr == nil {
+			if session, sessionErr := eng.Panes.CurrentGroup(); sessionErr == nil {
 				result, err := eng.DockRecover(session)
 				if err != nil && len(result.Recovered) == 0 {
 					// Not a bay dock — fall through to full recovery
@@ -50,7 +50,7 @@ agents start in batches, in docket's priority order.`,
 					printRecoveryWarnings(result.Warnings)
 					finishRecovery(eng, list, result.Starts, false, os.Stdout)
 					if currentWinID != "" {
-						_ = eng.Tmux.SelectWindow(session, currentWinID)
+						_ = eng.Panes.SelectTab(session, currentWinID)
 					}
 					startMonitor()
 					return err
@@ -87,7 +87,7 @@ agents start in batches, in docket's priority order.`,
 
 			// Restore focus if we were in tmux
 			if currentWinID != "" && currentSession != "" {
-				_ = eng.Tmux.SelectWindow(currentSession, currentWinID)
+				_ = eng.Panes.SelectTab(currentSession, currentWinID)
 			}
 
 			startMonitor()
@@ -106,6 +106,10 @@ func printRecoveryWarnings(warnings []string) {
 // started." on success and a warning on failure. ensureMonitor is the
 // quiet variant used by the auto-start hook.
 func startMonitor() {
+	if monitorAutostartOff() {
+		fmt.Printf("Monitor not started: %s is set.\n", noMonitorAutostartEnv)
+		return
+	}
 	mon, monErr := newMonitorWithConfig()
 	if monErr == nil {
 		running, _, _ := mon.Status()

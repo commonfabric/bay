@@ -12,6 +12,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 )
@@ -55,7 +56,7 @@ func newMoveRun(t *testing.T) *moveRun {
 	}
 	eng.processes = func() ([]occupant.Process, error) {
 		procs := []occupant.Process{}
-		if exists, _ := eng.Tmux.PaneExists(r.old.Tmux.PaneID); exists {
+		if exists, _ := eng.Panes.PaneExists(r.old.Tmux.PaneID); exists {
 			procs = claudeIn(t, eng, r.old.Tmux.PaneID, 700, claudeStart)
 			procs[1].Comm = r.program
 		}
@@ -68,7 +69,7 @@ func newMoveRun(t *testing.T) *moveRun {
 				return nil, err
 			}
 		}
-		if shell, err := eng.Tmux.GetPanePID(next.Tmux.PaneID); err == nil {
+		if shell, err := eng.Panes.ProcessOf(next.Tmux.PaneID); err == nil {
 			procs = append(procs, occupant.Process{PID: shell, PPID: 1, Comm: "zsh"})
 			if r.starts {
 				procs = append(procs, occupant.Process{PID: r.nextPID, PPID: shell, Comm: r.next, Start: claudeStart})
@@ -410,7 +411,7 @@ func TestSurfaceMove_OtherPrograms(t *testing.T) {
 		"codex with a mark of an old turn": {"codex", "codex", true, true, nil},
 		"codex in a new conversation":      {"codex", "codex", true, true, func(r *moveRun) { r.conv = "conv2" }},
 		"codex in a turn beside a bell": {"codex", "codex", true, false, func(r *moveRun) {
-			_ = r.eng.Tmux.SetWindowOption(r.old.Tmux.WindowID, "@bay-bell", "1")
+			_ = r.eng.Panes.SetMarker(panes.OnTab(r.old.Tmux.WindowID), "@bay-bell", "1")
 		}},
 		"agy that looks idle": {"agy", "antigravity", true, true, nil},
 	} {
@@ -420,7 +421,7 @@ func TestSurfaceMove_OtherPrograms(t *testing.T) {
 			r.program, r.next, r.status = c.program, "claude", ""
 			setSurface(t, r.eng, r.bay.ID, "agent", func(s *manifest.Surface) { s.Agent, s.Account = &c.agent, "" })
 			if c.marked {
-				if err := r.eng.Tmux.SetPaneOption(r.old.Tmux.PaneID, "@bay-waiting", "1"); err != nil {
+				if err := r.eng.Panes.SetMarker(panes.OnPane(r.old.Tmux.PaneID), "@bay-waiting", "1"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -462,7 +463,7 @@ func TestSurfaceMove_OldPaneGone(t *testing.T) {
 			setSurface(t, r.eng, r.bay.ID, "agent", func(s *manifest.Surface) { s.Agent, s.Account = &program, "" })
 		}
 		r.onWait = func() error {
-			_ = r.eng.Tmux.KillPane(r.old.Tmux.PaneID)
+			_ = r.eng.Panes.ClosePane(r.old.Tmux.PaneID)
 			return nil
 		}
 		res, err := r.move(t, true)
@@ -588,10 +589,10 @@ func (k killEnds) KillPaneOf(o tmux.Owner, windowID, paneID string) (bool, error
 // removes the pane's record.
 func TestSurfaceMove_InItsOwnPane(t *testing.T) {
 	r := newMoveRun(t)
-	mock := r.eng.Tmux
-	r.eng.Tmux = killEnds{mock, r.old.Tmux.PaneID}
+	mock := r.eng.Panes
+	r.eng.Panes = panes.Tmux(killEnds{tmuxOf(r.eng), r.old.Tmux.PaneID})
 	r.stops(t)
-	r.eng.Tmux = mock
+	r.eng.Panes = mock
 	if old := r.now(t).FindSurfaceByID(r.old.ID); old == nil || old.CarriedOn == nil {
 		t.Fatalf("the old pane records %+v, want the hand-over", old)
 	}

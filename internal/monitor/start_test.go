@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 const startHelperEnv = "BAY_TEST_START_HELPER_DIR"
@@ -35,7 +37,7 @@ func TestStartHelper(t *testing.T) {
 		t.Skip("helper process only")
 	}
 	executable = func() (string, error) { return filepath.Join(dir, "fake-bay"), nil }
-	m := New(nil, "", "", filepath.Join(dir, "data", "monitor.pid"), 1)
+	m := New(panes.Tmux(nil), "", "", filepath.Join(dir, "data", "monitor.pid"), 1)
 	if err := m.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +171,7 @@ func killChild(t *testing.T, pidFile string) {
 }
 
 func TestLogPathBesidePIDFile(t *testing.T) {
-	m := New(nil, "", "", "/data/bay/monitor.pid", 1)
+	m := New(panes.Tmux(nil), "", "", "/data/bay/monitor.pid", 1)
 	if got, want := m.LogPath(), "/data/bay/monitor.log"; got != want {
 		t.Errorf("LogPath() = %q, want %q", got, want)
 	}

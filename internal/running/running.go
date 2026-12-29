@@ -36,7 +36,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/transcript"
 )
 
@@ -172,7 +172,7 @@ func (RealSystem) NewestCodex(root, cwd string) string {
 // Inputs is what a list is made from.
 type Inputs struct {
 	Sys   System
-	Panes []tmux.PaneRow
+	Panes []panes.PaneRow
 	// Manifest is bay's record, which names the bay of each pane. Nil
 	// leaves the panes without a bay.
 	Manifest *manifest.Manifest
@@ -203,8 +203,8 @@ func Build(in Inputs) (*List, error) {
 	started := map[int]time.Time{}
 	for _, row := range shownOnce(in.Panes, where) {
 		p := Pane{
-			Session: row.Session, WindowID: row.WindowID, WindowName: row.WindowName,
-			Layout: row.Layout, PaneID: row.PaneID, AlsoIn: row.alsoIn, Folder: row.Folder,
+			Session: row.Group, WindowID: row.TabID, WindowName: row.TabName,
+			Layout: row.Arrangement, PaneID: row.PaneID, AlsoIn: row.alsoIn, Folder: row.Folder,
 		}
 		if w, ok := where[row.PaneID]; ok && w.in(row.PaneRow) {
 			p.Dock, p.Bay, p.Surface, p.Item = w.dock, w.bay, w.surface, w.item
@@ -248,7 +248,7 @@ func Build(in Inputs) (*List, error) {
 
 // shownRow is a pane's row, and the other sessions that show its window.
 type shownRow struct {
-	tmux.PaneRow
+	panes.PaneRow
 	alsoIn []string
 }
 
@@ -256,7 +256,7 @@ type shownRow struct {
 // them. tmux lists a window linked into several sessions once for each
 // session. A bay's pane keeps the row of its dock's session; another pane
 // keeps the first.
-func shownOnce(rows []tmux.PaneRow, where map[string]bayPane) []shownRow {
+func shownOnce(rows []panes.PaneRow, where map[string]bayPane) []shownRow {
 	var out []shownRow
 	at := map[string]int{}
 	for _, r := range rows {
@@ -267,11 +267,11 @@ func shownOnce(rows []tmux.PaneRow, where map[string]bayPane) []shownRow {
 			continue
 		}
 		if w, ok := where[r.PaneID]; ok && w.in(r) && !w.in(out[i].PaneRow) {
-			out[i].alsoIn = append(out[i].alsoIn, out[i].Session)
+			out[i].alsoIn = append(out[i].alsoIn, out[i].Group)
 			out[i].PaneRow = r
 			continue
 		}
-		out[i].alsoIn = append(out[i].alsoIn, r.Session)
+		out[i].alsoIn = append(out[i].alsoIn, r.Group)
 	}
 	return out
 }
@@ -299,8 +299,8 @@ type bayPane struct{ dock, bay, surface, item, sessionID string }
 // gives its panes the IDs that an earlier server gave, and can have a
 // session with the dock's name. A dock with no session ID in the record
 // is matched by name.
-func (w bayPane) in(r tmux.PaneRow) bool {
-	return r.Session == w.dock && (w.sessionID == "" || r.SessionID == w.sessionID)
+func (w bayPane) in(r panes.PaneRow) bool {
+	return r.Group == w.dock && (w.sessionID == "" || r.GroupID == w.sessionID)
 }
 
 // panesOfBays maps each tmux pane ID in bay's record to its bay.

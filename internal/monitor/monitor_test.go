@@ -15,6 +15,7 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -349,15 +350,15 @@ func TestCheckLoop_LeavesWindowsOfAnotherSession(t *testing.T) {
 
 	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
-	panes, _ := mock.ListPanes(winID)
-	mock.SetCaptureContent(panes[0].ID, "some output\nWaiting for input\n$")
+	winPanes, _ := mock.ListPanes(winID)
+	mock.SetCaptureContent(winPanes[0].ID, "some output\nWaiting for input\n$")
 
 	manifestPath := createTestManifest(t, dir, winID)
 	patternsPath := filepath.Join(dir, "waiting-patterns.txt")
 	if err := os.WriteFile(patternsPath, []byte("(?i)waiting for input\n"), 0o644); err != nil {
 		t.Fatalf("writing patterns: %v", err)
 	}
-	mon := New(mock, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
 	if err := mon.CheckOnce(); err != nil {
 		t.Fatalf("CheckOnce: %v", err)
 	}
@@ -389,14 +390,14 @@ func waitingWindow(t *testing.T) (mon *Monitor, mock *tmux.Mock, dir, winID stri
 	mock = tmux.NewMock()
 	newDevSession(mock)
 	winID, _ = mock.NewWindow("dev", "test-bay", "/tmp")
-	panes, _ := mock.ListPanes(winID)
-	mock.SetCaptureContent(panes[0].ID, "some output\nWaiting for input\n$")
+	winPanes, _ := mock.ListPanes(winID)
+	mock.SetCaptureContent(winPanes[0].ID, "some output\nWaiting for input\n$")
 	manifestPath := createTestManifest(t, dir, winID)
 	patternsPath := filepath.Join(dir, "waiting-patterns.txt")
 	if err := os.WriteFile(patternsPath, []byte("(?i)waiting for input\n"), 0o644); err != nil {
 		t.Fatalf("writing patterns: %v", err)
 	}
-	mon = New(mock, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	mon = New(panes.Tmux(mock), manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
 	if err := mon.CheckOnce(); err != nil {
 		t.Fatalf("CheckOnce: %v", err)
 	}
@@ -473,8 +474,8 @@ func TestCheckLoop_SetsHighlightOnMatch(t *testing.T) {
 
 	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
-	panes, _ := mock.ListPanes(winID)
-	paneID := panes[0].ID
+	winPanes, _ := mock.ListPanes(winID)
+	paneID := winPanes[0].ID
 
 	mock.SetCaptureContent(paneID, "some output\nWaiting for input\n$")
 
@@ -486,7 +487,7 @@ func TestCheckLoop_SetsHighlightOnMatch(t *testing.T) {
 	}
 
 	pidPath := filepath.Join(dir, "monitor.pid")
-	mon := New(mock, manifestPath, patternsPath, pidPath, 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, pidPath, 1)
 
 	if err := mon.CheckOnce(); err != nil {
 		t.Fatalf("CheckOnce: %v", err)
@@ -515,8 +516,8 @@ func TestCheckLoop_ClearsHighlightWhenNoMatch(t *testing.T) {
 
 	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
-	panes, _ := mock.ListPanes(winID)
-	paneID := panes[0].ID
+	winPanes, _ := mock.ListPanes(winID)
+	paneID := winPanes[0].ID
 
 	mock.SetCaptureContent(paneID, "Waiting for input")
 
@@ -527,7 +528,7 @@ func TestCheckLoop_ClearsHighlightWhenNoMatch(t *testing.T) {
 	}
 
 	pidPath := filepath.Join(dir, "monitor.pid")
-	mon := New(mock, manifestPath, patternsPath, pidPath, 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, pidPath, 1)
 
 	if err := mon.CheckOnce(); err != nil {
 		t.Fatalf("CheckOnce (1): %v", err)
@@ -562,8 +563,8 @@ func TestCheckLoop_ReassertsWaitingAfterFocusClear(t *testing.T) {
 
 	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
-	panes, _ := mock.ListPanes(winID)
-	paneID := panes[0].ID
+	winPanes, _ := mock.ListPanes(winID)
+	paneID := winPanes[0].ID
 
 	mock.SetCaptureContent(paneID, "Waiting for input")
 
@@ -574,7 +575,7 @@ func TestCheckLoop_ReassertsWaitingAfterFocusClear(t *testing.T) {
 	}
 
 	pidPath := filepath.Join(dir, "monitor.pid")
-	mon := New(mock, manifestPath, patternsPath, pidPath, 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, pidPath, 1)
 
 	if err := mon.CheckOnce(); err != nil {
 		t.Fatalf("CheckOnce (1): %v", err)
@@ -608,8 +609,8 @@ func TestCheckLoop_SkipsShellOnlyWindows(t *testing.T) {
 
 	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "shell-bay", "/tmp")
-	panes, _ := mock.ListPanes(winID)
-	paneID := panes[0].ID
+	winPanes, _ := mock.ListPanes(winID)
+	paneID := winPanes[0].ID
 
 	mock.SetCaptureContent(paneID, "Waiting for input")
 
@@ -620,7 +621,7 @@ func TestCheckLoop_SkipsShellOnlyWindows(t *testing.T) {
 	}
 
 	pidPath := filepath.Join(dir, "monitor.pid")
-	mon := New(mock, manifestPath, patternsPath, pidPath, 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, pidPath, 1)
 
 	if err := mon.CheckOnce(); err != nil {
 		t.Fatalf("CheckOnce: %v", err)
@@ -638,8 +639,8 @@ func TestCheckLoop_HandlesANSIInPaneContent(t *testing.T) {
 
 	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
-	panes, _ := mock.ListPanes(winID)
-	paneID := panes[0].ID
+	winPanes, _ := mock.ListPanes(winID)
+	paneID := winPanes[0].ID
 
 	mock.SetCaptureContent(paneID, "\033[1;31mWaiting for input\033[0m")
 
@@ -650,7 +651,7 @@ func TestCheckLoop_HandlesANSIInPaneContent(t *testing.T) {
 	}
 
 	pidPath := filepath.Join(dir, "monitor.pid")
-	mon := New(mock, manifestPath, patternsPath, pidPath, 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, pidPath, 1)
 
 	if err := mon.CheckOnce(); err != nil {
 		t.Fatalf("CheckOnce: %v", err)
@@ -671,8 +672,8 @@ func TestCheckLoop_ReloadsPatterns(t *testing.T) {
 
 	newDevSession(mock)
 	winID, _ := mock.NewWindow("dev", "test-bay", "/tmp")
-	panes, _ := mock.ListPanes(winID)
-	paneID := panes[0].ID
+	winPanes, _ := mock.ListPanes(winID)
+	paneID := winPanes[0].ID
 
 	mock.SetCaptureContent(paneID, "custom prompt here")
 
@@ -684,7 +685,7 @@ func TestCheckLoop_ReloadsPatterns(t *testing.T) {
 	}
 
 	pidPath := filepath.Join(dir, "monitor.pid")
-	mon := New(mock, manifestPath, patternsPath, pidPath, 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, pidPath, 1)
 
 	if err := mon.CheckOnce(); err != nil {
 		t.Fatalf("CheckOnce (1): %v", err)
@@ -724,7 +725,7 @@ func TestRun_CancelsOnContext(t *testing.T) {
 	os.WriteFile(patternsPath, []byte(""), 0o644)
 
 	pidPath := filepath.Join(dir, "monitor.pid")
-	mon := New(mock, manifestPath, patternsPath, pidPath, 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, pidPath, 1)
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -805,11 +806,11 @@ func TestCheckOnce_RenamesWindowOnBranchChange(t *testing.T) {
 	_ = os.WriteFile(patternsPath, []byte(""), 0o644)
 	pidPath := filepath.Join(dir, "monitor.pid")
 
-	mon := NewWithGit(mock, mockGit, manifestPath, patternsPath, pidPath, 1)
+	mon := NewWithGit(panes.Tmux(mock), mockGit, manifestPath, patternsPath, pidPath, 1)
 
 	// Wire the same dependencies into an engine and attach it.
 	cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
-	eng := engine.New(cfg, "", manifestPath, filepath.Join(dir, "archive.json"), mock, mockGit)
+	eng := engine.New(cfg, "", manifestPath, filepath.Join(dir, "archive.json"), panes.Tmux(mock), mockGit)
 	mon.SetEngine(eng)
 
 	if err := mon.CheckOnce(); err != nil {
@@ -856,7 +857,7 @@ func TestCheckOnce_NoEngine_DoesNotPanic(t *testing.T) {
 	_ = os.WriteFile(patternsPath, []byte(""), 0o644)
 	pidPath := filepath.Join(dir, "monitor.pid")
 
-	mon := New(mock, manifestPath, patternsPath, pidPath, 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, pidPath, 1)
 	// No SetEngine call.
 
 	if err := mon.CheckOnce(); err != nil {
@@ -907,7 +908,7 @@ func TestCheckOnce_DetectsPR(t *testing.T) {
 	os.WriteFile(patternsPath, []byte(""), 0o644)
 	pidPath := filepath.Join(dir, "monitor.pid")
 
-	mon := NewWithGit(mock, mockGit, manifestPath, patternsPath, pidPath, 1)
+	mon := NewWithGit(panes.Tmux(mock), mockGit, manifestPath, patternsPath, pidPath, 1)
 
 	// Call detectPRs directly — CheckOnce no longer invokes it (SyncAll
 	// handles PR detection at the engine layer).
@@ -953,7 +954,7 @@ func TestCheckOnce_PRCheckedAtPreventsRecheckWithinTTL(t *testing.T) {
 	os.WriteFile(patternsPath, []byte(""), 0o644)
 	pidPath := filepath.Join(dir, "monitor.pid")
 
-	mon := NewWithGit(mock, mockGit, manifestPath, patternsPath, pidPath, 1)
+	mon := NewWithGit(panes.Tmux(mock), mockGit, manifestPath, patternsPath, pidPath, 1)
 
 	// First detectPRs call — mock returns "" (no PR).
 	mon.detectPRs(m)
@@ -1001,7 +1002,7 @@ func TestCheckOnce_SkipsPRDetectionForBayWithNoPath(t *testing.T) {
 	os.WriteFile(patternsPath, []byte(""), 0o644)
 	pidPath := filepath.Join(dir, "monitor.pid")
 
-	mon := NewWithGit(mock, mockGit, manifestPath, patternsPath, pidPath, 1)
+	mon := NewWithGit(panes.Tmux(mock), mockGit, manifestPath, patternsPath, pidPath, 1)
 
 	// Call detectPRs directly — bay has no Path so should be skipped.
 	changed := mon.detectPRs(m)
@@ -1049,7 +1050,7 @@ func TestCheckOnce_DetectsMergedBranch(t *testing.T) {
 	os.WriteFile(patternsPath, []byte(""), 0o644)
 	pidPath := filepath.Join(dir, "monitor.pid")
 
-	mon := NewWithGit(mock, mockGit, manifestPath, patternsPath, pidPath, 1)
+	mon := NewWithGit(panes.Tmux(mock), mockGit, manifestPath, patternsPath, pidPath, 1)
 
 	// Run enough cycles to trigger merge check.
 	for i := 0; i < MergeCheckCycles+1; i++ {
@@ -1103,7 +1104,7 @@ func TestCheckOnce_MergeKeepsChangesMadeDuringTheCheck(t *testing.T) {
 	mockGit.SetMerged("/tmp", "feature/done", true)
 	patternsPath := filepath.Join(dir, "waiting-patterns.txt")
 	os.WriteFile(patternsPath, []byte(""), 0o644)
-	mon := NewWithGit(tmux.NewMock(), mockGit, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	mon := NewWithGit(panes.Tmux(tmux.NewMock()), mockGit, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
 
 	// While the merge check fetches, another command adds a bay.
 	mockGit.during = func() {
@@ -1193,7 +1194,7 @@ func TestCheckOnce_SkipsMergeCheckForInactiveBay(t *testing.T) {
 	os.WriteFile(patternsPath, []byte(""), 0o644)
 	pidPath := filepath.Join(dir, "monitor.pid")
 
-	mon := NewWithGit(mock, mockGit, manifestPath, patternsPath, pidPath, 1)
+	mon := NewWithGit(panes.Tmux(mock), mockGit, manifestPath, patternsPath, pidPath, 1)
 
 	for i := 0; i < MergeCheckCycles+1; i++ {
 		mon.CheckOnce()
@@ -1211,7 +1212,7 @@ func TestStatus_NotRunning(t *testing.T) {
 	dir := t.TempDir()
 	pidPath := filepath.Join(dir, "monitor.pid")
 	mock := tmux.NewMock()
-	mon := New(mock, "", "", pidPath, 1)
+	mon := New(panes.Tmux(mock), "", "", pidPath, 1)
 
 	running, pid, err := mon.Status()
 	if err != nil {
@@ -1304,9 +1305,9 @@ func TestCheckOnce_LogsCleanupProblem(t *testing.T) {
 	if err := os.WriteFile(patternsPath, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mon := New(mock, manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
+	mon := New(panes.Tmux(mock), manifestPath, patternsPath, filepath.Join(dir, "monitor.pid"), 1)
 	cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
-	mon.SetEngine(engine.New(cfg, "", manifestPath, filepath.Join(dir, "archive.json"), mock, git.NewMock()))
+	mon.SetEngine(engine.New(cfg, "", manifestPath, filepath.Join(dir, "archive.json"), panes.Tmux(mock), git.NewMock()))
 	var out strings.Builder
 	mon.log = &out
 	mock.PaneSnapshotUnclear = map[string]string{"dev": "why"}

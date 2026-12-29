@@ -8,6 +8,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // RecoverResult holds the results of a recovery operation.
@@ -160,7 +161,7 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 		}
 		// Check if the window still exists.
 		if s.Tmux.WindowID != "" {
-			exists, _ := e.Tmux.WindowExists(s.Tmux.WindowID)
+			exists, _ := e.Panes.TabExists(s.Tmux.WindowID)
 			if exists {
 				continue // already alive
 			}
@@ -177,20 +178,20 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 		}
 
 		// Recreate the window.
-		winID, err := e.Tmux.NewWindow(dock.Name, s.Name, cwd)
+		winID, err := e.Panes.OpenTab(dock.Name, s.Name, cwd)
 		if err != nil {
 			outcome.errs = append(outcome.errs, fmt.Sprintf("dock surface %s: %v", s.Name, err))
 			continue
 		}
-		_ = e.Tmux.SetWindowOption(winID, "@bay-dock-editor", "1")
-		_ = e.Tmux.MoveWindow(dock.Name, winID, 0)
+		_ = e.Panes.SetMarker(panes.OnTab(winID), panes.EditorMarker, "1")
+		_ = e.Panes.MoveTab(dock.Name, winID, 0)
 
-		panes, _ := e.Tmux.ListPanes(winID)
+		panes, _ := e.Panes.ListPanes(winID)
 		if len(panes) > 0 {
 			s.Tmux.PaneID = panes[0].ID
 			e.stampPane("", s)
 			if s.Command != nil && *s.Command != "" {
-				_ = e.Tmux.RespawnPane(panes[0].ID, cwd, *s.Command, nil)
+				_ = e.Panes.Restart(panes[0].ID, cwd, *s.Command, nil)
 			}
 		}
 		s.Tmux.WindowID = winID
@@ -205,11 +206,11 @@ func (e *Engine) takeOpenEditor(dockName string, s *manifest.Surface, outcome *r
 	if s.Type != manifest.SurfaceTypeEditor || s.Tmux == nil {
 		return false
 	}
-	winID, found := e.Tmux.FindDockEditorWindow(dockName)
+	winID, found := e.Panes.EditorTab(dockName)
 	if !found {
 		return false
 	}
-	panes, err := e.Tmux.ListPanes(winID)
+	panes, err := e.Panes.ListPanes(winID)
 	if err != nil || len(panes) == 0 {
 		return false
 	}
@@ -237,9 +238,9 @@ func (e *Engine) restoreFocusedWindow(dock *manifest.Dock) {
 	for _, s := range bestBay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
 			if bestBay.LastFocused > 0 && s.ID == bestBay.LastFocused {
-				_ = e.Tmux.SelectWindow(dock.Name, s.Tmux.WindowID)
+				_ = e.Panes.SelectTab(dock.Name, s.Tmux.WindowID)
 				if s.Tmux.PaneID != "" {
-					_ = e.Tmux.SelectPane(s.Tmux.PaneID)
+					_ = e.Panes.FocusPane(s.Tmux.PaneID)
 				}
 				return
 			}
@@ -248,7 +249,7 @@ func (e *Engine) restoreFocusedWindow(dock *manifest.Dock) {
 	// Fallback: select the first surface's window.
 	for _, s := range bestBay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
-			_ = e.Tmux.SelectWindow(dock.Name, s.Tmux.WindowID)
+			_ = e.Panes.SelectTab(dock.Name, s.Tmux.WindowID)
 			return
 		}
 	}
@@ -295,7 +296,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest) reco
 			for _, idx := range surfaceIndices {
 				s := &bay.Surfaces[idx]
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
-					exists, err := e.Tmux.WindowExists(s.Tmux.WindowID)
+					exists, err := e.Panes.TabExists(s.Tmux.WindowID)
 					if err != nil {
 						outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: check window %s: %v", label, s.Tmux.WindowID, err))
 						continue
@@ -318,7 +319,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest) reco
 				if layoutGroup > 1 && len(surfaceIndices) > 0 {
 					windowName = ":" + bay.Surfaces[surfaceIndices[0]].Name
 				}
-				newWindowID, err := e.Tmux.NewWindow(dock.Name, windowName, cwd)
+				newWindowID, err := e.Panes.OpenTab(dock.Name, windowName, cwd)
 				if err != nil {
 					outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: create window: %v", label, err))
 					continue
@@ -335,7 +336,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest) reco
 
 					if j == 0 {
 						// First surface uses the window's initial pane.
-						panes, err := e.Tmux.ListPanes(newWindowID)
+						panes, err := e.Panes.ListPanes(newWindowID)
 						if err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: list panes for %s: %v", label, newWindowID, err))
 							continue
@@ -360,7 +361,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest) reco
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 							continue
 						}
-						newPaneID, err := e.Tmux.SplitWindow(splitTargetID, dir, cwd, false)
+						newPaneID, err := e.Panes.AddPane(splitTargetID, dir, cwd, false)
 						if err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: split window: %v", label, s.Name, err))
 							continue
@@ -385,7 +386,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest) reco
 // reconcileSurfaces checks existing panes against manifest surfaces and repairs missing ones.
 func (e *Engine) reconcileSurfaces(dockName, tmuxWindowID, cwd string, bay *manifest.Bay, surfaceIndices []int, m *manifest.Manifest, outcome *recoverOutcome) bool {
 	label := BayCompactLabel(bay)
-	tmuxPanes, err := e.Tmux.ListPanes(tmuxWindowID)
+	tmuxPanes, err := e.Panes.ListPanes(tmuxWindowID)
 	if err != nil {
 		outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: list panes for %s: %v", label, tmuxWindowID, err))
 		return false
@@ -436,7 +437,7 @@ func (e *Engine) reconcileSurfaces(dockName, tmuxWindowID, cwd string, bay *mani
 			outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 			continue
 		}
-		newPaneID, err := e.Tmux.SplitWindow(splitTargetID, dir, cwd, false)
+		newPaneID, err := e.Panes.AddPane(splitTargetID, dir, cwd, false)
 		if err != nil {
 			outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: split window: %v", label, s.Name, err))
 			continue
@@ -481,13 +482,13 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, bay *manifest.Bay, s *man
 		return e.collectStart(*start, outcome)
 	case manifest.SurfaceTypeCmd:
 		if s.Command != nil && *s.Command != "" {
-			if err := e.Tmux.SendKeys(tmuxPaneID, *s.Command); err != nil {
+			if err := e.Panes.Type(tmuxPaneID, *s.Command); err != nil {
 				return err
 			}
 		}
 	case manifest.SurfaceTypeEditor:
 		if s.Command != nil && *s.Command != "" {
-			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, *s.Command, nil); err != nil {
+			if err := e.Panes.Restart(tmuxPaneID, cwd, *s.Command, nil); err != nil {
 				return err
 			}
 		}
@@ -504,7 +505,7 @@ func (e *Engine) recoverDockHostTerminal(dock *manifest.Dock, outcome *recoverOu
 		return
 	}
 
-	pid, err := launchTerminal(terminal, dock.Name)
+	pid, err := launchTerminal(terminal, e.Panes.AttachArgs(dock.Name))
 	if err != nil {
 		outcome.warnings = append(outcome.warnings, fmt.Sprintf("dock %s: launch terminal: %v", dock.Name, err))
 		return

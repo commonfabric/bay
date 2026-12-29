@@ -2760,6 +2760,26 @@ The monitor ends itself when tmux has reported no server for two
 minutes, and says so in `monitor.log`. The next bay command starts it
 again. A monitor whose tmux server has gone, such as one started for a
 trial on a private tmux server, therefore does not outlive that server.
+It also ends itself, and says so, in two other cases:
+
+- None of the docks it has recorded has had its tmux session for 10
+  minutes. A session that has a dock's name but is not the one bay
+  recorded does not count.
+- Its data directory was removed, or replaced by another. It notices this
+  at its next check, 3 seconds later by default. The log goes with the
+  directory.
+
+While no monitor runs, the work it does in the background pauses:
+backups, merge detection, branch sync and the scheduled cleanup of closed
+items' bays. It goes on when the next bay command starts the monitor.
+
+Set the environment variable `BAY_NO_MONITOR_AUTOSTART` to any value, such
+as `1`, to keep bay commands, `bay recover` included, from starting the
+monitor. `bay monitor start` still starts it. Set it in a test or a trial
+that runs bay with a private `HOME` or `XDG_DATA_HOME`, where bay would
+otherwise start a second monitor for that directory. Do not set it in your
+shell's startup files: bay then runs without its monitor, and `bay doctor`
+says so.
 
 A monitor that bay starts, and every other bay command that bay starts
 in the background or in a tmux popup, uses the config file of the
@@ -2878,6 +2898,11 @@ adaptive truncation — when space is tight, it crops the label's
 bay-name portion first, then shortens branch/status metadata.
 Pass `#{status-right-length}` so tmux tells bay how much space is
 available.
+
+Tmux reads the output of a `#()` command as a format, so bay writes each
+`#` in a form that tmux draws as a plain `#`. Outside tmux you see that
+form: `bay status-line pr` prints `####42`, which the status line shows as
+`#42`. For a script, use `bay show --json` instead.
 
 **Pass `--window #{window_id}`.** Tmux caches `#()` output per client
 keyed by the literal command string, and only refreshes on the
