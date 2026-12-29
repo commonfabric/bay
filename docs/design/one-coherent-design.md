@@ -499,8 +499,8 @@ whose agent runs keeps it until Mike next pauses the item.
 
 ### How it is done
 
-`docket migrate` does it for the whole computer at one time.
-(one-coherent-design-for-bay q12)
+`docket migrate` does it for the whole computer at one time, and
+`docket migrate --undo` moves it back. (Decided, q12, 2026-12-29)
 
 1. `docket migrate --dry-run` prints the table above with the real names, and
    everything it cannot place. Mike reads it before the move.
@@ -527,6 +527,44 @@ Tried on 2026-12-29 on a private server with tmux 3.7b: a window with two panes,
 which was also linked into a second session as the docket view does, was moved to
 another session and back. The program in it went on running, the window, pane and
 process ids stayed the same, the link stayed, and the empty session ended.
+
+### Which references stay valid
+
+Mike asked on 2026-12-29 whether existing references to the windows stay valid.
+Those that use an id, a bay's address or a directory do. Those that use the name
+of a tmux session do not.
+
+| Reference | After the move |
+|---|---|
+| A tmux window id or pane id, such as `@12` or `%266`, and `$TMUX_PANE` in a running program | Valid. The ids do not change until the tmux server restarts, as now |
+| A bay's address, such as `labs/b3` | Valid in every command that takes a bay, by the `was` field |
+| A worktree's path, a Claude Code conversation, a process id | Valid. None of them changes |
+| A tmux target with the dock's session, such as `labs:3` or `labs:b3` | Not valid. tmux answers "can't find session". It does not reach another window, because no session is named `docket` before the move |
+| `tmux attach -t labs` | Not valid, for the same reason. The docket view takes its place |
+
+What bay and docket themselves hold is changed so that nothing depends on a
+session's name:
+
+- Bay's code that finds a window through its dock's session uses the window's
+  id. This is part of tabs-on-screen.
+- `docket migrate` rewrites the top item's link to the desk's window
+  (`_docket-desk:desk`). It turns an item's link to a dock into the item's usual
+  repository. On 2026-12-29, 15 open items had such a link.
+- `docket migrate --dry-run` also searches the open items' records, the agent
+  instructions and the tmux settings for targets that name a dock's session, and
+  lists them. An agent corrects the ones in records. Mike approves changes to his
+  instructions.
+
+A tmux command that an agent gives without a target acts on the session's
+current window, and not on the agent's own. The move does not cause this: a
+window that was never moved does the same. But one session then holds every
+window, so such a command can reach the window of any item, and not only one of
+the same dock. The instructions for agents say to give `-t "$TMUX_PANE"`.
+
+Tried on 2026-12-29 on private servers with tmux 3.7b, with one window moved
+between two sessions: each kind of tmux reference in the table except
+`tmux attach`, and commands without a target in a moved window and in one that
+was not moved.
 
 ### Bay ids in what is already written
 
@@ -708,5 +746,7 @@ server, then `docket migrate --dry-run` on the real data.
   should be paused or closed. (q11)
 - Only showing unattended items to Mike: he would have to act on each one. (q11)
 - Letting other programs read docket's files: the load gate broke in that way.
+- Moving the bays one repository at a time: the list, the keys and the monitor
+  would have to support both structures until the last one has moved. (q12)
 - Restarting every session in its new place during the move: it would
   interrupt the agents that are working, and moving the windows does not.
