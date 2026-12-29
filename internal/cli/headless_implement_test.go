@@ -185,7 +185,7 @@ func TestHeadlessImplementBringsBackOnlyCloneCommits(t *testing.T) {
 			t.Errorf("show missing %q:\n%s", want, show)
 		}
 	}
-	f.run(f.command("agent", "ls"), "r1\tdone\tlabs/b1001\timplement\t-\n", true)
+	f.run(f.command("agent", "ls"), "r1\tdone\tlabs/b1001\timplement\t-\tmodel-test\n", true)
 }
 
 func TestHeadlessImplementWithoutCommitReportsDirtyDetachedClone(t *testing.T) {

@@ -52,6 +52,12 @@ type AgentConfig struct {
 	// CLAUDE_CONFIG_DIR, which selects which account an agent
 	// authenticates as — see docs/design/agent-accounts.md.
 	Env map[string]string `toml:"env,omitempty"`
+	// Helpers names, for the roles implement and review, the agents that
+	// this agent gives headless rounds to, in order of preference.
+	Helpers map[string][]string `toml:"helpers,omitempty"`
+	// FallbackAgents may take this agent's place when every login of its
+	// program is full, in place of the dock's or top-level fallback_agents.
+	FallbackAgents []string `toml:"fallback_agents,omitempty"`
 	// Disabled removes the agent from resolution — use it to drop a
 	// built-in profile (or any agent) without redefining it.
 	Disabled bool `toml:"disabled,omitempty"`
@@ -248,6 +254,8 @@ func effectiveAgentConfig(name string, ac AgentConfig) AgentConfig {
 	if len(ac.Env) > 0 {
 		merged.Env = ac.Env
 	}
+	merged.Helpers = ac.Helpers
+	merged.FallbackAgents = ac.FallbackAgents
 	return merged
 }
 
@@ -702,7 +710,11 @@ func (c *Config) Validate() []string {
 	sort.Strings(agentNames)
 	for _, name := range agentNames {
 		ac := c.Agents[name]
-		if ac.Extends == "" || ac.Disabled {
+		if ac.Disabled {
+			continue
+		}
+		errs = append(errs, c.validateHelpers(name, ac)...)
+		if ac.Extends == "" {
 			continue
 		}
 		if ac.Extends == name {
@@ -752,12 +764,16 @@ func (c *Config) ResolvedDockAgent(dockName, manifestDefault string) string {
 
 // ResolvedFallbackAgents returns the ordered list of alternate agents bay
 // may fall back to when every login of primaryAgent's program is at or
-// above the full threshold. Per-dock fallback_agents overrides top-level
-// fallback_agents; an empty list (or omitting both) disables fallback.
+// above the full threshold. One list applies: the agent's own
+// fallback_agents if it sets them or has helpers, else the dock's if it sets
+// them, else the top-level one. An empty list disables fallback.
 func (c *Config) ResolvedFallbackAgents(dockName, primaryAgent string) []string {
 	primaryProgram := c.AgentProgram(primaryAgent)
 	var raw []string
-	if dc, ok := c.Docks[dockName]; ok && dc.FallbackAgents != nil {
+	if c.OwnFallbacks(primaryAgent) {
+		ac, _ := c.lookupAgentConfig(primaryAgent)
+		raw = ac.FallbackAgents
+	} else if dc, ok := c.Docks[dockName]; ok && dc.FallbackAgents != nil {
 		raw = dc.FallbackAgents
 	} else if c.FallbackAgents != nil {
 		raw = c.FallbackAgents
