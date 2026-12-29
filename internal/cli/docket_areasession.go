@@ -1037,7 +1037,7 @@ func pageSessionLines(stateDir string, items map[string]docket.Item, name string
 		return nil
 	}
 	s, found := areaSessions.get(name)
-	reports, _ := docket.UnhandledReports(stateDir, item, items)
+	reports, _ := docket.UnhandledReports(stateDir, item)
 	return areaSessionLines(name, s, found, pageMessages(name), reports, time.Now())
 }
 

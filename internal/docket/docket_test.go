@@ -2960,7 +2960,7 @@ func TestPageViewHasNoKeyToMessageASession(t *testing.T) {
 
 func TestUnhandledReports(t *testing.T) {
 	dir := t.TempDir()
-	if n, err := UnhandledReports(dir, Item{Name: "tooling"}, nil); n != 0 || err != nil {
+	if n, err := UnhandledReports(dir, Item{Name: "tooling"}); n != 0 || err != nil {
 		t.Errorf("no file: %d, %v", n, err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "items", "tooling"), 0o755); err != nil {
@@ -2977,7 +2977,7 @@ not json
 	if err := os.WriteFile(filepath.Join(dir, "items", "tooling", "reports.jsonl"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := UnhandledReports(dir, Item{Name: "tooling"}, nil); n != 2 || err != nil {
+	if n, err := UnhandledReports(dir, Item{Name: "tooling"}); n != 2 || err != nil {
 		t.Errorf("got %d, %v; want 2", n, err)
 	}
 }
@@ -2994,12 +2994,7 @@ func TestUnhandledReportsCountsReportsKeptInTheSendingItem(t *testing.T) {
 		}
 	}
 	area := Item{ID: "aaaa", Name: "tooling", Kind: "area", Folder: "aaaa"}
-	items := map[string]Item{
-		"tooling": area,
-		"alpha":   {ID: "bbbb", Name: "alpha", Folder: "bbbb"},
-		"beta":    {ID: "cccc", Name: "beta", Folder: "cccc"},
-		"other":   {ID: "dddd", Name: "other", Kind: "area", Folder: "dddd"},
-	}
+	other := Item{ID: "dddd", Name: "other", Kind: "area", Folder: "dddd"}
 	// The area's own list: a report from before, handled; one not handled;
 	// a handled line before its report, which does not count; and the
 	// handling of alpha r1.
@@ -3016,12 +3011,17 @@ func TestUnhandledReportsCountsReportsKeptInTheSendingItem(t *testing.T) {
 `)
 	write("cccc", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "z"}
 not json
+{"event": "report", "id": "x2", "to": "aaaa", "at": 3, "text": "not a report number"}
 `)
-	// r2, r3, alpha r2 and beta r1.
-	if n, err := UnhandledReports(dir, area, items); n != 4 || err != nil {
-		t.Errorf("got %d, %v; want 4", n, err)
+	// An item whose item.json cannot be read still sent its reports.
+	write("eeee", "item.json", "{")
+	write("eeee", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "w"}
+`)
+	// r2, r3, alpha r2, beta r1 and eeee r1.
+	if n, err := UnhandledReports(dir, area); n != 5 || err != nil {
+		t.Errorf("got %d, %v; want 5", n, err)
 	}
-	if n, err := UnhandledReports(dir, items["other"], items); n != 1 || err != nil {
+	if n, err := UnhandledReports(dir, other); n != 1 || err != nil {
 		t.Errorf("other: got %d, %v; want 1", n, err)
 	}
 }

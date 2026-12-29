@@ -7,7 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 )
+
+// reportIDRe matches a report's number, as docket writes it.
+var reportIDRe = regexp.MustCompile(`^r[1-9][0-9]*$`)
 
 // reportEvent is one line of an area's reports.jsonl, a report or the
 // handling of one, or of an item's sent-reports.jsonl, a report it sent.
@@ -35,7 +39,7 @@ func readReportLines(path string) ([]reportEvent, error) {
 	var events []reportEvent
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		var e reportEvent
-		if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &e) != nil || e.ID == "" {
+		if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &e) != nil || !reportIDRe.MatchString(e.ID) {
 			continue
 		}
 		events = append(events, e)
@@ -45,28 +49,30 @@ func readReportLines(path string) ([]reportEvent, error) {
 
 // UnhandledReports returns how many of the area's reports have not been
 // handled: the reports in the area's own list, and the reports that items
-// sent to it, which each item keeps in its own folder. items are the items
-// of the store. A missing file holds no reports. A line that cannot be
-// read, or whose event this program does not know, is left out; so are
-// the sent reports of an item whose file cannot be read.
-func UnhandledReports(stateDir string, area Item, items map[string]Item) (int, error) {
+// sent to it, which each item keeps in its own folder; every folder under
+// items is read, including one whose item cannot be read. A missing file
+// holds no reports. A line that cannot be read, or whose event this
+// program does not know, is left out; so are the sent reports of a folder
+// whose file cannot be read.
+func UnhandledReports(stateDir string, area Item) (int, error) {
 	own, err := readReportLines(filepath.Join(ItemDir(stateDir, area), "reports.jsonl"))
 	if err != nil {
 		return 0, err
 	}
 	handled := map[reportKey]bool{} // each report, and whether it is handled
 	if area.ID != "" {
-		for _, item := range items {
-			if item.ID == "" {
+		folders, _ := os.ReadDir(filepath.Join(stateDir, "items"))
+		for _, f := range folders {
+			if !f.IsDir() {
 				continue
 			}
-			sent, err := readReportLines(filepath.Join(ItemDir(stateDir, item), "sent-reports.jsonl"))
+			sent, err := readReportLines(filepath.Join(stateDir, "items", f.Name(), "sent-reports.jsonl"))
 			if err != nil {
 				continue
 			}
 			for _, e := range sent {
 				if e.Event == "report" && e.To == area.ID && e.Item == "" {
-					handled[reportKey{item.ID, e.ID}] = false
+					handled[reportKey{f.Name(), e.ID}] = false
 				}
 			}
 		}
