@@ -2960,7 +2960,7 @@ func TestPageViewHasNoKeyToMessageASession(t *testing.T) {
 
 func TestUnhandledReports(t *testing.T) {
 	dir := t.TempDir()
-	if n, err := UnhandledReports(dir, Item{Name: "tooling"}); n != 0 || err != nil {
+	if n, err := UnhandledReports(dir, Item{Name: "tooling"}, nil); n != 0 || err != nil {
 		t.Errorf("no file: %d, %v", n, err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "items", "tooling"), 0o755); err != nil {
@@ -2977,7 +2977,51 @@ not json
 	if err := os.WriteFile(filepath.Join(dir, "items", "tooling", "reports.jsonl"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := UnhandledReports(dir, Item{Name: "tooling"}); n != 2 || err != nil {
+	if n, err := UnhandledReports(dir, Item{Name: "tooling"}, nil); n != 2 || err != nil {
 		t.Errorf("got %d, %v; want 2", n, err)
+	}
+}
+
+func TestUnhandledReportsCountsReportsKeptInTheSendingItem(t *testing.T) {
+	dir := t.TempDir()
+	write := func(folder, file, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "items", folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "items", folder, file), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	area := Item{ID: "aaaa", Name: "tooling", Kind: "area", Folder: "aaaa"}
+	items := map[string]Item{
+		"tooling": area,
+		"alpha":   {ID: "bbbb", Name: "alpha", Folder: "bbbb"},
+		"beta":    {ID: "cccc", Name: "beta", Folder: "cccc"},
+		"other":   {ID: "dddd", Name: "other", Kind: "area", Folder: "dddd"},
+	}
+	// The area's own list: a report from before, handled; one not handled;
+	// a handled line before its report, which does not count; and the
+	// handling of alpha r1.
+	write("aaaa", "reports.jsonl", `{"event": "report", "id": "r1", "at": 1, "text": "a"}
+{"event": "handled", "id": "r1", "at": 2, "text": "done"}
+{"event": "report", "id": "r2", "at": 1, "text": "b"}
+{"event": "handled", "id": "r3", "at": 2, "text": "early"}
+{"event": "report", "id": "r3", "at": 3, "text": "c"}
+{"event": "handled", "id": "r1", "item": "bbbb", "at": 4, "text": "done"}
+`)
+	write("bbbb", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "x"}
+{"event": "report", "id": "r2", "to": "aaaa", "at": 3, "text": "y"}
+{"event": "report", "id": "r3", "to": "dddd", "at": 3, "text": "elsewhere"}
+`)
+	write("cccc", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "z"}
+not json
+`)
+	// r2, r3, alpha r2 and beta r1.
+	if n, err := UnhandledReports(dir, area, items); n != 4 || err != nil {
+		t.Errorf("got %d, %v; want 4", n, err)
+	}
+	if n, err := UnhandledReports(dir, items["other"], items); n != 1 || err != nil {
+		t.Errorf("other: got %d, %v; want 1", n, err)
 	}
 }
