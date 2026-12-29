@@ -1674,6 +1674,7 @@ bay agent codex --headless --role implement --brief implement.txt
 bay agent claude --headless --brief review.txt
 bay agent astra --headless --role implement --brief implement.txt
 bay agent --headless --role implement --brief implement.txt
+bay agent --headless --continue r12 --brief fix.txt
 bay agent wait r12 --timeout 10m
 bay agent wait r12 --print
 bay agent show r12 --json
@@ -1697,6 +1698,17 @@ bay uses the helper that the agent in your pane has for the role (see
 `--model MODEL` selects the model in place of the agent's. If `load-gate` is on PATH, the
 round shows as `waiting` until Codex starts. Implement rounds create
 their clone after the gate admits them.
+
+`--continue r12` gives a finished Codex round's agent more work, such as a
+correction. The agent remembers the earlier round. The work is a new round
+with its own number, clone and branch, and with the agent, model, role and
+name of the earlier one, so leave those out. It must start in the same bay.
+An implement round starts from the bay's HEAD when that holds the earlier
+round's commits, and otherwise from the earlier round's last commit, so
+its branch then holds both rounds' work. Uncommitted changes in the earlier
+clone are not carried over. The earlier clone may be removed first. A round
+that is running or broke off cannot be continued, nor can a Claude round,
+whose conversation is not saved.
 
 - `wait` prints the result path when one exists. `--print` prints the
   contents, including any partial result. It exits 0 for `done` and

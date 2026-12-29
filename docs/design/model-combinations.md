@@ -114,7 +114,8 @@ combination survives a restart with no new stored field.
 5. Astra works in a private clone and commits. Bay brings the commits back as
    a branch, such as `implement/r12`.
 6. Neon reads the diff, runs the tests, and merges the branch into the item's
-   branch or sends a correction to the same round (step 2 of the build).
+   branch or sends a correction, which the same helper does in a further
+   round (step 2 of the build).
 7. Neon removes the round's clone (`bay agent remove-clone r12`) and its
    branch. The work is not done until every round is cleaned up.
 8. Neon pushes, opens the PR and keeps the item's record, as any lead does.
@@ -177,8 +178,10 @@ one combination is better, because the items differ.
 1. Named agents in rounds, the `helpers` field, the added instruction, the
    model in the list, the starting conversation of an `agy` or Codex lead, and
    the fallbacks. This is enough to try the example on a real item.
-2. Corrections to the same round: `bay agent --headless --continue r12
-   --brief fix.md`, in the same clone and conversation. The paused item
+2. Corrections: `bay agent --headless --continue r12 --brief fix.md`. It is a
+   new round, with its own number and clone, in the same conversation. A
+   round's record is written once and its clone can be removed, so neither is
+   used again. The paused item
    headless-agents owns follow-ups and waits for bay's messages between
    agents. A correction from the lead that started the round does not need
    those messages, so this part can be built first.

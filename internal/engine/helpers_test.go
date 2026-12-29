@@ -36,7 +36,7 @@ func TestACombinationsLeadIsToldOfItsHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Take over the item. You direct", told, "astra, else opus", "bay agent remove-clone <number>", "git branch -d implement/<number>"} {
+	for _, want := range []string{"Take over the item. You direct", told, "astra, else opus", "bay agent --headless --continue <number> --brief <file>", "bay agent remove-clone <number>", "git branch -d implement/<number>"} {
 		if got := lastCommand(eng); !strings.Contains(got, want) {
 			t.Errorf("a new bay's lead got %q, without %q", got, want)
 		}

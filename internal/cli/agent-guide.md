@@ -1727,6 +1727,7 @@ bay agent codex --bay home  # agent in dock checkout
 review=$(bay agent codex --headless --brief review.txt)
 round=$(bay agent codex --headless --role implement --brief implement.txt)
 claude_review=$(bay agent claude --headless --brief review.txt)
+fix=$(bay agent --headless --continue "$round" --brief fix.txt)
 bay agent wait "$review" --timeout 10m --print
 bay agent show "$round" --json
 bay agent ls --all --json
@@ -1749,6 +1750,14 @@ For a round, a profile may set only a model and a reasoning effort.
 An implement round requires a commit at HEAD and creates its clone
 after the load gate admits it. The start command prints the round
 number when the runner publishes its record.
+`--continue <number>` gives a finished Codex round's agent more work, with
+its memory of that round. It is a new round in the same bay, with its own
+number, clone and `implement/` branch, and it takes the agent, model, role
+and name of the earlier one; giving any of those is an error. An implement
+round starts from the bay's HEAD when that holds the earlier round's
+commits, and otherwise from the earlier round's last commit. Uncommitted
+changes in the earlier clone are not carried over. Rounds that are running
+or `broken-off`, and Claude rounds, cannot be continued.
 `wait`, `show`, `ls`, `stop`, `bring-back`, and `remove-clone` are reserved program names under
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
@@ -1871,7 +1880,8 @@ adds `result_commit`, `head_on_branch`, `head_after`, `stray_commits`,
 the finished clone. `submodule_commits` lists the paths at which the
 round's branch records a submodule commit that the starting commit does
 not; such commits may exist only in the clone.
-`name` is present when the round was given a name.
+`name` is present when the round was given a name, and `continues` holds
+the earlier round's number when the round continues one.
 `settings` lists the repository settings copied into the clone, as key
 and value pairs. `result_branch` names the branch if Bay created it.
 `bring_back_error` records why the commits were not brought back, and

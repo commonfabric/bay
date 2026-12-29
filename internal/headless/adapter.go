@@ -76,6 +76,9 @@ func (codexAdapter) startArgs(r *Record) ([]string, error) {
 	if r.Effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+r.Effort)
 	}
+	if r.Continues != "" {
+		args = append(args, "resume", r.ConversationID)
+	}
 	return append(args, "-"), nil
 }
 
