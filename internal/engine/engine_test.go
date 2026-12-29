@@ -314,11 +314,10 @@ func TestDockNew_DefaultConfigSavesTerminal(t *testing.T) {
 		cfg,
 		filepath.Join(dir, "config.toml"),
 		filepath.Join(dir, "manifest.json"),
-		filepath.Join(dir, "archive.json"), panes.Tmux(
-
-			tmux.NewMock()),
-
-		git.NewMock())
+		filepath.Join(dir, "archive.json"),
+		panes.Tmux(tmux.NewMock()),
+		git.NewMock(),
+	)
 
 	oldLaunchTerminal := launchTerminal
 	launchTerminal = func(terminal string, attach []string) (int, error) {

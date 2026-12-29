@@ -48,16 +48,13 @@ func testListEngine(t *testing.T) (*engine.Engine, string) {
 	})
 
 	return engine.New(
-			cfg,
-			filepath.Join(dir, "config.toml"),
-			manifestPath,
-			filepath.Join(dir, "archive.json"), panes.Tmux(
-
-				mockTmux),
-
-			mockGit),
-
-		dir
+		cfg,
+		filepath.Join(dir, "config.toml"),
+		manifestPath,
+		filepath.Join(dir, "archive.json"),
+		panes.Tmux(mockTmux),
+		mockGit,
+	), dir
 }
 
 func TestResolveListFocus_DirtySkipsContextualFocus(t *testing.T) {
