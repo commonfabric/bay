@@ -182,7 +182,7 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 		}
 	}
 
-	toAgent, toAccount, err := e.resolveMoveTarget(opts.Dock, fromAgent, fromProgram, fromLogin, opts.Agent, opts.Account, now)
+	toAgent, toAccount, err := e.resolveMoveTarget(opts.Dock, fromAgent, fromProgram, fromLogin, opts.Agent, opts.Account, e.SurfaceFallbacks(opts.Dock, s), now)
 	if err != nil {
 		return nil, err
 	}
@@ -315,6 +315,7 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 		SplitDir: "h",
 		Prompt:   prompt,
 		move:     mv,
+		lead:     e.leadAfterMove(opts.Dock, LeadOf(s2), toAgent),
 	}); err != nil {
 		_ = os.Remove(handoffPath)
 		return nil, err
@@ -749,8 +750,9 @@ func (e *Engine) otherLogin(program, login string, now time.Time) (account strin
 }
 
 // resolveMoveTarget is the agent and account that a pane's work moves to.
+// With neither named, it chooses among the pane's program and fallbacks.
 // It never returns the program and login that the pane already runs.
-func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, reqAgent, reqAccount string, now time.Time) (string, string, error) {
+func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, reqAgent, reqAccount string, fallbacks []quota.FallbackAgent, now time.Time) (string, string, error) {
 	toProgram := fromProgram
 	if reqAgent != "" {
 		toProgram = e.Config.AgentProgram(reqAgent)
@@ -788,12 +790,12 @@ func (e *Engine) resolveMoveTarget(dockName, fromAgent, fromProgram, fromLogin, 
 		return prog, reqAccount, nil
 	}
 	// Neither --agent nor --account specified: prefer another login of the
-	// same program below FullAt, then walk fallback_agents.
+	// same program below FullAt, then walk the fallbacks.
 	if e.Logins != nil {
 		if account, ok := e.otherLogin(fromProgram, fromLogin, now); ok {
 			return fromAgent, account, nil
 		}
-		for _, fb := range e.FallbackAgents(dockName, fromAgent, true) {
+		for _, fb := range fallbacks {
 			cands := LoginCandidates(e.Config, fb.Program)
 			if len(cands) == 0 {
 				continue

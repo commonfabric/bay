@@ -37,6 +37,8 @@ type Record struct {
 	Program        string     `json:"program"`
 	Role           string     `json:"role"`
 	Model          string     `json:"model,omitempty"`
+	Effort         string     `json:"effort,omitempty"`
+	Agent          string     `json:"agent,omitempty"`
 	Name           string     `json:"name,omitempty"`
 	Dock           string     `json:"dock"`
 	BayID          string     `json:"bay_id"`

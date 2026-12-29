@@ -112,7 +112,7 @@ Without --dock, the bay goes in the primary bay's dock.
 				return s.startSecond(args[0], dock, agent, role, prompt)
 			}
 			if show {
-				return s.show(args[0])
+				return s.show(args[0], dock, agent)
 			}
 			if dock == "" {
 				dock = s.offeredDock(args[0])
@@ -413,9 +413,10 @@ func (s starter) item(name string) (docket.Item, error) {
 	return item, nil
 }
 
-// show prints the first instruction and the item's record, and changes
-// nothing.
-func (s starter) show(name string) error {
+// show prints the first instruction that agent gets, and the item's record.
+// Without an agent it is the default one of the dock, and without a dock that
+// of the bay that start would make. It changes nothing.
+func (s starter) show(name, dock, agent string) error {
 	item, err := s.item(name)
 	if err != nil {
 		return err
@@ -428,6 +429,17 @@ func (s starter) show(name string) error {
 	if note != "" {
 		fmt.Fprintln(s.out, note)
 	}
+	if agent == "" || agent == "default" {
+		if dock == "" {
+			dock = s.offeredDock(name)
+		}
+		if dock == "" {
+			// Without a dock, the default agent is the config's.
+			dock, _ = resolveCurrentDock(s.eng)
+		}
+		agent = s.eng.DefaultAgent(dock)
+	}
+	prompt = s.eng.WithHelpers(prompt, agent)
 	fmt.Fprintf(s.out, "An agent started with `bay start %s` is given this instruction:\n\n%s\n\nThe record it reads:\n\n%s\n",
 		item.Name, prompt, strings.TrimSpace(string(record)))
 	return nil

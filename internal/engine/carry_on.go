@@ -197,6 +197,7 @@ func (e *Engine) beginCarryOn(opts CarryOnOptions) (*carrying, *CarryOnResult, e
 		SplitDir: "h",
 		Prompt:   carryOnNote(to.Account),
 		carry:    c,
+		lead:     s.Lead,
 
 		background: opts.automatic,
 	}); err != nil {
