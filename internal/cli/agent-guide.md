@@ -208,8 +208,8 @@ together they can leave less free. Bring-back checks the repository's
 disk the same way before fetching. A later copy that lacks the round's commit does not
 replace an earlier one.
 
-Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest.
-Treat it as the round's and inspect it before running Git there. Hooks
+Bay keeps the clone at `headless/reviews/<round>/clone` beside the manifest
+until `bay agent remove-clone <round>` removes it. Treat it as the round's and inspect it before running Git there. Hooks
 and configuration written during the round can run code on later Git
 commands.
 
@@ -1729,7 +1729,7 @@ Use `--brief -` for stdin and `--model MODEL` to select the Codex model.
 An implement round requires a commit at HEAD and creates its clone
 after the load gate admits it. The start command prints the round
 number when the runner publishes its record.
-`wait`, `show`, `ls`, `stop`, and `bring-back` are reserved program names under
+`wait`, `show`, `ls`, `stop`, `bring-back`, and `remove-clone` are reserved program names under
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 
@@ -1738,7 +1738,7 @@ it prints the file, including a partial result if one exists.
 The exit code is 0 for `done` and 1 for `failed`, `stopped`,
 `broken-off`, or a timeout. For an implement round, `wait` also lists
 commits in the clone that were not brought back. `show`, `wait`,
-`stop` and `bring-back` take the round number, used across the current
+`stop`, `bring-back` and `remove-clone` take the round number, used across the current
 Bay state, or a name: a bare name in the current bay, or `item/name` or
 `item:role/name`. `ls` lists rounds for the current bay, one per line:
 number, state, dock/bay, role, and name (`-` for none). Pass
@@ -1746,13 +1746,29 @@ number, state, dock/bay, role, and name (`-` for none). Pass
 rounds whose clone is kept, one per line: number, dock/bay, what the
 clone holds (`brought back as <branch>`, `not brought back`,
 `commits off its branch`, `submodule commits`, `uncommitted changes`,
-`no commits`, or `not checked`), and the clone's path. Commits off its
+`no commits`, or `not checked`), the disk space that removing it would
+free, and the clone's path. With `--json`, each record also has
+`clone_bytes`. Commits off its
 branch are those that any ref, reflog or HEAD in the clone reaches and
 that neither the round's branch nor the repository holds. Files the
 clone's `.gitignore` excludes are not counted. `bring-back <number>` brings a
 finished round's commits back as `implement/<round>` when the runner
 could not; it refuses while the round runs and once its branch was
-brought back. Bay does not remove clones. A round awaiting its first
+brought back. `remove-clone <number>...`
+deletes finished rounds' clones, with Bay's copies of their commits and
+the rounds' temporary folders, and prints the space freed. The record and
+result stay. In the record, `clone_removal_begun` is true once a removal
+began to delete, and `clone_removed` gives the time. It refuses,
+and lists what it found, when a clone holds commits that no ref of the
+repository has (apart from a branch already brought back), uncommitted
+files, ignored files that no `.bayignore` or `bayignore` pattern names, an
+operation begun and not ended, a submodule's or another repository,
+another worktree, or an incomplete Git log. It also refuses a
+`broken-off` round, whose agent may still be running, a clone it
+cannot check, and a `clone.removed` folder that no recorded removal made.
+Even with `--force` it refuses a round whose recorded clone is not in the
+round's own folder. Otherwise `--force` deletes without checking and loses that work: ask
+the person before you use it. A round awaiting its first
 record reads as `waiting` while its runner
 holds its lock or its folder is under 15 seconds old. After that it
 reads as `broken-off` if the runner still has not published a record.

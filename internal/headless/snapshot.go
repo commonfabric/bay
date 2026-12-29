@@ -225,7 +225,14 @@ func (s *snapshot) git(dir string, args ...string) (string, error) {
 
 // takeSnapshot makes a new snapshot of the round's clone in a temporary
 // folder beside the round's snapshot. keep moves it into place.
-func (r Record) takeSnapshot(dir string) (s *snapshot, err error) {
+func (r Record) takeSnapshot(dir string) (*snapshot, error) { return r.readClone(dir, true) }
+
+// borrowSnapshot is takeSnapshot, except that the snapshot reads the
+// clone's objects where they are. It needs little disk space and lasts no
+// longer than the clone, so it is not kept.
+func (r Record) borrowSnapshot(dir string) (*snapshot, error) { return r.readClone(dir, false) }
+
+func (r Record) readClone(dir string, copyObjects bool) (s *snapshot, err error) {
 	source := filepath.Join(r.Clone, ".git")
 	if info, err := os.Lstat(source); err != nil {
 		return nil, err
@@ -246,9 +253,14 @@ func (r Record) takeSnapshot(dir string) (s *snapshot, err error) {
 	if err := r.tidySnapshots(); err != nil {
 		return nil, err
 	}
-	limit, err := newCopyLimit(filepath.Dir(r.Clone), objects)
-	if err != nil {
-		return nil, err
+	limit := &copyLimit{left: snapshotMax, deadline: time.Now().Add(snapshotTime)}
+	alternates := objects + "\n"
+	if copyObjects {
+		if limit, err = newCopyLimit(filepath.Dir(r.Clone), objects); err != nil {
+			return nil, err
+		}
+	} else {
+		alternates += filepath.Join(source, "objects") + "\n"
 	}
 	temp, err := os.MkdirTemp(filepath.Dir(r.Clone), "snapshot-*.git")
 	if err != nil {
@@ -269,11 +281,13 @@ func (r Record) takeSnapshot(dir string) (s *snapshot, err error) {
 	if err := os.MkdirAll(filepath.Join(s.dir, "objects", "info"), 0o755); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(s.dir, "objects", "info", "alternates"), []byte(objects+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(s.dir, "objects", "info", "alternates"), []byte(alternates), 0o644); err != nil {
 		return nil, err
 	}
-	if err := s.copyObjects(filepath.Join(source, "objects"), filepath.Join(s.dir, "objects")); err != nil {
-		return nil, fmt.Errorf("copying objects: %w", err)
+	if copyObjects {
+		if err := s.copyObjects(filepath.Join(source, "objects"), filepath.Join(s.dir, "objects")); err != nil {
+			return nil, fmt.Errorf("copying objects: %w", err)
+		}
 	}
 	if err := s.readRefs(source); err != nil {
 		return nil, fmt.Errorf("reading refs: %w", err)
@@ -508,27 +522,33 @@ func (s *snapshot) strayCommits(dir, repository string, held ...string) (string,
 	return gitRun(dir, input.String(), "--git-dir="+s.dir, "log", "--oneline", "--no-decorate", "--no-show-signature", "--ignore-missing", "--stdin")
 }
 
-// dirty reports whether the clone's files differ from its index, with
-// the snapshot's configuration, which the round cannot write.
+// dirty reports whether the clone's files differ from its index, or its
+// index from its HEAD.
 func (s *snapshot) dirty(dir, clone string) (bool, error) {
+	status, err := s.status(dir, clone)
+	return status != "", err
+}
+
+// status runs git status on the clone's files, with the snapshot's
+// configuration, which the round cannot write.
+func (s *snapshot) status(dir, clone string, options ...string) (string, error) {
 	if !s.index {
-		return false, fmt.Errorf("the clone has no index")
+		return "", fmt.Errorf("the clone has no index")
 	}
 	head := s.headID
 	if head == "" {
 		head = s.refs[s.head]
 	}
 	if head == "" {
-		return false, fmt.Errorf("the clone's HEAD names no commit")
+		return "", fmt.Errorf("the clone's HEAD names no commit")
 	}
 	// Staged changes are those between the index and the clone's HEAD.
 	if _, err := s.git(dir, "update-ref", "--no-deref", "HEAD", head); err != nil {
-		return false, err
+		return "", err
 	}
-	status, err := statusWithoutFilters(func(args ...string) (string, error) {
+	return statusWithoutFilters(func(args ...string) (string, error) {
 		return gitOutput(dir, append([]string{"--git-dir=" + s.dir, "--work-tree=" + clone, "-c", "core.bare=false"}, args...)...)
-	})
-	return status != "", err
+	}, options...)
 }
 
 // gitlinks lists the paths at which the commit records a submodule
