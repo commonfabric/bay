@@ -10,6 +10,7 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -47,13 +48,16 @@ func testListEngine(t *testing.T) (*engine.Engine, string) {
 	})
 
 	return engine.New(
-		cfg,
-		filepath.Join(dir, "config.toml"),
-		manifestPath,
-		filepath.Join(dir, "archive.json"),
-		mockTmux,
-		mockGit,
-	), dir
+			cfg,
+			filepath.Join(dir, "config.toml"),
+			manifestPath,
+			filepath.Join(dir, "archive.json"), panes.Tmux(
+
+				mockTmux),
+
+			mockGit),
+
+		dir
 }
 
 func TestResolveListFocus_DirtySkipsContextualFocus(t *testing.T) {

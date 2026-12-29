@@ -11,7 +11,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	gitpkg "github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
-	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/spf13/cobra"
 )
 
@@ -278,7 +278,7 @@ func bayCandidates(m *manifest.Manifest) []string {
 // includeSelf controls whether the "self" keyword is appended; callers should
 // pass false when the user has already typed a colon (qualified `self` is
 // always literal, not a keyword).
-func surfaceCandidates(m *manifest.Manifest, tc tmuxpkg.Interface, includeSelf bool) []string {
+func surfaceCandidates(m *manifest.Manifest, tc panes.Host, includeSelf bool) []string {
 	seen := make(map[string]bool)
 	var completions []string
 	if includeSelf {
@@ -288,9 +288,9 @@ func surfaceCandidates(m *manifest.Manifest, tc tmuxpkg.Interface, includeSelf b
 	// Determine current bay for bare-name completions. Track by stable ID
 	// so unnamed bays still match (Name can be empty).
 	var currentDock, currentBayID string
-	if session, err := tc.CurrentSession(); err == nil {
+	if session, err := tc.CurrentGroup(); err == nil {
 		currentDock = session
-		if winID, err := tc.CurrentWindowID(); err == nil {
+		if winID, err := tc.CurrentTab(); err == nil {
 			for _, ref := range manifest.AllBays(m) {
 				if ref.Dock != session {
 					continue
@@ -417,7 +417,7 @@ func surfaceCompletions() func(cmd *cobra.Command, args []string, toComplete str
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		includeSelf := !strings.Contains(toComplete, ":")
-		tc := tmuxpkg.NewReal()
+		tc := newHost()
 		return surfaceCandidates(m, tc, includeSelf), cobra.ShellCompDirectiveNoFileComp
 	}
 }
@@ -603,7 +603,7 @@ func repoPathForCompletion(cmd *cobra.Command, m *manifest.Manifest) string {
 
 	// Try current tmux session → dock checkout.
 	if m != nil {
-		if sess, err := tmuxpkg.NewReal().CurrentSession(); err == nil {
+		if sess, err := newHost().CurrentGroup(); err == nil {
 			if dock := m.FindDock(sess); dock != nil && dock.Path != "" {
 				return config.ExpandPath(dock.Path)
 			}

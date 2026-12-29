@@ -47,7 +47,7 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 	}
 	p := bayPaths()
 	cfg := eng.Config
-	mon := monitor.NewWithGit(eng.Tmux, eng.Git, p.ManifestFile, p.PatternsFile, p.PIDFile, cfg.Monitor.EffectiveInterval())
+	mon := monitor.NewWithGit(eng.Panes, eng.Git, p.ManifestFile, p.PatternsFile, p.PIDFile, cfg.Monitor.EffectiveInterval())
 	mon.SetEngine(eng)
 	mon.SetConfigFile(givenConfigFile())
 	mon.SetRuntimeStatus(p.MonitorStatus, cliVersion)

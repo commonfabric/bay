@@ -14,6 +14,7 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -24,7 +25,7 @@ import (
 func staleFixture(t *testing.T) (eng *Engine, mock *tmux.Mock, a, b string, warnings *bytes.Buffer) {
 	t.Helper()
 	eng, _ = testEngine(t)
-	mock = eng.Tmux.(*tmux.Mock)
+	mock = mockOf(eng)
 	warnings = &bytes.Buffer{}
 	eng.Stderr = warnings
 	var ids []string
@@ -65,7 +66,7 @@ func tmuxState(t *testing.T, mock *tmux.Mock, session string) []string {
 	}
 	var out []string
 	for _, w := range windows {
-		if v, _ := mock.GetWindowOption(w.ID, "@bay-placeholder"); v == "1" {
+		if v, _ := mock.GetWindowOption(w.ID, panes.PlaceholderMarker); v == "1" {
 			continue
 		}
 		panes, err := mock.ListPanes(w.ID)
@@ -114,7 +115,7 @@ func duringRecovery(t *testing.T, eng *Engine, mock *tmux.Mock, a, b string, act
 	old := surfaceOf(t, eng, a, "agent").Tmux
 	mock.Reset()
 	ran := false
-	eng.Tmux = startWatcher{mock, func(pane string) {
+	eng.Panes = panes.Tmux(startWatcher{mock, func(pane string) {
 		// The IDs recorded for a's agent are now those of b's agent.
 		if ran || pane != old.PaneID {
 			return
@@ -123,15 +124,15 @@ func duringRecovery(t *testing.T, eng *Engine, mock *tmux.Mock, a, b string, act
 		if now := panesOfWindow(t, mock, old.WindowID); !slices.Equal(now, []string{pane}) {
 			t.Fatalf("the window recorded for a's agent, %s, has the panes %v; the fixture needs it to be b's, with %s alone", old.WindowID, now, pane)
 		}
-		eng.Tmux = mock
+		eng.Panes = panes.Tmux(mock)
 		before = tmuxState(t, mock, "labs")
 		act()
 		after = tmuxState(t, mock, "labs")
-	}}
+	}})
 	if _, err := eng.Recover(); err != nil {
 		t.Fatal(err)
 	}
-	eng.Tmux = mock
+	eng.Panes = panes.Tmux(mock)
 	if !ran {
 		t.Fatalf("recovery started no agent in %s, the pane recorded for a's agent", old.PaneID)
 	}
@@ -463,7 +464,7 @@ func TestHomeClose_WithIDsOfAnotherSession(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			eng, _ := testEngine(t)
-			mock := eng.Tmux.(*tmux.Mock)
+			mock := mockOf(eng)
 			warnings := &bytes.Buffer{}
 			eng.Stderr = warnings
 			if err := eng.Home("labs"); err != nil {
@@ -521,7 +522,7 @@ func TestHomeClose_WithIDsOfAnotherSession(t *testing.T) {
 // the close is refused, and the window and the record stay.
 func TestDockSurfaceClose_WithIDsOfAnotherSession(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"}); err != nil {
 		t.Fatal(err)
 	}
@@ -664,22 +665,22 @@ func TestAfterTwoRecoveries(t *testing.T) {
 	old := surfaceOf(t, eng, a, "agent").Tmux
 	mock.Reset()
 	second := false
-	eng.Tmux = startWatcher{mock, func(pane string) {
+	eng.Panes = panes.Tmux(startWatcher{mock, func(pane string) {
 		if second || pane != old.PaneID {
 			return
 		}
 		second = true
-		held := eng.Tmux
-		eng.Tmux = mock
+		held := eng.Panes
+		eng.Panes = panes.Tmux(mock)
 		if _, err := eng.Recover(); err != nil {
 			t.Fatal(err)
 		}
-		eng.Tmux = held
-	}}
+		eng.Panes = held
+	}})
 	if _, err := eng.Recover(); err != nil {
 		t.Fatal(err)
 	}
-	eng.Tmux = mock
+	eng.Panes = panes.Tmux(mock)
 	if !second {
 		t.Fatal("the second recovery did not run")
 	}
@@ -768,7 +769,7 @@ func (failingRemoval) RemoveWorktree(string, string, bool) error {
 // killed: the bay stays recorded with its windows.
 func TestBayClose_FailedRemovalKillsNothing(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
 	if err != nil {
 		t.Fatal(err)
@@ -841,7 +842,7 @@ func TestDockSurfaceClose_KillsBeforeTheRecordUnlessItRunsInTheWindow(t *testing
 	for name, inside := range map[string]bool{"outside the window": false, "inside the window": true} {
 		t.Run(name, func(t *testing.T) {
 			eng, _ := testEngine(t)
-			mock := eng.Tmux.(*tmux.Mock)
+			mock := mockOf(eng)
 			if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"}); err != nil {
 				t.Fatal(err)
 			}
@@ -871,7 +872,7 @@ func TestDockSurfaceClose_KillsBeforeTheRecordUnlessItRunsInTheWindow(t *testing
 	}
 	t.Run("refused at the kill", func(t *testing.T) {
 		eng, _ := testEngine(t)
-		mock := eng.Tmux.(*tmux.Mock)
+		mock := mockOf(eng)
 		if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"}); err != nil {
 			t.Fatal(err)
 		}
@@ -910,7 +911,7 @@ func TestClose_ProcessesUnreadableChangesTheRecordFirst(t *testing.T) {
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatal(err)
 	}
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	kills := 0
 	mock.OnKill = func(method, target string) {
 		kills++
@@ -938,7 +939,7 @@ func TestDockSurfaceClose_ClosesItsOwnWindow(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			eng, _ := testEngine(t)
-			mock := eng.Tmux.(*tmux.Mock)
+			mock := mockOf(eng)
 			warnings := &bytes.Buffer{}
 			eng.Stderr = warnings
 			made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
@@ -1049,7 +1050,7 @@ func TestClose_TmuxDoesNotAnswer(t *testing.T) {
 		eng, mock, a, _, _ := staleFixture(t)
 		_ = mock.SetSessionOption("labs", tmux.SessionIDOption, recordOfSession(t, eng))
 		record, before := recordOf(t, eng), tmuxState(t, mock, "labs")
-		eng.Tmux = unanswering{Mock: mock, check: true}
+		eng.Panes = panes.Tmux(unanswering{Mock: mock, check: true})
 		for name, act := range map[string]func() error{
 			"bay close":     func() error { return eng.BayClose("labs", a, true) },
 			"surface close": func() error { return eng.SurfaceClose("labs", a, "sh", false) },
@@ -1074,7 +1075,7 @@ func TestClose_TmuxDoesNotAnswer(t *testing.T) {
 	for name, inside := range map[string]bool{"at the kill": false, "at the kill, from inside": true} {
 		t.Run(name, func(t *testing.T) {
 			eng, _ := testEngine(t)
-			mock := eng.Tmux.(*tmux.Mock)
+			mock := mockOf(eng)
 			warnings := &bytes.Buffer{}
 			eng.Stderr = warnings
 			made, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
@@ -1088,7 +1089,7 @@ func TestClose_TmuxDoesNotAnswer(t *testing.T) {
 				runIn(t, eng, surfaceOf(t, eng, made.ID, "sh").Tmux.PaneID)
 			}
 			record := recordOf(t, eng)
-			eng.Tmux = unanswering{Mock: mock, kill: true}
+			eng.Panes = panes.Tmux(unanswering{Mock: mock, kill: true})
 			err = eng.SurfaceClose("labs", made.ID, "sh", false)
 			if inside {
 				if err != nil || !strings.Contains(warnings.String(), "tmux did not answer") {
@@ -1299,7 +1300,7 @@ func TestClose_InTheRecordedSession(t *testing.T) {
 // kills the window: a slow tmux does not hold back other commands.
 func TestDockSurfaceClose_KillsOutsideTheRecordLock(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"}); err != nil {
 		t.Fatal(err)
 	}

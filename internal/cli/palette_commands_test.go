@@ -457,20 +457,9 @@ func testPaletteEnv() *paletteEnv {
 	}
 }
 
-// fakeHotkeys builds a palette.Hotkeys directly from a lookup map,
-// bypassing the tmux list-keys subprocess.
+// fakeHotkeys builds a palette.Hotkeys directly from a lookup map.
 func fakeHotkeys(m map[string]string) *palette.Hotkeys {
-	// Synthesize a tmux list-keys block so the parser sees what we want.
-	// Tests that don't care about hotkeys can pass nil → empty block.
-	var b strings.Builder
-	for cmd, key := range m {
-		b.WriteString("bind-key -T root ")
-		b.WriteString(key)
-		b.WriteString(" run-shell '")
-		b.WriteString(cmd)
-		b.WriteString(" || true'\n")
-	}
-	return palette.ParseHotkeysForTest(b.String())
+	return palette.NewHotkeys(m)
 }
 
 func findEntry(t *testing.T, entries []palette.Entry, id string) palette.Entry {

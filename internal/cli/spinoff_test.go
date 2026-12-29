@@ -10,6 +10,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -241,7 +242,7 @@ func TestSpinoffDropsAnItemWhoseRecordIsNotWritten(t *testing.T) {
 func TestSpinoffKeepsTheItemWhenNoAgentStarts(t *testing.T) {
 	f := newSpinoffFixture(t)
 	f.tmux.KillSession("labs")
-	f.eng.Tmux = failingWindows{f.tmux}
+	f.eng.Panes = panes.Tmux(failingWindows{f.tmux})
 	err := f.create(spinoffOpts())
 	if err == nil || !strings.Contains(err.Error(), "bay start keys") {
 		t.Fatalf("err = %v", err)

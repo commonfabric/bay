@@ -52,7 +52,7 @@ type threePaneFixture struct {
 func setupThreePaneWindow(t *testing.T) threePaneFixture {
 	t.Helper()
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -197,7 +197,7 @@ func TestSurfaceRestore_LayoutDiscoveredWholeWindowDeathRestoresOriginalOrder(t 
 // either pane should preserve nesting structure.
 func TestSurfaceRestore_LayoutMixedAxisStaysIntact(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)

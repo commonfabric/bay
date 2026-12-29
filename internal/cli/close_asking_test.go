@@ -16,6 +16,7 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -30,7 +31,7 @@ func askingEngine(t *testing.T) (*engine.Engine, *git.Mock, *manifest.Bay) {
 	g := git.NewMock()
 	g.SetGlobalIgnored(true)
 	cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
-	eng := engine.New(cfg, filepath.Join(dir, "c.toml"), mp, filepath.Join(dir, "a.json"), tmux.NewMock(), g)
+	eng := engine.New(cfg, filepath.Join(dir, "c.toml"), mp, filepath.Join(dir, "a.json"), panes.Tmux(tmux.NewMock()), g)
 	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
 		t.Fatal(err)
@@ -138,9 +139,10 @@ func TestTheFirstPressAsksForASecondOnlyWhenNothingIsLost(t *testing.T) {
 }
 
 // What the key shows of a name holds nothing that tmux or a terminal acts
-// on, and is as wide as it is long.
+// on, and is as wide as it is long. The pane layer writes a message as
+// tmux's display-message needs it.
 func TestTheKeysTextIsShownAsItIs(t *testing.T) {
-	got := keyText("a#{.txt #[fg=black] #T \x1b[31m \u2705\\")
+	got := tmux.MessageText(keyText("a#{.txt #[fg=black] #T \x1b[31m \u2705\\"))
 	want := `a####{.txt ##[fg=black] ####T \u{1b}[31m \u{2705}\\`
 	if got != want {
 		t.Errorf("%q, want %q", got, want)
@@ -541,7 +543,7 @@ func TestThePopupAlwaysAsks(t *testing.T) {
 // restart: the session has another ID and the panes have no mark.
 func notItsOwn(t *testing.T, eng *engine.Engine, bay *manifest.Bay) {
 	t.Helper()
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	_ = mock.SetSessionOption("labs", tmux.SessionIDOption, "another")
 	for _, s := range bay.Surfaces {
 		if s.Tmux != nil {
@@ -605,7 +607,7 @@ func (silentTmux) GetSessionOption(string, string) (string, error) {
 // tagged.
 func TestDoctorSaysTmuxDidNotAnswer(t *testing.T) {
 	eng, _, _ := askingEngine(t)
-	eng.Tmux = silentTmux{eng.Tmux.(*tmux.Mock)}
+	eng.Panes = panes.Tmux(silentTmux{mockOf(eng)})
 	m, _ := eng.LoadManifest()
 	var out bytes.Buffer
 	if checkSessionMarker(eng, m.FindDock("labs"), &out) || !strings.Contains(out.String(), "tmux did not answer") || strings.Contains(out.String(), "not tagged") {

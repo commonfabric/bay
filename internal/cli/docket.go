@@ -184,11 +184,8 @@ The bay window stays in its own tmux session and is not changed.
 			if err := view.Setup(); err != nil {
 				return err
 			}
-			target := "=" + docket.ViewSession + ":" + docket.ViewWindow
 			if os.Getenv("TMUX") == "" {
-				attach := exec.Command("tmux", "attach-session", "-t", target)
-				attach.Stdin, attach.Stdout, attach.Stderr = os.Stdin, os.Stdout, os.Stderr
-				return attach.Run()
+				return newHost().Attach(docket.ViewSession, docket.ViewWindow)
 			}
 			if shownOnTheRight() {
 				_, err = realTmux("select-pane", "-t", "="+docket.ViewSession+":"+docket.ViewWindow+".{left}")
@@ -198,7 +195,7 @@ The bay window stays in its own tmux session and is not changed.
 			if err != nil {
 				return err
 			}
-			_, err = realTmux("switch-client", "-c", client, "-t", target)
+			_, err = realTmux("switch-client", "-c", client, "-t", "="+docket.ViewSession+":"+docket.ViewWindow)
 			return err
 		},
 	}

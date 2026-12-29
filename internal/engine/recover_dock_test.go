@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -20,7 +21,7 @@ func TestRecover_DockSurfaceIDs(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			eng, _ := testEngine(t)
-			mock := eng.Tmux.(*tmux.Mock)
+			mock := mockOf(eng)
 			if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +68,7 @@ func TestRecover_DockSurfaceIDs(t *testing.T) {
 // Outside tmux, a surface with no pane ID is not the current one.
 func TestEmptyIDsMatchNothing(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +159,7 @@ func TestRecover_EditorOpenedMeanwhile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			eng, _ := testEngine(t)
-			mock := eng.Tmux.(*tmux.Mock)
+			mock := mockOf(eng)
 			bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
 			if err != nil {
 				t.Fatal(err)
@@ -179,7 +180,7 @@ func TestRecover_EditorOpenedMeanwhile(t *testing.T) {
 					t.Error(err)
 				}
 			}
-			eng.Tmux = hook
+			eng.Panes = panes.Tmux(hook)
 			if err := run(eng); err != nil {
 				t.Fatal(err)
 			}
@@ -200,7 +201,7 @@ func TestRecover_EditorOpenedMeanwhile(t *testing.T) {
 			}
 			editors := 0
 			for _, w := range windows {
-				if v, _ := mock.GetWindowOption(w.ID, "@bay-dock-editor"); v == "1" {
+				if v, _ := mock.GetWindowOption(w.ID, panes.EditorMarker); v == "1" {
 					editors++
 				}
 			}
@@ -215,7 +216,7 @@ func TestRecover_EditorOpenedMeanwhile(t *testing.T) {
 // recovery has nothing else to save.
 func TestDockRecover_RecordsTheOpenEditor(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +248,7 @@ func TestDockRecover_RecordsTheOpenEditor(t *testing.T) {
 func TestRecover_EditorOpenedWithTheOldIDs(t *testing.T) {
 	open := func(recorded paneIDs) (opened, saved paneIDs) {
 		eng, _ := testEngine(t)
-		mock := eng.Tmux.(*tmux.Mock)
+		mock := mockOf(eng)
 		bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
 		if err != nil {
 			t.Fatal(err)
@@ -283,7 +284,7 @@ func TestRecover_EditorOpenedWithTheOldIDs(t *testing.T) {
 			}
 			opened = editor()
 		}
-		eng.Tmux = hook
+		eng.Panes = panes.Tmux(hook)
 		if _, err := eng.Recover(); err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +331,7 @@ func TestRecover_KeepsBaySurfaceChangedMeanwhile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			eng, _ := testEngine(t)
-			mock := eng.Tmux.(*tmux.Mock)
+			mock := mockOf(eng)
 			bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true})
 			if err != nil {
 				t.Fatal(err)
@@ -352,7 +353,7 @@ func TestRecover_KeepsBaySurfaceChangedMeanwhile(t *testing.T) {
 					t.Error(err)
 				}
 			}
-			eng.Tmux = hook
+			eng.Panes = panes.Tmux(hook)
 			if err := run(eng); err != nil {
 				t.Fatal(err)
 			}

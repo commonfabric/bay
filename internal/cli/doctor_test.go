@@ -12,6 +12,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 func TestMissingKeybindings(t *testing.T) {
@@ -162,7 +163,7 @@ func TestCheckDockAwareness(t *testing.T) {
 
 			mockGit := git.NewMock()
 			cfg := &config.Config{Agents: map[string]config.AgentConfig{}}
-			eng := engine.New(cfg, "", "", "", nil, mockGit)
+			eng := engine.New(cfg, "", "", "", panes.Tmux(nil), mockGit)
 			dock := &manifest.Dock{Name: "labs", Path: checkout, WorktreeDir: wtDir}
 			tc.setup(t, checkout, wtDir, mockGit)
 

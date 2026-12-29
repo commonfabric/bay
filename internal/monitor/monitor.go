@@ -33,20 +33,14 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
-	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // ansiRE matches ANSI escape sequences: CSI sequences, OSC sequences, and simple escapes.
 var ansiRE = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]|\x1b\].*?\x07|\x1b[^[\]]`)
 
 const (
-	// waitingOption is the tmux user option set on windows where an agent is waiting.
-	waitingOption = "@bay-waiting"
-
-	// highlightStyle is the tmux window-status-style applied to waiting windows.
-	highlightStyle = "fg=red,bg=colour238,bold"
-
 	// captureLinesCount is how many lines to capture from each pane.
 	captureLinesCount = 20
 
@@ -90,7 +84,7 @@ const (
 // Monitor watches agent panes for input prompts and highlights their tmux windows.
 // It also periodically detects PR numbers for bays with branches.
 type Monitor struct {
-	tmux         tmux.Interface
+	host         panes.Host
 	git          git.Interface
 	manifestPath string
 	patternsPath string
@@ -148,7 +142,7 @@ type Monitor struct {
 	// owners has, for each tracked window, the owner it was marked as a
 	// window of. The mark is cleared only while the window is still that
 	// owner's.
-	owners map[string]tmux.Owner
+	owners map[string]panes.Owner
 
 	// cycle counts check cycles for cadence-gated operations.
 	cycle int
@@ -162,21 +156,21 @@ type Monitor struct {
 }
 
 // New creates a new Monitor without git support (PR detection disabled).
-func New(t tmux.Interface, manifestPath, patternsPath, pidPath string, intervalSecs int) *Monitor {
+func New(h panes.Host, manifestPath, patternsPath, pidPath string, intervalSecs int) *Monitor {
 	return &Monitor{
-		tmux:         t,
+		host:         h,
 		manifestPath: manifestPath,
 		patternsPath: patternsPath,
 		pidPath:      pidPath,
 		intervalSecs: intervalSecs,
 		tracked:      make(map[string]bool),
-		owners:       make(map[string]tmux.Owner),
+		owners:       make(map[string]panes.Owner),
 	}
 }
 
 // NewWithGit creates a Monitor with git support for background PR detection.
-func NewWithGit(t tmux.Interface, g git.Interface, manifestPath, patternsPath, pidPath string, intervalSecs int) *Monitor {
-	m := New(t, manifestPath, patternsPath, pidPath, intervalSecs)
+func NewWithGit(h panes.Host, g git.Interface, manifestPath, patternsPath, pidPath string, intervalSecs int) *Monitor {
+	m := New(h, manifestPath, patternsPath, pidPath, intervalSecs)
 	m.git = g
 	return m
 }
@@ -269,7 +263,7 @@ var ErrNoServer = errors.New("the tmux server is gone")
 // since at least NoServerLimit before now. A check that tmux answers with
 // another error neither starts nor ends that time.
 func (m *Monitor) serverGone(now time.Time) bool {
-	running, err := m.tmux.ServerRunning()
+	running, err := m.host.Running()
 	if err != nil {
 		return false
 	}
@@ -452,7 +446,7 @@ func (m *Monitor) CheckOnce() error {
 		// The recorded window IDs are of the dock's windows only while
 		// its session is the one they were recorded in. Otherwise they
 		// may name windows of other bays, which are not read or marked.
-		held := engine.SessionHolds(m.tmux, dock)
+		held := engine.SessionHolds(m.host, dock)
 		for j := range dock.Bays {
 			bay := &dock.Bays[j]
 			owner := engine.OwnerOfBay(dock, bay)
@@ -841,13 +835,13 @@ func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
 		return false
 	}
 
-	panes, err := m.tmux.ListPanes(windowID)
+	list, err := m.host.ListPanes(windowID)
 	if err != nil {
 		return false
 	}
 
-	for _, pane := range panes {
-		content, err := m.tmux.CapturePane(pane.ID, captureLinesCount)
+	for _, pane := range list {
+		content, err := m.host.Read(pane.ID, captureLinesCount)
 		if err != nil {
 			continue
 		}
@@ -874,15 +868,15 @@ func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
 //
 // Each option is set by a tmux command that checks the window is still the
 // owner's. A window that is not is forgotten.
-func (m *Monitor) setHighlight(owner tmux.Owner, windowID string) error {
-	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, waitingOption, "1"); !ok {
+func (m *Monitor) setHighlight(owner panes.Owner, windowID string) error {
+	if ok, err := m.host.SetTabMarkerOf(owner, windowID, panes.WaitingMarker, "1"); !ok {
 		m.forget(windowID)
 		return notOwnerIsNil(err)
 	}
 	if m.tracked[windowID] {
 		return nil // style already applied
 	}
-	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, "window-status-style", highlightStyle); !ok {
+	if ok, err := m.host.HighlightTabOf(owner, windowID, true); !ok {
 		return notOwnerIsNil(err)
 	}
 	m.tracked[windowID] = true
@@ -897,22 +891,22 @@ func (m *Monitor) forget(windowID string) {
 }
 
 func notOwnerIsNil(err error) error {
-	if errors.Is(err, tmux.ErrNotOwner) {
+	if errors.Is(err, panes.ErrNotOwner) {
 		return nil
 	}
 	return err
 }
 
 // clearHighlight removes the waiting flag and resets the window style.
-func (m *Monitor) clearHighlight(owner tmux.Owner, windowID string) error {
+func (m *Monitor) clearHighlight(owner panes.Owner, windowID string) error {
 	if !m.tracked[windowID] {
 		return nil // not highlighted
 	}
-	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, waitingOption, "0"); !ok {
+	if ok, err := m.host.SetTabMarkerOf(owner, windowID, panes.WaitingMarker, "0"); !ok {
 		m.forget(windowID)
 		return notOwnerIsNil(err)
 	}
-	if ok, err := m.tmux.UnsetWindowOptionOf(owner, windowID, "window-status-style"); !ok {
+	if ok, err := m.host.HighlightTabOf(owner, windowID, false); !ok {
 		m.forget(windowID)
 		return notOwnerIsNil(err)
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 )
@@ -31,7 +32,7 @@ func (w startWatcher) SendKeys(pane, keys string) error {
 // in a pane that is still there.
 func TestRecover_StartsInMadePanes(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +49,7 @@ func TestRecover_StartsInMadePanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := 0
-	eng.Tmux = startWatcher{mock, func(string) { started++ }}
+	eng.Panes = panes.Tmux(startWatcher{mock, func(string) { started++ }})
 	if _, err := eng.Recover(); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +219,7 @@ func TestRunningFresh(t *testing.T) {
 	eng.Running = func() *running.List { return list("old") }
 	pane := bay.Surfaces[0].Tmux.PaneID
 	eng.RunningFresh = func() *running.List {
-		rows, err := eng.Tmux.ListPaneRows()
+		rows, err := eng.Panes.PaneRows()
 		if err != nil {
 			return nil
 		}

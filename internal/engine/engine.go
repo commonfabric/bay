@@ -18,15 +18,15 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/quota"
 	"github.com/commonfabric/bay/internal/running"
-	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // Engine is the core coordinator for all bay operations.
 type Engine struct {
 	Config       *config.Config
-	Tmux         tmux.Interface
+	Panes        panes.Host
 	Git          git.Interface
 	configPath   string
 	manifestPath string
@@ -152,13 +152,13 @@ func (e *Engine) batchClosed() (flush func()) {
 }
 
 // New creates a new Engine.
-func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmux.Interface, g git.Interface) *Engine {
+func New(cfg *config.Config, configPath, manifestPath, archivePath string, p panes.Host, g git.Interface) *Engine {
 	e := &Engine{
 		Config:       cfg,
 		configPath:   configPath,
 		manifestPath: manifestPath,
 		archivePath:  archivePath,
-		Tmux:         t,
+		Panes:        p,
 		Git:          g,
 		startWorker:  startWorkerProcess,
 		processes:    occupant.RealSystem{}.Processes,
@@ -455,12 +455,12 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 		if err != nil {
 			return manifest.Surface{}, err
 		}
-		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, unsetPrefix(env.unset)+agentCmd, env.set); err != nil {
+		if err := e.Panes.Restart(tmuxPaneID, cwd, unsetPrefix(env.unset)+agentCmd, env.set); err != nil {
 			return manifest.Surface{}, fmt.Errorf("starting the agent: %w", err)
 		}
 	case manifest.SurfaceTypeCmd:
 		s.Command = &cmd
-		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd, nil); err != nil {
+		if err := e.Panes.Restart(tmuxPaneID, cwd, cmd, nil); err != nil {
 			return manifest.Surface{}, fmt.Errorf("starting the command: %w", err)
 		}
 	case manifest.SurfaceTypeShell:
@@ -470,7 +470,7 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 			s.Command = &cmd
 			// Use RespawnPane so the pane dies when the editor exits,
 			// rather than falling back to a shell.
-			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd, nil); err != nil {
+			if err := e.Panes.Restart(tmuxPaneID, cwd, cmd, nil); err != nil {
 				return manifest.Surface{}, fmt.Errorf("starting the editor: %w", err)
 			}
 		}

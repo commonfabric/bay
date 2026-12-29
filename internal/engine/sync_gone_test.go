@@ -9,6 +9,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -33,7 +34,7 @@ func syncTestBay(t *testing.T) (*Engine, *tmux.Mock, manifest.Bay) {
 	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return eng, eng.Tmux.(*tmux.Mock), *bay
+	return eng, mockOf(eng), *bay
 }
 
 func requireUntouched(t *testing.T, eng *Engine) {
@@ -71,7 +72,7 @@ func TestSyncAll_KeepsSurfacesWhenAnotherServerAnswersAfterGitChecks(t *testing.
 				mock.KillSession("labs")
 				mock.NewSession("labs")
 				if marker != "" {
-					mock.SetSessionOption("labs", sessionIDOption, marker)
+					mock.SetSessionOption("labs", panes.GroupIDMarker, marker)
 				}
 			}}
 			eng.SyncAll()
@@ -142,7 +143,7 @@ func TestSyncAll_DockSurfaceRemovedOnlyWhenItsPaneIsKnownGone(t *testing.T) {
 	}{
 		"pane gone":     {func(*tmux.Mock) {}, 0},
 		"tmux silent":   {func(m *tmux.Mock) { m.PaneSnapshotErr = errors.New("lost server") }, 1},
-		"other session": {func(m *tmux.Mock) { m.SetSessionOption("labs", sessionIDOption, "another") }, 1},
+		"other session": {func(m *tmux.Mock) { m.SetSessionOption("labs", panes.GroupIDMarker, "another") }, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eng, mock, _ := syncTestBay(t)
@@ -260,7 +261,7 @@ func TestSyncAll_MarkedBayIsCheckedForLoss(t *testing.T) {
 		"tmux answers":     func(*tmux.Mock) {},
 		"tmux silent":      func(m *tmux.Mock) { m.PaneSnapshotErr = errors.New("no server running") },
 		"session gone":     func(m *tmux.Mock) { m.KillSession("labs") },
-		"session replaced": func(m *tmux.Mock) { m.SetSessionOption("labs", sessionIDOption, "another") },
+		"session replaced": func(m *tmux.Mock) { m.SetSessionOption("labs", panes.GroupIDMarker, "another") },
 	} {
 		for state, tc := range map[string]struct {
 			set  func(*git.Mock, string)
@@ -348,7 +349,7 @@ func (k keepsMarkers) PaneSnapshot() (*tmux.PaneSnapshot, error) {
 	snap, err := k.Mock.PaneSnapshot()
 	if err == nil {
 		for session := range snap.Unclear {
-			marker, _ := k.GetSessionOption(session, sessionIDOption)
+			marker, _ := k.GetSessionOption(session, panes.GroupIDMarker)
 			snap.Markers[session] = marker
 		}
 	}
@@ -360,7 +361,7 @@ func TestSyncAll_UnclearSessionWithMarker(t *testing.T) {
 	eng, mock, bay := syncTestBay(t)
 	mock.KillWindow(bay.Surfaces[0].Tmux.WindowID)
 	mock.PaneSnapshotUnclear = map[string]string{"labs": "why"}
-	eng.Tmux = keepsMarkers{mock}
+	eng.Panes = panes.Tmux(keepsMarkers{mock})
 	eng.SyncAll()
 	requireUntouched(t, eng)
 }

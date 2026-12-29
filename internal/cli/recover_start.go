@@ -14,6 +14,7 @@ import (
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/running"
 )
 
@@ -26,7 +27,7 @@ const gateRetry = 15 * time.Second
 // return the agents to start, not start them. It returns the list, or nil
 // when none is saved.
 func prepareRecovery(eng *engine.Engine, w io.Writer) *running.List {
-	started, err := eng.Tmux.ServerStarted()
+	started, err := eng.Panes.Started()
 	if err != nil {
 		started = time.Now()
 	}
@@ -180,7 +181,7 @@ func startLabel(s engine.Start) string {
 // the list shows that they ran and they do not run now. It then reports
 // the conversations that were working and the ones it did not resume.
 //
-// Each pane that waits for its agent carries engine.PendingStartOption
+// Each pane that waits for its agent carries panes.PendingStartMarker
 // until its command is typed, so a recovery that is stopped before then
 // leaves them for the next one to start. A conversation is resumed in one
 // pane only; the pane of another start of it stays at its shell.
@@ -191,7 +192,7 @@ func finishRecovery(eng *engine.Engine, list *running.List, starts []engine.Star
 	kept := oneEach(starts, notStarted)
 	for _, s := range starts {
 		if _, dropped := notStarted[paneKey(s)]; dropped {
-			_ = eng.Tmux.SetPaneOption(s.Pane, engine.PendingStartOption, "")
+			_ = eng.Panes.SetMarker(panes.OnPane(s.Pane), panes.PendingStartMarker, "")
 		}
 	}
 	var first func()
@@ -220,7 +221,7 @@ func restartDocket(eng *engine.Engine, list *running.List, w io.Writer) {
 		}
 	}
 	if viewRan {
-		if up, _ := eng.Tmux.HasSession(docket.ViewSession); !up {
+		if up, _ := eng.Panes.HasGroup(docket.ViewSession); !up {
 			view, err := newDocketView()
 			if err == nil {
 				err = view.Setup()
@@ -233,7 +234,7 @@ func restartDocket(eng *engine.Engine, list *running.List, w io.Writer) {
 		}
 	}
 	if desk != nil {
-		if up, _ := eng.Tmux.HasSession(deskSession); !up {
+		if up, _ := eng.Panes.HasGroup(deskSession); !up {
 			command, err := eng.ResumeCommand(desk)
 			if err == nil {
 				err = runDocketDesk(command)

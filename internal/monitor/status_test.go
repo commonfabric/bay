@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 func TestRuntimeStatusReadWriteRoundTrip(t *testing.T) {
@@ -168,7 +170,7 @@ func TestMonitorInitializeRuntimeStatusIncrementsGeneration(t *testing.T) {
 	statusPath := filepath.Join(dir, "monitor-status.json")
 	now := time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC)
 
-	first := New(nil, "", "", "", 1)
+	first := New(panes.Tmux(nil), "", "", "", 1)
 	first.SetRuntimeStatus(statusPath, "v1 (abc12345)")
 	first.initializeRuntimeStatus(bin, now)
 	written, err := ReadRuntimeStatus(statusPath)
@@ -179,7 +181,7 @@ func TestMonitorInitializeRuntimeStatusIncrementsGeneration(t *testing.T) {
 		t.Fatalf("first generation = %d, want 1", written.Generation)
 	}
 
-	second := New(nil, "", "", "", 1)
+	second := New(panes.Tmux(nil), "", "", "", 1)
 	second.SetRuntimeStatus(statusPath, "v2 (def67890)")
 	second.initializeRuntimeStatus(bin, now.Add(time.Minute))
 	reloaded, err := ReadRuntimeStatus(statusPath)

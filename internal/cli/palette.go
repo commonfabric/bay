@@ -61,7 +61,7 @@ func runPalette(mode palette.Mode) error {
 	}
 
 	recents := palette.LoadRecents(bayPaths().PaletteRecents)
-	hotkeys := palette.LoadHotkeys()
+	hotkeys := palette.LoadHotkeys(eng.Panes)
 
 	env := &paletteEnv{
 		Engine:  eng,

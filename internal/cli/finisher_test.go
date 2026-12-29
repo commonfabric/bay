@@ -13,6 +13,7 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -51,7 +52,7 @@ func TestFinisherComparesTheRowWithWhatTheBayNames(t *testing.T) {
 			g, tm := git.NewMock(), tmux.NewMock()
 			g.SetGlobalIgnored(true)
 			cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
-			eng := engine.New(cfg, filepath.Join(dir, "c.toml"), mp, filepath.Join(dir, "a.json"), tm, g)
+			eng := engine.New(cfg, filepath.Join(dir, "c.toml"), mp, filepath.Join(dir, "a.json"), panes.Tmux(tm), g)
 			bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true, Item: named})
 			if err != nil {
 				t.Fatal(err)
@@ -147,7 +148,7 @@ func TestFinisher(t *testing.T) {
 				Docks: []manifest.Dock{{Name: "labs", Path: repo, Bays: []manifest.Bay{}}}})
 			w.git.SetGlobalIgnored(true)
 			cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{}}
-			w.eng = engine.New(cfg, filepath.Join(dir, "c.toml"), w.mp, filepath.Join(dir, "a.json"), w.tmux, w.git)
+			w.eng = engine.New(cfg, filepath.Join(dir, "c.toml"), w.mp, filepath.Join(dir, "a.json"), panes.Tmux(w.tmux), w.git)
 			bay, err := w.eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true, Item: "job"})
 			if err != nil {
 				t.Fatal(err)

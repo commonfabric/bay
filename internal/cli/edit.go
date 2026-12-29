@@ -98,7 +98,7 @@ func resolveSplit(splitDir string, window, pane bool) string {
 // bays. For terminal editors, creates a tracked surface in a tmux
 // window at index 0. For GUI editors, launches fire-and-forget.
 func runEditDock(eng *engine.Engine, editorOverride, focusPath string) error {
-	dockName, err := eng.Tmux.CurrentSession()
+	dockName, err := eng.Panes.CurrentGroup()
 	if err != nil {
 		return fmt.Errorf("not in a tmux session")
 	}
@@ -157,11 +157,11 @@ func runEditDock(eng *engine.Engine, editorOverride, focusPath string) error {
 // focusTerminalEditor sends an open-file command to the dock editor's
 // tmux pane via send-keys.
 func focusTerminalEditor(eng *engine.Engine, dockName, absPath string) error {
-	winID, found := eng.Tmux.FindDockEditorWindow(dockName)
+	winID, found := eng.Panes.EditorTab(dockName)
 	if !found {
 		return fmt.Errorf("dock editor not found")
 	}
-	panes, err := eng.Tmux.ListPanes(winID)
+	panes, err := eng.Panes.ListPanes(winID)
 	if err != nil || len(panes) == 0 {
 		return fmt.Errorf("dock editor pane not found")
 	}
@@ -177,9 +177,9 @@ func focusTerminalEditor(eng *engine.Engine, dockName, absPath string) error {
 	}
 
 	// Focus the editor window, then send the command.
-	_ = eng.Tmux.SelectWindow(dockName, winID)
-	_ = eng.Tmux.SelectPane(paneID)
-	return eng.Tmux.SendKeys(paneID, keys)
+	_ = eng.Panes.SelectTab(dockName, winID)
+	_ = eng.Panes.FocusPane(paneID)
+	return eng.Panes.Type(paneID, keys)
 }
 
 // runEditCreate launches the editor on a single bay.
