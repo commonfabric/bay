@@ -1140,15 +1140,6 @@ func askIfThere(s *docket.Sidebar, row string, ask func()) (note string) {
 	return s.Notice()
 }
 
-// lookForClose finds what closing one bay now would lose.
-func lookForClose(ref string) docket.FinishBay {
-	eng, err := newEngine()
-	if err != nil {
-		return docket.FinishBay{Ref: ref, Found: &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}}
-	}
-	return inspectBay(eng, ref)
-}
-
 func noteOf(note string, err error) string {
 	if err != nil {
 		return err.Error()
@@ -1228,10 +1219,6 @@ func followUp(of, parent, text string) (name string, err error) {
 	return name, nil
 }
 
-// closeTimeout bounds a 'bay close' that the list runs. A worktree can take
-// minutes to remove.
-const closeTimeout = 10 * time.Minute
-
 func boundedCommand(limit time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
@@ -1259,50 +1246,6 @@ func carryOn(p docket.PaneRef) (note string, err error) {
 		return "", fmt.Errorf("%s/%s was not carried on: %s", p.Bay, p.Pane, strings.TrimPrefix(text, "Error: "))
 	}
 	return text, nil
-}
-
-// closeShown closes a bay whose loss the person was shown.
-func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) {
-	dock, bayID, _ := strings.Cut(b.Ref, "/")
-	if err := eng.BayCloseApproved(dock, bayID, b.Snapshot); err != nil {
-		return "", fmt.Errorf("%s is left: %w", b.Ref, err)
-	}
-	return b.Ref + " is closed", nil
-}
-
-// closeBay closes a bay that x or X asked about. One whose loss was shown
-// closes only while it holds what was shown; any other closes with 'bay
-// close', which refuses to lose anything. A bay that no longer exists is
-// taken off its item instead.
-func closeBay(b docket.BayClose) (note string, err error) {
-	if b.Gone {
-		out, err := boundedCommand(docketTimeout, "docket", "site", b.Item, "bay", b.Ref, "--remove")
-		if err != nil {
-			return "", fmt.Errorf("docket site --remove: %s", strings.TrimSpace(string(out)))
-		}
-		return b.Ref + " is off " + b.Item, nil
-	}
-	dock, bayID, ok := strings.Cut(b.Ref, "/")
-	if !ok {
-		return "", fmt.Errorf("%s does not name a dock and a bay", b.Ref)
-	}
-	// X closes, as x does, only what the person was shown.
-	if b.Snapshot != "" {
-		eng, err := newEngine()
-		if err != nil {
-			return "", err
-		}
-		return closeShown(eng, b)
-	}
-	self, err := selfProgram()
-	if err != nil {
-		return "", err
-	}
-	out, err := boundedCommand(closeTimeout, self, append(configArgs(), "close", bayID, "--dock", dock)...)
-	if err != nil {
-		return "", fmt.Errorf("bay close %s: %s", b.Ref, strings.TrimSpace(string(out)))
-	}
-	return b.Ref + " is closed", nil
 }
 
 // listWidth follows the width of the list's pane, to keep the width the
@@ -1472,11 +1415,18 @@ func runSidebar(view *docket.View, stateDir string) error {
 	shownOnce := false // the list has shown a row since it started
 	// The header is drawn again when the right side shows something else,
 	// and at each tick, as a mark, a branch or the width may have changed.
-	drawHeader := func() { _ = view.SetHeader(sidebar.Header(view.Tab(), windows.tabs)) }
+	drawHeader := func() {
+		sidebar.SetTabShown(view.Tab() != "")
+		_ = view.SetHeader(sidebar.Header(view.Tab(), windows.tabs))
+	}
 	// showRow shows the cursor's row on the right side. After !, the desk's
 	// row shows the status page for the whole tree, whatever the right side
 	// shows for other rows.
+	// closed is a tab whose window has closed while the right side showed
+	// it, and beside the tab to show once the item no longer has it.
+	var closed, beside string
 	showRow := func(focus bool) {
+		closed = ""
 		page := view.Page
 		view.Page = page || sidebar.AtWholeTree()
 		shown, err := view.Show(sidebar.Shown(), focus)
@@ -1679,6 +1629,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case docket.Window:
 				view.Page = false
 				action = docket.ShowAndFocus
+			case docket.ShowTab:
+				view.Page = false
+				action = docket.Show
 			case docket.StatusOf:
 				view.Page = true
 				action = docket.Show
@@ -1736,14 +1689,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 						return askIfThere(sidebar, row.Name, func() { sidebar.AskFinish(f) })
 					}
 				})
-			case docket.InspectBay:
-				row, b := sidebar.Current(), sidebar.BayAsked()
-				note = jobs.start("checking "+b.Ref, func() func() string {
-					found := lookForClose(b.Ref)
-					return func() string {
-						return askIfThere(sidebar, row.Name, func() { sidebar.AskBayClose(b, found) })
-					}
-				})
 			case docket.FinishClose:
 				f := sidebar.FinishRequest()
 				note = jobs.start("closing "+f.Item, func() func() string {
@@ -1792,15 +1737,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 					note = name + " is made"
 					action = sidebar.GoTo(name)
 				}
-			case docket.CloseBay:
-				b := sidebar.BayCloseRequest()
-				note = jobs.start("closing "+b.Ref, func() func() string {
-					done, err := closeBay(b)
-					return func() string {
-						reload()
-						return noteOf(done, err)
-					}
-				})
 			case docket.Deeper, docket.Nearer:
 				item, level, ok := sidebar.LevelChange(action)
 				switch {
@@ -1895,7 +1831,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 			// The right side's window can change without the list: it
 			// closes, and tmux shows another window of the right pane's
 			// session. The right side is made to show its row again.
+			tab := view.Tab()
 			if restored, shown, err := view.Restore(); restored {
+				if tab != "" && view.Tab() == "" {
+					closed, beside = tab, sidebar.TabBeside(tab)
+				}
 				if err != nil {
 					shown = err.Error()
 				}
@@ -1906,6 +1846,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 				changed = true
 			} else {
 				changed = sidebar.RefreshReviews(manifestPath) || changed
+			}
+			if closed != "" && !sidebar.HasTab(closed) && beside != "" && sidebar.ShowsOther() == "" {
+				sidebar.SetTab(beside)
+				settle(docket.Show)
+				changed = true
 			}
 			drawHeader()
 			if !changed {

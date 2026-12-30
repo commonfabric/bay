@@ -51,7 +51,7 @@ func TestReviewRowsFollowTheItemsBaysAndLeaveTheirMarksAlone(t *testing.T) {
 		}
 	}
 	want := []string{DeskRow, "people", "restart", "    r11 review done 20m ago", "tooling",
-		"sidebar", "sidebar bay/b8", "sidebar loom/b19", "    r12 implement running 4m", "    r9 review failed 50m ago"}
+		"sidebar", "    r12 implement running 4m", "    r9 review failed 50m ago"}
 	if !slices.Equal(got, want) {
 		t.Errorf("rows = %q\nwant   %q", got, want)
 	}
@@ -65,7 +65,7 @@ func TestReviewRowsFollowTheItemsBaysAndLeaveTheirMarksAlone(t *testing.T) {
 		}
 	}
 	if got := slices.DeleteFunc(slices.Clone(s.Rows()), ofReview); !reflect.DeepEqual(got, before) {
-		t.Errorf("item and bay rows changed from %+v to %+v", before, got)
+		t.Errorf("item rows changed from %+v to %+v", before, got)
 	}
 }
 
@@ -147,8 +147,7 @@ func TestTheCursorMovesThroughRoundRows(t *testing.T) {
 	}
 	for _, c := range []struct{ key, row string }{
 		{"1", "restart"}, {"n", "sidebar"}, {"o", "sidebar"}, {"G", "sidebar r3"}, {"n", "sidebar r3"},
-		{"-", "sidebar"}, {"n", "sidebar"}, {"G", "sidebar r3"}, {"k", "sidebar loom/b19"}, {"n", "sidebar loom/b19"},
-		{"K", hotHeadName}, {"J", "sidebar loom/b19"}, {"j", "sidebar r3"},
+		{"-", "sidebar"}, {"n", "sidebar"}, {"G", "sidebar r3"}, {"k", "sidebar"},
 		{"1", "restart"}, {"o", "restart"}, {"j", "restart r1"}, {"n", "restart r1"}, {"-", "restart"},
 		{"down", "restart r1"}, {"j", "tooling"}, {"j", "tooling r2"}, {"j", "sidebar"}, {"p", "sidebar"},
 		{"r", "restart"},
@@ -193,7 +192,7 @@ func TestARoundRowIsShownAndHasNoItemKeys(t *testing.T) {
 	if a := s.Key("enter"); a != ShowAndFocus {
 		t.Errorf("enter: action %v", a)
 	}
-	for _, key := range strings.Split("x X S C > < R N m * d o [ ] s", " ") {
+	for _, key := range strings.Split("x S C > < R N m * d o [ ] s", " ") {
 		if row, a, notice := press(s, key); row != "restart r4" || a != None || notice != roundRowNotice {
 			t.Errorf("%q: on %q, action %v, notice %q", key, row, a, notice)
 		}
@@ -307,31 +306,6 @@ func TestReviewReadErrorLeavesTheRestOfTheListAsBefore(t *testing.T) {
 	}
 	if s.RefreshReviews(manifestPath) {
 		t.Error("a second read error reported a change")
-	}
-}
-
-func TestReviewRowsFollowBayRowsThatShowTheirRole(t *testing.T) {
-	items := tree()
-	sidebar := items["sidebar"]
-	sidebar.Roles = map[string]string{"bay/b8": "", "loom/b19": "review"}
-	items[sidebar.Name] = sidebar
-	s := NewSidebar(items)
-	now := time.Now()
-	s.setReviews([]headless.Record{
-		{Number: 3, Dock: "loom", BayID: "b19", State: headless.Waiting, Created: now},
-	}, now)
-	lines, _ := s.RenderLines(60, 15)
-	at := s.rowNamed("sidebar")
-	if at < 0 {
-		t.Fatal("sidebar is missing")
-	}
-	var got []string
-	for _, line := range lines[at+1 : at+4] {
-		got = append(got, strings.TrimSpace(line.String()))
-	}
-	want := []string{"↳ ● primary", "↳ ○ review", "r3 review waiting 0s"}
-	if !slices.Equal(got, want) {
-		t.Errorf("rows below sidebar = %q, want %q", got, want)
 	}
 }
 
