@@ -35,20 +35,11 @@ var newSessionID = func() string {
 //
 // Returns the UUID that the session's marker now holds.
 func (e *Engine) ensureSession(name, expectedSessionID string) (string, error) {
-	exists, err := e.Panes.HasGroup(name)
+	created, err := e.makeSession(name)
 	if err != nil {
-		return "", fmt.Errorf("checking tmux session: %w", err)
+		return "", err
 	}
-	if !exists {
-		if err := e.Panes.NewGroup(name); err != nil {
-			return "", fmt.Errorf("creating tmux session: %w", err)
-		}
-		// Tag the default window as a placeholder.
-		windows, err := e.Panes.ListTabs(name)
-		if err == nil && len(windows) > 0 {
-			_ = e.Panes.SetMarker(panes.OnTab(windows[0].ID), panes.PlaceholderMarker, "1")
-			_ = e.Panes.RenameTab(windows[0].ID, placeholderName)
-		}
+	if created {
 		return e.tagSession(name)
 	}
 
@@ -73,6 +64,31 @@ func (e *Engine) ensureSession(name, expectedSessionID string) (string, error) {
 	}
 }
 
+// makeSession makes the named session when there is none, with its first
+// window marked as a placeholder, and does not tag it. It reports whether it
+// made the session. It is false when another command made it meanwhile.
+func (e *Engine) makeSession(name string) (bool, error) {
+	exists, err := e.Panes.HasGroup(name)
+	if err != nil {
+		return false, fmt.Errorf("checking tmux session: %w", err)
+	}
+	if exists {
+		return false, nil
+	}
+	if err := e.Panes.NewGroup(name); err != nil {
+		if exists, existsErr := e.Panes.HasGroup(name); existsErr == nil && exists {
+			return false, nil
+		}
+		return false, fmt.Errorf("creating tmux session: %w", err)
+	}
+	windows, err := e.Panes.ListTabs(name)
+	if err == nil && len(windows) > 0 {
+		_ = e.Panes.SetMarker(panes.OnTab(windows[0].ID), panes.PlaceholderMarker, "1")
+		_ = e.Panes.RenameTab(windows[0].ID, placeholderName)
+	}
+	return true, nil
+}
+
 // tagSession sets a fresh @bay-session-id on the named session and
 // returns the UUID it set. Called from every ensureSession branch
 // that needs to (re-)tag.
@@ -84,18 +100,26 @@ func (e *Engine) tagSession(name string) (string, error) {
 	return id, nil
 }
 
-// adoptSession records the ID of the dock's session in dock, after tagging
-// the session when it has none. It is for a dock with no recorded ID and no
-// recorded tmux surfaces, and leaves any other as it is. The caller holds
-// the lock of the dock's record, so that of several commands that adopt a
-// session one tags it, and the others find the ID recorded.
+// adoptSession tags the dock's session when it has no tag, and records its
+// ID in dock. A session with another ID than the recorded one is not changed,
+// and neither is the record: its tag can be that of a bay with another
+// record. The ID of a dock with recorded tmux surfaces is not changed either,
+// so that the surfaces are kept until bay recover. The caller holds the lock
+// of the dock's record, so that of several commands that adopt a session one
+// tags it, and the others find the ID recorded.
 func (e *Engine) adoptSession(dock *manifest.Dock) error {
-	if dock.SessionID != "" || dockHasRecordedTmuxSurfaces(dock) {
-		return nil
-	}
-	id, err := e.ensureSession(dock.Name, "")
+	id, err := e.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading the tmux session's marker: %w", err)
+	}
+	tagged := id != ""
+	if !tagged {
+		if id, err = e.tagSession(dock.Name); err != nil {
+			return err
+		}
+	}
+	if dockHasRecordedTmuxSurfaces(dock) || (tagged && dock.SessionID != "") {
+		return nil
 	}
 	dock.SessionID = id
 	return nil
@@ -120,27 +144,9 @@ func (e *Engine) adoptSession(dock *manifest.Dock) error {
 //
 // Returns (sessionCreated, err).
 func (e *Engine) ensureSessionForBay(name string, adopt bool) (bool, error) {
-	exists, err := e.Panes.HasGroup(name)
-	if err != nil {
-		return false, fmt.Errorf("checking tmux session: %w", err)
-	}
-	if exists {
-		return false, nil
-	}
-	if err := e.Panes.NewGroup(name); err != nil {
-		// Another command can have made it since.
-		if exists, existsErr := e.Panes.HasGroup(name); existsErr == nil && exists {
-			return false, nil
-		}
-		return false, fmt.Errorf("creating tmux session: %w", err)
-	}
-	windows, lerr := e.Panes.ListTabs(name)
-	if lerr == nil && len(windows) > 0 {
-		_ = e.Panes.SetMarker(panes.OnTab(windows[0].ID), panes.PlaceholderMarker, "1")
-		_ = e.Panes.RenameTab(windows[0].ID, placeholderName)
-	}
-	if adopt {
-		return true, nil
+	created, err := e.makeSession(name)
+	if err != nil || !created || adopt {
+		return created, err
 	}
 	if _, err := e.tagSession(name); err != nil {
 		return false, err
@@ -206,17 +212,24 @@ func invalidateRecordedTmuxAttrs(dock *manifest.Dock) {
 
 // cleanPlaceholders removes unused placeholder windows from a session.
 // A placeholder is unused if cursor_y <= 1 (no commands have been run).
-// Called after creating a real window, so the session won't be empty.
+// A session whose windows are all placeholders keeps them, because it ends
+// with its last window.
 func (e *Engine) cleanPlaceholders(session string) {
 	windows, err := e.Panes.ListTabs(session)
 	if err != nil {
 		return
 	}
+	var placeholders []panes.Tab
 	for _, win := range windows {
 		val, err := e.Panes.Marker(panes.OnTab(win.ID), panes.PlaceholderMarker)
-		if err != nil || val != "1" {
-			continue
+		if err == nil && val == "1" {
+			placeholders = append(placeholders, win)
 		}
+	}
+	if len(placeholders) == len(windows) {
+		return
+	}
+	for _, win := range placeholders {
 		// Check if the placeholder has been used
 		panes, err := e.Panes.ListPanes(win.ID)
 		if err != nil || len(panes) == 0 {

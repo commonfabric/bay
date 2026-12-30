@@ -26,6 +26,15 @@ func TestAQuestionThatHangsIsAnError(t *testing.T) {
 	if _, err := r.WindowExists("@1"); err == nil {
 		t.Error("WindowExists: a hang reads as absent")
 	}
+	if err := r.NewSession("x"); err == nil {
+		t.Error("NewSession")
+	}
+	if err := r.SetSessionOption("x", "@o", "1"); err == nil {
+		t.Error("SetSessionOption")
+	}
+	if err := r.RenameWindow("@1", "y"); err == nil {
+		t.Error("RenameWindow")
+	}
 	if time.Since(start) > 15*time.Second {
 		t.Error("not bounded")
 	}

@@ -26,7 +26,7 @@ import (
 )
 
 // TestIntegration_AdoptingASessionAtOnce has commands of several engines
-// make the first bays of a dock, and sync, at the same time. The dock's
+// make the first bays of a dock, sync, and recover it at the same time. The dock's
 // session then has the ID that is recorded for the dock.
 func TestIntegration_AdoptingASessionAtOnce(t *testing.T) {
 	program, err := exec.LookPath("tmux")
@@ -88,11 +88,15 @@ func TestIntegration_AdoptingASessionAtOnce(t *testing.T) {
 		}
 		var wg sync.WaitGroup
 		start := make(chan struct{})
-		for i := range 6 {
+		for i := range 8 {
 			eng := newEng()
 			wg.Go(func() {
 				<-start
-				if i%3 == 2 {
+				if i >= 6 {
+					if _, err := eng.DockRecover(dock); err != nil {
+						t.Errorf("%s: DockRecover: %v", dock, err)
+					}
+				} else if i%3 == 2 {
 					eng.SyncAll()
 				} else if _, err := eng.BayNew(engine.BayNewOptions{Dock: dock, Shell: true}); err != nil {
 					t.Errorf("%s: BayNew: %v", dock, err)

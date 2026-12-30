@@ -345,3 +345,23 @@ func TestRun_ChecksNothingWhileTheOwnerIsNotKnown(t *testing.T) {
 		t.Fatal("no check ran once the owner was known")
 	}
 }
+
+func TestAccountFolderElsewhere(t *testing.T) {
+	account := t.TempDir()
+	for _, tt := range []struct{ name, account, home, want string }{
+		{"the account's home", account, account, ""},
+		{"another home", account, t.TempDir(), filepath.Join(account, ".local", "share", "bay")},
+		{"no home", account, "", ""},
+		{"an account that is not known", "", t.TempDir(), ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			old := accountHome
+			accountHome = func() string { return tt.account }
+			t.Cleanup(func() { accountHome = old })
+			t.Setenv("HOME", tt.home)
+			if got := AccountFolderElsewhere(); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

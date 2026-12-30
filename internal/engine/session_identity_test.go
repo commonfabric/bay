@@ -726,3 +726,118 @@ func TestSyncAll_DoesNotBackfillWhenManifestSet(t *testing.T) {
 		t.Errorf("tmux marker should remain empty on mismatched manifest: got %q", marker)
 	}
 }
+
+// Another command tags and records a dock's session while a recovery runs:
+// before the recovery tags it, or after. The recorded ID stays the session's.
+func TestRecover_KeepsTheIDRecordedMeanwhile(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		eng, _ := testEngine(t)
+		mockTmux := mockOf(eng)
+		if err := mockTmux.NewSession("labs"); err != nil {
+			t.Fatal(err)
+		}
+		m, err := eng.LoadManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dock := m.FindDock("labs")
+		read := recordedPanesOf(dock)
+		recoverID := func() {
+			if _, err := eng.applyRecoveredSessionID(dock); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !before {
+			recoverID()
+		}
+		if err := mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "other"); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.withDock("labs", func(m *manifest.Manifest) error {
+			m.FindDock("labs").SessionID = "other"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if before {
+			// The record that recovery read had an ID of an earlier session.
+			dock.SessionID = "earlier"
+			recoverID()
+		}
+		if err := eng.mergeRecoveredDockState(dock, read); err != nil {
+			t.Fatal(err)
+		}
+		m, err = eng.LoadManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
+		if got := m.FindDock("labs").SessionID; got != "other" || marker != "other" {
+			t.Errorf("recorded before the tagging %v: recorded ID %q, session's ID %q", before, got, marker)
+		}
+	}
+}
+
+// A dock with no bays keeps the session that recovery makes, and the session
+// has the recorded ID. A bay made after that session ended is in a session
+// whose ID is recorded.
+func TestDockWithNoBays_SessionIDIsTheRecordedOne(t *testing.T) {
+	eng, _ := testEngine(t)
+	mockTmux := mockOf(eng)
+	same := func(when string) {
+		t.Helper()
+		if ok, _ := mockTmux.HasSession("labs"); !ok {
+			t.Fatalf("%s: no session", when)
+		}
+		if recorded, live := markers(t, eng, mockTmux); recorded == "" || recorded != live {
+			t.Errorf("%s: recorded ID %q, session's ID %q", when, recorded, live)
+		}
+	}
+	if _, err := eng.DockRecover("labs"); err != nil {
+		t.Fatal(err)
+	}
+	same("after recovery")
+	mockTmux.Reset()
+	if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+		t.Fatal(err)
+	}
+	same("after bay new")
+}
+
+// A session that has another ID than the one recorded for its dock keeps it
+// when a bay or the home shell is made there, and the record keeps its own.
+func TestASessionWithAnotherIDKeepsIt(t *testing.T) {
+	for name, run := range map[string]func(*Engine) error{
+		"bay new": func(e *Engine) error { _, err := e.BayNew(BayNewOptions{Dock: "labs"}); return err },
+		"home shell": func(e *Engine) error {
+			m, err := e.LoadManifest()
+			if err != nil {
+				return err
+			}
+			return e.ensureDockSessionForHomeSurface("labs", m.FindDock("labs"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			mockTmux := mockOf(eng)
+			if err := mockTmux.NewSession("labs"); err != nil {
+				t.Fatal(err)
+			}
+			if err := mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "others"); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.withDock("labs", func(m *manifest.Manifest) error {
+				m.FindDock("labs").SessionID = "ended"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := run(eng); err != nil {
+				t.Fatal(err)
+			}
+			if recorded, live := markers(t, eng, mockTmux); recorded != "ended" || live != "others" {
+				t.Errorf("recorded ID %q, session's ID %q; want ended and others", recorded, live)
+			}
+		})
+	}
+}
