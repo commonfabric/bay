@@ -135,9 +135,7 @@ const KeysHelp = `In the list:
                   progress, what is left and what finished recently.
                   The choice stays as you move through the list. A row
                   with no window, such as an area without a bay,
-                  always shows its status page. So does the row of
-                  an item with more than one bay: each bay's row
-                  below it shows that bay's window. The desk's page is
+                  always shows its status page. The desk's page is
                   the page for the whole tree and begins with the
                   alerts
   c               list, in their places, the items closed in the last 14
@@ -151,6 +149,9 @@ const KeysHelp = `In the list:
                   items with more than one bay
   b               collapse the list to a narrow strip
   =               give the list its first width again
+  click on a tab  in the header of tabs, above the right side: show
+                  that bay of the item. The row of an item with more
+                  than one bay shows the bay that was shown last
   click           go to the row; on the ⌄ or › before an area's name
                   or before the word hotlist, fold or unfold it and
                   leave the cursor where it is, or on the area when the

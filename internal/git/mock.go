@@ -2,6 +2,7 @@ package git
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 )
@@ -318,6 +319,11 @@ func (m *Mock) SaveWorktree(repoPath, path, name string) (string, error) {
 		return "", m.saveError
 	}
 	return SavedRefs + name + "-1", nil
+}
+
+func (m *Mock) RestoreWorktree(repoPath, path, ref, branch string) (Restored, error) {
+	m.record("RestoreWorktree", repoPath, path, ref, branch)
+	return Restored{OnBranch: branch != ""}, os.MkdirAll(path, 0o755)
 }
 
 func (m *Mock) IsDirty(path string) (bool, error) {

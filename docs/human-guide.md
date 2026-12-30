@@ -783,7 +783,7 @@ Closes that aren't the last surface in a bay are unaffected, and
 ### Undo-close
 
 `Option+z` (or `bay sf restore`) restores the most recently closed
-surface in the current dock. Bay keeps a per-dock LRU queue of the
+surface or bay in the current dock. Bay keeps a per-dock LRU queue of the
 last 10 bay-initiated closes or sync-discovered pane exits, retained
 for 1 hour. `bay sf close`, `Option+w`, last-surface closes, and
 closed tmux panes discovered by sync all push an entry; `bay sf
@@ -794,8 +794,28 @@ it stays ahead of newly discovered exits.
 
 Restore recreates the surface in its parent bay. If the
 bay has since been closed (e.g. the 60s orphan-cleanup grace
-window elapsed), the entry is silently discarded — hit `Option+z`
-again to reach the next entry.
+window elapsed), the entry is silently discarded, and the same press
+restores the entry before it.
+
+A closed bay opens again with its ID, its folder, its name, its docket item
+and its panes. Its agents resume their conversations. An agent starts a new
+conversation when its own now runs in another pane, went on under another
+login, or has no file any more, or when bay cannot read what runs now; a
+message then says so. An agent whose conversation bay did not record also
+starts a new one. Its worktree is at the
+commit it was at, with the changed and new files that were saved when it
+closed; none of them is staged, except a file that git ignores. Files that git ignored are not there, except
+those that bay copies into every new worktree. The worktree is on its branch
+again, unless the branch has moved or another worktree has it; a message then
+says so. The queue names a closed bay for 1 hour. For the 30 days that its
+files are saved, `bay restore --bay <id>` opens it. A bay on a docket item
+that is closed, or that has another primary bay now, is not opened; `bay
+restore --bay` says why. `Option+z` passes over such a bay and opens what
+closed before it. A message for 5 seconds then says which bays it passed over
+and why. When nothing else can be restored, or the restore fails, the message
+says that. The queue does not get a bay that closed because its docket item
+did, or one whose folder `--force` could not remove. Bay IDs are used again: `--bay` opens the bay
+that closed last of those that had the ID.
 
 Restored agent surfaces relaunch with the agent's configured
 `resume_args` so the prior conversation continues rather than
@@ -1759,6 +1779,7 @@ bay edit --window               # editor in new window
 bay edit --dock                 # dock editor (all bays)
 bay home                        # focus/create dock checkout shell
 bay restore                     # alias for bay surface restore (undo-close)
+bay restore --bay <id>          # open a closed bay again, with the files saved when it closed
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
 
@@ -2125,9 +2146,10 @@ session:
   whichever side the keyboard is on, and while the list is collapsed or
   hidden. No line of the screen is kept for it. A notice never holds up a
   key: the next key acts at once and takes the notice away. The view sets
-  tmux's `status-position` to `bottom` for its own sessions, `_docket` and
-  `_docket-item`, so that notices are at the bottom whatever your setting
-  is for other sessions. Switching between windows and status pages with
+  tmux's `status-position` to `bottom` for its own sessions, `_docket`,
+  so that notices are at the bottom whatever your setting is for other
+  sessions. A notice that a command on the right side shows can take the
+  place of the header of tabs, the right side's first row, while it lasts. Switching between windows and status pages with
   `s` shows no notice.
 
   Lasting conditions are on the desk's row. While `docket doctor` finds
@@ -2155,9 +2177,22 @@ session:
 - The right side shows the bay window of the item chosen in the list, with
   all of that window's panes. An item with no bay window shows its status
   page, and `s` shows the status page of any row (see below).
-  The row of an item with more than one bay always shows the item's status
-  page. Each bay has a row of its own below it, which shows that bay's
-  window.
+  The row of an item with more than one bay shows the bay that the right
+  side showed last for that item, or its primary bay. Each bay also has a
+  row of its own below it, which shows that bay's window.
+- The first row of the right side is the header of tabs. It gives the
+  item's name, then a tab for each of its bays, the primary bay first, and
+  at the right end the branch and PR of the bay shown:
+
+      collection-naming  labs  review ▶          fix-names  #494
+
+  A primary bay's tab has the name of its dock, and any other bay's tab has
+  the bay's role. The tab shown has a lighter background. While the right
+  side shows a status page, no tab has it. `▶` marks a tab in which an agent
+  waits for you. A click on a tab shows it. When the row is too narrow, the
+  branch goes first, then the names of the other tabs are cut short, and
+  then `‹` and `›` say that there are more tabs on that side. The header is
+  brought up to date every two seconds.
   Closing a bay with `bay close` takes the bay off the docket items that
   name it and notes it in each item's history. `docket doctor` lists the
   open items whose bay does not exist or has no window.
@@ -2486,7 +2521,7 @@ session and entries are unchanged is not asked again. `--show` prints the kept
 reports without checking, and `--force` checks again.
 
 `bay docket running` lists every agent session in a tmux pane and every
-headless round that runs or waits for its turn: its docket item, its tab, its
+headless round that runs or waits for its turn: its docket item, its dock and tab, its
 program, its login, the computer it runs on, its state, and how long it has
 had that state. The state is what Claude says of its session: `busy`, `idle`,
 `waiting` for a person, or `shell`, which is idle while a command it started
@@ -2593,7 +2628,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + paused + back, then every level, ideas and shelved too |
-| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page, and so does the row of an item with more than one bay |
+| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page |
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |
@@ -2748,7 +2783,7 @@ prefix required — just press the key combo directly.
 |-----|--------|
 | `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
 | `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
-| `Option+z` | Restore most recently closed surface (undo-close) |
+| `Option+z` | Restore the most recently closed surface or bay (undo-close) |
 | `Option+/` | Flash current bay (label — first line of description — branch — PR#N) |
 | `Option+?` | Popup with full bay description (including body) |
 | `Option+p` | Command palette (Tab inside to flip window/pane mode) |
@@ -3719,8 +3754,13 @@ git for-each-ref refs/bay/closed           # in the dock's checkout
 git worktree add --detach <folder> <ref>
 ```
 
+`bay restore --bay <id>` opens the bay again with those files (see
+[Undo-close](#undo-close)).
+
 When the files cannot be saved, the bay is kept and the message says why;
-`--force` closes it without a save. The next close in the repository deletes
+`--force` closes it without a save and prints a warning. A save that takes
+longer than 2 minutes, as with gigabytes of new files, counts as one that
+cannot be made. The next close in the repository deletes
 the saves older than 30 days. `git log --all` lists the saves that remain.
 
 **"A git command works, but bay says that it fails, or keeps a bay because something could not be checked."**

@@ -555,7 +555,8 @@ func (e *Engine) CloseForItem(c ItemClose) error {
 		panes, err := e.BayPanes(&lastDock, &last)
 		return err == nil && panes.Windows[windowID]
 	}
-	how := removal{confirm: confirm, gone: c.Gone}
+	// A bay of a closed item is not opened again, so undo-close passes it by.
+	how := removal{confirm: confirm, gone: c.Gone, noUndo: true}
 	if c.Approved != nil {
 		how.agreed, how.losesFiles = true, c.Approved.LosesFiles
 	}

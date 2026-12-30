@@ -75,7 +75,7 @@ func TestSurfaceRestore_RoundTripsSurface(t *testing.T) {
 		t.Fatal("surface should be gone before restore")
 	}
 
-	entry, err := eng.SurfaceRestore("labs")
+	entry, _, err := eng.SurfaceRestore("labs")
 	if err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestSurfaceRestore_EmptyQueueReturnsNothingToRestore(t *testing.T) {
 		t.Fatalf("BayNew: %v", err)
 	}
 
-	entry, err := eng.SurfaceRestore("labs")
+	entry, _, err := eng.SurfaceRestore("labs")
 	if !errors.Is(err, ErrNothingToRestore) {
 		t.Errorf("expected ErrNothingToRestore, got %v", err)
 	}
@@ -141,7 +141,7 @@ func TestSurfaceRestore_DropsStaleEntryWhenBayGone(t *testing.T) {
 	// remains, but bay is gone.
 	eng.SyncAll()
 
-	_, err := eng.SurfaceRestore("labs")
+	_, _, err := eng.SurfaceRestore("labs")
 	if !errors.Is(err, ErrNothingToRestore) {
 		t.Errorf("expected ErrNothingToRestore for stale entry, got %v", err)
 	}
@@ -173,7 +173,7 @@ func TestSurfaceRestore_RestoreWithinGraceCancelsPendingClose(t *testing.T) {
 		t.Fatal("expected PendingCloseAt scheduled after last-surface close")
 	}
 
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 
@@ -235,7 +235,7 @@ func TestSurfaceRestore_DiscoveredDeadAgentQueuesUndo(t *testing.T) {
 		t.Fatal("dead agent surface should be stripped before restore")
 	}
 
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 	bay, _ = eng.BayShow("labs", "b1001")
@@ -383,7 +383,7 @@ func TestSurfaceRestore_PreservesQueueOnAddFailure(t *testing.T) {
 		t.Fatalf("inject: %v", err)
 	}
 
-	_, err = eng.SurfaceRestore("labs")
+	_, _, err = eng.SurfaceRestore("labs")
 	if err == nil {
 		t.Fatal("expected restore to fail on unknown agent")
 	}
@@ -432,7 +432,7 @@ func TestSurfaceRestore_RootPaneRejoinsWindow(t *testing.T) {
 	}
 
 	before := len(mockTmux.Calls)
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 
@@ -492,7 +492,7 @@ func TestSurfaceRestore_SplitChildRejoinsWindow(t *testing.T) {
 	}
 
 	before := len(mockTmux.Calls)
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 
@@ -561,7 +561,7 @@ func TestSurfaceRestore_StackedRestoreRejoinsOriginalWindow(t *testing.T) {
 
 	// Restore three times — the LIFO order is root, middle, bottom.
 	for range 3 {
-		if _, err := eng.SurfaceRestore("labs"); err != nil {
+		if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 			t.Fatalf("SurfaceRestore: %v", err)
 		}
 	}
@@ -613,7 +613,7 @@ func TestSurfaceRestore_FallsBackToNewWindowWhenLayoutGroupGone(t *testing.T) {
 	}
 
 	before := len(mockTmux.Calls)
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 
@@ -669,7 +669,7 @@ func TestSurfaceRestore_AgentResumesPriorSession(t *testing.T) {
 			}
 
 			before := len(mockTmux.Calls)
-			if _, err := eng.SurfaceRestore("labs"); err != nil {
+			if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 				t.Fatalf("SurfaceRestore: %v", err)
 			}
 
@@ -730,7 +730,7 @@ func TestSurfaceRestore_LaunchArgsNotReplayed(t *testing.T) {
 	}
 
 	before := len(mockTmux.Calls)
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 	resumed := false
