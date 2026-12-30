@@ -124,6 +124,13 @@ type Monitor struct {
 	stopping  atomic.Bool    // set once Run's context is cancelled
 	cleanupAt time.Time
 
+	// attend, if set, starts the program that reports the items nobody
+	// moves. attendAt is when it was last started, and attendProblem why it
+	// could not be, as it was written to the log.
+	attend        func() error
+	attendAt      time.Time
+	attendProblem string
+
 	// lock is the file Lock locked. Holding it here keeps the file from
 	// being closed, and the lock let go, when it is garbage collected.
 	lock *os.File
@@ -203,6 +210,23 @@ func (m *Monitor) SetCleanup(run func()) { m.cleanup = run }
 // Stopping reports whether the monitor was asked to stop. A cleanup that
 // runs then begins no further bay.
 func (m *Monitor) Stopping() bool { return m.stopping.Load() }
+
+// AttendInterval is how long after a start of the program that reports the
+// items nobody moves the next is.
+const AttendInterval = 10 * time.Minute
+
+// SetAttend sets what starts the program that reports the items nobody
+// moves.
+func (m *Monitor) SetAttend(start func() error) { m.attend = start }
+
+// dispatchAttendIfDue starts that program when AttendInterval has passed.
+func (m *Monitor) dispatchAttendIfDue(now time.Time) {
+	if m.attend == nil || now.Sub(m.attendAt) < AttendInterval {
+		return
+	}
+	m.attendAt = now
+	m.logChange(&m.attendProblem, "reports of unattended items", m.attend())
+}
 
 // dispatchCleanup starts the cleanup unless one runs or ran lately.
 func (m *Monitor) dispatchCleanup(now time.Time) {
@@ -607,6 +631,7 @@ func (m *Monitor) CheckOnce() error {
 	}
 
 	m.dispatchCleanup(time.Now())
+	m.dispatchAttendIfDue(time.Now())
 
 	// Periodic background tasks (slower cadence than prompt checking).
 	m.cycle++

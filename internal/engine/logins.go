@@ -96,6 +96,17 @@ func (e *Engine) chooseFallback(primaryProgram string, fallbacks []quota.Fallbac
 	return "", "", false
 }
 
+// HasLoginWithRoom reports whether a login of program is known to be below
+// quota.FullAt.
+func (e *Engine) HasLoginWithRoom(program string) bool {
+	cands := LoginCandidates(e.Config, program)
+	if e.Logins == nil || len(cands) == 0 {
+		return false
+	}
+	ch, ok := e.Logins.Choose(context.Background(), cands)
+	return ok && ch.Reading.HasRoom(time.Now())
+}
+
 func describeLogin(account string) string {
 	if account == "" {
 		return "the default login"

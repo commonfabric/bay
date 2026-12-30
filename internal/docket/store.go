@@ -49,6 +49,10 @@ type Item struct {
 	Aliases   []string   `json:"aliases"`   // the item's old names; each still names it
 	PointsTo  []Pointer  `json:"points_to"` // the entries its Purpose, State, Handoff and open entries point to
 
+	// StartOnReport says whether a report starts the area's session; nil when
+	// that was never set.
+	StartOnReport *bool `json:"start_on_report"`
+
 	// An idea or paused item is reviewed in turn. Parked is when it took
 	// that level; Reviewed is its last review, or nil; Kept counts the
 	// reviews that kept it; Advice is the recommendation for its next

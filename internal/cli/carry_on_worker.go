@@ -39,7 +39,7 @@ func newCarryOnWorkerCmd() *cobra.Command {
 			pass := func() error { return passGate(ctx, eng.Config.Recover.Gate, gate, gateRetry) }
 			err = carryOnStopped(eng, pass, docketRun, saveRunning, time.Now())
 			if err != nil {
-				logCarryOn(bayPaths().DataDir, err, time.Now())
+				logWorker(bayPaths().DataDir, "carry-on.log", err, time.Now())
 			}
 			return err
 		},
@@ -76,10 +76,10 @@ func passGate(ctx context.Context, command []string, gate func(context.Context, 
 	}
 }
 
-// logCarryOn adds err to logs/carry-on.log in the data folder, unless it is
+// logWorker adds err to the log called name in the data folder, unless it is
 // what the last line says.
-func logCarryOn(dataDir string, err error, now time.Time) {
-	path := filepath.Join(dataDir, "logs", "carry-on.log")
+func logWorker(dataDir, name string, err error, now time.Time) {
+	path := filepath.Join(dataDir, "logs", name)
 	text := strings.ReplaceAll(err.Error(), "\n", "; ")
 	old, _ := os.ReadFile(path)
 	if strings.HasSuffix(string(old), " "+text+"\n") {

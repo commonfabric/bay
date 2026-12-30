@@ -140,3 +140,21 @@ func TestSentReportsAreReadWithWhatBecameOfThem(t *testing.T) {
 		}
 	}
 }
+
+func TestReportsGoToTheNearestOpenAreaAbove(t *testing.T) {
+	up := func(name string) *string { return &name }
+	items := map[string]Item{
+		"top":    {Name: "top", Kind: "area", Status: "open"},
+		"shut":   {Name: "shut", Kind: "area", Status: "closed", Parent: up("top")},
+		"goal":   {Name: "goal", Kind: "goal", Status: "open", Parent: up("shut")},
+		"deep":   {Name: "deep", Kind: "goal", Status: "open", Parent: up("goal")},
+		"loose":  {Name: "loose", Kind: "goal", Status: "open"},
+		"loop":   {Name: "loop", Kind: "goal", Status: "open", Parent: up("looped")},
+		"looped": {Name: "looped", Kind: "goal", Status: "open", Parent: up("loop")},
+	}
+	for name, want := range map[string]string{"deep": "top", "goal": "top", "top": RootItem, "loose": RootItem, "loop": RootItem} {
+		if got := ReportArea(items, name); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}

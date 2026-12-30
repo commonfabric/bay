@@ -355,6 +355,7 @@ func NewRootCmd(version string) *cobra.Command {
 	prepareWorkerCmd := newPrepareWorkerCmd()
 	describeWorkerCmd := newDescribeWorkerCmd()
 	carryOnWorkerCmd := newCarryOnWorkerCmd()
+	attendWorkerCmd := newAttendWorkerCmd()
 
 	root.AddCommand(
 		bayNewCmd,
@@ -401,6 +402,7 @@ func NewRootCmd(version string) *cobra.Command {
 		prepareWorkerCmd,
 		describeWorkerCmd,
 		carryOnWorkerCmd,
+		attendWorkerCmd,
 		newHeadlessRunnerCmd(),
 	)
 
