@@ -2167,6 +2167,9 @@ session:
   also starts a right side that has ended, puts back a pane that was
   closed, and makes the view's window again when only the `_docket`
   session is left.
+  When the list that runs is of another build of bay than the command, as
+  after an install, the command starts the list again. The view's keys and
+  the list that reads them are then of one build.
   A right side that an earlier version of bay started, in a session named
   `_docket-aux`, is renamed to `_docket-item` and keeps what it shows. The
   list is then started again.

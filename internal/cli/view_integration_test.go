@@ -377,3 +377,48 @@ func TestIntegration_TheListIsToldOfEachClose(t *testing.T) {
 		t.Errorf("closing %v after the list ended", got)
 	}
 }
+
+// TestIntegration_SetupRestartsAListOfAnotherBuild sets up the view beside
+// lists of this build and of others. The keys that Setup binds are for a list
+// of its own build.
+func TestIntegration_SetupRestartsAListOfAnotherBuild(t *testing.T) {
+	run, tmux, _ := privateTmux(t)
+	tmux("new-session", "-d", "-s", "labs", "cat")
+	setup := func(build string) *docket.View {
+		t.Helper()
+		view := &docket.View{
+			Tmux: run, SidebarCommand: "sh -c 'exec cat' docket sidebar", TmuxCommand: "tmux",
+			Build: func() string { return build },
+		}
+		if err := view.Setup(); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	list := func() (pane, pid string) {
+		pane, pid, _ = strings.Cut(tmux("display-message", "-p", "-t", "=_docket:view.{left}", "#{pane_id} #{pane_pid}"), " ")
+		return pane, pid
+	}
+	first := setup("one")
+	pane, started := list()
+	first.MarkBuild(pane)
+	step := func(what, build string, restarts bool) {
+		t.Helper()
+		_, before := list()
+		view := setup(build)
+		now, after := list()
+		if now != pane || (after != before) != restarts {
+			t.Errorf("%s: pane %s had %s and pane %s has %s; restarts should be %v", what, pane, before, now, after, restarts)
+		}
+		view.MarkBuild(now)
+	}
+	if _, pid := list(); pid != started {
+		t.Fatalf("the list %s is now %s", started, pid)
+	}
+	step("the same build", "one", false)
+	step("a build that is not known", "", false)
+	step("another build", "two", true)
+	step("the same build again", "two", false)
+	tmux("respawn-pane", "-k", "-t", pane, "sh -c 'exec cat' docket sidebar")
+	step("a list that does not name its build, in the pane of one that did", "two", true)
+}

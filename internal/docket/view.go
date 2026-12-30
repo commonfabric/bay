@@ -58,6 +58,9 @@ type View struct {
 	Tmux Tmux
 	// SidebarCommand is the shell command that runs the sidebar.
 	SidebarCommand string
+	// Build names the build of the program that SidebarCommand runs, or is
+	// nil or returns "" when it is not known.
+	Build func() string
 	// TmuxCommand is the shell command for tmux, used to start the client
 	// in the right pane.
 	TmuxCommand string
@@ -100,6 +103,8 @@ type View struct {
 	// tab is the bay whose window the right side shows, as dock/bay, or ""
 	// while it shows a status page or the desk.
 	tab string
+	// startedList says that this program started the list.
+	startedList bool
 	// drewHeader says that the last show drew the header.
 	drewHeader bool
 }
@@ -318,17 +323,20 @@ func (v *View) Setup() error {
 		if _, err := v.Tmux(start...); err != nil {
 			return fmt.Errorf("start the sidebar: %w", err)
 		}
+		v.startedList = true
 	}
 	pane, err := v.ensureViewer()
 	if err != nil {
 		return err
 	}
-	if renamed {
-		// The list that runs was started by the version that used the old
-		// name, and looks for the session under it.
+	if renamed || (!v.startedList && v.listOfAnotherBuild(pane)) {
+		// The keys that Setup binds and the list that reads them come from
+		// one build. A list of another build can take a key for something
+		// else, or look for a session under its old name.
 		if _, err := v.Tmux("respawn-pane", "-k", "-t", pane, v.SidebarCommand); err != nil {
 			return fmt.Errorf("start the list again: %w", err)
 		}
+		v.startedList = true
 	}
 	// The view's sessions show tmux's messages on the bottom row of the
 	// terminal, wherever the status line of the bay sessions is. The
@@ -813,6 +821,41 @@ func (v *View) ensureViewer() (string, error) {
 	return sidebar, nil
 }
 
+// buildOption is the tmux option, on the list's pane, that has the process ID
+// of the pane's program and the build of the list. The option outlasts the
+// list, and the process ID says whether it is of the program that runs now.
+const buildOption = "@docket-list-build"
+
+// MarkBuild says in pane, the list's own, which build the list is. The list
+// calls it when it starts.
+func (v *View) MarkBuild(pane string) {
+	if build := v.build(); pane != "" && build != "" {
+		_, _ = v.Tmux("set-option", "-pF", "-t", pane, buildOption, "#{pane_pid} "+build)
+	}
+}
+
+func (v *View) build() string {
+	if v.Build == nil {
+		return ""
+	}
+	return v.Build()
+}
+
+// listOfAnotherBuild reports whether the list in pane does not say that it is
+// of this build. It returns false when this build or the answer is not known.
+func (v *View) listOfAnotherBuild(pane string) bool {
+	build := v.build()
+	if build == "" {
+		return false
+	}
+	out, err := v.Tmux("display-message", "-p", "-t", pane, "#{pane_pid} #{"+buildOption+"}")
+	if err != nil {
+		return false
+	}
+	is := strings.Fields(out)
+	return len(is) != 3 || is[0] != is[1] || is[2] != build
+}
+
 func (v *View) ensurePanes() (string, error) {
 	out, err := v.Tmux("list-panes", "-t", viewTarget, "-F", "#{pane_id}\t#{pane_start_command}\t#{pane_dead}")
 	if err != nil {
@@ -840,6 +883,7 @@ func (v *View) ensurePanes() (string, error) {
 			restart := client
 			if isSidebar {
 				restart = v.SidebarCommand
+				v.startedList = true
 			}
 			if _, err := v.Tmux("respawn-pane", "-k", "-t", id, restart); err != nil {
 				return "", fmt.Errorf("start the pane %s again: %w", id, err)
@@ -863,6 +907,7 @@ func (v *View) ensurePanes() (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("start the sidebar: %w", err)
 		}
+		v.startedList = true
 		sidebar = strings.TrimSpace(id)
 	}
 	// A pane was started, so the sidebar gets the saved width. A width

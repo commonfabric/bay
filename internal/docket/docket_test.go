@@ -3012,3 +3012,28 @@ not json
 		t.Errorf("other: got %d, %v; want 1", n, err)
 	}
 }
+
+// Setup starts a list of another build again, once, and does not ask about a
+// list that it started.
+func TestSetupStartsAListOfAnotherBuildAgain(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{"=_docket:view": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
+	v := newFakeView(f)
+	v.Build = func() string { return "two" }
+	for range 2 {
+		if err := v.Setup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.ran("respawn-pane -k -t %1 bay docket sidebar") != 1 {
+		t.Errorf("the list was not started again once: %v", f.calls)
+	}
+	f = &fakeTmux{exists: map[string]bool{}}
+	v = newFakeView(f)
+	v.Build = func() string { return "two" }
+	if err := v.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	if f.ran("respawn-pane") != 0 {
+		t.Errorf("a new list was started again: %v", f.calls)
+	}
+}

@@ -3,9 +3,11 @@ package cli
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -145,6 +148,21 @@ func shownOnTheRight() bool {
 	return false
 }
 
+// buildOf names the build of a program by the hash of its file, or returns ""
+// when the file cannot be read.
+func buildOf(program string) string {
+	f, err := os.Open(program)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)[:8])
+}
+
 func newDocketView() (*docket.View, error) {
 	self, err := selfProgram()
 	if err != nil {
@@ -160,6 +178,7 @@ func newDocketView() (*docket.View, error) {
 		Width:          width,
 		Tmux:           realTmux,
 		SidebarCommand: shellQuote(self) + configShellArgs() + " docket sidebar",
+		Build:          sync.OnceValue(func() string { return buildOf(self) }),
 		TmuxCommand:    "tmux",
 		BayWindow: func(ref string) (string, bool) {
 			dockName, _, _ := strings.Cut(ref, "/")
@@ -1328,6 +1347,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 
 	guard := &serverGuard{host: newHost(), dataFolder: bayPaths().DataDir, holds: listGuardHolds}
 	view.Tmux = listTmux(guard)
+	view.MarkBuild(os.Getenv("TMUX_PANE"))
 	manifestPath := bayPaths().ManifestFile
 	items, err := docket.LoadItemsWithBays(stateDir, manifestPath)
 	if err != nil {
