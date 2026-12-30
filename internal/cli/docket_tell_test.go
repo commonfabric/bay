@@ -212,9 +212,14 @@ func TestAFollowsThatDidNotFinishIsNotTakenForNoFollow(t *testing.T) {
 func TestTellCommandsRunInTheirOwnGroupForALimitedTime(t *testing.T) {
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	// With a data folder that is not the account's, tellTmux first asks tmux
+	// whose bays its server has. The stand-in answers that no server runs,
+	// and runs text for the command that tellTmux was given.
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	const noServer = `[ "$1" = list-sessions ] && { echo "no server running" >&2; exit 1; }`
 	write := func(text string) {
 		for _, name := range []string{"docket", "tmux"} {
-			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+noServer+"\n"+text+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
