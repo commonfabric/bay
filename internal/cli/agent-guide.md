@@ -79,8 +79,8 @@ worktree bays it is a subdir under the dock's worktree dir. It is named after
 the docket item that the bay was made for (`search`, then `search-2`), or by
 the bay's ID (`b1001`) when there was none. Do not work a bay's ID out from
 its path: `bay pwd` prints it. The folder keeps its name when the item is
-renamed. The name is not given to another worktree after the bay closes,
-except for a bay whose ID is below `b1001`.
+renamed. The name is not given to another worktree after the bay closes. Only
+an old folder named by an ID below `b1001` can have had an earlier bay.
 
 A **dock** is a named tmux session grouping related bays. Each
 dock owns one local git checkout and can have a default agent type

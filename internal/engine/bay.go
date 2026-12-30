@@ -139,13 +139,13 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		// The folder is named after the item, or by the bay's number when
 		// it has none. It keeps its name when the item is renamed or the
 		// bay moves to another item.
+		repoPath := config.ExpandPath(dock.Path)
+		item, taken := e.folderNamesOf(repoPath, opts.Item)
 		var folder string
-		if bayID, folder, err = e.reserveBay(wtDir, opts.Item); err != nil {
+		if bayID, folder, err = e.reserveBay(wtDir, item, taken); err != nil {
 			return nil, err
 		}
 		bayPath = filepath.Join(wtDir, folder)
-
-		repoPath := config.ExpandPath(dock.Path)
 
 		// Only fetch when --branch is used so the common case (no branch)
 		// stays fast. The detached worktree uses origin/<default> which

@@ -26,14 +26,14 @@ func (e *Engine) bayNumberPath() string {
 // anything is made for the bay. A number whose bay is then not created stays
 // unused.
 func (e *Engine) reserveBayID() (string, error) {
-	id, _, err := e.reserveBay("", "")
+	id, _, err := e.reserveBay("", "", nil)
 	return id, err
 }
 
 // reserveBay is reserveBayID for a bay with a worktree in the directory dir.
 // It also returns the name of the worktree's folder, as worktreeFolder gives
-// it for the item.
-func (e *Engine) reserveBay(dir, item string) (id, folder string, err error) {
+// it for the item and the names that are not free.
+func (e *Engine) reserveBay(dir, item string, taken []string) (id, folder string, err error) {
 	err = manifest.WithItemsLock(e.manifestPath, func() error {
 		m, err := e.LoadManifest()
 		if err != nil {
@@ -70,7 +70,7 @@ func (e *Engine) reserveBay(dir, item string) (id, folder string, err error) {
 			return fmt.Errorf("storing the next bay number: %w", err)
 		}
 		id = bayIDFor(next)
-		folder = e.worktreeFolder(dir, item, id, m, archive)
+		folder = e.worktreeFolder(dir, item, id, taken, m, archive)
 		return nil
 	})
 	return id, folder, err
@@ -113,7 +113,12 @@ func writeBayNumber(path string, n int) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
+	return syncFolder(filepath.Dir(path))
+}
+
+// syncFolder returns once the names in the folder are on disk.
+func syncFolder(path string) error {
+	dir, err := os.Open(path)
 	if err != nil {
 		return err
 	}

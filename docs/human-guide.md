@@ -220,14 +220,17 @@ A bay made for a docket item, as `bay start` makes one, has a worktree folder
 named after the item, such as `~/projects/myproject-worktrees/search`. The
 folder keeps its name when the item is renamed. A name is not given out twice
 in one worktree directory: the next worktree for `search` gets `search-2`,
-also after the first is closed. The names given out are kept in `worktree-folders`, beside the manifest. When
-bay cannot tell whether a name was used, the folder takes the bay's ID.
+also after the first is closed. The name of the repository's own folder, and
+those at the top of its tree such as `src`, are not used: an item named `src`
+gets `src-2`. The names given out are kept in `worktree-folders`, beside the
+manifest. When bay cannot tell whether a name was used, the folder takes the
+bay's ID.
 
 The next number is kept in `next-bay-number`, beside the manifest. Restoring
 a manifest backup does not change it. Each time bay gives a number out, it
 goes above the highest one in the manifest, closed bays and docket's items.
 If the file is lost, bay works the number out from those and the worktree
-folders. When one of those cannot be read, `bay new` stops and says which,
+folders that are named by an ID. When one of those cannot be read, `bay new` stops and says which,
 and you write a number above every bay's, closed ones included, to the file.
 Replace every older `bay` program, and restart `bay monitor`, when you
 install this. `bay new` refuses a number that another bay has.

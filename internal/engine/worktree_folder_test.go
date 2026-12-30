@@ -1,17 +1,22 @@
 package engine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // folderFor reserves a bay for the item and returns its folder's name.
 func folderFor(t *testing.T, eng *Engine, dir, item string) string {
 	t.Helper()
-	id, folder, err := eng.reserveBay(dir, item)
+	repo := filepath.Join(filepath.Dir(eng.manifestPath), "repos", "labs")
+	named, taken := eng.folderNamesOf(repo, item)
+	id, folder, err := eng.reserveBay(dir, named, taken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,11 +31,15 @@ func folderFor(t *testing.T, eng *Engine, dir, item string) string {
 
 func TestAWorktreesFolderIsNamedAfterItsItem(t *testing.T) {
 	eng, dir := testEngine(t)
+	eng.Git.(*git.Mock).SetTopLevelNames(filepath.Join(dir, "repos", "labs"), []string{"src", "Docs", "docs-2", "README.md"}, nil)
 	dir = filepath.Join(dir, "wt")
 	write(t, filepath.Join(dir, "taken", "file"), "")
 	for _, c := range [][2]string{
 		{"search", "search"}, {"search", "search-2"}, {"search", "search-3"}, {"search-2", "search-2-2"},
 		{"taken", "taken-2"}, {"home", "home-2"}, {"b1500", "b1500-2"},
+		{"labs", "labs-2"}, {"src", "src-2"}, {"docs", "docs-3"},
+		{"fix.login", "its number"}, {"fix_login", "its number"}, {"fix--login", "its number"},
+		{strings.Repeat("a", 101), "its number"},
 		{"", "its number"}, {"../up", "its number"}, {"Upper", "its number"},
 	} {
 		if got := folderFor(t, eng, dir, c[0]); got != c[1] {
@@ -82,6 +91,11 @@ func TestAWorktreesFolderIsItsNumberWhenUseIsNotKnown(t *testing.T) {
 	if got := folderFor(t, eng, dir, "search"); got != "its number" {
 		t.Errorf("with a list that cannot be read: %s", got)
 	}
+	eng, dir = testEngine(t)
+	eng.Git.(*git.Mock).SetTopLevelNames(filepath.Join(dir, "repos", "labs"), nil, errors.New("no HEAD"))
+	if got := folderFor(t, eng, dir, "search"); got != "its number" {
+		t.Errorf("with a repository that cannot be read: %s", got)
+	}
 }
 
 func TestABayInAFolderNamedAfterItsItemKeepsItsNumberInItsLabel(t *testing.T) {
@@ -96,5 +110,33 @@ func TestABayInAFolderNamedAfterItsItemKeepsItsNumberInItsLabel(t *testing.T) {
 	bay.Type = manifest.BayTypeExternal
 	if got := BayCompactLabel(bay); got != "search.fix" {
 		t.Errorf("label of an external bay %q", got)
+	}
+}
+
+func TestAWorktreesFolderIsFoundThroughALink(t *testing.T) {
+	eng, dir := testEngine(t)
+	wt, link := filepath.Join(dir, "wt"), filepath.Join(dir, "link")
+	if err := os.Mkdir(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(wt, link); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := folderFor(t, eng, link, "search"), folderFor(t, eng, wt, "search"); a != "search" || b != "search-2" {
+		t.Errorf("got %s, %s", a, b)
+	}
+}
+
+func TestTheListOfFoldersGoesOnAfterALineWithNoEnd(t *testing.T) {
+	eng, dir := testEngine(t)
+	wt := filepath.Join(dir, "wt")
+	write(t, filepath.Join(dir, worktreeFoldersFile), filepath.Join(wt, "one")+"\n"+filepath.Join(wt, "tw"))
+	for _, want := range []string{"search", "search-2"} {
+		if got := folderFor(t, eng, wt, "search"); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+	if got := folderFor(t, eng, wt, "one"); got != "one-2" {
+		t.Errorf("got %s", got)
 	}
 }
