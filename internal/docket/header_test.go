@@ -149,3 +149,31 @@ func TestOptionHAndLGoThroughTheTabs(t *testing.T) {
 		t.Errorf("an area with no tab: %v %q", a, s.Notice())
 	}
 }
+
+func TestTheTabBesideAClosedOne(t *testing.T) {
+	items := tree()
+	sidebar := items["sidebar"]
+	sidebar.Sites = append(sidebar.Sites, Site{"bay", "loom/b20"})
+	items["sidebar"] = sidebar
+	s := NewSidebar(items)
+	place(t, s, "sidebar")
+	s.Showed()
+	for ref, want := range map[string]string{"bay/b8": "loom/b19", "loom/b19": "loom/b20", "loom/b20": "loom/b19", "loom/b7": ""} {
+		if got := s.TabBeside(ref); got != want {
+			t.Errorf("beside %s: %q, want %q", ref, got, want)
+		}
+	}
+	// The item no longer lists the tab that closed.
+	s.SetMissing(map[string]bool{"loom/b19": true})
+	if s.HasTab("loom/b19") || !s.HasTab("loom/b20") {
+		t.Error("HasTab does not follow the bays that exist")
+	}
+	s.SetTab("loom/b19")
+	if got := s.Shown().Bays[0]; got == "loom/b19" {
+		t.Errorf("shows the closed tab")
+	}
+	s.SetTab("loom/b20")
+	if got := s.Shown().Bays[0]; got != "loom/b20" {
+		t.Errorf("shows %s, want loom/b20", got)
+	}
+}

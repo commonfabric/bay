@@ -1422,7 +1422,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// showRow shows the cursor's row on the right side. After !, the desk's
 	// row shows the status page for the whole tree, whatever the right side
 	// shows for other rows.
+	// closed is a tab whose window has closed while the right side showed
+	// it, and beside the tab to show once the item no longer has it.
+	var closed, beside string
 	showRow := func(focus bool) {
+		closed = ""
 		page := view.Page
 		view.Page = page || sidebar.AtWholeTree()
 		shown, err := view.Show(sidebar.Shown(), focus)
@@ -1827,7 +1831,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 			// The right side's window can change without the list: it
 			// closes, and tmux shows another window of the right pane's
 			// session. The right side is made to show its row again.
+			tab := view.Tab()
 			if restored, shown, err := view.Restore(); restored {
+				if tab != "" && view.Tab() == "" {
+					closed, beside = tab, sidebar.TabBeside(tab)
+				}
 				if err != nil {
 					shown = err.Error()
 				}
@@ -1838,6 +1846,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 				changed = true
 			} else {
 				changed = sidebar.RefreshReviews(manifestPath) || changed
+			}
+			if closed != "" && !sidebar.HasTab(closed) && beside != "" && sidebar.ShowsOther() == "" {
+				sidebar.SetTab(beside)
+				settle(docket.Show)
+				changed = true
 			}
 			drawHeader()
 			if !changed {

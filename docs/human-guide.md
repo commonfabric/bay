@@ -2187,7 +2187,9 @@ session:
   the bay's role. The tab shown has a lighter background. While the right
   side shows a status page, no tab has it. `▶` marks a tab in which an agent
   waits for you. A click on a tab shows it, and `Option+h` and `Option+l` go to
-  the previous and the next tab. When the row is too narrow, the
+  the previous and the next tab. When the tab shown closes, as with
+  `Option+W`, the right side shows the tab after it, or the one before it
+  when it was the last. When the row is too narrow, the
   branch goes first, then the names of the other tabs are cut short, and
   then `‹` and `›` say that there are more tabs on that side. The header is
   brought up to date every two seconds.
