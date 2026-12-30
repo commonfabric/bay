@@ -336,9 +336,21 @@ names another place, and `--name <name>` another name.
 
 With `--start`, bay makes a bay for the item and starts an agent in it with
 the text as its first instruction. The window you are in stays. The worktree
-is in the repository that the area's other bays use, or else the current
-one; `--repo <name>` names another. A repository's name is its dock's name.
-`--agent` and `--account` choose the agent and its login.
+is in the area's usual repository, or else the one that the area's other
+bays use, or else the current one; `--repo <name>` names another. A
+repository's name is its dock's name. `--agent` and `--account` choose the
+agent and its login.
+
+An area can name its usual repository and agent:
+
+```
+docket set view --repo bay --agent codex
+```
+
+New sessions on the area and on every item beneath it use them, unless an
+area nearer to the item names others. `--repo ""` and `--agent ""` remove
+them. `bay start` uses them too, and `--agent default` starts the dock's
+default agent.
 
 #### Starting a session for an item
 

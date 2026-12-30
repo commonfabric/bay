@@ -1273,8 +1273,10 @@ is the item's name. Without a flag the item is front work with no session.
 - `--idea`: an idea, which needs a place under an area. `--ongoing`: an area.
 - `--start`: also make a bay in the background, and start an agent in it with
   the text as its first instruction. `--repo` names the dock whose checkout
-  the worktree comes from. The default is the dock that the area's other bays
-  use, or else the current one. What can be checked, such as the dock and the
+  the worktree comes from. The default is the usual one of the nearest area
+  that names one (`docket set <area> --repo DOCK --agent AGENT`), or the dock
+  that the area's other bays use, or else the current one. The default agent
+  is the area's usual one, or else the dock's. What can be checked, such as the dock and the
   agent, is checked before the item is made. When the agent then does not
   start, the item stays, and the error names the `bay start` command to run.
 

@@ -76,7 +76,10 @@ that an earlier bay of the item left.
 
 Without --dock, the bay goes in the dock of the item's last closed bay, or
 the first dock recommended for the item (docket site <item> dock <dock>),
-or the dock all bays of its area are in, or else the current dock.
+or its area's usual one (docket set <area> --repo <dock>), or the dock all
+bays of its area are in, or else the current dock. Without --agent, it is
+the area's usual agent (docket set <area> --agent <agent>), or else the
+dock's.
 
   bay start view-search               create the bay and start the agent
   bay start view-search --dock labs   in another dock
@@ -122,15 +125,13 @@ Without --dock, the bay goes in the primary bay's dock.
 					return fmt.Errorf("%w; name the dock with --dock", err)
 				}
 			}
-			if agent == "default" {
-				agent = ""
-			}
+			agent = s.agentFor(args[0], agent)
 			return s.start(args[0], dock, agent, branch)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&dock, "dock", "", "dock for the bay (default: the item's last or recommended one, its area's, or the current one)")
-	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude, codex, or antigravity, or a profile of one")
+	f.StringVar(&agent, "agent", "", "agent to start (default: the area's usual one, or the dock's); claude, codex, or antigravity, or a profile of one")
 	f.StringVar(&account, "account", "", accountFlagUsage)
 	f.StringVar(&branch, "branch", "", "existing branch to start on (default: the default branch)")
 	f.StringVar(&role, "role", "", "start a second session, in a bay with this role, on an item that has a bay")
@@ -413,6 +414,23 @@ func (s starter) item(name string) (docket.Item, error) {
 	return item, nil
 }
 
+// agentFor returns the agent for a session on the item: the one asked for, or
+// without one the usual agent of its area. "" and the request "default" mean
+// the dock's default agent.
+func (s starter) agentFor(name, asked string) string {
+	switch asked {
+	case "default":
+		return ""
+	case "":
+		items, err := docket.LoadItems(s.stateDir)
+		if err != nil {
+			return ""
+		}
+		return docket.UsualAgent(items, docket.Renamed(name, docket.Renames(items)))
+	}
+	return asked
+}
+
 // show prints the first instruction that agent gets, and the item's record.
 // Without an agent it is the default one of the dock, and without a dock that
 // of the bay that start would make. It changes nothing.
@@ -429,7 +447,7 @@ func (s starter) show(name, dock, agent string) error {
 	if note != "" {
 		fmt.Fprintln(s.out, note)
 	}
-	if agent == "" || agent == "default" {
+	if agent = s.agentFor(name, agent); agent == "" {
 		if dock == "" {
 			dock = s.offeredDock(name)
 		}

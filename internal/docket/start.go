@@ -106,7 +106,7 @@ func StartFactsFrom(m, archive *manifest.Manifest) StartFacts {
 // StartDocks lists the docks a session for the named item can start in.
 // offered reports whether the first of them is the one to offer: the dock
 // of the item's last closed bay, or the first dock recommended for the
-// item, or the only dock of the bays in the nearest area that holds any.
+// item, or the usual one of its area, as AreaDock gives it.
 // The other recommended docks come next.
 func StartDocks(items map[string]Item, name string, f StartFacts) (docks []string, offered bool) {
 	add := func(dock string) {
@@ -133,10 +133,37 @@ func StartDocks(items map[string]Item, name string, f StartFacts) (docks []strin
 	return docks, offered
 }
 
-// AreaDock returns the only dock of the bays of the nearest of the item and
-// the areas above it that has bays, on itself or on the open items beneath
-// it. It returns "" when those bays are in several docks or there are none.
+// UsualAgent returns the agent named by the nearest of the item and the
+// items above it that names one, or "".
+func UsualAgent(items map[string]Item, name string) string {
+	return nearestAbove(items, name, func(it Item) string { return it.Agent })
+}
+
+// nearestAbove returns the first value of field that is not "", from the item
+// up to the top of the tree.
+func nearestAbove(items map[string]Item, name string, field func(Item) string) string {
+	for seen := 0; seen < len(items) && name != "" && name != RootItem; seen++ {
+		item := items[name]
+		if v := field(item); v != "" {
+			return v
+		}
+		if item.Parent == nil {
+			return ""
+		}
+		name = *item.Parent
+	}
+	return ""
+}
+
+// AreaDock returns the repository that the nearest area at or above the item
+// names as its usual one. When none does, it returns the only dock of the
+// bays of the nearest of the item and the areas above it that has bays, on
+// itself or on the open items beneath it. It returns "" when those bays are
+// in several docks or there are none.
 func AreaDock(items map[string]Item, name string) string {
+	if repo := nearestAbove(items, name, func(it Item) string { return it.Repo }); repo != "" {
+		return repo
+	}
 	for seen := 0; seen < len(items) && name != "" && name != RootItem; seen++ {
 		item := items[name]
 		found := map[string]bool{}

@@ -38,9 +38,11 @@ standard error where the item went.
 
 With --start, a bay is made for the item, without leaving the current
 window, and an agent in it starts with the text as its first instruction.
-The worktree is made in the repository that the area's other bays use, or
-else the current one. --repo names another. Until docks become
-repositories, a repository's name is its dock's name.
+The worktree is made in the area's usual repository, or else the one that
+the area's other bays use, or else the current one. --repo names another.
+A repository's name is its dock's name. The agent is the area's usual one,
+or else the repository's. An area gets both with docket set <area> --repo
+<name> --agent <name>.
 
   bay docket new "Search the item list"
   bay docket new "Search the item list" --start
@@ -56,9 +58,6 @@ repositories, a repository's name is its dock's name.
 					return fmt.Errorf("--%s is for the session, and needs --start", name)
 				}
 			}
-			if o.Agent == "default" {
-				o.Agent = ""
-			}
 			s, err := newStarter(cmd.OutOrStdout())
 			if err != nil {
 				return err
@@ -73,8 +72,8 @@ repositories, a repository's name is its dock's name.
 	f.BoolVar(&o.Start, "start", false, "make a bay for the item and start an agent in it")
 	f.BoolVar(&o.Idea, "idea", false, "an idea, which is reviewed on its area's page")
 	f.BoolVar(&o.Ongoing, "ongoing", false, "an area: an item that holds others and is never finished")
-	f.StringVar(&o.Repo, "repo", "", "with --start: repository for the worktree (default: the one its area uses, or the current one)")
-	f.StringVar(&o.Agent, "agent", "", "with --start: agent to start (default: the repository's)")
+	f.StringVar(&o.Repo, "repo", "", "with --start: repository for the worktree (default: its area's, or the current one)")
+	f.StringVar(&o.Agent, "agent", "", "with --start: agent to start (default: its area's, or the repository's)")
 	f.StringVar(&o.Account, "account", "", "with --start: "+accountFlagUsage)
 	// docket gives this flag when it runs the command. A bay that does not
 	// know the flag has no such command.
@@ -119,6 +118,12 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 			if o.Repo, err = s.repoUnder(items, parent); err != nil {
 				return fmt.Errorf("%w; name the repository with --repo", err)
 			}
+		}
+		switch o.Agent {
+		case "":
+			o.Agent = docket.UsualAgent(items, parent)
+		case "default":
+			o.Agent = ""
 		}
 		if err := s.eng.CanStartAgent(o.Repo, o.Agent, s.account); err != nil {
 			return err
@@ -189,7 +194,7 @@ func openAreaOf(items map[string]docket.Item, name string) string {
 }
 
 // repoUnder returns the repository for the worktree of a new item beneath
-// parent: the one that the nearest item above with bays uses, or else the
+// parent: the usual one there, as docket.AreaDock gives it, or else the
 // current one.
 func (s starter) repoUnder(items map[string]docket.Item, parent string) (string, error) {
 	m, err := s.eng.LoadManifest()

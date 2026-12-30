@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -100,6 +102,36 @@ func TestDocketNewUsesTheRepositoryOfTheAreasBays(t *testing.T) {
 	items := f.items(t)
 	if repo, err := f.repoUnder(items, "tooling"); err != nil || repo != "labs" {
 		t.Errorf("repoUnder = %q, %v", repo, err)
+	}
+}
+
+func TestDocketNewUsesTheAreasUsualAgent(t *testing.T) {
+	f := newItemFixture(t)
+	path := filepath.Join(docket.ItemDir(f.stateDir, f.items(t)["tooling"]), "item.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(agent string) {
+		t.Helper()
+		text := strings.Replace(string(data), "{", `{"repo": "labs", "agent": "`+agent+`",`, 1)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("no-such-agent")
+	o := docketNewOptions{Text: "Find items", Start: true, Under: "search", UnderSet: true}
+	if err := f.starter.create(o, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "no-such-agent") {
+		t.Errorf("err = %v", err)
+	}
+	o.Agent = "default"
+	if err := f.starter.create(o, &bytes.Buffer{}); err != nil || !strings.Contains(f.out.String(), "in labs/") {
+		t.Errorf("err = %v, output = %q", err, f.out)
+	}
+	for asked, want := range map[string]string{"": "no-such-agent", "default": "", "codex": "codex"} {
+		if got := f.agentFor("search", asked); got != want {
+			t.Errorf("agentFor(%q) = %q, want %q", asked, got, want)
+		}
 	}
 }
 
