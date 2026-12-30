@@ -2974,6 +2974,14 @@ Closing a bay or a dock fails there before its worktrees are touched.
 Commands that only read, such as `bay ls`, still work. While tmux or the
 other directory's record cannot be read, such a command fails too.
 
+A copy of bay's record names your real worktrees and repositories. With a
+`HOME` that is not your account's home directory, bay therefore does not
+change git in a folder that is a bay or a dock in the record of your
+account's own data directory, on any tmux server. `bay new`, `bay close`
+and `bay tidy` fail there and say which folder it is. For a trial, use a
+clone of the repository. Bay cannot tell a trial that sets only
+`XDG_DATA_HOME` from an owner who sets it, so this does not cover one.
+
 While tmux or the other directory's record cannot be read, a running
 monitor checks nothing and goes on once they can be. `bay monitor status`,
 `bay doctor` and `monitor.log` say so and give the reason.

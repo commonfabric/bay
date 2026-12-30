@@ -2232,7 +2232,9 @@ server was started with lead to, or, when `HOME` is not the account's home
 directory, the account's own. The monitor of `~/.local/share/bay` in the
 account's home directory is never refused. Commands that change tmux, such
 as `bay new`, `bay recover` and `bay sf new`, fail on such a server with
-the same message; commands that only read still work.
+the same message; commands that only read still work. With a private
+`HOME`, bay also does not change git in the account's own worktrees and
+repositories: use a clone in a trial.
 
 A monitor, worker or popup that bay starts gets `--config <absolute path>`
 when the command that started it was given `--config`, so it reads the

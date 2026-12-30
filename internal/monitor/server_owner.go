@@ -67,7 +67,7 @@ func CheckServer(host panes.Host, own string) error {
 	if err != nil {
 		return err
 	}
-	otherHome := home != "" && !sameFolder(os.Getenv("HOME"), home)
+	otherHome := AccountFolderElsewhere() != ""
 	var unanswered error
 	check := func(other string, byName bool) error {
 		if other == "" || sameFolder(own, other) {
@@ -131,6 +131,17 @@ func serverHasBaysOf(host panes.Host, dir string, byName bool) (bool, error) {
 		unanswered = errors.Join(unanswered, err)
 	}
 	return false, unanswered
+}
+
+// AccountFolderElsewhere is the account's own data folder, in the home
+// directory that the user database has, when HOME is another directory. It
+// is "" when HOME is the account's, or the account's is not known.
+func AccountFolderElsewhere() string {
+	home := accountHome()
+	if home == "" || sameFolder(os.Getenv("HOME"), home) {
+		return ""
+	}
+	return config.DataDirIn(home, "")
 }
 
 // accountHome is the home directory that the user database has for the

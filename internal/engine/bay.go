@@ -581,6 +581,11 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// removal. It refuses the close only when a review is running there.
 	store := headless.NewStore(e.manifestPath)
 	removes := removesWorktree(bay, dock) && !how.gone
+	if removes && e.MayChangeGit != nil {
+		if err := e.MayChangeGit(config.ExpandPath(dock.Path), bay.Path); err != nil {
+			return closeBayResult{}, err
+		}
+	}
 	if removes {
 		if lockPath, err := worktreeLockPath(bay, dock); err == nil {
 			release, err := store.BeginClose(lockPath)

@@ -29,6 +29,11 @@ type Engine struct {
 	// its error is the refusal. Nothing was changed then.
 	MayClose func() error
 
+	// MayChangeGit, when set, is asked before a close that removes a
+	// worktree changes anything, with the paths of the repository and the
+	// worktree. Its error is the refusal.
+	MayChangeGit func(paths ...string) error
+
 	Config       *config.Config
 	Panes        panes.Host
 	Git          git.Interface
