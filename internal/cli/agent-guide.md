@@ -1491,6 +1491,22 @@ an open item. Reports are kept under bay's data directory in `docket-check/`,
 and a bay whose session and entries are unchanged is not asked again.
 `--show` prints the kept reports; `--force` checks again.
 
+#### `bay docket running [--json]`
+
+List every agent session in a tmux pane, and every headless round that runs
+or waits for its turn. Each line gives the docket item, the tab, the program,
+the login, the computer, the state, and the time in that state. The command
+changes nothing.
+
+`--json` prints an array of `{"item", "bay", "tab", "pane", "round",
+"program", "login", "computer", "state", "since"}`. A field that is not known
+or does not apply is left out: a session has a `pane`, and a headless round
+has a `round`, such as `r12`. `bay` is `dock/bay`. `state` of a Claude session
+is what Claude says: `busy`, `idle`, `waiting` (for a person) or `shell`
+(idle, while a command it started runs). `state` of Codex and Antigravity is
+`running`, without `since`. A headless round is `running` or `waiting` (for
+its turn).
+
 #### `bay docket unattended [--json]`
 
 List the open goals at the front that nobody moves next, and how long

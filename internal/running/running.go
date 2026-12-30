@@ -125,6 +125,8 @@ type Agent struct {
 	// Status is Claude's word for what the session is doing, such as
 	// busy, idle or waiting. Empty for other programs.
 	Status string `json:"status,omitempty"`
+	// StatusAt is when Status last changed; zero when it is not known.
+	StatusAt time.Time `json:"status_at,omitzero"`
 	// Working reports that the agent was working on a turn.
 	Working bool `json:"working"`
 	// Found says how the conversation was found: FoundRecord,
@@ -330,6 +332,7 @@ type claudeRecord struct {
 	ProcStart string `json:"procStart"`
 	Status    string `json:"status"`
 	Kind      string `json:"kind"`
+	StatusAt  int64  `json:"statusUpdatedAt"` // in milliseconds
 
 	login string
 }
@@ -413,6 +416,9 @@ func fromRecord(a *Agent, rec *claudeRecord) {
 	a.Conversation = rec.SessionID
 	a.Folder = rec.Cwd
 	a.Status = rec.Status
+	if rec.StatusAt > 0 {
+		a.StatusAt = time.UnixMilli(rec.StatusAt).UTC()
+	}
 	a.Working = rec.Status == "busy"
 	if rec.Cwd != "" {
 		a.File = filepath.Join(rec.login, "projects", transcript.ClaudeDir(rec.Cwd), rec.SessionID+".jsonl")
