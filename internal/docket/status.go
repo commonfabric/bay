@@ -700,7 +700,7 @@ func (b *pageBuilder) decide(questions []raised) {
 			continue
 		}
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 	switch {
 	case minor == len(questions) && minor == 0:
