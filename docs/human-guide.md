@@ -1726,6 +1726,11 @@ bay next                                 # next bay in dock
 bay prev                                 # prev bay in dock
 ```
 
+Without `--branch` or `--dir`, a new bay's worktree starts at a detached
+HEAD at `origin/<default>`, the default branch as last fetched. In a
+repository that has no such ref, such as one with no remote, it starts at
+the local default branch.
+
 ### Surface management
 
 `bay surface new` (or `bay sf new`) has subcommands for each surface type:
@@ -3110,11 +3115,14 @@ heartbeat is old but the version and binary match, status still reports
 
 `bay monitor stop` waits up to 10 seconds for the monitor to exit, so a
 `bay monitor start` that follows it starts a new monitor. A monitor that
-is stopping begins no further bay in a cleanup pass. The bay in hand is
-looked at again just before its removal is recorded, and a stop seen
-there leaves the bay in place. Checks already under way, which can ask
-the remote and GitHub, are finished first, and so is a removal that has
-been recorded. When that takes
+is stopping begins no further bay in a cleanup pass. It does not wait
+for the checks of a bay, which can ask the remote and GitHub; the next
+monitor makes them again. A fetch left from those checks can clash with
+one of the next monitor, which then records an error as the reason the bay
+is kept; a later pass clears it. The monitor does wait for a close of a
+bay that has begun to run to its end, and for the reason a bay is kept to
+be written. The close looks at the bay again just before the removal is
+recorded, and a stop seen there leaves the bay in place. When that takes
 more than 10 seconds, `stop` reports that the monitor has not exited, and
 the monitor keeps `monitor.pid` until it does exit. Running
 `bay monitor stop` again ends it at once. A later cleanup pass finishes
@@ -3357,6 +3365,10 @@ When sibling bays in a dock share a hyphen-separated prefix (e.g.
 the shared prefix is replaced with a leading `…` so the unique tail
 of each name stays visible: `b1.…home-mail-…` and `b2.…lane-sched…`
 instead of two tabs that both crop to `codex-`.
+
+A tab shows a folder name or a surface name as it is, also when the
+name has characters that tmux reads as a style or a format, such as
+`#[fg=red]` or `#S`.
 
 ## Recovery
 

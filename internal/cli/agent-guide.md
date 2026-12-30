@@ -574,6 +574,10 @@ keybinding (Option+c), which runs via `run-shell` where the CWD is the
 server's, not yours — there the tmux session wins, so bays land in the
 dock you're looking at.
 
+Without `--branch` or `--dir`, the worktree starts at a detached HEAD at
+`origin/<default>`. In a repository that has no such ref, such as one with
+no remote, it starts at the local default branch.
+
 Default behavior opens a shell. Use `--agent` for the dock's default
 agent, or `--agent TYPE` for a specific one. Or create the bay
 first and add an agent with `bay agent`. TYPE is a built-in agent
@@ -2317,10 +2321,12 @@ while the monitor runs and checks nothing, and says why: it cannot tell
 whose bays the tmux server has.
 
 `bay monitor stop` returns once the monitor has exited, waiting up to 10
-seconds. A stopping monitor begins no further bay in a cleanup pass. It
-looks at the bay in hand again just before recording its removal, and
-leaves the bay in place if a stop was asked for; checks under way and a
-removal already recorded are finished. If the monitor is still running after
+seconds. A stopping monitor begins no further bay in a cleanup pass, and
+does not wait for the checks of a bay. It waits for a close that has begun
+to run to its end, and for the reason a bay is kept to be written. The close
+looks at the bay again just before recording its removal, and leaves the
+bay in place if a stop was asked for; a removal already recorded is
+carried out. If the monitor is still running after
 10 seconds, `stop` exits non-zero and `monitor.pid` stays; a second
 `bay monitor stop` ends the monitor at once. Only one monitor runs at a
 time. A running monitor holds a lock on `monitor.lock` in bay's data

@@ -209,6 +209,23 @@ func TestAStopDuringTheChecksStartsNoRemoval(t *testing.T) {
 	}
 }
 
+// What the checks find is neither acted on nor recorded once the monitor
+// makes no more changes.
+func TestNothingIsChangedOutsideChange(t *testing.T) {
+	for name, dirty := range map[string]bool{"a bay to close": false, "a bay to keep": true} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			f.git.SetDirty(f.path, dirty)
+			refused := 0
+			f.c.Change = func(func()) { refused++ }
+			f.wantKept("")
+			if refused == 0 {
+				t.Error("the change was not asked for")
+			}
+		})
+	}
+}
+
 func TestLeavesItemsThatAreNotToBeCleanedUp(t *testing.T) {
 	for name, change := range map[string]func(*docket.Item){
 		"open":           func(i *docket.Item) { i.Status = "open" },

@@ -120,9 +120,13 @@ type Monitor struct {
 	// gh, so it runs apart from the prompt checks, one run at a time.
 	cleanup   func()
 	cleaning  atomic.Bool
-	cleanups  sync.WaitGroup // the cleanup that runs, if one does
-	stopping  atomic.Bool    // set once Run's context is cancelled
 	cleanupAt time.Time
+
+	// stopping is set once the monitor is to stop. changes counts the
+	// changes that a cleanup is making; none is added once stopping is set.
+	stopMu   sync.Mutex
+	stopping bool
+	changes  sync.WaitGroup
 
 	// attend, if set, starts the program that reports the items nobody
 	// moves. attendAt is when it was last started, and attendProblem why it
@@ -209,7 +213,34 @@ func (m *Monitor) SetCleanup(run func()) { m.cleanup = run }
 
 // Stopping reports whether the monitor was asked to stop. A cleanup that
 // runs then begins no further bay.
-func (m *Monitor) Stopping() bool { return m.stopping.Load() }
+func (m *Monitor) Stopping() bool {
+	m.stopMu.Lock()
+	defer m.stopMu.Unlock()
+	return m.stopping
+}
+
+// Change runs do, which changes something for a cleanup, and Run does not
+// return until do has. Once the monitor is stopping, Change does nothing.
+// What a cleanup does outside Change changes no bay, and the monitor exits
+// without waiting for it.
+func (m *Monitor) Change(do func()) {
+	m.stopMu.Lock()
+	if m.stopping {
+		m.stopMu.Unlock()
+		return
+	}
+	m.changes.Add(1)
+	m.stopMu.Unlock()
+	defer m.changes.Done()
+	do()
+}
+
+// beginStop makes Stopping report true and Change do nothing.
+func (m *Monitor) beginStop() {
+	m.stopMu.Lock()
+	defer m.stopMu.Unlock()
+	m.stopping = true
+}
 
 // AttendInterval is how long after a start of the program that reports the
 // items nobody moves the next is.
@@ -230,14 +261,14 @@ func (m *Monitor) dispatchAttendIfDue(now time.Time) {
 
 // dispatchCleanup starts the cleanup unless one runs or ran lately.
 func (m *Monitor) dispatchCleanup(now time.Time) {
-	if m.cleanup == nil || now.Sub(m.cleanupAt) < CleanupInterval || !m.cleaning.CompareAndSwap(false, true) {
+	if m.cleanup == nil || m.Stopping() || now.Sub(m.cleanupAt) < CleanupInterval || !m.cleaning.CompareAndSwap(false, true) {
 		return
 	}
 	m.cleanupAt = now
-	m.cleanups.Go(func() {
+	go func() {
 		defer m.cleaning.Store(false)
 		m.cleanup()
-	})
+	}()
 }
 
 // logCleanupProblem writes the engine's cleanup problem when it changes.
@@ -405,9 +436,10 @@ func (m *Monitor) SetRuntimeStatus(path, version string) {
 // tmux session for NoSessionsLimit, and ErrDataFolderGone once the data
 // folder was removed or replaced. It returns an OtherOwnerError, before it
 // checks any window, when the tmux server has the bays of another data
-// folder. In each case a cleanup that runs begins no further bay, and Run
-// returns once it has finished. The runtime status file is removed only
-// while it names this process.
+// folder. In each case a cleanup that runs begins no further change, and Run
+// returns once a change that has begun is finished. It does not wait for
+// the cleanup's checks, so the process is to exit after Run returns. The
+// runtime status file is removed only while it names this process.
 func (m *Monitor) Run(ctx context.Context) error {
 	if err := m.CheckOwner(); ofOtherOwner(err) {
 		return err
@@ -415,7 +447,13 @@ func (m *Monitor) Run(ctx context.Context) error {
 	if m.runtimeStatusPath != "" {
 		defer m.removeOwnRuntimeStatus()
 	}
-	defer m.cleanups.Wait()
+	defer func() {
+		m.beginStop()
+		m.changes.Wait()
+	}()
+	// A cleanup is told of the stop at once, and not only after the check
+	// cycle that runs beside it.
+	defer context.AfterFunc(ctx, m.beginStop)()
 	folder, _ := os.Stat(m.dataFolder())
 	// Resolve and stash the executable path once. Record the mtime
 	// baseline before the loop so a replacement landing during the
@@ -432,17 +470,18 @@ func (m *Monitor) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			m.stopping.Store(true)
 			return ctx.Err()
 		case <-ticker.C:
+			// A tick can be ready together with the cancellation.
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if err := m.nothingToWatch(folder, time.Now()); err != nil {
-				m.stopping.Store(true)
 				return err
 			}
 			// The server can be another one than at the last check.
 			ownerErr := m.CheckOwner()
 			if ofOtherOwner(ownerErr) {
-				m.stopping.Store(true)
 				return ownerErr
 			}
 			before := m.ownerProblem
@@ -915,6 +954,10 @@ func (m *Monitor) detectMerges(mf *manifest.Manifest) []mergedBay {
 		dock := &mf.Docks[i]
 		for j := range dock.Bays {
 			bay := &dock.Bays[j]
+			// Each fetch asks a remote.
+			if m.Stopping() {
+				return merged
+			}
 			if bay.Worktree == nil || bay.Worktree.Branch == "" || bay.Path == "" {
 				continue
 			}
