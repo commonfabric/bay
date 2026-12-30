@@ -29,6 +29,8 @@ fi
 echo "▸ tests"
 # A package's tests can take longer than go test's default 10 minutes on a
 # busy machine; the limit here is for a whole package.
-go test ./... -race -timeout=30m
+# The tests run with no tmux server named, so that none of them can reach the
+# server of the session that runs presubmit.
+env -u TMUX -u TMUX_PANE go test ./... -race -timeout=30m
 
 echo "✓ presubmit passed"
