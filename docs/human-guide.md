@@ -3729,7 +3729,9 @@ git worktree add --detach <folder> <ref>
 [Undo-close](#undo-close)).
 
 When the files cannot be saved, the bay is kept and the message says why;
-`--force` closes it without a save. The next close in the repository deletes
+`--force` closes it without a save and prints a warning. A save that takes
+longer than 2 minutes, as with gigabytes of new files, counts as one that
+cannot be made. The next close in the repository deletes
 the saves older than 30 days. `git log --all` lists the saves that remain.
 
 **"A git command works, but bay says that it fails, or keeps a bay because something could not be checked."**

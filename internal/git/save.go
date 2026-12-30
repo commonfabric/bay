@@ -21,8 +21,9 @@ const SavedRefs = "refs/bay/closed/"
 const SavedFor = 30 * 24 * time.Hour
 
 // SaveWorktree records what the worktree at path holds as a commit on top of
-// its HEAD, and returns the ref in its repository, repoPath, that keeps the commit. The
-// commit has every file that differs from HEAD, added ones included, and not
+// its HEAD, and returns the ref that keeps the commit. The ref is in the
+// repository of the worktree, which repoPath names too: every worktree of a
+// repository has the same refs under refs/bay. The commit has every file that differs from HEAD, added ones included, and not
 // the files that git ignores or what is inside another repository in the
 // folder. The worktree, its index and its branch stay as they are. name is
 // part of the ref, which no other save has. Saves older than SavedFor are
