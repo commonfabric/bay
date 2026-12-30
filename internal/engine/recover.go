@@ -523,9 +523,20 @@ func (e *Engine) recoverDockHostTerminal(dock *manifest.Dock, outcome *recoverOu
 // state changed. The manifest write happens later in
 // mergeRecoveredDockState — see docs/design/session-identity.md for
 // why ensureSession's tmux side and the manifest write must straddle
-// the per-dock recover work.
+// the per-dock recover work. The session is tagged under the lock of the
+// dock's record and by the ID recorded now, so that an ID which another
+// command recorded since dock was read is kept.
 func (e *Engine) applyRecoveredSessionID(dock *manifest.Dock) (bool, error) {
-	sessionID, err := e.ensureSession(dock.Name, dock.SessionID)
+	var sessionID string
+	err := e.withDockMaybe(dock.Name, func(m *manifest.Manifest) (bool, error) {
+		now := m.FindDock(dock.Name)
+		if now == nil {
+			return false, fmt.Errorf("dock %q disappeared during recovery", dock.Name)
+		}
+		var err error
+		sessionID, err = e.ensureSession(dock.Name, now.SessionID)
+		return false, err
+	})
 	if err != nil {
 		return false, err
 	}
@@ -534,11 +545,18 @@ func (e *Engine) applyRecoveredSessionID(dock *manifest.Dock) (bool, error) {
 	return changed, nil
 }
 
+// mergeRecoveredDockState saves what recovery found or made. When another
+// command has tagged the session since recovery did, the recorded ID stays:
+// that command records its own.
 func (e *Engine) mergeRecoveredDockState(recovered *manifest.Dock, read recordedPanes) error {
 	return e.withDockMaybe(recovered.Name, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(recovered.Name)
 		if dock == nil {
 			return false, fmt.Errorf("dock %q disappeared during recovery", recovered.Name)
+		}
+		marker, err := e.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
+		if err == nil && marker != "" && marker != recovered.SessionID {
+			recovered.SessionID = dock.SessionID
 		}
 		return mergeRecoveredDockRuntimeState(dock, recovered, read), nil
 	})

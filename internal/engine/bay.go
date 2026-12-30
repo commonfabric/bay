@@ -201,7 +201,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	// A dock with no recorded tmux surfaces has none that a new session ID
 	// could strip, so the ID of a session that bay did not make is recorded
 	// too.
-	adopt := dock.SessionID == "" && !dockHasRecordedTmuxSurfaces(dock)
+	adopt := !dockHasRecordedTmuxSurfaces(dock)
 	sessionCreated, err := e.ensureSessionForBay(dockName, adopt)
 	if err != nil {
 		rollbackWorktree()

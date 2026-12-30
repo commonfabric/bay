@@ -23,18 +23,20 @@ func NewReal() *Real {
 	return &Real{}
 }
 
-// timeout bounds each question to tmux. A var so that tests can set it.
+// timeout bounds each command that tmux answers at once. A var so that tests can set it.
 var timeout = 20 * time.Second
 
 // command is exec.Command for tmux. A question to tmux is stopped when it
-// takes longer than timeout. A command that may wait for the person, such
-// as a popup, is not bounded. A question runs in its own process group, so
-// that closing the terminal of the program that asks does not end it.
+// takes longer than timeout, and so is a command that makes, names or marks
+// a session or a window, which can run under a lock of bay's record. A
+// command that may wait for the person, such as a popup, is not bounded. A
+// bounded command runs in its own process group, so that closing the
+// terminal of the program that asks does not end it.
 func command(args ...string) *exec.Cmd {
-	asks := strings.HasPrefix(args[0], "list-") || strings.HasPrefix(args[0], "show") ||
-		args[0] == "has-session" || args[0] == "kill-window" ||
+	bounded := strings.HasPrefix(args[0], "list-") || strings.HasPrefix(args[0], "show") ||
+		slices.Contains([]string{"has-session", "kill-window", "new-session", "rename-window", "set-option"}, args[0]) ||
 		(args[0] == "display-message" && slices.Contains(args, "-p"))
-	if !asks {
+	if !bounded {
 		return exec.Command("tmux", args...)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)

@@ -657,9 +657,10 @@ func TestDockWithNoSessionID(t *testing.T) {
 }
 
 // Two recoveries overlap: the first is held before it saves, the second runs
-// to its end, and the first then saves. The record has the first one's IDs
-// and session ID, and the session has the second one's ID. The recorded
-// panes are the first one's, with their stamps, so the commands act on them.
+// to its end, and the first then saves. The record has the ID that the
+// second gave the session, and panes that run, so the commands act on them.
+// They also do when the record has another session ID, as earlier versions
+// of bay left it, because the panes have their stamps.
 func TestAfterTwoRecoveries(t *testing.T) {
 	eng, mock, a, _, warnings := staleFixture(t)
 	old := surfaceOf(t, eng, a, "agent").Tmux
@@ -686,8 +687,14 @@ func TestAfterTwoRecoveries(t *testing.T) {
 	}
 	recorded, live := markers(t, eng, mock)
 	agent := surfaceOf(t, eng, a, "agent").Tmux
-	if ok, _ := mock.PaneExists(agent.PaneID); recorded == live || !ok {
-		t.Fatalf("the record has the session ID %q and the session %q, and a's agent is recorded in %s (running: %v); the case needs IDs that differ and a pane that runs", recorded, live, agent.PaneID, ok)
+	if ok, _ := mock.PaneExists(agent.PaneID); recorded != live || !ok {
+		t.Fatalf("the record has the session ID %q and the session %q, and a's agent is recorded in %s (running: %v)", recorded, live, agent.PaneID, ok)
+	}
+	if err := eng.withDock("labs", func(m *manifest.Manifest) error {
+		m.FindDock("labs").SessionID = "of-the-first-recovery"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	actsOn(t, eng, mock, a, warnings)
 }
