@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,6 +134,9 @@ func (f *fixture) wantClosed() {
 	f.later += time.Hour // past any wait between checks
 	if b := f.now(); b != nil {
 		f.t.Fatalf("the bay is still there: blocked %+v", b.CloseBlocked)
+	}
+	if entries, err := f.eng.ListClosedEntries("labs"); err != nil || slices.ContainsFunc(entries, func(e manifest.ClosedEntry) bool { return e.Kind == manifest.ClosedKindBay }) {
+		f.t.Errorf("undo-close has a bay of a closed item: %+v, %v", entries, err)
 	}
 	for _, c := range f.git.RemovedWorktrees() {
 		for _, a := range c.Args {

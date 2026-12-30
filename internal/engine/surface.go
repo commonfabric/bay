@@ -876,69 +876,98 @@ func sameClosedEntry(a, b manifest.ClosedEntry) bool {
 		return false
 	}
 	if a.Surface == nil || b.Surface == nil {
-		return a.Surface == nil && b.Surface == nil
+		return a.Surface == nil && b.Surface == nil && a.Bay == b.Bay && a.Saved == b.Saved
 	}
 	return *a.Surface == *b.Surface
 }
 
 // SurfaceRestore pops the most recent undo-close entry from the dock's
-// queue and recreates the closed surface. Returns the restored entry on
-// success so the caller can render user-visible feedback. Returns
+// queue and opens the closed surface or bay again. Returns the restored entry
+// on success so the caller can render user-visible feedback. Returns
 // ErrNothingToRestore (with nil entry) if the queue is empty after pruning.
 //
-// If the parent bay no longer exists (typical when the grace window
-// elapsed and the bay was closed), the stale entry is discarded
-// silently and ErrNothingToRestore is returned — pretending the queue was
-// empty is the right UX for the Option+Z muscle-memory case.
+// An entry that can never be restored leaves the queue, and the next one is
+// tried. Those are a surface whose bay no longer exists (typical when the
+// grace window elapsed and the bay was closed), which is passed over
+// silently, and a bay that BayRestore refuses for good. passedOver says why
+// for each such bay. When nothing is left to restore after them, that is err.
 //
 // On any other restore failure, the entry stays queued so the user can
 // retry after fixing the underlying issue.
-func (e *Engine) SurfaceRestore(dockName string) (*manifest.ClosedEntry, error) {
-	var entry *manifest.ClosedEntry
-	var nothingToRestore bool
+func (e *Engine) SurfaceRestore(dockName string) (restored *manifest.ClosedEntry, passedOver, err error) {
+	var last *manifest.ClosedEntry
+	for {
+		entry, err := e.nextClosedEntry(dockName)
+		if errors.Is(err, ErrNothingToRestore) && passedOver != nil {
+			return nil, nil, passedOver
+		}
+		if err != nil {
+			return nil, passedOver, err
+		}
+		if last != nil && sameClosedEntry(*last, *entry) {
+			return nil, nil, fmt.Errorf("%w; and its entry could not be removed from the queue", passedOver)
+		}
+		err = e.restoreEntry(dockName, entry)
+		if errors.As(err, new(neverRestores)) {
+			passedOver, last = errors.Join(passedOver, err), entry
+			continue
+		}
+		var opened openedBay
+		if err != nil && !errors.As(err, &opened) {
+			return nil, passedOver, err
+		}
+		// The bay is open, also when something in it is missing.
+		return entry, passedOver, opened.missing
+	}
+}
 
-	// Peek + bay-existence check in a single manifest pass: if the
-	// parent bay is gone, drop the stale entry here so we don't
-	// reacquire the lock just to remove it.
+// openedBay is the error of a bay that is open again with something missing.
+type openedBay struct{ missing error }
+
+func (o openedBay) Error() string { return o.missing.Error() }
+
+// restoreEntry opens again what entry names.
+func (e *Engine) restoreEntry(dockName string, entry *manifest.ClosedEntry) error {
+	switch entry.Kind {
+	case manifest.ClosedKindSurface:
+		return e.restoreSurfaceEntry(dockName, entry)
+	case manifest.ClosedKindBay:
+		bay, err := e.bayRestore(dockName, entry.Bay, entry)
+		if bay != nil && err != nil {
+			return openedBay{err}
+		}
+		return err
+	default:
+		// Unknown kind — drop it so we don't get stuck.
+		_ = e.dropClosedEntry(dockName, entry.ClosedAt)
+		return fmt.Errorf("unknown closed-entry kind %q", entry.Kind)
+	}
+}
+
+// nextClosedEntry is the newest entry of the dock's undo-close queue, which
+// keeps it, or ErrNothingToRestore. Newer surfaces whose bay is gone leave
+// the queue in the same pass over the manifest.
+func (e *Engine) nextClosedEntry(dockName string) (*manifest.ClosedEntry, error) {
+	var entry *manifest.ClosedEntry
 	err := e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
 		}
 		before := len(dock.ClosedEntries)
-		entry = dock.PeekClosedEntry(time.Now().Unix())
-		pruned := len(dock.ClosedEntries) != before
-
-		if entry == nil {
-			nothingToRestore = true
-			return pruned, nil
+		for {
+			entry = dock.PeekClosedEntry(time.Now().Unix())
+			if entry == nil || entry.Kind != manifest.ClosedKindSurface || entry.Surface == nil || dock.FindBayByID(entry.Surface.Bay) != nil {
+				break
+			}
+			dock.ClosedEntries = dock.ClosedEntries[:len(dock.ClosedEntries)-1]
 		}
-		if entry.Kind == manifest.ClosedKindSurface && entry.Surface != nil &&
-			dock.FindBayByID(entry.Surface.Bay) == nil {
-			nothingToRestore = true
-			dock.RemoveClosedEntryAt(entry.ClosedAt)
-			return true, nil
-		}
-		return pruned, nil
+		return len(dock.ClosedEntries) != before, nil
 	})
-	if err != nil {
-		return nil, err
+	if err == nil && entry == nil {
+		err = ErrNothingToRestore
 	}
-	if nothingToRestore {
-		return nil, ErrNothingToRestore
-	}
-
-	switch entry.Kind {
-	case manifest.ClosedKindSurface:
-		if err := e.restoreSurfaceEntry(dockName, entry); err != nil {
-			return nil, err
-		}
-		return entry, nil
-	default:
-		// Unknown kind — drop it so we don't get stuck.
-		_ = e.dropClosedEntry(dockName, entry.ClosedAt)
-		return nil, fmt.Errorf("unknown closed-entry kind %q", entry.Kind)
-	}
+	return entry, err
 }
 
 // dropClosedEntry removes the entry with the given ClosedAt timestamp from

@@ -216,7 +216,7 @@ func (e *Engine) leftResume(m *manifest.Manifest, dock *manifest.Dock, bay *mani
 		folder = homeSurfaceCWD(dock, bay)
 	}
 	line, err := e.agentLine(dock.Name, *s.Agent, s.Account, folder,
-		&resumeTarget{program: running.Claude, login: sess.Login, id: sess.Conversation, folder: folder}, m)
+		&resumeTarget{program: running.Claude, login: sess.Login, id: sess.Conversation, folder: folder}, false, m)
 	if err != nil {
 		return "", err
 	}

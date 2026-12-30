@@ -28,6 +28,9 @@ type recoverOutcome struct {
 	warnings  []string
 	changed   bool
 	starts    []Start
+	// startNew has the IDs of the surfaces whose agent starts a new
+	// conversation.
+	startNew map[int]bool
 }
 
 func (o *recoverOutcome) warn(msg string) {
@@ -257,7 +260,13 @@ func (e *Engine) restoreFocusedWindow(dock *manifest.Dock) {
 
 // recoverDockBays handles recovery for all bays in a dock.
 func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest) recoverOutcome {
-	outcome := recoverOutcome{}
+	return e.recoverDockBaysWith(dock, m, nil)
+}
+
+// recoverDockBaysWith is recoverDockBays, where the agents of the surfaces
+// whose IDs startNew has start a new conversation.
+func (e *Engine) recoverDockBaysWith(dock *manifest.Dock, m *manifest.Manifest, startNew map[int]bool) recoverOutcome {
+	outcome := recoverOutcome{startNew: startNew}
 
 	for i := range dock.Bays {
 		bay := &dock.Bays[i]
@@ -475,7 +484,7 @@ func (e *Engine) recoverSurfaceLaunch(dockName string, bay *manifest.Bay, s *man
 	}
 	switch s.Type {
 	case manifest.SurfaceTypeAgent, manifest.SurfaceTypeShell:
-		start, err := e.startOf(dockName, bay, s, tmuxPaneID, cwd, m, outcome.warn)
+		start, err := e.startIn(dockName, bay, s, tmuxPaneID, cwd, m, outcome.startNew[s.ID], outcome.warn)
 		if err != nil || start == nil {
 			return err
 		}

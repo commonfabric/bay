@@ -1,6 +1,7 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,5 +216,154 @@ func TestReal_SaveWorktreeStopsAFilterThatNeverEnds(t *testing.T) {
 	}
 	if took := time.Since(start); took > 20*time.Second {
 		t.Errorf("the save took %s", took)
+	}
+}
+
+func TestReal_RestoreWorktree(t *testing.T) {
+	for name, c := range map[string]struct {
+		after    func(t *testing.T, clone string)
+		onBranch bool
+	}{
+		"the branch is where it was": {func(*testing.T, string) {}, true},
+		"the branch is gone":         {func(t *testing.T, clone string) { gitRun(t, "-C", clone, "branch", "-D", "work") }, true},
+		"the branch moved": {func(t *testing.T, clone string) {
+			gitRun(t, "-C", clone, "commit", "--allow-empty", "-m", "later")
+			gitRun(t, "-C", clone, "branch", "-f", "work", "HEAD")
+		}, false},
+		"the branch is in another worktree": {func(t *testing.T, clone string) {
+			gitRun(t, "-C", clone, "worktree", "add", filepath.Join(t.TempDir(), "other"), "work")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clone := setupRemoteAndClone(t)
+			r := NewReal()
+			w := filepath.Join(t.TempDir(), "w")
+			gitRun(t, "-C", clone, "worktree", "add", "-b", "work", w)
+			commitFile(t, w, "mine")
+			head := gitOut(t, w, "rev-parse", "HEAD")
+			for file, text := range map[string]string{"mine": "changed", "new": "new"} {
+				if err := os.WriteFile(filepath.Join(w, file), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			status := gitOut(t, w, "status", "--porcelain")
+			ref, err := r.SaveWorktree(clone, w, "b1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.RestoreWorktree(clone, w, ref, "work"); err == nil {
+				t.Fatal("restored over a folder that exists")
+			}
+			if err := r.RemoveWorktree(clone, w, true); err != nil {
+				t.Fatal(err)
+			}
+			c.after(t, clone)
+			restored, err := r.RestoreWorktree(clone, w, ref, "work")
+			if err != nil || restored.OnBranch != c.onBranch || restored.MadeBranch != (name == "the branch is gone") {
+				t.Fatalf("restored %+v, want on the branch: %v; %v", restored, c.onBranch, err)
+			}
+			if got := gitOut(t, w, "rev-parse", "HEAD"); got != head {
+				t.Errorf("HEAD is %s, want %s", got, head)
+			}
+			if got := gitOut(t, w, "status", "--porcelain"); got != status {
+				t.Errorf("status %q, want %q", got, status)
+			}
+			want := "work"
+			if !c.onBranch {
+				want = ""
+			}
+			if got := gitOut(t, w, "branch", "--show-current"); got != want {
+				t.Errorf("on branch %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestReal_ARestoredWorktreeCanBeSavedAgain restores a file that git ignores
+// and that was staged. It is staged again, so that the next save has it.
+func TestReal_ARestoredWorktreeCanBeSavedAgain(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := NewReal()
+	w := filepath.Join(t.TempDir(), "w")
+	gitRun(t, "-C", clone, "worktree", "add", "--detach", w)
+	for name, text := range map[string]string{".gitignore": "*.log\n", "a b.log": "staged", "other.log": "ignored"} {
+		if err := os.WriteFile(filepath.Join(w, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitRun(t, "-C", w, "add", "-f", "a b.log")
+	for range 2 {
+		ref, err := r.SaveWorktree(clone, w, "b1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RemoveWorktree(clone, w, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RestoreWorktree(clone, w, ref, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitOut(t, w, "diff", "--cached", "--name-only"); got != "a b.log" {
+			t.Errorf("staged: %q", got)
+		}
+	}
+}
+
+func TestReal_ARestoreThatFailsLeavesNothing(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := NewReal()
+	was := localTimeout
+	t.Cleanup(func() { localTimeout = was })
+	if err := os.WriteFile(filepath.Join(clone, ".gitattributes"), []byte("*.big filter=slow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, "a.big"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := r.SaveWorktree(clone, clone, "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "config", "filter.slow.smudge", "sleep 60")
+	localTimeout = 2 * time.Second
+	w := filepath.Join(t.TempDir(), "w")
+	if _, err := r.RestoreWorktree(clone, w, ref, ""); err == nil {
+		t.Fatal("restored")
+	}
+	localTimeout = was
+	if _, err := os.Lstat(w); !os.IsNotExist(err) {
+		t.Errorf("the folder is left: %v", err)
+	}
+	if got := gitOut(t, clone, "worktree", "list", "--porcelain"); strings.Contains(got, w) {
+		t.Errorf("git still lists it: %s", got)
+	}
+}
+
+// Only a save that git says is not there is gone.
+func TestReal_ASaveThatCannotBeReadIsNotGone(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := NewReal()
+	w := filepath.Join(t.TempDir(), "w")
+	gitRun(t, "-C", clone, "worktree", "add", "-b", "work", w)
+	ref, err := r.SaveWorktree(clone, w, "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "worktree", "remove", "--force", w)
+	if _, err := r.RestoreWorktree(clone, w, ref+"-other", ""); !errors.Is(err, ErrNoSave) {
+		t.Errorf("a save that is not there: %v", err)
+	}
+	if _, err := r.RestoreWorktree(filepath.Join(clone, "none"), w, ref, ""); err == nil || errors.Is(err, ErrNoSave) {
+		t.Errorf("a repository that cannot be read: %v", err)
+	}
+	was := localTimeout
+	t.Cleanup(func() { localTimeout = was })
+	localTimeout = time.Nanosecond
+	if _, err := r.RestoreWorktree(clone, w, ref, ""); err == nil || errors.Is(err, ErrNoSave) {
+		t.Errorf("a look that ran out of time: %v", err)
+	}
+	localTimeout = was
+	if _, err := r.RestoreWorktree(clone, w, ref, ""); err != nil {
+		t.Error(err)
 	}
 }

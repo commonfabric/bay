@@ -773,7 +773,7 @@ Closes that aren't the last surface in a bay are unaffected, and
 ### Undo-close
 
 `Option+z` (or `bay sf restore`) restores the most recently closed
-surface in the current dock. Bay keeps a per-dock LRU queue of the
+surface or bay in the current dock. Bay keeps a per-dock LRU queue of the
 last 10 bay-initiated closes or sync-discovered pane exits, retained
 for 1 hour. `bay sf close`, `Option+w`, last-surface closes, and
 closed tmux panes discovered by sync all push an entry; `bay sf
@@ -784,8 +784,28 @@ it stays ahead of newly discovered exits.
 
 Restore recreates the surface in its parent bay. If the
 bay has since been closed (e.g. the 60s orphan-cleanup grace
-window elapsed), the entry is silently discarded — hit `Option+z`
-again to reach the next entry.
+window elapsed), the entry is silently discarded, and the same press
+restores the entry before it.
+
+A closed bay opens again with its ID, its folder, its name, its docket item
+and its panes. Its agents resume their conversations. An agent starts a new
+conversation when its own now runs in another pane, went on under another
+login, or has no file any more, or when bay cannot read what runs now; a
+message then says so. An agent whose conversation bay did not record also
+starts a new one. Its worktree is at the
+commit it was at, with the changed and new files that were saved when it
+closed; none of them is staged, except a file that git ignores. Files that git ignored are not there, except
+those that bay copies into every new worktree. The worktree is on its branch
+again, unless the branch has moved or another worktree has it; a message then
+says so. The queue names a closed bay for 1 hour. For the 30 days that its
+files are saved, `bay restore --bay <id>` opens it. A bay on a docket item
+that is closed, or that has another primary bay now, is not opened; `bay
+restore --bay` says why. `Option+z` passes over such a bay and opens what
+closed before it. A message for 5 seconds then says which bays it passed over
+and why. When nothing else can be restored, or the restore fails, the message
+says that. The queue does not get a bay that closed because its docket item
+did, or one whose folder `--force` could not remove. Bay IDs are used again: `--bay` opens the bay
+that closed last of those that had the ID.
 
 Restored agent surfaces relaunch with the agent's configured
 `resume_args` so the prior conversation continues rather than
@@ -1749,6 +1769,7 @@ bay edit --window               # editor in new window
 bay edit --dock                 # dock editor (all bays)
 bay home                        # focus/create dock checkout shell
 bay restore                     # alias for bay surface restore (undo-close)
+bay restore --bay <id>          # open a closed bay again, with the files saved when it closed
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
 
@@ -2738,7 +2759,7 @@ prefix required — just press the key combo directly.
 |-----|--------|
 | `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
 | `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
-| `Option+z` | Restore most recently closed surface (undo-close) |
+| `Option+z` | Restore the most recently closed surface or bay (undo-close) |
 | `Option+/` | Flash current bay (label — first line of description — branch — PR#N) |
 | `Option+?` | Popup with full bay description (including body) |
 | `Option+p` | Command palette (Tab inside to flip window/pane mode) |
@@ -3709,8 +3730,13 @@ git for-each-ref refs/bay/closed           # in the dock's checkout
 git worktree add --detach <folder> <ref>
 ```
 
+`bay restore --bay <id>` opens the bay again with those files (see
+[Undo-close](#undo-close)).
+
 When the files cannot be saved, the bay is kept and the message says why;
-`--force` closes it without a save. The next close in the repository deletes
+`--force` closes it without a save and prints a warning. A save that takes
+longer than 2 minutes, as with gigabytes of new files, counts as one that
+cannot be made. The next close in the repository deletes
 the saves older than 30 days. `git log --all` lists the saves that remain.
 
 **"A git command works, but bay says that it fails, or keeps a bay because something could not be checked."**
