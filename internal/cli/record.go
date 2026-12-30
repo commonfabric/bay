@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
 )
@@ -27,7 +28,7 @@ var olderBayPrograms = findOlderBayPrograms
 const recordMoveNote = "record-move.txt"
 
 // How long after a try that did not move the record bay tries again:
-// sooner when older bay programs ran, which end on their own.
+// sooner when what it waits for ends on its own.
 const (
 	recordRetryOlder = time.Minute
 	recordRetryError = time.Hour
@@ -46,16 +47,11 @@ func moveRecord(p config.Paths, now time.Time) {
 		if _, err := manifest.Migrate(p.ManifestFile, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "bay: %v\n", err)
 		}
+		moveTabs(p, docketDirFor(), now)
 		return
 	}
-	if info, err := os.Stat(note); err == nil {
-		wait := recordRetryError
-		if data, _ := os.ReadFile(note); strings.Contains(string(data), manifest.ErrOlderPrograms.Error()) {
-			wait = recordRetryOlder
-		}
-		if now.Sub(info.ModTime()) < wait {
-			return
-		}
+	if triedLately(note, now) {
+		return
 	}
 	moved, err := manifest.Migrate(p.ManifestFile, func() ([]string, error) {
 		return olderBayPrograms(p.DataDir)
@@ -71,6 +67,85 @@ func moveRecord(p config.Paths, now time.Time) {
 		os.Remove(note)
 		fmt.Fprintf(os.Stderr, "bay: moved the record from manifest.json to %s\n", filepath.Join(p.DataDir, manifest.RecordDir))
 	}
+}
+
+// tabsMoveNote is the file, in bay's data folder, that holds why the last
+// try to move bays' files into docket's items did not, and when.
+const tabsMoveNote = "tabs-move.txt"
+
+// docketDirFor is the docket folder whose items this bay's record names:
+// docket's own for the user's own bay data, and the one DOCKET_STATE names
+// for other bay data. It is "" when only one of the two is the user's own.
+func docketDirFor() string {
+	if usesOwnState() != (os.Getenv("DOCKET_STATE") == "") {
+		return ""
+	}
+	dir, err := docket.StateDir()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// moveTabs moves the files of bays that have an item into the folders of
+// docketDir's items, once no older bay program runs. A try that does not
+// move them is noted and repeated as moveRecord does.
+func moveTabs(p config.Paths, docketDir string, now time.Time) {
+	if docketDir == "" || manifest.TabsMoved(p.ManifestFile) || !manifest.CanMoveTabs(docketDir) {
+		return
+	}
+	note := filepath.Join(p.DataDir, tabsMoveNote)
+	if triedLately(note, now) {
+		return
+	}
+	moved, err := manifest.MoveTabs(p.ManifestFile, docketDir, func() ([]string, error) {
+		return olderBayPrograms(p.DataDir)
+	})
+	if err != nil {
+		_ = os.WriteFile(note, []byte(now.Format(time.RFC3339)+": "+err.Error()+"\n"), 0o644)
+		if !endsOnItsOwn(err.Error()) {
+			fmt.Fprintf(os.Stderr, "bay: the bays' files stay in %s: %v\n", filepath.Join(p.DataDir, manifest.RecordDir), err)
+		}
+		return
+	}
+	os.Remove(note)
+	if moved {
+		fmt.Fprintf(os.Stderr, "bay: moved the bays' files into the folders of their items in %s\n", docketDir)
+	}
+}
+
+// triedLately reports whether the move that note is about was tried too
+// short a time ago to try it again.
+func triedLately(note string, now time.Time) bool {
+	info, err := os.Stat(note)
+	if err != nil {
+		return false
+	}
+	wait := recordRetryError
+	if data, _ := os.ReadFile(note); endsOnItsOwn(string(data)) {
+		wait = recordRetryOlder
+	}
+	return now.Sub(info.ModTime()) < wait
+}
+
+// endsOnItsOwn reports whether why, the text of a move's error, names
+// something that ends without a repair: older bay programs, or a docket
+// command.
+func endsOnItsOwn(why string) bool {
+	return strings.Contains(why, manifest.ErrOlderPrograms.Error()) || strings.Contains(why, manifest.ErrDocketBusy.Error())
+}
+
+// tabsMoveProblem is why the bays' files have not moved into docket's
+// items yet, from the note of the last try; "" when none was noted.
+func tabsMoveProblem(p config.Paths) string {
+	if manifest.TabsMoved(p.ManifestFile) {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(p.DataDir, tabsMoveNote))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 // recordMoveProblem is why the record has not moved out of manifest.json

@@ -578,5 +578,9 @@ func checkRecord(w io.Writer, p config.Paths) bool {
 		fmt.Fprintf(w, "[OK] record in %s matches its schema\n", filepath.Join(p.DataDir, manifest.RecordDir))
 	}
 	reportOtherBuilds(w, p)
+	if why := tabsMoveProblem(p); why != "" {
+		fmt.Fprintf(w, "[WARN] record: the bays' files are not in their items' folders yet; the last try to move them: %s\n", why)
+		return false
+	}
 	return len(problems) == 0
 }
