@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -74,6 +75,23 @@ func realTmux(args ...string) (string, error) {
 		}
 	}
 	return tmuxOutput(exec.Command("tmux", args...))
+}
+
+// listGuardHolds is how long a check of the tmux server holds for the list.
+// The list runs in that server for as long as it runs, and asks again at
+// each tick, so that no key waits for the answer.
+const listGuardHolds = 5 * time.Second
+
+// listTmux is realTmux for the list, with one guard for all its commands.
+func listTmux(guard *serverGuard) func(args ...string) (string, error) {
+	return func(args ...string) (string, error) {
+		if changesTmux(args) {
+			if err := guard.check(); err != nil {
+				return "", err
+			}
+		}
+		return tmuxOutput(exec.Command("tmux", args...))
+	}
 }
 
 // tmuxOutput runs cmd, a tmux command, and returns what it printed. An
@@ -279,7 +297,7 @@ type bayWindows struct {
 	agents  map[string][]agentPane // for each bay, its agent panes in the order of their surface IDs
 	limits  limitCache
 	blocks  map[string]*manifest.CloseBlock // for each bay that could not be closed, why
-	tabs    map[string]docket.TabFacts      // for each bay with a worktree, its branch and PR
+	tabs    map[string]docket.TabFacts      // for each bay, its name, and its worktree's branch and PR
 }
 
 func (b *bayWindows) load() map[string][]string {
@@ -326,7 +344,9 @@ func (b *bayWindows) load() map[string][]string {
 			}
 			ref := dock.Name + "/" + bay.ID
 			if w := bay.Worktree; w != nil {
-				b.tabs[ref] = docket.TabFacts{Branch: w.Branch, PR: w.PR}
+				b.tabs[ref] = docket.TabFacts{Name: bay.Name, Branch: w.Branch, PR: w.PR}
+			} else {
+				b.tabs[ref] = docket.TabFacts{Name: bay.Name}
 			}
 			for _, s := range bay.Surfaces {
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
@@ -1306,6 +1326,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?1004h")
 	defer fmt.Print("\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
+	guard := &serverGuard{host: newHost(), dataFolder: bayPaths().DataDir, holds: listGuardHolds}
+	view.Tmux = listTmux(guard)
 	manifestPath := bayPaths().ManifestFile
 	items, err := docket.LoadItemsWithBays(stateDir, manifestPath)
 	if err != nil {
@@ -1419,6 +1441,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 		sidebar.SetTabShown(view.Tab() != "")
 		_ = view.SetHeader(sidebar.Header(view.Tab(), windows.tabs))
 	}
+	view.HeaderFor = func(row docket.Row, tab string) docket.Header {
+		return sidebar.HeaderFor(row, tab, windows.tabs)
+	}
 	// showRow shows the cursor's row on the right side. After !, the desk's
 	// row shows the status page for the whole tree, whatever the right side
 	// shows for other rows.
@@ -1439,12 +1464,19 @@ func runSidebar(view *docket.View, stateDir string) error {
 			sidebar.Showed()
 			state.Row, state.Tabs = sidebar.ShownKey(), sidebar.Tabs()
 			_ = saveViewState(bayPaths().DocketViewRow, state)
-			drawHeader()
+			if view.DrewHeader() {
+				sidebar.SetTabShown(view.Tab() != "")
+			} else {
+				drawHeader()
+			}
 		}
 	}
 	// A prompt whose keys the list cannot show is shown in full on the
 	// terminal's bottom row, until the key is pressed.
 	showPrompt := func() {
+		if sidebar.PromptMessage(true) == "" {
+			return
+		}
 		if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
 			showMessage(0, prompt)
 		}
@@ -1493,6 +1525,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 		fmt.Print(b.String())
 	}
 	// docket rewrites the stamp whenever it changes an item.
+	// closing has the tabs that Option-W is closing, and since when. The
+	// list leaves them out from the key press on, until the close ends or
+	// gives up.
+	closing := map[string]time.Time{}
+	defer takeClosing(view.Tmux, view.ListPane)()
 	itemsChanged := newItemsWatch(manifestPath, filepath.Join(stateDir, "changed"))
 	reload := func() {
 		sidebar.RefreshReviews(manifestPath)
@@ -1502,6 +1539,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 			return
 		}
 		itemsChanged.read()
+		for ref := range closing {
+			items = docket.WithoutBay(items, ref)
+		}
 		sidebar.SetItems(items)
 		if order, err := docket.LoadRootOrder(stateDir); err == nil {
 			sidebar.SetRootOrder(order)
@@ -1632,6 +1672,36 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case docket.ShowTab:
 				view.Page = false
 				action = docket.Show
+			case docket.TabClosing:
+				was, now := closing, tabsClosing(view.Tmux)
+				closing = map[string]time.Time{}
+				for _, ref := range now {
+					closing[ref] = cmp.Or(was[ref], time.Now())
+				}
+				shownTab, next := view.Tab(), ""
+				_, closes := closing[shownTab]
+				if closes {
+					next = sidebar.TabBeside(shownTab)
+				}
+				reload()
+				// A tab that was kept is shown again.
+				kept := ""
+				for ref := range was {
+					if _, still := closing[ref]; !still && sidebar.HasTab(ref) {
+						kept = ref
+					}
+				}
+				switch {
+				case closes:
+					sidebar.SetTab(next)
+					action = docket.Show
+				case kept != "":
+					sidebar.SetTab(kept)
+					action = docket.Show
+				default:
+					drawHeader()
+					action = docket.None
+				}
 			case docket.StatusOf:
 				view.Page = true
 				action = docket.Show
@@ -1801,6 +1871,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 		case <-tick.C:
+			go guard.refresh()
 			if session, err := view.KeepViewer(); err == nil && session != "" {
 				flash("the right side showed " + session + "; it shows the item's window again")
 			}
@@ -1840,6 +1911,14 @@ func runSidebar(view *docket.View, stateDir string) error {
 					shown = err.Error()
 				}
 				flash(strings.TrimSpace("the right side's window changed, so it shows its row again. " + shown))
+			}
+			// A close that ended without a word no longer hides its tab.
+			for ref, since := range closing {
+				if time.Since(since) > closingFor {
+					delete(closing, ref)
+					forgetClosing(view.Tmux, ref)
+					itemsChanged.due = true
+				}
 			}
 			if itemsChanged.stale() {
 				reload()

@@ -683,7 +683,8 @@ func TestRunBayClose_TapDirty_AsksInAPopup(t *testing.T) {
 	}
 	mockGit.SetDirty(bay.Path, true)
 
-	// Each press asks in the popup, and the message line says nothing.
+	// Each press asks in the popup, and the message line says only that bay
+	// is looking.
 	for range 2 {
 		if err := runBayClose(eng, "labs", "b1001", true, true); err != nil {
 			t.Fatalf("runBayClose: %v", err)
@@ -692,8 +693,14 @@ func TestRunBayClose_TapDirty_AsksInAPopup(t *testing.T) {
 	if _, err := eng.BayShow("labs", "b1001"); err != nil {
 		t.Fatalf("the key closed a dirty bay: %v", err)
 	}
-	if len(*asked) != 2 || len(mockTmux.DisplayMessages()) != 0 {
-		t.Fatalf("popups %q, messages %q", *asked, mockTmux.DisplayMessages())
+	messages := mockTmux.DisplayMessages()
+	if len(*asked) != 2 || len(messages) != 2 {
+		t.Fatalf("popups %q, messages %q", *asked, messages)
+	}
+	for _, message := range messages {
+		if !strings.HasPrefix(message, "looking at what closing") {
+			t.Errorf("message %q", message)
+		}
 	}
 }
 
@@ -735,11 +742,11 @@ func TestRunBayClose_TapClean_GenericMessage(t *testing.T) {
 		t.Fatalf("runBayClose first tap: %v", err)
 	}
 	msgs := mockTmux.DisplayMessages()
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "press again to close") {
-		t.Fatalf("first tap messages = %v, want generic press-again wording", msgs)
+	if len(msgs) != 2 || !strings.HasPrefix(msgs[0], "looking at what closing") || !strings.Contains(msgs[1], "press again to close") {
+		t.Fatalf("first tap messages = %v, want that bay is looking, then generic press-again wording", msgs)
 	}
-	if strings.Contains(msgs[0], "discard") || strings.Contains(msgs[0], "unlanded") {
-		t.Fatalf("clean bay message = %q, should not warn about discarded work", msgs[0])
+	if strings.Contains(msgs[1], "discard") || strings.Contains(msgs[1], "unlanded") {
+		t.Fatalf("clean bay message = %q, should not warn about discarded work", msgs[1])
 	}
 }
 

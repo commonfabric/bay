@@ -64,11 +64,45 @@ func TestTheHeaderIsATmuxFormat(t *testing.T) {
 	}
 }
 
-func TestTabsAreNamedByRepositoryAndRole(t *testing.T) {
+func TestTabsAreNamedByTheirWork(t *testing.T) {
 	item := Item{Name: "x", Sites: []Site{{"bay", "labs/b1"}, {"bay", "labs/b2"}, {"bay", "loom/b3"}, {"bay", "bay/b4"}},
 		Roles: map[string]string{"labs/b1": "", "labs/b2": "review", "loom/b3": "review", "bay/b4": ""}}
-	if got, want := item.TabNames(), []string{"labs", "review", "review-2", "bay"}; !slices.Equal(got, want) {
+	if got, want := tabNames(item, nil), []string{"labs", "review", "review-2", "bay"}; !slices.Equal(got, want) {
 		t.Errorf("names %v, want %v", got, want)
+	}
+	facts := map[string]TabFacts{"labs/b1": {Name: "fix-names"}, "labs/b2": {Name: "fix-names"}, "bay/b4": {Name: "keys"}}
+	if got, want := tabNames(item, facts), []string{"fix-names", "fix-names-2", "review", "keys"}; !slices.Equal(got, want) {
+		t.Errorf("names %v, want %v", got, want)
+	}
+}
+
+func TestTheBranchIsShownWhenTheTabHasAnotherName(t *testing.T) {
+	s := NewSidebar(tree())
+	place(t, s, "sidebar")
+	s.Showed()
+	facts := map[string]TabFacts{"bay/b8": {Name: "fix", Branch: "fix", PR: "3"}, "loom/b19": {Name: "fix", Branch: "mike/fix"}}
+	if h := s.Header("bay/b8", facts); h.Branch != "" || h.PR != "3" {
+		t.Errorf("header %+v", h)
+	}
+	if h := s.Header("loom/b19", facts); h.Branch != "mike/fix" {
+		t.Errorf("header %+v", h)
+	}
+}
+
+func TestATabThatClosesLeavesItsItem(t *testing.T) {
+	items := tree()
+	before := len(items["sidebar"].BayRefs())
+	left := WithoutBay(items, "bay/b8")
+	if got := left["sidebar"].BayRefs(); !slices.Equal(got, []string{"loom/b19"}) {
+		t.Errorf("tabs left: %v", got)
+	}
+	if got := len(items["sidebar"].BayRefs()); got != before {
+		t.Errorf("the items given were changed: %d tabs, want %d", got, before)
+	}
+	s := NewSidebar(items)
+	s.Key("f12")
+	if a := s.Key("X"); a != TabClosing {
+		t.Errorf("F12 X asks for %v, want TabClosing", a)
 	}
 }
 

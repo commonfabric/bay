@@ -397,7 +397,7 @@ func TestAQuestionThatDoesNotFitIsNotAsked(t *testing.T) {
 	// The question takes four rows: a heading, the loss, the question, and
 	// a row kept free.
 	err := closeAsking(eng, "labs", bay.ID, slowReader{func() { read++ }}, &out, 3, 80)
-	if err == nil || !strings.Contains(err.Error(), "In a terminal, run: bay close "+bay.ID+" --dock labs") || read > 0 || out.Len() > 0 {
+	if err == nil || !strings.Contains(err.Error(), "In a terminal, run: bay close "+bay.ID+" --dock labs") || read > 0 || strings.Contains(out.String(), "[y/N]") {
 		t.Errorf("%v, read %d, %q", err, read, out.String())
 	}
 	// Each line of 81 columns takes two rows of 80.
