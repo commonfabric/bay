@@ -1212,6 +1212,26 @@ whatever model Claude Code would pick itself, and resumed sessions
 always continue on the model they were last using (launch args are
 never replayed on resume).
 
+### Letters for agents
+
+`key` gives an agent the letter that chooses it after `Option+o` in the
+docket view:
+
+```toml
+[agents.neon-astra]
+extends = "antigravity"
+key = "n"
+```
+
+A key is one small letter. Without a `key`, `claude` has `c`, `codex` `x`,
+`antigravity` `g`, `fable` `f` and `opus` `o`. Another `key` changes the
+letter, and `key = ""` removes it. An agent with no letter is behind `/` in
+the popup.
+
+Two agents with one letter are a mistake: neither gets it, and the popup and
+`bay doctor` say so. Bay reads the config when the key is pressed, so a
+change works at once.
+
 ### Combinations of models
 
 One model can direct another. A combination is an agent with `helpers`:
@@ -2549,10 +2569,28 @@ The keys that move the cursor, fold, or use marks from either side work
 while the list is collapsed and while a pane of the view is zoomed. When the list cannot be
 seen, the row's name is shown for three seconds on the bottom row of the terminal.
 
-Bay's other `Option` keys, such as `Option+s`, `Option+a` and the
-`Option+o` menus, act on the bay shown on the right: the view binds
-them again to run from that bay's folder. With no bay shown they do
-nothing. `Option+p`, bay's command palette, is not offered in the view;
+`Option+o` opens a popup that lists the agents, each with its letter, and
+waits for a key:
+
+| Key | Action |
+|-----|--------|
+| An agent's letter | That agent in a new pane of the bay shown |
+| The capital of the letter | The same, in a window of its own |
+| `/` | Every agent, the ones used last first, with a filter |
+| `b`, then a letter | A new bay with that agent |
+| `h`, then a letter, `Enter`, `s` or `e` | The dock's main checkout: that agent, the checkout, a shell or an editor |
+| `Escape` | Close the popup |
+
+The default agent comes first. Beside each name is the program that the agent
+runs. "The program's own model" marks a program with no model named, such as
+`claude`: it uses the model it is set to use. The last column says when the logins of an
+agent's program are nearly out of quota, or have no reading. The letters come
+from the config: [Letters for agents](#letters-for-agents). When an agent has
+the letter `b`, `h`, `s` or `e`, the letter chooses that agent.
+
+Bay's other `Option` keys, such as `Option+s` and `Option+a`, act on the
+bay shown on the right: the view binds them again to run from that bay's
+folder. With no bay shown they do nothing. `Option+p`, bay's command palette, is not offered in the view;
 it shows the notice "not in the docket view". Every other key goes to the
 window on the right, including the tmux prefix. The `_docket` session has its own key table and no prefix; no other
 session's keys or options are changed.
@@ -2652,6 +2690,9 @@ prefix required — just press the key combo directly.
 | `Option+p` | Command palette (Tab inside to flip window/pane mode) |
 
 ### Agent chord (`Option+o`)
+
+This is `Option+o` in a dock's own tmux session. In the docket view it opens
+a popup: [The docket view](#the-docket-view).
 
 `Option+o` opens a tmux key-table for agent shortcuts and home
 checkout actions. Each chord shows a 2-second toast reminding you of
