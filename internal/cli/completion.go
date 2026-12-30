@@ -143,8 +143,18 @@ func registerCompletions(root *cobra.Command) {
 	}
 	// surface new is now a parent with shell/agent/cmd/edit subcommands
 	// Flag completions are registered on those subcommands below.
-	if cmd := findCmd(root, "dock new"); cmd != nil {
-		cmd.RegisterFlagCompletionFunc("agent", agentFlagCompletions)
+	for _, path := range []string{"dock new", "start", "spinoff", "docket new"} {
+		if cmd := findCmd(root, path); cmd != nil {
+			cmd.RegisterFlagCompletionFunc("agent", agentFlagCompletions)
+		}
+	}
+	for _, path := range []string{"start", "spinoff"} {
+		if cmd := findCmd(root, path); cmd != nil {
+			cmd.RegisterFlagCompletionFunc("dock", dockFlagCompl)
+		}
+	}
+	if cmd := findCmd(root, "docket new"); cmd != nil {
+		cmd.RegisterFlagCompletionFunc("repo", dockFlagCompl)
 	}
 
 	// --bay and --dock flag completions on every surface verb that
@@ -363,28 +373,15 @@ func dockCandidates(m *manifest.Manifest) []string {
 // Without this, `bay agent <TAB>` and `--agent` completion were empty for the
 // common case of a user relying on the built-ins with no [agents.*] config.
 func agentCandidates(cfg *config.Config) []string {
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
 	names := availableAgents(cfg)
 	completions := make([]string, 0, len(names))
 	for _, name := range names {
-		completions = append(completions, name+"\t"+agentCandidateDesc(cfg, name))
+		completions = append(completions, name+"\t"+cfg.AgentAbout(name))
 	}
 	return completions
-}
-
-// agentCandidateDesc is the completion help text for an agent: a model
-// profile shows its base client ("fable (claude)"), so it doesn't read as a
-// peer of the clients it wraps; a plain agent shows the command it runs.
-func agentCandidateDesc(cfg *config.Config, name string) string {
-	if cfg == nil {
-		return name
-	}
-	if base := cfg.ProfileBase(name); base != "" {
-		return name + " (" + base + ")"
-	}
-	if info, ok := cfg.ResolveAgent(name); ok && info.Command != "" {
-		return info.Command
-	}
-	return name
 }
 
 // --- Positional completers (with len(args) > 0 short-circuit) ---
