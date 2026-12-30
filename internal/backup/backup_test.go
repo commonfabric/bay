@@ -335,7 +335,20 @@ func TestRunAndRestoreWithRestic(t *testing.T) {
 	if _, err := Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: "/elsewhere"}); err == nil {
 		t.Fatal("restored where the home folder differs")
 	}
-	out, err := Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root})
+	cloned := false
+	out, err := Restore(ctx, r, RestoreTarget{DataDir: dataDir, Home: f.root, Clone: func(ctx context.Context, origin, path string) error {
+		cloned = true
+		unlock, err := flockWait(filepath.Join(docketDir, ".lock"), 0)
+		if err != nil {
+			t.Error("docket's lock is still held while checkouts are made")
+		} else {
+			unlock()
+		}
+		return gitClone(ctx, origin, path)
+	}})
+	if !cloned {
+		t.Error("no checkout was cloned")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

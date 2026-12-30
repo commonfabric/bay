@@ -24,13 +24,13 @@ func CheckRecord(path string) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	if _, err := decodeRecord(files); err != nil {
+	if _, err := s.decode(files); err != nil {
 		add("%v", err)
 	}
 	closed := store{root: s.root, closed: true}
 	closedFiles, err := closed.read()
 	if err == nil {
-		_, err = decodeClosed(closedFiles)
+		_, err = closed.decodeClosed(closedFiles)
 	}
 	if err != nil {
 		add("%v", err)
@@ -72,11 +72,24 @@ func CheckRecord(path string) []string {
 			bays[id] = true
 		}
 		for rel := range files {
-			if dir, file := filepath.Split(rel); filepath.Clean(dir) == filepath.Join(dockDir(name), "bays") {
-				if id := strings.TrimSuffix(file, ".json"); !bays[id] {
-					add("%s is not among the bays of %s", rel, dockFile(name))
-				}
+			if dock, id, ok := bayOf(rel); ok && dock == name && !bays[id] {
+				add("%s is not among the bays of %s", rel, dockFile(name))
 			}
+		}
+	}
+	places := map[string][]string{}
+	for rel := range files {
+		if dock, id, ok := bayOf(rel); ok {
+			places[bayFile(dock, id)] = append(places[bayFile(dock, id)], rel)
+			if _, isTab := tabItem(rel); isTab && !listed[dock] {
+				add("%s is of dock %s, which %s does not name", rel, dock, wholeFile)
+			}
+		}
+	}
+	for _, rels := range places {
+		if len(rels) > 1 {
+			slices.Sort(rels)
+			add("one bay has %d files: %s; the next change to its dock keeps one", len(rels), strings.Join(rels, ", "))
 		}
 	}
 	docks, _ := os.ReadDir(filepath.Join(s.root, "docks"))
@@ -107,6 +120,10 @@ func schemaKey(rel string) string {
 		return "docks/<dock>/" + parts[2]
 	case len(parts) == 4 && parts[0] == "docks" && parts[2] == "bays":
 		return "docks/<dock>/bays/<id>.json"
+	case len(parts) == 4 && parts[0] == "items" && parts[3] == closedTabs:
+		return "items/<item>/tabs/closed.json"
+	case len(parts) == 4 && parts[0] == "items" && parts[2] == tabsDir:
+		return "items/<item>/tabs/<dock>-<id>.json"
 	}
 	return rel
 }
@@ -116,6 +133,7 @@ func schemaFields() map[string]map[string]bool {
 	var schema struct {
 		Files map[string]struct {
 			Fields map[string]string `json:"fields"`
+			Like   string            `json:"like"`
 		} `json:"files"`
 	}
 	_ = json.Unmarshal([]byte(schemaJSON), &schema)
@@ -123,6 +141,11 @@ func schemaFields() map[string]map[string]bool {
 	for file, f := range schema.Files {
 		out[file] = map[string]bool{}
 		for field := range f.Fields {
+			out[file][field] = true
+		}
+	}
+	for file, f := range schema.Files {
+		for field := range out[f.Like] {
 			out[file][field] = true
 		}
 	}

@@ -11,22 +11,6 @@ import (
 	"time"
 )
 
-// copyUnderLock copies the folder src to dst while holding the flock on
-// lockPath, so that no change that spans several files is copied half
-// made. An empty lockPath takes no lock. skip, when not nil, names by
-// their path within src the files and folders left out. A file or folder
-// that cannot be read is left out, and warn is called with why.
-func copyUnderLock(lockPath, src, dst string, skip func(rel string) bool, warn func(string)) error {
-	if lockPath != "" {
-		unlock, err := flockWait(lockPath, stateLockWait)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
-	return copyTree(src, dst, skip, warn)
-}
-
 // flockWait takes the flock on path, waiting up to wait for another
 // holder to let it go.
 func flockWait(path string, wait time.Duration) (unlock func(), err error) {

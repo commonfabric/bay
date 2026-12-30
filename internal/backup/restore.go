@@ -221,6 +221,32 @@ func setAsideRecord(dataDir string, now time.Time) (string, error) {
 	return aside, nil
 }
 
+// setAsideTabs moves the files of bay's record that are in the folders of
+// docket's items into the folder aside, as items/<item>/tabs/<name>.
+func setAsideTabs(tabs []string, aside string) error {
+	if aside == "" {
+		return nil
+	}
+	for _, tab := range tabs {
+		item := filepath.Base(filepath.Dir(filepath.Dir(tab)))
+		to := filepath.Join(aside, "items", item, "tabs")
+		if err := os.MkdirAll(to, 0o755); err != nil {
+			return fmt.Errorf("setting aside %s: %w", tab, err)
+		}
+		if err := moveTree(tab, filepath.Join(to, filepath.Base(tab))); err != nil {
+			return fmt.Errorf("setting aside %s: %w", tab, err)
+		}
+	}
+	return nil
+}
+
+// isTab reports whether rel, in docket's folder, is a bay's file in an
+// item's folder.
+func isTab(rel string) bool {
+	parts := strings.Split(rel, string(filepath.Separator))
+	return len(parts) == 4 && parts[0] == "items" && parts[2] == "tabs"
+}
+
 // newerHere returns the files on this machine, at the places the copy's
 // files go, that changed after the copy was made.
 func newerHere(idx Index, dataDir string, made time.Time) ([]string, error) {
@@ -232,7 +258,8 @@ func newerHere(idx Index, dataDir string, made time.Time) ([]string, error) {
 			continue
 		}
 		// Lock files hold nothing, and the restore takes some itself.
-		skip := func(rel string) bool { return strings.HasSuffix(rel, ".lock") }
+		// A bay's file in an item's folder is part of bay's record.
+		skip := func(rel string) bool { return strings.HasSuffix(rel, ".lock") || isTab(rel) }
 		if p == dataDir {
 			// Bay's record is guarded by the refusal to restore over open
 			// bays, and is written by every bay command, including the
@@ -307,7 +334,31 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 		return res, err
 	}
 	from, to := placements(idx, t.DataDir, staging)
-	locks := stateLocks(idx, t.DataDir)
+	if err := placeAll(idx, t.DataDir, from, to, &res); err != nil {
+		return res, err
+	}
+	RestoreWork(ctx, idx, filepath.Join(staging, t.DataDir, WorkDir), t.Clone, &res)
+	return res, nil
+}
+
+// placeAll moves the copy's files at from into place at to. Bay's record
+// spans its own folder and docket's, so it holds the locks of both until
+// all are in place. The making of the checkouts, which can take minutes,
+// comes after.
+func placeAll(idx Index, dataDir string, from, to []string, res *RestoreResult) error {
+	locks := stateLocks(idx, dataDir)
+	for _, c := range idx.State {
+		for _, p := range locks[c.Path] {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				return err
+			}
+			unlock, err := flockWait(p, stateLockWait)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+		}
+	}
 	for i := range from {
 		if !exists(from[i]) {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%s is not in the copy", to[i]))
@@ -315,25 +366,30 @@ func Restore(ctx context.Context, r Restic, t RestoreTarget) (RestoreResult, err
 		}
 		var before func() error
 		var aside string
-		if filepath.Clean(to[i]) == filepath.Clean(t.DataDir) {
+		if filepath.Clean(to[i]) == filepath.Clean(dataDir) {
 			before = func() error {
-				var err error
-				aside, err = setAsideRecord(t.DataDir, time.Now())
+				tabs, err := manifest.TabFiles(filepath.Join(dataDir, "manifest.json"))
+				if err != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("finding the bays' files from before the restore: %v", err))
+				}
+				aside, err = setAsideRecord(dataDir, time.Now())
+				if err == nil {
+					err = setAsideTabs(tabs, aside)
+				}
 				if aside != "" {
 					res.Warnings = append(res.Warnings, fmt.Sprintf("bay's record from before the restore is kept at %s", aside))
 				}
 				return err
 			}
 		}
-		if err := place(from[i], to[i], locks[to[i]], before); err != nil {
+		if err := place(from[i], to[i], nil, before); err != nil {
 			if aside != "" {
-				return res, fmt.Errorf("putting back %s: %w (what was set aside of bay's record from before the restore is at %s)", to[i], err, aside)
+				return fmt.Errorf("putting back %s: %w (what was set aside of bay's record from before the restore is at %s)", to[i], err, aside)
 			}
-			return res, fmt.Errorf("putting back %s: %w", to[i], err)
+			return fmt.Errorf("putting back %s: %w", to[i], err)
 		}
 	}
-	RestoreWork(ctx, idx, filepath.Join(staging, t.DataDir, WorkDir), t.Clone, &res)
-	return res, nil
+	return nil
 }
 
 // RestoreWork makes each bay's checkout in idx again, from the packs in
