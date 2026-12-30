@@ -330,8 +330,9 @@ bay docket new "Everything about search" --ongoing       # an area, which holds 
 ```
 
 The item goes under the nearest area at or above the item that the current
-bay works on, or else under the area `inbox`. `--under <item>` names another
-place, and `--name <name>` another name.
+bay works on. When there is none, it goes under the area `inbox`, and a new
+area goes to the top of the tree. The command says where. `--under <item>`
+names another place, and `--name <name>` another name.
 
 With `--start`, bay makes a bay for the item and starts an agent in it with
 the text as its first instruction. The window you are in stays. The worktree

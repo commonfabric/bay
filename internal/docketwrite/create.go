@@ -2,6 +2,11 @@
 // holds one folder per work item. It keeps the rules of the docket program,
 // which writes the same files: its lock, its item fields, and its order of
 // siblings.
+//
+// These functions of docket's bin/docket have a counterpart here, and a
+// change to one needs the same change in the other: create, new_item, new_id,
+// slug, free_name, capture_parent, Store.save, Store.write_record,
+// write_atomic, spread_places and warn_over_limit.
 package docketwrite
 
 import (
@@ -47,8 +52,9 @@ type Created struct {
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// Create writes the item and returns its name. When it returns an error, no
-// item was made.
+// Create writes the item and returns its name. When it returns an error, the
+// item was not made. The root item and the inbox may have been, when they were
+// missing.
 func Create(stateDir string, n NewItem) (Created, error) {
 	n.Text = strings.TrimSpace(n.Text)
 	switch {
@@ -134,7 +140,7 @@ func (s store) create(n NewItem) (Created, error) {
 		parent = items[Inbox]
 	}
 	if n.Name == "" {
-		n.Name = freeName(items, n.Text)
+		n.Name = freeName(items, titleOf(n.Text))
 	}
 	if err := s.add(items, n, parent, n.Text); err != nil {
 		return Created{}, err
@@ -178,8 +184,7 @@ func (s store) add(items map[string]docket.Item, n NewItem, parent docket.Item, 
 	if n.Area {
 		kind = "area"
 	}
-	title, _, _ := strings.Cut(n.Text, "\n")
-	title = strings.TrimSpace(title)
+	title := titleOf(n.Text)
 	var parentID any
 	if parent.Name != "" {
 		parentID = parent.ID
@@ -254,13 +259,29 @@ func (s store) writeItem(item map[string]any) error {
 	return writeFile(filepath.Join(s.dir, "changed"), []byte(s.stamp()+"\n"))
 }
 
-// record is the text of a new item's record.
+// lineEnds are the characters at which docket ends a line of a record.
+const lineEnds = "\n\r\v\f\x1c\x1d\x1e\u0085\u2028\u2029"
+
+// headingRe matches the start of a line that begins a section of a record.
+var headingRe = regexp.MustCompile("(^|[" + lineEnds + "])## ")
+
+// titleOf is the title of an item made from text: its first line.
+func titleOf(text string) string {
+	if end := strings.IndexAny(text, lineEnds); end >= 0 {
+		text = text[:end]
+	}
+	return strings.TrimSpace(text)
+}
+
+// record is the text of a new item's record. A line of the purpose that
+// would begin a section gets a backslash before it, which Markdown does not
+// show.
 func record(title, purpose string) string {
 	parts := []string{"# " + title, ""}
 	for _, section := range []string{"Purpose", "State", "History", "Handoff"} {
 		text := ""
 		if section == "Purpose" {
-			text = purpose
+			text = headingRe.ReplaceAllString(purpose, `$1\## `)
 		}
 		parts = append(parts, "## "+section, "", text, "")
 	}

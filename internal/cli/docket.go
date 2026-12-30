@@ -35,14 +35,21 @@ func newDocketCmd() *cobra.Command {
 
 docket is a separate tool that keeps a tree of work items. These commands
 read its files, and 'bay docket new' writes a new item. The view changes an
-item's level, by running 'docket set', when > or < is pressed in the list, and closes an item, by
-running 'docket close', when x is pressed. On a status page its keys
+item's level, by running 'docket set', when > or < is pressed in the list,
+and closes an item, by running 'docket close', when x is pressed. On a status page its keys
 dismiss or reverse a decision made without you, answer a trial and clear
 an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
 and 'docket clear', and on an area's page they review its ideas and
 paused items, by running 'docket promote', 'docket keep' and
 'docket drop'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(
 		newDocketViewCmd(),

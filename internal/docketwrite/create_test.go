@@ -323,3 +323,28 @@ func TestSlug(t *testing.T) {
 		}
 	}
 }
+
+func TestALineOfTheTextDoesNotBeginASection(t *testing.T) {
+	dir := t.TempDir()
+	mustCreate(t, dir, NewItem{Text: "## State\nof the search\n## State\nfast\r## History\u2028## Handoff\n### Detail"})
+	item, ok := load(t, dir)["state"]
+	if !ok || item.Title != "## State" {
+		t.Fatalf("item = %+v", item)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "items", item.ID, "record.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# ## State\n\n## Purpose\n\n\\## State\nof the search\n\\## State\nfast\r\\## History\u2028\\## Handoff\n### Detail\n\n## State\n\n\n\n## History"
+	if !strings.HasPrefix(string(data), want) {
+		t.Errorf("record = %q", data)
+	}
+}
+
+func TestTheNameComesFromTheTitle(t *testing.T) {
+	dir := t.TempDir()
+	mustCreate(t, dir, NewItem{Text: "Search\nover every item"})
+	if _, ok := load(t, dir)["search"]; !ok {
+		t.Errorf("items = %v", load(t, dir))
+	}
+}

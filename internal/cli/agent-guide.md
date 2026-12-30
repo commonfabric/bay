@@ -1267,8 +1267,9 @@ text the Purpose, and its first words the name. The first line of the output
 is the item's name. Without a flag the item is front work with no session.
 
 - `--under ITEM`: the place in the tree. An empty value is the top. The
-  default is the nearest open area at or above your bay's item, or else the
-  area `inbox`.
+  default is the nearest open area at or above your bay's item. When there is
+  none, it is the area `inbox`, or for a new area the top. The place chosen
+  is printed on standard error.
 - `--idea`: an idea, which needs a place under an area. `--ongoing`: an area.
 - `--start`: also make a bay in the background, and start an agent in it with
   the text as its first instruction. `--repo` names the dock whose checkout

@@ -121,3 +121,37 @@ func TestNewItemPromptRefersToALongText(t *testing.T) {
 		t.Errorf("prompt = %q", p)
 	}
 }
+
+func TestDocketNewSaysWhereTheItemWent(t *testing.T) {
+	f := newItemFixture(t)
+	for _, c := range []struct {
+		o     docketNewOptions
+		where string
+	}{
+		{docketNewOptions{Text: "One"}, "under inbox\n"},
+		{docketNewOptions{Text: "Two", Ongoing: true}, "at the top of the tree\n"},
+		{docketNewOptions{Text: "Three", Ongoing: true, Under: "tooling", UnderSet: true}, "under tooling\n"},
+	} {
+		var warn bytes.Buffer
+		if err := f.starter.create(c.o, &warn); err != nil || warn.String() != c.where {
+			t.Errorf("%+v: %q, %v; want %q", c.o, warn.String(), err, c.where)
+		}
+	}
+}
+
+func TestStartAgainKeepsTheChoicesGiven(t *testing.T) {
+	got := startAgain("search", docketNewOptions{Repo: "labs", Agent: "codex", Account: "two"})
+	if want := "bay start search --dock " + shellQuote("labs") + " --agent " + shellQuote("codex") + " --account " + shellQuote("two"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestDocketRefusesACommandItDoesNotHave(t *testing.T) {
+	cmd := newDocketCmd()
+	cmd.SetArgs([]string{"newer", "Search the item list"})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Errorf("err = %v", err)
+	}
+}

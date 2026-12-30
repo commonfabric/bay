@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -33,7 +32,9 @@ the title. The item is front work with no session, unless a flag says
 otherwise. The command prints the item's name.
 
 The item goes under the nearest area at or above the item this bay works
-on, or else under the area inbox. --under names another place.
+on. When there is none, it goes under the area inbox, and a new area goes
+to the top of the tree. --under names another place. The command says on
+standard error where the item went.
 
 With --start, a bay is made for the item, without leaving the current
 window, and an agent in it starts with the text as its first instruction.
@@ -75,6 +76,10 @@ repositories, a repository's name is its dock's name.
 	f.StringVar(&o.Repo, "repo", "", "with --start: repository for the worktree (default: the one its area uses, or the current one)")
 	f.StringVar(&o.Agent, "agent", "", "with --start: agent to start (default: the repository's)")
 	f.StringVar(&o.Account, "account", "", "with --start: "+accountFlagUsage)
+	// docket gives this flag when it runs the command. A bay that does not
+	// know the flag has no such command.
+	f.Bool("from-docket", false, "")
+	_ = f.MarkHidden("from-docket")
 	cmd.MarkFlagsMutuallyExclusive("start", "idea")
 	cmd.MarkFlagsMutuallyExclusive("ongoing", "idea")
 	return cmd
@@ -97,7 +102,10 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 	bay, own := s.callersBay()
 	parent := o.Under
 	if !o.UnderSet {
-		parent = cmp.Or(openAreaOf(items, own), docketwrite.Inbox)
+		parent = openAreaOf(items, own)
+		if parent == "" && !o.Ongoing {
+			parent = docketwrite.Inbox
+		}
 	}
 	if parent != "" && (o.UnderSet || items[parent].Name != "") {
 		above, err := docketwrite.FindParent(items, parent)
@@ -123,6 +131,11 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(s.out, made.Name)
+	if made.Parent == "" {
+		fmt.Fprintln(warn, "at the top of the tree")
+	} else {
+		fmt.Fprintf(warn, "under %s\n", made.Parent)
+	}
 	if made.Front > 0 {
 		fmt.Fprintf(warn, "%s has %d open front items, over its limit of %d. Consider pausing one "+
 			"(docket set <item> --level paused), making one an idea, or dropping one. Changed longest ago: %s\n",
@@ -132,9 +145,20 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 		return nil
 	}
 	if err := s.startWith(made.Name, o.Repo, o.Agent, "", newItemPrompt(made.Name, o.Text, o.Ongoing && hasAreaRole())); err != nil {
-		return fmt.Errorf("item %s was made, but no agent was started: %w; try bay start %s", made.Name, err, made.Name)
+		return fmt.Errorf("item %s was made, but no agent was started: %w; try %s", made.Name, err, startAgain(made.Name, o))
 	}
 	return nil
+}
+
+// startAgain is the command that starts the agent that create could not.
+func startAgain(item string, o docketNewOptions) string {
+	command := "bay start " + item
+	for _, f := range [][2]string{{"dock", o.Repo}, {"agent", o.Agent}, {"account", o.Account}} {
+		if f[1] != "" {
+			command += " --" + f[0] + " " + shellQuote(f[1])
+		}
+	}
+	return command
 }
 
 // callersBay returns the bay the command runs in, as dock/bay, and the item
