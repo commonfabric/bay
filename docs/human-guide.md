@@ -1685,6 +1685,7 @@ bay agent wait r12 --timeout 10m
 bay agent wait r12 --print
 bay agent show r12 --json
 bay agent ls --all
+bay agent ls --by-item
 bay agent stop r12
 bay agent codex reviewer --headless --brief review.txt
 bay agent wait my-item/reviewer --print
@@ -1744,6 +1745,24 @@ whose conversation is not saved.
   reflog or HEAD in the clone reaches and that neither the round's
   branch nor your repository holds. "Submodule commits" means the
   branch records submodule commits, which may exist only in the clone.
+- `ls --by-item` adds up the rounds of all bays, to compare
+  [combinations of models](#combinations-of-models). It has one line for
+  each docket item and lead, the agent that directed the rounds:
+  - the helpers that did the rounds, with their roles, and the number of
+    rounds;
+  - corrections: rounds that continue another with `--continue`;
+  - no result: rounds that did not end as `done`, and implement rounds that
+    made no commit. Bay cannot tell whether commits were thrown away later;
+  - the time that the helpers ran, without the wait for the load gate;
+  - the tokens they read, how many of those came from the provider's cache,
+    and the tokens they wrote. A round that was stopped may not have
+    reported its tokens. If it is continued, the next round's count includes
+    them;
+  - the PRs linked to the item in docket.
+
+  The lead's own time and tokens are not counted. If a fallback agent took
+  the lead's place, the line still names the lead. Rounds that recorded no
+  item, such as those of older versions of Bay, are together under `-`.
 - `bring-back` brings a finished implement round's commits back as the
   new branch `implement/<round>`, as the runner does when the round
   ends. Use it when that failed, for example because a branch of that

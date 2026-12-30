@@ -12,9 +12,14 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
+// maxEvent is the longest line read from a round's events, in bytes.
+const maxEvent = 64 << 20
+
 type adapter interface {
 	startArgs(r *Record) ([]string, error)
 	conversationID(event []byte) string
+	// tokens returns the count that an event reports, if it reports one.
+	tokens(event []byte) (Tokens, bool)
 	// finish writes the round's result file from its events, for a
 	// program that does not write it itself.
 	finish(r *Record) error
@@ -221,7 +226,7 @@ func (claudeAdapter) finish(r *Record) error {
 	defer events.Close()
 	var last *claudeEvent
 	scanner := bufio.NewScanner(events)
-	scanner.Buffer(nil, 64<<20)
+	scanner.Buffer(nil, maxEvent)
 	for scanner.Scan() {
 		var event claudeEvent
 		if json.Unmarshal(scanner.Bytes(), &event) == nil && event.Type == "result" {
