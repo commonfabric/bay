@@ -1807,3 +1807,33 @@ func TestUnrecognisedWaitingHooks(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Setup names each Claude settings file under home that still runs
+// "bay agent-session", by name or by path, and says nothing when none does.
+func TestNoteSessionHooks(t *testing.T) {
+	home := t.TempDir()
+	write := func(dir, text string) string {
+		t.Helper()
+		path := filepath.Join(home, dir, "settings.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	var out strings.Builder
+	write(".claude", `{"hooks": {}}`)
+	noteSessionHooks(&out, home)
+	if out.Len() != 0 {
+		t.Errorf("with no old hook: %q", out.String())
+	}
+	one := write(".claude", `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "bay agent-session start 2>/dev/null || true"}]}]}}`)
+	two := write(".claude2", `{"hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": "/usr/local/bin/bay agent-session end"}]}]}}`)
+	write(".codex", `{"command": "bay agent-session start"}`)
+	noteSessionHooks(&out, home)
+	if got := out.String(); !strings.Contains(got, "  - "+one+"\n") || !strings.Contains(got, "  - "+two+"\n") || strings.Contains(got, ".codex") {
+		t.Errorf("got %q", got)
+	}
+}

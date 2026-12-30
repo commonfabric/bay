@@ -1,6 +1,8 @@
 package occupant
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"testing"
 )
@@ -57,5 +59,31 @@ func TestLsofResult(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestRealExecutable checks the program file the system names for a live
+// process, and the error for one that has exited.
+func TestRealExecutable(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := RealSystem{}.Executable(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, errA := os.Stat(self)
+	b, errB := os.Stat(got)
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		t.Errorf("Executable = %q, want the file %q", got, self)
+	}
+
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Skipf("cannot run true: %v", err)
+	}
+	if _, err := (RealSystem{}).Executable(cmd.Process.Pid); !errors.Is(err, os.ErrProcessDone) {
+		t.Errorf("exited process: err = %v, want %v", err, os.ErrProcessDone)
 	}
 }

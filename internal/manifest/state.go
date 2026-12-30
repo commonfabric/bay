@@ -30,6 +30,7 @@ var StateMarks = []StateMark{
 	{"judging", "🐤", "waiting for the person to judge the result", RankNeedsYou},
 	{"trying", "✋", "waiting for the person to try something by hand", RankNeedsYou},
 	{"stacked", "📚", "stacked on unmerged work", RankOutside},
+	{"review", "🔎", "built and waits for its area to review and merge it", RankOutside},
 	{"pr", "🦚", "looking after an open PR", RankLanding},
 	{"ci", "👀", "watching CI", RankLanding},
 	{"merged", "🪻", "merged and doing follow-ups", RankLanding},

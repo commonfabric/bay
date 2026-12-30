@@ -383,15 +383,31 @@ func (r *Real) ForgetRemote() {
 	clear(remoteAnswers)
 }
 
+// operations are the files that git keeps while an operation is begun and
+// not ended, with the operation's name.
+var operations = []struct{ file, name string }{
+	{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"},
+	{"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}, {"BISECT_LOG", "bisect"},
+	{"sequencer", "cherry-pick or revert"},
+}
+
 // Doing names an operation that git has begun in a worktree and not ended,
 // or "" when there is none.
 func (r *Real) Doing(path string) (string, error) {
-	for _, op := range []struct{ file, name string }{
-		{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"},
-		{"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}, {"BISECT_LOG", "bisect"},
-		{"sequencer", "cherry-pick or revert"},
-	} {
-		p, err := gitOutput(path, "rev-parse", "--path-format=absolute", "--git-path", op.file)
+	return doing(func(file string) (string, error) {
+		return gitOutput(path, "rev-parse", "--path-format=absolute", "--git-path", file)
+	})
+}
+
+// DoingIn is Doing for the main worktree of the repository whose .git
+// folder is dir. It runs no git command.
+func DoingIn(dir string) (string, error) {
+	return doing(func(file string) (string, error) { return filepath.Join(dir, file), nil })
+}
+
+func doing(gitPath func(file string) (string, error)) (string, error) {
+	for _, op := range operations {
+		p, err := gitPath(op.file)
 		if err != nil {
 			return "", err
 		}

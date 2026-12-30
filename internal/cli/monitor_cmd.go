@@ -46,8 +46,9 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 	}
 	p := bayPaths()
 	cfg := eng.Config
-	mon := monitor.NewWithGit(eng.Tmux, eng.Git, p.ManifestFile, p.PatternsFile, p.PIDFile, cfg.Monitor.EffectiveInterval())
+	mon := monitor.NewWithGit(eng.Panes, eng.Git, p.ManifestFile, p.PatternsFile, p.PIDFile, cfg.Monitor.EffectiveInterval())
 	mon.SetEngine(eng)
+	mon.SetConfigFile(givenConfigFile())
 	mon.SetRuntimeStatus(p.MonitorStatus, cliVersion)
 	if run := itemCleanup(p.ManifestFile, mon.Stopping); run != nil {
 		mon.SetCleanup(run)
@@ -137,6 +138,10 @@ func newMonitorRunCmd() *cobra.Command {
 			// context canceled" in the monitor log or on the terminal
 			// would confuse users running `bay monitor stop`.
 			if err != nil && err == context.Canceled {
+				return nil
+			}
+			if monitor.EndedItself(err) {
+				fmt.Fprintf(os.Stderr, "%s monitor: %v; stopping\n", time.Now().Format(time.RFC3339), err)
 				return nil
 			}
 			return err

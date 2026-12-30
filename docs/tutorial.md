@@ -62,8 +62,8 @@ navigating — happens inside this session.
 > a tmux session called `bay-tutorial` with a window for your
 > bay. The worktree starts on detached HEAD — it has the
 > default branch's content but isn't on any named branch yet. Bay
-> tracks all of this in its state file at
-> `~/.local/share/bay/manifest.json` — you don't need to touch it.
+> tracks all of this in its record at
+> `~/.local/share/bay/record/` — you don't need to touch it.
 
 ## 2. Work in your bay
 
@@ -261,7 +261,8 @@ the tip of its branch, Bay brings it back as a new branch such as
 
 `show` gives you the commit list, the branch name or import error, and the
 clone path. Bay keeps clones at `headless/reviews/<round>/clone` beside
-the manifest in its state directory. Treat the clone as the round's and
+the manifest in its state directory until `bay agent remove-clone r12`
+removes them. It refuses while a clone holds work found nowhere else. Treat the clone as the round's and
 inspect it before running Git there. Hooks and configuration written
 during the round can run code on later Git commands.
 

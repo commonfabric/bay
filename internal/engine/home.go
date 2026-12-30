@@ -6,6 +6,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 func homePath(dock *manifest.Dock) (string, error) {
@@ -191,7 +192,7 @@ func (e *Engine) homeCloseWouldDismissDock(dock *manifest.Dock, closingWindowIDs
 			closing[id] = true
 		}
 	}
-	windows, err := e.Tmux.ListWindows(dockName)
+	windows, err := e.Panes.ListTabs(dockName)
 	if err != nil {
 		return false, fmt.Errorf("checking remaining dock windows: %w", err)
 	}
@@ -199,7 +200,7 @@ func (e *Engine) homeCloseWouldDismissDock(dock *manifest.Dock, closingWindowIDs
 		if closing[win.ID] {
 			continue
 		}
-		val, _ := e.Tmux.GetWindowOption(win.ID, "@bay-placeholder")
+		val, _ := e.Panes.Marker(panes.OnTab(win.ID), panes.PlaceholderMarker)
 		if val != "1" {
 			return false, nil
 		}
@@ -211,15 +212,15 @@ func (e *Engine) homeSurfaceCloseWouldDismissDock(dock *manifest.Dock, bay *mani
 	if bay == nil || bay.Type != manifest.BayTypeHome || s == nil || s.Tmux == nil || s.Tmux.WindowID == "" || e.sessionIsAnother(dock) {
 		return false, nil
 	}
-	if exists, _ := e.Tmux.WindowExists(s.Tmux.WindowID); !exists {
+	if exists, _ := e.Panes.TabExists(s.Tmux.WindowID); !exists {
 		return false, nil
 	}
 	closingWindowID := ""
 	if countSurfacesInLayoutGroup(bay, s.Tmux.LayoutGroup) <= 1 {
 		closingWindowID = s.Tmux.WindowID
 	} else if s.Tmux.PaneID != "" {
-		if exists, _ := e.Tmux.PaneExists(s.Tmux.PaneID); exists {
-			panes, err := e.Tmux.ListPanes(s.Tmux.WindowID)
+		if exists, _ := e.Panes.PaneExists(s.Tmux.PaneID); exists {
+			panes, err := e.Panes.ListPanes(s.Tmux.WindowID)
 			if err != nil {
 				return false, fmt.Errorf("checking home panes: %w", err)
 			}
@@ -336,7 +337,7 @@ func (e *Engine) Home(dockName string) error {
 }
 
 func (e *Engine) removeHomeBayRecords(dockName string) error {
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -373,11 +374,11 @@ func (e *Engine) selectSurface(dockName string, s *manifest.Surface) bool {
 	if s == nil || s.Tmux == nil || s.Tmux.WindowID == "" {
 		return false
 	}
-	if err := e.Tmux.SelectWindow(dockName, s.Tmux.WindowID); err != nil {
+	if err := e.Panes.SelectTab(dockName, s.Tmux.WindowID); err != nil {
 		return false
 	}
 	if s.Tmux.PaneID != "" {
-		_ = e.Tmux.SelectPane(s.Tmux.PaneID)
+		_ = e.Panes.FocusPane(s.Tmux.PaneID)
 	}
 	return true
 }
@@ -391,7 +392,7 @@ func (e *Engine) ensureDockSessionForHomeSurface(dockName string, dock *manifest
 	if err != nil {
 		return err
 	}
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -407,7 +408,7 @@ func (e *Engine) ensureDockSessionForHomeSurface(dockName string, dock *manifest
 // ensureHomeIfLastWindow creates a home shell when a non-home window close is
 // about to leave a checkout-backed dock without any real tmux windows.
 func (e *Engine) ensureHomeIfLastWindow(dockName, closingWindowID string) {
-	windows, err := e.Tmux.ListWindows(dockName)
+	windows, err := e.Panes.ListTabs(dockName)
 	if err != nil {
 		return
 	}
@@ -416,7 +417,7 @@ func (e *Engine) ensureHomeIfLastWindow(dockName, closingWindowID string) {
 		if win.ID == closingWindowID {
 			continue
 		}
-		val, _ := e.Tmux.GetWindowOption(win.ID, "@bay-placeholder")
+		val, _ := e.Panes.Marker(panes.OnTab(win.ID), panes.PlaceholderMarker)
 		if val != "1" {
 			remaining++
 		}

@@ -17,7 +17,8 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	gitpkg "github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/picker"
-	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/quota"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/spf13/cobra"
 )
 
@@ -34,19 +35,53 @@ var cliVersion = "dev"
 // Can be replaced for testing or to swap in an alternative (e.g. fzf).
 var defaultPicker picker.Interface = &picker.Builtin{}
 
-// bayPaths returns the standard paths, respecting the --config flag.
+// bayPaths returns the standard paths, respecting the --config flag. The
+// config file is an absolute path, so that a program bay starts in
+// another folder reads the same file.
 func bayPaths() config.Paths {
 	p := config.DefaultPaths()
 	if cfgPath != "" {
 		p.ConfigFile = cfgPath
+		if abs, err := filepath.Abs(cfgPath); err == nil {
+			p.ConfigFile = abs
+		}
 	}
 	return p
+}
+
+// givenConfigFile is the absolute path of the config file that --config
+// gave, or "" when it was not given.
+func givenConfigFile() string {
+	if cfgPath == "" {
+		return ""
+	}
+	return bayPaths().ConfigFile
+}
+
+// configArgs returns the arguments that give a further bay command the
+// config file this one uses: --config and its path when --config was
+// given, and none otherwise.
+func configArgs() []string {
+	if file := givenConfigFile(); file != "" {
+		return []string{"--config", file}
+	}
+	return nil
+}
+
+// configShellArgs is configArgs as words of a shell command, with a
+// leading space when there are any.
+func configShellArgs() string {
+	if file := givenConfigFile(); file != "" {
+		return " --config " + shellQuote(file)
+	}
+	return ""
 }
 
 // newEngine creates an Engine from the loaded config and real implementations.
 // If no config file exists, returns an engine with an empty default config.
 func newEngine() (*engine.Engine, error) {
 	p := bayPaths()
+	moveRecord(p, time.Now())
 	cfg, err := config.Load(p.ConfigFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -62,16 +97,30 @@ func newEngine() (*engine.Engine, error) {
 		}
 	}
 
-	t := dockTmux{Interface: tmuxpkg.NewReal(), manifestFile: p.ManifestFile}
+	t := dockPanes{Host: newHost(), manifestFile: p.ManifestFile}
 	g := gitpkg.NewReal()
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
+	eng.Running = func() *running.List {
+		list, _ := running.Newest(p.DataDir)
+		return list
+	}
+	if !testing.Testing() {
+		eng.RunningFresh = func() *running.List {
+			list, _ := buildRunning(t, p.ManifestFile, time.Now(), time.Time{})
+			return list
+		}
+	}
 	eng.Losing = func(dockName, bayID, losses string) {
 		fmt.Fprintf(os.Stderr, "Closing %s:%s loses: %s\n", dockName, bayID, losses)
 	}
 	eng.FolderLeft = func(dockName, bayID, path string, err error) {
 		fmt.Fprintln(os.Stderr, folderLeftText(dockName+"/"+bayID, path, err))
+	}
+	if usesOwnState() {
+		eng.Logins = loginChooser()
+		eng.SharedMemory = quota.SharedMemory
 	}
 	if !testing.Testing() {
 		eng.ItemCleanup = func(item string) (bool, error) {
@@ -84,6 +133,7 @@ func newEngine() (*engine.Engine, error) {
 	}
 	if usesOwnState() || (!testing.Testing() && os.Getenv("DOCKET_STATE") != "") {
 		eng.DocketState, _ = docket.StateDir()
+		eng.ItemWork = itemWorkInDocket
 	}
 	return eng, nil
 }
@@ -285,6 +335,8 @@ func NewRootCmd(version string) *cobra.Command {
 	doctorCmd.GroupID = "infra"
 	backupCmd := newBackupCmd()
 	backupCmd.GroupID = "infra"
+	runningCmd := newRunningCmd()
+	runningCmd.GroupID = "infra"
 	monitorCmd := newMonitorCmd()
 	monitorCmd.GroupID = "infra"
 
@@ -299,6 +351,7 @@ func NewRootCmd(version string) *cobra.Command {
 	configCmd.GroupID = "infra"
 	prepareWorkerCmd := newPrepareWorkerCmd()
 	describeWorkerCmd := newDescribeWorkerCmd()
+	carryOnWorkerCmd := newCarryOnWorkerCmd()
 
 	root.AddCommand(
 		bayNewCmd,
@@ -335,13 +388,15 @@ func NewRootCmd(version string) *cobra.Command {
 		setupCmd,
 		recoverCmd,
 		backupCmd,
+		newQuotaCmd(),
+		runningCmd,
 		doctorCmd,
 		monitorCmd,
 		versionCmd,
 		newPaletteCmd(), // hidden, for M-p keybinding
 		prepareWorkerCmd,
 		describeWorkerCmd,
-		newAgentSessionCmd(), // hidden, for agents' hooks
+		carryOnWorkerCmd,
 		newHeadlessRunnerCmd(),
 	)
 

@@ -16,6 +16,7 @@ import (
 // Config represents the top-level bay configuration.
 type Config struct {
 	DefaultAgent     string                   `toml:"default_agent,omitempty"`
+	FallbackAgents   []string                 `toml:"fallback_agents,omitempty"`
 	DefaultEditor    string                   `toml:"default_editor,omitempty"`
 	TrustRepoBayToml *bool                    `toml:"trust_repo_bay_toml,omitempty"`
 	Agents           map[string]AgentConfig   `toml:"agents,omitempty"`
@@ -25,6 +26,8 @@ type Config struct {
 	Monitor          MonitorConfig            `toml:"monitor,omitempty"`
 	Describe         DescribeConfig           `toml:"describe,omitempty"`
 	Backup           BackupConfig             `toml:"backup,omitempty"`
+	Recover          RecoverConfig            `toml:"recover,omitempty"`
+	CarryOn          CarryOnConfig            `toml:"carry_on,omitempty"`
 }
 
 // EditorConfig allows marking a custom editor as GUI.
@@ -49,6 +52,12 @@ type AgentConfig struct {
 	// CLAUDE_CONFIG_DIR, which selects which account an agent
 	// authenticates as — see docs/design/agent-accounts.md.
 	Env map[string]string `toml:"env,omitempty"`
+	// Helpers names, for the roles implement and review, the agents that
+	// this agent gives headless rounds to, in order of preference.
+	Helpers map[string][]string `toml:"helpers,omitempty"`
+	// FallbackAgents may take this agent's place when every login of its
+	// program is full, in place of the dock's or top-level fallback_agents.
+	FallbackAgents []string `toml:"fallback_agents,omitempty"`
 	// Disabled removes the agent from resolution — use it to drop a
 	// built-in profile (or any agent) without redefining it.
 	Disabled bool `toml:"disabled,omitempty"`
@@ -245,6 +254,8 @@ func effectiveAgentConfig(name string, ac AgentConfig) AgentConfig {
 	if len(ac.Env) > 0 {
 		merged.Env = ac.Env
 	}
+	merged.Helpers = ac.Helpers
+	merged.FallbackAgents = ac.FallbackAgents
 	return merged
 }
 
@@ -406,6 +417,7 @@ func aliasConfigUsesLegacyDefault(alias string, ac AgentConfig) bool {
 // Fields are only set when the user explicitly overrides manifest defaults.
 type DockConfig struct {
 	Agent            string              `toml:"agent"`
+	FallbackAgents   []string            `toml:"fallback_agents,omitempty"`
 	AgentArgs        map[string][]string `toml:"agent_args"`
 	LaunchAgentArgs  map[string][]string `toml:"launch_agent_args"`
 	Terminal         string              `toml:"terminal,omitempty"`
@@ -534,6 +546,50 @@ type BackupConfig struct {
 	Gate []string `toml:"gate,omitempty"`
 }
 
+// CarryOnConfig is what bay does by itself with a Claude session that is
+// stopped at its login's usage limit.
+type CarryOnConfig struct {
+	// Automatic makes the monitor carry such a session on under another
+	// login. A pointer tells an absent key from false. Default true.
+	Automatic *bool `toml:"automatic,omitempty"`
+}
+
+// EffectiveAutomatic reports whether bay carries a stopped session on by
+// itself.
+func (c CarryOnConfig) EffectiveAutomatic() bool {
+	return c.Automatic == nil || *c.Automatic
+}
+
+// RecoverConfig is how bay recover starts the agents of the panes it
+// makes again: in batches, each after the gate command lets it.
+type RecoverConfig struct {
+	// Gate is a command run before each batch, such as a check of the
+	// machine's load. The batch starts when it exits 0; otherwise the
+	// command is run again after a wait.
+	Gate []string `toml:"gate,omitempty"`
+	// BatchSize is how many agents start together. Default 4.
+	BatchSize int `toml:"batch_size,omitempty"`
+	// PauseSeconds is the wait after a batch before the next one's gate
+	// is run, so that a load check sees the batch's load. Default 30.
+	PauseSeconds int `toml:"pause_seconds,omitempty"`
+}
+
+// EffectiveBatchSize returns how many agents start together.
+func (r RecoverConfig) EffectiveBatchSize() int {
+	if r.BatchSize <= 0 {
+		return 4
+	}
+	return r.BatchSize
+}
+
+// EffectivePause returns the wait after each batch.
+func (r RecoverConfig) EffectivePause() time.Duration {
+	if r.PauseSeconds <= 0 {
+		return 30 * time.Second
+	}
+	return time.Duration(r.PauseSeconds) * time.Second
+}
+
 // Enabled reports whether a repository is configured.
 func (b BackupConfig) Enabled() bool { return b.Repository != "" }
 
@@ -642,6 +698,11 @@ func (c *Config) Validate() []string {
 			errs = append(errs, fmt.Sprintf("default_agent %q is not a known or configured agent", c.DefaultAgent))
 		}
 	}
+	for _, fb := range c.FallbackAgents {
+		if _, ok := c.ResolveAgent(fb); !ok {
+			errs = append(errs, fmt.Sprintf("fallback_agents entry %q is not a known or configured agent", fb))
+		}
+	}
 	agentNames := make([]string, 0, len(c.Agents))
 	for name := range c.Agents {
 		agentNames = append(agentNames, name)
@@ -649,7 +710,11 @@ func (c *Config) Validate() []string {
 	sort.Strings(agentNames)
 	for _, name := range agentNames {
 		ac := c.Agents[name]
-		if ac.Extends == "" || ac.Disabled {
+		if ac.Disabled {
+			continue
+		}
+		errs = append(errs, c.validateHelpers(name, ac)...)
+		if ac.Extends == "" {
 			continue
 		}
 		if ac.Extends == name {
@@ -668,6 +733,11 @@ func (c *Config) Validate() []string {
 		if dock.Agent != "" {
 			if _, ok := c.ResolveAgent(dock.Agent); !ok {
 				errs = append(errs, fmt.Sprintf("dock %q references unknown agent %q", name, dock.Agent))
+			}
+		}
+		for _, fb := range dock.FallbackAgents {
+			if _, ok := c.ResolveAgent(fb); !ok {
+				errs = append(errs, fmt.Sprintf("dock %q fallback_agents entry %q is not a known or configured agent", name, fb))
 			}
 		}
 		source := fmt.Sprintf("docks.%s.bay_prepare", name)
@@ -690,6 +760,38 @@ func (c *Config) ResolvedDockAgent(dockName, manifestDefault string) string {
 		return c.DefaultAgent
 	}
 	return ProbeAgent()
+}
+
+// ResolvedFallbackAgents returns the ordered list of alternate agents bay
+// may fall back to when every login of primaryAgent's program is at or
+// above the full threshold. One list applies: the agent's own
+// fallback_agents if it sets them or has helpers, else the dock's if it sets
+// them, else the top-level one. An empty list disables fallback.
+func (c *Config) ResolvedFallbackAgents(dockName, primaryAgent string) []string {
+	primaryProgram := c.AgentProgram(primaryAgent)
+	var raw []string
+	if c.OwnFallbacks(primaryAgent) {
+		ac, _ := c.lookupAgentConfig(primaryAgent)
+		raw = ac.FallbackAgents
+	} else if dc, ok := c.Docks[dockName]; ok && dc.FallbackAgents != nil {
+		raw = dc.FallbackAgents
+	} else if c.FallbackAgents != nil {
+		raw = c.FallbackAgents
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range raw {
+		p := c.AgentProgram(name)
+		if p == "" || p == primaryProgram || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
 }
 
 // ProbeAgent checks PATH for known agents and returns the first found.

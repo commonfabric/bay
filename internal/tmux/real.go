@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -26,7 +27,8 @@ var timeout = 20 * time.Second
 
 // command is exec.Command for tmux. A question to tmux is stopped when it
 // takes longer than timeout. A command that may wait for the person, such
-// as a popup, is not bounded.
+// as a popup, is not bounded. A question runs in its own process group, so
+// that closing the terminal of the program that asks does not end it.
 func command(args ...string) *exec.Cmd {
 	asks := strings.HasPrefix(args[0], "list-") || strings.HasPrefix(args[0], "show") ||
 		args[0] == "has-session" || args[0] == "kill-window" ||
@@ -38,6 +40,7 @@ func command(args ...string) *exec.Cmd {
 	context.AfterFunc(ctx, cancel)
 	cmd := exec.CommandContext(ctx, "tmux", args...)
 	cmd.WaitDelay = time.Second
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
 }
 
@@ -182,6 +185,17 @@ func (r *Real) GetSessionOption(session string, option string) (string, error) {
 		return "", err
 	}
 	return out, nil
+}
+
+func (r *Real) ServerRunning() (bool, error) {
+	_, err := run("list-sessions", "-F", "#{session_id}")
+	if err == nil {
+		return true, nil
+	}
+	if noServer(err) {
+		return false, nil
+	}
+	return false, err
 }
 
 func (r *Real) ListSessions() ([]Session, error) {
@@ -351,7 +365,7 @@ func (r *Real) SelectPane(paneID string) error {
 }
 
 func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool) (string, error) {
-	out, err := run(splitWindowArgs(targetID, dir, cwd, before)...)
+	out, err := run(splitWindowArgs(targetID, dir, cwd, before, false)...)
 	if err != nil {
 		return "", err
 	}
@@ -359,12 +373,16 @@ func (r *Real) SplitWindow(targetID string, dir string, cwd string, before bool)
 }
 
 // splitWindowArgs is the split-window command that prints the new pane's ID.
-func splitWindowArgs(targetID string, dir string, cwd string, before bool) []string {
+// background leaves the window's active pane as it is.
+func splitWindowArgs(targetID string, dir string, cwd string, before, background bool) []string {
 	flag := "-v"
 	if dir == "h" {
 		flag = "-h"
 	}
 	args := []string{"split-window"}
+	if background {
+		args = append(args, "-d")
+	}
 	if before {
 		args = append(args, "-fb")
 	}
@@ -419,6 +437,18 @@ func (r *Real) GetPaneOption(paneID string, option string) (string, error) {
 	return run("show-options", "-pqv", "-t", paneID, option)
 }
 
+func (r *Real) PaneCommand(paneID string) (string, error) {
+	out, err := run("display-message", "-p", "-t", paneID, "#{pane_id}\t#{pane_current_command}")
+	if err != nil {
+		return "", err
+	}
+	id, command, _ := strings.Cut(strings.TrimSpace(out), "\t")
+	if id != paneID { // a missing pane answers with no ID
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	return command, nil
+}
+
 func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 	out, err := run("list-panes", "-t", windowID, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_active}\t#{pane_dead}\t#{pane_start_path}")
 	if err != nil {
@@ -471,6 +501,54 @@ func (r *Real) ListAllPanes() ([]Pane, error) {
 		panes = append(panes, Pane{ID: id, WindowID: win})
 	}
 	return panes, nil
+}
+
+// paneRowFormat separates fields with a tab, which tmux does not allow in
+// a session or window name.
+const paneRowFormat = "#{session_name}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{" + SessionIDOption + "}\t#{pane_current_path}"
+
+func (r *Real) ListPaneRows() ([]PaneRow, error) {
+	out, err := run("list-panes", "-a", "-F", paneRowFormat)
+	if err != nil {
+		return nil, err
+	}
+	return parsePaneRows(out)
+}
+
+func (r *Real) ServerStarted() (time.Time, error) {
+	out, err := run("list-sessions", "-F", "#{start_time}")
+	if err != nil {
+		return time.Time{}, err
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	secs, err := strconv.ParseInt(first, 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("tmux start time %q: %w", first, err)
+	}
+	return time.Unix(secs, 0), nil
+}
+
+// parsePaneRows parses list-panes output in paneRowFormat.
+func parsePaneRows(out string) ([]PaneRow, error) {
+	var rows []PaneRow
+	for line := range strings.SplitSeq(out, "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.SplitN(line, "\t", 9)
+		if len(f) != 9 || !strings.HasPrefix(f[4], "%") {
+			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
+		}
+		pid, err := strconv.Atoi(f[5])
+		if err != nil {
+			return nil, fmt.Errorf("unexpected pane PID in list-panes output: %q", line)
+		}
+		rows = append(rows, PaneRow{
+			Session: f[0], WindowID: f[1], WindowName: f[2], Layout: f[3],
+			PaneID: f[4], PID: pid, Dead: f[6] == "1", SessionID: f[7], Folder: f[8],
+		})
+	}
+	return rows, nil
 }
 
 func (r *Real) GetPanePID(paneID string) (int, error) {
@@ -662,35 +740,16 @@ func (r *Real) CurrentPaneID() (string, error) {
 }
 
 func (r *Real) CurrentPane() (CurrentPane, error) {
-	out, err := currentFormat("#{pane_id}\t#{pane_pid}\t#{" + PaneAddressOption + "}")
+	out, err := currentFormat("#{pane_id}\t#{pane_pid}")
 	if err != nil {
 		return CurrentPane{}, err
 	}
-	parts := strings.SplitN(out, "\t", 3)
-	for len(parts) < 3 { // empty options at the end are trimmed
-		parts = append(parts, "")
-	}
-	pid, err := strconv.Atoi(parts[1])
-	if err != nil || !strings.HasPrefix(parts[0], "%") {
+	id, pidText, _ := strings.Cut(out, "\t")
+	pid, err := strconv.Atoi(pidText)
+	if err != nil || !strings.HasPrefix(id, "%") {
 		return CurrentPane{}, fmt.Errorf("unexpected answer for the current pane: %q", out)
 	}
-	return CurrentPane{ID: parts[0], PID: pid, Address: parts[2]}, nil
-}
-
-func (r *Real) PaneRecovery(paneID string, limit time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "tmux", "display-message", "-t", paneID, "-p", "#{pane_id}\t#{"+RecoveryOption+"}")
-	cmd.WaitDelay = 50 * time.Millisecond
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("reading %s of %s: %w", RecoveryOption, paneID, err)
-	}
-	id, recovery, _ := strings.Cut(strings.TrimSpace(string(out)), "\t")
-	if id != paneID { // a missing pane answers with no ID
-		return "", fmt.Errorf("pane %q not found", paneID)
-	}
-	return recovery, nil
+	return CurrentPane{ID: id, PID: pid}, nil
 }
 
 // --- Client display ---

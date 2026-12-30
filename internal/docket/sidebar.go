@@ -33,7 +33,7 @@ type Row struct {
 	Folded bool
 	Desk   bool
 	Level  string
-	Mark   Mark // who has the next move on the item
+	Mark   Mark // who has the next move on the item; on a bay's row, in the bay, and MarkNoBay when the item is not open
 	// Tally is set on an area and on the desk: where the area and the
 	// shown items beneath it stand.
 	Tally     Tally
@@ -111,6 +111,7 @@ type Sidebar struct {
 	startFacts  StartFacts
 	startAsk    StartAsk     // what S asks once the branch has been checked
 	start       StartRequest // what StartSession asks for
+	carryOn     PaneRef      // what CarryOn asks for
 	target      string       // the name typed so far of the item a status page asks the list to go to
 	treeFrom    string       // the key (rowKey) of the row ! left for the desk; "" when ! did not bring the cursor there
 	// jumps are the keys (rowKey) of the rows that jumps left, the oldest
@@ -433,21 +434,6 @@ func (s *Sidebar) Facts() Facts {
 	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing, Blocks: s.blocks, Panes: s.panes}
 }
 
-// bayWaits reports whether a bay waits for the person: its session
-// stopped and waits for input, its lifecycle state says so, or one of its
-// agents is out of quota.
-func (s *Sidebar) bayWaits(ref string) bool {
-	if s.waiting[ref] || lifecycle[s.states[ref]] == MarkNeedsYou {
-		return true
-	}
-	for _, p := range s.panes[ref] {
-		if p.OutOfQuota != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // SetItems replaces the items. The cursor stays on the row it was on when
 // that row is still shown.
 // The list's state that names rows follows an item that docket renamed:
@@ -609,7 +595,7 @@ func (s *Sidebar) rebuild() {
 // the levels and the folds show them.
 func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 	facts := s.Facts()
-	loads := AreaLoads(s.items, s.remindAt)
+	loads := AreaLoads(s.items, facts, s.remindAt)
 	var walk func(parent string, depth int, inArea bool) ([]Row, Tally)
 	walk = func(parent string, depth int, inArea bool) ([]Row, Tally) {
 		var out []Row
@@ -962,6 +948,9 @@ const (
 	// EditOpening asks the caller to have the person edit the opening of the
 	// second session that EditRequest names, and to call OpeningEdited.
 	EditOpening
+	// CarryOn asks the caller to carry on the session that CarryOnRequest
+	// names under another login.
+	CarryOn
 	// Dismiss asks the caller to dismiss the reminder of the item that
 	// DismissRequest names.
 	Dismiss
@@ -1002,13 +991,22 @@ func (s *Sidebar) selectableFrom(at, dir int) int {
 	return -1
 }
 
-// bayRows returns a row for each of item's bays, one level deeper.
+// bayRows returns a row for each of item's bays, one level deeper. On an
+// open item each bay's row has its own mark, and counts the questions and
+// trials the bay asked.
 func (s *Sidebar) bayRows(item Item, depth int) []Row {
+	facts := s.Facts()
 	var rows []Row
 	for _, ref := range item.BayRefs() {
-		rows = append(rows, Row{Name: item.Name + " " + ref, Title: item.Title,
+		row := Row{Name: item.Name + " " + ref, Title: item.Title,
 			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Label: item.BayLabel(ref),
-			Gone: s.missing[ref], Waiting: item.Status == "open" && s.bayWaits(ref)})
+			Gone: s.missing[ref]}
+		if item.Status == "open" && !row.Gone {
+			stand := StandBay(item, ref, facts)
+			row.Mark, row.Open, row.Trials, row.Blocking = stand.Mark, stand.Questions, stand.Trials, stand.Blocking
+			row.Waiting = stand.Mark == MarkNeedsYou
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -1350,7 +1348,7 @@ func (s *Sidebar) key(key string) Action {
 				s.toggleFold()
 			}
 			return None
-		case "x", "X", "S", ">", "<", "R", "N", "m", "o", "s":
+		case "x", "X", "S", "C", ">", "<", "R", "N", "m", "o", "s":
 			s.notice = "this row is the hotlist's own; it has no item"
 			return None
 		}
@@ -1469,6 +1467,8 @@ func (s *Sidebar) key(key string) Action {
 		return s.startClose(true)
 	case "S":
 		return s.askStart()
+	case "C":
+		return s.askCarryOn()
 	case ">":
 		return Deeper
 	case "<":
@@ -1493,6 +1493,37 @@ func (s *Sidebar) key(key string) Action {
 	case "Q":
 		return Quit
 	}
+	return None
+}
+
+// PaneRef names an agent pane of a bay.
+type PaneRef struct {
+	Bay  string // the bay, as dock/bay
+	Pane string // the pane's name in the bay
+}
+
+// CarryOnRequest returns the session that CarryOn asks to carry on.
+func (s *Sidebar) CarryOnRequest() PaneRef { return s.carryOn }
+
+// askCarryOn asks the caller to carry on the first session of the row under
+// the cursor that is out of quota, or says that there is none. On an item's
+// row it looks in every bay of the item.
+func (s *Sidebar) askCarryOn() Action {
+	row := s.Current()
+	name, _, _ := strings.Cut(row.Name, " ")
+	refs := []string{row.Bay}
+	if row.Bay == "" {
+		refs = s.items[name].BayRefs()
+	}
+	for _, ref := range refs {
+		for _, p := range s.panes[ref] {
+			if p.OutOfQuota != "" {
+				s.carryOn = PaneRef{Bay: ref, Pane: p.Name}
+				return CarryOn
+			}
+		}
+	}
+	s.notice = "C carries on a session that is out of quota; this row has none"
 	return None
 }
 
@@ -2539,9 +2570,6 @@ func rowSpans(r Row) []Span {
 		return []Span{{"  only the first " + fmt.Sprint(MaxReminders), "dim"}}
 	}
 	spans := baseSpans(r)
-	if r.Remind > 0 {
-		spans = append(spans, Span{" " + RemindMark + r.Wait, RemindStyle(r.Remind)})
-	}
 	switch {
 	case r.HotRow && r.Hot > 0:
 		return append([]Span{{fmt.Sprint(r.Hot) + " ", "key"}}, spans...)
@@ -2599,6 +2627,7 @@ func baseSpans(r Row) []Span {
 	if r.Decisions > 0 {
 		marks = append(marks, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
 	}
+	marks = append(marks, remindSpans(r)...)
 	switch {
 	case r.Bay != "":
 		// A bay's row shows no age; its item's row does.
@@ -2617,17 +2646,18 @@ func baseSpans(r Row) []Span {
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
 	case r.Bay != "" && r.Gone:
 		return []Span{{indent + "↳ " + r.bayText() + " (gone)", "dim"}}
-	case r.Bay != "" && r.Waiting:
-		return []Span{{indent, ""}, {WaitingMark, "waiting"}, {" " + r.bayText(), "bay"}}
-	case r.Bay != "":
+	case r.Bay != "" && r.Mark == MarkNoBay:
 		return []Span{{indent + "↳ " + r.bayText(), "bay"}}
+	case r.Bay != "":
+		symbol, style := r.Mark.Symbol()
+		return append([]Span{{indent + "↳ ", "bay"}, {symbol, style}, {" " + r.bayText(), "bay"}}, marks...)
 	case r.Area:
 		fold := FoldOpen
 		if r.Folded {
 			fold = FoldFolded
 		}
 		if r.Closed {
-			return append([]Span{{indent + fold + " " + r.Name, "closed"}}, closedTail(r)...)
+			return append(append([]Span{{indent + fold + " " + r.Name, "closed"}}, remindSpans(r)...), closedTail(r)...)
 		}
 		if r.Half {
 			spans := []Span{{indent + fold + " " + r.Name, "closed"}}
@@ -2649,7 +2679,7 @@ func baseSpans(r Row) []Span {
 	case r.Half:
 		return append(halfSpans(r, indent), marks...)
 	case r.Closed:
-		return append([]Span{{indent, ""}, {ClosedMark + " ", "dim"}, {r.Name, "closed"}}, closedTail(r)...)
+		return append(append([]Span{{indent, ""}, {ClosedMark + " ", "dim"}, {r.Name, "closed"}}, remindSpans(r)...), closedTail(r)...)
 	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
@@ -2673,21 +2703,26 @@ const (
 )
 
 // The marks after an area's name for the goals it holds: how many front
-// goals it holds when they are over FrontLimit, then its ideas and paused
-// items, and how many of those are due for review.
+// goals it holds when they are over FrontLimit, how many are built and wait
+// for the area to review and merge them, then its ideas and paused items,
+// and how many of those are due for review.
 const (
+	LandMark   = "↑"
 	IdeaMark   = "◇"
 	PausedMark = "□"
 	DueMark    = "↻"
 )
 
-// loadSpans draws an area's load: 9/7 when it holds nine front goals, then
-// ◇3 for three ideas, □2 for two paused items, and ↻1 for one of them due
-// for review.
+// loadSpans draws an area's load: 9/7 when it holds nine front goals, ↑2
+// for two goals built and waiting for the area's review, then ◇3 for three
+// ideas, □2 for two paused items, and ↻1 for one of them due for review.
 func loadSpans(l AreaLoad) []Span {
 	var spans []Span
 	if l.Over() {
 		spans = append(spans, Span{fmt.Sprintf(" %d/%d", l.Front, FrontLimit), "blocking"})
+	}
+	if l.Review > 0 {
+		spans = append(spans, Span{fmt.Sprintf(" %s%d", LandMark, l.Review), "question"})
 	}
 	if l.Ideas > 0 {
 		spans = append(spans, Span{fmt.Sprintf(" %s%d", IdeaMark, l.Ideas), "dim"})
@@ -2712,6 +2747,15 @@ func halfSpans(r Row, indent string) []Span {
 	return []Span{{indent, ""}, mark, {" " + r.Name, "closed"}, {"  " + r.Note, "dim"}}
 }
 
+// remindSpans draws the row's reminder, ↺ and how long the conversation
+// has waited, when it has one.
+func remindSpans(r Row) []Span {
+	if r.Remind == 0 {
+		return nil
+	}
+	return []Span{{" " + RemindMark + r.Wait, RemindStyle(r.Remind)}}
+}
+
 // closedTail draws when and how a closed row's item was closed.
 func closedTail(r Row) []Span {
 	spans := []Span{{"  " + r.Note, "dim"}}
@@ -2734,9 +2778,9 @@ func (r Row) bayText() string {
 	return label
 }
 
-// WaitingMark is the mark of an item that needs the person. It is also
-// drawn in place of a bay's ↳ while the bay waits for the person, and
-// before the number of items that need the person after an area's name.
+// WaitingMark is the mark of an item that needs the person, and of a
+// bay's row while the bay needs the person. It is also drawn before the
+// number of items that need the person after an area's name.
 const WaitingMark = "▶"
 
 // legendEntry is one line of the legend: a mark and what it means.
@@ -2785,6 +2829,7 @@ func OtherLegend() []Line {
 		entry(Span{"› hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
 		entry(Span{"(paused)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"⌄ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
+		entry(Span{"⌄ area " + LandMark + "2", "question"}, "two built, waiting for the area to land them"),
 		entry(Span{"⌄ area " + IdeaMark + "3 " + PausedMark + "2", "dim"}, "three ideas and two paused items in it"),
 		entry(Span{"⌄ area " + DueMark + "2", "question"}, "two of them are due for review; see s"),
 		entry(Span{ClosingMark + " item  3 files", "dim"}, "closing: closed, and a bay is left; why"),
@@ -2799,8 +2844,9 @@ func OtherLegend() []Line {
 		entry(Span{"", ""}, "after it are the area's own"),
 		entry(Span{"⌄ area ●", "dim"}, "nothing in it needs you; its strongest"),
 		entry(Span{"", ""}, "mark: ● before "+OutsideMark+" before ✓"),
-		entry(Span{"↳ dock/bay", "bay"}, "one bay of an item that has several"),
-		entry(Span{WaitingMark + " dock/bay", "waiting"}, "that bay waits for you"),
+		entry(Span{"↳ ● dock/bay", "bay"}, "one bay of an item that has several, with"),
+		entry(Span{"", ""}, "its own mark"),
+		entry(Span{"↳ " + WaitingMark + " dock/bay ?1", "waiting"}, "that bay needs you; it asked a question"),
 		entry(Span{"◆ " + deskLabel, "desk"}, "the agent session for the whole tree"),
 		entry(Span{AlertMark + "1", "blocking"}, "on the desk and at the foot: an alert about"),
 		entry(Span{"", ""}, "the whole tree, such as a failing main"),

@@ -33,19 +33,14 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
+	"github.com/commonfabric/bay/internal/running"
 )
 
 // ansiRE matches ANSI escape sequences: CSI sequences, OSC sequences, and simple escapes.
 var ansiRE = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]|\x1b\].*?\x07|\x1b[^[\]]`)
 
 const (
-	// waitingOption is the tmux user option set on windows where an agent is waiting.
-	waitingOption = "@bay-waiting"
-
-	// highlightStyle is the tmux window-status-style applied to waiting windows.
-	highlightStyle = "fg=red,bg=colour238,bold"
-
 	// captureLinesCount is how many lines to capture from each pane.
 	captureLinesCount = 20
 
@@ -57,6 +52,11 @@ const (
 	// dispatch rounds (~5 minutes at the default interval). See
 	// docs/design/auto-descriptions.md.
 	DescribeCheckCycles = 100
+
+	// RunningCheckCycles is how many check cycles between checks of
+	// whether the list of what runs in each pane is due (~1 minute at the
+	// default interval).
+	RunningCheckCycles = 20
 
 	// describeMinInterval is the base cadence for re-describing a bay: the
 	// floor when the user has touched it since the last run, and the
@@ -84,12 +84,23 @@ const (
 // Monitor watches agent panes for input prompts and highlights their tmux windows.
 // It also periodically detects PR numbers for bays with branches.
 type Monitor struct {
-	tmux         tmux.Interface
+	host         panes.Host
 	git          git.Interface
 	manifestPath string
 	patternsPath string
 	pidPath      string
 	intervalSecs int
+	// configFile is the config file that Start passes to the monitor it
+	// starts. Empty starts it without --config.
+	configFile string
+	// noServerSince is when tmux first reported no server in the current
+	// run of such reports. Zero while the server runs.
+	noServerSince time.Time
+	// noSessionsSince is when no recorded dock was first found to have its
+	// tmux session, in the current run of such checks. Zero while one has.
+	noSessionsSince time.Time
+	// sessionsCheckedAt is when the docks' sessions were last looked for.
+	sessionsCheckedAt time.Time
 
 	runtimeStatusPath string
 	runtimeVersion    string
@@ -117,6 +128,16 @@ type Monitor struct {
 	// being closed, and the lock let go, when it is garbage collected.
 	lock *os.File
 
+	// carryOnProblem is the last error of finishing carry-ons that was
+	// written to the log.
+	carryOnProblem string
+	// carryOnTried is when a carry-on was last started for each stopped
+	// pane, keyed by the pane and its notice.
+	carryOnTried map[string]time.Time
+	// carryOnHeld is why stopped panes were last not carried on, as it was
+	// written to the log.
+	carryOnHeld string
+
 	// tracked records which windows currently carry the monitor's red
 	// window-status-style, so we skip re-applying the style and know which
 	// windows to clear when their prompt goes away. It does NOT gate the
@@ -126,7 +147,7 @@ type Monitor struct {
 	// owners has, for each tracked window, the owner it was marked as a
 	// window of. The mark is cleared only while the window is still that
 	// owner's.
-	owners map[string]tmux.Owner
+	owners map[string]panes.Owner
 
 	// cycle counts check cycles for cadence-gated operations.
 	cycle int
@@ -140,21 +161,21 @@ type Monitor struct {
 }
 
 // New creates a new Monitor without git support (PR detection disabled).
-func New(t tmux.Interface, manifestPath, patternsPath, pidPath string, intervalSecs int) *Monitor {
+func New(h panes.Host, manifestPath, patternsPath, pidPath string, intervalSecs int) *Monitor {
 	return &Monitor{
-		tmux:         t,
+		host:         h,
 		manifestPath: manifestPath,
 		patternsPath: patternsPath,
 		pidPath:      pidPath,
 		intervalSecs: intervalSecs,
 		tracked:      make(map[string]bool),
-		owners:       make(map[string]tmux.Owner),
+		owners:       make(map[string]panes.Owner),
 	}
 }
 
 // NewWithGit creates a Monitor with git support for background PR detection.
-func NewWithGit(t tmux.Interface, g git.Interface, manifestPath, patternsPath, pidPath string, intervalSecs int) *Monitor {
-	m := New(t, manifestPath, patternsPath, pidPath, intervalSecs)
+func NewWithGit(h panes.Host, g git.Interface, manifestPath, patternsPath, pidPath string, intervalSecs int) *Monitor {
+	m := New(h, manifestPath, patternsPath, pidPath, intervalSecs)
 	m.git = g
 	return m
 }
@@ -209,21 +230,161 @@ func (m *Monitor) logCleanupProblem() {
 	fmt.Fprintf(w, "%s cleanup: %s\n", time.Now().Format(time.RFC3339), problem)
 }
 
+// logChange writes err to the log under the name what when it differs from
+// last, which it sets.
+func (m *Monitor) logChange(last *string, what string, err error) {
+	problem := ""
+	if err != nil {
+		problem = strings.ReplaceAll(err.Error(), "\n", "; ")
+	}
+	if problem == *last {
+		return
+	}
+	*last = problem
+	if problem == "" {
+		problem = "works again"
+	}
+	w := m.log
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, "%s %s: %s\n", time.Now().Format(time.RFC3339), what, problem)
+}
+
+// SetConfigFile sets the config file that Start passes to the monitor it
+// starts with --config.
+func (m *Monitor) SetConfigFile(path string) { m.configFile = path }
+
+// NoServerLimit is how long tmux must go on reporting no server before
+// Run returns. The next bay command that starts the monitor starts it
+// again.
+var NoServerLimit = 2 * time.Minute
+
+// ErrNoServer is returned by Run when tmux has reported no server for
+// NoServerLimit.
+var ErrNoServer = errors.New("the tmux server is gone")
+
+// serverGone reports whether tmux has reported no server at every check
+// since at least NoServerLimit before now. A check that tmux answers with
+// another error neither starts nor ends that time.
+func (m *Monitor) serverGone(now time.Time) bool {
+	running, err := m.host.Running()
+	if err != nil {
+		return false
+	}
+	if running {
+		m.noServerSince = time.Time{}
+		return false
+	}
+	if m.noServerSince.IsZero() {
+		m.noServerSince = now
+	}
+	return now.Sub(m.noServerSince) >= NoServerLimit
+}
+
+// NoSessionsLimit is how long no recorded dock may have its tmux session
+// before Run returns.
+var NoSessionsLimit = 10 * time.Minute
+
+// sessionsCheckInterval is the least time between two looks for the docks'
+// sessions.
+const sessionsCheckInterval = time.Minute
+
+// ErrNoSessions is returned by Run when no recorded dock has had its tmux
+// session for NoSessionsLimit.
+var ErrNoSessions = errors.New("no dock has a tmux session")
+
+// ErrDataFolderGone is returned by Run when bay's data folder was removed
+// or replaced.
+var ErrDataFolderGone = errors.New("bay's data folder is gone")
+
+// EndedItself reports whether err is one that Run returns when the monitor
+// has nothing left to watch.
+func EndedItself(err error) bool {
+	return errors.Is(err, ErrNoServer) || errors.Is(err, ErrNoSessions) || errors.Is(err, ErrDataFolderGone)
+}
+
+// sessionsGone reports whether no recorded dock has had its tmux session at
+// every check since at least NoSessionsLimit before now. A check that the
+// manifest or tmux does not answer neither starts nor ends that time.
+func (m *Monitor) sessionsGone(now time.Time) bool {
+	if m.manifestPath == "" || now.Sub(m.sessionsCheckedAt) < sessionsCheckInterval {
+		return false
+	}
+	m.sessionsCheckedAt = now
+	mf, err := manifest.Load(m.manifestPath)
+	if err != nil {
+		return false
+	}
+	unanswered := false
+	for i := range mf.Docks {
+		runs, err := engine.DockSessionRuns(m.host, &mf.Docks[i])
+		if runs {
+			m.noSessionsSince = time.Time{}
+			return false
+		}
+		unanswered = unanswered || err != nil
+	}
+	// has-session fails in the same way for a missing session and for a
+	// server that cannot be reached, so the server is asked too.
+	if running, err := m.host.Running(); unanswered || err != nil || !running {
+		return false
+	}
+	if m.noSessionsSince.IsZero() {
+		m.noSessionsSince = now
+	}
+	return now.Sub(m.noSessionsSince) >= NoSessionsLimit
+}
+
+// dataFolder is the folder that has the PID file and the lock.
+func (m *Monitor) dataFolder() string { return filepath.Dir(m.pidPath) }
+
+// dataFolderGone reports whether the data folder does not exist, or is
+// another folder than started, which is what it was when Run began. An
+// error other than that it does not exist is not taken to mean either.
+func (m *Monitor) dataFolderGone(started os.FileInfo) bool {
+	if m.pidPath == "" {
+		return false
+	}
+	info, err := os.Stat(m.dataFolder())
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return started != nil && !os.SameFile(started, info)
+}
+
+// nothingToWatch returns why the monitor ends itself now, or nil.
+func (m *Monitor) nothingToWatch(folder os.FileInfo, now time.Time) error {
+	switch {
+	case m.dataFolderGone(folder):
+		return ErrDataFolderGone
+	case m.serverGone(now):
+		return ErrNoServer
+	case m.sessionsGone(now):
+		return ErrNoSessions
+	}
+	return nil
+}
+
 // SetRuntimeStatus enables monitor-owned runtime metadata.
 func (m *Monitor) SetRuntimeStatus(path, version string) {
 	m.runtimeStatusPath = path
 	m.runtimeVersion = version
 }
 
-// Run is the main loop. It periodically checks all windows and exits when
-// ctx is cancelled. A cleanup that runs then begins no further bay, and
-// Run returns once it has finished. The
-// runtime status file is removed only while it names this process.
+// Run is the main loop. It periodically checks all windows. It returns
+// when ctx is cancelled. It returns ErrNoServer once tmux has reported no
+// server for NoServerLimit, ErrNoSessions once no recorded dock has had its
+// tmux session for NoSessionsLimit, and ErrDataFolderGone once the data
+// folder was removed or replaced. In each case a cleanup that runs begins no
+// further bay, and Run returns once it has finished. The runtime status
+// file is removed only while it names this process.
 func (m *Monitor) Run(ctx context.Context) error {
 	if m.runtimeStatusPath != "" {
 		defer m.removeOwnRuntimeStatus()
 	}
 	defer m.cleanups.Wait()
+	folder, _ := os.Stat(m.dataFolder())
 	// Resolve and stash the executable path once. Record the mtime
 	// baseline before the loop so a replacement landing during the
 	// first interval isn't silently adopted as the new baseline.
@@ -242,6 +403,10 @@ func (m *Monitor) Run(ctx context.Context) error {
 			m.stopping.Store(true)
 			return ctx.Err()
 		case <-ticker.C:
+			if err := m.nothingToWatch(folder, time.Now()); err != nil {
+				m.stopping.Store(true)
+				return err
+			}
 			// If the bay binary has been replaced, exec the new one
 			// in place. syscall.Exec preserves the PID and falls
 			// through on failure (ENOENT mid-swap, etc.) so the next
@@ -351,6 +516,7 @@ func (m *Monitor) CheckOnce() error {
 	if m.engine != nil {
 		m.engine.SyncAll()
 		m.logCleanupProblem()
+		m.logChange(&m.carryOnProblem, "carry-on", m.engine.FinishCarryOns())
 	}
 	_ = m.prunePrepareLogsIfDue(time.Now())
 
@@ -372,7 +538,7 @@ func (m *Monitor) CheckOnce() error {
 		// The recorded window IDs are of the dock's windows only while
 		// its session is the one they were recorded in. Otherwise they
 		// may name windows of other bays, which are not read or marked.
-		held := engine.SessionHolds(m.tmux, dock)
+		held := engine.SessionHolds(m.host, dock)
 		for j := range dock.Bays {
 			bay := &dock.Bays[j]
 			owner := engine.OwnerOfBay(dock, bay)
@@ -421,6 +587,11 @@ func (m *Monitor) CheckOnce() error {
 		}
 	}
 
+	if m.engine != nil && m.cycle%RunningCheckCycles == 0 {
+		m.dispatchRunningIfDue(time.Now())
+		m.dispatchCarryOnIfDue(time.Now())
+	}
+
 	// Auto-description dispatch (detached workers; reads mf, never
 	// mutates it here — the workers update the manifest themselves).
 	// Reload config first so enabling the backstop (e.g. via `bay setup`)
@@ -432,6 +603,48 @@ func (m *Monitor) CheckOnce() error {
 	}
 
 	return nil
+}
+
+// dispatchRunningIfDue starts a save of the list of what runs in each pane
+// when the newest saved list is running.Interval old.
+func (m *Monitor) dispatchRunningIfDue(now time.Time) {
+	if m.manifestPath == "" {
+		return
+	}
+	if running.Due(filepath.Dir(m.manifestPath), now, running.Interval) {
+		_ = m.engine.DispatchRunningWorker()
+	}
+}
+
+// carryOnRetry is how long after a carry-on of a stopped pane was started
+// the next is, when the pane is still stopped: another login may have quota
+// again by then.
+const carryOnRetry = 10 * time.Minute
+
+// dispatchCarryOnIfDue starts a carry-on of the Claude panes that are
+// stopped at a usage limit, when one is due.
+func (m *Monitor) dispatchCarryOnIfDue(now time.Time) {
+	panes, err := m.engine.StoppedPanes(now)
+	if m.carryOnDue(panes, now) {
+		err = errors.Join(err, m.engine.DispatchCarryOnWorker())
+	}
+	m.logChange(&m.carryOnHeld, "automatic carry-on", err)
+}
+
+// carryOnDue reports whether a carry-on of one of panes was not started in
+// the last carryOnRetry, and notes the ones that now are.
+func (m *Monitor) carryOnDue(panes []engine.StoppedPane, now time.Time) bool {
+	tried, due := map[string]time.Time{}, false
+	for _, p := range panes {
+		key := fmt.Sprintf("%s/%s:%s@%d", p.Dock, p.Bay, p.Surface, p.Notice.Unix())
+		at, ok := m.carryOnTried[key]
+		if !ok || now.Sub(at) >= carryOnRetry {
+			at, due = now, true
+		}
+		tried[key] = at
+	}
+	m.carryOnTried = tried
+	return due
 }
 
 // dispatchBackupIfDue starts a copy of bay's state when a repository is
@@ -714,13 +927,13 @@ func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
 		return false
 	}
 
-	panes, err := m.tmux.ListPanes(windowID)
+	list, err := m.host.ListPanes(windowID)
 	if err != nil {
 		return false
 	}
 
-	for _, pane := range panes {
-		content, err := m.tmux.CapturePane(pane.ID, captureLinesCount)
+	for _, pane := range list {
+		content, err := m.host.Read(pane.ID, captureLinesCount)
 		if err != nil {
 			continue
 		}
@@ -747,15 +960,15 @@ func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
 //
 // Each option is set by a tmux command that checks the window is still the
 // owner's. A window that is not is forgotten.
-func (m *Monitor) setHighlight(owner tmux.Owner, windowID string) error {
-	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, waitingOption, "1"); !ok {
+func (m *Monitor) setHighlight(owner panes.Owner, windowID string) error {
+	if ok, err := m.host.SetTabMarkerOf(owner, windowID, panes.WaitingMarker, "1"); !ok {
 		m.forget(windowID)
 		return notOwnerIsNil(err)
 	}
 	if m.tracked[windowID] {
 		return nil // style already applied
 	}
-	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, "window-status-style", highlightStyle); !ok {
+	if ok, err := m.host.HighlightTabOf(owner, windowID, true); !ok {
 		return notOwnerIsNil(err)
 	}
 	m.tracked[windowID] = true
@@ -770,22 +983,22 @@ func (m *Monitor) forget(windowID string) {
 }
 
 func notOwnerIsNil(err error) error {
-	if errors.Is(err, tmux.ErrNotOwner) {
+	if errors.Is(err, panes.ErrNotOwner) {
 		return nil
 	}
 	return err
 }
 
 // clearHighlight removes the waiting flag and resets the window style.
-func (m *Monitor) clearHighlight(owner tmux.Owner, windowID string) error {
+func (m *Monitor) clearHighlight(owner panes.Owner, windowID string) error {
 	if !m.tracked[windowID] {
 		return nil // not highlighted
 	}
-	if ok, err := m.tmux.SetWindowOptionOf(owner, windowID, waitingOption, "0"); !ok {
+	if ok, err := m.host.SetTabMarkerOf(owner, windowID, panes.WaitingMarker, "0"); !ok {
 		m.forget(windowID)
 		return notOwnerIsNil(err)
 	}
-	if ok, err := m.tmux.UnsetWindowOptionOf(owner, windowID, "window-status-style"); !ok {
+	if ok, err := m.host.HighlightTabOf(owner, windowID, false); !ok {
 		m.forget(windowID)
 		return notOwnerIsNil(err)
 	}
@@ -807,7 +1020,17 @@ func (m *Monitor) Start() error {
 	if err != nil {
 		return fmt.Errorf("finding executable: %w", err)
 	}
-	return startDetached(exe, []string{exe, "monitor", "run"}, m.LogPath())
+	return startDetached(exe, m.RunArgs(exe), m.LogPath())
+}
+
+// RunArgs is the argument list, program first, of the monitor that Start
+// starts.
+func (m *Monitor) RunArgs(exe string) []string {
+	argv := []string{exe}
+	if m.configFile != "" {
+		argv = append(argv, "--config", m.configFile)
+	}
+	return append(argv, "monitor", "run")
 }
 
 // executable locates the bay binary that Start runs.

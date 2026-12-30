@@ -62,7 +62,7 @@ func newTopNewSurfaceCmd(spec topNewCmdSpec) *cobra.Command {
 
 // accountFlagUsage describes the --account flag of the commands that start
 // an agent.
-const accountFlagUsage = "login the agent starts under, from the config's [accounts] (default: the program's own)"
+const accountFlagUsage = "login the agent starts under, from the config's [accounts], or \"default\" for the program's own (default: bay chooses)"
 
 // shellSurfaceOpts builds surfaceNewOpts for shell-creation commands. Shared
 // by `bay surface new shell` and the top-level `bay shell` shortcut.

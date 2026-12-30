@@ -2,24 +2,30 @@ package cli
 
 import (
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
 )
 
-// dockTmux answers CurrentSession with the dock that owns the current
-// window. A bay's window can be shown in a tmux session that is not its
-// dock, as the docket view does by linking the window into its own
-// session. Commands run from such a session act on the window's dock.
-type dockTmux struct {
-	tmuxpkg.Interface
+// newHost returns the pane layer of this computer.
+func newHost() panes.Host {
+	return panes.Tmux(tmuxpkg.NewReal())
+}
+
+// dockPanes answers CurrentGroup with the dock that owns the current tab.
+// A bay's tab can be shown in a group that is not its dock, as the docket
+// view does by linking the window into its own tmux session. Commands run
+// from such a group act on the tab's dock.
+type dockPanes struct {
+	panes.Host
 	manifestFile string
 }
 
-func (d dockTmux) CurrentSession() (string, error) {
-	session, err := d.Interface.CurrentSession()
+func (d dockPanes) CurrentGroup() (string, error) {
+	session, err := d.Host.CurrentGroup()
 	if err != nil {
 		return session, err
 	}
-	windowID, err := d.Interface.CurrentWindowID()
+	windowID, err := d.Host.CurrentTab()
 	if err != nil || windowID == "" {
 		return session, nil
 	}

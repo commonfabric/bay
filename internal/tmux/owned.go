@@ -200,12 +200,12 @@ func (r *Real) KillPaneOf(o Owner, windowID string, paneID string) (bool, error)
 	return ranOwned(err)
 }
 
-func (r *Real) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error) {
+func (r *Real) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before, background bool) (string, error) {
 	target, ok := splitTargetOf(o, windowID, paneID)
 	if !ok {
 		return "", fmt.Errorf("no pane %q in window %q", paneID, windowID)
 	}
-	return runOwned(o, o.witnesses(windowID, paneID), splitWindowArgs(target, dir, cwd, before)...)
+	return runOwned(o, o.witnesses(windowID, paneID), splitWindowArgs(target, dir, cwd, before, background)...)
 }
 
 // KillSessionOf kills the windows one at a time, as KillSession does. One

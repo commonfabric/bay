@@ -352,7 +352,7 @@ func TestARowSaysWhenItsBayIsGone(t *testing.T) {
 	}
 	all := strings.Join(text, "\n")
 	// restart has the one bay loom/b7; sidebar has bay/b8 and loom/b19.
-	for _, want := range []string{"▶ restart ?1! (bay gone)", "↳ loom/b19 (gone)", "↳ bay/b8"} {
+	for _, want := range []string{"▶ restart ?1! (bay gone)", "↳ loom/b19 (gone)", "↳ ● bay/b8"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in:\n%s", want, all)
 		}
@@ -487,7 +487,7 @@ func TestRenderKeepsTheCursorInViewAndClipsLongLines(t *testing.T) {
 	if len(lines) != 4 {
 		t.Fatalf("%d lines", len(lines))
 	}
-	if !strings.Contains(lines[cursor], "↳ loom") {
+	if !strings.Contains(lines[cursor], "↳ ○ loo") {
 		t.Errorf("cursor line = %q", lines[cursor])
 	}
 	for _, line := range lines {
@@ -1722,7 +1722,7 @@ func TestAWaitingBayMarksItsRowItsItemAndItsArea(t *testing.T) {
 	}
 	for _, r := range s.Rows() {
 		text := Line{Spans: rowSpans(r)}.String()
-		want := map[string]string{"sidebar": "▶ sidebar", "sidebar loom/b19": "▶ loom/b19", "sidebar bay/b8": "↳ bay/b8",
+		want := map[string]string{"sidebar": "▶ sidebar", "sidebar loom/b19": "↳ ▶ loom/b19", "sidebar bay/b8": "↳ ● bay/b8",
 			"tooling": "⌄ tooling ▶1"}[r.Name]
 		if want != "" && !strings.Contains(text, want) {
 			t.Errorf("row %s drawn as %q, want %q", r.Name, text, want)
@@ -1816,6 +1816,29 @@ bind-key    -T copy-mode    q                    send-keys -X cancel`
 	}
 }
 
+func TestTheRightPaneGetsTheRootTablesMouseKeys(t *testing.T) {
+	listing := `bind-key  -T root MouseDown1Pane            select-pane -t = \; send-keys -M
+bind-key  -T root MouseDown1Status          switch-client -t =
+bind-key  -T root MouseDrag1Pane            if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -M }
+bind-key  -T root WheelUpPane               if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }
+bind-key  -T root DoubleClick1Pane          select-pane -t = \; copy-mode -H
+bind-key  -T root M-MouseDown3StatusLeft    display-menu -T "x" Detach d { detach-client } "New Window" w { new-window }
+bind-key  -T root C-MouseDown1Pane          swap-pane -s @
+bind-key  -T root M-h                       select-pane -L
+bind-key  -T prefix MouseDown1Pane          select-pane`
+	got := strings.Split(strings.TrimSpace(auxMouseBindings(listing)), "\n")
+	want := []string{
+		`bind-key  -T docket-aux MouseDown1Pane            select-pane -t = \; send-keys -M`,
+		`bind-key  -T docket-aux MouseDrag1Pane            if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -M }`,
+		`bind-key  -T docket-aux WheelUpPane               if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }`,
+		`bind-key  -T docket-aux DoubleClick1Pane          select-pane -t = \; copy-mode -H`,
+		"bind-key  -T docket-aux C-MouseDown1Pane          swap-pane -s @",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s", strings.Join(got, "\n"))
+	}
+}
+
 func TestSetupGivesTheRightPaneItsOwnPrefix(t *testing.T) {
 	f := &fakeTmux{exists: map[string]bool{}, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
@@ -1827,6 +1850,7 @@ func TestSetupGivesTheRightPaneItsOwnPrefix(t *testing.T) {
 		"set-option -t =_docket-aux: prefix None",
 		"set-option -t =_docket-aux: prefix2 None",
 		"list-keys -T prefix",
+		"list-keys -T root",
 		"unbind-key -q -a -T docket-aux",
 		"unbind-key -q -a -T docket-aux-prefix",
 		"source-file ",
@@ -2970,7 +2994,7 @@ func TestPageViewHasNoKeyToMessageASession(t *testing.T) {
 
 func TestUnhandledReports(t *testing.T) {
 	dir := t.TempDir()
-	if n, err := UnhandledReports(dir, "tooling"); n != 0 || err != nil {
+	if n, err := UnhandledReports(dir, Item{Name: "tooling"}); n != 0 || err != nil {
 		t.Errorf("no file: %d, %v", n, err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "items", "tooling"), 0o755); err != nil {
@@ -2987,7 +3011,51 @@ not json
 	if err := os.WriteFile(filepath.Join(dir, "items", "tooling", "reports.jsonl"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := UnhandledReports(dir, "tooling"); n != 2 || err != nil {
+	if n, err := UnhandledReports(dir, Item{Name: "tooling"}); n != 2 || err != nil {
 		t.Errorf("got %d, %v; want 2", n, err)
+	}
+}
+
+func TestUnhandledReportsCountsReportsKeptInTheSendingItem(t *testing.T) {
+	dir := t.TempDir()
+	write := func(folder, file, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "items", folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "items", folder, file), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	area := Item{ID: "aaaa", Name: "tooling", Kind: "area", Folder: "aaaa"}
+	other := Item{ID: "dddd", Name: "other", Kind: "area", Folder: "dddd"}
+	// The area's own list: a report from before, handled; one not handled;
+	// a handled line before its report, which does not count; and the
+	// handling of alpha r1.
+	write("aaaa", "reports.jsonl", `{"event": "report", "id": "r1", "at": 1, "text": "a"}
+{"event": "handled", "id": "r1", "at": 2, "text": "done"}
+{"event": "report", "id": "r2", "at": 1, "text": "b"}
+{"event": "handled", "id": "r3", "at": 2, "text": "early"}
+{"event": "report", "id": "r3", "at": 3, "text": "c"}
+{"event": "handled", "id": "r1", "item": "bbbb", "at": 4, "text": "done"}
+`)
+	write("bbbb", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "x"}
+{"event": "report", "id": "r2", "to": "aaaa", "at": 3, "text": "y"}
+{"event": "report", "id": "r3", "to": "dddd", "at": 3, "text": "elsewhere"}
+`)
+	write("cccc", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "z"}
+not json
+{"event": "report", "id": "x2", "to": "aaaa", "at": 3, "text": "not a report number"}
+`)
+	// An item whose item.json cannot be read still sent its reports.
+	write("eeee", "item.json", "{")
+	write("eeee", "sent-reports.jsonl", `{"event": "report", "id": "r1", "to": "aaaa", "at": 3, "text": "w"}
+`)
+	// r2, r3, alpha r2, beta r1 and eeee r1.
+	if n, err := UnhandledReports(dir, area); n != 5 || err != nil {
+		t.Errorf("got %d, %v; want 5", n, err)
+	}
+	if n, err := UnhandledReports(dir, other); n != 1 || err != nil {
+		t.Errorf("other: got %d, %v; want 1", n, err)
 	}
 }

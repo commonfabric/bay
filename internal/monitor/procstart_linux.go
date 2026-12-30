@@ -14,8 +14,7 @@ import (
 const clockTicks = 100
 
 // processStart returns when the process pid started. An exec keeps it.
-// The boot time it is counted from is in whole seconds, so the result can
-// be up to a second early.
+// The result is accurate to a hundredth of a second.
 func processStart(pid int) (time.Time, error) {
 	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
@@ -43,20 +42,22 @@ func processStart(pid int) (time.Time, error) {
 	return boot.Add(time.Duration(ticks) * time.Second / clockTicks), nil
 }
 
-// bootTime reads when the system booted from /proc/stat.
+// bootTime returns when the system booted, as the current time less the
+// uptime in /proc/uptime. The uptime is in hundredths of a second and
+// counts from the same moment as a process's start time in /proc.
 func bootTime() (time.Time, error) {
-	data, err := os.ReadFile("/proc/stat")
+	data, err := os.ReadFile("/proc/uptime")
 	if err != nil {
 		return time.Time{}, err
 	}
-	for line := range strings.Lines(string(data)) {
-		if rest, ok := strings.CutPrefix(line, "btime "); ok {
-			secs, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
-			if err != nil {
-				return time.Time{}, err
-			}
-			return time.Unix(secs, 0), nil
-		}
+	now := time.Now()
+	fields := strings.Fields(string(data))
+	if len(fields) == 0 {
+		return time.Time{}, fmt.Errorf("/proc/uptime is empty")
 	}
-	return time.Time{}, fmt.Errorf("/proc/stat has no btime")
+	secs, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return now.Add(-time.Duration(secs * float64(time.Second))).Round(0), nil
 }

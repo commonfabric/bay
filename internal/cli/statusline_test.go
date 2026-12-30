@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/git"
@@ -215,6 +218,41 @@ func TestStatusLineOutput_NameRendersCanonicalLabel(t *testing.T) {
 		}
 		if got != tt.want {
 			t.Errorf("name(bay %d) = %q, want %q", tt.bayIdx, got, tt.want)
+		}
+	}
+}
+
+// TestStatusLineCommandWritesTextForTmux checks that the command prints a
+// label and a branch so that tmux draws them as they are.
+func TestStatusLineCommandWritesTextForTmux(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	path := bayPaths().ManifestFile
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := `{"version":7,"docks":[{"name":"labs","bays":[{"id":"b1","name":"auth","path":"/wt/#[fg=red]x",
+		"worktree":{"branch":"fix/#{session_name}","pr":"42"},
+		"surfaces":[{"id":1,"tmux":{"window_id":"@7"}}]}]}]}`
+	if err := os.WriteFile(path, []byte(m), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string]string{
+		"name":   "##[fg=red]x.auth",
+		"branch": "fix/####{session_name}",
+		"pr":     "####42",
+		"full":   "##[fg=red]x.auth fix/####{session_name} ####42",
+	} {
+		var out bytes.Buffer
+		cmd := newStatusLineCmd()
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{field, "--window", "@7"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != want {
+			t.Errorf("%s: printed %q, want %q", field, out.String(), want)
 		}
 	}
 }

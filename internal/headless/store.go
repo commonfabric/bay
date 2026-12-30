@@ -37,6 +37,8 @@ type Record struct {
 	Program        string     `json:"program"`
 	Role           string     `json:"role"`
 	Model          string     `json:"model,omitempty"`
+	Effort         string     `json:"effort,omitempty"`
+	Agent          string     `json:"agent,omitempty"`
 	Name           string     `json:"name,omitempty"`
 	Dock           string     `json:"dock"`
 	BayID          string     `json:"bay_id"`
@@ -73,6 +75,8 @@ type Implementation struct {
 	Submodules     []string    `json:"submodule_commits,omitempty"`
 	BringBackError string      `json:"bring_back_error,omitempty"`
 	InspectError   string      `json:"inspect_error,omitempty"`
+	RemovalBegun   bool        `json:"clone_removal_begun,omitempty"`
+	CloneRemoved   *time.Time  `json:"clone_removed,omitempty"`
 }
 
 func (r Record) ID() string   { return "r" + strconv.Itoa(r.Number) }

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,7 +14,8 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
+	"github.com/commonfabric/bay/internal/running"
 )
 
 // BayNewOptions are options for creating a new bay.
@@ -29,7 +31,7 @@ type BayNewOptions struct {
 	Branch       string // git branch to checkout (creates it if new)
 	Item         string // docket item the bay works on (optional)
 	Role         string // role within the item; empty = primary (requires Item)
-	Prompt       string // first instruction for a claude or codex agent (optional)
+	Prompt       string // first instruction for an agent that takes one (optional)
 	Background   bool   // keep the session's current window current
 }
 
@@ -98,12 +100,19 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 			return nil, err
 		}
 	}
-	if opts.Prompt != "" && !e.takesPrompt(agentName) {
-		return nil, fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agentName)
+	if opts.Prompt != "" {
+		if err := e.checkPrompt(agentName); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.checkAccount(agentName, opts.Account); err != nil {
 		return nil, err
 	}
+	lead := agentName
+	if opts.Account == "" && !opts.Shell {
+		agentName, opts.Account = e.chooseAgentAndAccount(dockName, agentName, opts.Agent != "" && !e.Config.OwnFallbacks(agentName), opts.Prompt != "")
+	}
+	lead = e.leadFor(lead, agentName)
 
 	if opts.Dir != "" {
 		// External bay.
@@ -199,9 +208,9 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	// Create tmux window and position it at the end of existing bay
 	// windows so new bays appear rightmost in the tab bar.
 	initialWindowLabel := BayCompactLabel(&manifest.Bay{ID: bayID, Name: displayName, Path: bayPath})
-	newWindow := e.Tmux.NewWindow
+	newWindow := e.Panes.OpenTab
 	if opts.Background {
-		newWindow = e.Tmux.NewWindowInBackground
+		newWindow = e.Panes.OpenTabInBackground
 	}
 	windowID, err := newWindow(dockName, initialWindowLabel, bayPath)
 	if err != nil {
@@ -218,7 +227,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if !sessionCreated {
 			e.keepSessionWithout(dockName, windowID)
 		}
-		_ = e.Tmux.KillWindow(windowID)
+		_ = e.Panes.CloseTab(windowID)
 		rollbackWorktree()
 	}
 
@@ -244,12 +253,13 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		surfaceName = "shell"
 	}
 
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, opts.Account, "", bayPath, agentArgs, launchArgs, opts.Prompt, false)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agentName, opts.Account, "", bayPath, agentArgs, launchArgs, e.WithHelpers(opts.Prompt, cmp.Or(lead, agentName)), false)
 	if err != nil {
 		rollbackWindow()
 		return nil, err
 	}
 	surface.Name = surfaceName
+	surface.Lead = lead
 	surface.Tmux.PaneID = tmuxPaneID
 	surface.Tmux.WindowID = windowID
 	surface.Tmux.LayoutGroup = 1
@@ -279,7 +289,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	}
 
 	var finalName string
-	if err := e.withManifest(func(m *manifest.Manifest) error {
+	if err := e.withDockAndItems(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -328,7 +338,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	}
 	if finalName != displayName {
 		finalWindowLabel := BayCompactLabel(&manifest.Bay{ID: bayID, Name: finalName, Path: bayPath})
-		_ = e.Tmux.RenameWindow(windowID, finalWindowLabel)
+		_ = e.Panes.RenameTab(windowID, finalWindowLabel)
 	}
 
 	addedDock, err := e.LoadManifest()
@@ -355,7 +365,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 				return addedBay, fmt.Errorf("bay created but branch creation failed: %w", err)
 			}
 		}
-		if err := e.withManifest(func(m *manifest.Manifest) error {
+		if err := e.withDock(dockName, func(m *manifest.Manifest) error {
 			dock := m.FindDock(dockName)
 			if dock == nil {
 				return fmt.Errorf("unknown dock %q", dockName)
@@ -411,7 +421,7 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 type closeBayResult struct {
 	windowIDs []string
 	// owner is the dock's session as it was recorded with windowIDs.
-	owner       tmux.Owner
+	owner       panes.Owner
 	dismissDock bool
 }
 
@@ -643,7 +653,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if dismissDock && !force {
 			return closeBayResult{}, lastHomeCloseError(dockName)
 		}
-		if err := e.withManifest(func(m *manifest.Manifest) error {
+		if err := e.withDock(dockName, func(m *manifest.Manifest) error {
 			dock := m.FindDock(dockName)
 			if dock == nil {
 				return fmt.Errorf("unknown dock %q", dockName)
@@ -670,6 +680,10 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 		forceRemoveWorktree = how.losesFiles
 	}
+
+	// The archive names the conversations that run in the bay's panes. They
+	// are read while its folder and windows are still there.
+	fresh := e.freshRunning()
 
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
@@ -734,10 +748,10 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
-	e.archive(dockName, bay)
+	e.archive(dockName, bay, fresh)
 
 	// Remove from manifest atomically in case another command updated the dock.
-	if err := e.withManifest(func(m *manifest.Manifest) error {
+	if err := e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -759,9 +773,14 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 // archive records a closed bay in the archive. A bay whose name the
 // archive already has, from an earlier bay of that name, gets a number.
 // The caller sets Kept and KeptHolds on a bay whose worktree it keeps.
-func (e *Engine) archive(dockName string, bay *manifest.Bay) {
-	if err := manifest.LockedUpdate(e.archivePath, func(archive *manifest.Manifest) error {
-		archiveDock := archive.FindDock(dockName)
+// fresh is a list of what runs in each pane, made while the bay's panes were
+// there, or nil.
+func (e *Engine) archive(dockName string, bay *manifest.Bay, fresh *running.List) {
+	var saved *running.List
+	if e.Running != nil {
+		saved = e.Running()
+	}
+	if err := manifest.UpdateDock(e.archivePath, dockName, func(archive *manifest.Manifest, archiveDock *manifest.Dock) (bool, error) {
 		if archiveDock == nil {
 			_ = archive.AddDock(manifest.Dock{Name: dockName})
 			archiveDock = archive.FindDock(dockName)
@@ -769,14 +788,13 @@ func (e *Engine) archive(dockName string, bay *manifest.Bay) {
 		archived := *bay
 		archived.Surfaces = slices.Clone(bay.Surfaces)
 		for i := range archived.Surfaces {
-			if s := &archived.Surfaces[i]; s.Session != nil {
-				s.Session = endedSession(s.Session)
-			}
+			s := &archived.Surfaces[i]
+			s.Conversation = closedConversation(fresh, saved, dockName, bay.ID, s)
 		}
 		for i := 2; archiveDock.FindBay(archived.Name) != nil; i++ {
 			archived.Name = fmt.Sprintf("%s-%d", bay.Name, i)
 		}
-		return archiveDock.AddBay(archived)
+		return true, archiveDock.AddBay(archived)
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "bay: %s:%s closed, but not recorded in the archive: %v\n", dockName, bay.ID, err)
 	}
@@ -983,7 +1001,7 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	if branch == "" {
 		// Already a clean base — but still drop a stale auto description so
 		// a reused detached bay doesn't keep advertising old work.
-		_ = e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+		_ = e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 			dock := m.FindDock(dockName)
 			if dock == nil {
 				return false, nil
@@ -1047,7 +1065,7 @@ func (e *Engine) BayTidy(dockName, bayID string) (TidyResult, error) {
 	//   - The branch metadata, but only on a successful delete: if the delete
 	//     failed, leaving it in place lets SyncAll retry the deletion rather
 	//     than orphaning a local branch whose name we'd otherwise forget.
-	_ = e.withManifest(func(m *manifest.Manifest) error {
+	_ = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return nil
@@ -1410,8 +1428,8 @@ func (e *Engine) bayCloseAll(dockName string, force, forceHomeDismiss, dryRun bo
 	}
 	flush()
 
-	currentWindowID, _ := e.Tmux.CurrentWindowID()
-	dismissOwner := map[string]tmux.Owner{}
+	currentWindowID, _ := e.Panes.CurrentTab()
+	dismissOwner := map[string]panes.Owner{}
 	for _, p := range pending {
 		if p.result.dismissDock {
 			dismissOwner[p.dock] = p.result.owner
@@ -1453,7 +1471,7 @@ func (e *Engine) BayUpdate(dockName, bayID string, branch, pr *string) error {
 	if manifest.IsReservedBayID(bayID) {
 		return fmt.Errorf("home is reserved; branch/PR metadata does not apply to the home pseudo-bay")
 	}
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -1496,7 +1514,7 @@ func (e *Engine) BayDescribe(dockName, bayID, desc string) error {
 	if err := ValidateDescription(desc); err != nil {
 		return err
 	}
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -1532,7 +1550,7 @@ func (e *Engine) BayRename(dockName, bayID, newName string) error {
 		return err
 	}
 
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -1588,7 +1606,7 @@ func (e *Engine) BayShow(dockName, bayID string) (*manifest.Bay, error) {
 // No-op when the PR is already populated or the branch is empty — those
 // states have no useful signal to act on.
 func (e *Engine) MarkPRCheckStale(dockName, bayID string) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, nil
@@ -1656,9 +1674,9 @@ func (e *Engine) ResolveSelf() (string, string, error) {
 		return "", "", err
 	}
 
-	currentSession, _ := e.Tmux.CurrentSession()
-	winID, tmuxErr := e.Tmux.CurrentWindowID()
-	paneID, _ := e.Tmux.CurrentPaneID()
+	currentSession, _ := e.Panes.CurrentGroup()
+	winID, tmuxErr := e.Panes.CurrentTab()
+	paneID, _ := e.Panes.CurrentPaneID()
 	if match, ok, err := currentTmuxHomeMatch(m, currentSession, winID, paneID); err != nil {
 		return "", "", err
 	} else if ok {
@@ -1907,7 +1925,7 @@ func bayWindowLabel(bay *manifest.Bay) string {
 //
 // When primaryLabel is empty and no compact label is available, falls back to
 // the bay's ID so the tab still has a stable label.
-func (e *Engine) updateWindowNames(owner tmux.Owner, bay *manifest.Bay, primaryLabel string) {
+func (e *Engine) updateWindowNames(owner panes.Owner, bay *manifest.Bay, primaryLabel string) {
 	if primaryLabel == "" {
 		primaryLabel = bayWindowLabel(bay)
 	}
@@ -1925,9 +1943,9 @@ func (e *Engine) updateWindowNames(owner tmux.Owner, bay *manifest.Bay, primaryL
 	for _, s := range bay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" && !seen[s.Tmux.WindowID] {
 			if s.Tmux.LayoutGroup <= 1 {
-				_, _ = e.Tmux.RenameWindowOf(owner, s.Tmux.WindowID, primaryLabel)
+				_, _ = e.Panes.RenameTabOf(owner, s.Tmux.WindowID, primaryLabel)
 			} else if surfName := firstInGroup[s.Tmux.LayoutGroup]; surfName != "" {
-				_, _ = e.Tmux.RenameWindowOf(owner, s.Tmux.WindowID, ":"+surfName)
+				_, _ = e.Panes.RenameTabOf(owner, s.Tmux.WindowID, ":"+surfName)
 			}
 			seen[s.Tmux.WindowID] = true
 		}
@@ -1960,11 +1978,11 @@ const (
 // when the user next attaches than clobber all names to 3 chars in CI / bay
 // invocations from outside tmux.
 func (e *Engine) refreshDockWindowNames(dock *manifest.Dock) {
-	clientWidth, err := e.Tmux.ClientWidth()
+	clientWidth, err := e.Panes.ScreenWidth()
 	truncate := err == nil && clientWidth > 0
 	maxLen := 0
 	if truncate {
-		reserved, rerr := e.Tmux.StatusReservedCells()
+		reserved, rerr := e.Panes.TabBarReserved()
 		if rerr != nil || reserved <= 0 {
 			reserved = tabStatusBarOverheadFallback
 		}
@@ -2059,7 +2077,7 @@ func TruncateTabName(s string, maxLen int) string {
 // that this bay is in active use, so its repo gets fetched on the next
 // merge-detection cycle.
 func (e *Engine) SetLastFocused(dockName, bayID string, surfaceID int) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -2193,9 +2211,9 @@ func (e *Engine) positionNewWindow(dockName, windowID, bayID string, background 
 	}
 
 	if afterID != "" && afterID != windowID {
-		move := e.Tmux.MoveWindowAfter
+		move := e.Panes.MoveTabAfter
 		if background {
-			move = e.Tmux.MoveWindowAfterInBackground
+			move = e.Panes.MoveTabAfterInBackground
 		}
 		_ = move(dockName, windowID, afterID)
 	}
@@ -2255,7 +2273,7 @@ func findBayByPath(dock *manifest.Dock, path string) *manifest.Bay {
 // markRemoving sets, or with 0 clears, the time at which the bay's worktree
 // removal began.
 func (e *Engine) markRemoving(dockName, bayID string, at int64) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, nil

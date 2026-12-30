@@ -11,6 +11,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/git"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -30,9 +31,26 @@ func TestStart(t *testing.T) {
 	}
 }
 
+func TestStartAntigravity(t *testing.T) {
+	f := newSpinoffFixture(t)
+	if err := f.start("search", "labs", "antigravity", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := "agy --prompt-interactive '" + strings.ReplaceAll(startPrompt("search"), "'", `'\''`) + "'"
+	var got string
+	for _, c := range f.tmux.Calls {
+		if c.Method == "RespawnPane" && len(c.Args) >= 3 {
+			got = c.Args[2]
+		}
+	}
+	if got != want {
+		t.Errorf("agent command = %q, want %q", got, want)
+	}
+}
+
 func TestStartShowChangesNothing(t *testing.T) {
 	f := newSpinoffFixture(t)
-	if err := f.show("search"); err != nil {
+	if err := f.show("search", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{startPrompt("search"), "bay start search", "the record of search"} {
@@ -81,7 +99,7 @@ func (d *duringLaunch) NewWindowInBackground(session, name, cwd string) (string,
 
 func TestOnlyOneOfTwoStartsOfAnItemAtOnceMakesABay(t *testing.T) {
 	f := newSpinoffFixture(t)
-	hook := &duringLaunch{Interface: f.eng.Tmux}
+	hook := &duringLaunch{Interface: tmuxOf(f.eng)}
 	ran := false
 	hook.then = func() {
 		ran = true
@@ -89,7 +107,7 @@ func TestOnlyOneOfTwoStartsOfAnItemAtOnceMakesABay(t *testing.T) {
 			t.Errorf("the start in between: %v", err)
 		}
 	}
-	f.eng.Tmux = hook
+	f.eng.Panes = panes.Tmux(hook)
 	err := f.start("search", "labs", "", "")
 	if !ran {
 		t.Fatal("the second start did not run")
@@ -435,7 +453,7 @@ func TestAFailedStartAndTheDocksSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			ws, _ := f.tmux.ListWindows("labs")
-			if err := f.tmux.SetWindowOption(ws[0].ID, "@bay-placeholder", "1"); err != nil {
+			if err := f.tmux.SetWindowOption(ws[0].ID, panes.PlaceholderMarker, "1"); err != nil {
 				t.Fatal(err)
 			}
 		}

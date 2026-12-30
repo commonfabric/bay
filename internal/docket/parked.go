@@ -76,16 +76,21 @@ func NearestArea(items map[string]Item, name string) string {
 
 // AreaLoad counts an area's open goals: the front goals directly beneath
 // it, and, of the goals whose nearest area it is, the ideas, the paused
-// items, and how many of those are due for review.
+// items, how many of those are due for review, and how many are built and
+// wait for the area to review and merge them.
 type AreaLoad struct {
-	Front, Ideas, Paused, Due int
+	Front, Ideas, Paused, Due, Review int
 }
 
 // Over reports whether the area holds more front goals than FrontLimit.
 func (l AreaLoad) Over() bool { return l.Front > FrontLimit }
 
+// ReviewState is the lifecycle state of a bay whose work is built and
+// waits for its area to review and merge it.
+const ReviewState = "review"
+
 // AreaLoads counts each area's open goals, by area name.
-func AreaLoads(items map[string]Item, now time.Time) map[string]AreaLoad {
+func AreaLoads(items map[string]Item, f Facts, now time.Time) map[string]AreaLoad {
 	loads := map[string]AreaLoad{}
 	for name, it := range items {
 		if it.Status != "open" || it.Kind == "area" || name == RootItem {
@@ -109,9 +114,37 @@ func AreaLoads(items map[string]Item, now time.Time) map[string]AreaLoad {
 		if it.InReview() && it.Due(now) {
 			l.Due++
 		}
+		if waitsToLand(it, f) {
+			l.Review++
+		}
 		loads[area] = l
 	}
 	return loads
+}
+
+// waitsToLand reports whether the item's work is built and waits for its
+// area: its primary bay, the first of its bays that exists, is in
+// ReviewState.
+func waitsToLand(it Item, f Facts) bool {
+	for _, ref := range it.BayRefs() {
+		if !f.Missing[ref] {
+			return f.States[ref] == ReviewState
+		}
+	}
+	return false
+}
+
+// WaitingToLand returns the names of the open goals whose nearest area is
+// area and whose work is built and waits for it, sorted.
+func WaitingToLand(items map[string]Item, f Facts, area string) []string {
+	var names []string
+	for name, it := range items {
+		if it.Status == "open" && it.Kind != "area" && waitsToLand(it, f) && NearestArea(items, name) == area {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // DueForReview returns the area's ideas and paused items that are due for

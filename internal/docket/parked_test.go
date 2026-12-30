@@ -42,7 +42,7 @@ func TestAreaLoadsCountTheGoalsWhoseNearestAreaItIs(t *testing.T) {
 	// toward the front limit, which counts the goals directly beneath it.
 	items["sub"] = Item{Name: "sub", Kind: "goal", Parent: ptr("export"), Status: "open", Level: LevelIdea}
 	items["deep"] = Item{Name: "deep", Kind: "goal", Parent: ptr("g0"), Status: "open", Level: "front"}
-	loads := AreaLoads(items, now)
+	loads := AreaLoads(items, Facts{}, now)
 	if got, want := loads["people"], (AreaLoad{Front: 1, Ideas: 3, Paused: 1, Due: 3}); got != want {
 		t.Errorf("people: %+v, want %+v", got, want)
 	}
@@ -265,5 +265,70 @@ func TestAPageRequestGivesUpALineBeingTypedInTheList(t *testing.T) {
 	}
 	if s.dropping || s.following != "" || s.closing != "sidebar" || s.pending != "x" {
 		t.Errorf("dropping %v, following %q, closing %q, pending %q", s.dropping, s.following, s.closing, s.pending)
+	}
+}
+
+// landingTree is parkedTree with goals whose bays are built and wait for
+// review: two in tooling, one of them under a goal, one closed, and one in
+// people whose first bay is gone and whose second waits.
+func landingTree(now time.Time) (map[string]Item, Facts) {
+	items := parkedTree(now)
+	set := func(name, bay string, extra ...string) {
+		it := items[name]
+		it.Sites = []Site{{"bay", bay}}
+		for _, b := range extra {
+			it.Sites = append(it.Sites, Site{"bay", b})
+		}
+		items[name] = it
+	}
+	set("g1", "bay/b41")
+	set("g2", "bay/b42")
+	items["deep"] = Item{Name: "deep", Kind: "goal", Parent: ptr("g0"), Status: "open", Level: "front",
+		Sites: []Site{{"bay", "bay/b43"}}}
+	items["shut"] = Item{Name: "shut", Kind: "goal", Parent: ptr("tooling"), Status: "closed",
+		Sites: []Site{{"bay", "bay/b44"}}}
+	set("export", "bay/b45", "bay/b46")
+	f := Facts{
+		States: map[string]string{"bay/b41": ReviewState, "bay/b42": "pr", "bay/b43": ReviewState,
+			"bay/b44": ReviewState, "bay/b45": "building", "bay/b46": ReviewState},
+		Missing: map[string]bool{"bay/b45": true},
+	}
+	return items, f
+}
+
+func TestAreaLoadsCountTheGoalsWaitingForTheAreasReview(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	items, f := landingTree(now)
+	loads := AreaLoads(items, f, now)
+	if got := loads["tooling"].Review; got != 2 {
+		t.Errorf("tooling waits on %d, want 2 (g1 and deep)", got)
+	}
+	if got := loads["people"].Review; got != 1 {
+		t.Errorf("people waits on %d, want 1 (export, by its first bay that exists)", got)
+	}
+	if got := strings.Join(WaitingToLand(items, f, "tooling"), ","); got != "deep,g1" {
+		t.Errorf("waiting to land in tooling: %s", got)
+	}
+	if got := Stand(items["g1"], f); got.Mark != MarkOutside {
+		t.Errorf("g1 marked %v, want waits on something outside", got.Mark)
+	}
+}
+
+func TestAnAreaRowAndPageShowTheGoalsWaitingForTheAreasReview(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	items, f := landingTree(now)
+	s := NewSidebar(items)
+	s.SetReminders(nil, now)
+	s.SetMissing(f.Missing)
+	s.SetStates(f.States)
+	if got := drawn(s)["tooling"]; !strings.Contains(got, " 9/7 "+LandMark+"2") {
+		t.Errorf("tooling drawn as %q, want the limit then %s2", got, LandMark)
+	}
+	page, err := StatusPage(PageSource{StateDir: t.TempDir(), Items: items, Facts: f, Now: now}, "tooling", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "2 goals built and waiting for this area to review and merge: deep and g1."; !strings.Contains(pageText(page), want) {
+		t.Errorf("page lacks %q:\n%s", want, pageText(page))
 	}
 }

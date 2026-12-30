@@ -2,8 +2,9 @@
 // windows where the work on them happens.
 //
 // Docket keeps one directory per item under its state directory, each
-// holding an item.json. This package reads those files and never writes
-// them.
+// holding an item.json. A directory is named by the item's fixed id, or,
+// in a store that keys items by name, by the item's name. This package
+// reads those files and never writes them.
 package docket
 
 import (
@@ -20,11 +21,13 @@ import (
 
 // Item is the part of a docket item that the sidebar shows.
 type Item struct {
+	ID        string     `json:"id"` // the item's fixed id, or "" in a store that keys items by name
 	Name      string     `json:"name"`
 	Title     string     `json:"title"`
 	Kind      string     `json:"kind"` // "area" or "goal"
 	Parent    *string    `json:"parent"`
 	Order     []string   `json:"order"`
+	Place     string     `json:"place"`  // the item's place among its siblings, sorted in byte order
 	Status    string     `json:"status"` // "open" or "closed"
 	Level     string     `json:"level"`  // "front", "paused", "idea", "back" or "shelved"
 	Work      string     `json:"work"`   // "running", "ready" or "held"
@@ -40,7 +43,8 @@ type Item struct {
 	ClosedAt  string     `json:"closed_at"` // when it was closed
 	ClosedBy  *ClosedBy  `json:"closed_by"` // who closed it, when docket recorded it
 	Links     []string   `json:"links"`
-	Aliases   []string   `json:"aliases"` // the item's old names; each still names it
+	Aliases   []string   `json:"aliases"`   // the item's old names; each still names it
+	PointsTo  []Pointer  `json:"points_to"` // the entries its Purpose, State, Handoff and open entries point to
 
 	// An idea or paused item is reviewed in turn. Parked is when it took
 	// that level; Reviewed is its last review, or nil; Kept counts the
@@ -55,6 +59,21 @@ type Item struct {
 	// dock/bay. The primary bay is in it with an empty role. It is nil when
 	// the bays were not read from bay's manifest.
 	Roles map[string]string `json:"-"`
+
+	// Folder is the name of the item's directory under items: its id, or
+	// its name in a store that keys items by name. It is "" for an item
+	// that was not read from a file.
+	Folder string `json:"-"`
+}
+
+// ItemDir returns the directory of item under stateDir: its folder, or
+// its name when it has no folder.
+func ItemDir(stateDir string, item Item) string {
+	folder := item.Folder
+	if folder == "" {
+		folder = item.Name
+	}
+	return filepath.Join(stateDir, "items", folder)
 }
 
 // Advice is the recommendation for an idea's or paused item's next
@@ -133,6 +152,8 @@ type Question struct {
 	// OptionsChanged the date a restate changed them, or "".
 	Options        []Option `json:"options"`
 	OptionsChanged string   `json:"options_changed"`
+	// Chosen is, on an answered question, the option the answer chose.
+	Chosen *Option `json:"option"`
 }
 
 // majorPrefix begins the text of a decision that a session marked as an
@@ -288,8 +309,12 @@ const RootItem = "_root"
 
 // LoadRootOrder reads root.json, where docket keeps the order of the items
 // at the top of the tree in a state directory that has no root item. A
-// missing file gives no order.
+// missing file gives no order, and so does a state directory that docket
+// is moving to folders named by id, whose plan gives the places instead.
 func LoadRootOrder(stateDir string) ([]string, error) {
+	if _, err := os.Stat(filepath.Join(stateDir, MovePlanFile)); err == nil {
+		return nil, nil
+	}
 	data, err := os.ReadFile(filepath.Join(stateDir, "root.json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -306,10 +331,13 @@ func LoadRootOrder(stateDir string) ([]string, error) {
 	return root.Order, nil
 }
 
-// Children returns the items directly under parent in docket's order: the
-// parent's own order list first, then by creation time and name. An empty
-// parent names the top of the tree, whose order is the root item's, or
-// rootOrder when there is no root item. The root item is no one's child.
+// Children returns the items directly under parent in docket's order.
+// When the parent has an order list, its items come first in that order,
+// then the others by creation time and name. Otherwise the items sort by
+// place in byte order, then by id; the items with no place come last, by
+// creation time and name. An empty parent names the top of the tree, whose
+// order list is the root item's, or rootOrder when there is no root item.
+// The root item is no one's child.
 func Children(items map[string]Item, rootOrder []string, parent string) []Item {
 	var kids []Item
 	for _, item := range items {
@@ -326,6 +354,29 @@ func Children(items map[string]Item, rootOrder []string, parent string) []Item {
 	} else if parent == "" {
 		order = rootOrder
 	}
+	byCreation := func(a, b Item) bool {
+		if a.Created != b.Created {
+			return a.Created < b.Created
+		}
+		return a.Name < b.Name
+	}
+	if len(order) == 0 {
+		sort.Slice(kids, func(a, b int) bool {
+			ka, kb := kids[a], kids[b]
+			switch {
+			case (ka.Place == "") != (kb.Place == ""):
+				return ka.Place != ""
+			case ka.Place == "":
+				return byCreation(ka, kb)
+			case ka.Place != kb.Place:
+				return ka.Place < kb.Place
+			case ka.ID != kb.ID:
+				return ka.ID < kb.ID
+			}
+			return byCreation(ka, kb)
+		})
+		return kids
+	}
 	rank := map[string]int{}
 	for k, name := range order {
 		rank[name] = k
@@ -340,10 +391,7 @@ func Children(items map[string]Item, rootOrder []string, parent string) []Item {
 		if pa, pb := pos(kids[a]), pos(kids[b]); pa != pb {
 			return pa < pb
 		}
-		if kids[a].Created != kids[b].Created {
-			return kids[a].Created < kids[b].Created
-		}
-		return kids[a].Name < kids[b].Name
+		return byCreation(kids[a], kids[b])
 	})
 	return kids
 }

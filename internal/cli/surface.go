@@ -30,6 +30,8 @@ func newSurfaceCmd() *cobra.Command {
 		newSurfaceLsCmd(),
 		newSurfaceShowCmd(),
 		newSurfaceRenameCmd(),
+		newSurfaceCarryOnCmd(),
+		newSurfaceMoveCmd(),
 		newSurfaceGoCmd(),
 		newSurfaceNextCmd(),
 		newSurfacePrevCmd(),
@@ -124,15 +126,16 @@ func runSurfaceNew(eng *engine.Engine, dockName, bayName string, opts surfaceNew
 		}
 	}
 	return eng.SurfaceAdd(engine.SurfaceAddOptions{
-		DockName: dockName,
-		BayName:  bayName,
-		Type:     opts.Type,
-		Name:     name,
-		Agent:    agent,
-		Account:  opts.Account,
-		Command:  opts.Command,
-		SplitDir: opts.SplitDir,
-		Prompt:   opts.Prompt,
+		DockName:      dockName,
+		BayName:       bayName,
+		Type:          opts.Type,
+		Name:          name,
+		Agent:         agent,
+		Account:       opts.Account,
+		AllowFallback: opts.Agent == "",
+		Command:       opts.Command,
+		SplitDir:      opts.SplitDir,
+		Prompt:        opts.Prompt,
 	})
 }
 
@@ -198,7 +201,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 
 	// Handle dock:name syntax for dock-level surfaces.
 	if sfName, ok := isDockSurface(args[0]); ok {
-		session, err := eng.Tmux.CurrentSession()
+		session, err := eng.Panes.CurrentGroup()
 		if err != nil {
 			return fmt.Errorf("not in a tmux session")
 		}
@@ -380,20 +383,20 @@ func notify(eng *engine.Engine, msg string) {
 func showNotOwner(eng *engine.Engine, err error) error {
 	var refused *engine.NotOwnerError
 	if errors.As(err, &refused) {
-		_ = eng.Tmux.DisplayMessageAsync(refused.Short(), 5000)
+		_ = eng.Panes.MessageAsync(refused.Short(), 5000)
 	}
 	return err
 }
 
 func notifyFor(eng *engine.Engine, msg string, durationMs int) {
-	_ = eng.Tmux.DisplayMessageAsync(tmuxText(msg), durationMs)
+	_ = eng.Panes.MessageAsync(msg, durationMs)
 	fmt.Fprintln(os.Stderr, msg)
 }
 
 // tmuxFlash shows a message in tmux.
 func tmuxFlash(eng *engine.Engine) flashFunc {
 	return func(msg string, durationMs int) error {
-		return eng.Tmux.DisplayMessage(tmuxText(msg), durationMs)
+		return eng.Panes.Message(msg, durationMs)
 	}
 }
 
@@ -666,6 +669,82 @@ func newSurfaceRenameCmd() *cobra.Command {
 	return cmd
 }
 
+func newSurfaceCarryOnCmd() *cobra.Command {
+	var bayFlag, dockFlag, account string
+	var force bool
+
+	cmd := &cobra.Command{
+		Use:   "carry-on [name]",
+		Short: "Carry a stopped Claude conversation on under another login, in a new pane",
+		Long: `Carry on a Claude conversation that stopped at its login's usage limit.
+Bay copies the conversation into another login's folder and resumes the
+copy under that login, in a new pane beside the stopped one. Claude asks
+there before it goes on with a conversation that another account started:
+choose "Copy to ... and continue", then "Continue".
+
+The new pane takes over the stopped pane's name and lifecycle state. Once
+Claude has answered in the new pane, bay's monitor closes the stopped one,
+because Claude goes on by itself when the limit resets, and two sessions
+would do the same work. Until then it is named <name>-stopped. The stopped
+conversation is unchanged, and bay show gives the command that resumes it.
+When the new pane closes before Claude has answered there, the stopped one
+gets its name and state back.
+
+The monitor leaves the stopped pane open when its conversation changed after
+it was copied, or when the Claude in it is not the one that the list of what
+runs in each pane named; bay show says why.
+
+Bay refuses to copy over a copy in the other login that has turns the
+stopped conversation lacks.
+
+Without --account, bay chooses among the other Claude logins, and leaves
+out one that another pane shows to be at a usage limit.
+
+  bay sf carry-on                         the current pane
+  bay sf carry-on b1:agent                the pane agent of bay b1
+  bay sf carry-on agent --account second  under the login second`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			eng, err := newEngine()
+			if err != nil {
+				return err
+			}
+			target := "self"
+			if len(args) == 1 {
+				target = args[0]
+			}
+			dockName, bayName, sName, err := resolveSurfaceArgOrSelf(eng, target, bayFlag, dockFlag)
+			if err != nil {
+				return err
+			}
+			res, err := eng.SurfaceCarryOn(engine.CarryOnOptions{
+				Dock: dockName, Bay: bayName, Surface: sName, Account: account, Force: force,
+			})
+			if err != nil {
+				return err
+			}
+			// The panes have new names now; the next list names each one's
+			// own agent.
+			if _, err := saveRunning(time.Now()); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the list of what runs in each pane was not saved again: %v\n", err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s:%s goes on under %s; answer Claude's question there. Bay closes the stopped pane %s once Claude has answered in the new one; bay show gives the command that resumes the stopped conversation.\n",
+				bayName, res.Surface, res.LoginName(), res.Stopped)
+			if res.StartErr != nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "Warning: it is not known whether Claude started there: %v\n", res.StartErr)
+			}
+			return nil
+		},
+	}
+
+	cmd.Flags().StringVar(&account, "account", "", "the login to carry on under, a key of [accounts], or \"default\" for Claude's own")
+	cmd.Flags().BoolVar(&force, "force", false, "carry on a conversation that is not stopped at a usage limit; its pane is closed once the new one works, whatever its session is doing")
+	cmd.Flags().StringVar(&bayFlag, "bay", "", "bay ID (disambiguates with --dock)")
+	cmd.Flags().StringVar(&dockFlag, "dock", "", "dock name (only valid with --bay or a bay prefix)")
+
+	return cmd
+}
+
 // runSurfaceRename renames a surface. The first arg is the old name (which
 // may include a bay prefix or be the `self` keyword); the second is the
 // new name.
@@ -692,8 +771,8 @@ func surfaceGo(eng *engine.Engine, args []string, nextWaiting bool) error {
 		return err
 	}
 
-	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	currentPaneID, _ := eng.Panes.CurrentPaneID()
+	waitingPanes, _ := eng.Panes.WaitingPanes(dockName)
 	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) == 0 {
@@ -743,8 +822,8 @@ func surfaceCycle(eng *engine.Engine, forward bool) error {
 		return err
 	}
 
-	currentPaneID, _ := eng.Tmux.CurrentPaneID()
-	waitingPanes, _ := eng.Tmux.WaitingOrBellPaneIDs(dockName)
+	currentPaneID, _ := eng.Panes.CurrentPaneID()
+	waitingPanes, _ := eng.Panes.WaitingPanes(dockName)
 	entries := nav.CollectSurfaces(bay, currentPaneID, waitingPanes)
 
 	if len(entries) < 2 {
@@ -778,12 +857,12 @@ func focusSurface(eng *engine.Engine, entry *nav.SurfaceEntry, dockName, bayName
 // that pane's waiting mark, though the person is taken to another pane.
 func selectWindowAndPane(eng *engine.Engine, session, windowID, paneID string) error {
 	if paneID != "" {
-		if err := eng.Tmux.SelectPane(paneID); err != nil {
+		if err := eng.Panes.FocusPane(paneID); err != nil {
 			return err
 		}
 	}
 	if windowID != "" {
-		if err := eng.Tmux.SelectWindow(session, windowID); err != nil {
+		if err := eng.Panes.SelectTab(session, windowID); err != nil {
 			return err
 		}
 	}

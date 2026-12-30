@@ -7,42 +7,91 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 )
 
-// reportEvent is one line of an area's reports.jsonl: a report, or the
-// handling of one.
+// reportIDRe matches a report's number, as docket writes it.
+var reportIDRe = regexp.MustCompile(`^r[1-9][0-9]*$`)
+
+// reportEvent is one line of an area's reports.jsonl, a report or the
+// handling of one, or of an item's sent-reports.jsonl, a report it sent.
 type reportEvent struct {
 	Event string `json:"event"` // "report" or "handled"
 	ID    string `json:"id"`
+	Item  string `json:"item"` // on a handled line, the id of the item that sent the report
+	To    string `json:"to"`   // on a sent report, the id of the area it went to
+}
+
+// reportKey names a report: the id of the item that sent it, or "" for a
+// report in the area's own list, and its number.
+type reportKey struct{ item, id string }
+
+// readReportLines returns the lines of a reports file that can be read. A
+// missing file has none.
+func readReportLines(path string) ([]reportEvent, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var events []reportEvent
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		var e reportEvent
+		if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &e) != nil || !reportIDRe.MatchString(e.ID) {
+			continue
+		}
+		events = append(events, e)
+	}
+	return events, nil
 }
 
 // UnhandledReports returns how many of the area's reports have not been
-// handled. An area with no reports file has none. A line that cannot be
-// read, or whose event this program does not know, is left out.
-func UnhandledReports(stateDir, area string) (int, error) {
-	data, err := os.ReadFile(filepath.Join(stateDir, "items", area, "reports.jsonl"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
+// handled: the reports in the area's own list, and the reports that items
+// sent to it, which each item keeps in its own folder; every folder under
+// items is read, including one whose item cannot be read. A missing file
+// holds no reports. A line that cannot be read, or whose event this
+// program does not know, is left out; so are the sent reports of a folder
+// whose file cannot be read.
+func UnhandledReports(stateDir string, area Item) (int, error) {
+	own, err := readReportLines(filepath.Join(ItemDir(stateDir, area), "reports.jsonl"))
 	if err != nil {
 		return 0, err
 	}
-	reported := map[string]bool{} // each report's id, and whether it is handled
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		var e reportEvent
-		if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &e) != nil || e.ID == "" {
-			continue
+	handled := map[reportKey]bool{} // each report, and whether it is handled
+	if area.ID != "" {
+		folders, _ := os.ReadDir(filepath.Join(stateDir, "items"))
+		for _, f := range folders {
+			if !f.IsDir() {
+				continue
+			}
+			sent, err := readReportLines(filepath.Join(stateDir, "items", f.Name(), "sent-reports.jsonl"))
+			if err != nil {
+				continue
+			}
+			for _, e := range sent {
+				if e.Event == "report" && e.To == area.ID && e.Item == "" {
+					handled[reportKey{f.Name(), e.ID}] = false
+				}
+			}
 		}
-		switch handled, seen := reported[e.ID]; {
-		case e.Event == "report" && !seen:
-			reported[e.ID] = false
-		case e.Event == "handled" && seen && !handled:
-			reported[e.ID] = true
+	}
+	// A handled line counts for a report of the area's own list only after
+	// the report.
+	for _, e := range own {
+		k := reportKey{e.Item, e.ID}
+		done, seen := handled[k]
+		switch {
+		case e.Event == "report" && e.Item == "" && !seen:
+			handled[k] = false
+		case e.Event == "handled" && seen && !done:
+			handled[k] = true
 		}
 	}
 	n := 0
-	for _, handled := range reported {
-		if !handled {
+	for _, done := range handled {
+		if !done {
 			n++
 		}
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"strings"
 
 	"github.com/commonfabric/bay/internal/monitor"
@@ -13,6 +14,14 @@ import (
 // status-line, completion, monitor *, version, agent-guide.
 const noMonitorAutostartAnnotation = "bay-no-monitor-autostart"
 
+// noMonitorAutostartEnv is the environment variable that, set to anything
+// but the empty string, keeps bay commands from starting the monitor. `bay
+// monitor start` still starts it.
+const noMonitorAutostartEnv = "BAY_NO_MONITOR_AUTOSTART"
+
+// monitorAutostartOff reports whether noMonitorAutostartEnv is set.
+func monitorAutostartOff() bool { return os.Getenv(noMonitorAutostartEnv) != "" }
+
 // ensureMonitorFn is the function the auto-start hook calls. It's a
 // package var so tests can swap it without forking a real process.
 // The default implementation starts the monitor unless one holds the
@@ -22,6 +31,9 @@ const noMonitorAutostartAnnotation = "bay-no-monitor-autostart"
 var ensureMonitorFn = ensureMonitor
 
 func ensureMonitor() {
+	if monitorAutostartOff() {
+		return
+	}
 	if monitor.Running(bayPaths().PIDFile) {
 		return
 	}

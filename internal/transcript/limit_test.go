@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -34,6 +35,19 @@ const (
 	durationLine  = `{"type":"system","subtype":"turn_duration","timestamp":"2026-11-04T16:10:36Z"}`
 	costLine      = `{"type":"cost-state","note":"\"type\":\"user\""}`
 )
+
+// An answer is the last message that Claude wrote, not one the program
+// wrote in its place.
+func TestLastAnswer(t *testing.T) {
+	placeholder := `{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]},"timestamp":"2026-11-04T17:00:00Z"}`
+	want := time.Date(2026, 11, 4, 16, 1, 0, 0, time.UTC)
+	if got := LastAnswer(writeTranscript(t, assistantLine, userLine, placeholder, limitLine("hit", "2026-11-04T18:00:00Z"), costLine)); !got.Equal(want) {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if got := LastAnswer(writeTranscript(t, userLine, placeholder)); !got.IsZero() {
+		t.Errorf("no answer: %s", got)
+	}
+}
 
 // The notice, as the last message, is a limit, whatever entries of other
 // types follow it; a message after it ends the limit.
@@ -189,5 +203,55 @@ func TestEachLineBackward_LongLineIsCopiedOnce(t *testing.T) {
 	// The pieces, then the joined line.
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > uint64(3*len(text)) {
 		t.Errorf("%d bytes allocated to read %d", allocated, len(text))
+	}
+}
+
+func TestLastCodexLimit(t *testing.T) {
+	reset := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	record := func(id string, used int) string {
+		return fmt.Sprintf(`{"timestamp":"2026-11-30T10:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":%q,"primary":{"used_percent":%d,"window_minutes":10080,"resets_at":%d},"secondary":null}}}`, id, used, reset.Unix())
+	}
+	const (
+		noWindow = `{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null}}}`
+		stop     = `{"timestamp":"2026-11-30T10:00:01Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"m","codex_error_info":"usage_limit_exceeded"}}}`
+		overload = `{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"m","codex_error_info":"server_overloaded"}}}`
+		object   = `{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"m","codex_error_info":{"http_connection_failed":{}}}}}`
+		done     = `{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"usage_limit_exceeded"}}`
+		started  = `{"type":"event_msg","payload":{"type":"task_started"}}`
+		after    = `{"type":"event_msg","payload":{"type":"item_completed"}}`
+	)
+	got := LastCodexLimit(writeTranscript(t, started, record("codex", 100), record("codex_bengalfox", 3), noWindow, stop, after), testNow)
+	if got == nil || !got.Until.Equal(reset) || !got.Holds(testNow) || got.Holds(reset) {
+		t.Errorf("stopped session = %+v; want a limit until %s", got, reset)
+	}
+	for name, lines := range map[string][]string{
+		"went on":             {record("codex", 100), stop, started},
+		"turn ended normally": {record("codex", 100), done},
+		"another error":       {record("codex", 100), overload},
+		"error with fields":   {record("codex", 100), object},
+		"turn being set up":   {noWindow, stop, `{"type":"turn_context"}`},
+		"message since":       {noWindow, stop, `{"type":"response_item","payload":{"type":"message","role":"user"}}`},
+		"stop with no time":   {record("codex", 100), strings.Replace(stop, `"timestamp":"2026-11-30T10:00:01Z",`, "", 1)},
+		"full, not stopped":   {started, record("codex", 100)},
+	} {
+		if got := LastCodexLimit(writeTranscript(t, lines...), testNow); got.Holds(testNow) {
+			t.Errorf("%s: %+v; want no limit", name, got)
+		}
+	}
+	// With no reset in the file, the limit ends a day after the stop.
+	dayAfter := time.Date(2026, 12, 1, 10, 0, 1, 0, time.UTC)
+	for name, lines := range map[string][]string{
+		"only a record with no window": {started, noWindow, stop, after},
+		"no record":                    {started, stop},
+		"no window is full":            {started, record("codex", 80), stop},
+		"the full window had reset":    {strings.Replace(record("codex", 100), fmt.Sprint(reset.Unix()), fmt.Sprint(reset.AddDate(0, 0, -7).Unix()), 1), started, stop},
+	} {
+		got := LastCodexLimit(writeTranscript(t, lines...), testNow)
+		if got == nil || !got.Until.Equal(dayAfter) || !got.Holds(testNow) || got.Holds(dayAfter) {
+			t.Errorf("%s: %+v; want a limit until %s", name, got, dayAfter)
+		}
+	}
+	if got := LastCodexLimit("", testNow); got != nil {
+		t.Errorf("no file: %+v", got)
 	}
 }

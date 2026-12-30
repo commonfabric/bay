@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -71,7 +72,7 @@ func TestCollectEntries(t *testing.T) {
 	m := buildTestManifest()
 	tc := buildTestTmux(map[string]bool{"@1": true, "@3": true})
 
-	entries := CollectEntries(m, tc)
+	entries := CollectEntries(m, panes.Tmux(tc))
 
 	// We expect 3 entries: one per bay.
 	// labs has 2 bays, core has 1.
@@ -151,7 +152,7 @@ func TestCollectEntries_SkipsMalformedHomeLikeBays(t *testing.T) {
 		},
 	}
 
-	entries := CollectEntries(m, tmux.NewMock())
+	entries := CollectEntries(m, panes.Tmux(tmux.NewMock()))
 	if len(entries) != 1 {
 		t.Fatalf("entries = %+v, want only valid worktree bay", entries)
 	}
@@ -164,7 +165,7 @@ func TestCollectEntries_EmptyManifest(t *testing.T) {
 	m := manifest.New()
 	tc := tmux.NewMock()
 
-	entries := CollectEntries(m, tc)
+	entries := CollectEntries(m, panes.Tmux(tc))
 	if len(entries) != 0 {
 		t.Fatalf("expected 0 entries, got %d", len(entries))
 	}
@@ -187,7 +188,7 @@ func TestCollectEntries_PreservesBayIDForDisplayLabel(t *testing.T) {
 		},
 	}
 
-	entries := CollectEntries(m, tmux.NewMock())
+	entries := CollectEntries(m, panes.Tmux(tmux.NewMock()))
 	if len(entries) != 1 {
 		t.Fatalf("entries = %+v, want one unnamed bay", entries)
 	}

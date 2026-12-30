@@ -21,6 +21,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/tmux"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -48,10 +49,19 @@ its own in docket's folder.`,
 }
 
 func realTmux(args ...string) (string, error) {
+	return tmuxOutput(exec.Command("tmux", args...))
+}
+
+// tmuxOutput runs cmd, a tmux command, and returns what it printed. An
+// error of a command that did not finish is kept for unfinished.
+func tmuxOutput(cmd *exec.Cmd) (string, error) {
+	args := cmd.Args[1:]
 	var stderr strings.Builder
-	cmd := exec.Command("tmux", args...)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if unfinished(err) {
+		return "", fmt.Errorf("tmux %s did not finish: %w", args[0], err)
+	}
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
@@ -107,7 +117,7 @@ func newDocketView() (*docket.View, error) {
 	return &docket.View{
 		Width:          width,
 		Tmux:           realTmux,
-		SidebarCommand: shellQuote(self) + " docket sidebar",
+		SidebarCommand: shellQuote(self) + configShellArgs() + " docket sidebar",
 		TmuxCommand:    "tmux",
 		BayWindow: func(ref string) (string, bool) {
 			dockName, _, _ := strings.Cut(ref, "/")
@@ -169,17 +179,18 @@ The bay window stays in its own tmux session and is not changed.
 			if err := view.Setup(); err != nil {
 				return err
 			}
-			target := "=" + docket.ViewSession + ":" + docket.ViewWindow
 			if os.Getenv("TMUX") == "" {
-				attach := exec.Command("tmux", "attach-session", "-t", target)
-				attach.Stdin, attach.Stdout, attach.Stderr = os.Stdin, os.Stdout, os.Stderr
-				return attach.Run()
+				return newHost().Attach(docket.ViewSession, docket.ViewWindow)
 			}
 			if shownOnTheRight() {
 				_, err = realTmux("select-pane", "-t", "="+docket.ViewSession+":"+docket.ViewWindow+".{left}")
 				return err
 			}
-			_, err = realTmux("switch-client", "-t", target)
+			client, err := view.OuterClient()
+			if err != nil {
+				return err
+			}
+			_, err = realTmux("switch-client", "-c", client, "-t", "="+docket.ViewSession+":"+docket.ViewWindow)
 			return err
 		},
 	}
@@ -231,9 +242,11 @@ var styles = map[string]string{
 
 // bayWindows maps each bay, as dock/bay, to the ids of its windows, and
 // keeps the lifecycle state of each bay that has one. It reads bay's
-// state file again only when the file has changed.
+// state file, and the newest list of what runs in each pane, again only
+// when the file has changed or a newer list is saved.
 type bayWindows struct {
 	read    time.Time
+	list    string // the list of what runs that was read: its file, or when it was made
 	windows map[string][]string
 	states  map[string]string      // for each bay with a lifecycle state, the state word
 	agents  map[string][]agentPane // for each bay, its agent panes in the order of their surface IDs
@@ -243,18 +256,35 @@ type bayWindows struct {
 
 func (b *bayWindows) load() map[string][]string {
 	file := bayPaths().ManifestFile
-	info, err := os.Stat(file)
+	changed, err := manifest.ChangedAt(file)
 	if err != nil {
 		return nil
 	}
-	if b.windows != nil && info.ModTime().Equal(b.read) {
+	// The list is the newer of the newest saved one and the view's own.
+	listed, listFile := "", ""
+	var savedMade time.Time
+	if saved, err := running.SavedLists(bayPaths().DataDir); err == nil && len(saved) > 0 {
+		last := saved[len(saved)-1]
+		listed, listFile, savedMade = last.Path, last.Path, last.Made
+	}
+	var list *running.List
+	if own := viewRunning.get(time.Now()); own != nil {
+		if made, err := time.Parse(time.RFC3339, own.Made); err == nil && !made.Before(savedMade) {
+			listed, listFile, list = own.Made, "", own
+		}
+	}
+	if b.windows != nil && changed.Equal(b.read) && listed == b.list {
 		return b.windows
 	}
 	m, err := manifest.Load(file)
 	if err != nil {
 		return b.windows
 	}
-	b.read, b.windows, b.states = info.ModTime(), map[string][]string{}, map[string]string{}
+	if listFile != "" {
+		list, _ = running.Load(listFile)
+	}
+	b.list = listed
+	b.read, b.windows, b.states = changed, map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
 	b.agents = map[string][]agentPane{}
 	for _, dock := range m.Docks {
@@ -271,7 +301,7 @@ func (b *bayWindows) load() map[string][]string {
 					b.windows[ref] = append(b.windows[ref], dock.Name+"\t"+s.Tmux.WindowID)
 				}
 			}
-			b.agents[ref] = agentPanes(dock.Name, &bay)
+			b.agents[ref] = agentPanes(dock.Name, &bay, list)
 		}
 	}
 	return b.windows
@@ -292,6 +322,21 @@ func waitingBays(windows map[string][]string, marks *tmuxMarks) map[string]bool 
 			if marks.windows[id] {
 				waiting[ref] = true
 			}
+		}
+	}
+	return waiting
+}
+
+// waiting is waitingBays for the bays of b, and also the bays in which a
+// Claude that took a conversation over waits for the person to let it go on.
+func (b *bayWindows) waiting(marks *tmuxMarks) map[string]bool {
+	waiting := waitingBays(b.load(), marks)
+	if waiting == nil {
+		return nil
+	}
+	for ref, panes := range b.agents {
+		if slices.ContainsFunc(panes, func(p agentPane) bool { return p.asks }) {
+			waiting[ref] = true
 		}
 	}
 	return waiting
@@ -740,7 +785,7 @@ func popup(title, width, height, command string) error {
 	if err != nil {
 		return err
 	}
-	_, err = realTmux("display-popup", "-E", "-T", tmux.FormatText(" "+title+" "), "-w", width, "-h", height, shellQuote(self)+" docket "+command)
+	_, err = realTmux("display-popup", "-E", "-T", tmux.FormatText(" "+title+" "), "-w", width, "-h", height, shellQuote(self)+configShellArgs()+" docket "+command)
 	return err
 }
 
@@ -1091,6 +1136,29 @@ func boundedCommand(limit time.Duration, name string, args ...string) ([]byte, e
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
+// carryOnTimeout bounds a 'bay sf carry-on' that the list runs. It may ask
+// each login for its usage, copies the conversation, and waits for Claude to
+// start in the new pane.
+const carryOnTimeout = 3 * time.Minute
+
+// carryOn carries on the session in a pane under another login.
+func carryOn(p docket.PaneRef) (note string, err error) {
+	dock, bayID, _ := strings.Cut(p.Bay, "/")
+	self, err := selfProgram()
+	if err != nil {
+		return "", err
+	}
+	out, err := boundedCommand(carryOnTimeout, self, append(configArgs(), "surface", "carry-on", p.Pane, "--bay", bayID, "--dock", dock)...)
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		if text == "" {
+			text = err.Error()
+		}
+		return "", fmt.Errorf("%s/%s was not carried on: %s", p.Bay, p.Pane, strings.TrimPrefix(text, "Error: "))
+	}
+	return text, nil
+}
+
 // closeShown closes a bay whose loss the person was shown.
 func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) {
 	dock, bayID, _ := strings.Cut(b.Ref, "/")
@@ -1128,7 +1196,7 @@ func closeBay(b docket.BayClose) (note string, err error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := boundedCommand(closeTimeout, self, "close", bayID, "--dock", dock)
+	out, err := boundedCommand(closeTimeout, self, append(configArgs(), "close", bayID, "--dock", dock)...)
 	if err != nil {
 		return "", fmt.Errorf("bay close %s: %s", b.Ref, strings.TrimSpace(string(out)))
 	}
@@ -1206,7 +1274,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	sidebar.SetMissing(missingBays(items))
 	var windows bayWindows
 	marks := readTmuxMarks()
-	sidebar.SetWaiting(waitingBays(windows.load(), marks))
+	sidebar.SetWaiting(windows.waiting(marks))
 	sidebar.SetPanes(windows.paneFacts(marks, time.Now()))
 	sidebar.SetStates(windows.states)
 	sidebar.SetBlocks(windows.blocks)
@@ -1392,6 +1460,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	go readKeys(keys)
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
+	viewRunning = newLiveRunning()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 
@@ -1469,8 +1538,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 				// Leave the view without closing it: return the terminal
 				// to the tmux session it came from, or detach it when it
 				// came from outside tmux. The list keeps running.
-				if _, err := realTmux("switch-client", "-l"); err != nil {
-					if _, err := realTmux("detach-client"); err != nil {
+				if client, err := view.OuterClient(); err != nil {
+					note = err.Error()
+				} else if _, err := realTmux("switch-client", "-c", client, "-l"); err != nil {
+					if _, err := realTmux("detach-client", "-t", client); err != nil {
 						note = err.Error()
 					}
 				}
@@ -1563,6 +1634,15 @@ func runSidebar(view *docket.View, stateDir string) error {
 				if note, begin = starts.begin(r); begin {
 					go func() { started <- startSession(r) }()
 				}
+			case docket.CarryOn:
+				p := sidebar.CarryOnRequest()
+				note = jobs.start("carrying on "+p.Bay+"/"+p.Pane, func() func() string {
+					done, err := carryOn(p)
+					return func() string {
+						reload()
+						return noteOf(done, err)
+					}
+				})
 			case docket.EditOpening:
 				r := sidebar.EditRequest()
 				go func() { openings <- openingInPopup(r) }()
@@ -1659,8 +1739,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 		case <-tick.C:
+			if session, err := view.KeepViewer(); err == nil && session != "" {
+				flash("the right side showed " + session + "; it shows the item's window again")
+			}
 			marks := readTmuxMarks()
-			changed := sidebar.SetWaiting(waitingBays(windows.load(), marks))
+			changed := sidebar.SetWaiting(windows.waiting(marks))
 			changed = sidebar.SetPanes(windows.paneFacts(marks, time.Now())) || changed
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
@@ -1717,15 +1800,15 @@ type bayLinkWatch struct {
 // changed reads the manifest when its file has changed and reports whether
 // its links differ from those of the last call.
 func (w *bayLinkWatch) changed() bool {
-	info, err := os.Stat(w.path)
-	if err != nil || info.ModTime().Equal(w.read) {
+	changed, err := manifest.ChangedAt(w.path)
+	if err != nil || changed.Equal(w.read) {
 		return false
 	}
 	m, err := manifest.Load(w.path)
 	if err != nil {
 		return false
 	}
-	w.read = info.ModTime()
+	w.read = changed
 	var b strings.Builder
 	for _, l := range docket.BayLinksFromManifest(m) {
 		b.WriteString(l.Ref + "\t" + l.Item + "\t" + l.Role + "\n")

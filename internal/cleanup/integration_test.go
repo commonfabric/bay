@@ -25,6 +25,7 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -116,7 +117,7 @@ func realWorld(t *testing.T) *world {
 	manifesttest.Save(w.manifest, &manifest.Manifest{Version: manifest.CurrentVersion,
 		Docks: []manifest.Dock{{Name: "lab", Path: repo, Bays: []manifest.Bay{}}}})
 	cfg := &config.Config{Agents: map[string]config.AgentConfig{}, Docks: map[string]config.DockConfig{"lab": {}}}
-	w.eng = engine.New(cfg, filepath.Join(dir, "config.toml"), w.manifest, filepath.Join(dir, "state", "archive.json"), tmux.NewReal(), git.NewReal())
+	w.eng = engine.New(cfg, filepath.Join(dir, "config.toml"), w.manifest, filepath.Join(dir, "state", "archive.json"), panes.Tmux(tmux.NewReal()), git.NewReal())
 	w.bay = w.newBay("job")
 	if got := w.run(dir, "tmux", "display-message", "-p", "#{socket_path}"); got != filepath.Join(dir, "s") {
 		t.Fatalf("tmux answers from %s", got)

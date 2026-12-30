@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -229,7 +230,7 @@ func TestRefreshDockWindowNames_StripsSharedPrefixInMixedDock(t *testing.T) {
 	mockTmux := tmux.NewMock()
 	mockTmux.SetClientWidth(92)
 	mockTmux.SetStatusReservedCells(50)
-	eng := &Engine{Tmux: mockTmux}
+	eng := &Engine{Panes: panes.Tmux(mockTmux)}
 	dock := &manifest.Dock{Bays: []manifest.Bay{
 		{
 			Name: "codex-home-mail-account-filter",

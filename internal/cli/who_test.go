@@ -14,6 +14,7 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
 	"github.com/commonfabric/bay/internal/occupant"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -257,7 +258,7 @@ func TestRunWho_TmuxFailureIsAnError(t *testing.T) {
 	// A tmux query that fails must not make a surface look absent, or
 	// the default could silently pick another surface.
 	eng, mockTmux, pids := whoFixtureTmux(t, "agent")
-	eng.Tmux = failingListPanes{mockTmux}
+	eng.Panes = panes.Tmux(failingListPanes{mockTmux})
 	procs := append(shellWithClaude(pids["agent"], 500), shellWithClaude(pids["shell"], 600)...)
 	if res, err := runWho(eng, &whoFakeSystem{procs: procs}, "b1001"); err == nil {
 		t.Fatalf("expected an error, got %+v", res)
@@ -315,7 +316,7 @@ func TestRunWho_ExplicitSurfaceIgnoresOtherWindows(t *testing.T) {
 		t.Fatalf("fixture: want agent in its own window")
 	}
 	pid, _ := mockTmux.GetPanePID(agent.Tmux.PaneID)
-	eng.Tmux = failingListPanesFor{mockTmux, shell.Tmux.WindowID}
+	eng.Panes = panes.Tmux(failingListPanesFor{mockTmux, shell.Tmux.WindowID})
 	res, err := runWho(eng, &whoFakeSystem{procs: shellWithClaude(pid, 500)}, "labs:b1001:agent")
 	if err != nil {
 		t.Fatal(err)

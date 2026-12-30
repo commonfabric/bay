@@ -8,6 +8,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/transcript"
 )
 
@@ -23,29 +24,54 @@ type agentPane struct {
 	// transcript is the file of the Claude conversation that runs in the
 	// pane. Empty when none does, or its file is not known.
 	transcript string
+	// carriedAt is when the pane took over a conversation from another
+	// login. Zero when it did not.
+	carriedAt time.Time
+	// asks is true while the pane takes over a conversation from another
+	// login: Claude asks in it whether to go on.
+	asks bool
 }
 
 // agentPanes returns the agent panes of a bay in the order of their
-// surface IDs. A pane holds an agent when it was made for one, when an
-// agent program has reported its conversation in it, or when an agent in
-// it has set a lifecycle state.
-func agentPanes(dock string, bay *manifest.Bay) []agentPane {
+// surface IDs. A pane holds an agent when it was made for one, when the
+// list of what runs in each pane names an agent in it, or when an agent in
+// it has set a lifecycle state. A pane whose conversation goes on in
+// another pane of the bay is left out, unless another conversation runs in
+// it. list can be nil.
+func agentPanes(dock string, bay *manifest.Bay, list *running.List) []agentPane {
 	surfaces := slices.Clone(bay.Surfaces)
 	slices.SortFunc(surfaces, func(a, b manifest.Surface) int { return a.ID - b.ID })
 	var panes []agentPane
 	for _, s := range surfaces {
-		if s.Type != manifest.SurfaceTypeAgent && s.Session == nil && s.State == "" {
+		var agent *running.Agent
+		if p := list.Find(dock, bay.ID, s.Name); p != nil {
+			agent = p.Agent
+		}
+		if s.Type != manifest.SurfaceTypeAgent && agent == nil && s.State == "" {
+			continue
+		}
+		now := ""
+		if agent != nil {
+			now = agent.Conversation
+		}
+		if bay.CarriedOnFrom(&s, now) {
 			continue
 		}
 		p := agentPane{name: s.Name, state: s.State}
+		p.asks = slices.ContainsFunc(surfaces, func(from manifest.Surface) bool {
+			return from.CarriedOn != nil && from.CarriedOn.Surface == s.ID && !from.CarriedOn.Moved && from.CarriedOn.LeftOpen == ""
+		})
+		if s.CarriedAt != 0 {
+			p.carriedAt = time.Unix(s.CarriedAt, 0)
+		}
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
 			p.window = dock + "\t" + s.Tmux.WindowID
 		}
 		if s.Tmux != nil && s.Tmux.PaneID != "" {
 			p.pane = dock + "\t" + s.Tmux.PaneID
 		}
-		if s.Session != nil && s.Session.Program == "claude" {
-			p.transcript = s.Session.Transcript
+		if agent != nil && agent.Program == running.Claude {
+			p.transcript = agent.File
 		}
 		panes = append(panes, p)
 	}
@@ -94,7 +120,8 @@ func parseTmuxMarks(out string) *tmuxMarks {
 // paneFacts returns what is known about each bay's agent panes, keyed by
 // dock/bay, with no entry for a bay that has none. A pane waits when bay
 // marks it as waiting, or when its window rang the bell and it is the
-// bay's only agent pane in that window. Marks are not read when marks is
+// bay's only agent pane in that window. It also waits while it takes over a
+// conversation. Marks are not read when marks is
 // nil.
 func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]docket.PaneFacts {
 	facts := map[string][]docket.PaneFacts{}
@@ -104,12 +131,14 @@ func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]doc
 			inWindow[p.window]++
 		}
 		for _, p := range panes {
-			f := docket.PaneFacts{Name: p.name, State: p.state}
+			f := docket.PaneFacts{Name: p.name, State: p.state, Waiting: p.asks}
 			if marks != nil && p.pane != "" {
-				f.Waiting = marks.panes[p.pane] || (marks.bells[p.window] && inWindow[p.window] == 1)
+				f.Waiting = f.Waiting || marks.panes[p.pane] || (marks.bells[p.window] && inWindow[p.window] == 1)
 			}
 			if p.transcript != "" {
-				f.OutOfQuota = outOfQuota(b.limits.read(p.transcript, now), now)
+				if limit := b.limits.read(p.transcript, now); limit != nil && !limit.At.Before(p.carriedAt) {
+					f.OutOfQuota = outOfQuota(limit, now)
+				}
 			}
 			facts[ref] = append(facts[ref], f)
 		}
@@ -121,7 +150,7 @@ func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]doc
 // does. It is empty when there is no limit, when the limit no longer holds
 // (transcript.Limit.End), and when when it ends is not known.
 func outOfQuota(limit *transcript.Limit, now time.Time) string {
-	if limit == nil || limit.End().IsZero() || !now.Before(limit.End()) {
+	if !limit.Holds(now) {
 		return ""
 	}
 	switch {

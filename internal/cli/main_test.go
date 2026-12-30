@@ -16,12 +16,18 @@ import (
 // the program that a headless test starts.
 func TestMain(m *testing.M) {
 	runHeadlessFixture()
+	runWaitingBay()
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "the test binary was started as a command: %q\n", flag.Args())
 		os.Exit(2)
 	}
+	if err := os.Setenv(noMonitorAutostartEnv, "1"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	forceCloseReading = 0
+	recordMoves = false
 	var asked atomic.Int32
 	selfProgram = func() (string, error) {
 		asked.Add(1)

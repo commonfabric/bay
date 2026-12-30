@@ -14,7 +14,8 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/monitor"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/spf13/cobra"
 )
 
@@ -75,6 +76,10 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 		ok = false
 	} else {
 		fmt.Fprintln(w, "[OK] config valid")
+	}
+
+	if !checkRecord(w, bayPaths()) {
+		ok = false
 	}
 
 	// Check dock and bay paths in manifest.
@@ -189,7 +194,11 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 		}
 		switch {
 		case monErr != nil || !assessment.Running:
-			fmt.Fprintln(w, "[WARN] monitor not running")
+			if monitorAutostartOff() {
+				fmt.Fprintf(w, "[WARN] monitor not running; bay commands do not start it while %s is set\n", noMonitorAutostartEnv)
+			} else {
+				fmt.Fprintln(w, "[WARN] monitor not running")
+			}
 			ok = false
 		case monitorAssessmentDegraded(assessment):
 			fmt.Fprintf(w, "[WARN] %s\n", lowerFirst(formatMonitorStatusOneLine(assessment)))
@@ -201,6 +210,14 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 
 	if !checkBackup(w, eng.Config.Backup, bayPaths().DataDir, time.Now()) {
 		ok = false
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if !checkRunning(w, running.RealSystem{}, home, bayPaths().DataDir, time.Now()) {
+			ok = false
+		}
+	}
+	if list, err := running.Newest(bayPaths().DataDir); err == nil && list != nil && m != nil {
+		checkShellConversations(w, list, m)
 	}
 
 	if !ok {
@@ -223,29 +240,29 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 // failing to resolve the dock, and this is the line that tells the two
 // apart.
 func checkSessionMarker(eng *engine.Engine, dock *manifest.Dock, w io.Writer) bool {
-	exists, err := eng.Tmux.HasSession(dock.Name)
+	exists, err := eng.Panes.HasGroup(dock.Name)
 	if err == nil && !exists {
 		return true
 	}
 	marker := ""
 	if err == nil {
-		marker, err = eng.Tmux.GetSessionOption(dock.Name, tmux.SessionIDOption)
+		marker, err = eng.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
 	}
 	if err != nil {
 		fmt.Fprintf(w, "[WARN] dock %q: tmux did not answer when asked for the session's %s (%v); bay refuses to close panes there until it answers\n",
-			dock.Name, tmux.SessionIDOption, err)
+			dock.Name, panes.GroupIDMarker, err)
 		return false
 	}
 	if marker != "" && marker != dock.SessionID {
 		fmt.Fprintf(w, "[WARN] dock %q: tmux session is not the one bay recorded (its %s differs): tmux was restarted, or a recovery did not finish. Bay closes, splits and renames only the panes it can show to be its own; run `bay recover`\n",
-			dock.Name, tmux.SessionIDOption)
+			dock.Name, panes.GroupIDMarker)
 		return false
 	}
 	if marker != "" {
 		return true
 	}
 	fmt.Fprintf(w, "[WARN] dock %q: tmux session not tagged %s — bay's command keys are dead there (navigation keys still work); run `bay recover`\n",
-		dock.Name, tmux.SessionIDOption)
+		dock.Name, panes.GroupIDMarker)
 	return false
 }
 
@@ -461,4 +478,87 @@ func checkBackup(w io.Writer, cfg config.BackupConfig, dataDir string, now time.
 	}
 	fmt.Fprintf(w, "[OK] backup: last copy %s ago\n", now.Sub(st.LastSuccess).Round(time.Minute))
 	return true
+}
+
+// checkShellConversations lists the conversations that the newest list
+// of what runs in each pane finds in bay's shell panes. Recovery resumes
+// them in those panes.
+func checkShellConversations(w io.Writer, list *running.List, m *manifest.Manifest) {
+	shell := map[string]bool{}
+	for _, d := range m.Docks {
+		for _, b := range d.Bays {
+			for _, s := range b.Surfaces {
+				if s.Type == manifest.SurfaceTypeShell {
+					shell[d.Name+"/"+b.ID+":"+s.Name] = true
+				}
+			}
+		}
+	}
+	var found []string
+	for _, p := range list.Panes {
+		label := p.Dock + "/" + p.Bay + ":" + p.Surface
+		if p.Agent != nil && p.Agent.Conversation != "" && shell[label] {
+			found = append(found, label)
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "[INFO] running: %d conversations run in shell panes: %s. Recovery resumes them there; to run one in an agent pane, start that pane with --account\n", len(found), strings.Join(found, ", "))
+}
+
+// checkRunning reports whether bay can name the conversation of each
+// running Claude, and whether the list of what runs in each pane is being
+// saved. Claude's per-process files are not a documented interface: a new
+// version of Claude can change them.
+func checkRunning(w io.Writer, sys running.System, home, dataDir string, now time.Time) bool {
+	ok := true
+	paths := running.ClaudeRecordPaths(sys, home)
+	var bad []string
+	for _, p := range paths {
+		if _, err := running.ReadClaudeRecord(sys, p); err != nil {
+			bad = append(bad, p)
+		}
+	}
+	if len(bad) > 0 {
+		fmt.Fprintf(w, "[WARN] running: %d of %d of Claude's per-process files cannot be read, such as %s; the list of what runs cannot name their conversations\n", len(bad), len(paths), bad[0])
+		ok = false
+	} else if len(paths) > 0 {
+		fmt.Fprintf(w, "[OK] running: Claude's per-process files can be read (%d)\n", len(paths))
+	}
+	saved, err := running.SavedLists(dataDir)
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "[WARN] running: reading the saved lists: %v\n", err)
+		ok = false
+	case len(saved) == 0:
+		fmt.Fprintln(w, "[INFO] running: no list of what runs in each pane is saved yet; the monitor saves one every 5 minutes")
+	case now.Sub(saved[len(saved)-1].Made) > 3*running.Interval:
+		fmt.Fprintf(w, "[WARN] running: the newest list of what runs in each pane is %s old; the monitor saves one every 5 minutes\n", now.Sub(saved[len(saved)-1].Made).Round(time.Minute))
+		ok = false
+	default:
+		fmt.Fprintf(w, "[OK] running: list of what runs saved %s ago\n", now.Sub(saved[len(saved)-1].Made).Round(time.Minute))
+	}
+	return ok
+}
+
+// checkRecord reports where bay's record is kept, and any problem with
+// its files or with moving it out of manifest.json.
+func checkRecord(w io.Writer, p config.Paths) bool {
+	if !manifest.HasRecord(p.ManifestFile) {
+		if why := recordMoveProblem(p); why != "" {
+			fmt.Fprintf(w, "[WARN] the record is still in manifest.json; the last try to move it: %s\n", why)
+			return false
+		}
+		fmt.Fprintln(w, "[INFO] the record is still in manifest.json; the next bay command moves it")
+		return true
+	}
+	problems := manifest.CheckRecord(p.ManifestFile)
+	for _, problem := range problems {
+		fmt.Fprintf(w, "[WARN] record: %s\n", problem)
+	}
+	if len(problems) == 0 {
+		fmt.Fprintf(w, "[OK] record in %s matches its schema\n", filepath.Join(p.DataDir, manifest.RecordDir))
+	}
+	return len(problems) == 0
 }

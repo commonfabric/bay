@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1868,5 +1869,49 @@ func TestAssignBayIDs_FullDock(t *testing.T) {
 	AssignBayIDs(dock)
 	if got := dock.Bays[len(dock.Bays)-1].ID; got != "" {
 		t.Errorf("filled ID = %s, want none", got)
+	}
+}
+
+// An archive written before the list of what runs in each pane holds each
+// closed bay's conversation under "session". Recording another closed bay
+// keeps it, as "conversation".
+func TestLockedUpdate_KeepsOlderSessionRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.json")
+	old := `{"version": 7, "docks": [{"name": "labs", "bays": [{"name": "b1", "id": "b1", "type": "worktree", "path": "/tmp/b1", "status": "closed",
+		"surfaces": [
+			{"id": 1, "name": "agent", "type": "agent", "backend": "tmux-pane", "agent": "claude-code", "tmux": {"layout_group": 1},
+			 "session": {"program": "claude", "login": "/home/u/.claude2", "id": "conv-1", "transcript": "/home/u/.claude2/projects/p/conv-1.jsonl", "pid": 42, "start": 100, "reported_at": 120}},
+			{"id": 2, "name": "shell", "type": "shell", "backend": "tmux-pane", "tmux": {"layout_group": 1, "split_from": 1, "split_dir": "h"}}
+		]}]}]}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := LockedUpdate(path, func(m *Manifest) error {
+		return m.FindDock("labs").AddBay(Bay{Name: "b2", ID: "b2", Type: BayTypeWorktree, Path: "/tmp/b2"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"session"`) {
+		t.Errorf("the archive still has the session key:\n%s", data)
+	}
+	m, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := m.FindDock("labs").FindBay("b1")
+	if b == nil {
+		t.Fatal("bay b1 is gone")
+	}
+	want := &Conversation{Program: "claude", Login: "/home/u/.claude2", ID: "conv-1", File: "/home/u/.claude2/projects/p/conv-1.jsonl"}
+	if got := b.Surfaces[0].Conversation; !reflect.DeepEqual(got, want) {
+		t.Errorf("conversation = %+v, want %+v", got, want)
+	}
+	if got := b.Surfaces[1].Conversation; got != nil {
+		t.Errorf("shell conversation = %+v, want none", got)
 	}
 }

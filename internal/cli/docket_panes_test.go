@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,22 +10,27 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 	"github.com/commonfabric/bay/internal/transcript"
 )
 
-// A pane is an agent pane when it was made for an agent, an agent reported
-// its conversation in it, or an agent in it set a state. The panes come in
-// the order of their surface IDs.
+// A pane is an agent pane when it was made for an agent, the list of what
+// runs in each pane names an agent in it, or an agent in it set a state.
+// The panes come in the order of their surface IDs.
 func TestAgentPanes(t *testing.T) {
-	bay := manifest.Bay{Surfaces: []manifest.Surface{
+	bay := manifest.Bay{ID: "b1", Surfaces: []manifest.Surface{
 		{ID: 4, Name: "late", Type: manifest.SurfaceTypeShell, State: "building",
 			Tmux: &manifest.TmuxAttrs{WindowID: "@2", PaneID: "%9"}},
 		{ID: 1, Name: "agent", Type: manifest.SurfaceTypeAgent, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%1"}},
 		{ID: 2, Name: "shell", Type: manifest.SurfaceTypeShell, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%2"}},
-		{ID: 3, Name: "claude", Type: manifest.SurfaceTypeShell, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%3"},
-			Session: &manifest.AgentSession{Program: "claude", Transcript: "/t/c.jsonl"}},
-		{ID: 5, Name: "codex", Type: manifest.SurfaceTypeShell,
-			Session: &manifest.AgentSession{Program: "codex", Transcript: "/t/x.jsonl"}},
+		{ID: 3, Name: "claude", Type: manifest.SurfaceTypeShell, Tmux: &manifest.TmuxAttrs{WindowID: "@1", PaneID: "%3"}},
+		{ID: 5, Name: "codex", Type: manifest.SurfaceTypeShell},
+	}}
+	list := &running.List{Panes: []running.Pane{
+		{Dock: "labs", Bay: "b1", Surface: "claude", Agent: &running.Agent{Program: "claude", File: "/t/c.jsonl"}},
+		{Dock: "labs", Bay: "b1", Surface: "codex", Agent: &running.Agent{Program: "codex", File: "/t/x.jsonl"}},
+		{Dock: "labs", Bay: "b2", Surface: "shell", Agent: &running.Agent{Program: "claude", File: "/t/o.jsonl"}},
+		{Dock: "labs", Bay: "b1", Surface: "shell"},
 	}}
 	want := []agentPane{
 		{name: "agent", window: "labs\t@1", pane: "labs\t%1"},
@@ -32,8 +38,11 @@ func TestAgentPanes(t *testing.T) {
 		{name: "late", state: "building", window: "labs\t@2", pane: "labs\t%9"},
 		{name: "codex"},
 	}
-	if got := agentPanes("labs", &bay); !reflect.DeepEqual(got, want) {
+	if got := agentPanes("labs", &bay, list); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if got := agentPanes("labs", &bay, nil); len(got) != 2 || got[0].name != "agent" || got[1].name != "late" {
+		t.Errorf("with no list: %+v", got)
 	}
 }
 
@@ -118,5 +127,99 @@ func TestOutOfQuota(t *testing.T) {
 		if got := outOfQuota(c.limit, now); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.limit, got, c.want)
 		}
+	}
+}
+
+// A list is made beside the caller, and again when it is due. One that
+// cannot be made leaves the last.
+func TestLiveRunning(t *testing.T) {
+	var none *liveRunning
+	if none.get(time.Now()) != nil {
+		t.Error("a nil liveRunning gave a list")
+	}
+	built := make(chan time.Time)
+	fail := false
+	l := &liveRunning{build: func(now time.Time) (*running.List, error) {
+		built <- now
+		if fail {
+			return nil, errors.New("tmux")
+		}
+		return &running.List{Made: now.Format(time.RFC3339)}, nil
+	}}
+	wait := func() {
+		t.Helper()
+		<-built
+		for i := 0; ; i++ {
+			l.mu.Lock()
+			busy := l.busy
+			l.mu.Unlock()
+			if !busy {
+				return
+			}
+			if i > 500 {
+				t.Fatal("the list was not finished")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	t0 := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	if l.get(t0) != nil {
+		t.Error("a list before one is made")
+	}
+	if l.get(t0.Add(time.Hour)) != nil { // the first is not finished
+		t.Error("a list before one is made")
+	}
+	wait()
+	first := l.get(t0.Add(liveRunningEvery - time.Second))
+	if first == nil || first.Made != t0.Format(time.RFC3339) {
+		t.Fatalf("the first list: %+v", first)
+	}
+	fail = true
+	if got := l.get(t0.Add(liveRunningEvery)); got != first {
+		t.Errorf("while the next is made: %+v", got)
+	}
+	wait()
+	if got := l.get(t0.Add(liveRunningEvery + time.Second)); got != first {
+		t.Errorf("after one that failed: %+v", got)
+	}
+}
+
+// A stopped pane whose conversation goes on in another pane is left out
+// while that pane is there. In the new pane, a notice from before it took
+// the conversation over is about the earlier login.
+func TestAgentPanes_CarriedOn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.jsonl")
+	notice := `{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your weekly limit · resets Nov 6 at 2am (UTC)"}]},"timestamp":"2026-11-04T16:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(notice), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 4, 18, 0, 0, 0, time.UTC)
+	agent := &running.Agent{Program: running.Claude, Conversation: "c", File: path}
+	list := &running.List{Panes: []running.Pane{
+		{Dock: "labs", Bay: "b1", Surface: "agent-stopped", Agent: agent},
+		{Dock: "labs", Bay: "b1", Surface: "agent", Agent: agent},
+	}}
+	stopped := manifest.Surface{ID: 1, Name: "agent-stopped", Type: manifest.SurfaceTypeAgent,
+		CarriedOn: &manifest.CarriedOn{Conversation: "c", Surface: 2}}
+	next := manifest.Surface{ID: 2, Name: "agent", Type: manifest.SurfaceTypeAgent, CarriedAt: now.Add(-time.Hour).Unix()}
+	facts := func(surfaces ...manifest.Surface) []docket.PaneFacts {
+		var b bayWindows
+		b.agents = map[string][]agentPane{"labs/b1": agentPanes("labs", &manifest.Bay{ID: "b1", Surfaces: surfaces}, list)}
+		return b.paneFacts(nil, now)["labs/b1"]
+	}
+	if got := facts(stopped, next); len(got) != 1 || got[0].Name != "agent" || got[0].OutOfQuota != "" || !got[0].Waiting {
+		t.Errorf("while the new pane is there: %+v", got)
+	}
+	if got := facts(stopped); len(got) != 1 || got[0].OutOfQuota == "" {
+		t.Errorf("after the new pane closes: %+v", got)
+	}
+	list.Panes[0].Agent = &running.Agent{Program: running.Claude, Conversation: "d"}
+	if got := facts(stopped, next); len(got) != 2 || got[0].Name != "agent-stopped" {
+		t.Errorf("another conversation in the stopped pane: %+v", got)
+	}
+	list.Panes[0].Agent = agent
+	next.CarriedAt = now.Add(-3 * time.Hour).Unix()
+	if got := facts(stopped, next); len(got) != 1 || got[0].OutOfQuota == "" {
+		t.Errorf("a notice from after the carry-on: %+v", got)
 	}
 }

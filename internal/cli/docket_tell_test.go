@@ -2,8 +2,12 @@ package cli
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
 )
@@ -39,7 +43,8 @@ func TestInputBoxTellsTypedTextFromADimSuggestion(t *testing.T) {
 		{"no Claude at all", "mike@host b14 % \n", false, false},
 	}
 	for _, c := range cases {
-		box, typed := inputBox(c.screen)
+		found, box := findInputBox(claudeProgram, c.screen, 20)
+		typed := found.text != ""
 		if box != c.box || typed != c.typed {
 			t.Errorf("%s: box %v typed %v, want %v %v", c.name, box, typed, c.box, c.typed)
 		}
@@ -55,41 +60,38 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 	if got := tellVerb([]string{"reverse", "--", "restart", "d3", "no"}); got != "reversed" {
 		t.Errorf("verb of reverse: %q", got)
 	}
-	find := func(ref string) (string, string) {
+	find := func(ref string) (sessionPane, string) {
 		if ref == "loom/b7" {
-			return "%9", ""
+			return sessionPane{pane: "%9", program: claudeProgram}, ""
 		}
-		return "", "no Claude process in the surface's pane"
+		return sessionPane{}, "no Claude process in the surface's pane"
 	}
-	run := func(screen string) (string, [][]string) {
-		var calls [][]string
-		tmux := func(args ...string) (string, error) {
-			calls = append(calls, args)
-			if args[0] == "capture-pane" {
-				return screen, nil
-			}
-			return "", nil
-		}
-		return tellSession(entry.Bay, line, find, tmux), calls
+	shortEcho(t)
+	run := func(screen string) (string, *fakePane) {
+		pane := &fakePane{width: 20, screen: screen, shows: func(text string) string { return tellScreen("\x1b[39m❯ " + text) }}
+		return tellSession(entry.Bay, line, find, pane.tmux).Note, pane
 	}
 
-	got, calls := run(tellScreen("\x1b[39m❯ \x1b[2mmerge it\x1b[0m"))
-	if got != "told the session in loom/b7" || len(calls) != 4 ||
-		strings.Join(calls[2], " ") != "send-keys -t %9 -l -- "+line || strings.Join(calls[3], " ") != "send-keys -t %9 Enter" {
-		t.Errorf("a suggested box: %q %v", got, calls)
+	got, pane := run(tellScreen("\x1b[39m❯ \x1b[2mmerge it\x1b[0m"))
+	if got != "told the session in loom/b7" || pane.sent != line {
+		t.Errorf("a suggested box: %q, sent %q", got, pane.sent)
 	}
-	got, calls = run(tellScreen("\x1b[39m❯ wait"))
-	if !strings.Contains(got, "holds typed text") || len(calls) != 1 {
-		t.Errorf("a typed box: %q %v", got, calls)
+	got, pane = run(tellScreen("\x1b[39m❯ wait"))
+	if !strings.Contains(got, "holds typed text") || pane.wrote() {
+		t.Errorf("a typed box: %q %q", got, pane.calls)
 	}
-	got, calls = run(" \x1b[38;5;153m❯\x1b[39m 1. Yes\n")
-	if !strings.Contains(got, "waits on a prompt") || len(calls) != 1 {
-		t.Errorf("a prompt: %q %v", got, calls)
+	got, pane = run(tellScreen("\x1b[39m❯ " + tellLine(docket.PageEntry{Item: "restart", ID: "d2"}, "reversed")))
+	if !strings.Contains(got, "still holds an earlier line from a status page; send it or clear it there") || pane.wrote() {
+		t.Errorf("an earlier line in the box: %q %q", got, pane.calls)
 	}
-	if got := tellSession("loom/b8", line, find, nil); !strings.Contains(got, "no Claude process") {
+	got, pane = run(" \x1b[38;5;153m❯\x1b[39m 1. Yes\n")
+	if !strings.Contains(got, "waits on a prompt") || pane.wrote() {
+		t.Errorf("a prompt: %q %q", got, pane.calls)
+	}
+	if got := tellSession("loom/b8", line, find, nil).Note; !strings.Contains(got, "no Claude process") {
 		t.Errorf("a bay with no session: %q", got)
 	}
-	if got := tellSession("", line, find, nil); !strings.Contains(got, "records no bay") {
+	if got := tellSession("", line, find, nil).Note; !strings.Contains(got, "records no bay") {
 		t.Errorf("an entry with no bay: %q", got)
 	}
 	for _, c := range []struct {
@@ -106,48 +108,141 @@ func TestTellSessionTypesOneLineOnlyIntoAnEmptyOrSuggestedBox(t *testing.T) {
 			t.Errorf("tellBay(%q, %v) = %q, want %q", c.bay, c.bays, got, c.want)
 		}
 	}
+	several := func(string) (sessionPane, string) {
+		return sessionPane{pane: "%9", program: claudeProgram, surface: "shell"}, ""
+	}
+	pane = &fakePane{width: 20, screen: tellScreen("❯ "), shows: func(text string) string { return tellScreen("❯ " + text) }}
+	if got := tellSession("loom/b7", line, several, pane.tmux).Note; got != "told the session in loom/b7 (surface shell)" {
+		t.Errorf("several agents in the bay: %q", got)
+	}
+	pane = &fakePane{width: 20, screen: tellScreen("❯ "), shows: func(text string) string { return tellScreen("❯ wait " + text) }}
+	if got := tellSession("loom/b7", line, several, pane.tmux).Note; !strings.HasPrefix(got, "the session in loom/b7 (surface shell): "+lineLeft) || pane.sent != "" {
+		t.Errorf("a line left in the box: %q, sent %q", got, pane.sent)
+	}
 	failing := func(args ...string) (string, error) { return "", errors.New("no such pane") }
-	if got := tellSession("loom/b7", line, find, failing); !strings.Contains(got, "no such pane") {
+	if got := tellSession("loom/b7", line, find, failing).Note; !strings.Contains(got, "no such pane") {
 		t.Errorf("tmux fails: %q", got)
 	}
 }
 
-func TestTypeIntoRefusesWhatIsNotWaitingForALine(t *testing.T) {
-	run := func(screen, mode, line string) (string, bool, [][]string) {
-		var calls [][]string
-		tmux := func(args ...string) (string, error) {
-			calls = append(calls, args)
-			switch args[0] {
-			case "capture-pane":
-				return screen, nil
-			case "display-message":
-				return mode + "\n", nil
-			}
-			return "", nil
+func TestTypeIntoRefusesAnyVimModeButInsert(t *testing.T) {
+	shortEcho(t)
+	for footer, why := range map[string]string{
+		"  -- NORMAL -- ⏵⏵ auto mode on\n":      "normal mode",
+		"  -- VISUAL LINE -- ⏵⏵ auto mode on\n": "visual line mode",
+		"  -- INSERT -- ⏵⏵ auto mode on\n":      "",
+	} {
+		pane := &fakePane{width: 20, screen: tellScreen("\x1b[39m❯ ") + footer,
+			shows: func(text string) string { return tellScreen("\x1b[39m❯ " + text) }}
+		r := typeInto(sessionPane{pane: "%9", program: claudeProgram}, "hello", pane.tmux)
+		if r.OK != (why == "") || r.Unsure || !strings.Contains(r.Note, why) || pane.wrote() != r.OK {
+			t.Errorf("%q: %+v %q", footer, r, pane.calls)
 		}
-		why, ok := typeInto("%9", line, tmux)
-		return why, ok, calls
 	}
-	empty := tellScreen("\x1b[39m❯ ")
-	if why, ok, _ := run(empty, "1", "hello"); ok || !strings.Contains(why, "copy mode") {
-		t.Errorf("copy mode: %v %q", ok, why)
+}
+
+func TestASessionThatFollowsTheItemIsNotTypedInto(t *testing.T) {
+	entry := docket.PageEntry{Item: "restart", ID: "q1", Bay: "loom/b7"}
+	for _, c := range []struct {
+		name  string
+		entry docket.PageEntry
+		out   string
+		err   error
+		typed bool
+	}{
+		{"a follow in the bay", entry, `[{"bay": "bay/b2"}, {"bay": "loom/b7"}]`, nil, false},
+		{"a follow in another bay", entry, `[{"bay": "bay/b2"}]`, nil, true},
+		{"no follow", entry, `[]`, nil, true},
+		{"a docket without follows", entry, "invalid choice: 'follows'", errors.New("exit status 2"), true},
+		{"words that are not JSON", entry, "docket: odd", nil, true},
+		{"a follow outside a bay, for an entry with no bay", docket.PageEntry{Item: "restart", ID: "q1"}, `[{"bay": ""}]`, nil, true},
+	} {
+		run := func(args ...string) (string, error) {
+			if got := strings.Join(args, " "); got != "follows restart --json" {
+				t.Errorf("%s: ran docket %s", c.name, got)
+			}
+			return c.out, c.err
+		}
+		typed := ""
+		r := tellEntry(c.entry, []string{"answer", "restart", "q1"}, run, func(ref, line string) tellResult {
+			typed = ref + " " + line
+			return tellResult{OK: true, Note: "typed"}
+		})
+		got := r.Note
+		if c.typed != (typed != "") {
+			t.Errorf("%s: typed %q", c.name, typed)
+		}
+		if c.typed && (got != "typed" || typed != c.entry.Bay+" "+tellLine(c.entry, "answered")) {
+			t.Errorf("%s: %q, typed %q", c.name, got, typed)
+		}
+		if !c.typed && !strings.Contains(got, "loom/b7 follows restart") {
+			t.Errorf("%s: %q", c.name, got)
+		}
 	}
-	normal := empty + "  -- NORMAL -- ⏵⏵ auto mode on\n"
-	if why, ok, _ := run(normal, "0", "hello"); ok || !strings.Contains(why, "normal mode") {
-		t.Errorf("vim normal mode: %v %q", ok, why)
+}
+
+func TestAFollowsThatDidNotFinishIsNotTakenForNoFollow(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	script := func(text string) {
+		if err := os.WriteFile(filepath.Join(bin, "docket"), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if why, ok, _ := run(empty+"  -- VISUAL LINE -- ⏵⏵ auto mode on\n", "0", "hello"); ok || !strings.Contains(why, "visual line mode") {
-		t.Errorf("vim visual line mode: %v %q", ok, why)
+	for _, c := range []struct {
+		name, script string
+		typed        bool
+	}{
+		{"it is ended by a signal", "kill -9 $$", false},
+		{"it is too old to know", "exit 2", true},
+		{"nobody follows", "echo '[]'", true},
+	} {
+		script(c.script)
+		typed := false
+		r := tellEntry(docket.PageEntry{Item: "restart", ID: "q1", Bay: "loom/b7"}, []string{"answer"}, runDocket, func(ref, line string) tellResult {
+			typed = true
+			return tellResult{OK: true}
+		})
+		if typed != c.typed || r.OK != c.typed || r.Unsure == c.typed || !c.typed && !strings.Contains(r.Note, "not known whether") {
+			t.Errorf("%s: typed %v, %+v", c.name, typed, r)
+		}
 	}
-	if _, ok, _ := run(empty+"  -- INSERT -- ⏵⏵ auto mode on\n", "0", "hello"); !ok {
-		t.Error("insert mode was refused")
+}
+
+func TestTellCommandsRunInTheirOwnGroupForALimitedTime(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	write := func(text string) {
+		for _, name := range []string{"docket", "tmux"} {
+			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	_, ok, calls := run(empty, "0", "-R dash first")
-	if !ok || strings.Join(calls[2], " ") != "send-keys -t %9 -l -- -R dash first" {
-		t.Errorf("a leading dash: %v %q", ok, calls)
+	write("echo $$ $(ps -o pgid= -p $$)")
+	for name, run := range map[string]tmuxRunner{"docket": runDocket, "tmux": tellTmux} {
+		out, err := run("show")
+		if f := strings.Fields(out); err != nil || len(f) != 2 || f[0] != f[1] {
+			t.Errorf("%s: process and group %q, %v", name, out, err)
+		}
 	}
-	_, ok, calls = run(empty, "0", "ends with a semicolon;")
-	if !ok || calls[2][len(calls[2])-1] != `ends with a semicolon\;` {
-		t.Errorf("a trailing semicolon: %v %q", ok, calls)
+	// A child that holds the output open ends with its group.
+	write("sleep 30 & echo $! > " + bin + "/child; wait")
+	old := tellTimeout
+	tellTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { tellTimeout = old })
+	began := time.Now()
+	if _, err := tellTmux("paste-buffer"); !unfinished(err) || time.Since(began) > 10*time.Second {
+		t.Errorf("a tmux that hangs: %v after %s", err, time.Since(began))
+	}
+	data, _ := os.ReadFile(filepath.Join(bin, "child"))
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); processRunning(pid); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("its child still runs")
+		}
 	}
 }

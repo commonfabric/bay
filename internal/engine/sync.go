@@ -13,7 +13,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // syncProbeConcurrency caps the number of concurrent probe goroutines in
@@ -83,14 +83,14 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		if dock.SessionID != "" || dockHasRecordedTmuxSurfaces(dock) {
 			continue
 		}
-		exists, _ := e.Tmux.HasSession(dock.Name)
+		exists, _ := e.Panes.HasGroup(dock.Name)
 		if !exists {
 			continue
 		}
-		marker, err := e.Tmux.GetSessionOption(dock.Name, sessionIDOption)
+		marker, err := e.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
 		if err == nil && marker == "" {
 			id := newSessionID()
-			if err := e.Tmux.SetSessionOption(dock.Name, sessionIDOption, id); err == nil {
+			if err := e.Panes.SetMarker(panes.OnGroup(dock.Name), panes.GroupIDMarker, id); err == nil {
 				legacyBackfill[dock.Name] = id
 			}
 		}
@@ -454,7 +454,7 @@ func (e *Engine) applyBaySyncUpdate(m *manifest.Manifest, update baySyncUpdate) 
 // on every sync pass; the user must resolve the underlying issue
 // (dirty, unlanded) and close manually.
 func (e *Engine) clearPendingClose(dockName, bayID string) {
-	_ = e.withManifest(func(m *manifest.Manifest) error {
+	_ = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return nil
@@ -507,16 +507,16 @@ func (g gonePanes) in(dock *manifest.Dock) map[string]bool {
 
 // noteCleanupProblem sets CleanupProblem to why cleanup leaves the dead panes
 // of some docks in the record. That tmux does not run is not a problem.
-func (e *Engine) noteCleanupProblem(m *manifest.Manifest, snap *tmux.PaneSnapshot, err error) {
+func (e *Engine) noteCleanupProblem(m *manifest.Manifest, snap *panes.Snapshot, err error) {
 	var problems []string
 	if err != nil {
-		if sessions, listErr := e.Tmux.ListSessions(); listErr != nil || len(sessions) > 0 {
+		if sessions, listErr := e.Panes.ListGroups(); listErr != nil || len(sessions) > 0 {
 			problems = append(problems, fmt.Sprintf("reading tmux's panes: %v", err))
 		}
 	} else {
 		for i := range m.Docks {
 			if why := snap.Unclear[m.Docks[i].Name]; why != "" {
-				problems = append(problems, fmt.Sprintf("dock %s: its session's %s cannot be told: %s", m.Docks[i].Name, sessionIDOption, why))
+				problems = append(problems, fmt.Sprintf("dock %s: its session's %s cannot be told: %s", m.Docks[i].Name, panes.GroupIDMarker, why))
 			}
 		}
 	}
@@ -525,7 +525,7 @@ func (e *Engine) noteCleanupProblem(m *manifest.Manifest, snap *tmux.PaneSnapsho
 
 // FindCleanupProblem is what SyncAll would set CleanupProblem to.
 func (e *Engine) FindCleanupProblem(m *manifest.Manifest) string {
-	snap, err := e.Tmux.PaneSnapshot()
+	snap, err := e.Panes.Snapshot()
 	e.noteCleanupProblem(m, snap, err)
 	return e.CleanupProblem
 }
@@ -543,7 +543,7 @@ func (e *Engine) findGonePanes(m *manifest.Manifest) gonePanes {
 		e.CleanupProblem = ""
 		return nil
 	}
-	snap, err := e.Tmux.PaneSnapshot()
+	snap, err := e.Panes.Snapshot()
 	e.noteCleanupProblem(m, snap, err)
 	if err != nil {
 		return nil

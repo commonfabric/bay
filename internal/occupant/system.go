@@ -2,6 +2,7 @@ package occupant
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // RealSystem reads the live machine with ps and lsof.
@@ -22,10 +25,18 @@ func psEnv() []string {
 	return append(os.Environ(), "TZ=UTC", "LC_ALL=C")
 }
 
+const psTimeout = 20 * time.Second
+
 // Processes walks the whole table with ps rather than `pgrep -P`, which
-// returns nothing inside some sandboxes.
+// returns nothing inside some sandboxes. ps is stopped after psTimeout. It
+// runs in its own process group, so that closing the terminal of the
+// program that asks does not end it.
 func (RealSystem) Processes() ([]Process, error) {
-	cmd := exec.Command("ps", "-A", "-o", "pid=,ppid=,lstart=,comm=")
+	ctx, cancel := context.WithTimeout(context.Background(), psTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,lstart=,comm=")
+	cmd.WaitDelay = time.Second
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = psEnv()
 	out, err := cmd.Output()
 	if err != nil {
@@ -55,6 +66,17 @@ func ParsePS(out []byte) []Process {
 	return procs
 }
 
+// Executable is the path of the program file that the process pid runs,
+// from the system. Process.Comm can be only the name the program was
+// started by. The error is os.ErrProcessDone when the process has exited.
+func (RealSystem) Executable(pid int) (string, error) {
+	path, err := executable(pid)
+	if err != nil && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		return "", os.ErrProcessDone
+	}
+	return path, err
+}
+
 // UnixSockets lists the named unix sockets the process has open.
 func (r RealSystem) UnixSockets(pid int) ([]string, error) {
 	m, err := r.UnixSocketsOf([]int{pid})
@@ -73,6 +95,20 @@ func (RealSystem) UnixSocketsOf(pids []int) (map[int][]string, error) {
 		list[i] = strconv.Itoa(p)
 	}
 	out, err := exec.Command("lsof", "-a", "-U", "-p", strings.Join(list, ","), "-F", "pn").Output()
+	return lsofResult(out, err)
+}
+
+// OpenFilesOf lists the files that several processes have open, with one
+// lsof run, by path. A process that has exited is absent from the map.
+func (RealSystem) OpenFilesOf(pids []int) (map[int][]string, error) {
+	if len(pids) == 0 {
+		return map[int][]string{}, nil
+	}
+	list := make([]string, len(pids))
+	for i, p := range pids {
+		list[i] = strconv.Itoa(p)
+	}
+	out, err := exec.Command("lsof", "-a", "-p", strings.Join(list, ","), "-F", "pn").Output()
 	return lsofResult(out, err)
 }
 

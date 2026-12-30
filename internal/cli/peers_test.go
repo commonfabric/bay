@@ -12,7 +12,7 @@ import (
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // failingSockets is a whoFakeSystem whose socket inspection fails.
@@ -87,7 +87,7 @@ func TestRunPeers_DockFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayNew labs2: %v", err)
 	}
-	otherPID, err := eng.Tmux.GetPanePID(other.Surfaces[0].Tmux.PaneID)
+	otherPID, err := eng.Panes.ProcessOf(other.Surfaces[0].Tmux.PaneID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestRunPeers_TmuxFailureSkipsOnlyThatBay(t *testing.T) {
 	// b1002's window vanishing mid-lookup must not hide b1001's live session.
 	eng, pids := peersFixture(t)
 	b2, _ := eng.BayShow("labs", "b1002")
-	eng.Tmux = failingListPanesFor{eng.Tmux.(*tmux.Mock), b2.Surfaces[0].Tmux.WindowID}
+	eng.Panes = panes.Tmux(failingListPanesFor{mockOf(eng), b2.Surfaces[0].Tmux.WindowID})
 	procs := append(shellWithClaude(pids["agent"], 500), shellWithClaude(pids["b1002:shell"], 600)...)
 	var warn bytes.Buffer
 	rows, err := runPeers(eng, &whoFakeSystem{procs: procs}, "", &warn)
@@ -181,7 +181,7 @@ func TestRunPeers_TmuxFailureSkipsOnlyThatWindow(t *testing.T) {
 		t.Fatal("fixture: want agent in its own window")
 	}
 	pid, _ := mockTmux.GetPanePID(agent.Tmux.PaneID)
-	eng.Tmux = failingListPanesFor{mockTmux, shell.Tmux.WindowID}
+	eng.Panes = panes.Tmux(failingListPanesFor{mockTmux, shell.Tmux.WindowID})
 	var warn bytes.Buffer
 	rows, err := runPeers(eng, &whoFakeSystem{procs: shellWithClaude(pid, 500)}, "", &warn)
 	if err != nil {

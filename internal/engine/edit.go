@@ -6,6 +6,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // Edit returns the bay path for opening in an editor and bumps
@@ -13,7 +14,7 @@ import (
 // for this bay's repo.
 func (e *Engine) Edit(dockName, bayID string) (string, error) {
 	var path string
-	err := e.withManifest(func(m *manifest.Manifest) error {
+	err := e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -76,22 +77,22 @@ func (e *Engine) EditAll(dockName string) ([]string, error) {
 // If the editor window already exists, focuses it instead.
 func (e *Engine) DockEditorAdd(dockName, editorCmd, editPath string) error {
 	// Check if dock editor window already exists in tmux.
-	if winID, found := e.Tmux.FindDockEditorWindow(dockName); found {
-		return e.Tmux.SelectWindow(dockName, winID)
+	if winID, found := e.Panes.EditorTab(dockName); found {
+		return e.Panes.SelectTab(dockName, winID)
 	}
 
 	// Create a new tmux window.
-	winID, err := e.Tmux.NewWindow(dockName, "edit", editPath)
+	winID, err := e.Panes.OpenTab(dockName, "edit", editPath)
 	if err != nil {
 		return fmt.Errorf("creating dock editor window: %w", err)
 	}
 
 	// Tag it and move to index 0.
-	_ = e.Tmux.SetWindowOption(winID, "@bay-dock-editor", "1")
-	_ = e.Tmux.MoveWindow(dockName, winID, 0)
+	_ = e.Panes.SetMarker(panes.OnTab(winID), panes.EditorMarker, "1")
+	_ = e.Panes.MoveTab(dockName, winID, 0)
 
 	// Get the pane ID.
-	panes, err := e.Tmux.ListPanes(winID)
+	panes, err := e.Panes.ListPanes(winID)
 	if err != nil || len(panes) == 0 {
 		return fmt.Errorf("listing panes for dock editor: %w", err)
 	}
@@ -99,10 +100,10 @@ func (e *Engine) DockEditorAdd(dockName, editorCmd, editPath string) error {
 
 	// Launch the editor.
 	fullCmd := editorCmd + " " + editPath
-	_ = e.Tmux.RespawnPane(paneID, editPath, fullCmd, nil)
+	_ = e.Panes.Restart(paneID, editPath, fullCmd, nil)
 
 	// Record in manifest.
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)

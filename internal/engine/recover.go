@@ -5,10 +5,10 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // RecoverResult holds the results of a recovery operation.
@@ -17,6 +17,9 @@ type RecoverResult struct {
 	Recovered []string // bay names that had surfaces recreated
 	Warnings  []string
 	AttachCmd string
+	// Starts are the agents to start, when the engine's DeferStarts is
+	// set, in the order recovery made their panes.
+	Starts []Start
 }
 
 type recoverOutcome struct {
@@ -24,15 +27,11 @@ type recoverOutcome struct {
 	errs      []string
 	warnings  []string
 	changed   bool
-	created   map[*manifest.Surface]bool // surfaces whose panes were made
-	read      recordedPanes              // what the record held before
+	starts    []Start
 }
 
-func (o *recoverOutcome) paneCreated(s *manifest.Surface) {
-	if o.created == nil {
-		o.created = map[*manifest.Surface]bool{}
-	}
-	o.created[s] = true
+func (o *recoverOutcome) warn(msg string) {
+	o.warnings = append(o.warnings, msg)
 }
 
 // Recover reconstructs all tmux state from the manifest after reboot.
@@ -54,10 +53,6 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 			errs = append(errs, fmt.Sprintf("dock %s: %v", dock.Name, err))
 			continue
 		}
-		if err := e.beginRecovery(dock, &read); err != nil {
-			errs = append(errs, fmt.Sprintf("dock %s: %v", dock.Name, err))
-			continue
-		}
 		if sessionIDChanged {
 			// Server restart or session takeover — recorded pane/window
 			// IDs may collide with foreign panes/windows in the new
@@ -66,7 +61,8 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 			invalidateRecordedTmuxAttrs(dock)
 		}
 
-		outcome := e.recoverDockBays(dock, m, read)
+		outcome := e.recoverDockBays(dock, m)
+		e.resumePending(dock, m, &outcome)
 		if sessionIDChanged {
 			outcome.changed = true
 		}
@@ -81,7 +77,7 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 		e.refreshDockWindowNames(dock)
 
 		if outcome.changed {
-			if err := e.mergeRecoveredDockState(dock, read, outcome.created); err != nil {
+			if err := e.mergeRecoveredDockState(dock, read); err != nil {
 				outcome.errs = append(outcome.errs, fmt.Sprintf("dock %s: save state: %v", dock.Name, err))
 			}
 		}
@@ -91,6 +87,7 @@ func (e *Engine) Recover() ([]RecoverResult, error) {
 			Recovered: outcome.recovered,
 			Warnings:  outcome.warnings,
 			AttachCmd: fmt.Sprintf("tmux attach -t %s", dock.Name),
+			Starts:    outcome.starts,
 		})
 		errs = append(errs, outcome.errs...)
 	}
@@ -117,16 +114,14 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 	if err != nil {
 		return RecoverResult{}, err
 	}
-	if err := e.beginRecovery(dock, &read); err != nil {
-		return RecoverResult{}, err
-	}
 	if sessionIDChanged {
 		// See Recover() for why we drop recorded IDs on a session
 		// takeover.
 		invalidateRecordedTmuxAttrs(dock)
 	}
 
-	outcome := e.recoverDockBays(dock, m, read)
+	outcome := e.recoverDockBays(dock, m)
+	e.resumePending(dock, m, &outcome)
 	if sessionIDChanged {
 		outcome.changed = true
 	}
@@ -136,7 +131,7 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 	e.refreshDockWindowNames(dock)
 
 	if outcome.changed {
-		if err := e.mergeRecoveredDockState(dock, read, outcome.created); err != nil {
+		if err := e.mergeRecoveredDockState(dock, read); err != nil {
 			return RecoverResult{}, err
 		}
 	}
@@ -149,6 +144,7 @@ func (e *Engine) DockRecover(name string) (RecoverResult, error) {
 		Recovered: outcome.recovered,
 		Warnings:  outcome.warnings,
 		AttachCmd: fmt.Sprintf("tmux attach -t %s", name),
+		Starts:    outcome.starts,
 	}
 	if len(outcome.errs) > 0 {
 		return result, fmt.Errorf("recovery completed with errors:\n%s", strings.Join(outcome.errs, "\n"))
@@ -165,7 +161,7 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 		}
 		// Check if the window still exists.
 		if s.Tmux.WindowID != "" {
-			exists, _ := e.Tmux.WindowExists(s.Tmux.WindowID)
+			exists, _ := e.Panes.TabExists(s.Tmux.WindowID)
 			if exists {
 				continue // already alive
 			}
@@ -182,20 +178,20 @@ func (e *Engine) recoverDockSurfaces(dock *manifest.Dock, outcome *recoverOutcom
 		}
 
 		// Recreate the window.
-		winID, err := e.Tmux.NewWindow(dock.Name, s.Name, cwd)
+		winID, err := e.Panes.OpenTab(dock.Name, s.Name, cwd)
 		if err != nil {
 			outcome.errs = append(outcome.errs, fmt.Sprintf("dock surface %s: %v", s.Name, err))
 			continue
 		}
-		_ = e.Tmux.SetWindowOption(winID, "@bay-dock-editor", "1")
-		_ = e.Tmux.MoveWindow(dock.Name, winID, 0)
+		_ = e.Panes.SetMarker(panes.OnTab(winID), panes.EditorMarker, "1")
+		_ = e.Panes.MoveTab(dock.Name, winID, 0)
 
-		panes, _ := e.Tmux.ListPanes(winID)
+		panes, _ := e.Panes.ListPanes(winID)
 		if len(panes) > 0 {
 			s.Tmux.PaneID = panes[0].ID
 			e.stampPane("", s)
 			if s.Command != nil && *s.Command != "" {
-				_ = e.Tmux.RespawnPane(panes[0].ID, cwd, *s.Command, nil)
+				_ = e.Panes.Restart(panes[0].ID, cwd, *s.Command, nil)
 			}
 		}
 		s.Tmux.WindowID = winID
@@ -210,11 +206,11 @@ func (e *Engine) takeOpenEditor(dockName string, s *manifest.Surface, outcome *r
 	if s.Type != manifest.SurfaceTypeEditor || s.Tmux == nil {
 		return false
 	}
-	winID, found := e.Tmux.FindDockEditorWindow(dockName)
+	winID, found := e.Panes.EditorTab(dockName)
 	if !found {
 		return false
 	}
-	panes, err := e.Tmux.ListPanes(winID)
+	panes, err := e.Panes.ListPanes(winID)
 	if err != nil || len(panes) == 0 {
 		return false
 	}
@@ -242,9 +238,9 @@ func (e *Engine) restoreFocusedWindow(dock *manifest.Dock) {
 	for _, s := range bestBay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
 			if bestBay.LastFocused > 0 && s.ID == bestBay.LastFocused {
-				_ = e.Tmux.SelectWindow(dock.Name, s.Tmux.WindowID)
+				_ = e.Panes.SelectTab(dock.Name, s.Tmux.WindowID)
 				if s.Tmux.PaneID != "" {
-					_ = e.Tmux.SelectPane(s.Tmux.PaneID)
+					_ = e.Panes.FocusPane(s.Tmux.PaneID)
 				}
 				return
 			}
@@ -253,15 +249,15 @@ func (e *Engine) restoreFocusedWindow(dock *manifest.Dock) {
 	// Fallback: select the first surface's window.
 	for _, s := range bestBay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
-			_ = e.Tmux.SelectWindow(dock.Name, s.Tmux.WindowID)
+			_ = e.Panes.SelectTab(dock.Name, s.Tmux.WindowID)
 			return
 		}
 	}
 }
 
 // recoverDockBays handles recovery for all bays in a dock.
-func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read recordedPanes) recoverOutcome {
-	outcome := recoverOutcome{read: read}
+func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest) recoverOutcome {
+	outcome := recoverOutcome{}
 
 	for i := range dock.Bays {
 		bay := &dock.Bays[i]
@@ -300,7 +296,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 			for _, idx := range surfaceIndices {
 				s := &bay.Surfaces[idx]
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
-					exists, err := e.Tmux.WindowExists(s.Tmux.WindowID)
+					exists, err := e.Panes.TabExists(s.Tmux.WindowID)
 					if err != nil {
 						outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: check window %s: %v", label, s.Tmux.WindowID, err))
 						continue
@@ -323,7 +319,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 				if layoutGroup > 1 && len(surfaceIndices) > 0 {
 					windowName = ":" + bay.Surfaces[surfaceIndices[0]].Name
 				}
-				newWindowID, err := e.Tmux.NewWindow(dock.Name, windowName, cwd)
+				newWindowID, err := e.Panes.OpenTab(dock.Name, windowName, cwd)
 				if err != nil {
 					outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: create window: %v", label, err))
 					continue
@@ -340,7 +336,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 
 					if j == 0 {
 						// First surface uses the window's initial pane.
-						panes, err := e.Tmux.ListPanes(newWindowID)
+						panes, err := e.Panes.ListPanes(newWindowID)
 						if err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: list panes for %s: %v", label, newWindowID, err))
 							continue
@@ -350,10 +346,8 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 							continue
 						}
 						s.Tmux.PaneID = panes[0].ID
-						outcome.paneCreated(s)
 						e.stampPane(bay.ID, s)
-						e.setPaneAddress(dock.Name, bay, s, s.Tmux.PaneID, outcome.read)
-						if err := e.recoverSurfaceLaunch(dock.Name, s, s.Tmux.PaneID, cwd, m, true); err != nil {
+						if err := e.recoverSurfaceLaunch(dock.Name, bay, s, s.Tmux.PaneID, cwd, m, &outcome); err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 						}
 					} else {
@@ -367,16 +361,14 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 							continue
 						}
-						newPaneID, err := e.Tmux.SplitWindow(splitTargetID, dir, cwd, false)
+						newPaneID, err := e.Panes.AddPane(splitTargetID, dir, cwd, false)
 						if err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: split window: %v", label, s.Name, err))
 							continue
 						}
 						s.Tmux.PaneID = newPaneID
-						outcome.paneCreated(s)
 						e.stampPane(bay.ID, s)
-						e.setPaneAddress(dock.Name, bay, s, newPaneID, outcome.read)
-						if err := e.recoverSurfaceLaunch(dock.Name, s, newPaneID, cwd, m, true); err != nil {
+						if err := e.recoverSurfaceLaunch(dock.Name, bay, s, newPaneID, cwd, m, &outcome); err != nil {
 							outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 						}
 					}
@@ -394,7 +386,7 @@ func (e *Engine) recoverDockBays(dock *manifest.Dock, m *manifest.Manifest, read
 // reconcileSurfaces checks existing panes against manifest surfaces and repairs missing ones.
 func (e *Engine) reconcileSurfaces(dockName, tmuxWindowID, cwd string, bay *manifest.Bay, surfaceIndices []int, m *manifest.Manifest, outcome *recoverOutcome) bool {
 	label := BayCompactLabel(bay)
-	tmuxPanes, err := e.Tmux.ListPanes(tmuxWindowID)
+	tmuxPanes, err := e.Panes.ListPanes(tmuxWindowID)
 	if err != nil {
 		outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s: list panes for %s: %v", label, tmuxWindowID, err))
 		return false
@@ -445,17 +437,15 @@ func (e *Engine) reconcileSurfaces(dockName, tmuxWindowID, cwd string, bay *mani
 			outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 			continue
 		}
-		newPaneID, err := e.Tmux.SplitWindow(splitTargetID, dir, cwd, false)
+		newPaneID, err := e.Panes.AddPane(splitTargetID, dir, cwd, false)
 		if err != nil {
 			outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: split window: %v", label, s.Name, err))
 			continue
 		}
 		s.Tmux.PaneID = newPaneID
-		outcome.paneCreated(s)
 		e.stampPane(bay.ID, s)
 		changed = true
-		e.setPaneAddress(dockName, bay, s, newPaneID, outcome.read)
-		if err := e.recoverSurfaceLaunch(dockName, s, newPaneID, cwd, m, true); err != nil {
+		if err := e.recoverSurfaceLaunch(dockName, bay, s, newPaneID, cwd, m, outcome); err != nil {
 			outcome.errs = append(outcome.errs, fmt.Sprintf("bay %s surface %s: %v", label, s.Name, err))
 		}
 	}
@@ -475,55 +465,30 @@ func recoverBayCWD(dock *manifest.Dock, bay *manifest.Bay) (string, bool) {
 	return config.ExpandPath(bay.Path), true
 }
 
-// recoverSurfaceLaunch sends the appropriate launch command to a recovered surface.
-func (e *Engine) recoverSurfaceLaunch(dockName string, s *manifest.Surface, tmuxPaneID, cwd string, m *manifest.Manifest, newlyCreated bool) error {
+// recoverSurfaceLaunch starts what runs in a surface whose pane recovery
+// made. An agent's start, and a shell pane's when the list names its
+// conversation, goes to outcome.starts when e.DeferStarts is set, and is
+// sent at once otherwise.
+func (e *Engine) recoverSurfaceLaunch(dockName string, bay *manifest.Bay, s *manifest.Surface, tmuxPaneID, cwd string, m *manifest.Manifest, outcome *recoverOutcome) error {
 	if tmuxPaneID == "" {
 		return fmt.Errorf("missing tmux pane id")
 	}
-
-	if !newlyCreated {
-		pid, err := e.Tmux.GetPanePID(tmuxPaneID)
-		if err == nil && pid > 0 {
-			if proc, findErr := os.FindProcess(pid); findErr == nil {
-				if proc.Signal(syscall.Signal(0)) == nil {
-					return nil
-				}
-			}
-		}
-	}
-
-	if s.Type != manifest.SurfaceTypeShell {
-		_ = e.Tmux.SetPaneOption(tmuxPaneID, LaunchedPaneOption, "1")
-	}
 	switch s.Type {
-	case manifest.SurfaceTypeAgent:
-		if s.Agent == nil || *s.Agent == "" {
-			return fmt.Errorf("missing agent configuration")
-		}
-		agentName := *s.Agent
-		agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agentName, m)
-		agentCmd, err := e.buildAgentCommand(agentName, agentArgs, launchArgs, "", true)
-		if err != nil {
+	case manifest.SurfaceTypeAgent, manifest.SurfaceTypeShell:
+		start, err := e.startOf(dockName, bay, s, tmuxPaneID, cwd, m, outcome.warn)
+		if err != nil || start == nil {
 			return err
 		}
-		env, err := e.launchEnv(agentName, s.Account)
-		if err != nil {
-			return err
-		}
-		if err := e.Tmux.SendKeys(tmuxPaneID, envPrefix(env)+agentCmd); err != nil {
-			return err
-		}
+		return e.collectStart(*start, outcome)
 	case manifest.SurfaceTypeCmd:
 		if s.Command != nil && *s.Command != "" {
-			if err := e.Tmux.SendKeys(tmuxPaneID, *s.Command); err != nil {
+			if err := e.Panes.Type(tmuxPaneID, *s.Command); err != nil {
 				return err
 			}
 		}
-	case manifest.SurfaceTypeShell:
-		// No command needed.
 	case manifest.SurfaceTypeEditor:
 		if s.Command != nil && *s.Command != "" {
-			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, *s.Command, nil); err != nil {
+			if err := e.Panes.Restart(tmuxPaneID, cwd, *s.Command, nil); err != nil {
 				return err
 			}
 		}
@@ -540,7 +505,7 @@ func (e *Engine) recoverDockHostTerminal(dock *manifest.Dock, outcome *recoverOu
 		return
 	}
 
-	pid, err := launchTerminal(terminal, dock.Name)
+	pid, err := launchTerminal(terminal, e.Panes.AttachArgs(dock.Name))
 	if err != nil {
 		outcome.warnings = append(outcome.warnings, fmt.Sprintf("dock %s: launch terminal: %v", dock.Name, err))
 		return
@@ -569,25 +534,20 @@ func (e *Engine) applyRecoveredSessionID(dock *manifest.Dock) (bool, error) {
 	return changed, nil
 }
 
-func (e *Engine) mergeRecoveredDockState(recovered *manifest.Dock, read recordedPanes, created map[*manifest.Surface]bool) error {
-	err := e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+func (e *Engine) mergeRecoveredDockState(recovered *manifest.Dock, read recordedPanes) error {
+	return e.withDockMaybe(recovered.Name, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(recovered.Name)
 		if dock == nil {
 			return false, fmt.Errorf("dock %q disappeared during recovery", recovered.Name)
 		}
-		return mergeRecoveredDockRuntimeState(dock, recovered, read, created), nil
+		return mergeRecoveredDockRuntimeState(dock, recovered, read), nil
 	})
-	if err == nil {
-		e.clearPaneAddresses(created)
-	}
-	return err
 }
 
 // recordedPanes is the session and the pane IDs that a dock's record had when
 // recovery read it.
 type recordedPanes struct {
 	sessionID string
-	run       string // the recovery's name, "" when it could not be set
 	ids       map[*manifest.Surface]paneIDs
 }
 
@@ -617,11 +577,9 @@ func recordedPanesOf(dock *manifest.Dock) recordedPanes {
 // mergeRecoveredDockRuntimeState copies what recovery found or made in src to
 // dst, the dock as it is now. read is what src's record had when it was read.
 // A surface whose IDs were changed since then keeps them, unless the dock's
-// session was changed to one that is not src's. created is the surfaces of src whose panes
-// recovery made. A dock-level surface that was not remade in a new session
-// gets no pane ID. A conversation that ran in a pane that is gone is dropped;
-// one reported since src was read is kept.
-func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, read recordedPanes, created map[*manifest.Surface]bool) bool {
+// session was changed to one that is not src's. A dock-level surface that
+// was not remade in a new session gets no pane ID.
+func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, read recordedPanes) bool {
 	changed := false
 	// IDs changed while the record had another session than these two belong
 	// to neither, and beside src's session cleanup would remove their
@@ -682,11 +640,6 @@ func mergeRecoveredDockRuntimeState(dst, src *manifest.Dock, read recordedPanes,
 					SplitFrom:   srcSurface.Tmux.SplitFrom,
 					SplitDir:    srcSurface.Tmux.SplitDir,
 				}
-				changed = true
-			}
-			paneGone := created[srcSurface] || dstSurface.Tmux.PaneID != srcSurface.Tmux.PaneID
-			if old := srcSurface.Session; paneGone && old != nil && dstSurface.Session != nil && *dstSurface.Session == *old {
-				dstSurface.Session = nil
 				changed = true
 			}
 			if keep {

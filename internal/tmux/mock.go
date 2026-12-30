@@ -53,6 +53,7 @@ type mockPane struct {
 	capture  string // content returned by CapturePane
 	cursorY  int
 	options  map[string]string
+	command  string // what PaneCommand returns; "" returns "zsh"
 }
 
 // --- LayoutNode helpers ---
@@ -205,6 +206,9 @@ func layoutToString(node *LayoutNode) string {
 type Mock struct {
 	mu    sync.Mutex
 	Calls []Call
+
+	// Started is what ServerStarted returns while a session exists.
+	Started time.Time
 
 	sessions       map[string]bool
 	sessionOptions map[string]map[string]string // session name -> option key -> value
@@ -759,7 +763,10 @@ func (m *Mock) KillPaneOf(o Owner, windowID string, paneID string) (bool, error)
 	return true, m.KillPane(paneID)
 }
 
-func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error) {
+func (m *Mock) SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before, background bool) (string, error) {
+	if background {
+		m.record("SplitInBackground", windowID, paneID)
+	}
 	if !m.owned("SplitWindowOf", o, windowID, paneID, windowID, paneID) {
 		return "", ErrNotOwner
 	}
@@ -809,6 +816,25 @@ func (m *Mock) GetPaneOption(paneID string, option string) (string, error) {
 		return "", fmt.Errorf("pane %q not found", paneID)
 	}
 	return p.options[option], nil
+}
+
+func (m *Mock) PaneCommand(paneID string) (string, error) {
+	m.record("PaneCommand", paneID)
+	p, ok := m.panes[paneID]
+	if !ok {
+		return "", fmt.Errorf("pane %q not found", paneID)
+	}
+	if p.command == "" {
+		return "zsh", nil
+	}
+	return p.command, nil
+}
+
+// SetPaneCommand sets what PaneCommand returns for a pane (test helper).
+func (m *Mock) SetPaneCommand(paneID, command string) {
+	if p, ok := m.panes[paneID]; ok {
+		p.command = command
+	}
 }
 
 func (m *Mock) RespawnPane(paneID string, cwd string, command string, env []string) error {
@@ -882,6 +908,13 @@ func (m *Mock) PaneExists(paneID string) (bool, error) {
 	return ok, nil
 }
 
+// ServerRunning reports whether the mock has a session, as a tmux server
+// ends with its last session.
+func (m *Mock) ServerRunning() (bool, error) {
+	m.record("ServerRunning")
+	return len(m.sessions) > 0, nil
+}
+
 func (m *Mock) ListAllPanes() ([]Pane, error) {
 	m.record("ListAllPanes")
 	if len(m.sessions) == 0 {
@@ -894,6 +927,44 @@ func (m *Mock) ListAllPanes() ([]Pane, error) {
 		}
 	}
 	return all, nil
+}
+
+// ServerStarted returns Started, or an error when the mock has no session.
+func (m *Mock) ServerStarted() (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.sessions) == 0 {
+		return time.Time{}, fmt.Errorf("no server running")
+	}
+	return m.Started, nil
+}
+
+// ListPaneRows reports each pane in window order. The mock keeps no
+// layout string, so Layout is empty, and Folder is the folder the pane
+// was started in.
+func (m *Mock) ListPaneRows() ([]PaneRow, error) {
+	m.record("ListPaneRows")
+	if len(m.sessions) == 0 {
+		return nil, fmt.Errorf("no server running")
+	}
+	ids := make([]string, 0, len(m.windows))
+	for id := range m.windows {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var rows []PaneRow
+	for _, id := range ids {
+		w := m.windows[id]
+		for _, pid := range panesInOrder(w.layout) {
+			p := m.panes[pid]
+			row := PaneRow{Session: w.session, SessionID: m.sessionOptions[w.session][SessionIDOption], WindowID: id, WindowName: w.name, PaneID: pid}
+			if p != nil {
+				row.PID, row.Dead, row.Folder = p.pid, p.dead, p.start
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows, nil
 }
 
 func (m *Mock) PaneSnapshot() (*PaneSnapshot, error) {
@@ -929,7 +1000,7 @@ func (m *Mock) CurrentPane() (CurrentPane, error) {
 	if !ok {
 		return CurrentPane{}, fmt.Errorf("pane %q not found", m.currentPaneID)
 	}
-	c := CurrentPane{ID: p.id, PID: p.pid, Address: p.options[PaneAddressOption]}
+	c := CurrentPane{ID: p.id, PID: p.pid}
 	return c, nil
 }
 
@@ -965,18 +1036,6 @@ func (m *Mock) CurrentWindowID() (string, error) {
 		return "", fmt.Errorf("not in a tmux window")
 	}
 	return m.currentWindowID, nil
-}
-
-func (m *Mock) PaneRecovery(paneID string, limit time.Duration) (string, error) {
-	m.record("PaneRecovery", paneID)
-	p, ok := m.panes[paneID]
-	if !ok {
-		return "", fmt.Errorf("pane %q not found", paneID)
-	}
-	if w, ok := m.windows[p.windowID]; ok {
-		return m.sessionOptions[w.session][RecoveryOption], nil
-	}
-	return "", nil
 }
 
 func (m *Mock) CurrentPaneID() (string, error) {
@@ -1027,6 +1086,7 @@ func (m *Mock) MoveWindowAfter(session, windowID, afterWindowID string) error {
 
 // MoveWindowAfterInBackground moves the window as MoveWindowAfter does.
 func (m *Mock) MoveWindowAfterInBackground(session, windowID, afterWindowID string) error {
+	m.record("MoveWindowAfterInBackground", windowID, afterWindowID, session)
 	return m.MoveWindowAfter(session, windowID, afterWindowID)
 }
 

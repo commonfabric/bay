@@ -3,12 +3,14 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -16,13 +18,15 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/occupant"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
+	"github.com/commonfabric/bay/internal/quota"
+	"github.com/commonfabric/bay/internal/running"
 )
 
 // Engine is the core coordinator for all bay operations.
 type Engine struct {
 	Config       *config.Config
-	Tmux         tmux.Interface
+	Panes        panes.Host
 	Git          git.Interface
 	configPath   string
 	manifestPath string
@@ -35,6 +39,27 @@ type Engine struct {
 	// Stderr is where warnings go. Nil is os.Stderr.
 	Stderr io.Writer
 
+	// RecoverFrom is the list of what ran in each pane, from which
+	// recovery resumes each pane's conversation. With nil, or for a pane
+	// the list does not name, an agent pane resumes its latest
+	// conversation.
+	RecoverFrom *running.List
+	// Running returns the newest saved list of what runs in each pane, or
+	// nil. Nil reads none.
+	Running func() *running.List
+	// RunningFresh makes a list of what runs in each pane now. It returns
+	// nil when it cannot. Nil makes none.
+	RunningFresh func() *running.List
+
+	// DeferStarts makes recovery return the agents it would start in
+	// RecoverResult.Starts, without starting them. SendStart starts one.
+	DeferStarts bool
+
+	// ItemWork reads docket's items and returns what each one, by name,
+	// means for carrying its sessions on without being asked. Nil holds
+	// nothing back.
+	ItemWork func() (func(item string) ItemWork, error)
+
 	// DocketState is docket's state directory, whose items are read when a
 	// bay number is given out. Empty reads none.
 	DocketState string
@@ -45,6 +70,13 @@ type Engine struct {
 
 	// processes returns the processes of the machine.
 	processes func() ([]occupant.Process, error)
+
+	// claudeAgent returns the Claude that runs as process pid, with its
+	// conversation, or nil when Claude's files do not name it.
+	claudeAgent func(pid int) (*running.Agent, error)
+
+	// carryWait is how a carry-on waits for Claude to start.
+	carryWait startWait
 
 	// ancestors returns this process and the processes above it.
 	ancestors func() (map[int]bool, error)
@@ -71,6 +103,19 @@ type Engine struct {
 	// current is not to be given item, because docket has it as closed. A
 	// bay may be given again the item it has, by any of its names.
 	ItemOpen func(item, current string) error
+
+	// Logins, when set, chooses the login an agent started with no account
+	// runs under. Nil starts it under the program's default login.
+	Logins interface {
+		Choose(ctx context.Context, cands []quota.Candidate) (quota.Choice, bool)
+	}
+
+	// SharedMemory, when set, returns the memory folder a Claude agent
+	// under the login in folder login, working in cwd, is to use so that it
+	// shares the memories of the login in folder main, or "" for its own.
+	// It is called before an agent starts under a login other than the
+	// default.
+	SharedMemory func(login, main, cwd string) (string, error)
 
 	// closedBatch holds closed bays for BaysClosed while a command that
 	// closes several bays runs; see batchClosed.
@@ -107,16 +152,18 @@ func (e *Engine) batchClosed() (flush func()) {
 }
 
 // New creates a new Engine.
-func New(cfg *config.Config, configPath, manifestPath, archivePath string, t tmux.Interface, g git.Interface) *Engine {
+func New(cfg *config.Config, configPath, manifestPath, archivePath string, p panes.Host, g git.Interface) *Engine {
 	e := &Engine{
 		Config:       cfg,
 		configPath:   configPath,
 		manifestPath: manifestPath,
 		archivePath:  archivePath,
-		Tmux:         t,
+		Panes:        p,
 		Git:          g,
 		startWorker:  startWorkerProcess,
 		processes:    occupant.RealSystem{}.Processes,
+		carryWait:    carryOnWait,
+		claudeAgent:  runningClaude,
 	}
 	e.ancestors = sync.OnceValues(func() (map[int]bool, error) {
 		procs, err := e.processes()
@@ -143,7 +190,8 @@ func (e *Engine) LoadManifest() (*manifest.Manifest, error) {
 }
 
 // withManifest loads the manifest, passes it to fn for modification, and saves.
-// The entire read-modify-write cycle is done under a file lock.
+// The entire read-modify-write cycle is done under a file lock. fn may change
+// any part of the manifest; a change to one dock uses withDock.
 func (e *Engine) withManifest(fn func(m *manifest.Manifest) error) error {
 	return manifest.LockedUpdate(e.manifestPath, fn)
 }
@@ -151,6 +199,31 @@ func (e *Engine) withManifest(fn func(m *manifest.Manifest) error) error {
 // withManifestMaybe loads the manifest, passes it to fn, and saves only if fn reports changes.
 func (e *Engine) withManifestMaybe(fn func(m *manifest.Manifest) (bool, error)) error {
 	return manifest.LockedUpdateMaybe(e.manifestPath, fn)
+}
+
+// withDock is withManifest for a change to the one dock named dock. A
+// change to any other part of the manifest is refused.
+func (e *Engine) withDock(dock string, fn func(m *manifest.Manifest) error) error {
+	return e.withDockMaybe(dock, func(m *manifest.Manifest) (bool, error) {
+		return true, fn(m)
+	})
+}
+
+// withDockMaybe is withManifestMaybe for a change to the one dock named
+// dock.
+func (e *Engine) withDockMaybe(dock string, fn func(m *manifest.Manifest) (bool, error)) error {
+	return manifest.UpdateDock(e.manifestPath, dock, func(m *manifest.Manifest, _ *manifest.Dock) (bool, error) {
+		return fn(m)
+	})
+}
+
+// withDockAndItems is withDock for a change that also keeps a rule that
+// spans docks: one primary bay for each docket item, or bay numbers that
+// are unique over all docks.
+func (e *Engine) withDockAndItems(dock string, fn func(m *manifest.Manifest) error) error {
+	return manifest.UpdateDockAndItems(e.manifestPath, dock, func(m *manifest.Manifest, _ *manifest.Dock) (bool, error) {
+		return true, fn(m)
+	})
 }
 
 // SaveConfig writes the current config to disk.
@@ -357,10 +430,6 @@ func abbreviateBranch(branch string) string {
 // reads as a hint that the Name was branch-derived.
 const branchAbbrevReservedPrefix = "br-"
 
-// LaunchedPaneOption is the tmux option on a pane that bay started a command
-// in. Bay saves the pane after that.
-const LaunchedPaneOption = "@bay-launched"
-
 // launchSurfaceInTmux launches the appropriate command in a tmux pane
 // based on the surface type and returns a populated Surface.
 // Used by bay creation and surface add operations. When resume is
@@ -373,13 +442,11 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 		Tmux:    &manifest.TmuxAttrs{},
 	}
 
-	if surfaceType != manifest.SurfaceTypeShell {
-		_ = e.Tmux.SetPaneOption(tmuxPaneID, LaunchedPaneOption, "1")
-	}
 	switch surfaceType {
 	case manifest.SurfaceTypeAgent:
 		s.Agent = &agent
 		s.Account = account
+		agentArgs = append(slices.Clip(agentArgs), e.loginArgs(agent, account, cwd)...)
 		agentCmd, err := e.buildAgentCommand(agent, agentArgs, launchArgs, prompt, resume)
 		if err != nil {
 			return manifest.Surface{}, err
@@ -388,12 +455,12 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 		if err != nil {
 			return manifest.Surface{}, err
 		}
-		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, unsetPrefix(env.unset)+agentCmd, env.set); err != nil {
+		if err := e.Panes.Restart(tmuxPaneID, cwd, unsetPrefix(env.unset)+agentCmd, env.set); err != nil {
 			return manifest.Surface{}, fmt.Errorf("starting the agent: %w", err)
 		}
 	case manifest.SurfaceTypeCmd:
 		s.Command = &cmd
-		if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd, nil); err != nil {
+		if err := e.Panes.Restart(tmuxPaneID, cwd, cmd, nil); err != nil {
 			return manifest.Surface{}, fmt.Errorf("starting the command: %w", err)
 		}
 	case manifest.SurfaceTypeShell:
@@ -403,7 +470,7 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 			s.Command = &cmd
 			// Use RespawnPane so the pane dies when the editor exits,
 			// rather than falling back to a shell.
-			if err := e.Tmux.RespawnPane(tmuxPaneID, cwd, cmd, nil); err != nil {
+			if err := e.Panes.Restart(tmuxPaneID, cwd, cmd, nil); err != nil {
 				return manifest.Surface{}, fmt.Errorf("starting the editor: %w", err)
 			}
 		}

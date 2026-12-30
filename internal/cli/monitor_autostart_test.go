@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -112,9 +114,8 @@ func TestMonitorAutostart_RealOptOutCommandsAreAnnotated(t *testing.T) {
 		"version",
 		"agent-guide",
 		"prepare-worker",
-		"who",           // read-only; agents capture its output
-		"peers",         // read-only; agents capture its output
-		"agent-session", // run by every Claude
+		"who",   // read-only; agents capture its output
+		"peers", // read-only; agents capture its output
 	}
 	for _, name := range mustOptOut {
 		cmd, _, err := root.Find([]string{name})
@@ -192,4 +193,23 @@ func TestShouldAutostartMonitor_SkipsHelpAndUnderscore(t *testing.T) {
 			t.Error("normal command should not be skipped")
 		}
 	})
+}
+
+// TestEnsureMonitor_TheSettingKeepsItFromStarting verifies that the real
+// auto-start does nothing while the setting is on: a start would make the
+// data folder, for the monitor's log.
+func TestEnsureMonitor_TheSettingKeepsItFromStarting(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv(noMonitorAutostartEnv, "1")
+	ensureMonitor()
+	if _, err := os.Stat(filepath.Join(data, "bay")); !os.IsNotExist(err) {
+		t.Errorf("the data folder was made (stat: %v)", err)
+	}
+
+	t.Setenv(noMonitorAutostartEnv, "")
+	if monitorAutostartOff() {
+		t.Error("an empty setting turns the auto-start off")
+	}
 }

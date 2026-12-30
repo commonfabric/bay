@@ -41,6 +41,12 @@ func (l *Limit) End() time.Time {
 	return l.At.Add(LongestLimit)
 }
 
+// Holds reports whether the limit is still in force at now. It is false for
+// a nil limit, and for one whose end is not known.
+func (l *Limit) Holds(now time.Time) bool {
+	return l != nil && !l.End().IsZero() && now.Before(l.End())
+}
+
 // limitTailBytes bounds how much of a transcript's end LastLimit reads
 // to find its last message.
 const limitTailBytes = 8 << 20
@@ -95,6 +101,127 @@ func LastLimit(path string, now time.Time) *Limit {
 		return false
 	})
 	return limit
+}
+
+// UnknownEnd is how long a limit is taken to last when Codex does not say
+// when it ends.
+const UnknownEnd = 24 * time.Hour
+
+// LastCodexLimit returns the usage limit that stopped the Codex session
+// whose file is at path. It returns nil unless the session's last turn
+// ended with Codex's usage_limit_exceeded error, at a time that the file
+// gives, and no turn has begun since. The limit ends when the last record
+// of the login's limit before the stop says that a full window resets, and
+// UnknownEnd after the stop when it says none.
+func LastCodexLimit(path string, now time.Time) *Limit {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	type window struct {
+		UsedPercent float64 `json:"used_percent"`
+		ResetsAt    int64   `json:"resets_at"`
+	}
+	var limit *Limit
+	eachLineBackward(f, info.Size(), func(line []byte) bool {
+		var entry struct {
+			Type      string `json:"type"`
+			Timestamp string `json:"timestamp"`
+			Payload   struct {
+				Type  string `json:"type"`
+				Error struct {
+					Info json.RawMessage `json:"codex_error_info"`
+				} `json:"error"`
+				RateLimits *struct {
+					LimitID   string  `json:"limit_id"`
+					Primary   *window `json:"primary"`
+					Secondary *window `json:"secondary"`
+				} `json:"rate_limits"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &entry) != nil {
+			return true
+		}
+		if entry.Type != "event_msg" {
+			// Either of these after the end of a turn is of a new one.
+			return limit != nil || (entry.Type != "turn_context" && entry.Type != "response_item")
+		}
+		p := entry.Payload
+		if limit == nil {
+			switch p.Type {
+			case "task_started", "turn_aborted":
+				return false
+			case "task_complete":
+				if string(p.Error.Info) != `"usage_limit_exceeded"` {
+					return false
+				}
+				at := parseTime(entry.Timestamp)
+				if at.IsZero() {
+					return false
+				}
+				if at.After(now) {
+					at = now
+				}
+				limit = &Limit{Kind: "usage", At: at, Until: at.Add(UnknownEnd)}
+			}
+			return true
+		}
+		rl := p.RateLimits
+		if rl == nil || (rl.LimitID != "" && rl.LimitID != "codex") || (rl.Primary == nil && rl.Secondary == nil) {
+			return true
+		}
+		var until time.Time
+		for _, w := range []*window{rl.Primary, rl.Secondary} {
+			if w == nil || w.UsedPercent < 100 || w.ResetsAt <= 0 {
+				continue
+			}
+			if reset := time.Unix(w.ResetsAt, 0); reset.After(until) {
+				until = reset
+			}
+		}
+		if until.After(limit.At) {
+			limit.Until = until
+		}
+		return false
+	})
+	return limit
+}
+
+// LastAnswer is when Claude wrote its last message in the conversation
+// whose transcript is at path. Entries that the program wrote in Claude's
+// place, such as the notice of a usage limit, are left out. It is zero when the last limitTailBytes hold none.
+func LastAnswer(path string) time.Time {
+	var at time.Time
+	f, err := os.Open(path)
+	if err != nil {
+		return at
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return at
+	}
+	eachLineBackward(f, info.Size(), func(line []byte) bool {
+		var entry struct {
+			Type      string `json:"type"`
+			Error     string `json:"error"`
+			Timestamp string `json:"timestamp"`
+			Message   struct {
+				Model string `json:"model"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" || entry.Error != "" || entry.Message.Model == "<synthetic>" {
+			return true
+		}
+		at = parseTime(entry.Timestamp)
+		return at.IsZero()
+	})
+	return at
 }
 
 // eachLineBackward calls fn with each whole line of the file's last

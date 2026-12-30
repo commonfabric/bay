@@ -21,9 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -544,7 +542,7 @@ func TestIntegration_PaneOption(t *testing.T) {
 	r := s.realImplementation(t)
 	get := func(id string) string {
 		t.Helper()
-		v, err := r.GetPaneOption(id, "@bay-launched")
+		v, err := r.GetPaneOption(id, "@bay-test")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -553,7 +551,7 @@ func TestIntegration_PaneOption(t *testing.T) {
 	if got := get(pane); got != "" {
 		t.Errorf("before it is set: %q", got)
 	}
-	if err := r.SetPaneOption(pane, "@bay-launched", "1"); err != nil {
+	if err := r.SetPaneOption(pane, "@bay-test", "1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RespawnPane(pane, t.TempDir(), "sleep 60", nil); err != nil {
@@ -726,23 +724,23 @@ func TestIntegration_PaneOptionKeepsItsText(t *testing.T) {
 		`{"dock":"a b","bay":"b1001","surface":1,"session":"0f","pane":"%5"}`,
 		`{"dock":"a;b#{pane_id}$HOME'\"é\\","bay":"home","surface":12,"session":"","pane":""}`,
 	} {
-		if err := r.SetPaneOption(pane, "@bay-address", want); err != nil {
+		if err := r.SetPaneOption(pane, "@bay-test", want); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := r.GetPaneOption(pane, "@bay-address"); err != nil || got != want {
+		if got, err := r.GetPaneOption(pane, "@bay-test"); err != nil || got != want {
 			t.Errorf("read %q, %v; wrote %q", got, err, want)
 		}
 	}
-	if err := r.SetPaneOption(pane, "@bay-address", ""); err != nil {
+	if err := r.SetPaneOption(pane, "@bay-test", ""); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.GetPaneOption(pane, "@bay-address"); err != nil || got != "" {
+	if got, err := r.GetPaneOption(pane, "@bay-test"); err != nil || got != "" {
 		t.Errorf("after clearing: %q, %v", got, err)
 	}
 }
 
 // TestIntegration_CurrentPane pins that one command reads the pane and its
-// address, with the text of the address unchanged.
+// process.
 func TestIntegration_CurrentPane(t *testing.T) {
 	s, _, pane := setupSession(t)
 	r := s.realImplementation(t)
@@ -753,61 +751,8 @@ func TestIntegration_CurrentPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := CurrentPane{ID: pane, PID: pid}
-	check := func() {
-		t.Helper()
-		if got, err := r.CurrentPane(); err != nil || got != want {
-			t.Errorf("read %+v, %v; want %+v", got, err, want)
-		}
-	}
-	check()
-	want.Address = `{"dock":"a;b#{pane_id}%H$HOME'\"é\\","surface":1,"pane":"%5","run":"0f"}`
-	if err := r.SetPaneOption(pane, PaneAddressOption, want.Address); err != nil {
-		t.Fatal(err)
-	}
-	check()
-	want.Address = ""
-	if err := r.SetPaneOption(pane, PaneAddressOption, ""); err != nil {
-		t.Fatal(err)
-	}
-	check()
-}
-
-// TestIntegration_PaneRecovery pins that the session's option is read through
-// the pane, that a missing pane is an error, and that a server that does not
-// answer is one in time.
-func TestIntegration_PaneRecovery(t *testing.T) {
-	s, _, pane := setupSession(t)
-	r := s.realImplementation(t)
-	if got, err := r.PaneRecovery(pane, 5*time.Second); err != nil || got != "" {
-		t.Errorf("unset: %q, %v", got, err)
-	}
-	if err := r.SetSessionOption("test", RecoveryOption, "0123abcd"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := r.PaneRecovery(pane, 5*time.Second); err != nil || got != "0123abcd" {
-		t.Errorf("set: %q, %v", got, err)
-	}
-	if got, err := r.PaneRecovery("%9999", 5*time.Second); err == nil {
-		t.Errorf("missing pane: %q, no error", got)
-	}
-	out, err := run("display-message", "-t", pane, "-p", "#{pid}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
-	defer syscall.Kill(pid, syscall.SIGCONT)
-	begin := time.Now()
-	if got, err := r.PaneRecovery(pane, 200*time.Millisecond); err == nil {
-		t.Errorf("stopped server: %q, no error", got)
-	}
-	if took := time.Since(begin); took > 5*time.Second {
-		t.Errorf("took %s", took)
+	if got, err := r.CurrentPane(); err != nil || got != want {
+		t.Errorf("read %+v, %v; want %+v", got, err, want)
 	}
 }
 
@@ -1061,10 +1006,10 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 		i Interface
 		x ids
 	}{"tmux": {r, real}, "mock": {m, mock}} {
-		if id, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.foreignPane, "v", "/tmp", false); err == nil || err == ErrNotOwner {
+		if id, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.foreignPane, "v", "/tmp", false, false); err == nil || err == ErrNotOwner {
 			t.Errorf("split of another session's pane, %s: %q, %v", name, id, err)
 		}
-		if id, err := impl.i.SplitWindowOf(Owner{Session: "dock", ID: "id-2"}, impl.x.win, impl.x.root, "v", "/tmp", false); err != ErrNotOwner {
+		if id, err := impl.i.SplitWindowOf(Owner{Session: "dock", ID: "id-2"}, impl.x.win, impl.x.root, "v", "/tmp", false, false); err != ErrNotOwner {
 			t.Errorf("split with another ID, %s: %q, %v", name, id, err)
 		}
 	}
@@ -1084,7 +1029,7 @@ func TestIntegration_OwnerChecked(t *testing.T) {
 		if id, err := impl.i.FindWindowByName("dock", odd); id != impl.x.win {
 			t.Errorf("rename, %s: the window named %q is %q, %v; want %s", name, odd, id, err, impl.x.win)
 		}
-		made, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.root, "v", "/tmp", false)
+		made, err := impl.i.SplitWindowOf(owner, impl.x.win, impl.x.root, "v", "/tmp", false, false)
 		if err != nil || !strings.HasPrefix(made, "%") {
 			t.Fatalf("split, %s: %q, %v", name, made, err)
 		}
@@ -1270,7 +1215,7 @@ func TestIntegration_OwnerByStamp(t *testing.T) {
 		if got, _ := impl.i.GetWindowOption(x.win, "@mark"); got != "" {
 			t.Errorf("%s: @mark after unset = %q", name, got)
 		}
-		made, err := impl.i.SplitWindowOf(none, x.win, x.root, "h", "/tmp", false)
+		made, err := impl.i.SplitWindowOf(none, x.win, x.root, "h", "/tmp", false, false)
 		if err != nil || made == "" {
 			t.Fatalf("%s: split: %q, %v", name, made, err)
 		}
@@ -1406,6 +1351,24 @@ func TestIntegration_FormatTextIsDrawnAsItIs(t *testing.T) {
 	}
 }
 
+// TestIntegration_StatusCommandTextIsDrawnAsItIs has a #() command in the
+// status line print what FormatText writes, and reads the status line from
+// the client's screen.
+func TestIntegration_StatusCommandTextIsDrawnAsItIs(t *testing.T) {
+	s, _, _ := setupSession(t)
+	path := filepath.Join(t.TempDir(), "text")
+	if err := os.WriteFile(path, []byte(FormatText("QQ"+textForTmux+"ZZ")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.mustCmd("set-option", "-g", "status-interval", "1")
+	s.mustCmd("set-option", "-g", "status-right-length", "190")
+	s.mustCmd("set-option", "-g", "status-right", "#(cat '"+path+"')")
+	d := attachClient(t, s)
+	if got := d.find(t); got != drawnForTmux {
+		t.Errorf("drawn %q\n want %q", got, drawnForTmux)
+	}
+}
+
 // TestIntegration_RespawnPaneSetsEnv pins the -e flag against real tmux:
 // the variable must reach the respawned process, and a value containing
 // a space must survive intact. That second half is the reason the launch
@@ -1439,5 +1402,48 @@ func TestIntegration_RespawnPaneSetsEnv(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Errorf("BAY_TEST_VAR in respawned pane = %q, want %q", string(got), want)
+	}
+}
+
+// TestIntegration_ServerRunning pins ServerRunning to a real server: true
+// while it has a session, and false, with no error, once it has gone or
+// before it has started.
+func TestIntegration_ServerRunning(t *testing.T) {
+	s := startTmux(t)
+	r := s.realImplementation(t)
+	if running, err := r.ServerRunning(); err != nil || running {
+		t.Fatalf("ServerRunning before start = %v, %v; want false, nil", running, err)
+	}
+	s.newDetachedSession("test")
+	if running, err := r.ServerRunning(); err != nil || !running {
+		t.Fatalf("ServerRunning with a session = %v, %v; want true, nil", running, err)
+	}
+	s.killServer()
+	if running, err := r.ServerRunning(); err != nil || running {
+		t.Fatalf("ServerRunning after kill-server = %v, %v; want false, nil", running, err)
+	}
+}
+
+// TestIntegration_PaneCommand pins that a pane's foreground program is
+// read by its name, and that a missing pane is an error.
+func TestIntegration_PaneCommand(t *testing.T) {
+	s, _, pane := setupSession(t)
+	r := s.realImplementation(t)
+	if err := r.RespawnPane(pane, t.TempDir(), "exec sleep 60", nil); err != nil {
+		t.Fatal(err)
+	}
+	// The pane's shell runs until it starts sleep in its place.
+	var got string
+	var err error
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if got, err = r.PaneCommand(pane); err == nil && got == "sleep" {
+			break
+		}
+	}
+	if err != nil || got != "sleep" {
+		t.Errorf("PaneCommand = %q, %v; want sleep", got, err)
+	}
+	if got, err := r.PaneCommand("%9999"); err == nil {
+		t.Errorf("missing pane: %q, no error", got)
 	}
 }

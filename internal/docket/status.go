@@ -77,9 +77,22 @@ type PageSource struct {
 
 // pageBuilder collects the lines of a page.
 type pageBuilder struct {
-	src   PageSource
-	width int
-	page  Page
+	src    PageSource
+	width  int
+	page   Page
+	byName map[string]Item // from itemNames, made when first needed
+}
+
+// marked is text from item's record or entries with the state now of each
+// entry it points to after the pointer.
+func (b *pageBuilder) marked(item Item, text string) string {
+	if len(item.PointsTo) == 0 {
+		return text
+	}
+	if b.byName == nil {
+		b.byName = itemNames(b.src.Items)
+	}
+	return MarkPointers(text, item, b.byName)
 }
 
 func (b *pageBuilder) line(style, text string) {
@@ -389,17 +402,18 @@ func StatusPage(src PageSource, name string, width int) (Page, error) {
 		return Page{}, fmt.Errorf("docket has no item named %q", name)
 	}
 	b := &pageBuilder{src: src, width: width}
-	record := filepath.Join(src.StateDir, "items", name, "record.md")
+	record := filepath.Join(ItemDir(src.StateDir, item), "record.md")
 	state, err := recordSection(record, "State")
 	if err != nil {
 		return Page{}, err
 	}
+	state = b.marked(item, state)
 	if item.Kind == "area" {
 		purpose, err := recordSection(record, "Purpose")
 		if err != nil {
 			return Page{}, err
 		}
-		b.area(item, purpose, state)
+		b.area(item, b.marked(item, purpose), state)
 	} else {
 		history, err := recordSection(record, "History")
 		if err != nil {
@@ -590,14 +604,14 @@ const entryIndent = "      "
 // text in full, without the keys.
 func (b *pageBuilder) entry(item Item, q Question) {
 	b.header(raised{item, q})
-	b.body(q)
+	b.body(raised{item, q})
 }
 
 // whole adds an entry's text in full, part by part, and the keys that act
 // on it. No part is cut.
-func (b *pageBuilder) whole(q Question) {
-	b.body(q)
-	b.keys(q)
+func (b *pageBuilder) whole(r raised) {
+	b.body(r)
+	b.keys(r.q)
 }
 
 // keys adds the line that says which keys act on an entry.
@@ -622,9 +636,12 @@ func (b *pageBuilder) keys(q Question) {
 	b.indented("dim", entryIndent, text)
 }
 
-// body adds an entry's text in full, part by part. No part is cut.
-func (b *pageBuilder) body(q Question) {
+// body adds an entry's text in full, part by part, with the entries it
+// points to marked. No part is cut.
+func (b *pageBuilder) body(r raised) {
 	const in = entryIndent
+	q := r.q
+	q.Text, q.Because = b.marked(r.item, q.Text), b.marked(r.item, q.Because)
 	switch q.KindOf() {
 	case KindDecision:
 		b.indented("", in, "What: "+q.Text)
@@ -674,7 +691,7 @@ func (b *pageBuilder) decide(questions []raised) {
 	}
 	for _, r := range questions {
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 }
 
@@ -686,7 +703,7 @@ func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int)
 	b.heading("Acknowledge")
 	for _, r := range major {
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 	total := len(major) + normal
 	var text string
@@ -722,7 +739,7 @@ func (b *pageBuilder) try(trials []raised) {
 	b.heading("Try")
 	for _, r := range trials {
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 	if len(trials) == 0 {
 		b.text("dim", "Nothing waits for you to try.")
@@ -737,7 +754,7 @@ func (b *pageBuilder) later(normal []raised) {
 	b.heading("Decided without you")
 	for _, r := range normal {
 		b.header(r)
-		b.whole(r.q)
+		b.whole(r)
 	}
 }
 
@@ -751,10 +768,10 @@ const StandsLines = 6
 // State section of the item's record, with its date. The date is the one
 // the State begins with, or else the day the record was last written. It
 // reports whether the State is longer than what it shows.
-func (b *pageBuilder) stands(name, state string) bool {
+func (b *pageBuilder) stands(item Item, state string) bool {
 	title := "Where this stands"
 	if !datedRe.MatchString(state) {
-		if info, err := os.Stat(filepath.Join(b.src.StateDir, "items", name, "record.md")); err == nil && state != "" {
+		if info, err := os.Stat(filepath.Join(ItemDir(b.src.StateDir, item), "record.md")); err == nil && state != "" {
 			title += " (record last written " + info.ModTime().In(b.src.Now.Location()).Format("2006-01-02") + ")"
 		}
 	}
@@ -780,13 +797,13 @@ func (b *pageBuilder) stands(name, state string) bool {
 
 // firstLine returns the first line of the State section of an item's
 // record, or "".
-func (b *pageBuilder) firstLine(name string) string {
-	state, err := recordSection(filepath.Join(b.src.StateDir, "items", name, "record.md"), "State")
+func (b *pageBuilder) firstLine(item Item) string {
+	state, err := recordSection(filepath.Join(ItemDir(b.src.StateDir, item), "record.md"), "State")
 	if err != nil {
 		return ""
 	}
 	line, _, _ := strings.Cut(state, "\n")
-	return strings.TrimSpace(line)
+	return b.marked(item, strings.TrimSpace(line))
 }
 
 func (b *pageBuilder) item(item Item, state, history string) {
@@ -805,7 +822,7 @@ func (b *pageBuilder) item(item Item, state, history string) {
 		b.notClosed(item)
 	}
 
-	cut := b.stands(item.Name, state)
+	cut := b.stands(item, state)
 	open := shown(item)
 	inOrder(open)
 	major := only(open, Question.Major)
@@ -967,7 +984,7 @@ func (b *pageBuilder) childLine(c child) {
 		parts = append(parts, count(c.normal, "decision")+" to acknowledge on its page")
 	}
 	text := strings.Join(parts, "; ")
-	stands := b.firstLine(c.item.Name)
+	stands := b.firstLine(c.item)
 	switch {
 	case c.stopped && c.item.Remaining != nil && *c.item.Remaining != "":
 		stands = "Left: " + *c.item.Remaining
@@ -1019,7 +1036,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 			b.heading("Alerts")
 			for _, q := range alerts {
 				b.header(raised{area, q})
-				b.whole(q)
+				b.whole(raised{area, q})
 			}
 		}
 	}
@@ -1034,7 +1051,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 
 	cut := false
 	if state != "" || area.Name != RootItem {
-		cut = b.stands(area.Name, state)
+		cut = b.stands(area, state)
 	}
 	if area.Status == "closed" {
 		b.halfClosed(area)
@@ -1349,14 +1366,18 @@ func (b *pageBuilder) review(area Item) {
 	if area.Name == RootItem {
 		return
 	}
-	load := AreaLoads(b.src.Items, b.src.Now)[area.Name]
-	if load.Ideas+load.Paused == 0 && !load.Over() {
+	load := AreaLoads(b.src.Items, b.src.Facts, b.src.Now)[area.Name]
+	if load.Ideas+load.Paused+load.Review == 0 && !load.Over() {
 		return
 	}
 	b.heading("Review")
 	if load.Over() {
 		b.text("blocking", fmt.Sprintf("%d front goals, over the limit of %d. Pause one (> in the list), make one "+
 			"an idea, or drop one.", load.Front, FrontLimit))
+	}
+	if waiting := WaitingToLand(b.src.Items, b.src.Facts, area.Name); len(waiting) > 0 {
+		b.text("question", fmt.Sprintf("%s built and waiting for this area to review and merge: %s.",
+			plural(len(waiting), "goal", "goals"), list(waiting)))
 	}
 	if load.Ideas+load.Paused == 0 {
 		return
@@ -1383,7 +1404,7 @@ func (b *pageBuilder) review(area Item) {
 			ItemBays: it.BayRefs(), Advice: it.Advice})
 		b.line("question", "  "+it.Name+"  "+strings.Join(parts, " · "))
 		b.indented("", entryIndent, it.Title)
-		purpose, _ := recordSection(filepath.Join(b.src.StateDir, "items", it.Name, "record.md"), "Purpose")
+		purpose, _ := recordSection(filepath.Join(ItemDir(b.src.StateDir, it), "record.md"), "Purpose")
 		if purpose = strings.TrimSpace(purpose); purpose != "" && purpose != it.Title {
 			b.indented("", entryIndent, "Why: "+purpose)
 		}

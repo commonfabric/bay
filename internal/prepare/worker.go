@@ -111,7 +111,7 @@ func (w *Worker) markRunning(opts Options, allSteps []config.BayPrepareConfig, s
 	pid := w.pid()
 	now := w.now().Unix()
 	shouldRun := true
-	err := manifest.LockedUpdateMaybe(w.ManifestPath, func(m *manifest.Manifest) (bool, error) {
+	err := manifest.UpdateDock(w.ManifestPath, opts.Dock, func(m *manifest.Manifest, _ *manifest.Dock) (bool, error) {
 		bay, err := findBay(m, opts)
 		if err != nil {
 			return false, err
@@ -256,13 +256,13 @@ func (w *Worker) setRunLogOffset(opts Options, stepName string, offset int64) er
 }
 
 func (w *Worker) mutateEntry(opts Options, stepName string, fn func(*manifest.PrepareStep)) error {
-	return manifest.LockedUpdate(w.ManifestPath, func(m *manifest.Manifest) error {
+	return manifest.UpdateDock(w.ManifestPath, opts.Dock, func(m *manifest.Manifest, _ *manifest.Dock) (bool, error) {
 		bay, err := findBay(m, opts)
 		if err != nil {
-			return err
+			return false, err
 		}
 		fn(ensurePrepareEntry(bay, stepName))
-		return nil
+		return true, nil
 	})
 }
 

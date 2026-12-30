@@ -108,8 +108,10 @@ Do you want to proceed
 			// prompt, all-or-nothing — these pieces only work as a unit.
 			installReadySignaling(reader)
 
-			// Claude hooks that record which conversation runs in a pane.
-			installSessionHooks(reader)
+			// Hooks of an earlier bay that are no longer used.
+			if home, err := os.UserHomeDir(); err == nil {
+				noteSessionHooks(os.Stdout, home)
+			}
 
 			// Configure defaults
 			configureAgent(reader, configPath)
@@ -1576,15 +1578,6 @@ func upgradeReadyCommand(command string) (string, bool) {
 // nothing, so it adds nothing to the prompt, and it always succeeds.
 const agentPromptCommand = `[ -z "$TMUX" ] || tmux set-option -pu -t "$TMUX_PANE" @bay-waiting 2>/dev/null || true`
 
-// agentSessionCommand is the hook for Claude's SessionStart or SessionEnd. A
-// failure never reaches the conversation.
-func agentSessionCommand(event string) string {
-	return "bay agent-session " + strings.ToLower(strings.TrimPrefix(event, "Session")) + " 2>/dev/null || true"
-}
-
-// agentSessionTimeout is how many seconds Claude lets the hook run.
-const agentSessionTimeout = 5
-
 // antigravityBayHookName is the key for bay's named hook in
 // Antigravity's hooks.json. A Stop hook's stdout JSON is optional —
 // emitting nothing lets the agent stop normally — so the plain
@@ -1726,44 +1719,30 @@ func installReadySignaling(reader *bufio.Reader) {
 	fmt.Println("Installed.")
 }
 
-// installSessionHooks adds the hooks that record which Claude conversation
-// runs in a pane. They go beside any hooks the user has for those events.
-func installSessionHooks(reader *bufio.Reader) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-	if _, err := exec.LookPath("claude"); err != nil {
-		return
-	}
-	path := filepath.Join(home, ".claude", "settings.json")
-	var pending []string
-	for _, event := range []string{"SessionStart", "SessionEnd"} {
-		if !claudeHookHasCommand(path, event, agentSessionCommand(event)) {
-			pending = append(pending, event)
+// noteSessionHooks names, on w, the Claude settings files under home that
+// still have the hooks that ran "bay agent-session", which bay no longer
+// has. Such a hook fails without a message, and can be removed by hand.
+func noteSessionHooks(w io.Writer, home string) {
+	paths, _ := filepath.Glob(filepath.Join(home, ".claude*", "settings.json"))
+	var found []string
+	for _, path := range paths {
+		if data, err := os.ReadFile(path); err == nil && oldSessionHook.Match(data) {
+			found = append(found, path)
 		}
 	}
-	if len(pending) == 0 {
+	if len(found) == 0 {
 		return
 	}
-	fmt.Println()
-	fmt.Println("Record which Claude conversation runs in each pane? Bay keeps its id, login and transcript path.")
-	for _, event := range pending {
-		fmt.Printf("  - Claude %s hook → %s\n", event, path)
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "These files have SessionStart or SessionEnd hooks that run \"bay agent-session\".")
+	fmt.Fprintln(w, "Bay no longer uses them; remove them by hand:")
+	for _, path := range found {
+		fmt.Fprintf(w, "  - %s\n", path)
 	}
-	fmt.Print("Install? [Y/n] ")
-	answer, _ := reader.ReadString('\n')
-	if strings.TrimSpace(strings.ToLower(answer)) == "n" {
-		return
-	}
-	for _, event := range pending {
-		if err := addClaudeHook(path, event, agentSessionCommand(event), agentSessionTimeout); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
-			return
-		}
-	}
-	fmt.Println("Installed.")
 }
+
+// oldSessionHook matches the command of a hook that ran "bay agent-session".
+var oldSessionHook = regexp.MustCompile(`bay["']?\s+agent-session\b`)
 
 // claudeHook is one command of a hook event in settings.json.
 type claudeHook struct {
@@ -2025,22 +2004,8 @@ func replaceFile(path string, data []byte) error {
 	return os.Rename(tmp.Name(), target)
 }
 
-// agentSessionRun matches a command that runs "bay agent-session", with bay
-// given by name or by path.
-var agentSessionRun = regexp.MustCompile(`(?:^|[\s;&|({/"'])bay["']?\s+agent-session\s+["']?(start|end)(?:$|[\s;&|)}<>"'])`)
-
-// sameHook reports whether two hook commands are the same one: equal, or both
-// recording the same event of a conversation.
-func sameHook(a, b string) bool {
-	if a == b {
-		return true
-	}
-	x, y := agentSessionRun.FindStringSubmatch(a), agentSessionRun.FindStringSubmatch(b)
-	return x != nil && y != nil && x[1] == y[1]
-}
-
 // claudeHookHasCommand reports whether the event's hooks in the file run
-// command, as sameHook compares them.
+// command.
 func claudeHookHasCommand(path, event, command string) bool {
 	data, err := os.ReadFile(path)
 	return err == nil && settingsHaveHook(data, event, command)
@@ -2060,44 +2025,12 @@ func settingsHaveHook(data []byte, event, command string) bool {
 		for _, h := range list {
 			hook, _ := h.(map[string]any)
 			have, ok := hook["command"].(string)
-			if !ok || hook["type"] != "command" || !sameHook(have, command) {
-				continue
-			}
-			if !agentSessionRun.MatchString(command) || runsEveryTime(event, group["matcher"]) {
+			if ok && hook["type"] == "command" && have == command {
 				return true
 			}
 		}
 	}
 	return false
-}
-
-// startSources is the ways a Claude session starts, which the matchers of
-// SessionStart hooks are compared with.
-var startSources = []string{"startup", "resume", "clear", "compact"}
-
-// runsEveryTime reports whether hooks with a matcher run each time the event
-// happens.
-func runsEveryTime(event string, matcher any) bool {
-	if matcher == nil {
-		return true
-	}
-	pattern, ok := matcher.(string)
-	if !ok {
-		return false
-	}
-	if pattern == "" || pattern == "*" || pattern == ".*" {
-		return true
-	}
-	re, err := regexp.Compile("^(?:" + pattern + ")$")
-	if event != "SessionStart" || err != nil {
-		return false
-	}
-	for _, source := range startSources {
-		if !re.MatchString(source) {
-			return false
-		}
-	}
-	return true
 }
 
 // claudeHookGroup is a group of one command.

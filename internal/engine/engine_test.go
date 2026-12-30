@@ -14,6 +14,7 @@ import (
 	"github.com/commonfabric/bay/internal/git"
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
+	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -41,7 +42,7 @@ func testEngine(t *testing.T) (*Engine, string) {
 	mockGit := git.NewMock()
 	mockGit.SetGlobalIgnored(true) // default: config files are gitignored
 
-	eng := New(cfg, configPath, manifestPath, archivePath, mockTmux, mockGit)
+	eng := New(cfg, configPath, manifestPath, archivePath, panes.Tmux(mockTmux), mockGit)
 	// The test runs in none of the stand-in's panes.
 	eng.ancestors = func() (map[int]bool, error) { return map[int]bool{}, nil }
 
@@ -186,7 +187,7 @@ func TestDockNew(t *testing.T) {
 	// Verify manifest updated (docks are now in manifest, not config).
 
 	// Verify tmux session created
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if !mockTmux.HasSessionCalled("research") {
 		t.Error("tmux session not created")
 	}
@@ -225,7 +226,7 @@ func TestDockNew_DuplicateCheckoutHasNoSideEffects(t *testing.T) {
 	}
 
 	oldLaunchTerminal := launchTerminal
-	launchTerminal = func(terminal, session string) (int, error) {
+	launchTerminal = func(terminal string, attach []string) (int, error) {
 		t.Fatalf("launchTerminal should not run for invalid dock checkout")
 		return 0, nil
 	}
@@ -239,7 +240,7 @@ func TestDockNew_DuplicateCheckoutHasNoSideEffects(t *testing.T) {
 		t.Fatalf("error = %q, want duplicate checkout message", err)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if mockTmux.HasSessionCalled("research") {
 		t.Error("invalid dock checkout should not create a tmux session")
 	}
@@ -266,7 +267,7 @@ func TestDockNew_RollbackRestoresExistingConfig(t *testing.T) {
 	researchDir := makeCheckout(t, filepath.Join(dir, "repos", "research"))
 
 	oldLaunchTerminal := launchTerminal
-	launchTerminal = func(terminal, session string) (int, error) {
+	launchTerminal = func(terminal string, attach []string) (int, error) {
 		m, err := eng.LoadManifest()
 		if err != nil {
 			t.Fatalf("LoadManifest: %v", err)
@@ -299,7 +300,7 @@ func TestDockNew_RollbackRestoresExistingConfig(t *testing.T) {
 	if !ok || got.Agent != original.Agent || got.Terminal != original.Terminal {
 		t.Fatalf("persisted dock config = %#v, want %#v", got, original)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if exists, _ := mockTmux.HasSession("research"); exists {
 		t.Error("failed dock creation should roll back tmux session")
 	}
@@ -314,12 +315,13 @@ func TestDockNew_DefaultConfigSavesTerminal(t *testing.T) {
 		filepath.Join(dir, "config.toml"),
 		filepath.Join(dir, "manifest.json"),
 		filepath.Join(dir, "archive.json"),
-		tmux.NewMock(),
+		panes.Tmux(tmux.NewMock()),
 		git.NewMock(),
 	)
 
 	oldLaunchTerminal := launchTerminal
-	launchTerminal = func(terminal, session string) (int, error) {
+	launchTerminal = func(terminal string, attach []string) (int, error) {
+		session := attach[len(attach)-1]
 		if terminal != "ghostty" || session != "research" {
 			t.Fatalf("launchTerminal(%q, %q)", terminal, session)
 		}
@@ -349,7 +351,8 @@ func TestDockNew_LaunchesHostTerminal(t *testing.T) {
 	researchDir := makeCheckout(t, filepath.Join(dir, "repos", "research"))
 
 	oldLaunchTerminal := launchTerminal
-	launchTerminal = func(terminal, session string) (int, error) {
+	launchTerminal = func(terminal string, attach []string) (int, error) {
+		session := attach[len(attach)-1]
 		if terminal != "ghostty" || session != "research" {
 			t.Fatalf("launchTerminal(%q, %q)", terminal, session)
 		}
@@ -387,7 +390,8 @@ func TestRecover_RelaunchesHostTerminal(t *testing.T) {
 	eng, _ := testEngine(t)
 
 	oldLaunchTerminal := launchTerminal
-	launchTerminal = func(terminal, session string) (int, error) {
+	launchTerminal = func(terminal string, attach []string) (int, error) {
+		session := attach[len(attach)-1]
 		if terminal != "ghostty" || session != "labs" {
 			t.Fatalf("launchTerminal(%q, %q)", terminal, session)
 		}
@@ -405,7 +409,7 @@ func TestRecover_RelaunchesHostTerminal(t *testing.T) {
 		Terminal: "ghostty",
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	_, err := eng.Recover()
@@ -431,7 +435,7 @@ func TestRecover_HostTerminalFailureIsWarning(t *testing.T) {
 	eng, _ := testEngine(t)
 
 	oldLaunchTerminal := launchTerminal
-	launchTerminal = func(terminal, session string) (int, error) {
+	launchTerminal = func(terminal string, attach []string) (int, error) {
 		return 0, fmt.Errorf("missing terminal binary")
 	}
 	defer func() { launchTerminal = oldLaunchTerminal }()
@@ -445,7 +449,7 @@ func TestRecover_HostTerminalFailureIsWarning(t *testing.T) {
 		Terminal: "ghostty",
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	results, err := eng.Recover()
@@ -796,14 +800,14 @@ func TestSurfaceAdd_RefusedStartIsRolledBack(t *testing.T) {
 		if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 			t.Fatal(err)
 		}
-		mock := eng.Tmux.(*tmux.Mock)
+		mock := mockOf(eng)
 		windows, err := mock.ListWindows("labs")
 		if err != nil || len(windows) != 1 {
 			t.Fatalf("windows = %v, %v", windows, err)
 		}
 		only := windows[0].ID
 		if split == "" {
-			if err := mock.SetWindowOption(only, "@bay-placeholder", "1"); err != nil {
+			if err := mock.SetWindowOption(only, panes.PlaceholderMarker, "1"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -818,7 +822,7 @@ func TestSurfaceAdd_RefusedStartIsRolledBack(t *testing.T) {
 			t.Fatalf("split %q: windows = %v, %v; the first was %s", split, windows, err, only)
 		}
 		if split == "" {
-			if v, _ := mock.GetWindowOption(windows[0].ID, "@bay-placeholder"); v != "1" {
+			if v, _ := mock.GetWindowOption(windows[0].ID, panes.PlaceholderMarker); v != "1" {
 				t.Errorf("the window left is no placeholder")
 			}
 		}
@@ -841,7 +845,7 @@ func TestSurfaceAdd_EveryRefusedProgramIsAnError(t *testing.T) {
 		if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 			t.Fatal(err)
 		}
-		eng.Tmux.(*tmux.Mock).RespawnPaneErr = errors.New("command too long")
+		mockOf(eng).RespawnPaneErr = errors.New("command too long")
 		opts.DockName, opts.BayName, opts.Name = "labs", "b1001", "added"
 		if err := eng.SurfaceAdd(opts); err == nil || !strings.Contains(err.Error(), "command too long") {
 			t.Errorf("%s: err = %v", opts.Type, err)
@@ -861,7 +865,7 @@ func TestANewWindowWithoutAPaneIsRolledBack(t *testing.T) {
 			if _, err := eng.BayNew(BayNewOptions{Dock: "labs", Shell: true}); err != nil {
 				t.Fatal(err)
 			}
-			mock := eng.Tmux.(*tmux.Mock)
+			mock := mockOf(eng)
 			before, _ := mock.ListWindows("labs")
 			calls := len(mock.Calls)
 			removed := len(eng.Git.(*git.Mock).RemovedWorktrees())
@@ -907,12 +911,12 @@ func TestANewWindowWithoutAPaneIsRolledBack(t *testing.T) {
 // refused start.
 func TestARefusedStartAddsNoPlaceholderBesideAUsedOne(t *testing.T) {
 	eng, _ := testEngine(t)
-	mock := eng.Tmux.(*tmux.Mock)
+	mock := mockOf(eng)
 	if err := mock.NewSession("labs"); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := mock.ListWindows("labs")
-	if err := mock.SetWindowOption(before[0].ID, "@bay-placeholder", "1"); err != nil {
+	if err := mock.SetWindowOption(before[0].ID, panes.PlaceholderMarker, "1"); err != nil {
 		t.Fatal(err)
 	}
 	panes, _ := mock.ListPanes(before[0].ID)
@@ -941,7 +945,7 @@ func TestSurfaceAdd_PrefersCurrentPaneAsSplitParent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.SetCurrentPaneID(bay.Surfaces[0].Tmux.PaneID)
 
 	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: "b1001", Type: manifest.SurfaceTypeShell, Name: "shell-3", SplitDir: "v"}); err != nil {
@@ -1889,7 +1893,7 @@ func withZeroGrace() func() {
 // it does.
 func runIn(t *testing.T, eng *Engine, paneID string) {
 	t.Helper()
-	pid, err := eng.Tmux.GetPanePID(paneID)
+	pid, err := eng.Panes.ProcessOf(paneID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1913,7 +1917,7 @@ func TestSurfaceClose_KillsBeforeTheRecordUnlessItRunsInThePane(t *testing.T) {
 				m, _ := eng.LoadManifest()
 				runIn(t, eng, m.FindDock("labs").FindBayByID("b1001").FindSurface("shell-2").Tmux.PaneID)
 			}
-			mockTmux := eng.Tmux.(*tmux.Mock)
+			mockTmux := mockOf(eng)
 			kills := 0
 			mockTmux.OnKill = func(method, target string) {
 				kills++
@@ -1951,7 +1955,7 @@ func TestBayClose_KillsBeforeTheRecordUnlessItRunsInAWindow(t *testing.T) {
 				m, _ := eng.LoadManifest()
 				runIn(t, eng, m.FindDock("labs").FindBayByID("b1001").Surfaces[0].Tmux.PaneID)
 			}
-			mockTmux := eng.Tmux.(*tmux.Mock)
+			mockTmux := mockOf(eng)
 			mockGit := eng.Git.(*git.Mock)
 			kills := 0
 			mockTmux.OnKill = func(method, target string) {
@@ -1988,7 +1992,7 @@ func TestDockClose_PersistsManifestBeforeKill(t *testing.T) {
 		t.Fatalf("BayNew: %v", err)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.OnKill = func(method, target string) {
 		m, err := manifest.Load(eng.manifestPath)
 		if err != nil {
@@ -2025,7 +2029,7 @@ func TestDockClose_NonForceRefusalClosesNothing(t *testing.T) {
 	}
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetDirty(b2.Path, true)
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	before := tmuxState(t, mockTmux, "labs")
 	record := recordOf(t, eng)
 
@@ -2064,7 +2068,7 @@ func TestBayCloseClean_KillsEachBayBeforeItLeavesTheRecord(t *testing.T) {
 	}
 	runIn(t, eng, m.FindDock("labs").FindBayByID("b1002").Surfaces[0].Tmux.PaneID)
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	killed := map[string]bool{}
 	mockTmux.OnKill = func(method, target string) {
 		bayID := windowOf[target]
@@ -2200,7 +2204,7 @@ func TestRecover(t *testing.T) {
 	os.MkdirAll(bay.Path, 0o755)
 
 	// Simulate reboot by clearing tmux state
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	// Recover
@@ -2237,7 +2241,7 @@ func TestSyncBayGitState_RenamesTmuxWindow(t *testing.T) {
 	os.MkdirAll(bayPath, 0o755)
 	mockGit.SetBranch(bayPath, "feature/new-thing")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Calls = nil
 	eng.SyncAll()
 
@@ -2261,7 +2265,7 @@ func TestBayRename_TmuxWindowRenamed(t *testing.T) {
 
 	eng.BayRename("labs", "b1001", "renamed")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	found := false
 	for _, call := range mockTmux.Calls {
 		if call.Method == "RenameWindow" && len(call.Args) >= 2 && call.Args[1] == "b1001.renamed" {
@@ -2377,10 +2381,10 @@ func TestBayNew_RollbackOnManifestFailure(t *testing.T) {
 
 	eng.manifestPath = badManifest
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	// The bay's number is written first. Make the dir read-only once the
 	// window is made, so that the write that adds the bay fails.
-	eng.Tmux = windowHook{mockTmux, func() { os.Chmod(badDir, 0o555) }}
+	eng.Panes = panes.Tmux(windowHook{mockTmux, func() { os.Chmod(badDir, 0o555) }})
 	callsBefore := len(mockTmux.Calls)
 
 	_, err = eng.BayNew(BayNewOptions{Dock: "labs"})
@@ -2422,7 +2426,7 @@ func TestRecoverUsesPerSurfaceAgent(t *testing.T) {
 	}
 
 	// Simulate reboot
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	// Recover
@@ -2490,7 +2494,7 @@ func TestRecoverCmdSurface(t *testing.T) {
 	bay, _ := eng.BayShow("labs", "b1001")
 	os.MkdirAll(bay.Path, 0o755)
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	eng.Recover()
@@ -2520,7 +2524,7 @@ func TestRecover_ReportsSurfaceLaunchErrors(t *testing.T) {
 	// Clear the command so recovery fails.
 	eng.Config.Agents["broken"] = config.AgentConfig{}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	if _, err := eng.Recover(); err == nil || !strings.Contains(err.Error(), `unknown agent "broken"`) {
@@ -2539,7 +2543,7 @@ func TestRecoverReconcilesSurfacesInExistingWindow(t *testing.T) {
 	os.MkdirAll(bay.Path, 0o755)
 
 	// Manifest says 2 surfaces. Kill one pane in tmux so only 1 remains.
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	// The window has 2 tmux panes (created by BayNew + SurfaceAdd split).
 	winID := bay.Surfaces[0].Tmux.WindowID
 	panes, _ := mockTmux.ListPanes(winID)
@@ -2577,7 +2581,7 @@ func TestRecover_UsesRecordedSplitParentAsSplitTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayShow failed: %v", err)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.SetCurrentPaneID(bay.Surfaces[1].Tmux.PaneID)
 	if err := eng.SetLastFocused("labs", "b1001", bay.Surfaces[1].ID); err != nil {
 		t.Fatalf("SetLastFocused failed: %v", err)
@@ -2981,7 +2985,7 @@ func TestList_MarksBellWindobayWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BayNew failed: %v", err)
 	}
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.SetWindowOption(bay.Surfaces[0].Tmux.WindowID, "@bay-bell", "1"); err != nil {
 		t.Fatalf("SetWindowOption: %v", err)
 	}
@@ -3061,12 +3065,12 @@ func TestPlaceholder_CleanedOnBayNew(t *testing.T) {
 		t.Fatalf("BayNew failed: %v", err)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	windows, _ := mockTmux.ListWindows("labs")
 
 	// Should have exactly 1 window (the bay), no placeholder
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			t.Errorf("placeholder window %q should have been cleaned up", w.Name)
 		}
@@ -3086,7 +3090,7 @@ func TestHome_CreatedOnLastBayClose(t *testing.T) {
 		t.Fatalf("BayClose failed: %v", err)
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 
 	// Session should still exist
 	has, _ := mockTmux.HasSession("labs")
@@ -3110,7 +3114,7 @@ func TestHome_CreatedOnLastBayClose(t *testing.T) {
 	// Should not have a placeholder window.
 	windows, _ := mockTmux.ListWindows("labs")
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			t.Fatalf("placeholder window %q should not remain after home creation", w.Name)
 		}
@@ -3125,12 +3129,12 @@ func TestPlaceholder_NotCleanedIfUsed(t *testing.T) {
 	// Manually create session with placeholder (simulating DockNew)
 	eng.DockNew("research", researchDir, "", "claude", "")
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 
 	// Find the placeholder pane and simulate user interaction
 	windows, _ := mockTmux.ListWindows("research")
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			panes, _ := mockTmux.ListPanes(w.ID)
 			if len(panes) > 0 {
@@ -3145,7 +3149,7 @@ func TestPlaceholder_NotCleanedIfUsed(t *testing.T) {
 	windows, _ = mockTmux.ListWindows("research")
 	foundUsedPlaceholder := false
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			foundUsedPlaceholder = true
 		}
@@ -3161,7 +3165,7 @@ func TestPlaceholder_CleanedOnRecovery(t *testing.T) {
 	bay, _ := eng.BayNew(BayNewOptions{Dock: "labs"})
 	os.MkdirAll(bay.Path, 0o755)
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 
 	// Recovery creates session (with placeholder), then bay windows,
@@ -3170,7 +3174,7 @@ func TestPlaceholder_CleanedOnRecovery(t *testing.T) {
 
 	windows, _ := mockTmux.ListWindows("labs")
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			t.Error("placeholder should be cleaned after recovery")
 		}
@@ -3397,7 +3401,7 @@ func TestCurrentContext(t *testing.T) {
 		_ = os.Chdir("/")
 	})
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.SetCurrentSession("labs")
 	mockTmux.SetCurrentWindowID(bay.Surfaces[0].Tmux.WindowID)
 	mockTmux.SetCurrentPaneID(bay.Surfaces[1].Tmux.PaneID)
@@ -3466,7 +3470,7 @@ func TestSyncAll_RemovesStaleSurfaces(t *testing.T) {
 	}
 
 	// Kill the second surface's tmux window (simulating user closing it externally)
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.KillWindow(bay.Surfaces[1].Tmux.WindowID)
 
 	// SyncAll should remove the stale surface
@@ -3496,7 +3500,7 @@ func TestList_AutoClosesOrphanAfterWindowKill(t *testing.T) {
 	os.MkdirAll(bay.Path, 0o755)
 
 	// Kill the bay's tmux window
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.KillWindow(bay.Surfaces[0].Tmux.WindowID)
 
 	docks, err := eng.List()
@@ -3526,7 +3530,7 @@ func TestSyncAll_RemovesDeadPaneSurface(t *testing.T) {
 	}
 
 	// Kill one tmux pane (not the window)
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	winID := bay.Surfaces[0].Tmux.WindowID
 	panes, _ := mockTmux.ListPanes(winID)
 	if len(panes) < 2 {
@@ -3563,7 +3567,7 @@ func TestSyncAll_PreservesSurfacesWhenSessionDead(t *testing.T) {
 	}
 
 	// Kill the tmux session — simulates reboot or manual kill.
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.KillSession("labs")
 
 	// SyncAll should NOT remove the surfaces — the session is dead,
@@ -3594,7 +3598,7 @@ func TestSyncAll_AutoClosesOrphanedCleanBay(t *testing.T) {
 	os.MkdirAll(bay.Path, 0o755)
 
 	// Kill the sole pane externally (simulates Ctrl-B x, etc.).
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if len(bay.Surfaces) == 0 || bay.Surfaces[0].Tmux == nil {
 		t.Fatalf("expected 1 surface with tmux info, got %+v", bay.Surfaces)
 	}
@@ -3630,7 +3634,7 @@ func TestSyncAll_KeepsOrphanedDirtyBay(t *testing.T) {
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetDirty(bay.Path, true)
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.KillPane(bay.Surfaces[0].Tmux.PaneID)
 
 	eng.SyncAll()
@@ -3674,7 +3678,7 @@ func TestSyncAll_KeepsOrphanedUnpushedBay(t *testing.T) {
 	mockGit := eng.Git.(*git.Mock)
 	mockGit.SetUnpushed(bay.Path, true)
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.KillPane(bay.Surfaces[0].Tmux.PaneID)
 
 	eng.SyncAll()
@@ -3709,7 +3713,7 @@ func TestSyncAll_DoesNotAutoCloseBayWithSurvivingSurfaces(t *testing.T) {
 	}
 
 	// Kill only the second pane.
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.KillPane(bay.Surfaces[1].Tmux.PaneID)
 
 	eng.SyncAll()
@@ -3736,7 +3740,7 @@ func TestSyncAll_SurfaceAddCancelsPendingClose(t *testing.T) {
 
 	// Kill the sole pane; next sync schedules pending close (not
 	// finalized because grace is the default 60s).
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.KillPane(bay.Surfaces[0].Tmux.PaneID)
 	eng.SyncAll()
 
@@ -3781,7 +3785,7 @@ func TestSyncAll_PendingCloseRespectsGraceWindow(t *testing.T) {
 
 	// Kill the pane → next sync schedules pending close with a
 	// 60s grace. Bay must still be present after sync.
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.KillPane(bay.Surfaces[0].Tmux.PaneID)
 	eng.SyncAll()
 
@@ -3874,7 +3878,7 @@ func TestResolveSelf_TmuxWindowIDFallback(t *testing.T) {
 	}
 
 	// Set current tmux window ID to match the bay's surface
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	winID := bay.Surfaces[0].Tmux.WindowID
 	mockTmux.SetCurrentWindowID(winID)
 
@@ -4224,7 +4228,7 @@ func TestDockClose_RemovesManifestDock(t *testing.T) {
 		t.Fatal("dock labs should be removed from manifest")
 	}
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Reset()
 	if _, err := eng.Recover(); err != nil {
 		t.Fatalf("Recover failed: %v", err)
@@ -4256,7 +4260,7 @@ func TestRecover_FindWindowByNameRefreshesSurfaceIDs(t *testing.T) {
 	oldWindowID := bay.Surfaces[0].Tmux.WindowID
 	oldPaneID := bay.Surfaces[1].Tmux.PaneID
 
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	if err := mockTmux.KillWindow(oldWindowID); err != nil {
 		t.Fatalf("KillWindow failed: %v", err)
 	}
@@ -4544,7 +4548,7 @@ func TestSyncRename_StickyOnceUserSet(t *testing.T) {
 // Names a normal state, this is the load-bearing path.
 func TestUpdateWindowNames_FallsBackToID(t *testing.T) {
 	eng, _ := testEngine(t)
-	mockTmux := eng.Tmux.(*tmux.Mock)
+	mockTmux := mockOf(eng)
 	mockTmux.Calls = nil
 
 	bay := &manifest.Bay{
@@ -4557,7 +4561,7 @@ func TestUpdateWindowNames_FallsBackToID(t *testing.T) {
 			},
 		},
 	}
-	owner := tmux.Owner{Session: "labs", ID: "id-1"}
+	owner := panes.Owner{Group: "labs", ID: "id-1"}
 	eng.updateWindowNames(owner, bay, "")
 
 	for _, c := range mockTmux.Calls {
@@ -5199,6 +5203,22 @@ func TestBayClose_AsksAgainBeforeDeletingABranch(t *testing.T) {
 	}
 	if deleted := mockGit.DeletedBranches(); len(deleted) != 0 {
 		t.Errorf("deleted %v", deleted)
+	}
+}
+
+func TestDispatchRunningWorker(t *testing.T) {
+	eng, _ := testEngine(t)
+	eng.configPath = "/c/config.toml"
+	var calls [][]string
+	eng.startWorker = func(exe string, args []string) error {
+		calls = append(calls, args)
+		return nil
+	}
+	if err := eng.DispatchRunningWorker(); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || strings.Join(calls[0], " ") != "--config /c/config.toml running save --scheduled" {
+		t.Fatalf("worker starts = %q, want one with --config /c/config.toml running save --scheduled", calls)
 	}
 }
 

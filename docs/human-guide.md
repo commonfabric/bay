@@ -364,6 +364,7 @@ lifecycle state. `bay state pr` sets it, `bay state` prints it, and
 | 🐤 | `judging` | Waiting for you to judge the result |
 | ✋ | `trying` | Waiting for you to try something by hand |
 | 📚 | `stacked` | Stacked on unmerged work |
+| 🔎 | `review` | Built and waits for its area to review and merge it |
 | 🦚 | `pr` | Looking after an open PR |
 | 👀 | `ci` | Watching CI |
 | 🪻 | `merged` | Merged and doing follow-ups |
@@ -374,7 +375,7 @@ When `bay state` runs in a bay's pane, it sets that pane's state. A bay
 with several agents therefore has one state per agent pane, and its own
 state is worked out from them. The strongest state decides. A state that
 waits for you (judging, trying) comes first. Next is a state where an agent
-works (building, answering, main), then stacked, then the landing states
+works (building, answering, main), then stacked and review, then the landing states
 (pr, ci, merged, done). Of two equally strong, the pane with the lower
 surface number decides. `bay state collection-naming/agent` reads or sets
 one pane's state. A bay whose panes have no state shows the state set on
@@ -511,7 +512,8 @@ disk the same way. When a later copy lacks the round's commit, Bay keeps the ear
 copy.
 
 Bay keeps the clone at `headless/reviews/<round>/clone` beside the
-manifest and leaves it there after the round. Treat the clone as the
+manifest and leaves it there after the round, until you remove it with
+`bay agent remove-clone`. Treat the clone as the
 round's and inspect it before running Git there. Hooks and configuration
 written during the round can run code on later Git commands.
 
@@ -800,7 +802,8 @@ error names the ID for you: `bay "auth-fix" not found; did you mean
 
 Bay's config lives at `~/.config/bay/config.toml`. It holds user
 preferences and optional overrides — not instance state. Docks and bays
-are tracked in the manifest (`~/.local/share/bay/manifest.json`).
+are tracked in bay's record (`~/.local/share/bay/record/`); see
+[Bay's record](#bays-record).
 
 ### Zero-config behavior
 
@@ -888,15 +891,229 @@ after a tmux restart, and `bay sf restore` after a close. When the
 account's folder is the program's own default (`~/.claude`, `~/.codex`),
 bay starts the agent with the variable removed, because Claude started
 with `CLAUDE_CONFIG_DIR=~/.claude` does not find the login kept there.
-With no `--account`, the agent keeps whatever the tmux server's
-environment has: normally no such variable, and so the program's default
-login.
+`--account default` names that login of Claude or Codex without an entry in
+`[accounts]`; an account of yours with the name `default` takes its place.
+With no `--account`, bay chooses the login when the agent's program has
+two or more logins: the configured accounts for that program, and its
+default login (`~/.claude` or `~/.codex`) when no account names it. Of
+the logins under 90% of their weekly quota used, bay chooses the one
+whose weekly quota resets soonest, so quota that is about to reset is
+used first. When every login is at 90% or more, it chooses the one least
+used. When no `--agent` is given either and every login of the default
+agent's program is at 90% or more, bay falls back to the first agent in
+`fallback_agents` (configured at the top level or per dock, such as
+`fallback_agents = ["codex", "antigravity"]`; off when unset) whose
+program has a login under 90% used. Bay prints the agent and login it
+chose and records them on the pane. A pane restored after a close keeps the agent
+and login it had. With one login and no fallback, or with no usage
+reading for any login of the primary program, the agent keeps whatever
+the tmux server's environment has: normally no such variable, and so the
+program's default login.
+
+Bay reads weekly usage across Claude, Codex, and Antigravity:
+
+- **Claude:** add bay's status line command to Claude's shared settings
+  file:
+
+```json
+"statusLine": {"type": "command", "command": "bay quota statusline"}
+```
+
+  It saves the usage reported on every turn of every session to
+  `~/.local/share/bay/quota.json`, and prints nothing. When a Claude
+  login's reading is missing or more than an hour old, bay asks the
+  login with a one-message request (`claude -p`, about $0.005 of its
+  quota, a few seconds) before it chooses.
+- **Codex:** bay reads the newest rollout log under
+  `<codex_home>/sessions` at no cost. It uses the limit that all of the
+  login's work counts against, not the separate limit of one model. A
+  login whose workspace has no credits left, or is at its usage limit,
+  counts as 100% used for a day after Codex wrote so, and `bay quota` says
+  why and until when. After that day its use is not known. Bay then starts
+  an agent there only when no login is known to be under 90%, and the agent
+  gives a new reading. `bay quota plan` and `bay sf move` do not choose it.
+- **Antigravity:** bay runs `agy usage --json` at no token cost.
+
+For Codex and Antigravity, a 5-hour window that is full counts while the
+week is not. Once it has reset, the weekly figures apply again.
+
+`bay quota` shows the stored readings across all programs and the agent
+and login bay would choose next; `bay quota --refresh` updates stale or
+missing readings. `bay quota plan` inspects running panes on logins at
+or above 90% used (or stopped at a limit notice), orders migrations for
+on-screen and front items by priority group (`core`, `tooling`, `other`
+from load-gate's `shares.json`), marks non-front sessions to pause until
+reset, and groups consolidated summaries by parent area, the area with the
+most urgent action first (`--notify` delivers one notice per owning area
+session). A pane goes to another login of its program, then to the
+`fallback_agents` of its own dock. The plan sends a login one pane for
+each 10% of its quota left below 90%, rounded up: 5 panes at 40% used, and
+1 at 85%. The panes get the room in priority order, and a pane for which no
+login has room waits. The panes that a login already has are not counted.
+The plan sends nothing to a login that a pane shows to be at a usage limit,
+as `bay sf carry-on` does, whatever its reading says. A Codex pane counts as
+stopped at its limit only when its own session file says so: until the
+limit resets, or for a day when the file gives no reset. Each command names
+the login that the plan chose, with `--account`.
+
+`bay sf move [surface] [--agent <agent>] [--account <account>] [--fresh] [--force]`
+moves the work of an agent pane to another login or agent program,
+seeded from the item record, git state, a mechanical extract of the
+prior conversation (up to 40,000 characters), and the original
+transcript path. Bay starts the replacement agent in a new pane beside
+the old one, confirms it runs, and then closes the earlier pane when
+Claude runs in it; if the new agent fails to start, the earlier pane stays as it was. Without
+`--agent` or `--account`, it prefers another login of the same program
+under 90% before falling back to `fallback_agents`. The work never moves
+to the login that the pane already runs under: bay refuses an `--account`
+that names it, and `--agent` with the pane's own program needs another
+login under 90%.
+
+The handoff has an extract, and the path of the transcript, only of the
+conversation that bay knows ran in the pane. When bay does not know it, as
+when it found only the newest conversation in the folder, or cannot read
+it, the handoff has no extract and says why. Bay does not read the
+conversations of Antigravity.
+
+The earlier pane is named `<name>-moving` until it closes. Bay closes
+only the pane of a Claude. It cannot tell whether Codex, Antigravity or
+another program is idle, so their pane always stays open after a move:
+the command and `bay show` say so, and you close it.
+
+Just before bay closes the pane of a Claude, it checks again that the
+pane runs the same session in the same conversation, that the session is
+idle or stopped at a usage limit, and that the conversation has not
+changed since the handoff. When one of these is not so, or bay could not
+read the conversation, both panes stay open: the new agent keeps the
+work, the command says that both sessions may run, and `bay show` says
+why. Bay does not close that pane later; close the one you do not want.
+When you close the new one, the earlier pane gets its name back.
+`--force` moves a session that is in the middle of a turn. Bay's monitor
+then closes the pane of a Claude when that turn ends, and not while it
+waits for an answer, such as to a permission question.
+
+When the command stops part way, or cannot read whether the new agent
+started, bay's monitor ends the move of a Claude: it closes the earlier
+pane by the same checks once the new agent runs. When no agent runs in
+the new pane, both panes stay open, and `bay show` says so. Until the
+move ends, neither the automatic carry-on nor `bay recover` starts the
+moved work again in the earlier pane.
+
+Claude keeps memories in the login's folder, so sessions under two
+logins would each see only their own. When bay starts a Claude agent
+under a login other than `~/.claude`, it starts it with Claude's
+`autoMemoryDirectory` setting naming the memory folder that `~/.claude`
+keeps for the project, so every login shares one set of memories. The
+memories the login already kept for the project are first moved into
+that folder; a file that `~/.claude` also has, with other contents, is
+kept with the login's folder name added to its file name, and the
+login's `MEMORY.md` lines are added to the shared one.
 
 Bay refuses, before it makes anything, an account that is not
 configured, one for another program than the agent runs, and one whose
 folder is not an absolute path or does not exist. `bay sf list` shows a pane's account as `ac=`, and
-its JSON as `account`. The login an agent actually runs under, as its
-start hook reports it, is the pane's `session.login`.
+its JSON as `account`. The login an agent actually runs under, as the
+list of what runs in each pane names it, is the pane's `running.login`
+in `bay show --json`.
+
+#### Carrying a conversation on under another login
+
+When a Claude session stops because its login hit a usage limit (the
+docket list says it is out of quota), `bay sf carry-on` lets the
+conversation go on under another login, in a new pane of the same bay.
+`C` in the docket list does the same for the row under the cursor:
+
+```
+bay sf carry-on                         # the current pane
+bay sf carry-on b12:agent               # the pane agent of bay b12
+bay sf carry-on agent --account second  # name the login
+```
+
+Bay copies the conversation's file and the folder of the same name
+beside it into the other login's folder, and opens a pane beside the
+stopped one in which Claude resumes the copy. Claude asks there before
+it goes on with a conversation that another account started: choose
+"Copy to ... and continue", then "Continue". Under a login that has not
+been told to trust the bay's folder, Claude asks that first; trusting a
+parent folder such as `~/projects` once under that login covers every
+bay beneath it. Bay answers none of these questions.
+
+The new pane takes over the stopped pane's name and lifecycle state, so
+messages to the bay and `bay who` reach the session that works.
+
+The stopped pane stays open, named `<name>-stopped`, until Claude has
+answered in the new one. Then bay's monitor closes it, because Claude
+goes on by itself when the limit resets, and two sessions would do the
+same work. The docket list does not count it meanwhile. When the new pane
+closes before Claude has answered there, such as when you decline to go
+on, the stopped pane gets its name and lifecycle state back. When Claude
+does not start in the new pane at all, the command says so, and the
+stopped pane is as it was.
+
+The stopped conversation is unchanged, and `bay show` gives the command
+that resumes it, for as long as the bay exists. To go back to it, open a
+shell pane in the bay (`bay shell`), run that command there, and then
+close the new pane. Open the shell first: a bay whose last pane closes is
+closed too. Background tasks of the stopped session do not come along;
+the new one is told so.
+
+Bay reads the stopped conversation, its login and its process from the
+list of what runs in each pane (see
+[What runs in each pane](#what-runs-in-each-pane)), which it makes as the
+command runs. It saves a new list after the hand-over, when the panes
+have their new names. When it cannot make a list, it carries nothing on.
+The monitor closes the stopped pane only while the pane is the bay's, the
+Claude process in it is the one the list named, and the conversation's
+file is what was copied. Otherwise the pane stays open,
+the docket list counts it again, and `bay show` says why. That happens
+when the limit resets, and the stopped session goes on, before you have
+answered Claude's question in the new pane.
+
+Without `--account`, bay chooses among the other Claude logins as it does
+for a new agent, and leaves out a login that a pane of any bay shows to
+be at a usage limit. A session that was carried on counts after its pane,
+or its bay, is closed too: its login stays left out until its limit
+resets. When the best login left has used 90% of its quota or more, bay
+refuses; `--account` uses it all the same. Bay
+refuses a conversation that is not stopped at a usage limit still in
+force: only Claude's notice that the login hit its limit counts.
+`--force` carries it on all the same, and the earlier pane is closed
+whatever its session is doing. A copy of the conversation that the other
+login already has is kept, renamed `<name>.replaced-<time>`. When that
+copy has turns the stopped conversation lacks, because it went on under
+that login, bay refuses and copies nothing; resume that copy there, or
+move it aside to copy the stopped conversation over it.
+
+Bay also does this by itself. The monitor looks for stopped sessions about
+once a minute, in every open bay, and carries each one on as above; it
+can take 5 minutes to notice one that started only just before. The
+new pane opens beside the stopped one and leaves the pane you type in
+active. The docket list marks the bay as waiting for you until you have
+answered Claude's question, and bay writes a line to the History of the
+docket item that the bay works on. When you decline, or Claude does not
+start, bay does not carry that session on by itself again until it hits
+another limit; `C` and the command still do.
+
+At most 4 sessions that bay carried on wait for your answer at a time; the
+next one goes on when you have answered. Sessions of `front` docket items
+go before others. Before each one, bay runs the `gate` command of the
+`[recover]` section, when it is set, and waits up to 5 minutes for it.
+Bay uses only a login with a quota reading less than an hour old that is
+less than 90% used. When none has one, or the gate holds, it tries again
+10 minutes later. `monitor.log` in bay's data folder says when 4 sessions
+wait and others are held back by that, and names them, and when a docket
+item cannot be read; the sessions of that item are then left alone.
+`logs/carry-on.log` there says why a session could not be carried on.
+
+Bay leaves these alone: a session that stopped more than 24 hours ago, or
+that still works in the background; a bay that is closing or whose state
+is `done`; and a docket item that is closed, held, paused, shelved or an
+idea. To turn it off:
+
+```toml
+[carry_on]
+automatic = false   # default: true
+```
 
 Each list element is one argument. Bay shell-quotes elements
 containing spaces or other special characters, so a multi-word value
@@ -955,6 +1172,70 @@ The base stays unpinned: a plain `bay agent claude` still starts on
 whatever model Claude Code would pick itself, and resumed sessions
 always continue on the model they were last using (launch args are
 never replayed on resume).
+
+### Combinations of models
+
+One model can direct another. A combination is an agent with `helpers`:
+the agents that it gives headless rounds to, for each of the roles
+`implement` and `review`.
+
+```toml
+[agents.astra]
+extends = "codex"
+launch_args = ["-m", "gpt-6.3-astra"]
+
+[agents.neon-astra]
+extends = "antigravity"
+launch_args = ["--model", "gemini-4-neon-high"]
+helpers = { implement = ["astra"] }
+fallback_agents = ["opus"]
+```
+
+`bay start <item> --agent neon-astra` then opens Neon on the item. Its
+first instruction also says who its helpers are, how to give them work,
+to make only small edits itself, and to remove each round's clone and
+`implement/` branch once the work is merged. When Neon starts a round and names no
+agent, bay uses the helper for the role. The same holds for a round started
+from a shell in Neon's bay. A round that names the bay with `--bay` from a
+pane outside it goes to Codex, as without a combination.
+Name the agent when you give a round `--model`.
+
+`bay start --show <item> --agent neon-astra` prints the instruction; without
+`--agent` it prints that of the dock's agent. An agent opened with no first
+instruction, as `bay agent neon-astra` does, has the helpers but is not
+told of them.
+
+The lead's own program can stop it with a question. Antigravity asks
+whether you trust a new worktree's folder, and asks permission before it
+runs `bay agent --headless`. Answer in the lead's pane. Its second question
+offers to allow commands that start with `bay`, for the conversation or
+always.
+
+You choose what happens when a model's quota runs out, for each model:
+
+- `helpers` lists agents in order of preference. Bay takes the first whose
+  login is under 90% used, or whose use is not known. When all are over
+  90%, it takes the first that is not used up. When all are used up, the
+  round is refused with the reset time, and the lead is told to wait.
+- `fallback_agents` on an agent lists what takes the place of that agent
+  itself, when every login of its program is at 90% or more. It applies
+  also when you name the agent with `--agent`. The fallback replaces only
+  the lead's model: it directs the lead's helpers, and has the lead's
+  fallbacks. `bay sf move` keeps the helpers too, except when you name an
+  agent that has helpers of its own and is not one of the fallbacks. A
+  helper's own `fallback_agents` are tried right after that helper, without
+  those that cannot do the role in a round. An agent with `helpers` and no
+  `fallback_agents` of its own is never replaced: the dock's and the
+  top-level lists do not apply.
+
+Only Codex can implement in a round; Codex and Claude can review. Quota is
+counted for each login, so another model of the same program is no way
+around a used-up one.
+
+For a round, a profile sets only the model (`-m`, `--model`) and the
+reasoning effort (`-c model_reasoning_effort=...` for Codex, `--effort` for
+Claude). Bay refuses a round for a profile with other arguments, a
+`command` or an `env`, because a round's permissions are bay's to set.
 
 ### Per-dock overrides (optional)
 
@@ -1028,6 +1309,9 @@ replaced. The copy holds:
 - docket's state folder;
 - the Claude and Codex conversations of open bays, so their agents can
   resume;
+- the lists of what runs in each pane (see "What runs in each pane"
+  below), and the Codex and Antigravity conversations that the newest
+  list names;
 - for each open bay, the work that its origin's default branch does not
   hold: its other commits and the changes to its files. Files that git
   ignores are left out. A commit pushed to a branch is still copied,
@@ -1165,7 +1449,9 @@ socket that process has open (with `lsof`, which must be installed). It
 needs no configuration and changes neither bay's state nor either
 login's files. Without a surface, it uses the surface
 named `agent`, or the one surface running Claude. If several surfaces
-run Claude and none is named `agent`, it lists them and fails.
+run Claude and none is named `agent`, it lists them and fails. When the
+surface runs Antigravity or Codex, it says so; they have no address to send
+a message to.
 
 `bay peers` lists every bay surface with a Claude session in it, under
 either login, with the same fields. It's the cross-login version of
@@ -1182,7 +1468,18 @@ loom:b100:agent   idle    ~/.claude   b100-05  2.1.329  uds:/tmp/cc-socks/7249.s
 
 Agents use the `address` as `SendMessage`'s `to`. `bay agent-guide`
 gives them the full procedure. `uds:` addressing is not part of Claude
-Code's documented interface. It was tested on Claude Code 2.1.329.
+Code's documented interface. It was tested on Claude Code 2.1.329 and
+2.1.355.
+
+To wait for something in another bay, an agent either asks the other
+agent to message it when that thing happens, or subscribes with
+`SendMessage`'s `notify_when_idle` to get one notice when the other
+session's turn ends or the session exits. The notice says which. A
+subscription sent without a message to a session that is already idle
+fires at once and reports the turn that already ended, so an agent
+subscribes along with a message that starts a turn. Both work across
+logins. Bay does not send events itself. This was tested
+on Claude Code 2.1.355.
 
 ### .worktreeinclude
 
@@ -1334,6 +1631,7 @@ bay surface ls                             # list surfaces in current bay
 bay surface ls --json                      # machine-readable surface list
 bay surface show [name]                    # show details (defaults to current)
 bay surface rename [old] <new>             # rename (defaults to current surface)
+bay surface carry-on [name] [--account a]  # carry on a session that is out of quota under another login
 bay surface go [query]                     # surface picker (intra-bay)
 bay surface go --next-waiting              # next waiting surface
 bay surface next                           # next surface in bay
@@ -1374,6 +1672,8 @@ bay rename [id] <new-name>      # rename bay (defaults to current)
 bay agent codex --headless --brief review.txt
 bay agent codex --headless --role implement --brief implement.txt
 bay agent claude --headless --brief review.txt
+bay agent astra --headless --role implement --brief implement.txt
+bay agent --headless --role implement --brief implement.txt
 bay agent wait r12 --timeout 10m
 bay agent wait r12 --print
 bay agent show r12 --json
@@ -1391,7 +1691,10 @@ The bay needs an absolute worktree path. `--role review` is the default and
 works outside Git repositories. `--role implement` requires a Git
 repository with a commit at HEAD. With either role, omitting `--bay`
 selects your current bay.
-`--model MODEL` selects the Codex model. If `load-gate` is on PATH, the
+The agent can be `codex`, `claude` or a profile of one. With none named,
+bay uses the helper that the agent in your pane has for the role (see
+[Combinations of models](#combinations-of-models)), or else Codex.
+`--model MODEL` selects the model in place of the agent's. If `load-gate` is on PATH, the
 round shows as `waiting` until Codex starts. Implement rounds create
 their clone after the gate admits them.
 
@@ -1411,30 +1714,54 @@ their clone after the gate admits them.
   record, including its timestamps, exit code, and conversation ID
   when available. You can use a round number after its bay closes.
 - `ls` shows rounds for the current bay: number, state, dock/bay, role,
-  and name (`-` for none).
+  name (`-` for none), and the profile or model the round was given (`-`
+  for the program's own choice).
   `--all` includes every saved round in the current Bay state, and
   `--json` returns an array of records. `--clones` lists the implement
   rounds whose clone is kept, with what each clone holds: brought back,
   not brought back, commits off its branch, submodule commits,
   uncommitted changes, or not checked when the runner ended before it
-  could look. "Commits off its branch" counts every commit that any ref,
+  could look. It also gives the disk space that removing the clone would
+  free. "Commits off its branch" counts every commit that any ref,
   reflog or HEAD in the clone reaches and that neither the round's
   branch nor your repository holds. "Submodule commits" means the
   branch records submodule commits, which may exist only in the clone.
 - `bring-back` brings a finished implement round's commits back as the
   new branch `implement/<round>`, as the runner does when the round
   ends. Use it when that failed, for example because a branch of that
-  name existed, or when the runner was killed. Bay does not remove
-  clones; remove one yourself once `ls --clones` shows nothing in it
-  that you need. Files that the clone's `.gitignore` excludes are not
-  counted, so look for those yourself.
+  name existed, or when the runner was killed. 
+- `remove-clone` deletes the clones of one or more finished implement
+  rounds, with Bay's copies of their commits and the rounds' temporary
+  folders. The record, brief, events and result stay. Bay looks at the
+  clone again first, and refuses when it holds work that is nowhere else:
+  - commits that no branch or other ref of your repository has, apart
+    from those of a branch that was already brought back;
+  - uncommitted files;
+  - files that Git ignores, apart from those that `.bayignore`, the dock's
+    `bayignore` setting and Bay's built-in patterns let a closing bay
+    lose;
+  - a merge, rebase or similar operation that was begun and not ended;
+  - a submodule's repository, another repository or another worktree,
+    which Bay does not look into;
+  - an incomplete Git log, which can hide a dropped commit.
+
+  It also refuses a `broken-off` round, because its agent may still be
+  working in the clone, and a clone it cannot check. The refusal lists
+  what it found. `--force` deletes the clone without checking. Files in
+  the temporary folder are not checked. If a removal is interrupted, run
+  the command again to finish it. A removal first moves the clone to
+  `clone.removed` beside it. Bay refuses a folder of that name that its
+  records do not say a removal made; to have it checked, move it back to
+  `clone`. Bay also refuses, even with `--force`, a round whose recorded
+  clone is not in the round's own folder, as after Bay's data folder was
+  moved by hand. `bring-back` refuses such a round too.
 - `stop` requests a stop and waits up to 15 seconds for the round to
   end. A round at the gate stops before it starts Codex. For a running
   round, Bay sends Codex SIGINT and gives it up to 10 seconds to exit
   before sending SIGKILL. A round whose Codex finished with a result
   before the stop reached it ends as `done`.
 
-`wait`, `show`, `ls`, `stop`, and `bring-back` are reserved program names for
+`wait`, `show`, `ls`, `stop`, `bring-back`, and `remove-clone` are reserved program names for
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 
@@ -1535,7 +1862,7 @@ session:
   |------|---------|--------------|
   | orange `▶` | Needs you | A question or a trial waits. Or, on an item with no hold: a bay's session set its lifecycle state to `judging` or `trying`, a bay's session stopped and waits for input (bay marks its pane or window as waiting, or it rang the terminal bell), or a Claude session in a bay is out of quota (its conversation ends in Claude's notice that the login hit a usage limit, and the limit has not reset yet) |
   | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
-  | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` |
+  | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` or `review` |
   | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
   | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
   | dim `▷` | No bay | Nobody has started it: yours to start |
@@ -1576,7 +1903,8 @@ session:
   | orange `▶3` after an area's name | Three items need you: the area itself, when it has a bay or questions of its own, and the items beneath it at the levels shown. A red `!` after it means all work is stopped on one of them. It is drawn whether the area is folded or not |
   | dim `●`, `‖` or `✓` after an area's name | Nothing in the area needs you. The mark is the strongest among its items: `●` before `‖` before `✓`. An area whose items are all idle shows nothing |
   | cyan `↳ review` | One bay of an item that has several, named by its role in the item. The item's primary bay, which has no role, is `↳ primary`. Two bays of one item with the same role also show their dock and bay, as `↳ client loom/b20`. In the hotlist the item's name comes first, as `↳ google-messages · review` |
-  | orange `▶ review` | That bay waits for you |
+  | `↳ ● review` | The bay's own mark follows `↳`: who has the next move in that bay, worked out from its lifecycle state and whether its session waits for you. `▶` means the bay needs you, `●` an agent works in it, `‖` it waits on something outside, `✓` its work is landing, and `○` it is idle. A bay of a closed item shows no mark |
+  | `↳ ▶ review ?1 ✋` | The questions and trials that bay asked follow its name. The item's own row counts every question and trial of the item, including these |
   | yellow `?2` | Two questions wait for your answer. On an area's row or the desk's, they are the area's own or the whole tree's own, after the count for everything in it |
   | yellow `✋` | A trial waits for you to try it |
   | red `!` | All work on the item is stopped until you answer |
@@ -1585,10 +1913,11 @@ session:
   | red `✗2` on the desk's row | `docket doctor` finds two problems in docket's files; the status page for the whole tree lists them |
   | amber `▁` `▃` `▅`, red `▇` | You could advance the item, and nobody has worked on it for 2, 4, 8 or 16 weekdays |
   | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
-  | violet `↺3h` | A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
+  | violet `↺3h` | Drawn with what the row asks of you, after `+3` and before the age. A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
   | `› hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
   | dim `(paused)` | The item's level, when it is not front |
   | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
+  | yellow `↑2` on an area's row | Two goals whose nearest area this is are built and wait for the area to review and merge them: their first bay is in the `review` state. The area's status page names them under Review |
   | dim `◇3 □2` on an area's row | The area holds three ideas and two paused items. The list shows them only at more levels (`a`) |
   | yellow `↻2` on an area's row | Two of the area's ideas and paused items are due for review on its status page |
   | dim `(bay gone)` | The item's bay no longer exists; on a bay's own row, `(gone)` |
@@ -1649,6 +1978,12 @@ session:
   also starts a right side that has ended, puts back a pane that was
   closed, and makes the view's window again when only the `_docket`
   session is left.
+- The right side is a second tmux client inside the right pane. It
+  always shows the `_docket-aux` session. If something moves it to
+  another session, the list moves it back within two seconds and says
+  which session it showed. A right side that showed the `_docket`
+  session would draw the view inside itself, and the view's width would
+  change over and over.
 - The right side shows the bay window of the item chosen in the list, with
   all of that window's panes. An item with no bay window shows its status
   page, and `s` shows the status page of any row (see below).
@@ -1734,7 +2069,14 @@ session:
 
 A status page gives you what you need to act on an item or an area. It
 begins with what waits for you, and no question, trial or decision in
-those first sections is cut short. The page of an item has, from the top:
+those first sections is cut short. Where a record or an
+entry points to a question of another item by its item and id, such as
+`answer-once q5`, the page puts the question's state now in brackets after
+it: `answer-once q5 [open]`, `answer-once q5 [answered 2026-12-14: (a)
+keep it]`, or `[withdrawn ...]`. It does so in the State, an area's
+Purpose, each child's line on an area's page, and the text of each entry.
+The pointers are the ones docket lists for the item (see docket's README).
+The page of an item has, from the top:
 
 - its mark beside its state in words, such as `▶ needs you: 2 questions
   and a trial`. A bay is named only when the item has several, and a pane
@@ -1837,19 +2179,51 @@ Keys on a status page:
 `bay docket status <item> --closing` shows what closing an item would
 ignore: its open questions and trials in full.
 
-After an answer, a trial's acceptance or change, or a reversal, the page
-tells the session that has to act on it. It finds the Claude session in
+After an answer, a trial's acceptance or change, or a reversal, the
+session that has to act on it is told. A session that runs `docket follow
+<item>` is told by that command, about a minute later, and the page types
+nothing: it says at its foot that the session follows the item. `bay start`
+tells each new session to run it. For a session that does not, the page
+tells it. It finds the agent session in
 the bay the entry came from, or in the item's bay when the entry records
-none and the item has exactly one, as `bay who` does, and types one line into
+none and the item has exactly one. The session can run Claude Code,
+Antigravity (`agy`) or Codex: the one in the surface named `agent`, else the
+one surface that runs Claude, else the one surface that runs another of
+them. The page types one line into
 it, such as `docket: restart q1 was answered on the status page. Run
 docket show restart and act on it.` The line never carries the answer;
 the session reads that from docket. A busy session queues the line. The
 page types nothing, and says so at its foot, when the entry records no
-bay and its item has no single bay, when the bay has no Claude session, when the session waits on a
+bay and its item has no single bay, when the bay has no agent session, when the session waits on a
 prompt such as a permission question, or when its input box holds text
 you typed. A dim suggestion in the input box is not typed text; typing
-replaces it. In those cases the answer waits in docket for the session
-to read.
+replaces it. Antigravity draws its suggestion in grey, not dim, and the page
+takes that for typed text. The line is pasted, and the page presses Enter only
+when the input box then shows that line and nothing else. In all these cases
+the answer waits in docket for the session to read.
+
+When you typed at the same moment, the line can stay in the input box unsent.
+The page then says `the line is still in its input box; send it or clear it
+there`. Do that, because the session is told of no later answer while its box
+holds text. For a later answer the page says that the box still holds an earlier
+line. bay never clears the box. When a prompt opened in place of the box,
+or the pane cannot be read, the page says that what became of the line is not
+known; look at the session. It says the same when the box shows
+`[Pasted text #1]`, because that can be a paste of yours. Claude shows a long
+message of `bay docket tell` in that form too. For a message of 400 characters
+or more, bay takes the form for its own line when nothing else is in the box,
+and presses Enter. When docket does not
+say in time whether the session follows the item, the page types nothing and
+says that it is not known.
+
+The page names the session by its bay, and also by its surface when several
+surfaces of the bay run an agent, such as `told the session in bay/b9 (surface
+agent)`. Telling a session can take a few seconds. The keys work meanwhile, and
+the page shows the outcome when it is known and you are not typing a line. Several
+answers are told one after another, in the order you gave them. A page that you
+leave or close in that time still finishes telling. When the session was not
+told, or that is not known, and the page could no longer show it, a page that is
+open then or opens next shows it once, with the time, for up to a day.
 
 #### An area's session
 
@@ -1893,7 +2267,11 @@ is stopped part-way, the next one for the area first checks whether that
 message arrived, so a message is not given twice. Under the session's line
 the page shows what came of the last message, such as `message of 10:42:
 told the session in bay/b12`, or `message of 10:42 may not have arrived:
-...`. The page also counts other messages of the last day that were not
+...`. The second is also what it shows when the message is still in the
+session's input box, or when the pane cannot be read after Enter is pressed.
+Running the command again with the same `--id` then gives nothing. Look at the
+session first; when it does not have the message, give it again with a new
+`--id`. The page also counts other messages of the last day that were not
 delivered; they are listed in `~/.local/share/bay/area-tell/<area>.log`.
 While the role file is missing, `bay docket tell` sends nothing and says
 where the draft is.
@@ -1942,6 +2320,11 @@ a window other than the row's, so on the right side they show a message
 instead. The view copies your prefix keys each time `bay docket view`
 starts.
 
+The mouse works on the right side as in any tmux pane, with your own mouse
+bindings: a click selects the pane under it, and drags and the wheel act as
+they do elsewhere. The view copies these bindings from tmux's root table
+when it starts, and leaves out those that act on a session or a client.
+
 Bay manages its docks' sessions and windows itself. It does not handle
 tmux sessions made by hand to share a dock's windows (`tmux new-session
 -t`): bay's window commands act on the dock's own session.
@@ -1970,6 +2353,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
 | `X` | On a bay's row, the same as `x`: the prompt names all that closing the bay loses, and `y` closes it only while the bay holds what was shown. `y` does nothing while the list is too small, or too narrow, to show all of it. When what it would lose cannot be checked, neither key closes the bay; the notice names the `bay close` command to run in a terminal, where `--force` closes it anyway |
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the cursor goes to the new bay's row, which an area has only while `B` shows all bays |
+| `C` | Carry on a session that is out of quota under another login, as `bay sf carry-on` does: a copy of its conversation opens in a new pane beside it, where Claude asks you to confirm. On an item's row it takes the first such session in the item's bays, and on a bay's row the first in that bay. Press it again for the next |
 | `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, an item, an area or one bay of an item. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that pinned row of the hotlist, and unfold the hotlist when it is folded. Numbers are positions, so they close up when a row leaves |
 | `d` | On a row with a reminder (`↺`), in the hotlist or in the tree, dismiss the reminder. It comes back when an agent's turn in the item's bay ends again. Dismissals are kept in `items/_root/reminders-dismissed.json` in docket's folder |
@@ -2062,6 +2446,11 @@ bay backup init                             # make the [backup] repository
 bay backup status [--snapshots]             # when copies were last made
 bay backup restore [--repository R] [--password-command C] [--snapshot ID] [--force]
                                             # put a copy back on a new machine
+bay quota [--refresh] [--json]              # each login's quota usage across programs, and what bay would choose
+bay quota plan [--threshold 90] [--json] [--notify]  # priority-ordered migration and pause plan grouped by area
+bay quota statusline                        # Claude's status line command: save the usage it reports
+bay running save                            # save a list of what runs in each pane now
+bay running show [--all] [--json]           # show the newest saved list
 bay monitor start|stop|status               # manage background monitor
 bay prepare [id]                            # show a bay's prepare steps and their status
 bay prepare [id] --wait [--timeout 5m]      # wait until the steps finish
@@ -2458,6 +2847,36 @@ monitor did. A process that was later given the PID of a monitor that
 died is therefore not taken for it. `bay monitor stop` stops a monitor
 from an earlier bay, and nothing starts a second monitor beside it.
 
+The monitor ends itself when tmux has reported no server for two
+minutes, and says so in `monitor.log`. The next bay command starts it
+again. A monitor whose tmux server has gone, such as one started for a
+trial on a private tmux server, therefore does not outlive that server.
+It also ends itself, and says so, in two other cases:
+
+- None of the docks it has recorded has had its tmux session for 10
+  minutes. A session that has a dock's name but is not the one bay
+  recorded does not count.
+- Its data directory was removed, or replaced by another. It notices this
+  at its next check, 3 seconds later by default. The log goes with the
+  directory.
+
+While no monitor runs, the work it does in the background pauses:
+backups, merge detection, branch sync and the scheduled cleanup of closed
+items' bays. It goes on when the next bay command starts the monitor.
+
+Set the environment variable `BAY_NO_MONITOR_AUTOSTART` to any value, such
+as `1`, to keep bay commands, `bay recover` included, from starting the
+monitor. `bay monitor start` still starts it. Set it in a test or a trial
+that runs bay with a private `HOME` or `XDG_DATA_HOME`, where bay would
+otherwise start a second monitor for that directory. Do not set it in your
+shell's startup files: bay then runs without its monitor, and `bay doctor`
+says so.
+
+A monitor that bay starts, and every other bay command that bay starts
+in the background or in a tmux popup, uses the config file of the
+command that started it. A command run as `bay --config <file>` passes
+that file on as an absolute path.
+
 On a file system that cannot lock files, the monitor runs without the
 lock, says so once in `monitor.log`, and bay reads those two files
 instead. One monitor at a time is then not assured: two
@@ -2472,46 +2891,26 @@ the monitor stops unexpectedly.
 
 ### Which conversation runs in a pane
 
-`bay setup` offers `SessionStart` and `SessionEnd` hooks for
-`~/.claude/settings.json`. They record, on the pane's surface, the program,
-the login's directory, the conversation's id and its transcript file, for an
-agent started by `bay agent` or typed into a shell. A `claude -p` that an
-agent runs (Claude, Codex or Antigravity) records nothing; one typed into a
-shell is recorded while it runs. `bay show --json` and `bay tree --json` give
-the record as `session`. Codex is not recorded yet. A login with a directory
-of its own needs the two hooks in its `settings.json`. Setup adds the hooks to
-that file and leaves the rest of it as it is, except that a `null`, or the
-white space in an empty `{ }` or `[ ]`, is replaced where an entry goes. An
-entry that runs `bay agent-session` for the event, by name or by path, is
-taken as the hook, and no second one is added, unless its `matcher` leaves out
-some starts or ends. An entry with options before `agent-session`, in
-backticks or with no `type` is not recognised, so a second one is added.
-Setup does not change a file that is read-only, that has a second name by a hard link, or that is in a folder it
-cannot write to; add the hooks by hand there.
+`bay show --json` and `bay tree --json` give, as `running` on a surface,
+the agent that runs in the pane: its program, process, login,
+conversation and file. The command looks at the panes as it runs. If it
+cannot, it uses the newest saved list (see [What runs in each
+pane](#what-runs-in-each-pane)), without the agents whose process has
+ended.
 
-A record whose process has exited has `"ended": true` there, such as
-after an agent was killed. A closed bay's records are kept in the archive,
-marked the same way.
+The docket view looks at the panes every 30 seconds, to show which agents
+are out of quota.
 
-The record is missing in three cases: an agent is stopped (Ctrl-Z), another
-is run in the same pane and ends, and the first is continued; other bay
-commands hold the manifest for 3 seconds while the hook runs, such as many
-agents starting at once in panes that recovery has not saved; or bay
-takes more than 3 seconds to save a pane it has just opened. `bay recover`
-saves a dock's panes after all its bays; until then the hook finds the surface
-by an address that recovery wrote on the pane. A record is still missing when
-the agent was recovered by an older `bay`, when that bay could not be
-recovered, when another `bay recover` started in the dock's session, or when the pane's
-window is also linked into another tmux session. When tmux does not answer the
-hook within 250 ms in such a pane, the hook fails and says so. A `bay recover`
-that cannot name itself on the dock's session stops for that dock, and says
-so; run it again.
-Two `bay recover` at once can also leave a running conversation recorded
-beside the other one's pane. The hook waits
-only in a pane that bay started a command in. It does not wait in a pane that you or Claude's agent teams open with tmux. It
-waits when tmux cannot say which of these a pane is. A pane opened by a `bay`
-from before this mark counts as one you opened, so the first record of an
-agent that starts before its pane is saved is missing there.
+When a bay is closed, the archive of closed bays keeps, as
+`conversation` on each surface, the conversation that runs in its pane as
+the close begins. For a pane where none runs, it keeps the one that the
+newest saved list names.
+
+Earlier versions of bay recorded the conversation with `SessionStart`
+and `SessionEnd` hooks that ran `bay agent-session`. Bay no longer has
+that command, and such a hook now fails without a message. `bay setup`
+names each `~/.claude*/settings.json` that still has one; remove them by
+hand.
 
 ## Listing views
 
@@ -2591,6 +2990,11 @@ bay-name portion first, then shortens branch/status metadata.
 Pass `#{status-right-length}` so tmux tells bay how much space is
 available.
 
+Tmux reads the output of a `#()` command as a format, so bay writes each
+`#` in a form that tmux draws as a plain `#`. Outside tmux you see that
+form: `bay status-line pr` prints `####42`, which the status line shows as
+`#42`. For a script, use `bay show --json` instead.
+
 **Pass `--window #{window_id}`.** Tmux caches `#()` output per client
 keyed by the literal command string, and only refreshes on the
 `status-interval` tick (default 15s). Without an interpolated
@@ -2636,14 +3040,158 @@ bay recover
 ```
 
 This recreates all tmux sessions, windows, and panes from the manifest.
-Worktrees are already on disk. Bay relaunches shells, agents (with
-`--continue` for Claude Code), and terminal editor surfaces. GUI
-editors are not recovered — reopen them with `bay edit`. Starts the
-monitor and prints `tmux attach` commands.
+Worktrees are already on disk. Bay relaunches shells, agents, and
+terminal editor surfaces. GUI editors are not recovered — reopen them
+with `bay edit`. Starts the monitor and prints `tmux attach` commands.
+
+Each pane that recovery makes again resumes the conversation that ran
+in it, under the login it ran under. Recovery reads the conversation
+from the newest list of what ran in each pane made before the tmux
+server started (see [What runs in each pane](#what-runs-in-each-pane)).
+A list that cannot be read is passed over for the next older one. When
+every list was made after the server started, recovery uses the newest
+and warns that it may not name the panes that ran before.
+A conversation that ran in a shell pane, such as one started by hand
+with a second login, is resumed in that shell pane: recovery types its
+resume command, and the pane returns to the shell when it ends. An agent
+pane the list does not name resumes its agent's latest conversation
+(`--continue` for Claude Code). So does an agent pane whose
+conversation's file is gone; recovery warns about it. A pane whose
+session was carried on in another pane (see `bay sf carry-on`), or whose
+work was moved to one (`bay sf move`), starts nothing, unless the list
+names another conversation in it. The pane that carries it on resumes the
+conversation. When the list is from before the
+hand-over, that pane resumes its login's newest conversation in the
+folder, and recovery warns about it. A
+conversation that worked in another folder than the bay's, such as a
+subfolder, is resumed there: the command starts with `cd` to that
+folder. The commands are:
+
+| Program | Resume command |
+|---|---|
+| Claude Code | `claude --resume <id>`, with `CLAUDE_CONFIG_DIR` set to the login |
+| Codex | `codex resume <id>`, with `CODEX_HOME` set to the login |
+| Antigravity | `agy --conversation <id>` |
+
+Outside tmux, recovery also starts docket's view, and the desk with its
+conversation, when the list shows that they ran.
+
+The agents start in batches, in this order: the docket area's session,
+the other areas' sessions, the sessions of the items on the docket
+view's hotlist, the conversations that were working, the other front
+items' sessions in the order of the tree, the other items' sessions,
+and last the panes of bays with no item. Before each batch, recovery
+runs the `[recover]` section's `gate` command, when it is set, and
+waits until the command exits 0:
+
+```toml
+[recover]
+gate = ["load-gate", "--check", "--label", "bay recover"]  # optional
+batch_size = 4                       # agents that start together; default 4
+pause_seconds = 30                   # wait after each batch; default 30
+```
+
+Each conversation is resumed in one pane only. When two panes would
+resume the same one, the second stays at its shell, and recovery says
+which pane has it. Recovery types a command only into a pane whose
+foreground program is a shell: if someone started a program in the pane
+while it waited, recovery leaves the pane alone and says so.
+
+Each pane that waits for its agent is marked until its command is typed.
+When recovery is stopped before then, such as with Ctrl-C, the next
+`bay recover` starts the agents of the marked panes, though it makes no
+pane.
+
+Recovery then names the conversations that were working when the list
+was made, because a turn that was running is not resumed: tell each
+session to go on. It also names each agent of the list that it did not
+start again, with why.
 
 Recovery is idempotent -- run it multiple times safely. It detects and
 reuses existing tmux state. Panes with live foreground processes are
 left alone.
+
+### Bay's record
+
+Bay keeps its record of docks and bays in the `record` folder of its data
+folder, `~/.local/share/bay/record/`. Each file is JSON, and each is
+replaced whole when it changes:
+
+| File | What it holds |
+|------|---------------|
+| `schema.json` | What each file and each field means |
+| `whole.json` | The order of the docks, and the health of the summarizer that writes descriptions |
+| `docks/<dock>/dock.json` | The dock: its checkout, default agent, terminal, its own panes, the panes closed in the last hour, and the ids of its bays |
+| `docks/<dock>/bays/<id>.json` | One bay: its name, type, folder, branch and pull request, item and role, description, close marks, and its panes. Each tmux window is a tree of the panes split from each other |
+| `docks/<dock>/state.json` | What holds only while things run: tmux and process ids, the dock's tmux session id, when each bay was last used and its pull request last checked, the summarizer's back-off, and the state of prepare steps |
+| `docks/<dock>/closed.json` | The dock's closed bays |
+
+A change to one dock takes only that dock's lock, in `record/locks/`,
+so changes to different docks run at once. A change to the whole record,
+such as a new or renamed dock, runs alone.
+
+The record used to be one file, `manifest.json`, with closed bays in
+`archive.json`. The first bay command that finds no older bay program
+using the same data folder moves them into the record. A program counts
+as older when it runs another bay program file, or this program's file
+as it was before it last changed. A bay program whose file cannot be
+found also counts as older. That is how a long-running `bay docket
+view` shows up after bay is installed again: restart it. The move
+builds the record, reads it back, and compares it with the two files.
+It stops at any difference and keeps the files. Then it renames each
+file to `<name>.migrated` and leaves in its place a short notice that is
+not JSON. An older bay program stops at that notice with a parse error,
+and writes nothing. `bay doctor` says where the record is, why it has
+not moved yet, and any file or field that does not match the schema.
+
+Each copy in `~/.local/share/bay/backups/` is still the whole record in
+the form of `manifest.json`.
+
+### What runs in each pane
+
+Bay's monitor saves a list of what runs in each tmux pane every 5
+minutes, in the `running` folder of bay's data folder, and keeps the
+last 12. It also keeps the newest list made before the tmux server
+started, which is the one `bay recover` reads, however many lists are
+made after it. After the tmux server starts again, the monitor saves no
+list until a pane of a bay runs again, if the last list named one. A
+pane counts as a bay's only while it is in its dock's tmux session: the
+session with the dock's name that bay set up, and not one of that name
+made since by something else. If
+tmux cannot say when its server started, the monitor saves no list.
+For each pane the list names its tmux session, window, layout
+and folder, its dock, bay and pane name in bay, the bay's docket item,
+and the agent that runs in it: its program, the login it runs under, and
+the conversation it holds. It lists an agent started by hand in a shell
+pane, such as one started with a second Claude login, as well as one bay
+started. `bay doctor` names the conversations that run in shell panes.
+A pane whose window several sessions show, such as a bay's window in
+the docket view, is listed once, under its dock's session.
+
+Bay finds each conversation from its program's own files:
+
+- Claude: the file Claude writes for each running process,
+  `<login>/sessions/<pid>.json`. The login is the folder it is in, such
+  as `~/.claude2`.
+- Codex: the conversation file under `<login>/sessions` that the
+  process holds open. The login is the process's `CODEX_HOME`, else
+  `~/.codex`. A Codex that holds none open gets the newest conversation
+  for the pane's folder under its login, changed since the process
+  started.
+- Antigravity (`agy`): the file `conversations/<id>.db` under
+  `~/.gemini/antigravity-cli` that the process holds open. agy holds it
+  open only while it works. Otherwise the list takes the newest
+  conversation changed since the process started whose workspace is the
+  pane's folder.
+
+These files are not documented by their programs, and a new version can
+change them. `bay doctor` warns when Claude's files cannot be read, and
+when the newest list is more than 15 minutes old.
+
+`bay running show` prints the newest list: one row for each pane that
+runs an agent, or each pane with `--all`. `--json` prints the list as
+saved. `bay running save` saves a list now. The hourly backup copies the
+lists.
 
 ### After a tmux crash
 

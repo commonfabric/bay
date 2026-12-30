@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
-	"github.com/commonfabric/bay/internal/tmux"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 // uniqueSurfaceName returns a name that doesn't collide with existing surfaces.
@@ -24,7 +26,7 @@ func uniqueSurfaceName(bay *manifest.Bay, name string) string {
 }
 
 func (e *Engine) preferredSplitTarget(bay *manifest.Bay) *manifest.Surface {
-	if paneID, err := e.Tmux.CurrentPaneID(); err == nil {
+	if paneID, err := e.Panes.CurrentPaneID(); err == nil {
 		for i := range bay.Surfaces {
 			s := &bay.Surfaces[i]
 			if s.Tmux != nil && s.Tmux.PaneID == paneID {
@@ -62,6 +64,7 @@ func closedEntryForSurface(bayID string, s *manifest.Surface, closedAt int64) (m
 	if s.Agent != nil {
 		entry.Surface.Agent = *s.Agent
 		entry.Surface.Account = s.Account
+		entry.Surface.Lead = s.Lead
 	}
 	if s.Command != nil {
 		entry.Surface.Command = *s.Command
@@ -125,9 +128,13 @@ type SurfaceAddOptions struct {
 	Agent    string
 	// Account is the login an agent surface starts under, a key of the
 	// config's accounts table, or "" for the program's default login.
-	Account  string
-	Command  string
-	SplitDir string
+	Account string
+	// AllowFallback permits choosing an alternate agent program when
+	// Account is empty and all logins of Agent's program are at or above
+	// quota.FullAt.
+	AllowFallback bool
+	Command       string
+	SplitDir      string
 
 	// RestoreLayoutGroup, when non-zero, asks SurfaceAdd to place the new
 	// surface in the existing tmux window of that layout group if any
@@ -138,7 +145,7 @@ type SurfaceAddOptions struct {
 	// at the root position (top/left) of the layout group.
 	RestoreLayoutGroup int
 
-	// Prompt is the first instruction of a claude or codex agent surface,
+	// Prompt is the first instruction of an agent surface that takes one,
 	// or "" for none.
 	Prompt string
 
@@ -148,6 +155,28 @@ type SurfaceAddOptions struct {
 	// surface continues its previous conversation rather than starting
 	// fresh. Ignored for non-agent surfaces.
 	Resume bool
+
+	// lead is Surface.Lead of an agent surface.
+	lead string
+	// carry, when not nil, starts the agent on a copy of the conversation
+	// of another pane of the bay, beside that pane.
+	carry *carrying
+	// move, when not nil, starts a replacement agent in a new pane beside
+	// the surface being moved, taking over its name and lifecycle state.
+	move *moving
+	// background opens the pane without making it, or its window, the one
+	// that the person types in.
+	background bool
+}
+
+// errNotSaved means that bay's record could not be written.
+var errNotSaved = errors.New("bay's record cannot be saved")
+
+// recorded reports whether bay's record, read again, has the surface s of
+// the bay with its tmux pane.
+func (e *Engine) recorded(dockName, bayID string, s *manifest.Surface) bool {
+	_, _, _, now, err := e.surfaceByID(dockName, bayID, s.ID)
+	return err == nil && now != nil && now.Tmux != nil && now.Tmux.PaneID == s.Tmux.PaneID
 }
 
 // SurfaceAdd adds a new surface to a bay.
@@ -165,6 +194,17 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	}
 	if err := e.checkAccount(accountAgent, opts.Account); err != nil {
 		return err
+	}
+	// A resumed conversation stays with the login it was kept under.
+	if surfaceType == manifest.SurfaceTypeAgent {
+		if err := e.validateAgentName(agent); err != nil {
+			return err
+		}
+		if opts.Account == "" && !opts.Resume && opts.carry == nil && opts.move == nil {
+			asked := agent
+			agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback && !e.Config.OwnFallbacks(agent), opts.Prompt != "")
+			opts.lead = e.leadFor(asked, agent)
+		}
 	}
 	m, err := e.LoadManifest()
 	if err != nil {
@@ -236,7 +276,13 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			}
 		}
 	} else if splitDir != "" && canSplit {
-		if parent := e.preferredSplitTarget(bay); parent != nil {
+		parent := e.preferredSplitTarget(bay)
+		if opts.carry != nil {
+			parent = opts.carry.splitTarget(bay)
+		} else if opts.move != nil {
+			parent = opts.move.splitTarget(bay)
+		}
+		if parent != nil {
 			tmuxWindowID = parent.Tmux.WindowID
 			tmuxSplitTargetID = parent.Tmux.PaneID
 			layoutGroup = parent.Tmux.LayoutGroup
@@ -250,16 +296,16 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	if tmuxWindowID != "" && (splitDir != "" || splitBefore) {
 		// Split an existing window. The surface gets a window of its own
 		// when nothing shows the pane to split to be the bay's.
-		newPaneID, splitErr := e.Tmux.SplitWindowOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore)
+		newPaneID, splitErr := e.Panes.AddPaneOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore, opts.background)
 		switch {
-		case errors.Is(splitErr, tmux.ErrNotOwner):
+		case errors.Is(splitErr, panes.ErrNotOwner):
 			tmuxWindowID, splitFromSurface = "", 0
 		case splitErr != nil:
 			return fmt.Errorf("splitting window: %w", splitErr)
 		default:
 			tmuxPaneID = newPaneID
 			rollbackSurface = func() {
-				_ = e.Tmux.KillPane(newPaneID)
+				_ = e.Panes.ClosePane(newPaneID)
 			}
 		}
 	}
@@ -270,15 +316,19 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		if len(bay.Surfaces) > 0 {
 			windowName = ":" + name
 		}
-		winID, err := e.Tmux.NewWindow(dockName, windowName, cwd)
+		newWindow := e.Panes.OpenTab
+		if opts.background {
+			newWindow = e.Panes.OpenTabInBackground
+		}
+		winID, err := newWindow(dockName, windowName, cwd)
 		if err != nil {
 			return fmt.Errorf("creating tmux window: %w", err)
 		}
 		e.cleanPlaceholders(dockName)
 		if bay.Type == manifest.BayTypeHome && len(bay.Surfaces) == 0 {
-			_ = e.Tmux.MoveWindow(dockName, winID, 0)
+			_ = e.Panes.MoveTab(dockName, winID, 0)
 		} else {
-			e.positionNewWindow(dockName, winID, bayID, false, nil)
+			e.positionNewWindow(dockName, winID, bayID, opts.background, nil)
 		}
 
 		tmuxWindowID = winID
@@ -286,7 +336,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 
 		rollbackSurface = func() {
 			e.keepSessionWithout(dockName, winID)
-			_ = e.Tmux.KillWindow(winID)
+			_ = e.Panes.CloseTab(winID)
 		}
 		tmuxPaneID, err = e.firstPane(winID)
 		if err != nil {
@@ -300,33 +350,46 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			rollbackSurface()
 			return err
 		}
-		if opts.Prompt != "" && !e.takesPrompt(agent) {
-			rollbackSurface()
-			return fmt.Errorf("agent %q does not take a first instruction; use claude or codex", agent)
+		if opts.Prompt != "" {
+			if err := e.checkPrompt(agent); err != nil {
+				rollbackSurface()
+				return err
+			}
 		}
 	}
 
 	// Resolve agent args.
 	m2, _ := e.LoadManifest()
 	agentArgs, launchArgs := e.resolvedAgentArgs(dockName, agent, m2)
+	if opts.carry != nil {
+		// As on any resume, the conversation keeps its own session state.
+		agentArgs = append(slices.Clip(agentArgs), "--resume", opts.carry.on.Conversation)
+		launchArgs = nil
+	}
+
+	prompt := opts.Prompt
+	if opts.carry == nil {
+		prompt = e.WithHelpers(prompt, cmp.Or(opts.lead, agent))
+	}
 
 	// Launch the surface process.
-	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, opts.Account, cmd, cwd, agentArgs, launchArgs, opts.Prompt, opts.Resume)
+	surface, err := e.launchSurfaceInTmux(tmuxPaneID, dockName, surfaceType, agent, opts.Account, cmd, cwd, agentArgs, launchArgs, prompt, opts.Resume)
 	if err != nil {
 		rollbackSurface()
 		return err
 	}
 	surface.Name = uniqueSurfaceName(bay, name)
+	surface.Lead = opts.lead
 	surface.Tmux.PaneID = tmuxPaneID
 	surface.Tmux.WindowID = tmuxWindowID
 	surface.Tmux.LayoutGroup = layoutGroup
 	surface.Tmux.SplitFrom = splitFromSurface
 	surface.Tmux.SplitDir = splitDir
 
-	err = e.withManifest(func(m *manifest.Manifest) error {
+	var refused error
+	record := func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
-			rollbackSurface()
 			return fmt.Errorf("unknown dock %q", dockName)
 		}
 		bay := dock.FindBayByID(bayID)
@@ -335,34 +398,58 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 				var err error
 				bay, err = ensureHomeBay(dock)
 				if err != nil {
-					rollbackSurface()
 					return err
 				}
 			} else {
-				rollbackSurface()
 				return fmt.Errorf("bay %q not found in dock %q", bayID, dockName)
 			}
 		} else if manifest.IsReservedBayID(bayID) {
 			if err := validateResolvableHome(dock); err != nil {
-				rollbackSurface()
 				return err
 			}
 		}
 
+		if opts.carry != nil {
+			if err := opts.carry.handOver(bay, &surface); err != nil {
+				return err
+			}
+		} else if opts.move != nil {
+			if err := opts.move.handOver(bay, &surface); err != nil {
+				return err
+			}
+		}
 		surface.Name = uniqueSurfaceName(bay, name)
 		id, err := bay.AddSurface(surface)
 		if err != nil {
-			rollbackSurface()
 			return err
 		}
 		surface.ID = id
+		if opts.carry != nil {
+			opts.carry.record(bay, &surface)
+		} else if opts.move != nil {
+			opts.move.record(bay, &surface)
+		}
 		bay.LastActive = time.Now().Unix()
 		// Adding a surface cancels any scheduled auto-close — the user
 		// clearly wants this bay to live.
 		bay.PendingCloseAt = 0
 		return nil
+	}
+	err = e.withDock(dockName, func(m *manifest.Manifest) error {
+		refused = record(m)
+		return refused
 	})
-	if err != nil {
+	switch {
+	case err == nil:
+	case refused == nil && e.recorded(dockName, bayID, &surface):
+		// The save can fail after the pane's part is written.
+		fmt.Fprintf(e.stderr(), "bay: warning: the pane %s is recorded, but saving bay's record did not finish: %v\n", surface.Name, err)
+	default:
+		// Nothing records the pane, so it does not stay.
+		rollbackSurface()
+		if refused == nil {
+			return fmt.Errorf("%w: %w", errNotSaved, err)
+		}
 		return err
 	}
 
@@ -370,8 +457,8 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	// "shell" → "shell-2"), update the tmux window name to match.
 	e.stampPane(bayID, &surface)
 	if layoutGroup > 1 && surface.Name != name {
-		made := tmux.Owner{Session: dockName, Panes: surfacePanes(bayID, []manifest.Surface{surface})}
-		_, _ = e.Tmux.RenameWindowOf(made, tmuxWindowID, ":"+surface.Name)
+		made := panes.Owner{Group: dockName, Panes: surfacePanes(bayID, []manifest.Surface{surface})}
+		_, _ = e.Panes.RenameTabOf(made, tmuxWindowID, ":"+surface.Name)
 	}
 	return nil
 }
@@ -379,14 +466,14 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 // DockSurfaceClose removes a dock-level surface and kills its tmux pane/window.
 func (e *Engine) DockSurfaceClose(dockName, surfaceName string) error {
 	var windowIDToKill string
-	var owner tmux.Owner
+	var owner panes.Owner
 	what := fmt.Sprintf("the surface %q of dock %s", surfaceName, dockName)
 
 	killed, err := e.killDockSurfaceFirst(dockName, surfaceName, what)
 	if err != nil {
 		return err
 	}
-	err = e.withManifest(func(m *manifest.Manifest) error {
+	err = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -460,10 +547,10 @@ func (e *Engine) surfaceKill(bay *manifest.Bay, s *manifest.Surface) (windowID, 
 	if s.Tmux.PaneID == "" {
 		return "", "", nil
 	}
-	if exists, _ := e.Tmux.PaneExists(s.Tmux.PaneID); !exists {
+	if exists, _ := e.Panes.PaneExists(s.Tmux.PaneID); !exists {
 		return "", "", nil
 	}
-	panes, err := e.Tmux.ListPanes(s.Tmux.WindowID)
+	panes, err := e.Panes.ListPanes(s.Tmux.WindowID)
 	if err != nil {
 		return "", "", fmt.Errorf("checking panes: %w", err)
 	}
@@ -513,7 +600,7 @@ func (e *Engine) killSurfaceFirst(dockName, bayID, surfaceName, what string) (ki
 		if e.runsIn(nil, paneID) {
 			return false, nil
 		}
-		if _, err := e.Tmux.KillPaneOf(owner, windowID, paneID); leftBy(err) != leftNone {
+		if _, err := e.Panes.ClosePaneOf(owner, windowID, paneID); leftBy(err) != leftNone {
 			return false, stopped(what, dock, leftBy(err), nil)
 		}
 		return true, nil
@@ -540,7 +627,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 	// paneIDToKill, when set, is a pane of windowIDToKill, and the window
 	// stays.
 	var windowIDToKill, paneIDToKill string
-	var owner tmux.Owner
+	var owner panes.Owner
 	what := fmt.Sprintf("the surface %q of %s:%s", surfaceName, dockName, bayID)
 	why := leftNone
 	bayEmpty := false
@@ -552,7 +639,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 		return err
 	}
 
-	err = e.withManifest(func(m *manifest.Manifest) error {
+	err = e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)
@@ -635,7 +722,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 		return nil
 	}
 	if paneIDToKill != "" {
-		_, err := e.Tmux.KillPaneOf(owner, windowIDToKill, paneIDToKill)
+		_, err := e.Panes.ClosePaneOf(owner, windowIDToKill, paneIDToKill)
 		why = leftBy(err)
 	} else if windowIDToKill != "" {
 		keep := e.ensureHomeIfLastWindow
@@ -658,7 +745,7 @@ func (e *Engine) SurfaceClose(dockName, bayID, surfaceName string, force bool) e
 			}
 			return nil
 		}
-		_ = e.withManifest(func(m *manifest.Manifest) error {
+		_ = e.withDock(dockName, func(m *manifest.Manifest) error {
 			dock := m.FindDock(dockName)
 			if dock == nil {
 				return nil
@@ -684,7 +771,7 @@ var ErrNothingToRestore = errors.New("nothing to restore")
 // order after pruning expired entries. The prune is persisted.
 func (e *Engine) ListClosedEntries(dockName string) ([]manifest.ClosedEntry, error) {
 	var out []manifest.ClosedEntry
-	err := e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	err := e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -710,7 +797,7 @@ func (e *Engine) MoveClosedEntriesBelowKnown(dockName string, discovered []manif
 	if len(discovered) == 0 {
 		return nil
 	}
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -803,7 +890,7 @@ func (e *Engine) SurfaceRestore(dockName string) (*manifest.ClosedEntry, error) 
 	// Peek + bay-existence check in a single manifest pass: if the
 	// parent bay is gone, drop the stale entry here so we don't
 	// reacquire the lock just to remove it.
-	err := e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	err := e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
@@ -848,7 +935,7 @@ func (e *Engine) SurfaceRestore(dockName string) (*manifest.ClosedEntry, error) 
 // the dock's undo-close queue. Used to discard stale/unrestorable entries
 // so the queue doesn't get stuck.
 func (e *Engine) dropClosedEntry(dockName string, closedAt int64) error {
-	return e.withManifestMaybe(func(m *manifest.Manifest) (bool, error) {
+	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, nil
@@ -880,6 +967,7 @@ func (e *Engine) restoreSurfaceEntry(dockName string, entry *manifest.ClosedEntr
 		Name:               cs.Name,
 		Agent:              cs.Agent,
 		Account:            cs.Account,
+		lead:               cs.Lead,
 		Command:            cs.Command,
 		SplitDir:           cs.SplitDir,
 		RestoreLayoutGroup: cs.LayoutGroup,
@@ -900,7 +988,7 @@ func (e *Engine) SurfaceRename(dockName, bayID, oldName, newName string) error {
 		return err
 	}
 
-	return e.withManifest(func(m *manifest.Manifest) error {
+	return e.withDock(dockName, func(m *manifest.Manifest) error {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return fmt.Errorf("unknown dock %q", dockName)

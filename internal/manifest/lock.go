@@ -14,6 +14,12 @@ func WithLock(path string, fn func() error) error {
 	return withLock(path, 0, fn)
 }
 
+// TryLock is WithLock that does not wait: it returns ErrLocked when another
+// holder has the lock.
+func TryLock(path string, fn func() error) error {
+	return withLock(path, time.Nanosecond, fn)
+}
+
 // ErrLocked means that another process held the lock for the whole wait.
 var ErrLocked = errors.New("the manifest is locked by another process")
 
@@ -32,11 +38,16 @@ func withLock(path string, wait time.Duration, fn func() error) error {
 }
 
 func lockFile(path string, wait time.Duration) (func(), error) {
+	return lockFileHow(path, wait, syscall.LOCK_EX)
+}
+
+// lockFileHow takes the lock on the file at path, exclusive or shared as
+// how says (syscall.LOCK_EX or LOCK_SH).
+func lockFileHow(path string, wait time.Duration, how int) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	how := syscall.LOCK_EX
 	if wait > 0 {
 		how |= syscall.LOCK_NB
 	}

@@ -25,6 +25,9 @@ type Interface interface {
 	// Returns "" with nil error when the option is unset (the normal
 	// "untagged" state for an existing session).
 	GetSessionOption(session string, option string) (string, error)
+	// ServerRunning reports whether the tmux server runs. An error means
+	// tmux gave another error than finding no server.
+	ServerRunning() (bool, error)
 
 	// Windows
 	NewWindow(session string, name string, cwd string) (string, error) // returns tmux window ID like "@4"
@@ -70,7 +73,7 @@ type Interface interface {
 	// SplitWindowOf is SplitWindow on the pane of a window, with the checks
 	// of KillPaneOf. With no pane ID it splits the window as SplitWindow
 	// does. It is an error when no pane was made.
-	SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before bool) (string, error)
+	SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before, background bool) (string, error)
 	SendKeys(paneID string, keys string) error
 	CapturePane(paneID string, lines int) (string, error)
 	// RespawnPane replaces the pane's process with command. env holds
@@ -82,6 +85,9 @@ type Interface interface {
 	GetPanePID(paneID string) (int, error)
 	SetPaneOption(paneID string, option string, value string) error
 	GetPaneOption(paneID string, option string) (string, error) // "" when it is not set
+	// PaneCommand returns the name of the program that runs in the pane's
+	// foreground, as tmux's pane_current_command gives it.
+	PaneCommand(paneID string) (string, error)
 
 	// Pane state
 
@@ -91,6 +97,13 @@ type Interface interface {
 	// ListAllPanes lists every pane of the server. A server that cannot be
 	// asked, or is not running, is an error.
 	ListAllPanes() ([]Pane, error)
+	// ListPaneRows lists every pane of the server with its session,
+	// window and folder, in one tmux command. A server that cannot be
+	// asked, or is not running, is an error.
+	ListPaneRows() ([]PaneRow, error)
+	// ServerStarted returns when the tmux server started. It is an error
+	// when no server runs.
+	ServerStarted() (time.Time, error)
 	// PaneSnapshot reads every pane and every session's identity marker
 	// in one tmux command, so that all of it comes from one server at one
 	// moment. It returns an error, and no snapshot, when tmux did not
@@ -104,10 +117,6 @@ type Interface interface {
 	CurrentPaneID() (string, error)
 	// CurrentPane reads the current pane with one tmux command.
 	CurrentPane() (CurrentPane, error)
-
-	// PaneRecovery returns the RecoveryOption of the pane's session, or "". It
-	// is an error when tmux does not answer within limit.
-	PaneRecovery(paneID string, limit time.Duration) (string, error)
 
 	// WaitingOrBellWindowIDs returns windows in the session that are waiting
 	// for user attention: a window that rang the bell, or that has a pane
@@ -208,12 +217,26 @@ type PaneSnapshot struct {
 	Live map[string]bool
 }
 
+// PaneRow is one pane as ListPaneRows reports it.
+type PaneRow struct {
+	Session string
+	// SessionID is the session's SessionIDOption value, or "".
+	SessionID  string
+	WindowID   string
+	WindowName string
+	// Layout is the window's layout string, as select-layout takes it.
+	Layout string
+	PaneID string
+	PID    int
+	Dead   bool
+	// Folder is the current folder of the pane's foreground program.
+	Folder string
+}
+
 // CurrentPane is the pane that the calling process runs in.
 type CurrentPane struct {
 	ID  string
 	PID int
-	// Address is the PaneAddressOption of the pane, or "".
-	Address string
 }
 
 // ClearWaitingHooks are the lines of tmux configuration that remove
@@ -279,14 +302,6 @@ func ClearWaitingHookShown(line string) string {
 	name, command, _ := strings.Cut(rest, " ")
 	return name + " " + strings.TrimSuffix(strings.TrimPrefix(command, "'"), "'")
 }
-
-// PaneAddressOption is the tmux option on a pane that recovery made and has
-// not saved yet. It says which surface the pane is for.
-const PaneAddressOption = "@bay-address"
-
-// RecoveryOption is the tmux option on a session that names the last recovery
-// that ran in it.
-const RecoveryOption = "@bay-recovery"
 
 // Pane represents a tmux pane.
 type Pane struct {

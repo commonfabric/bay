@@ -7,6 +7,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/panes"
 )
 
 func TestRunDockNew_CreatesHomeShell(t *testing.T) {
@@ -30,7 +31,7 @@ func TestRunDockNew_CreatesHomeShell(t *testing.T) {
 
 	windows, _ := mockTmux.ListWindows("research")
 	for _, w := range windows {
-		val, _ := mockTmux.GetWindowOption(w.ID, "@bay-placeholder")
+		val, _ := mockTmux.GetWindowOption(w.ID, panes.PlaceholderMarker)
 		if val == "1" {
 			t.Fatalf("explicit dock new should replace placeholder with home, found %s", w.ID)
 		}

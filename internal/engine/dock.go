@@ -12,6 +12,7 @@ import (
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
+	"github.com/commonfabric/bay/internal/running"
 )
 
 // DockInfo holds summary information about a dock.
@@ -35,8 +36,17 @@ type SurfaceInfo struct {
 	Command string `json:"command,omitempty"`
 	Status  string `json:"status"`
 
-	Session *manifest.AgentSession `json:"session,omitempty"`
-	State   string                 `json:"state,omitempty"` // the lifecycle state the agent in the surface set
+	// Running is the agent that runs in the surface's pane, as the newest
+	// list of what runs in each pane names it, while its process runs.
+	Running *running.Agent `json:"running,omitempty"`
+	State   string         `json:"state,omitempty"` // the lifecycle state the agent in the surface set
+
+	// LeftOpen says why the pane is open although its conversation was
+	// carried on, or its work moved, in another pane.
+	LeftOpen string `json:"left_open,omitempty"`
+	// Moved says that the pane's work was moved to another pane of the bay
+	// (SurfaceMove), and the pane is still open.
+	Moved bool `json:"moved,omitempty"`
 }
 
 // BayInfo holds summary information about a bay.
@@ -61,6 +71,9 @@ type BayInfo struct {
 	SyncStatus   string        `json:"sync_status"`
 	SurfaceCount int           `json:"surface_count"`
 	Surfaces     []SurfaceInfo `json:"surfaces,omitempty"`
+
+	// Left are the conversations that went on under another login. Only BayInfoByName gives them.
+	Left []manifest.LeftConversation `json:"left,omitempty"`
 }
 
 // Label returns the canonical display label for the bay — the same string
@@ -114,7 +127,7 @@ func (e *Engine) DockNew(name, path, worktreeDir, agent, terminal string) error 
 		return err
 	}
 
-	exists, err := e.Tmux.HasSession(name)
+	exists, err := e.Panes.HasGroup(name)
 	if err != nil {
 		return fmt.Errorf("checking tmux session: %w", err)
 	}
@@ -138,7 +151,7 @@ func (e *Engine) DockNew(name, path, worktreeDir, agent, terminal string) error 
 		if success {
 			return
 		}
-		_ = e.Tmux.KillSession(name)
+		_ = e.Panes.CloseGroup(name)
 		if host != nil && host.PID != 0 {
 			if proc, err := os.FindProcess(host.PID); err == nil {
 				_ = proc.Kill()
@@ -171,7 +184,7 @@ func (e *Engine) DockNew(name, path, worktreeDir, agent, terminal string) error 
 	if terminal != "" {
 		host = &manifest.GUIAttrs{AppCommand: terminal}
 		// Attempt to launch the terminal. Best-effort — don't fail dock creation.
-		if pid, err := launchTerminal(terminal, name); err == nil {
+		if pid, err := launchTerminal(terminal, e.Panes.AttachArgs(name)); err == nil {
 			host.PID = pid
 		}
 	}
@@ -229,10 +242,10 @@ func validateDockCheckoutPath(m *manifest.Manifest, path string) error {
 	return nil
 }
 
-// launchTerminal launches a terminal app attached to a tmux session.
-// Returns the PID of the launched process.
-var launchTerminal = func(terminal, session string) (int, error) {
-	cmd := exec.Command(terminal, "-e", "tmux", "attach", "-t", session)
+// launchTerminal launches a terminal app that runs attach, the command that
+// shows a group of tabs. Returns the PID of the launched process.
+var launchTerminal = func(terminal string, attach []string) (int, error) {
+	cmd := exec.Command(terminal, append([]string{"-e"}, attach...)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -248,9 +261,9 @@ func (e *Engine) DockRename(oldName, newName string) error {
 	}
 
 	// Rename tmux session.
-	exists, _ := e.Tmux.HasSession(oldName)
+	exists, _ := e.Panes.HasGroup(oldName)
 	if exists {
-		if err := e.Tmux.RenameSession(oldName, newName); err != nil {
+		if err := e.Panes.RenameGroup(oldName, newName); err != nil {
 			return fmt.Errorf("renaming tmux session: %w", err)
 		}
 	}
@@ -415,7 +428,7 @@ func (e *Engine) keepRefused(dock *manifest.Dock, bayID string) {
 			kept += ". It holds " + bay.KeptHolds
 		}
 	}
-	e.archive(dock.Name, &bay)
+	e.archive(dock.Name, &bay, e.freshRunning())
 	var w io.Writer = os.Stderr
 	if e.Stderr != nil {
 		w = e.Stderr
@@ -426,7 +439,7 @@ func (e *Engine) keepRefused(dock *manifest.Dock, bayID string) {
 // DockCloseFinish kills the dock's tmux session and its windows. Errors
 // are ignored: the session may already be gone.
 func (e *Engine) DockCloseFinish(name string) {
-	_ = e.Tmux.KillSession(name)
+	_ = e.Panes.CloseGroup(name)
 }
 
 // List returns all docks and bays with runtime status.
@@ -448,7 +461,7 @@ func (e *Engine) List() ([]DockInfo, error) {
 			Path:        dock.Path,
 			WorktreeDir: dock.EffectiveWorktreeDir(),
 		}
-		waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dock.Name)
+		waitingWindows, _ := e.Panes.WaitingTabs(dock.Name)
 
 		for _, s := range dock.Surfaces {
 			sInfo := SurfaceInfo{
@@ -472,13 +485,13 @@ func (e *Engine) List() ([]DockInfo, error) {
 		}
 		docks = append(docks, info)
 	}
-	var bays []*BayInfo
-	for i := range docks {
-		for j := range docks[i].Bays {
-			bays = append(bays, &docks[i].Bays[j])
+	if list := e.runningNow(); list != nil {
+		for i := range docks {
+			for j := range docks[i].Bays {
+				addRunning(list, docks[i].Name, &docks[i].Bays[j])
+			}
 		}
 	}
-	e.markEnded(bays...)
 	return docks, nil
 }
 
@@ -532,19 +545,22 @@ func (e *Engine) buildBayInfo(bay *manifest.Bay, agent string, waitingWindows ma
 			Type:    string(s.Type),
 			Backend: string(s.Backend),
 			Status:  manifest.SyncStatusOK,
-			Session: s.Session,
 			State:   s.State,
 		}
 		if s.Agent != nil {
 			sInfo.Agent = *s.Agent
 			sInfo.Account = s.Account
 		}
+		if s.CarriedOn != nil {
+			sInfo.LeftOpen = s.CarriedOn.LeftOpen
+			sInfo.Moved = s.CarriedOn.Moved
+		}
 		if s.Command != nil {
 			sInfo.Command = *s.Command
 		}
 
 		if s.Tmux != nil && s.Tmux.WindowID != "" {
-			exists, _ := e.Tmux.WindowExists(s.Tmux.WindowID)
+			exists, _ := e.Panes.TabExists(s.Tmux.WindowID)
 			if !exists {
 				sInfo.Status = manifest.SyncStatusStale
 				bayInfo.Stale = true
@@ -586,9 +602,10 @@ func (e *Engine) BayInfoByName(dockName, bayID string) (*BayInfo, error) {
 		return nil, err
 	}
 	agent := e.resolvedDockAgent(dockName, m)
-	waitingWindows, _ := e.Tmux.WaitingOrBellWindowIDs(dockName)
+	waitingWindows, _ := e.Panes.WaitingTabs(dockName)
 	info := e.buildBayInfo(bay, agent, waitingWindows)
-	e.markEnded(&info)
+	addRunning(e.runningNow(), dockName, &info)
+	info.Left = bay.Left
 	return &info, nil
 }
 

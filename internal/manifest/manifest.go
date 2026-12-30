@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,12 +221,15 @@ type Bay struct {
 	// Kept, in the archive, says that the bay was archived and its worktree
 	// at Path was kept. KeptHolds is what the worktree held then that is
 	// nowhere else, or what could not be checked; empty when nothing.
-	Kept            bool            `json:"kept,omitempty"`
-	KeptHolds       string          `json:"kept_holds,omitempty"`
-	Surfaces        []Surface       `json:"surfaces"`
-	Prepare         []PrepareStep   `json:"prepare"`
-	PendingSurfaces []PendingLaunch `json:"pending_surfaces"`
-	Worktree        *WorktreeAttrs  `json:"worktree,omitempty"` // type=worktree only
+	Kept      bool      `json:"kept,omitempty"`
+	KeptHolds string    `json:"kept_holds,omitempty"`
+	Surfaces  []Surface `json:"surfaces"`
+	// Left are the conversations that went on under another login, oldest
+	// first.
+	Left            []LeftConversation `json:"left,omitempty"`
+	Prepare         []PrepareStep      `json:"prepare"`
+	PendingSurfaces []PendingLaunch    `json:"pending_surfaces"`
+	Worktree        *WorktreeAttrs     `json:"worktree,omitempty"` // type=worktree only
 
 	// DeprecatedStatus exists only for v2→v3 manifest migration. Cleared after
 	// migration. The "status" JSON tag is reserved by this field.
@@ -507,14 +511,32 @@ type Surface struct {
 	// Account is the login the agent was started under, a key of the
 	// config's accounts table; empty for the program's default login.
 	// Every start of the agent in this pane uses it, resumes included.
-	Account string  `json:"account,omitempty"`
+	Account string `json:"account,omitempty"`
+	// Lead is the agent with helpers whose place Agent took when the
+	// quota ran out. The pane has Lead's helpers and fallbacks. Empty when
+	// Agent stands for itself.
+	Lead    string  `json:"lead,omitempty"`
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
-	// Session is the agent conversation that last reported itself for the
-	// surface, whatever its type. Nil when none has. While recovery runs, or
-	// after one that was interrupted, it can run in a pane that Tmux does
-	// not have yet.
-	Session *AgentSession `json:"session,omitempty"`
+	// Conversation is the agent conversation that ran in the pane when
+	// the bay was closed. The archive of closed bays holds it; closing a
+	// bay replaces any that the manifest holds.
+	Conversation *Conversation `json:"conversation,omitempty"`
+
+	// CarriedOn says that the pane's conversation, or its work, goes on in
+	// another pane of the bay. Nil when it does not.
+	CarriedOn *CarriedOn `json:"carried_on,omitempty"`
+
+	// CarriedAt is when this pane took over a conversation or work from
+	// another pane, unix seconds; 0 when it did not. A usage-limit notice in its
+	// conversation from before then is about the earlier login.
+	CarriedAt int64 `json:"carried_at,omitempty"`
+
+	// CarriedLimit is when Claude wrote the usage-limit notice for which
+	// this pane's conversation was last carried on, unix seconds; 0 for
+	// none. Bay does not carry it on by itself again for the same notice,
+	// such as after a person declined.
+	CarriedLimit int64 `json:"carried_limit,omitempty"`
 
 	// State is the lifecycle state the agent in this pane set, one of the
 	// words in StateMarks; empty = none. The bay's state is worked out
@@ -526,23 +548,123 @@ type Surface struct {
 	GUI  *GUIAttrs  `json:"gui,omitempty"`  // backend=gui-app
 }
 
-// AgentSession is what an agent program reports about the conversation it
-// starts in a pane. The program's process can end without reporting that, so
-// a reader that needs a live one checks PID and Start. One that acts on the
-// pane also checks that the dock's session is the live one, as the pane IDs
-// beside the record can be those of an earlier tmux server.
-type AgentSession struct {
-	Program    string `json:"program"`              // "claude"
-	Login      string `json:"login"`                // the login's configuration directory
-	ID         string `json:"id"`                   // conversation ID
-	Transcript string `json:"transcript,omitempty"` // the conversation's file
-	PID        int    `json:"pid"`
-	Start      int64  `json:"start"`       // when the process started, unix seconds
-	ReportedAt int64  `json:"reported_at"` // when the conversation started in it, unix seconds
+// Conversation is an agent conversation, as the list of what runs in
+// each pane names it.
+type Conversation struct {
+	Program string `json:"program"`         // claude, codex or agy
+	Login   string `json:"login,omitempty"` // the login's configuration directory
+	ID      string `json:"id"`              // as the program's resume option takes it
+	File    string `json:"file,omitempty"`  // the file that holds it
+}
 
-	// Ended is true of a record that outlived its process: in the archive,
-	// and in what show and tree print. The manifest does not hold it.
-	Ended bool `json:"ended,omitempty"`
+// UnmarshalJSON reads a surface, and takes a conversation recorded under
+// the older "session" key, with its "transcript", as Conversation.
+func (s *Surface) UnmarshalJSON(data []byte) error {
+	type plain Surface
+	var v struct {
+		plain
+		Session *struct {
+			Program    string `json:"program"`
+			Login      string `json:"login"`
+			ID         string `json:"id"`
+			Transcript string `json:"transcript"`
+		} `json:"session"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*s = Surface(v.plain)
+	if o := v.Session; s.Conversation == nil && o != nil && o.ID != "" {
+		s.Conversation = &Conversation{Program: o.Program, Login: o.Login, ID: o.ID, File: o.Transcript}
+	}
+	return nil
+}
+
+// CarriedOn is the hand-over of a pane's conversation to another pane of
+// its bay. The pane is closed once Claude has answered in the other one.
+//
+// When Moved is set, the other pane has the pane's work and not its
+// conversation: an agent there started from a handoff file. The pane of a
+// Claude is then closed once that agent runs; that of another program stays
+// open.
+type CarriedOn struct {
+	Conversation string `json:"conversation"` // the conversation's ID in the pane it left
+	Surface      int    `json:"surface"`      // the ID of the surface that has it now
+	// Name and State are what the pane gave to that surface, and gets back
+	// when that surface is gone before Claude answered there.
+	Name  string `json:"name"`
+	State string `json:"state,omitempty"`
+	// File is the conversation's file, and Size and SHA256 are those of
+	// what was copied from it.
+	File   string `json:"file"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	// PID is the process that held the conversation when bay's list of
+	// what runs in each pane was made, at Listed, unix seconds.
+	PID    int   `json:"pid"`
+	Listed int64 `json:"listed"`
+	// LeftOpen says why bay does not close the pane. Empty while the
+	// hand-over goes on.
+	LeftOpen string `json:"left_open,omitempty"`
+	// Moved says that the other pane started from a handoff file. File is
+	// then that of the conversation that the handoff was made from, and is
+	// empty where it is not known. Size and SHA256 are its own when an idle
+	// Claude was moved, and are otherwise empty. PID is 0 when no agent was
+	// seen in the pane.
+	Moved bool `json:"moved,omitempty"`
+	// Working says that the session of a Claude was not known to be idle
+	// when its work was moved. Bay closes the pane when its turn ends.
+	Working bool `json:"working,omitempty"`
+}
+
+// LeftConversation is a Claude conversation that went on as a copy under
+// another login. Bay closes its pane once Claude has answered there.
+type LeftConversation struct {
+	ID    string `json:"id"`
+	Login string `json:"login"` // the login folder it ran under
+	File  string `json:"file"`  // the file that holds it
+	// Since is the CarriedAt of the pane it left: a usage-limit notice from
+	// before then is about an earlier login.
+	Since  int64  `json:"since,omitempty"`
+	LeftAt int64  `json:"left_at"` // unix seconds
+	Resume string `json:"resume"`  // the shell command that resumes it
+}
+
+// KeepLeft adds c to the conversations the bay keeps, in place of an
+// earlier entry for the same file.
+func (b *Bay) KeepLeft(c LeftConversation) {
+	b.DropLeft(c.File)
+	b.Left = append(b.Left, c)
+}
+
+// DropLeft removes what the bay keeps for the conversation in file.
+func (b *Bay) DropLeft(file string) {
+	b.Left = slices.DeleteFunc(b.Left, func(c LeftConversation) bool { return c.File == file })
+}
+
+// CarriedOnIn returns the surface of the bay in which the conversation or
+// the work of s goes on. It is nil when s has not been carried on, and when that surface
+// is closed. See also CarriedOnFrom.
+func (b *Bay) CarriedOnIn(s *Surface) *Surface {
+	if s.CarriedOn == nil {
+		return nil
+	}
+	return b.FindSurfaceByID(s.CarriedOn.Surface)
+}
+
+// CarriedOnFrom reports whether s is a pane whose conversation goes on in
+// another pane of the bay, and runs nothing else: conversation is the one
+// that runs in it now, or "" when none does. It is false for the
+// same conversation when the pane is left open, because its own session may
+// go on. Where the conversation of a pane whose work was moved is not
+// recorded, any conversation counts as that one.
+func (b *Bay) CarriedOnFrom(s *Surface, conversation string) bool {
+	if b.CarriedOnIn(s) == nil {
+		return false
+	}
+	on := s.CarriedOn
+	same := conversation == on.Conversation || (on.Moved && on.Conversation == "")
+	return conversation == "" || (same && on.LeftOpen == "")
 }
 
 // TmuxAttrs holds state for a tmux-backed surface.
@@ -598,6 +720,7 @@ type ClosedSurface struct {
 	Type        SurfaceType `json:"type"`                   // agent / shell / cmd / editor
 	Agent       string      `json:"agent,omitempty"`        // type=agent
 	Account     string      `json:"account,omitempty"`      // type=agent: the login, as Surface.Account
+	Lead        string      `json:"lead,omitempty"`         // type=agent: as Surface.Lead
 	Command     string      `json:"command,omitempty"`      // type=cmd or type=editor
 	SplitDir    string      `json:"split_dir,omitempty"`    // "" = root pane, "h"/"v" = split
 	LayoutGroup int         `json:"layout_group,omitempty"` // original tmux window membership; restore re-joins siblings if any survive
@@ -788,13 +911,10 @@ func ensureV7Defaults(m *Manifest) {
 	}
 }
 
-// Load reads and parses a manifest file.
+// Load reads the manifest or the archive at path: from the record, when
+// its data folder has one, or else from the JSON file at path.
 func Load(path string) (*Manifest, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("reading manifest: %w", err)
-	}
-	return Parse(data)
+	return loadStore(path)
 }
 
 // LockedUpdate atomically loads the manifest, calls fn for modifications, and saves.
@@ -815,7 +935,19 @@ func LockedUpdateMaybe(path string, fn func(m *Manifest) (bool, error)) error {
 // LockedUpdateMaybeWithin is LockedUpdateMaybe that gives up with ErrLocked
 // when the lock is not free within wait. A wait of 0 has no limit.
 func LockedUpdateMaybeWithin(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
+	return inStore(path,
+		func(s store) error { return s.updateAll(path, wait, fn) },
+		func() error { return updateJSON(path, wait, fn) })
+}
+
+// updateJSON is LockedUpdateMaybeWithin for a data folder without a
+// record.
+func updateJSON(path string, wait time.Duration, fn func(m *Manifest) (bool, error)) error {
 	return withLock(path, wait, func() error {
+		// The record can move while this waits for the lock.
+		if HasRecord(path) {
+			return errRecordMoved
+		}
 		var m *Manifest
 		data, readErr := os.ReadFile(path)
 		if readErr != nil {

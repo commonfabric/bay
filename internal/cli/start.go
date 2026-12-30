@@ -112,7 +112,7 @@ Without --dock, the bay goes in the primary bay's dock.
 				return s.startSecond(args[0], dock, agent, role, prompt)
 			}
 			if show {
-				return s.show(args[0])
+				return s.show(args[0], dock, agent)
 			}
 			if dock == "" {
 				dock = s.offeredDock(args[0])
@@ -130,7 +130,7 @@ Without --dock, the bay goes in the primary bay's dock.
 	}
 	f := cmd.Flags()
 	f.StringVar(&dock, "dock", "", "dock for the bay (default: the item's last or recommended one, its area's, or the current one)")
-	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude or codex, or a profile of one")
+	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude, codex, or antigravity, or a profile of one")
 	f.StringVar(&account, "account", "", accountFlagUsage)
 	f.StringVar(&branch, "branch", "", "existing branch to start on (default: the default branch)")
 	f.StringVar(&role, "role", "", "start a second session, in a bay with this role, on an item that has a bay")
@@ -316,7 +316,7 @@ func startSession(req docket.StartRequest) startResult {
 	}
 	defer os.Remove(out.Name())
 	defer out.Close()
-	cmd := exec.Command(self, startArgs(req)...)
+	cmd := exec.Command(self, append(configArgs(), startArgs(req)...)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	runErr := cmd.Run()
@@ -344,13 +344,20 @@ func startedBay(output string) string {
 	return ""
 }
 
+// followStep tells an agent to run docket follow on its item, which ends
+// when there is something to tell and so wakes the session.
+func followStep(item string) string {
+	return fmt.Sprintf("Run `docket follow %s` as a background command, and run it again each time it ends: "+
+		"it prints what Mike or another session did to the item, or to a question its record points to, and ends. ", item)
+}
+
 // startPrompt is the first instruction of the agent started on an item.
 func startPrompt(item string) string {
 	return fmt.Sprintf("Take over the docket item %s. Run `docket show %s` and start from its record: "+
 		"State says where the work stands, History how it got there, and Handoff what an earlier session or conversation left for you, if there was one. "+
-		"Say in a few lines where it stands, then continue the work. "+
+		"%sSay in a few lines where it stands, then continue the work. "+
 		"Make ordinary decisions yourself and record the questionable ones with `docket decided`. "+
-		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item)
+		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item, followStep(item))
 }
 
 // areaRoleFile is the role every area's session follows.
@@ -362,7 +369,7 @@ const areaRoleFile = "~/.config/agent-instructions/area-session.md"
 func areaPrompt(area, message, from string) string {
 	text := fmt.Sprintf("You are the session of the docket area %s. Read %s and follow it. "+
 		"Run `docket show %s` and `docket reports %s` (a docket without the reports command has no reports to show), "+
-		"and start from the area's record. ", area, areaRoleFile, area, area)
+		"and start from the area's record. ", area, areaRoleFile, area, area) + followStep(area)
 	switch {
 	case message == "":
 		return text + "Then say in a few lines where the area stands and what waits on Mike."
@@ -406,14 +413,15 @@ func (s starter) item(name string) (docket.Item, error) {
 	return item, nil
 }
 
-// show prints the first instruction and the item's record, and changes
-// nothing.
-func (s starter) show(name string) error {
+// show prints the first instruction that agent gets, and the item's record.
+// Without an agent it is the default one of the dock, and without a dock that
+// of the bay that start would make. It changes nothing.
+func (s starter) show(name, dock, agent string) error {
 	item, err := s.item(name)
 	if err != nil {
 		return err
 	}
-	record, err := os.ReadFile(filepath.Join(s.stateDir, "items", item.Name, "record.md"))
+	record, err := os.ReadFile(filepath.Join(docket.ItemDir(s.stateDir, item), "record.md"))
 	if err != nil {
 		return err
 	}
@@ -421,6 +429,17 @@ func (s starter) show(name string) error {
 	if note != "" {
 		fmt.Fprintln(s.out, note)
 	}
+	if agent == "" || agent == "default" {
+		if dock == "" {
+			dock = s.offeredDock(name)
+		}
+		if dock == "" {
+			// Without a dock, the default agent is the config's.
+			dock, _ = resolveCurrentDock(s.eng)
+		}
+		agent = s.eng.DefaultAgent(dock)
+	}
+	prompt = s.eng.WithHelpers(prompt, agent)
 	fmt.Fprintf(s.out, "An agent started with `bay start %s` is given this instruction:\n\n%s\n\nThe record it reads:\n\n%s\n",
 		item.Name, prompt, strings.TrimSpace(string(record)))
 	return nil
