@@ -230,11 +230,7 @@ func checkMessage(line string) error {
 
 // ago writes how long before now a time was, in whole minutes or hours.
 func ago(now, then time.Time) string {
-	d := now.Sub(then)
-	if d < time.Hour {
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	}
-	return fmt.Sprintf("%dh", int(d.Hours()))
+	return docket.WaitText(now.Sub(then))
 }
 
 // findAreaSession finds the session of an area or of the desk. An area's

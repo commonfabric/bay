@@ -2497,7 +2497,7 @@ session and entries are unchanged is not asked again. `--show` prints the kept
 reports without checking, and `--force` checks again.
 
 `bay docket running` lists every agent session in a tmux pane and every
-headless round that runs or waits for its turn: its docket item, its tab, its
+headless round that runs or waits for its turn: its docket item, its dock and tab, its
 program, its login, the computer it runs on, its state, and how long it has
 had that state. The state is what Claude says of its session: `busy`, `idle`,
 `waiting` for a person, or `shell`, which is idle while a command it started
