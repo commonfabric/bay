@@ -85,3 +85,33 @@ func TestTheReminderIsDrawnWithWhatTheRowAsksBeforeTheAgeAndTheQualifiers(t *tes
 		t.Errorf("area drawn as %q", got)
 	}
 }
+
+// The list redraws an item's row when the agent in its bay begins or ends
+// a turn.
+func TestTheListMarksAnItemWorkingWhileItsAgentIsBusy(t *testing.T) {
+	s := NewSidebar(map[string]Item{"work": {Name: "work", Kind: "goal", Status: "open", Level: "front",
+		Sites: []Site{{Kind: "bay", Ref: "labs/b3"}}}})
+	s.SetStates(map[string]string{"labs/b3": "pr"})
+	mark := func() Mark {
+		t.Helper()
+		for _, r := range s.Rows() {
+			if r.Name == "work" {
+				return r.Mark
+			}
+		}
+		t.Fatalf("no row for the item in %+v", s.Rows())
+		return MarkNoBay
+	}
+	if got := mark(); got != MarkLanding {
+		t.Fatalf("in pr, with no busy agent: mark %v", got)
+	}
+	if !s.SetBusy(map[string]bool{"labs/b3": true}) || mark() != MarkWorking {
+		t.Errorf("in pr, with a busy agent: mark %v", mark())
+	}
+	if s.SetBusy(map[string]bool{"labs/b3": true}) {
+		t.Error("the same busy bays changed the list")
+	}
+	if !s.SetBusy(nil) || mark() != MarkLanding {
+		t.Errorf("after the turn ends: mark %v", mark())
+	}
+}
