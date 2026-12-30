@@ -49,6 +49,9 @@ func (c *Config) RenameDock(from, to string) bool {
 	if _, ok := c.Repositories[from]; ok {
 		c.Repositories[to] = entry
 	}
+	if old, ok := c.hidden[from]; ok {
+		c.hidden[to] = old
+	}
 	c.RemoveDock(from)
 	return true
 }

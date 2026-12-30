@@ -200,7 +200,7 @@ func (s starter) repoUnder(items map[string]docket.Item, parent string) (string,
 		return "", err
 	}
 	docket.ApplyBayLinks(items, docket.BayLinksFromManifest(m))
-	if err := checkUsualRepo(items, parent, docket.StartFactsFrom(m, nil).Docks, "--repo"); err != nil {
+	if err := checkUsualRepo(items, parent, docket.StartFactsFrom(m, nil).Docks, "give --repo <dock> for this session"); err != nil {
 		return "", err
 	}
 	if repo := docket.AreaDock(items, parent); repo != "" {

@@ -1315,6 +1315,10 @@ name. The table was called `docks` before. `[docks.<name>]` is still read, and
 bay keeps each entry in the table where you wrote it. When a name is in both,
 bay uses the one in `repositories`, and `bay doctor` says so.
 
+A bay from before this table does not know it, and removes every
+`[repositories.<name>]` when it saves the config. Keep to `[docks.<name>]`
+until every bay that uses the config is updated.
+
 Override the default agent or agent args for a specific dock:
 
 ```toml

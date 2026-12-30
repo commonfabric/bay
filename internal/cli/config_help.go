@@ -96,7 +96,9 @@ CUSTOM EDITORS (optional)
 PER-REPOSITORY OVERRIDES (optional)
 
   Override defaults for one repository, by its dock's name. The table was
-  called docks before, and [docks.<name>] still works:
+  called docks before, and [docks.<name>] still works. An older bay removes
+  [repositories.<name>] when it saves the config, so keep to
+  [docks.<name>] until every bay that uses the config is updated.
 
   [repositories.myproject]
   agent = "codex"                 # override default agent

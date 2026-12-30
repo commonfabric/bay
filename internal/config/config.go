@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -719,8 +720,12 @@ func Save(path string, cfg *Config) error {
 		return fmt.Errorf("creating config file: %w", err)
 	}
 	defer f.Close()
-	enc := toml.NewEncoder(f)
-	return enc.Encode(cfg.splitRepositories())
+	return cfg.Write(f)
+}
+
+// Write writes the config as the text of a config file.
+func (c *Config) Write(w io.Writer) error {
+	return toml.NewEncoder(w).Encode(c.splitRepositories())
 }
 
 // Validate checks the config for errors.

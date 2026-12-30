@@ -64,6 +64,10 @@ func TestSaveKeepsEachEntryInItsTable(t *testing.T) {
 		t.Errorf("after a save: %+v", again)
 	}
 
+	if !again.RenameDock("labs", "work") || again.hidden["work"].Agent != "codex" || again.Repositories["work"].Agent != "opus" || len(again.hidden) != 1 {
+		t.Errorf("after a rename of a name in both tables: %+v", again)
+	}
+
 	c.RemoveDock("labs")
 	if !c.RenameDock("bay", "tool") || c.RenameDock("bay", "x") {
 		t.Error("RenameDock")
