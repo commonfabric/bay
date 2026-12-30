@@ -164,7 +164,7 @@ func TestFormatListView_AlignsBayMetaWithinDock(t *testing.T) {
 
 	var authLine, cleanupLine string
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "bay auth-fix") {
+		if strings.Contains(line, "bay b1.auth-fix") {
 			authLine = line
 		}
 		if strings.Contains(line, "bay cleanup") {
@@ -318,7 +318,7 @@ func TestBuildListView_DockFocusStopsAtBaysByDefault(t *testing.T) {
 	if !strings.Contains(out, "dk api") {
 		t.Fatalf("dock focus output missing dock header:\n%s", out)
 	}
-	if !strings.Contains(out, "bay auth-fix") || !strings.Contains(out, "bay cleanup") {
+	if !strings.Contains(out, "bay b1.auth-fix") || !strings.Contains(out, "bay cleanup") {
 		t.Fatalf("dock focus output missing bays:\n%s", out)
 	}
 	if strings.Contains(out, "sf ") {
@@ -334,7 +334,7 @@ func TestBuildListView_BayFocusShowsFullTree(t *testing.T) {
 
 	for _, want := range []string{
 		"dk api",
-		"bay auth-fix",
+		"bay b1.auth-fix",
 		"sf agent",
 		"ty=agent",
 		"ag=codex",
@@ -625,7 +625,7 @@ func TestFormatListView_HighlightsCurrentContext(t *testing.T) {
 	if !strings.Contains(out, "dk api *") {
 		t.Fatalf("current dock should have * marker:\n%s", out)
 	}
-	if !strings.Contains(out, "bay auth-fix *") {
+	if !strings.Contains(out, "bay b1.auth-fix *") {
 		t.Fatalf("current bay should have * marker:\n%s", out)
 	}
 	// Non-current bay should NOT have marker.
@@ -705,5 +705,18 @@ func TestFormatDockTree_IncludesDocksWithoutBays(t *testing.T) {
 	out := stripANSI(FormatListView(BuildListView(docks, ListViewOptions{}), false, false))
 	if !strings.Contains(out, "dk tools") {
 		t.Fatalf("missing dock:\n%s", out)
+	}
+}
+
+func TestTheIDOfABayInAnItemsFolderIsShownOnce(t *testing.T) {
+	bay := engine.BayInfo{ID: "b1001", Name: "fix", Type: "worktree", Path: "/w/labs-worktrees/search"}
+	out := stripANSI(FormatBayShow("labs", &bay, false))
+	if !strings.Contains(out, "bay b1001.fix") || strings.Count(out, "b1001") != 1 {
+		t.Errorf("bay show gives:\n%s", out)
+	}
+	bay.Type = "external"
+	out = stripANSI(FormatBayShow("labs", &bay, false))
+	if !strings.Contains(out, "bay search.fix") || strings.Count(out, "b1001") != 1 {
+		t.Errorf("bay show of an external bay gives:\n%s", out)
 	}
 }

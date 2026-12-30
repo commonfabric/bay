@@ -33,7 +33,8 @@ PR, dirty/merged flags). Each bay has three identity concepts:
   `bay pwd`. It is never blank for a real bay, so unnamed bays render
   as `b2` rather than empty. JSON output keeps `id` and `name` as
   separate fields (Name may be empty); consumers that want the label
-  can derive it from those, or use the `dir` basename of `path`.
+  can derive it from those. An external bay's label has the name of its
+  folder in place of the ID.
 - An optional **description** — commit-message-style text for context
   recall. The first line is a short label (cap 80) shown in the picker,
   `bay ls`/`bay tree`, and the `M-/` flash. Optional trailing lines
@@ -74,9 +75,12 @@ resolved to, before their own checks. They refuse an argument that names
 one bay by its ID and is also an item address; give `--dock` with the ID.
 
 A bay also has a **path** — the on-disk working directory. For
-worktree bays it is a subdir named by the bay's ID (`b1001`, `b1002`,
-...) under the dock's worktree dir. A closed bay's folder name is not
-used again when its ID is from `b1001` up.
+worktree bays it is a subdir under the dock's worktree dir. It is named after
+the docket item that the bay was made for (`search`, then `search-2`), or by
+the bay's ID (`b1001`) when there was none. Do not work a bay's ID out from
+its path: `bay pwd` prints it. The folder keeps its name when the item is
+renamed. The name is not given to another worktree after the bay closes,
+except for a bay whose ID is below `b1001`.
 
 A **dock** is a named tmux session grouping related bays. Each
 dock owns one local git checkout and can have a default agent type
