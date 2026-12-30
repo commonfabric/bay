@@ -67,15 +67,23 @@ func (c *Config) AgentKeys() (keys map[string]string, problems []string) {
 	return keys, problems
 }
 
-// AgentAbout says in a few words what an agent is: the program it runs, and
-// the agents that it gives work to, such as "antigravity, astra implements".
+// ownModel says of an agent that it is a program with no model named: the
+// program uses the model it is set to use.
+const ownModel = "the program's own model"
+
+// AgentAbout says in a few words what an agent is: the program it runs, or
+// ownModel for a program under its own name, and the agents that it gives
+// work to, such as "antigravity, astra implements".
 func (c *Config) AgentAbout(name string) string {
-	parts := []string{CanonicalAgentName(name)}
+	info, _ := c.ResolveAgent(name)
+	parts := []string{info.Command}
 	if base := c.ProfileBase(name); base != "" {
 		parts[0] = base
-	} else if _, builtin := KnownAgents[parts[0]]; !builtin {
-		info, _ := c.ResolveAgent(name)
-		parts[0] = info.Command
+	} else if program := CanonicalAgentName(name); KnownAgents[program].Command != "" {
+		parts[0] = program
+		if !namesModel(info.Args) && !namesModel(info.LaunchArgs) {
+			parts[0] = ownModel
+		}
 	}
 	ac, _ := c.lookupAgentConfig(name)
 	for _, role := range c.HelperRoles(name) {
@@ -86,4 +94,11 @@ func (c *Config) AgentAbout(name string) string {
 		parts = append(parts, strings.Join(ac.Helpers[role], " or ")+" "+verb)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// namesModel reports whether a program's arguments choose its model.
+func namesModel(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "-m" || a == "--model" || strings.HasPrefix(a, "--model=")
+	})
 }

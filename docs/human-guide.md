@@ -2558,7 +2558,9 @@ waits for a key:
 | `h`, then a letter, `Enter`, `s` or `e` | The dock's main checkout: that agent, the checkout, a shell or an editor |
 | `Escape` | Close the popup |
 
-The default agent comes first. The last column says when the logins of an
+The default agent comes first. Beside each name is the program that the agent
+runs. "The program's own model" marks a program with no model named, such as
+`claude`: it uses the model it is set to use. The last column says when the logins of an
 agent's program are nearly out of quota, or have no reading. The letters come
 from the config: [Letters for agents](#letters-for-agents). When an agent has
 the letter `b`, `h`, `s` or `e`, the letter chooses that agent.
