@@ -248,7 +248,7 @@ func TestSplitAndRename_DuringUnsavedRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		before, after := duringRecovery(t, eng, mock, a, b, func() {
-			if _, err := eng.SurfaceRestore("labs"); err != nil {
+			if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 				t.Fatal(err)
 			}
 		})

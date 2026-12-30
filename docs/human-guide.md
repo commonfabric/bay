@@ -799,9 +799,11 @@ those that bay copies into every new worktree. The worktree is on its branch
 again, unless the branch has moved or another worktree has it; a message then
 says so. The queue names a closed bay for 1 hour. For the 30 days that its
 files are saved, `bay restore --bay <id>` opens it. A bay on a docket item
-that is closed, or that has another primary bay now, is not opened, and the
-message says why. `Option+z` passes over such a bay and opens what closed
-before it. The queue does not get a bay that closed because its docket item
+that is closed, or that has another primary bay now, is not opened; `bay
+restore --bay` says why. `Option+z` passes over such a bay and opens what
+closed before it. A message for 5 seconds then says which bays it passed over
+and why. When nothing else can be restored, or the restore fails, the message
+says that. The queue does not get a bay that closed because its docket item
 did, or one whose folder `--force` could not remove. Bay IDs are used again: `--bay` opens the bay
 that closed last of those that had the ID.
 

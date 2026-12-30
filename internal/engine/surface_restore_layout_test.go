@@ -87,7 +87,7 @@ func TestSurfaceRestore_LayoutCloseLastRestoresAtEnd(t *testing.T) {
 	}
 	assertLayout(t, f.mock, f.winID, f.rootPane+"/"+f.middlePane)
 
-	if _, err := f.eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := f.eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 	// The restored pane lands as a sibling of the last surface (middle),
@@ -111,7 +111,7 @@ func TestSurfaceRestore_LayoutRootPaneLandsAtRoot(t *testing.T) {
 	// root spot — layout is just the middle/bottom pair.
 	assertLayout(t, f.mock, f.winID, f.middlePane+"/"+f.bottom)
 
-	if _, err := f.eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := f.eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 	// The restored root must wrap the surviving panes, not nest inside
@@ -136,7 +136,7 @@ func TestSurfaceRestore_LayoutStackedRestoreReproducesOriginal(t *testing.T) {
 		}
 	}
 	for i := range 3 {
-		if _, err := f.eng.SurfaceRestore("labs"); err != nil {
+		if _, _, err := f.eng.SurfaceRestore("labs"); err != nil {
 			t.Fatalf("SurfaceRestore (%d): %v", i, err)
 		}
 	}
@@ -169,7 +169,7 @@ func TestSurfaceRestore_LayoutDiscoveredWholeWindowDeathRestoresOriginalOrder(t 
 	f.eng.SyncAll()
 
 	for i := range 3 {
-		if _, err := f.eng.SurfaceRestore("labs"); err != nil {
+		if _, _, err := f.eng.SurfaceRestore("labs"); err != nil {
 			t.Fatalf("SurfaceRestore (%d): %v", i, err)
 		}
 	}
@@ -221,7 +221,7 @@ func TestSurfaceRestore_LayoutMixedAxisStaysIntact(t *testing.T) {
 	}
 	assertLayout(t, mock, winID, rootPane+"|"+right)
 
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatalf("SurfaceRestore: %v", err)
 	}
 	bayView, _ = eng.BayShow("labs", "b1001")

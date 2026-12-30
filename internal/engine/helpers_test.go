@@ -219,7 +219,7 @@ func TestARestoredPaneKeepsItsLead(t *testing.T) {
 	if err := eng.SurfaceClose("labs", bay.ID, "lead", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatal(err)
 	}
 	now, err := eng.BayShow("labs", bay.ID)

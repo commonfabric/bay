@@ -114,7 +114,7 @@ func (e *Engine) reopen(m *manifest.Manifest, dockName string, closed *manifest.
 	}
 	bay := reopened(closed)
 	if err := e.checkItemFree(m, &bay); err != nil {
-		return nil, neverRestores{err}
+		return nil, neverRestores{fmt.Errorf("%s:%s stays closed: %w", dockName, bayID, err)}
 	}
 
 	repoPath := config.ExpandPath(dock.Path)

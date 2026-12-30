@@ -36,7 +36,7 @@ func closedBay(t *testing.T, eng *Engine) *manifest.Bay {
 func TestUndoCloseOpensAClosedBayAgain(t *testing.T) {
 	eng, _ := testEngine(t)
 	was := closedBay(t, eng)
-	entry, err := eng.SurfaceRestore("labs")
+	entry, _, err := eng.SurfaceRestore("labs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestUndoCloseOpensAClosedBayAgain(t *testing.T) {
 	if archive.FindDock("labs").FindBayByID(was.ID) != nil {
 		t.Error("the archive still has the bay")
 	}
-	if _, err := eng.SurfaceRestore("labs"); err != ErrNothingToRestore {
+	if _, _, err := eng.SurfaceRestore("labs"); err != ErrNothingToRestore {
 		t.Errorf("a second restore: %v", err)
 	}
 	// It can close, and open, once more.
@@ -156,7 +156,7 @@ func TestAClosedBayWhoseIDWasUsedBefore(t *testing.T) {
 		newer.Name = "work-2"
 		dock.Bays = []manifest.Bay{older, newer}
 	})
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatal(err)
 	}
 	bay, err := eng.BayShow("labs", was.ID)
@@ -179,10 +179,10 @@ func TestAClosedBayThatCannotOpenLeavesTheQueue(t *testing.T) {
 	eng, _ := testEngine(t)
 	closedBay(t, eng)
 	archived(t, eng, func(dock *manifest.Dock) { dock.Bays = nil })
-	if _, err := eng.SurfaceRestore("labs"); err == nil || !strings.Contains(err.Error(), "no closed bay") {
+	if _, _, err := eng.SurfaceRestore("labs"); err == nil || !strings.Contains(err.Error(), "no closed bay") {
 		t.Fatalf("%v", err)
 	}
-	if _, err := eng.SurfaceRestore("labs"); err != ErrNothingToRestore {
+	if _, _, err := eng.SurfaceRestore("labs"); err != ErrNothingToRestore {
 		t.Errorf("the second time: %v", err)
 	}
 	// One that a later try can open stays.
@@ -190,7 +190,7 @@ func TestAClosedBayThatCannotOpenLeavesTheQueue(t *testing.T) {
 	if err := os.WriteFile(was.Path, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.SurfaceRestore("labs"); err == nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err == nil {
 		t.Fatal("opened over a file")
 	}
 	if entries, err := eng.ListClosedEntries("labs"); err != nil || len(entries) != 1 {
@@ -302,7 +302,7 @@ func TestUndoClosePassesOverWhatCanNeverOpen(t *testing.T) {
 	archived(t, eng, func(dock *manifest.Dock) {
 		dock.Bays = slices.DeleteFunc(dock.Bays, func(b manifest.Bay) bool { return b.ID != bays[0].ID })
 	})
-	entry, err := eng.SurfaceRestore("labs")
+	entry, _, err := eng.SurfaceRestore("labs")
 	if err != nil || entry == nil || entry.Bay != bays[0].ID {
 		t.Fatalf("restored %+v, %v", entry, err)
 	}

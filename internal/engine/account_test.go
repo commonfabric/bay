@@ -138,7 +138,7 @@ func TestSurfaceAdd_AccountAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(mockOf(eng).Calls)
-	if _, err := eng.SurfaceRestore("labs"); err != nil {
+	if _, _, err := eng.SurfaceRestore("labs"); err != nil {
 		t.Fatal(err)
 	}
 	if env := respawnEnv(t, eng, "claude", before); !slices.Contains(env, "CLAUDE_CONFIG_DIR="+dir) {

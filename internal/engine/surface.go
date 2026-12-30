@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"time"
 
@@ -890,40 +889,35 @@ func sameClosedEntry(a, b manifest.ClosedEntry) bool {
 // An entry that can never be restored leaves the queue, and the next one is
 // tried. Those are a surface whose bay no longer exists (typical when the
 // grace window elapsed and the bay was closed), which is passed over
-// silently, and a bay that BayRestore refuses for good. Why such a bay was
-// refused is the error when nothing else is restored, and is printed when
-// something is.
+// silently, and a bay that BayRestore refuses for good. passedOver says why
+// for each such bay. When nothing is left to restore after them, that is err.
 //
 // On any other restore failure, the entry stays queued so the user can
 // retry after fixing the underlying issue.
-func (e *Engine) SurfaceRestore(dockName string) (*manifest.ClosedEntry, error) {
-	var refused error
+func (e *Engine) SurfaceRestore(dockName string) (restored *manifest.ClosedEntry, passedOver, err error) {
 	var last *manifest.ClosedEntry
 	for {
 		entry, err := e.nextClosedEntry(dockName)
-		if errors.Is(err, ErrNothingToRestore) && refused != nil {
-			return nil, refused
+		if errors.Is(err, ErrNothingToRestore) && passedOver != nil {
+			return nil, nil, passedOver
 		}
 		if err != nil {
-			return nil, err
+			return nil, passedOver, err
 		}
 		if last != nil && sameClosedEntry(*last, *entry) {
-			return nil, fmt.Errorf("%w; and its entry could not be removed from the queue", refused)
+			return nil, nil, fmt.Errorf("%w; and its entry could not be removed from the queue", passedOver)
 		}
 		err = e.restoreEntry(dockName, entry)
 		if errors.As(err, new(neverRestores)) {
-			refused, last = errors.Join(refused, err), entry
+			passedOver, last = errors.Join(passedOver, err), entry
 			continue
 		}
 		var opened openedBay
 		if err != nil && !errors.As(err, &opened) {
-			return nil, err
-		}
-		if refused != nil {
-			fmt.Fprintf(os.Stderr, "bay: passed over: %v\n", refused)
+			return nil, passedOver, err
 		}
 		// The bay is open, also when something in it is missing.
-		return entry, opened.missing
+		return entry, passedOver, opened.missing
 	}
 }
 
