@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -138,14 +139,18 @@ func openRound(id string) (note string, ok bool) {
 		return err.Error(), false
 	}
 	defer out.Close()
-	defer os.Remove(out.Name())
+	// The open file is all that is used, so none is left behind when this
+	// page is closed first.
+	if err := os.Remove(out.Name()); err != nil {
+		return err.Error(), false
+	}
 	cmd := exec.Command(self, append(configArgs(), "agent", "open", id)...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := detach.Start(cmd); err != nil {
 		return err.Error(), false
 	}
 	err = cmd.Wait()
-	said, _ := os.ReadFile(out.Name())
+	said, _ := io.ReadAll(io.NewSectionReader(out, 0, 1<<20))
 	// Warnings come before the line that says what happened.
 	lines := strings.Split(strings.TrimSpace(string(said)), "\n")
 	text := strings.TrimPrefix(lines[len(lines)-1], "Error: ")

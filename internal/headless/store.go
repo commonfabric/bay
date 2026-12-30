@@ -3,6 +3,7 @@ package headless
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,13 +126,27 @@ func (s Store) Named(bay, path, name string) (Record, error) {
 }
 
 // lockNames holds the lock under which a named round is checked against
-// the bay's running rounds and saved, and under which a conversation is
-// given to a round or to a pane.
+// the bay's running rounds and saved.
 func (s Store) lockNames() (*os.File, error) {
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return nil, err
 	}
 	return openLock(filepath.Join(s.root, "names.lock"), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
+}
+
+// lockConversation holds the lock under which a conversation is given to a
+// round or to a pane.
+func (s Store) lockConversation(id string) (*os.File, error) {
+	dir := filepath.Join(s.root, "conversations")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf("%x.lock", sha256.Sum256([]byte(id)))
+	lock, err := openLock(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, folderLockTimeout)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, errors.New("the conversation is being opened in a pane or given to a round; try again")
+	}
+	return lock, err
 }
 
 func reviewNumber(id string) (int, bool) {
