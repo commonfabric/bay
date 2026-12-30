@@ -107,15 +107,15 @@ func since(when, now time.Time) time.Duration {
 // confirmLastSurfaceClose decides whether to proceed with closing the last
 // surface in a bay. kept looks at what the bay holds, and reports whether
 // that keeps the bay. It runs at the first press only, and the time for the
-// second press counts from its end.
+// second press counts from its end. label names the bay in the message.
 //
 // Package-level var so tests can substitute a deterministic implementation.
-var confirmLastSurfaceClose = func(flash flashFunc, dockName, bayName string, kept func() bool) bool {
+var confirmLastSurfaceClose = func(flash flashFunc, dockName, bayName, label string, kept func() bool) bool {
 	if !recordedRecently(bayPaths().CloseConfirm, dockName, bayName, time.Now()) && kept() {
 		return false
 	}
 	return tapConfirmed(bayPaths().CloseConfirm, flash, dockName, bayName, func() string {
-		return fmt.Sprintf("press again to close %q: it would have no pane left", bayName)
+		return fmt.Sprintf("press again to close %q: it would have no pane left", label)
 	})
 }
 

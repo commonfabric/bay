@@ -319,7 +319,7 @@ func closeLastPane(eng *engine.Engine, dockName string, bay *manifest.Bay) error
 		notifyFor(eng, fmt.Sprintf("%s: bay kept: closing it loses %s. Option+Shift+W closes it anyway.", engine.BayCompactLabel(bay), losses), 5000)
 		return true
 	}
-	if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bay.ID, kept) {
+	if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bay.ID, keyText(engine.BayCompactLabel(bay)), kept) {
 		return nil
 	}
 	_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("closing %q", engine.BayCompactLabel(bay))), 5000)
