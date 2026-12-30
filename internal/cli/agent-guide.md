@@ -2228,9 +2228,9 @@ Also unset `TMUX`, set a private `TMUX_TMPDIR`, and start the tmux server
 with the same `HOME` and `XDG_DATA_HOME`. A monitor refuses to start, and
 one that runs exits, on a tmux server that has the bays of another data
 directory: the one that `HOME` and `XDG_DATA_HOME` in the environment the
-server was started with lead to, or, on the account's default tmux server,
-the account's own. The monitor of the account's own data directory is never
-refused.
+server was started with lead to, or, when `HOME` is not the account's home
+directory, the account's own. The monitor of `~/.local/share/bay` in the
+account's home directory is never refused.
 
 A monitor, worker or popup that bay starts gets `--config <absolute path>`
 when the command that started it was given `--config`, so it reads the

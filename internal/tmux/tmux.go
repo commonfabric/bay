@@ -33,9 +33,6 @@ type Interface interface {
 	// set-environment changed it. It is "" when the variable is not set. An
 	// error means tmux did not answer, or no server runs.
 	ServerVariable(name string) (string, error)
-	// ServerSocket returns the path of the tmux server's socket. An error
-	// means tmux did not answer, or no server runs.
-	ServerSocket() (string, error)
 
 	// Windows
 	NewWindow(session string, name string, cwd string) (string, error) // returns tmux window ID like "@4"
@@ -84,6 +81,10 @@ type Interface interface {
 	SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before, background bool) (string, error)
 	SendKeys(paneID string, keys string) error
 	CapturePane(paneID string, lines int) (string, error)
+	// CapturePanes is CapturePane for many panes, in few tmux commands. The
+	// result has no entry for a pane that does not exist. On an error it
+	// has the panes read before it.
+	CapturePanes(paneIDs []string, lines int) (map[string]string, error)
 	// RespawnPane replaces the pane's process with command. env holds
 	// KEY=VALUE strings passed to tmux as -e, which sets them in the
 	// respawned process directly rather than through shell quoting;

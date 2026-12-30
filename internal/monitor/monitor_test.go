@@ -373,7 +373,7 @@ func TestCheckLoop_LeavesWindowsOfAnotherSession(t *testing.T) {
 	}
 	for _, c := range mock.Calls {
 		switch c.Method {
-		case "ListPanes", "CapturePane", "SetWindowOption", "UnsetWindowOption":
+		case "ListPanes", "CapturePane", "CapturePanes", "SetWindowOption", "UnsetWindowOption":
 			t.Errorf("%s%v was called for a window of another session", c.Method, c.Args)
 		}
 	}
@@ -1066,7 +1066,7 @@ func TestCheckOnce_DetectsMergedBranch(t *testing.T) {
 	}
 }
 
-// gitWritingDuringFetch is a git mock whose Fetch runs a function first,
+// gitWritingDuringFetch is a git mock whose FetchOrigin runs a function first,
 // standing in for another command that changes the manifest while the
 // monitor is fetching.
 type gitWritingDuringFetch struct {
@@ -1074,12 +1074,12 @@ type gitWritingDuringFetch struct {
 	during func()
 }
 
-func (g *gitWritingDuringFetch) Fetch(path string) error {
+func (g *gitWritingDuringFetch) FetchOrigin(path string) error {
 	if g.during != nil {
 		g.during()
 		g.during = nil
 	}
-	return g.Mock.Fetch(path)
+	return g.Mock.FetchOrigin(path)
 }
 
 func TestCheckOnce_MergeKeepsChangesMadeDuringTheCheck(t *testing.T) {

@@ -213,9 +213,6 @@ type Mock struct {
 	// ServerEnv is the environment the server was started with.
 	ServerEnv map[string]string
 
-	// Socket is the path of the server's socket.
-	Socket string
-
 	sessions       map[string]bool
 	sessionOptions map[string]map[string]string // session name -> option key -> value
 	windows        map[string]*mockWindow       // keyed by window ID
@@ -802,6 +799,17 @@ func (m *Mock) CapturePane(paneID string, lines int) (string, error) {
 	return p.capture, nil
 }
 
+func (m *Mock) CapturePanes(paneIDs []string, lines int) (map[string]string, error) {
+	m.record("CapturePanes", append([]string{fmt.Sprintf("%d", lines)}, paneIDs...)...)
+	content := map[string]string{}
+	for _, id := range paneIDs {
+		if p, ok := m.panes[id]; ok {
+			content[id] = p.capture
+		}
+	}
+	return content, nil
+}
+
 func (m *Mock) SetPaneOption(paneID string, option string, value string) error {
 	m.record("SetPaneOption", paneID, option, value)
 	p, ok := m.panes[paneID]
@@ -928,15 +936,6 @@ func (m *Mock) ServerVariable(name string) (string, error) {
 		return "", fmt.Errorf("no server running")
 	}
 	return m.ServerEnv[name], nil
-}
-
-// ServerSocket reads Socket.
-func (m *Mock) ServerSocket() (string, error) {
-	m.record("ServerSocket")
-	if len(m.sessions) == 0 {
-		return "", fmt.Errorf("no server running")
-	}
-	return m.Socket, nil
 }
 
 func (m *Mock) ListAllPanes() ([]Pane, error) {

@@ -2957,8 +2957,14 @@ The monitor of your account's own data directory, `~/.local/share/bay` in
 the home directory the user database has for you, is never refused. A test
 that ran without a private `TMUX_TMPDIR` after a restart can have started
 the tmux server that your bays then run on. For the same reason, a monitor
-of another data directory is also refused on your default tmux server
-while a dock of your own runs there, whatever that server was started with.
+with another `HOME` is also refused on any tmux server where a dock of
+your own runs, whatever that server was started with.
+
+If you set `XDG_DATA_HOME`, set it where the tmux server is started too. If
+the server was started without it, a copy of bay's record that is left in
+`~/.local/share/bay`, and has the ID of a session that runs, keeps your
+monitor from starting. Bay cannot tell that from a trial that sets only
+`XDG_DATA_HOME`.
 
 While tmux or the other directory's record cannot be read, a running
 monitor checks nothing and goes on once they can be. `bay monitor status`,
@@ -3586,7 +3592,7 @@ open a real surface. Checkout-backed docks now use a `home` shell for
 normal empty-dock cases.
 
 **"How does bay know my branch and PR without me telling it?"**
-Branch is detected via `git rev-parse` on every sync cycle. PR number
+The branch is read from the worktree's `HEAD` file on every sync cycle. PR number
 is detected via `gh pr view` once a branch exists. Both are cached in
 the manifest.
 

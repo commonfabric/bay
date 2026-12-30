@@ -12,8 +12,13 @@ import (
 	"time"
 )
 
-// Real implements Interface by executing git commands via os/exec.
-type Real struct{}
+// Real implements Interface by executing git commands via os/exec, and by
+// reading ref files where that gives the same answer. The zero value is ready
+// to use.
+type Real struct {
+	packed   packedRefs
+	ancestry ancestry
+}
 
 // Compile-time check that Real implements Interface.
 var _ Interface = (*Real)(nil)
@@ -429,6 +434,11 @@ func (r *Real) hasPatchUniqueCommitsAboveDefault(path string) (bool, error) {
 }
 
 func (r *Real) CurrentBranch(path string) (string, error) {
+	if refs, ok := openRefs(path); ok {
+		if branch, known := refs.head(); known {
+			return branch, nil
+		}
+	}
 	cmd := localCmd("git", "-C", path, "symbolic-ref", "--short", "HEAD")
 	out, err := cmd.Output()
 	if err != nil {
@@ -548,12 +558,25 @@ func (r *Real) Fetch(path string) error {
 	return nil
 }
 
+// FetchOrigin fetches from origin, whichever remote the current branch of
+// path tracks.
+func (r *Real) FetchOrigin(path string) error {
+	cmd := network("git", "-C", path, "fetch", "--quiet", "origin")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git fetch origin: %s: %w", strings.TrimSpace(string(out)), err)
+	}
+	return nil
+}
+
 func (r *Real) IsMergedIntoDefault(path, branch string) (bool, error) {
 	defaultBranch, err := r.DefaultBranch(path)
 	if err != nil {
 		return false, err
 	}
 	remoteDefault := "origin/" + defaultBranch
+	if merged, known, err := r.mergedByRefs(path, branch, defaultBranch); known {
+		return merged, err
+	}
 	// A branch that has never been pushed to the remote is local-only
 	// and can't have been merged via a PR or remote merge. Without
 	// this check, a brand-new branch created from main (bay new
@@ -563,14 +586,53 @@ func (r *Real) IsMergedIntoDefault(path, branch string) (bool, error) {
 	if _, err := revParse(path, "origin/"+branch); err != nil {
 		return false, nil // local-only branch → new, not merged
 	}
-	// Check if branch is an ancestor of the default branch.
-	cmd := localCmd("git", "-C", path, "merge-base", "--is-ancestor", branch, remoteDefault)
-	err = cmd.Run()
+	return isAncestor(path, branch, remoteDefault)
+}
+
+// mergedByRefs is IsMergedIntoDefault from the repository's ref files. It
+// asks git only about two commits it has no recent answer for. known is
+// false when the files do not give all the refs.
+func (r *Real) mergedByRefs(path, branch, defaultBranch string) (merged, known bool, err error) {
+	refs, ok := openRefs(path)
+	if !ok {
+		return false, false, nil
+	}
+	pushed, ok := r.packed.resolve(refs, "refs/remotes/origin/"+branch)
+	if !ok {
+		return false, false, nil
+	}
+	if pushed == "" {
+		return false, true, nil // local-only branch → new, not merged
+	}
+	local, ok := r.packed.resolve(refs, "refs/heads/"+branch)
+	if !ok || local == "" {
+		return false, false, nil
+	}
+	target, ok := r.packed.resolve(refs, "refs/remotes/origin/"+defaultBranch)
+	if !ok || target == "" {
+		return false, false, nil
+	}
+	q := ancestryQuestion{refs.commonDir, local, target}
+	now := time.Now()
+	if merged, ok := r.ancestry.get(q, now); ok {
+		return merged, true, nil
+	}
+	merged, err = isAncestor(path, local, target)
 	if err == nil {
-		return true, nil // branch is merged
+		r.ancestry.put(q, merged, now)
+	}
+	return merged, true, err
+}
+
+// isAncestor reports whether one commit is an ancestor of another, or the
+// same one.
+func isAncestor(path, ancestor, descendant string) (bool, error) {
+	err := localCmd("git", "-C", path, "merge-base", "--is-ancestor", ancestor, descendant).Run()
+	if err == nil {
+		return true, nil
 	}
 	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
-		return false, nil // not merged
+		return false, nil
 	}
 	return false, fmt.Errorf("git merge-base: %w", err)
 }
@@ -585,6 +647,11 @@ func revParse(path, ref string) (string, error) {
 }
 
 func (r *Real) DefaultBranch(repoPath string) (string, error) {
+	if refs, ok := openRefs(repoPath); ok {
+		if branch, known := refs.remoteHead(); known {
+			return branch, nil
+		}
+	}
 	// Try the remote HEAD symref first.
 	cmd := localCmd("git", "-C", repoPath, "symbolic-ref", "refs/remotes/origin/HEAD")
 	out, err := cmd.Output()

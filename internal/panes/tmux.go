@@ -47,7 +47,6 @@ func (h tmuxHost) Started() (time.Time, error) { return h.t.ServerStarted() }
 func (h tmuxHost) StartedWith(name string) (string, error) {
 	return h.t.ServerVariable(name)
 }
-func (h tmuxHost) Address() (string, error) { return h.t.ServerSocket() }
 
 func (h tmuxHost) OpenTab(group, name, dir string) (string, error) {
 	return h.t.NewWindow(group, name, dir)
@@ -114,6 +113,9 @@ func (h tmuxHost) FocusPane(paneID string) error  { return h.t.SelectPane(paneID
 func (h tmuxHost) Type(paneID, keys string) error { return h.t.SendKeys(paneID, keys) }
 func (h tmuxHost) Read(paneID string, lines int) (string, error) {
 	return h.t.CapturePane(paneID, lines)
+}
+func (h tmuxHost) ReadAll(paneIDs []string, lines int) (map[string]string, error) {
+	return h.t.CapturePanes(paneIDs, lines)
 }
 func (h tmuxHost) Restart(paneID, folder, command string, env []string) error {
 	return h.t.RespawnPane(paneID, folder, command, env)

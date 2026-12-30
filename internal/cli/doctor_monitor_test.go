@@ -24,13 +24,16 @@ func monitorOnOthersServer(t *testing.T) (mon *monitor.Monitor, dir, other strin
 		t.Fatal(err)
 	}
 	mf := manifest.New()
-	mf.Docks = []manifest.Dock{{Name: "work"}}
+	mf.Docks = []manifest.Dock{{Name: "work", SessionID: "one"}}
 	if err := manifesttest.Save(filepath.Join(other, "manifest.json"), mf); err != nil {
 		t.Fatal(err)
 	}
 	mock := tmux.NewMock()
 	mock.ServerEnv = map[string]string{"HOME": home}
 	if err := mock.NewSession("work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.SetSessionOption("work", tmux.SessionIDOption, "one"); err != nil {
 		t.Fatal(err)
 	}
 	mon = monitor.New(panes.Tmux(mock), filepath.Join(dir, "manifest.json"), "", filepath.Join(dir, "monitor.pid"), 1)
