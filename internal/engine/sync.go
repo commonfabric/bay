@@ -77,34 +77,28 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 	// the session is the one bay set up. Refusing to backfill when
 	// surfaces are recorded leaves the dock in unowned state (cleanup
 	// skipped, surfaces preserved) until `bay recover` reconciles.
-	legacyBackfill := map[string]string{}
-	for i := range m.Docks {
-		dock := &m.Docks[i]
+	untagged := func(dock *manifest.Dock) bool {
 		if dock.SessionID != "" || dockHasRecordedTmuxSurfaces(dock) {
-			continue
+			return false
 		}
-		exists, _ := e.Panes.HasGroup(dock.Name)
-		if !exists {
-			continue
+		if exists, _ := e.Panes.HasGroup(dock.Name); !exists {
+			return false
 		}
 		marker, err := e.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
-		if err == nil && marker == "" {
-			id := newSessionID()
-			if err := e.Panes.SetMarker(panes.OnGroup(dock.Name), panes.GroupIDMarker, id); err == nil {
-				legacyBackfill[dock.Name] = id
-			}
-		}
+		return err == nil && marker == ""
 	}
-	if len(legacyBackfill) > 0 {
-		_ = e.withManifest(func(m *manifest.Manifest) error {
-			for name, id := range legacyBackfill {
-				if d := m.FindDock(name); d != nil {
-					if d.SessionID == "" {
-						d.SessionID = id
-					}
-				}
+	for i := range m.Docks {
+		if !untagged(&m.Docks[i]) {
+			continue
+		}
+		name := m.Docks[i].Name
+		_ = e.withDockMaybe(name, func(m *manifest.Manifest) (bool, error) {
+			dock := m.FindDock(name)
+			if dock == nil || !untagged(dock) {
+				return false, nil
 			}
-			return nil
+			err := e.adoptSession(dock)
+			return err == nil, err
 		})
 	}
 

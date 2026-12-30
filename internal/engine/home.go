@@ -385,20 +385,22 @@ func (e *Engine) selectSurface(dockName string, s *manifest.Surface) bool {
 
 func (e *Engine) ensureDockSessionForHomeSurface(dockName string, dock *manifest.Dock) error {
 	if dockHasRecordedTmuxSurfaces(dock) {
-		_, _, err := e.ensureSessionForBay(dockName, dock.SessionID)
+		_, err := e.ensureSessionForBay(dockName, false)
 		return err
 	}
-	sessionID, err := e.ensureSession(dockName, dock.SessionID)
-	if err != nil {
-		return err
-	}
+	// The session is tagged and its ID recorded under one lock, as in
+	// adoptSession.
 	return e.withDockMaybe(dockName, func(m *manifest.Manifest) (bool, error) {
 		dock := m.FindDock(dockName)
 		if dock == nil {
 			return false, fmt.Errorf("unknown dock %q", dockName)
 		}
-		if dockHasRecordedTmuxSurfaces(dock) || dock.SessionID == sessionID {
+		if dockHasRecordedTmuxSurfaces(dock) {
 			return false, nil
+		}
+		sessionID, err := e.ensureSession(dockName, dock.SessionID)
+		if err != nil || dock.SessionID == sessionID {
+			return false, err
 		}
 		dock.SessionID = sessionID
 		return true, nil

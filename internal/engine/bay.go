@@ -198,14 +198,11 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	// strip them. The user runs `bay recover` to reconcile after a
 	// restart. Persisting is safe only if this dock did not already have
 	// recorded tmux surfaces.
-	persistCreatedSessionID := !dockHasRecordedTmuxSurfaces(dock)
-	sessionID, sessionCreated, err := e.ensureSessionForBay(dockName, dock.SessionID)
 	// A dock with no recorded tmux surfaces has none that a new session ID
 	// could strip, so the ID of a session that bay did not make is recorded
 	// too.
-	if err == nil && !sessionCreated && dock.SessionID == "" && persistCreatedSessionID {
-		sessionID, err = e.ensureSession(dockName, "")
-	}
+	adopt := dock.SessionID == "" && !dockHasRecordedTmuxSurfaces(dock)
+	sessionCreated, err := e.ensureSessionForBay(dockName, adopt)
 	if err != nil {
 		rollbackWorktree()
 		return nil, err
@@ -304,8 +301,10 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		// Persist SessionID only when the dock had no recorded tmux
 		// surfaces, before and now. See ensureSessionForBay's comment
 		// for why another dock's is unsafe to write here.
-		if persistCreatedSessionID && dock.SessionID == "" && !dockHasRecordedTmuxSurfaces(dock) {
-			dock.SessionID = sessionID
+		if adopt {
+			if err := e.adoptSession(dock); err != nil {
+				return err
+			}
 		}
 
 		finalName = displayName
