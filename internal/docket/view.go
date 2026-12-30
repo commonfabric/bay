@@ -1014,7 +1014,9 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 // Restore shows again what the right side was last made to show, when the
 // right side shows another window: as when that window closed and tmux
 // chose another window of AuxSession, or a new window took the place of
-// the bay's window. It reports whether it showed anything.
+// the bay's window. It reports whether it tried to show anything. When
+// that show fails, Restore does nothing more until a show succeeds, so the
+// failure is reported once.
 func (v *View) Restore() (restored bool, note string, err error) {
 	if v.window == "" {
 		return false, "", nil
@@ -1032,5 +1034,8 @@ func (v *View) Restore() (restored bool, note string, err error) {
 	v.Page = v.last.page
 	note, err = v.show(v.last.row, false, v.last.command)
 	v.Page = page
+	if err != nil {
+		v.window = ""
+	}
 	return true, note, err
 }
