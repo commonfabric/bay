@@ -50,7 +50,7 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 	mon.SetEngine(eng)
 	mon.SetConfigFile(givenConfigFile())
 	mon.SetRuntimeStatus(p.MonitorStatus, cliVersion)
-	if run := itemCleanup(p.ManifestFile, mon.Stopping); run != nil {
+	if run := itemCleanup(p.ManifestFile, mon); run != nil {
 		mon.SetCleanup(run)
 		// The reports, as the cleanup, are of the user's own items only.
 		mon.SetAttend(eng.DispatchAttendWorker)
@@ -60,7 +60,7 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 
 // itemCleanup returns what closes the bays of closed docket items, or nil
 // when bay or docket uses other data than the user's own, and in a test.
-func itemCleanup(manifestFile string, stopping func() bool) func() {
+func itemCleanup(manifestFile string, mon *monitor.Monitor) func() {
 	if testing.Testing() {
 		return nil
 	}
@@ -84,7 +84,8 @@ func itemCleanup(manifestFile string, stopping func() bool) func() {
 		Items:     func() (map[string]docket.Item, error) { return docket.LoadItems(stateDir) },
 		PassItems: func() (map[string]docket.Item, error) { return cache.Load(stateDir) },
 		Now:       time.Now,
-		Stopping:  stopping,
+		Stopping:  mon.Stopping,
+		Change:    mon.Change,
 	}
 	return c.Run
 }

@@ -50,6 +50,11 @@ type Cleaner struct {
 	// at the bay; the last look is just before the removal is recorded,
 	// and a removal that has been recorded is finished.
 	Stopping func() bool
+	// Change, when set, runs each thing that changes a bay or its record,
+	// or does nothing when the monitor is stopping. The monitor finishes
+	// what runs in it before it exits, and does not wait for the rest of a
+	// pass, which changes no bay.
+	Change func(do func())
 
 	pass     *pass              // what this pass has read, for the first look at each bay
 	codexCwd map[string]string  // the folder each rollout's session began in
@@ -155,6 +160,19 @@ func (c *Cleaner) Run() {
 // stopping reports whether the monitor is stopping.
 func (c *Cleaner) stopping() bool { return c.Stopping != nil && c.Stopping() }
 
+func (c *Cleaner) change(do func()) {
+	if c.Change == nil {
+		do()
+		return
+	}
+	c.Change(do)
+}
+
+// setBlock records why a bay is kept, or clears the record.
+func (c *Cleaner) setBlock(dock *manifest.Dock, bay *manifest.Bay, b *manifest.CloseBlock) {
+	c.change(func() { _ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, b) })
+}
+
 // maxBackoff is the longest time between two checks of a bay that stays
 // blocked and has not changed.
 const maxBackoff = 15 * time.Minute
@@ -187,7 +205,7 @@ func (c *Cleaner) closeBay(dock *manifest.Dock, bay *manifest.Bay, item docket.I
 			next.look = c.Now()
 		}
 		c.checks[key] = next
-		_ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, b)
+		c.setBlock(dock, bay, b)
 	}
 	if engine.Interrupted(bay) {
 		c.finishRemoval(dock, bay, item, block)
@@ -290,7 +308,8 @@ func (c *Cleaner) close(it engine.ItemClose, item docket.Item, block func(*manif
 		}
 		return nil
 	}
-	err := c.Engine.CloseForItem(it)
+	var err error // nil too when the monitor is stopping and nothing is done
+	c.change(func() { err = c.Engine.CloseForItem(it) })
 	// Another monitor may have the bay; it reports what it finds.
 	if err == nil || stopped || errors.Is(err, manifest.ErrBayClosing) {
 		return
@@ -346,10 +365,10 @@ func (c *Cleaner) recheck(dock *manifest.Dock, bay *manifest.Bay, item docket.It
 		}
 		if b != nil {
 			if !b.Same(bay.CloseBlocked) {
-				_ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, b)
+				c.setBlock(dock, bay, b)
 			}
 			return
 		}
 	}
-	_ = c.Engine.SetCloseBlock(dock.Name, bay.ID, bay.Item, nil)
+	c.setBlock(dock, bay, nil)
 }
