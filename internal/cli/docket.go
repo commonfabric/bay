@@ -34,8 +34,8 @@ func newDocketCmd() *cobra.Command {
 		Long: `Show docket's work items in a list beside the bay window of the chosen item.
 
 docket is a separate tool that keeps a tree of work items. These commands
-read its files. The view changes an item's level, by running
-'docket set', when > or < is pressed in the list, and closes an item, by
+read its files, and 'bay docket new' writes a new item. The view changes an
+item's level, by running 'docket set', when > or < is pressed in the list, and closes an item, by
 running 'docket close', when x is pressed. On a status page its keys
 dismiss or reverse a decision made without you, answer a trial and clear
 an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
@@ -44,7 +44,17 @@ paused items, by running 'docket promote', 'docket keep' and
 'docket drop'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
 	}
-	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketRoundCmd(), newDocketCheckCmd(), newDocketTellCmd(), newDocketUnattendedCmd())
+	cmd.AddCommand(
+		newDocketViewCmd(),
+		newDocketSidebarCmd(),
+		newDocketKeysCmd(),
+		newDocketStatusCmd(),
+		newDocketRoundCmd(),
+		newDocketCheckCmd(),
+		newDocketTellCmd(),
+		newDocketUnattendedCmd(),
+		newDocketNewCmd(),
+	)
 	return cmd
 }
 

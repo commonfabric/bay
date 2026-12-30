@@ -124,7 +124,7 @@ func StartDocks(items map[string]Item, name string, f StartFacts) (docks []strin
 	}
 	offered = len(docks) > 0
 	if !offered {
-		add(areaDock(items, name))
+		add(AreaDock(items, name))
 		offered = len(docks) > 0
 	}
 	for _, d := range f.Docks {
@@ -133,10 +133,10 @@ func StartDocks(items map[string]Item, name string, f StartFacts) (docks []strin
 	return docks, offered
 }
 
-// areaDock returns the only dock of the bays of the nearest of the item and
+// AreaDock returns the only dock of the bays of the nearest of the item and
 // the areas above it that has bays, on itself or on the open items beneath
 // it. It returns "" when those bays are in several docks or there are none.
-func areaDock(items map[string]Item, name string) string {
+func AreaDock(items map[string]Item, name string) string {
 	for seen := 0; seen < len(items) && name != "" && name != RootItem; seen++ {
 		item := items[name]
 		found := map[string]bool{}

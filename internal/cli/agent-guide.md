@@ -1260,6 +1260,27 @@ front (`docket hold --item`) or a date (`docket hold --until`); the count
 starts again when it ends. The view reads the agents' transcripts for this
 and keeps what it found in `docket-activity.json` in bay's data folder.
 
+#### `bay docket new "<what the work is>" [--under ITEM] [--name NAME] [--start | --idea] [--ongoing] [--repo NAME] [--agent NAME] [--account NAME]`
+
+Create a docket item. The text's first line becomes the title, the whole
+text the Purpose, and its first words the name. The first line of the output
+is the item's name. Without a flag the item is front work with no session.
+
+- `--under ITEM`: the place in the tree. An empty value is the top. The
+  default is the nearest open area at or above your bay's item, or else the
+  area `inbox`.
+- `--idea`: an idea, which needs a place under an area. `--ongoing`: an area.
+- `--start`: also make a bay in the background, and start an agent in it with
+  the text as its first instruction. `--repo` names the dock whose checkout
+  the worktree comes from. The default is the dock that the area's other bays
+  use, or else the current one. What can be checked, such as the dock and the
+  agent, is checked before the item is made. When the agent then does not
+  start, the item stays, and the error names the `bay start` command to run.
+
+```bash
+bay docket new "Search the item list" --under docket --start --repo bay
+```
+
 #### `bay docket round <number>`
 
 Print the page of a headless round: its result and commits once it has ended,
