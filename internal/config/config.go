@@ -28,6 +28,7 @@ type Config struct {
 	Backup           BackupConfig             `toml:"backup,omitempty"`
 	Recover          RecoverConfig            `toml:"recover,omitempty"`
 	CarryOn          CarryOnConfig            `toml:"carry_on,omitempty"`
+	Docket           DocketConfig             `toml:"docket,omitempty"`
 }
 
 // EditorConfig allows marking a custom editor as GUI.
@@ -563,6 +564,17 @@ type CarryOnConfig struct {
 func (c CarryOnConfig) EffectiveAutomatic() bool {
 	return c.Automatic == nil || *c.Automatic
 }
+
+// DocketConfig is what bay does by itself with docket's items.
+type DocketConfig struct {
+	// Attend makes the monitor report the front items that nobody moves to
+	// the areas above them. A pointer tells an absent key from false.
+	// Default true.
+	Attend *bool `toml:"attend,omitempty"`
+}
+
+// EffectiveAttend reports whether bay reports the items nobody moves.
+func (c DocketConfig) EffectiveAttend() bool { return c.Attend == nil || *c.Attend }
 
 // RecoverConfig is how bay recover starts the agents of the panes it
 // makes again: in batches, each after the gate command lets it.

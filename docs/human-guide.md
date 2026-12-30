@@ -2461,12 +2461,25 @@ the list for other programs.
 
 While the monitor runs, an item that has been unattended for four hours is
 reported to the area above it, and to the desk when there is no area. The
-report starts the area's session when none runs, whatever the area's
-`--start-on-report` is. The session continues the item, holds it, pauses it or
-closes it. An item is reported once: it is not reported again until something
-changes on it. The monitor looks every ten minutes, and tells one area each
-time, so that not many sessions start at once. It also runs `docket
-end-holds`, which ends the holds whose date has come. What fails is written to
+area's session is told, or one is started. It continues the item, holds it,
+pauses it or closes it. An item is reported once: it is not reported again
+until something changes on it.
+
+The monitor looks every ten minutes, and tells or starts one session each
+time. It starts one only when the `gate` command of the `[recover]` section
+lets it and a Claude login is known to be less than 90% used, and while fewer
+than 3 sessions that it started for such reports still run. Until then the
+items of that area are not reported, and a later look tries again. An area
+that was set to `docket set <area> --start-on-report off` gets the reports,
+and no session is started for it. To turn the reports off:
+
+```toml
+[docket]
+attend = false   # default: true
+```
+
+Each look also runs `docket end-holds`, which ends the holds whose date has
+come, also when the reports are off. What fails or waits is written to
 `~/.local/share/bay/logs/attend.log`.
 
 `bay docket priority <item>` prints what says how important an item's work
