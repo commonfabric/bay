@@ -10,9 +10,15 @@ import (
 // MaxHot is how many rows the hotlist holds.
 const MaxHot = 9
 
-// SetHotlist replaces the hotlist: the names of its rows, in order.
+// SetHotlist replaces the hotlist: the names of its rows, in order. A name
+// with a bay after the item's stands for the item.
 func (s *Sidebar) SetHotlist(names []string) {
-	s.hotlist = slices.Clone(names)
+	s.hotlist = nil
+	for _, name := range names {
+		if name = itemOfBay(name); !slices.Contains(s.hotlist, name) {
+			s.hotlist = append(s.hotlist, name)
+		}
+	}
 	if len(s.hotlist) > MaxHot {
 		s.hotlist = s.hotlist[:MaxHot]
 	}
@@ -34,8 +40,8 @@ func (s *Sidebar) SetHotlistPlace(after string) {
 func (s *Sidebar) HotlistPlace() string { return s.hotAfter }
 
 // ForgetHotlist moves a row on an old name of an item to the item's name
-// now, takes off the hotlist the rows whose item is closed or no longer
-// exists, and the rows of a bay the item no longer lists. The place of the
+// now, and takes off the hotlist the rows whose item is closed or no longer
+// exists. The place of the
 // hotlist's section follows a renamed item too. It reports whether it
 // changed either. It takes no row off when there are no items at all.
 func (s *Sidebar) ForgetHotlist() bool {
@@ -113,17 +119,20 @@ func (r Row) topRow() bool {
 	return r.Depth == 0 && r.ofItem() && !r.Desk && !r.inSection()
 }
 
-// hotLives reports whether a hotlist row can still be drawn: its item is
-// open, and for a bay's row, the item still lists that bay. A bay's row
-// that the list does not draw, such as the one bay of an item while bays
-// are not all shown, is kept and left out of the hotlist until it is drawn.
-func (s *Sidebar) hotLives(name string) bool {
-	itemName, ref, isBay := strings.Cut(name, " ")
-	item, ok := s.items[itemName]
-	if !ok || item.Status != "open" {
-		return false
+// itemOfBay is the item's name when name is an item's followed by one of its
+// bays, dock/bay, and otherwise name.
+func itemOfBay(name string) string {
+	if item, ref, ok := strings.Cut(name, " "); ok && strings.Contains(ref, "/") {
+		return item
 	}
-	return !isBay || slices.Contains(item.BayRefs(), ref)
+	return name
+}
+
+// hotLives reports whether a hotlist row can still be drawn: its item is
+// open.
+func (s *Sidebar) hotLives(name string) bool {
+	item, ok := s.items[name]
+	return ok && item.Status == "open"
 }
 
 // hotSection returns the rows of the hotlist's section: its own row, then
@@ -429,9 +438,6 @@ func (s *Sidebar) reorder(down bool) Action {
 		return None
 	case row.HotRow && row.Hot == 0:
 		s.notice = "reminders are in the order they have waited; * pins one"
-		return None
-	case row.Bay != "":
-		s.notice = "a bay's row stays under its item; move the item"
 		return None
 	case row.HotRow:
 		next := s.cursor + step

@@ -30,8 +30,9 @@ func TestAnItemWithSeveralBaysShowsItsLastTabOnItsOwnRow(t *testing.T) {
 	if got := s.Shown(); got.Name != "sidebar" || !slices.Equal(got.Bays, []string{"bay/b8"}) {
 		t.Errorf("the item's row shows %q with bays %v, want its first bay", got.Name, got.Bays)
 	}
-	place(t, s, "sidebar loom/b19")
-	s.Showed()
+	if !s.GoToBay("sidebar", "loom/b19") {
+		t.Fatal("the list has no sidebar with loom/b19")
+	}
 	place(t, s, "sidebar")
 	s.Showed()
 	if got := s.Shown(); !slices.Equal(got.Bays, []string{"loom/b19"}) {
@@ -46,22 +47,8 @@ func TestAnItemWithSeveralBaysShowsItsLastTabOnItsOwnRow(t *testing.T) {
 		t.Errorf("the row shown is %d, want the item's own row %d", k, s.cursor)
 	}
 
-	place(t, s, "sidebar bay/b8")
-	if got := s.Shown(); len(got.Bays) != 1 || got.Bays[0] != "bay/b8" {
-		t.Errorf("a bay's row shows bays %v, want bay/b8", got.Bays)
-	}
-
 	place(t, s, "images")
 	if got := s.Shown(); len(got.Bays) != 1 || got.Bays[0] != "loom/b3" {
 		t.Errorf("an item with one bay shows bays %v, want loom/b3", got.Bays)
-	}
-
-	// With a row for every bay, an item with one bay shows that bay, and
-	// the bay's row is the row shown.
-	s.Key("B")
-	place(t, s, "images")
-	s.Showed()
-	if k := s.shownRow(); k != s.cursor+1 || s.rows[k].Bay != "loom/b3" {
-		t.Errorf("the row shown is %d, want the bay's row %d", k, s.cursor+1)
 	}
 }

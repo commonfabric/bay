@@ -231,6 +231,39 @@ func (s *Sidebar) lastTab(item string, refs []string) string {
 	return refs[0]
 }
 
+// TabBeside is the tab after the bay's in the item the right side shows, or
+// the one before it when the bay's is the last. It returns "" when the item
+// has no other tab.
+func (s *Sidebar) TabBeside(ref string) string {
+	item, _ := s.itemShown()
+	refs := item.BayRefs()
+	k := slices.Index(refs, ref)
+	if k < 0 {
+		return ""
+	}
+	beside := slices.Clone(refs[:k])
+	slices.Reverse(beside)
+	for _, other := range append(slices.Clone(refs[k+1:]), beside...) {
+		if !s.missing[other] {
+			return other
+		}
+	}
+	return ""
+}
+
+// HasTab reports whether the item the right side shows has the bay as a tab.
+func (s *Sidebar) HasTab(ref string) bool {
+	item, ok := s.itemShown()
+	return ok && slices.Contains(item.BayRefs(), ref) && !s.missing[ref]
+}
+
+// SetTab makes the bay the tab that the item on the right side shows.
+func (s *Sidebar) SetTab(ref string) {
+	if item, ok := s.itemShown(); ok && s.HasTab(ref) {
+		s.tabs[item.Name] = ref
+	}
+}
+
 // itemShown is the item the right side shows, or false when it shows the
 // desk or nothing.
 func (s *Sidebar) itemShown() (Item, bool) {
@@ -263,6 +296,41 @@ func (s *Sidebar) Header(tab string, facts map[string]TabFacts) Header {
 		}
 	}
 	return h
+}
+
+// chooseTab makes the bay that a row's name gives the tab that its item
+// shows, when the cursor is on the item's own row.
+func (s *Sidebar) chooseTab(name string) {
+	item, ref, ok := strings.Cut(name, " ")
+	if ok && s.Current().Name == item && slices.Contains(s.items[item].BayRefs(), ref) {
+		s.tabs[item] = ref
+	}
+}
+
+// chooseWaitingTab makes the first bay that needs the person the tab that
+// the cursor's item shows, when the cursor is on the item's own row and the
+// tab shown last does not need the person.
+func (s *Sidebar) chooseWaitingTab() {
+	row, first := s.Current(), ""
+	item, ok := s.items[row.Name]
+	if !ok {
+		return
+	}
+	facts, last := s.Facts(), s.lastTab(row.Name, item.BayRefs())
+	for _, ref := range item.BayRefs() {
+		if s.missing[ref] || StandBay(item, ref, facts).Mark != MarkNeedsYou {
+			continue
+		}
+		if ref == last {
+			return
+		}
+		if first == "" {
+			first = ref
+		}
+	}
+	if first != "" {
+		s.tabs[row.Name] = first
+	}
 }
 
 // SetTabShown tells the list whether the right side shows a bay's window, and

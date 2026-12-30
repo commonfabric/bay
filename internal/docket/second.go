@@ -159,14 +159,18 @@ func (s *Sidebar) OpeningEdited(r StartRequest, file string, ok bool) (used bool
 	return true
 }
 
-// GoToBay puts the cursor on the row of the item's bay, dock/bay. It reports
-// whether the list has that row.
+// GoToBay puts the cursor on the item's row and makes the bay, dock/bay, the
+// tab that the item shows. It reports whether the list has the row and the
+// item the bay.
 func (s *Sidebar) GoToBay(item, ref string) bool {
-	k := s.rowNamed(item + " " + ref)
-	if k >= 0 {
-		s.cursor = k
+	name := item + " " + ref
+	k := s.landing(name)
+	if k < 0 || !slices.Contains(s.items[item].BayRefs(), ref) {
+		return false
 	}
-	return k >= 0
+	s.cursor = k
+	s.chooseTab(name)
+	return true
 }
 
 // SecondOpening returns the file of the opening that the prompt holds, or "".
