@@ -47,12 +47,19 @@ func (r Record) Continuable() error {
 // and folder, when its conversation can be opened in a pane. No round takes
 // the conversation until open returns.
 func (s Store) Open(id, bay, path string, open func(Record) error) error {
-	lock, err := s.lockNames()
+	r, err := s.Show(id)
 	if err != nil {
-		return fmt.Errorf("another round is being started or opened; try again: %w", err)
+		return err
+	}
+	if err := r.Continuable(); err != nil {
+		return err
+	}
+	lock, err := s.lockConversation(r.ConversationID)
+	if err != nil {
+		return err
 	}
 	defer lock.Close()
-	r, err := s.openable(id, bay, path)
+	r, err = s.openable(id, bay, path)
 	if err != nil {
 		return err
 	}

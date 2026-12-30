@@ -28,7 +28,7 @@ var errStop = errors.New("stop requested")
 
 // Start saves the brief, then waits for the detached runner to publish a record.
 // free says why the conversation that a round continues cannot be given to
-// it, or nil. It runs under the lock that Open holds.
+// it, or nil. It runs under the conversation's lock, which Open holds too.
 func (s Store) Start(record Record, brief []byte, executable string, free func() error) (string, error) {
 	if err := ValidateRound(record.Program, record.Role); err != nil {
 		return "", err
@@ -46,7 +46,24 @@ func (s Store) Start(record Record, brief []byte, executable string, free func()
 	if err != nil {
 		return "", fmt.Errorf("checking bay folder: %w", err)
 	}
-	if record.Name != "" || record.Continues != "" {
+	if record.Continues != "" {
+		lock, err := s.lockConversation(record.ConversationID)
+		if err != nil {
+			return "", err
+		}
+		defer lock.Close()
+		records, err := s.List(record.BayID, record.Worktree)
+		if err != nil {
+			return "", err
+		}
+		if err := checkConversationFree(records, record.ConversationID); err != nil {
+			return "", err
+		}
+		if err := free(); err != nil {
+			return "", err
+		}
+	}
+	if record.Name != "" {
 		lock, err := s.lockNames()
 		if err != nil {
 			return "", fmt.Errorf("locking agent names: %w", err)
@@ -57,16 +74,8 @@ func (s Store) Start(record Record, brief []byte, executable string, free func()
 			return "", err
 		}
 		for _, r := range records {
-			if record.Name != "" && r.Name == record.Name && r.active() {
+			if r.Name == record.Name && r.active() {
 				return "", fmt.Errorf("%s %s of this bay is named %s and has not finished", r.RoundRole(), r.ID(), r.Name)
-			}
-		}
-		if record.Continues != "" {
-			if err := checkConversationFree(records, record.ConversationID); err != nil {
-				return "", err
-			}
-			if err := free(); err != nil {
-				return "", err
 			}
 		}
 	}
