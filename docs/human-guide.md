@@ -316,6 +316,30 @@ no agent is started.
 The new item goes under the original when that is an area and beside it
 when that is a goal, unless `--under <item>` or `--top` is given.
 
+#### Creating an item from one line
+
+`bay docket new "<what the work is>"` creates a docket item. The first line
+of the text becomes the item's title, the whole text its Purpose, and its
+first words its name. The command prints the name.
+
+```
+bay docket new "Search the item list"                    # only note it
+bay docket new "Search the item list" --start            # and start an agent on it
+bay docket new "Search by date too" --idea               # an idea, reviewed on its area's page
+bay docket new "Everything about search" --ongoing       # an area, which holds other items
+```
+
+The item goes under the nearest area at or above the item that the current
+bay works on. When there is none, it goes under the area `inbox`, and a new
+area goes to the top of the tree. The command says where. `--under <item>`
+names another place, and `--name <name>` another name.
+
+With `--start`, bay makes a bay for the item and starts an agent in it with
+the text as its first instruction. The window you are in stays. The worktree
+is in the repository that the area's other bays use, or else the current
+one; `--repo <name>` names another. A repository's name is its dock's name.
+`--agent` and `--account` choose the agent and its login.
+
 #### Starting a session for an item
 
 `bay start <item>` creates a bay for an open item or area that has no
@@ -1896,6 +1920,7 @@ bay status-line <field>                     # output for tmux status bar
 
 ```
 bay docket view                             # open the item list beside bay windows
+bay docket new "<what the work is>"         # create an item from one line; --start starts an agent on it
 bay docket status <item>                    # show an item's status page in any terminal
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
