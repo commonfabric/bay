@@ -21,18 +21,19 @@ import (
 
 func addHeadlessCommands(cmd *cobra.Command) {
 	var enabled bool
-	var brief, role, model string
+	var brief, role, model, continues string
 	cmd.Flags().BoolVar(&enabled, "headless", false, "run a round outside tmux (Codex, or Claude for reviews)")
 	cmd.Flags().StringVar(&brief, "brief", "", "round brief file, or - for stdin")
 	cmd.Flags().StringVar(&role, "role", headless.Review, "headless round role (review or implement)")
 	cmd.Flags().StringVar(&model, "model", "", "model for this round, in place of the agent's")
+	cmd.Flags().StringVar(&continues, "continue", "", "finished Codex round whose agent goes on, as a new round")
 	cmd.MarkFlagFilename("brief")
 	cmd.RegisterFlagCompletionFunc("role", cobra.FixedCompletions([]string{headless.Review, headless.Implement}, cobra.ShellCompDirectiveNoFileComp))
 
 	paneRun := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if !enabled {
-			for _, name := range []string{"brief", "role", "model"} {
+			for _, name := range []string{"brief", "role", "model", "continue"} {
 				if cmd.Flags().Changed(name) {
 					return fmt.Errorf("--%s requires --headless", name)
 				}
@@ -46,6 +47,9 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		}
 		if strings.HasPrefix(model, "-") {
 			return fmt.Errorf("--model %q starts with -; give a model name", model)
+		}
+		if cmd.Flags().Changed("continue") && (len(args) > 0 || cmd.Flags().Changed("role") || cmd.Flags().Changed("model")) {
+			return fmt.Errorf("--continue takes the agent, role and model of the round it continues; leave them out")
 		}
 		var name string
 		if len(args) > 1 {
@@ -71,15 +75,41 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		if err != nil {
 			return err
 		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		record := headless.Record{
+			Dock: dock, BayID: bay.ID, Worktree: config.ExpandPath(bay.Path),
+			OwnerID: cmp.Or(os.Getenv("ANTIGRAVITY_CONVERSATION_ID"), os.Getenv("CLAUDE_CODE_SESSION_ID")),
+		}
+		start := func() error {
+			if eng.Config.Agents[record.Program].Disabled {
+				return fmt.Errorf("agent %q is disabled", record.Program)
+			}
+			id, err := reviewStore().Start(record, prompt, exe)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), id)
+			return err
+		}
+		if cmd.Flags().Changed("continue") {
+			id, err := roundID(continues)
+			if err != nil {
+				return err
+			}
+			if record, err = reviewStore().Continuation(id, record); err != nil {
+				return err
+			}
+			return start()
+		}
 		round, err := roundAgent(eng, bay, !cmd.Flags().Changed("bay"), role, model, args)
 		if err != nil {
 			return err
 		}
 		if err := headless.ValidateRound(round.Program, role); err != nil {
 			return err
-		}
-		if eng.Config.Agents[round.Program].Disabled {
-			return fmt.Errorf("agent %q is disabled", round.Program)
 		}
 		if model != "" && model != round.Model {
 			round.Model = model
@@ -93,21 +123,9 @@ func addHeadlessCommands(cmd *cobra.Command) {
 				return fmt.Errorf("bay %s:%s has a pane named %s; give the agent another name", dock, bay.ID, name)
 			}
 		}
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		record := headless.Record{
-			Dock: dock, BayID: bay.ID, Worktree: config.ExpandPath(bay.Path), Program: round.Program, Role: role,
-			Model: round.Model, Effort: round.Effort, Agent: round.Name, Name: name,
-			OwnerID: cmp.Or(os.Getenv("ANTIGRAVITY_CONVERSATION_ID"), os.Getenv("CLAUDE_CODE_SESSION_ID")),
-		}
-		id, err := reviewStore().Start(record, prompt, exe)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(cmd.OutOrStdout(), id)
-		return err
+		record.Program, record.Role, record.Name = round.Program, role, name
+		record.Model, record.Effort, record.Agent = round.Model, round.Effort, round.Name
+		return start()
 	}
 
 	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newBringBackCmd(), newRemoveCloneCmd())
@@ -359,6 +377,9 @@ func newReviewShowCmd() *cobra.Command {
 		}
 		_, err = fmt.Fprintf(out, "%s\t%s\t%s/%s\nProgram: %s\nModel: %s\nWorktree: %s\nBrief: %s\nEvents: %s\nStderr: %s\nResult: %s\n",
 			r.ID(), r.State, r.Dock, r.BayID, r.Program, cmp.Or(r.Model, "the program's own choice"), r.Worktree, r.BriefPath, r.EventsPath, r.StderrPath, r.ResultPath)
+		if err == nil && r.Continues != "" {
+			_, err = fmt.Fprintln(out, "Continues:", r.Continues)
+		}
 		if err == nil && r.Error != "" {
 			_, err = fmt.Fprintln(out, r.Error)
 		}

@@ -43,7 +43,7 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	if err != nil {
 		return "", fmt.Errorf("checking bay folder: %w", err)
 	}
-	if record.Name != "" {
+	if record.Name != "" || record.Continues != "" {
 		lock, err := s.lockNames()
 		if err != nil {
 			return "", fmt.Errorf("locking agent names: %w", err)
@@ -54,8 +54,13 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 			return "", err
 		}
 		for _, r := range records {
-			if r.Name == record.Name && r.active() {
+			if record.Name != "" && r.Name == record.Name && r.active() {
 				return "", fmt.Errorf("%s %s of this bay is named %s and has not finished", r.RoundRole(), r.ID(), r.Name)
+			}
+		}
+		if record.Continues != "" {
+			if err := checkConversationFree(records, record.ConversationID); err != nil {
+				return "", err
 			}
 		}
 	}
@@ -63,6 +68,11 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 		record.Implementation, err = inspectBase(record.Worktree)
 		if err != nil {
 			return "", err
+		}
+		if record.Continues != "" {
+			if err := s.continueFrom(&record); err != nil {
+				return "", err
+			}
 		}
 	}
 	number, dir, err := s.allocate()
@@ -76,7 +86,7 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 	record.Number, record.Folder = number, key
 	record.Created = time.Now().UTC()
 	reviewFiles(dir, &record)
-	if err := os.WriteFile(record.BriefPath, brief, 0o600); err != nil {
+	if err := record.writeBrief(brief); err != nil {
 		return "", fmt.Errorf("saving round brief: %w", err)
 	}
 	if err := writeReviewRecord(startupPath(dir), &record); err != nil {

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -135,6 +136,14 @@ func fixtureCodex(dir string, args []string) error {
 	} else if args[9] != "-o" {
 		return fmt.Errorf("unexpected review args %q", args)
 	}
+	resumed := false
+	if at := slices.Index(args, "resume"); at > 0 {
+		if args[at+1] != "review-thread" {
+			return fmt.Errorf("resumed conversation %q", args[at+1])
+		}
+		resumed = true
+		args = slices.Delete(slices.Clone(args), at, at+2)
+	}
 	if !slices.Equal(args[resultIndex+1:], suffix) {
 		return fmt.Errorf("unexpected model or prompt %q", args)
 	}
@@ -143,7 +152,15 @@ func fixtureCodex(dir string, args []string) error {
 			return fmt.Errorf("%s was inherited", key)
 		}
 	}
-	if input, err := io.ReadAll(os.Stdin); err != nil || !slices.Equal(input, brief) {
+	input, err := io.ReadAll(os.Stdin)
+	if resumed && implement {
+		note, ok := bytes.CutSuffix(input, brief)
+		if !ok || !bytes.Contains(note, []byte("Your working folder is now "+args[6]+",")) {
+			return fmt.Errorf("a continued round was given %q", input)
+		}
+		input = brief
+	}
+	if err != nil || !slices.Equal(input, brief) {
 		return fmt.Errorf("stdin did not match the brief (%d bytes, want %d): %v", len(input), len(brief), err)
 	}
 	if want := os.Getenv("BAY_HEADLESS_TEST_GIT_ENV"); want != "" && os.Getenv("GIT_DIR") != want {
@@ -273,7 +290,11 @@ func fixtureImplement(dir, mode, clone string) error {
 			return fmt.Errorf("GIT_CONFIG_GLOBAL was lost")
 		}
 		for _, name := range []string{"first", "second"} {
-			if err := os.WriteFile(filepath.Join(clone, name), []byte(name+"\n"), 0o600); err != nil {
+			earlier, err := os.ReadFile(filepath.Join(clone, name))
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(clone, name), append(earlier, name+"\n"...), 0o600); err != nil {
 				return err
 			}
 			if err := git("add", name); err != nil {

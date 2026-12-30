@@ -46,6 +46,7 @@ type Record struct {
 	Folder         string     `json:"folder"`
 	OwnerID        string     `json:"owner_session_id,omitempty"`
 	ConversationID string     `json:"conversation_id,omitempty"`
+	Continues      string     `json:"continues,omitempty"`
 	State          string     `json:"state"`
 	Created        time.Time  `json:"created"`
 	Started        *time.Time `json:"started,omitempty"`
