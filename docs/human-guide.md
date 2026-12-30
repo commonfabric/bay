@@ -2459,6 +2459,16 @@ report it sent waits for its area, or while it is held. A hold that names no
 item and no date counts for seven days. Areas are not listed. `--json` prints
 the list for other programs.
 
+While the monitor runs, an item that has been unattended for four hours is
+reported to the area above it, and to the desk when there is no area. The
+report starts the area's session when none runs, whatever the area's
+`--start-on-report` is. The session continues the item, holds it, pauses it or
+closes it. An item is reported once: it is not reported again until something
+changes on it. The monitor looks every ten minutes, and tells one area each
+time, so that not many sessions start at once. It also runs `docket
+end-holds`, which ends the holds whose date has come. What fails is written to
+`~/.local/share/bay/logs/attend.log`.
+
 `bay docket priority <item>` prints what says how important an item's work
 is: its level, its place among the open items beside it, its share of the
 machine, and the items above it. `docket priority <item>` runs it. A share is
