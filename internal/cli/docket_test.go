@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -166,5 +168,108 @@ func TestTheTwinBackgroundContinuesAfterAStyledSpan(t *testing.T) {
 	want := twinStyle + styles["area"] + "⌄ people\x1b[0m" + twinStyle + " x"
 	if got := styledOn(line, twinStyle); got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestAClickShowsItsRowWhenItsReleaseWaitsBehindIt(t *testing.T) {
+	var p putOff
+	// The list was busy, so the press and its release wait together. The
+	// press moves the cursor and puts the show off.
+	if a := p.after(docket.Show, 1); a != docket.None {
+		t.Fatalf("press: %v", a)
+	}
+	// The release acts on nothing, and is the last event waiting.
+	if a := p.after(docket.None, 0); a != docket.Show {
+		t.Fatalf("release: %v", a)
+	}
+	if a := p.after(docket.None, 0); a != docket.None {
+		t.Errorf("a show was owed twice: %v", a)
+	}
+}
+
+func TestAHeldKeyShowsOnlyTheRowItStopsOn(t *testing.T) {
+	var p putOff
+	for waiting := 3; waiting > 0; waiting-- {
+		if a := p.after(docket.Show, waiting); a != docket.None {
+			t.Fatalf("with %d keys waiting: %v", waiting, a)
+		}
+	}
+	if a := p.after(docket.Show, 0); a != docket.Show {
+		t.Errorf("last key: %v", a)
+	}
+	// Enter with keys waiting shows at once and settles what was owed.
+	p.after(docket.Show, 1)
+	if a := p.after(docket.ShowAndFocus, 1); a != docket.ShowAndFocus || p.owed {
+		t.Errorf("enter: %v, owed %v", a, p.owed)
+	}
+}
+
+func TestTheViewShowsOnlyAWindowShownToBeTheBaysOwn(t *testing.T) {
+	surface := func(id int, window, pane string) manifest.Surface {
+		return manifest.Surface{ID: id, Tmux: &manifest.TmuxAttrs{WindowID: window, PaneID: pane}}
+	}
+	// b1118's record names @61 and %63 from before tmux restarted. tmux
+	// has since given those ids to b1110's pane, which has b1110's stamp.
+	// b1118's own pane, made by recovery, is %66 in @64.
+	live := "@61 %63 b1110/7\n@64 %66 b1118/9\n@64 %67 \n"
+	run := func(args ...string) (string, error) { return live, nil }
+	stale := &manifest.Bay{ID: "b1118", Surfaces: []manifest.Surface{surface(9, "@61", "%63")}}
+	if got := ownWindows(run, "loom", stale); len(got) != 0 {
+		t.Errorf("a stale record gave %v", got)
+	}
+	own := &manifest.Bay{ID: "b1118", Surfaces: []manifest.Surface{surface(9, "@61", "%63"), surface(9, "@64", "%66"), surface(10, "@64", "%67")}}
+	if got := ownWindows(run, "loom", own); !slices.Equal(got, []string{"@64"}) {
+		t.Errorf("windows %v, want [@64]", got)
+	}
+	// A surface with no id has no stamp, so nothing shows its window to
+	// be the bay's.
+	unstamped := &manifest.Bay{ID: "b1118", Surfaces: []manifest.Surface{surface(0, "@64", "%66")}}
+	if got := ownWindows(run, "loom", unstamped); len(got) != 0 {
+		t.Errorf("an unstamped surface gave %v", got)
+	}
+}
+
+func TestABayIsBusyWhenAClaudeProcessInOneOfItsWindowsIsBusy(t *testing.T) {
+	windows := map[string][]string{
+		"loom/b1": {"loom\t@10", "loom\t@11"},
+		"loom/b2": {"loom\t@20"},
+		"bay/b3":  {"bay\t@30"},
+	}
+	records := []processRecord{
+		{PID: 1, Status: "busy", Tmux: "loom:@11.%5"},
+		{PID: 2, Status: "idle", Tmux: "loom:@20.%6"},
+		{PID: 3, Status: "shell", Tmux: "bay:@30.%7"},
+		// A window keeps its id when it moves to another session.
+		{PID: 4, Status: "busy", Tmux: "elsewhere:@30.%8"},
+		{PID: 5, Status: "busy", Tmux: "loom:@99.%9"},
+		{PID: 6, Status: "busy"},
+	}
+	got := busyIn(windows, records)
+	if want := map[string]bool{"loom/b1": true, "bay/b3": true}; !reflect.DeepEqual(got.bays, want) {
+		t.Errorf("busy bays = %v, want %v", got.bays, want)
+	}
+	if want := map[string]bool{"%5": true, "%8": true, "%9": true}; !reflect.DeepEqual(got.panes, want) {
+		t.Errorf("busy panes = %v, want %v", got.panes, want)
+	}
+}
+
+func TestRunningRecordsSkipsTheRecordsOfEndedProcesses(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	write := func(login string, pid int, status string) {
+		dir := filepath.Join(home, login, "sessions")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(map[string]any{"pid": pid, "status": status, "tmux": "s:@1.%1"})
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(pid)+".json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".claude", os.Getpid(), "busy")
+	write(".claude2", 1<<30, "busy")
+	got := runningRecords()
+	if len(got) != 1 || got[0].PID != os.Getpid() || got[0].Status != "busy" || got[0].Tmux != "s:@1.%1" {
+		t.Errorf("runningRecords = %+v, want only this process's record", got)
 	}
 }

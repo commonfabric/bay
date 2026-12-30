@@ -109,6 +109,7 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 	var windows bayWindows
 	marks := readTmuxMarks()
 	waiting := windows.waiting(marks)
+	busy := readBusy(windows.load())
 	name = docket.Renamed(name, docket.Renames(items))
 	// The page for the whole tree lists what docket doctor finds.
 	var problems []docket.DoctorFinding
@@ -127,7 +128,7 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,
-		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Missing: missing, Blocks: windows.blocks, Windows: open, Panes: windows.paneFacts(marks, time.Now())},
+		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Busy: busy.bays, Missing: missing, Blocks: windows.blocks, Windows: open, Panes: windows.paneFacts(marks, busy.panes, time.Now())},
 		Now:       time.Now(),
 		Found:     findInBays(items[name], missing, open, windows.blocks),
 	}
@@ -425,6 +426,15 @@ func runStatus(name string, closing bool) error {
 				item := view.Request().Item
 				if !toList([]string{"F12", "@"}, []string{"-l", item}, []string{"Enter"}) {
 					view.SetNotice("this page is not in the docket view; " + item + " is the item to go to")
+				}
+			case docket.PageItem:
+				item := view.Request().Item
+				if !toList([]string{"F12", "#"}, []string{"-l", item}, []string{"Enter"}) {
+					view.SetNotice("this page is not in the docket view; 'bay docket status " + item + "' shows its page")
+				}
+			case docket.PageBack:
+				if !toList([]string{"F12", "'"}, []string{"'"}) {
+					view.SetNotice("this page is not in the docket view; there is no row to go back to")
 				}
 			case docket.PageClose:
 				item := view.Request().Item

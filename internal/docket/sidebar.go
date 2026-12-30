@@ -98,7 +98,7 @@ type Sidebar struct {
 	wrapped     string          // "top" or "bottom" when the last search move went past the end of the list
 	rows        []Row
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
-	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@" while a status page sends a name; else ""
+	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@", "#" or "%" while a status page sends a name; else ""
 	closing     string            // the item x asks to close; else ""
 	inspect     BayClose          // the bay InspectBay is about
 	bayClose    BayClose          // the bay x or X asks to close; its Ref is "" when none
@@ -127,6 +127,7 @@ type Sidebar struct {
 	missing    map[string]bool                 // the bays, as dock/bay, that do not exist
 	waiting    map[string]bool                 // the bays, as dock/bay, whose agent waits for the person
 	panes      map[string][]PaneFacts          // the agent panes of each bay, as dock/bay
+	busy       map[string]bool                 // the bays, as dock/bay, with an agent in the middle of a turn
 	states     map[string]string               // for each bay, as dock/bay, that has one, its lifecycle state word
 	reviews    map[string][]reviewLine         // the review lines for each bay, as dock/bay
 	ages       map[string]int                  // for each item that shows an age, its level
@@ -384,6 +385,17 @@ func (s *Sidebar) SetWaiting(waiting map[string]bool) bool {
 	return true
 }
 
+// SetBusy tells the list which bays, as dock/bay, have an agent in the
+// middle of a turn, and reports whether that changed anything.
+func (s *Sidebar) SetBusy(busy map[string]bool) bool {
+	if maps.Equal(s.busy, busy) {
+		return false
+	}
+	s.busy = busy
+	s.rebuild()
+	return true
+}
+
 // SetPanes tells the list what is known about the agent panes of each
 // bay, keyed by dock/bay. It reports whether that changed anything.
 func (s *Sidebar) SetPanes(panes map[string][]PaneFacts) bool {
@@ -431,7 +443,7 @@ func (s *Sidebar) SetAges(ages map[string]int) bool {
 
 // Facts returns what the list knows about the bays.
 func (s *Sidebar) Facts() Facts {
-	return Facts{States: s.states, Waiting: s.waiting, Missing: s.missing, Blocks: s.blocks, Panes: s.panes}
+	return Facts{States: s.states, Waiting: s.waiting, Busy: s.busy, Missing: s.missing, Blocks: s.blocks, Panes: s.panes}
 }
 
 // SetItems replaces the items. The cursor stays on the row it was on when
@@ -790,7 +802,8 @@ func (s *Sidebar) ReturnTo(key string) bool {
 	return true
 }
 
-// did records the row the right side is asked to show.
+// did does what every action shares, and drops a show the row cannot
+// give.
 func (s *Sidebar) did(action Action) Action {
 	// Once the cursor has left the desk's row, ! no longer has a row to
 	// return to.
@@ -803,11 +816,37 @@ func (s *Sidebar) did(action Action) Action {
 	if row := s.Current(); (action == Show || action == ShowAndFocus) && (row.HotHead || row.More) {
 		return None
 	}
+	// The person chose the cursor's row, so the cursor stays on it.
 	if action == Show || action == ShowAndFocus {
-		s.showing, s.moved = s.Shown().Name, false
+		s.moved = false
 	}
 	return action
 }
+
+// Showed records that the right side now shows the row Shown returns. The
+// caller calls it once the right side has changed, so the list knows only
+// what the right side shows, not what it was asked to show.
+func (s *Sidebar) Showed() {
+	s.showing, s.moved = s.Shown().Name, false
+}
+
+// ShowsOther returns the name of the row the right side shows when that is
+// not the row the cursor is on, and "" when the two agree. The hotlist's
+// own row and its "+N more" row show nothing of their own, so the right
+// side does not disagree with them.
+func (s *Sidebar) ShowsOther() string {
+	if s.showing == "" || len(s.rows) == 0 {
+		return ""
+	}
+	if row := s.Current(); row.HotHead || row.More || s.Shown().Name == s.showing {
+		return ""
+	}
+	return s.showing
+}
+
+// Showing returns the name of the row the right side shows, and "" before
+// any row is shown.
+func (s *Sidebar) Showing() string { return s.showing }
 
 // Collapsed reports whether the last Render drew the sidebar collapsed.
 func (s *Sidebar) Collapsed() bool { return s.width > 0 && s.width < CollapsedBelow }
@@ -873,6 +912,9 @@ const (
 	// Window asks the caller to show the current row's window in place
 	// of its status page, and to move the keyboard there.
 	Window
+	// StatusOf asks the caller to show the current row's status page in place
+	// of its window.
+	StatusOf
 	// Collapse asks the caller to shrink the sidebar to CollapsedWidth.
 	Collapse
 	// Expand asks the caller to give the sidebar the width FullWidth.
@@ -1192,16 +1234,20 @@ func (s *Sidebar) key(key string) Action {
 		return None
 	}
 	// A status page asks the list to go to an item and show its window:
-	// it sends F12, @, the item's name and Enter. With % in place of @,
-	// the list goes to the item's own row and starts closing it, as x does.
-	if s.pending == "@" || s.pending == "%" {
+	// it sends F12, @, the item's name and Enter. With # in place of @, the
+	// list shows the item's status page. With %, the list goes to the
+	// item's own row and starts closing it, as x does.
+	if s.pending == "@" || s.pending == "#" || s.pending == "%" {
 		switch {
 		case key == "enter":
-			name, closing := s.target, s.pending == "%"
+			name, pending := s.target, s.pending
 			s.pending, s.target = "", ""
 			if s.jump("go to", name) == Show {
-				if closing {
+				switch pending {
+				case "%":
 					return s.startClose(false)
+				case "#":
+					return StatusOf
 				}
 				// The window of an item with more than one bay is on
 				// the row of its first bay.
@@ -1217,7 +1263,7 @@ func (s *Sidebar) key(key string) Action {
 		}
 		return None
 	}
-	if s.command && (key == "@" || key == "%") {
+	if s.command && (key == "@" || key == "#" || key == "%") {
 		// A line being typed or a question asked in the list is given up.
 		s.command, s.pending, s.target, s.second = false, key, "", nil
 		s.dropping, s.following, s.closing = false, "", ""
@@ -2466,8 +2512,12 @@ func (s *Sidebar) foot(width int) []Span {
 }
 
 // titleLine draws the title of the item or area under the cursor, with the
-// text of the search highlighted. It is empty on the desk's row.
+// text of the search highlighted. It is empty on the desk's row. While the
+// right side shows another row, it names that row in place of the title.
 func (s *Sidebar) titleLine(width int) []Span {
+	if other := s.ShowsOther(); other != "" {
+		return clipSpans([]Span{{"right side shows ", "blocking"}, {other, "heading"}}, width)
+	}
 	row := s.rows[s.cursor]
 	if row.Desk {
 		return nil
@@ -2767,7 +2817,7 @@ func MarkLegend() []Line {
 	}
 	return []Line{
 		item(MarkNeedsYou, "needs you: a question, a trial, a session"),
-		item(MarkWorking, "an agent is working"),
+		item(MarkWorking, "an agent is busy, whatever the bay's state"),
 		item(MarkOutside, "waits on something outside, such as a hold"),
 		item(MarkLanding, "done and landing: its PR is open or merged"),
 		item(MarkIdle, "idle: nothing is moving and nothing is asked"),

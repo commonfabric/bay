@@ -1393,6 +1393,12 @@ ignores, branches other than a bay's own that are on no remote, commits
 in submodules, files stored with Git LFS, or work done after the last
 copy.
 
+Making a copy holds bay's lock until docket's folder is copied too, because
+a bay's file can be in the folder of its docket item. Docket's lock is held
+while docket's folder is copied. Putting a copy back holds both locks until
+the files are in place. A bay or docket command that changes something waits
+for its lock.
+
 ## Agent integration
 
 ### Bay awareness
@@ -1873,9 +1879,9 @@ session:
   | Mark | Meaning | What sets it |
   |------|---------|--------------|
   | orange `▶` | Needs you | A question or a trial waits. Or, on an item with no hold: a bay's session set its lifecycle state to `judging` or `trying`, a bay's session stopped and waits for input (bay marks its pane or window as waiting, or it rang the terminal bell), or a Claude session in a bay is out of quota (its conversation ends in Claude's notice that the login hit a usage limit, and the limit has not reset yet) |
-  | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
+  | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or a Claude Code session in one of a bay's windows is in the middle of a turn, whatever the bay's lifecycle state; or the item's first bay has set no lifecycle state and docket's work state is `running` |
   | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` or `review` |
-  | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
+  | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done`, and no agent in its bays is in the middle of a turn |
   | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
   | dim `▷` | No bay | Nobody has started it: yours to start |
   | dim `⊡` | Closing | The item is closed and a bay of it is left; the reason follows the name |
@@ -1884,7 +1890,10 @@ session:
   Only `▶` is drawn in a strong colour, so that the rows that need you
   stand out. The lifecycle states are the ones a bay's session sets with `bay state`.
   A session that never sets one still gets a mark from docket's work state,
-  holds and questions; it cannot get `✓`. The list checks every two
+  holds and questions; it cannot get `✓`. Whether an agent is in the
+  middle of a turn comes from the record Claude Code keeps for each running
+  session (`~/.claude*/sessions/<pid>.json`); agents other than Claude Code
+  are not seen this way. The list checks every two
   seconds. Showing a bay's window clears bay's waiting mark as selecting
   its tab in the dock does; while the agent's prompt is still on screen,
   bay marks it again.
@@ -2009,6 +2018,25 @@ session:
   shows its status page.
   When `B` lists the one bay of an item and the cursor is on the item, the
   bay's row is shaded grey: it is the row that the right side shows.
+- The right side always shows the cursor's row, except at these times:
+  while you type a filter or a search, for a moment while keys you hold
+  move the cursor, when the row it shows leaves the list (as when the
+  item closes), and when a show fails. Then the line above the foot
+  reads `right side shows` and the name of the row it shows, in place of
+  the cursor row's title, and that row is shaded grey when it is in
+  sight. Move to a row, or press `Enter`, to show it.
+  When the window the right side shows closes, or another window takes
+  its place, the list shows the row again within two seconds: the new
+  window of its bay, or else its status page. A message at the bottom
+  says so.
+  When the list starts again, it shows the row it showed before. When
+  that row cannot be found, the right side asks you to choose an item.
+  The right side shows a bay's window only when one of the window's panes
+  is a pane bay made for that bay, by the mark bay leaves on each pane it
+  makes. After tmux restarts, it gives the old window numbers to new
+  windows, so a window number in bay's record can name another bay's
+  window. The right side then shows the item's status page, and a message
+  says that the bay has no window.
   The hotlist is a section of the list with a row of its own, `⌄ hotlist`,
   which is first below the desk unless you move it. Under that row come
   the rows you pinned with `*`, numbered, and then up to three reminders:
@@ -2083,9 +2111,13 @@ The page of an item has, from the top:
   keys that answer it. A question asked with options shows the options
   docket stored for it, and says when a restate changed them. A question that leaves out a part `docket ask`
   wants is shown as it was asked, with a line that says what it lacks. The
-  questions that stop all work come first, then the oldest first. Every
-  open question is shown whole here, however many there are, and each
-  takes the keys that act on it;
+  questions that stop all work come first. Then come the major questions,
+  then the normal ones, each the oldest first. A question's weight is set
+  with `docket ask --weight major|normal|minor` and changed with
+  `docket weigh`; the first line of a major or minor question says so
+  (`question, major`). Every open question that is not minor is shown
+  whole here, however many there are, and each takes the keys that act
+  on it. A line counts the minor questions, which are further down;
 - **Acknowledge**: each major decision made without you, with what was
   decided, why, and the keys that let it stand or reverse it; then a line
   that counts the others. A decision is major when its session recorded
@@ -2096,6 +2128,11 @@ The page of an item has, from the top:
   prints it, and the page counts them (`3 minor, recorded and not shown
   here`);
 - **Try**: each open trial, with its steps and its keys;
+- **Can wait**: each minor question, whole, with its keys. A minor
+  question is one whose session has a confident recommendation that is
+  cheap to reverse, and goes on working with it; the answer only
+  overrides it. A minor question that stops all work stays under
+  "Decide". The heading is left out when there are none;
 - **In progress**: each of the item's bays with its lifecycle mark, the
   word and its meaning, and what the item waits on. A bay with several
   agent panes has a line for each: its state, and whether its agent
@@ -2162,7 +2199,8 @@ Keys on a status page:
 | `l` | On an item under Review: keep it; it is due again in 28 days (`docket keep`). An idea kept twice is then recommended for dropping |
 | `x` | On an item under Review: type why, and drop it (`docket drop`), which closes it as dropped. An item with bays, as paused work often has, is closed in the list instead, as `x` there does, and the keyboard moves to the list: the list names its bays and what closing them loses, and `D` keeps them |
 | `y` | On an item under Review with a recommendation: do what it recommends. A recommendation to drop an item with bays goes to the list, as `x` does |
-| `Enter` | Go to the entry's item in the list and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
+| `Enter` | On an entry of another item, as on an area's page or the desk's, go to that item in the list and show its status page, where all of its questions are; `''` comes back. On an entry of the page's own item, go to the item and show its window. On an alert, go to the item that owns the fix. With no entry, go to the page's own item |
+| `''` | Go back to the row the last jump left, and show its page or window, as `''` does in the list |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
@@ -2306,10 +2344,12 @@ that window's dock whichever session shows it.
 
 tmux's prefix key works on the right side too, with your own prefix
 bindings, except those that act on a session or a client: detaching,
-switching or choosing sessions, renaming the session, and making or
-moving windows. Those would act on the view's own sessions, so on the
-right side they show a message instead. The view copies your prefix keys
-each time `bay docket view` starts.
+switching or choosing sessions, renaming the session, making or moving
+windows, and going to another window (`n`, `p`, `l` and the digits in
+tmux's own bindings). Those would act on the view's own sessions, or show
+a window other than the row's, so on the right side they show a message
+instead. The view copies your prefix keys each time `bay docket view`
+starts.
 
 The mouse works on the right side as in any tmux pane, with your own mouse
 bindings: a click selects the pane under it, and drags and the wheel act as
@@ -3133,7 +3173,14 @@ It stops at any difference and keeps the files. Then it renames each
 file to `<name>.migrated` and leaves in its place a short notice that is
 not JSON. An older bay program stops at that notice with a parse error,
 and writes nothing. `bay doctor` says where the record is, why it has
-not moved yet, and any file or field that does not match the schema.
+not moved yet, and any file or field that does not match the schema. It
+also lists the running bay programs that are not this build.
+
+A later version of bay will keep the file of each bay that works on a
+docket item in that item's folder, as
+`~/.local/share/docket/items/<item id>/tabs/<dock>-<bay id>.json`, and the
+item's closed bays in `closed.json` beside it. This version reads and writes
+a record in either form. It does not move the files.
 
 Each copy in `~/.local/share/bay/backups/` is still the whole record in
 the form of `manifest.json`.

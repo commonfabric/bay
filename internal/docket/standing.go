@@ -83,6 +83,7 @@ func (m Mark) Meaning() string {
 type Facts struct {
 	States  map[string]string               // the lifecycle state word the bay's session set
 	Waiting map[string]bool                 // the bay's session has stopped and waits for input
+	Busy    map[string]bool                 // an agent in one of the bay's windows is in the middle of a turn
 	Missing map[string]bool                 // the bay no longer exists
 	Blocks  map[string]*manifest.CloseBlock // why bay could not close the bay
 	Windows map[string]bool                 // bays that have a window
@@ -94,6 +95,7 @@ type PaneFacts struct {
 	Name    string // the pane's name in its bay
 	State   string // the lifecycle state word its agent set
 	Waiting bool   // its agent stopped and waits for input
+	Busy    bool   // its agent is in the middle of a turn
 	// OutOfQuota says, when its agent's login has hit a usage limit, until
 	// when, such as "until Nov 6 at 2am (weekly limit)". Empty otherwise.
 	OutOfQuota string
@@ -167,6 +169,43 @@ func sessionInPane(ref, session, pane string) string {
 		return session + "/" + pane
 	}
 	return "the session in pane " + pane
+}
+
+// paneBusy says whether an agent pane among panes is in the middle of a
+// turn.
+func paneBusy(panes []PaneFacts) bool {
+	return slices.ContainsFunc(panes, func(p PaneFacts) bool { return p.Busy })
+}
+
+// busyWhy says, when an agent in the bay ref is in the middle of a turn,
+// which agent, and the lifecycle state it last set: "its agent is in the
+// middle of a turn; the bay's state is 🦚 looking after an open PR". The
+// bay is named when named is set. When the bay has several agent panes and
+// one of them is busy, the words name that pane and give its state.
+func busyWhy(ref string, named bool, f Facts) (string, bool) {
+	if !f.Busy[ref] && !paneBusy(f.Panes[ref]) {
+		return "", false
+	}
+	who, state, of := "its agent", f.States[ref], "the bay's"
+	if named {
+		who = "the agent in " + ref
+	}
+	if f.paneNamed(ref) {
+		for _, p := range f.Panes[ref] {
+			if p.Busy {
+				who, state, of = "the agent in pane "+p.Name, p.State, "the pane's"
+				if named {
+					who = "the agent in " + ref + "/" + p.Name
+				}
+				break
+			}
+		}
+	}
+	why := who + " is in the middle of a turn"
+	if state != "" {
+		why += "; " + of + " state is " + stateMeaning(state)
+	}
+	return why, true
 }
 
 // workingPane is the agent pane whose state is the bay's, when the bay's
@@ -272,8 +311,9 @@ var lifecycle = func() map[string]Mark {
 //     input, or a bay with an agent out of quota. When a bay has several
 //     agent panes, the words name the pane.
 //  4. An agent is working: a bay is building, answering or fixing main;
-//     or the primary bay has set no lifecycle state and docket's work
-//     state is running.
+//     an agent in one of the item's bays is in the middle of a turn,
+//     whatever its bay's lifecycle state; or the primary bay has set no
+//     lifecycle state and docket's work state is running.
 //  5. Waits on something outside: the item's work state is held, or its
 //     primary bay is stacked on unmerged work or waits for its area to
 //     review and merge it.
@@ -361,6 +401,12 @@ func Stand(item Item, f Facts) Standing {
 			return s
 		}
 	}
+	for _, ref := range bays {
+		if why, busy := busyWhy(ref, len(bays) > 1, f); busy {
+			s.Mark, s.Why = MarkWorking, why
+			return s
+		}
+	}
 	if primary == "" && item.Work == "running" {
 		s.Mark = MarkWorking
 		return s
@@ -392,7 +438,9 @@ func Stand(item Item, f Facts) Standing {
 //  1. Needs you: an open question or trial the bay asked, a lifecycle
 //     state that waits for the person, a session that has stopped and
 //     waits for input, or an agent out of quota.
-//  2. An agent is working: the bay is building, answering or fixing main.
+//  2. An agent is working: the bay is building, answering or fixing main,
+//     or an agent in the bay is in the middle of a turn, whatever the
+//     bay's lifecycle state.
 //  3. Waits on something outside: the bay is stacked on unmerged work or
 //     waits for its area to review and merge it.
 //  4. Done and landing: the bay looks after an open PR, watches CI, has
@@ -429,6 +477,10 @@ func StandBay(item Item, ref string, f Facts) Standing {
 		return s
 	}
 	state := f.States[ref]
+	if why, busy := busyWhy(ref, false, f); busy && lifecycle[state] != MarkWorking {
+		s.Mark, s.Why = MarkWorking, why
+		return s
+	}
 	switch mark := lifecycle[state]; mark {
 	case MarkWorking, MarkOutside, MarkLanding:
 		s.Mark, s.Why = mark, stateMeaning(state)

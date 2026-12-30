@@ -64,6 +64,22 @@ func TestStandNamesThePane(t *testing.T) {
 			Facts{States: map[string]string{"bay/b1": "building"},
 				Panes: panes(PaneFacts{Name: "agent", State: "pr"}, PaneFacts{Name: "review", State: "building"})},
 			MarkWorking, "an agent is working: 🧱 building, in pane review"},
+		{"a busy pane of two, the other in a PR", Item{Work: "running", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "pr"}, Busy: map[string]bool{"bay/b1": true},
+				Panes: panes(PaneFacts{Name: "agent", State: "pr"}, PaneFacts{Name: "review", Busy: true})},
+			MarkWorking, "an agent is working: the agent in pane review is in the middle of a turn"},
+		{"a busy pane of two in a PR", Item{Work: "running", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "pr"}, Busy: map[string]bool{"bay/b1": true},
+				Panes: panes(PaneFacts{Name: "agent", State: "pr", Busy: true}, PaneFacts{Name: "review"})},
+			MarkWorking, "an agent is working: the agent in pane agent is in the middle of a turn; the pane's state is 🦚 looking after an open PR"},
+		{"a busy pane of one of two bays", Item{Work: "running", Sites: two},
+			Facts{States: map[string]string{"bay/b1": "pr"}, Busy: map[string]bool{"bay/b1": true},
+				Panes: panes(PaneFacts{Name: "agent", State: "pr"}, PaneFacts{Name: "review", Busy: true})},
+			MarkWorking, "an agent is working: the agent in bay/b1/review is in the middle of a turn"},
+		{"a busy window that is no agent pane", Item{Work: "running", Sites: bay},
+			Facts{States: map[string]string{"bay/b1": "pr"}, Busy: map[string]bool{"bay/b1": true},
+				Panes: panes(PaneFacts{Name: "agent", State: "pr"}, PaneFacts{Name: "review"})},
+			MarkWorking, "an agent is working: its agent is in the middle of a turn; the bay's state is 🦚 looking after an open PR"},
 		{"working, in the only agent pane", Item{Work: "running", Sites: bay},
 			Facts{States: map[string]string{"bay/b1": "building"}, Panes: panes(PaneFacts{Name: "agent", State: "building"})},
 			MarkWorking, "an agent is working: 🧱 building"},
@@ -97,6 +113,16 @@ func TestStatusPageNamesThePanes(t *testing.T) {
 	if text := pageText(page); !strings.Contains(text, want) {
 		t.Errorf("the page lacks:\n%s\npage:\n%s", want, text)
 	}
+
+	// A busy pane says so on its own line, and the bay's line does not.
+	src.Facts.Busy = map[string]bool{"loom/b7": true}
+	src.Facts.Panes = map[string][]PaneFacts{"loom/b7": {{Name: "agent", State: "pr"}, {Name: "review", Busy: true}}}
+	page, _ = StatusPage(src, "restart", 200)
+	if text := pageText(page); strings.Contains(text, "looking after an open PR; its agent is in the middle of a turn") ||
+		!strings.Contains(text, "     loom/b7/review: its agent has set no state; in the middle of a turn\n") {
+		t.Errorf("a busy pane:\n%s", text)
+	}
+	src.Facts.Busy = nil
 
 	// A bell that no pane is known to have rung is said of the bay.
 	src.Facts.Panes = map[string][]PaneFacts{"loom/b7": {{Name: "agent"}, {Name: "review"}}}

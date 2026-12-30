@@ -244,9 +244,10 @@ func (b *pageBuilder) ages(items []Item) {
 }
 
 // bays adds a line for each of the item's bays: its lifecycle mark, word
-// and meaning, and whether its session waits for input. When the bay has
-// several agent panes, a line follows for each, and the bay's line says
-// its session waits only when no pane's line does.
+// and meaning, whether its session waits for input, and whether its agent
+// is in the middle of a turn. When the bay has several agent panes, a line
+// follows for each, and the bay's line says its session waits, or its
+// agent is in a turn, only when no pane's line does.
 func (b *pageBuilder) bays(item Item) bool {
 	refs := item.BayRefs()
 	for _, ref := range refs {
@@ -267,6 +268,9 @@ func (b *pageBuilder) bays(item Item) bool {
 		case b.src.Facts.Waiting[ref] && !(b.src.Facts.paneNamed(ref) && paneWaits(panes)):
 			text += "; its session stopped and waits for input"
 		}
+		if b.src.Facts.Busy[ref] && !(b.src.Facts.paneNamed(ref) && paneBusy(panes)) {
+			text += "; its agent is in the middle of a turn"
+		}
 		if block := b.src.Facts.Blocks[ref]; block != nil && item.Status != "closed" {
 			text += "; bay could not close it: " + block.Short()
 			if block.Detail != "" {
@@ -284,8 +288,8 @@ func (b *pageBuilder) bays(item Item) bool {
 }
 
 // paneLine says in one line where one agent pane of a bay stands: its
-// lifecycle state, and whether its agent waits for input or is out of
-// quota.
+// lifecycle state, whether its agent waits for input or is out of quota,
+// and whether it is in the middle of a turn.
 func paneLine(ref string, p PaneFacts) string {
 	var parts []string
 	if p.State == "" {
@@ -299,6 +303,9 @@ func paneLine(ref string, p PaneFacts) string {
 		parts = append(parts, "out of quota "+p.OutOfQuota)
 	case p.Waiting:
 		parts = append(parts, "stopped and waits for input")
+	}
+	if p.Busy {
+		parts = append(parts, "in the middle of a turn")
 	}
 	return ref + "/" + p.Name + ": " + strings.Join(parts, "; ")
 }
@@ -487,11 +494,18 @@ func urgency(q Question) int {
 	return 2
 }
 
-// inOrder sorts entries by urgency, then the oldest first. Entries that
-// tie keep the order they are given in, which is the order of the tree.
+// weightRank orders entries of one kind by weight: major, normal, minor.
+var weightRank = map[string]int{"major": 0, "normal": 1, "minor": 2}
+
+// inOrder sorts entries by urgency, then by weight, then the oldest
+// first. Entries that tie keep the order they are given in, which is the
+// order of the tree.
 func inOrder(list []raised) {
 	sort.SliceStable(list, func(i, j int) bool {
 		if a, b := urgency(list[i].q), urgency(list[j].q); a != b {
+			return a < b
+		}
+		if a, b := weightRank[list[i].q.WeightOf()], weightRank[list[j].q.WeightOf()]; a != b {
 			return a < b
 		}
 		return addedAt(list[i].q).Before(addedAt(list[j].q))
@@ -558,8 +572,8 @@ func (b *pageBuilder) header(r raised) {
 	item, q := r.item, r.q
 	label := item.Name + " " + q.ID
 	kind := kindLabel(q.KindOf())
-	if q.Major() {
-		kind += ", major"
+	if weight := q.WeightOf(); weight != "normal" {
+		kind += ", " + weight
 	}
 	parts := []string{kind}
 	if ago := b.ago(q.Added); ago != "" {
@@ -681,15 +695,39 @@ func (b *pageBuilder) body(r raised) {
 	}
 }
 
-// decide adds the "Decide" section: each open question whole, with its
-// keys, those that stop all work first and then the oldest first.
+// decide adds the "Decide" section: each open question that is not minor
+// whole, with its keys, in the order inOrder gives, and a line that
+// counts the minor questions, which canWait shows further down.
 func (b *pageBuilder) decide(questions []raised) {
 	b.heading("Decide")
-	if len(questions) == 0 {
+	var minor int
+	for _, r := range questions {
+		if r.q.CanWait() {
+			minor++
+			continue
+		}
+		b.header(r)
+		b.whole(r)
+	}
+	switch {
+	case minor == len(questions) && minor == 0:
 		b.text("dim", "No question waits for you.")
+	case minor == len(questions):
+		b.text("dim", fmt.Sprintf("No question waits for you. Further down, under \"Can wait\": %s.",
+			count(minor, "minor question")))
+	case minor > 0:
+		b.text("dim", fmt.Sprintf("Further down, under \"Can wait\": %s.", count(minor, "minor question")))
+	}
+}
+
+// canWait adds, further down the page, the minor questions: those whose
+// answer would only override a recommendation the work goes on with.
+func (b *pageBuilder) canWait(minor []raised) {
+	if len(minor) == 0 {
 		return
 	}
-	for _, r := range questions {
+	b.heading("Can wait")
+	for _, r := range minor {
 		b.header(r)
 		b.whole(r)
 	}
@@ -830,6 +868,7 @@ func (b *pageBuilder) item(item Item, state, history string) {
 	b.decide(only(open, isKind(KindQuestion)))
 	b.acknowledge(item, major, len(normal), 0)
 	b.try(only(open, isKind(KindTrial)))
+	b.canWait(only(open, Question.CanWait))
 	b.later(normal)
 	if cut {
 		b.heading("State, whole")
@@ -1107,6 +1146,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	}
 
 	b.review(area)
+	b.canWait(only(open, Question.CanWait))
 	b.later(normal)
 	if cut {
 		b.heading("State, whole")
