@@ -697,7 +697,7 @@ recreate, not a normal cleanup command.
 
 **Orphan auto-close (with grace window).** When a bay's last
 surface goes away — via sync-detected tmux kill or via
-`bay sf close` (no `--force`) on the last surface — bay schedules
+`bay sf close` (no `--force`) at a terminal on the last surface — bay schedules
 the bay for auto-close after a 60-second grace window
 (`Bay.PendingCloseAt` in the manifest). The user (or an
 agent) can cancel by re-adding a surface; `SurfaceAdd` clears
@@ -748,7 +748,8 @@ session. That refusal goes by the environment and is not a guarantee: do
 not work around it; ask the owner. `--keep-bays` keeps the bays.
 
 Direct `bay close <id>`, `--done`, `--clean`, `--all`, and
-`bay sf close --force` close immediately (no grace).
+`bay sf close --force` close immediately (no grace). So does `Option+w` on the
+last surface, after its second press, when nothing would be lost.
 
 **Undo-close interaction.** `bay sf close` (and `Option+w`) and
 sync-discovered tmux pane exits push a surface entry onto the dock's

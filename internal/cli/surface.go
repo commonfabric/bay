@@ -160,7 +160,7 @@ func newSurfaceCloseCmd() *cobra.Command {
   bay sf rm shell-2                 same thing with the rm alias
 
 When invoked non-interactively, as from the Option+w tmux keybinding,
-closing the last surface in a bay requires a quick second close
+closing the last surface in a bay closes the bay, and requires a second close
 attempt. Interactive command-line invocations close the last surface on
 the first command.
 
@@ -257,15 +257,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 				}
 			}
 		case len(bay.Surfaces) == 1 && shouldConfirmLastSurfaceClose():
-			if msg, err := lastSurfaceCloseRefusal(eng, dockName, bay); err != nil {
-				return err
-			} else if msg != "" {
-				notifyFor(eng, msg, 5000)
-				return nil
-			}
-			if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bayName) {
-				return nil
-			}
+			return closeLastPane(eng, dockName, bay)
 		case s.Type == manifest.SurfaceTypeAgent:
 			if !confirmAgentClose(s.Name) {
 				fmt.Fprintln(os.Stderr, "not closing.")
@@ -275,6 +267,38 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 	}
 
 	return showNotOwner(eng, eng.SurfaceClose(dockName, bayName, sName, closeForce))
+}
+
+// closeLastPane closes the only pane of a bay for a key, such as Option+w. A
+// bay does not outlive its last pane, so the second press closes the bay. A
+// bay that holds something to lose is kept, and the message says so.
+func closeLastPane(eng *engine.Engine, dockName string, bay *manifest.Bay) error {
+	if bay.Type == manifest.BayTypeWorktree {
+		// The look can take a second or more. What follows it replaces this.
+		_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("looking at what closing %q would lose ...", engine.BayCompactLabel(bay))), int((tapProbe+time.Second)/time.Millisecond))
+	}
+	if msg, err := lastSurfaceCloseRefusal(eng, dockName, bay); err != nil {
+		return err
+	} else if msg != "" {
+		notifyFor(eng, msg, 5000)
+		return nil
+	}
+	if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bay.ID) {
+		return nil
+	}
+	_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("closing %q", engine.BayCompactLabel(bay))), 5000)
+	tellViewClosing(dockName + "/" + bay.ID)
+	err := eng.BayClose(dockName, bay.ID, false)
+	if err == nil || errors.Is(err, engine.ErrBayClosedMeanwhile) {
+		return nil
+	}
+	tellViewClosing("")
+	var refused *engine.NotOwnerError
+	if errors.As(err, &refused) {
+		return showNotOwner(eng, err)
+	}
+	notifyFor(eng, err.Error(), 5000)
+	return nil
 }
 
 func lastSurfaceCloseRefusal(eng *engine.Engine, dockName string, bay *manifest.Bay) (string, error) {

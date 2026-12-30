@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -170,7 +171,7 @@ func TestRunSurfaceClose_LastSurface_DirtyShowsRefusalInsteadOfDoubleTap(t *test
 	if len(*agent) != 0 {
 		t.Errorf("agent prompt should not fire for shell surface, got %v", *agent)
 	}
-	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept: closing it loses 1 uncommitted file (file1)") {
+	if msgs := mockTmux.DisplayMessages(); len(msgs) != 2 || !strings.HasPrefix(msgs[0], "looking at") || !strings.Contains(msgs[1], "bay kept: closing it loses 1 uncommitted file (file1)") {
 		t.Fatalf("expected dirty refusal toast, got %v", msgs)
 	}
 
@@ -209,7 +210,7 @@ func TestRunSurfaceClose_LastSurface_UnpushedShowsRefusalInsteadOfDoubleTap(t *t
 	if len(*agent) != 0 {
 		t.Errorf("agent prompt should not fire for shell surface, got %v", *agent)
 	}
-	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept: closing it loses 1 commit") {
+	if msgs := mockTmux.DisplayMessages(); len(msgs) != 2 || !strings.HasPrefix(msgs[0], "looking at") || !strings.Contains(msgs[1], "bay kept: closing it loses 1 commit") {
 		t.Fatalf("expected unlanded refusal toast, got %v", msgs)
 	}
 
@@ -222,18 +223,60 @@ func TestRunSurfaceClose_LastSurface_UnpushedShowsRefusalInsteadOfDoubleTap(t *t
 func TestRunSurfaceClose_LastSurface_NonInteractiveAcceptedCloses(t *testing.T) {
 	withConfirmStubs(t, func(string) bool { return true }, nil)
 
-	eng, _, _, _ := testNavEngine(t)
-	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+	eng, _, mockGit, _ := testNavEngine(t)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
 		t.Fatalf("BayNew: %v", err)
 	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	was := tellViewClosing
+	t.Cleanup(func() { tellViewClosing = was })
+	var told []string
+	tellViewClosing = func(ref string) { told = append(told, ref) }
 
 	if err := runSurfaceClose(eng, []string{"b1001:shell"}, "", "", false); err != nil {
 		t.Fatalf("runSurfaceClose: %v", err)
 	}
 
-	bay, _ := eng.BayShow("labs", "b1001")
-	if len(bay.Surfaces) != 0 {
-		t.Errorf("accepted confirmation should close surface, got %d surfaces", len(bay.Surfaces))
+	// The bay closes with its last pane, and the docket view hears of it
+	// first.
+	if _, err := eng.BayShow("labs", "b1001"); err == nil || len(mockGit.RemovedWorktrees()) != 1 {
+		t.Errorf("the bay is still open: %v, removed %v", err, mockGit.RemovedWorktrees())
+	}
+	if !slices.Equal(told, []string{"labs/b1001"}) {
+		t.Errorf("the view was told %q", told)
+	}
+}
+
+// A file written between the two presses keeps the bay, and its tab is shown
+// again.
+func TestRunSurfaceClose_LastSurface_ChangedBetweenThePresses(t *testing.T) {
+	eng, mockTmux, mockGit, _ := testNavEngine(t)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatalf("BayNew: %v", err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	withConfirmStubs(t, func(string) bool { mockGit.SetDirty(bay.Path, true); return true }, nil)
+	was := tellViewClosing
+	t.Cleanup(func() { tellViewClosing = was })
+	var told []string
+	tellViewClosing = func(ref string) { told = append(told, ref) }
+	if err := runSurfaceClose(eng, []string{"b1001:shell"}, "", "", false); err != nil {
+		t.Fatalf("runSurfaceClose: %v", err)
+	}
+	if got, err := eng.BayShow("labs", "b1001"); err != nil || len(got.Surfaces) != 1 {
+		t.Errorf("the bay is %+v, %v", got, err)
+	}
+	if !slices.Equal(told, []string{"labs/b1001", ""}) {
+		t.Errorf("the view was told %q", told)
+	}
+	if msgs := mockTmux.DisplayMessages(); !strings.Contains(msgs[len(msgs)-1], "uncommitted file") {
+		t.Errorf("messages %q", msgs)
 	}
 }
 

@@ -589,7 +589,7 @@ preview what would be closed.
 ### Orphan cleanup
 
 If a bay's last pane disappears — via tmux-native kill
-(`Ctrl-B x`, process exit), or via `Option+w`/`bay sf close` (no
+(`Ctrl-B x`, process exit), or via `bay sf close` at a terminal (no
 `--force`) — bay schedules the bay for auto-close after a
 60-second grace window. You can rescue it during that window by
 adding a surface back (`bay sf new --bay <id>`); the pending close
@@ -772,8 +772,11 @@ those are explicit user actions and close immediately.
 Closing the only surface in a bay from a non-interactive
 invocation, such as the `Option+w` keybinding, requires a second close
 attempt to keep a stray keypress from tearing down the visible pane.
-The first attempt flashes a status-line message ("press again to close
-last surface in …") and leaves the surface intact; the message stays
+The second attempt closes the bay with its pane, as a bay does not outlive
+its last pane. A worktree that holds something to lose is kept, and the
+message says what it holds; `Option+W` asks whether to close it anyway.
+The first attempt flashes a status-line message ("press again to close …:
+this is its last pane") and leaves the surface intact; the message stays
 on screen for as long as the second tap is accepted, 4 seconds, so when it
 disappears the confirmation window has expired. A second `Option+w`
 while the message is still up proceeds normally. Interactive
@@ -2233,8 +2236,11 @@ session:
   waits for you. A click on a tab shows it, and `Option+h` and `Option+l` go to
   the previous and the next tab. When the tab shown closes, as with
   `Option+W`, the right side shows the tab after it, or the one before it
-  when it was the last. With `Option+W` it does so when the close begins; a
-  tab that is kept after all is shown again. When the row is too narrow, the
+  when it was the last. `Option+w` on a tab's only pane
+  closes the tab too. With both keys the right side changes when the close
+  begins; a tab that is kept after all is shown again. A tab whose last
+  pane ended by itself stays until bay closes its bay. It shows the item's
+  status page, and `Option+h`, `Option+l` and `Option+W` work on it. When the row is too narrow, the
   branch goes first, then the names of the other tabs are cut short, and
   then `‹` and `›` say that there are more tabs on that side. The header is
   brought up to date every two seconds.
@@ -2872,7 +2878,7 @@ prefix required — just press the key combo directly.
 
 | Key | Action |
 |-----|--------|
-| `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
+| `Option+w` | Close current pane/surface (press twice when it is the last one in a bay, which closes the bay) |
 | `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
 | `Option+z` | Restore the most recently closed surface or bay (undo-close) |
 | `Option+/` | Flash current bay (label — first line of description — branch — PR#N) |

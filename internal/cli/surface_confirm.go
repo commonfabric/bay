@@ -110,7 +110,7 @@ func since(when, now time.Time) time.Duration {
 // Package-level var so tests can substitute a deterministic implementation.
 var confirmLastSurfaceClose = func(flash flashFunc, dockName, bayName string) bool {
 	return tapConfirmed(bayPaths().CloseConfirm, flash, dockName, bayName, func() string {
-		return fmt.Sprintf("press again to close last surface in %q", bayName)
+		return fmt.Sprintf("press again to close %q: this is its last pane", bayName)
 	})
 }
 
