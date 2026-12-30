@@ -407,6 +407,52 @@ func TestAStatusPageAsksTheListToGoToAnItemsWindow(t *testing.T) {
 	}
 }
 
+func TestAStatusPageAsksTheListToGoToAnItemsStatusPageAndBack(t *testing.T) {
+	s := NewSidebar(tree())
+	from := s.Current().Name
+	// With # in place of @, the list shows the item's status page. The
+	// cursor stays on the item's own row, though it has two bays.
+	for _, key := range []string{"f12", "#", "s", "i", "d", "e", "b", "a", "r"} {
+		if a := s.Key(key); a != None {
+			t.Errorf("%s: %v", key, a)
+		}
+	}
+	if a := s.Key("enter"); a != StatusOf || s.Current().Name != "sidebar" {
+		t.Errorf("enter: %v on %s", a, s.Current().Name)
+	}
+	// The page sends F12 and two quotes to go back to the row it left.
+	s.Key("f12")
+	s.Key("'")
+	if a := s.Key("'"); a != Show || s.Current().Name != from {
+		t.Errorf("'': %v on %s, want %s", a, s.Current().Name, from)
+	}
+}
+
+func TestEnterOnAnotherItemsEntryGoesToThatItemsPageAndTwoQuotesComeBack(t *testing.T) {
+	src := statusState(t)
+	page, err := StatusPage(src, "people", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewPageView("people")
+	v.SetPage(page)
+	// The first entry on the area's page is restart's question.
+	if a := v.Key("enter"); a != PageItem || v.Request().Item != "restart" {
+		t.Errorf("enter on a child's entry: %v %+v", a, v.Request())
+	}
+	// One ' waits for the second; another key gives it up.
+	if a := v.Key("'"); a != PageNone {
+		t.Errorf("': %v", a)
+	}
+	v.Key("j")
+	if a := v.Key("'"); a != PageNone {
+		t.Errorf("' after j: %v", a)
+	}
+	if a := v.Key("'"); a != PageBack {
+		t.Errorf("'': %v", a)
+	}
+}
+
 // statusState writes docket's files for the status page tests and returns
 // what a page is built from.
 func statusState(t *testing.T) PageSource {
@@ -654,6 +700,86 @@ func TestEveryQuestionIsShownWholeInItsPartsUnderDecide(t *testing.T) {
 	}
 }
 
+func TestQuestionsAreOrderedAndMarkedByWeightAndMinorOnesCanWait(t *testing.T) {
+	src := statusState(t)
+	restart := src.Items["restart"]
+	restart.Questions = []Question{
+		{ID: "q1", Text: "Which port?", Added: "2026-11-26T09:00:00Z"},
+		{ID: "q2", Text: "Rewrite the store?", Weight: "major", Added: "2026-11-28T09:00:00Z"},
+		{ID: "q3", Text: "Name the helper load?", Weight: "minor", Added: "2026-11-25T09:00:00Z"},
+		{ID: "q4", Text: "Drop the old index?", Weight: "major", Added: "2026-11-27T09:00:00Z"},
+		{ID: "q5", Text: "Merge it?", Weight: "minor", BlocksAll: true, Added: "2026-11-28T10:00:00Z"},
+		{ID: "q6", Text: "Keep the flag?", Weight: "enormous", Added: "2026-11-27T10:00:00Z"},
+		{ID: "d7", Kind: KindDecision, Text: "Kept the name"},
+	}
+	src.Items["restart"] = restart
+	page, err := StatusPage(src, "restart", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := pageText(page)
+	// The question that stops all work stays first under "Decide", even
+	// when it is minor.
+	// Then the major questions, then the normal ones, each oldest first. A
+	// weight docket does not know is normal. The minor question is under
+	// "Can wait", after the trials and before the decisions further down.
+	if got := entryNames(page); got != "restart q5,restart q4,restart q2,restart q1,restart q6,restart q3,restart d7" {
+		t.Errorf("entries = %s", got)
+	}
+	for _, want := range []string{
+		"   restart q5  question, minor · 2h ago · stops all work\n",
+		"   restart q4  question, major · 1d ago\n",
+		"   restart q1  question · 2d ago\n",
+		"   Further down, under \"Can wait\": a minor question.\n\n Acknowledge",
+		" Can wait\n   restart q3  question, minor · 3d ago\n       Name the helper load?\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the page lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Index(text, " Can wait") > strings.Index(text, " Decided without you") {
+		t.Errorf("\"Can wait\" is not above \"Decided without you\":\n%s", text)
+	}
+
+	// With only minor questions open, "Decide" says that none waits.
+	restart.Questions = []Question{{ID: "q1", Text: "Name it load?", Weight: "minor"}}
+	src.Items["restart"] = restart
+	page, err = StatusPage(src, "restart", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := " Decide\n   No question waits for you. Further down, under \"Can wait\": a minor question.\n"; !strings.Contains(pageText(page), want) {
+		t.Errorf("the page lacks %q:\n%s", want, pageText(page))
+	}
+}
+
+func TestAnAreasPageOrdersTheQuestionsOfAllItsChildrenByWeight(t *testing.T) {
+	src := statusState(t)
+	goal := func(name string, questions ...Question) {
+		src.Items[name] = Item{Name: name, Title: "Title of " + name, Kind: "goal", Parent: ptr("people"),
+			Status: "open", Level: "front", Questions: questions}
+	}
+	goal("first", Question{ID: "q1", Text: "Old and normal?", Added: "2026-11-20T09:00:00Z"},
+		Question{ID: "q2", Text: "Old and minor?", Weight: "minor", Added: "2026-11-19T09:00:00Z"})
+	goal("second", Question{ID: "q1", Text: "New and major?", Weight: "major", Added: "2026-11-28T09:00:00Z"})
+	people := src.Items["people"]
+	people.Order = []string{"first", "second"}
+	src.Items["people"] = people
+	page, err := StatusPage(src, "people", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the question of restart that stops all work, the major question
+	// of the second child comes before the questions of the first. The
+	// trial of restart follows, and the minor question is under "Can wait".
+	if got := entryNames(page); got != "restart q1,second q1,first q1,restart t2,first q2" {
+		t.Errorf("entries = %s", got)
+	}
+	if !strings.Contains(pageText(page), " Can wait\n   first q2  question, minor") {
+		t.Errorf("the minor question is not under \"Can wait\":\n%s", pageText(page))
+	}
+}
+
 func TestQuestionPartsDividesAQuestionAndSaysWhatItLacks(t *testing.T) {
 	p := QuestionParts("Which store? Context: two exist. Options: (a) the old one, as (b) reads it; (b) the new one. " +
 		"I recommend (b), with medium confidence.")
@@ -795,7 +921,7 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
 	v.Key("j")
 	v.Key("j")
 	v.Key("j")
-	if a := v.Key("enter"); a != PageGo || v.Request().Item != "asked" {
+	if a := v.Key("enter"); a != PageItem || v.Request().Item != "asked" {
 		t.Errorf("Enter on asked q4: %v %+v", a, v.Request())
 	}
 	v.Key("a")
@@ -1093,7 +1219,7 @@ func TestATypedLineGoesToTheEntryItWasStartedOnOrIsGivenUp(t *testing.T) {
 	if got := bar(v); !strings.Contains(got, "one t1 was closed elsewhere") || !strings.Contains(got, "not used: no") {
 		t.Errorf("bar after the entry left: %q", got)
 	}
-	if a := v.Key("enter"); a != PageGo || len(v.Request().Args) != 0 {
+	if a := v.Key("enter"); a != PageItem || len(v.Request().Args) != 0 {
 		t.Errorf("enter after the line was given up: %v %v", a, v.Request().Args)
 	}
 	// An entry added above the one being typed for moves it down the page.
