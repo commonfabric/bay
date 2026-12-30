@@ -93,19 +93,22 @@ CUSTOM EDITORS (optional)
   [editors.sublime]
   gui = true
 
-PER-DOCK OVERRIDES (optional)
+PER-REPOSITORY OVERRIDES (optional)
 
-  Override defaults for a specific dock:
+  Override defaults for one repository, by its dock's name. The table was
+  called docks before, and [docks.<name>] still works. An older bay removes
+  [repositories.<name>] when it saves the config, so keep to
+  [docks.<name>] until every bay that uses the config is updated.
 
-  [docks.myproject]
+  [repositories.myproject]
   agent = "codex"                 # override default agent
   terminal = "ghostty"            # host terminal app
   bayignore = ["/bay", "target/"] # ignored files a closed item's bay may lose
 
-  [docks.myproject.agent_args]
+  [repositories.myproject.agent_args]
   claude = ["--dangerously-skip-permissions"]  # per-agent args override
 
-  [docks.myproject.launch_agent_args]
+  [repositories.myproject.launch_agent_args]
   codex = ["--model", "o3"]       # per-agent launch-only args override
 
 MONITOR (optional)
