@@ -706,7 +706,7 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 	if f.ran("set-option -t =_docket: prefix None") != 1 || f.ran("set-option -t =_docket: key-table docket") != 1 {
 		t.Errorf("session options not set: %v", f.calls)
 	}
-	for _, key := range []string{"M-J F5", "M-K F6", "M-N F9", "M-P F10", "M-Space F7", "M-1 F12 1", "M-9 F12 9"} {
+	for _, key := range []string{"M-j F5", "M-k F6", "M-h F12 T <", "M-l F12 T >", "M-N F9", "M-P F10", "M-Space F7", "M-1 F12 1", "M-9 F12 9"} {
 		k, sent, _ := strings.Cut(key, " ")
 		// Each of these keys reaches the list whether it is collapsed or
 		// hidden by a zoomed pane.
@@ -715,12 +715,12 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 			t.Errorf("step key %s not bound as %q: %v", k, want, f.calls)
 		}
 	}
-	// Option-j moves to the right side and goes on to the second client,
+	// Option-J moves to the right side and goes on to the second client,
 	// wherever the keyboard is.
 	for _, want := range []string{
-		`bind-key -T docket M-j select-pane -t =_docket:view.{right} \; send-keys -t =_docket:view.{right} M-j`,
-		`bind-key -T docket M-k select-pane -t =_docket:view.{right} \; send-keys -t =_docket:view.{right} M-k`,
-		"bind-key -T docket M-K send-keys -t %1 F6",
+		`bind-key -T docket M-J select-pane -t =_docket:view.{right} \; send-keys -t =_docket:view.{right} M-J`,
+		`bind-key -T docket M-K select-pane -t =_docket:view.{right} \; send-keys -t =_docket:view.{right} M-K`,
+		"bind-key -T docket M-k send-keys -t %1 F6",
 		"bind-key -T docket M-r send-keys -t %1 F12 r",
 		`bind-key -T docket M-g select-pane -t %1 \; send-keys -t %1 F12 /`,
 	} {
@@ -728,9 +728,9 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 			t.Errorf("not bound as %q: %v", want, f.calls)
 		}
 	}
-	if f.ran("bind-key -T docket M-h select-pane -t %1") != 1 ||
-		f.ran("bind-key -T docket M-l select-pane -t =_docket:view.{right}") != 1 {
-		t.Errorf("Option-h and Option-l do not choose the list and the right side: %v", f.calls)
+	if f.ran("bind-key -T docket M-H select-pane -t %1") != 1 ||
+		f.ran("bind-key -T docket M-L select-pane -t =_docket:view.{right}") != 1 {
+		t.Errorf("Option-H and Option-L do not choose the list and the right side: %v", f.calls)
 	}
 	if f.ran("bind-key -T docket M-? send-keys -t %1 F8") != 1 {
 		t.Errorf("the state key is not bound: %v", f.calls)
@@ -1074,7 +1074,7 @@ func TestSetupRestartsTheSidebarWhenOnlyTheRightPaneRemains(t *testing.T) {
 	}
 	// The keys name the new pane.
 	if f.ran("bind-key -T docket M-N send-keys -t %3 F9") != 1 ||
-		f.ran("bind-key -T docket M-J send-keys -t %3 F5") != 1 {
+		f.ran("bind-key -T docket M-j send-keys -t %3 F5") != 1 {
 		t.Errorf("calls: %v", f.calls)
 	}
 }
@@ -1093,7 +1093,7 @@ func TestSetupStartsAPaneAgainWhoseProgramHasEnded(t *testing.T) {
 		f.ran("respawn-pane") != 2 || f.ran("split-window") != 0 {
 		t.Errorf("calls: %v", f.calls)
 	}
-	if f.ran("bind-key -T docket M-J send-keys -t %1 F5") != 2 {
+	if f.ran("bind-key -T docket M-j send-keys -t %1 F5") != 2 {
 		t.Errorf("the keys do not name the sidebar's pane: %v", f.calls)
 	}
 	// The sidebar's pane is kept when the sidebar ends badly, with a line

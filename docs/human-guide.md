@@ -2107,8 +2107,8 @@ session:
   The dim line at the foot of the list is not a row. It reads `? help`
   while the keyboard is in the list. While the keyboard is in another
   pane, or the terminal is not the window in front, it reads
-  `Option-h to type here` in place of `? help`. A status page does the same
-  with its line of keys, which reads `Option-l to type here` while the
+  `Option-H to type here` in place of `? help`. A status page does the same
+  with its line of keys, which reads `Option-L to type here` while the
   keyboard is elsewhere. So only the pane that takes what you type shows
   its keys. This needs tmux's `focus-events` option to be on; with it
   off, both panes always show their keys. The line also says the list's mode only when that is not the default: `(fb)`
@@ -2179,7 +2179,8 @@ session:
   A primary bay's tab has the name of its dock, and any other bay's tab has
   the bay's role. The tab shown has a lighter background. While the right
   side shows a status page, no tab has it. `▶` marks a tab in which an agent
-  waits for you. A click on a tab shows it. When the row is too narrow, the
+  waits for you. A click on a tab shows it, and `Option+h` and `Option+l` go to
+  the previous and the next tab. When the row is too narrow, the
   branch goes first, then the names of the other tabs are cut short, and
   then `‹` and `›` say that there are more tabs on that side. The header is
   brought up to date every two seconds.
@@ -2636,9 +2637,10 @@ Keys from either side of the `_docket` session:
 
 | Key | Action |
 |-----|--------|
-| `Option+j` / `Option+k` | Move the keyboard to the right side and select the pane below / above in the window shown, wherever the keyboard was |
-| `Option+J` / `Option+K` | Move down / up one row, from either side. The keyboard stays where it is |
-| `Option+h` / `Option+l` | Move the keyboard to the list / to the right side |
+| `Option+j` / `Option+k` | Go to the next / previous row, as `j` and `k` do in the list. The keyboard stays where it is |
+| `Option+h` / `Option+l` | Go to the previous / next tab of the item shown. From a status page, go to the tab that was shown last. At the first or last tab the tab stays, and a notice says so. The keyboard stays where it is |
+| `Option+H` / `Option+L` | Move the keyboard to the list / to the right side |
+| `Option+J` / `Option+K` | Move the keyboard to the pane below / above on the right side, wherever it was |
 | `Option+r` | Move to the next row that needs you, as `r` does |
 | `Option+g` | Move to the list and start a search, as `/` does |
 | `Option+N` / `Option+P` | Move to the next / previous item or bay, as `n` and `p` do |

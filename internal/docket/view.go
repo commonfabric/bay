@@ -344,16 +344,22 @@ func (v *View) Setup() error {
 	draws := tmux.ServerDrawsUnderMessages(v.Tmux)
 	message := func(text string) []string { return tmux.MessageArgs(draws, text) }
 	binds := [][]string{
-		// Option-j and Option-k move the keyboard to the right side and go
-		// on to the right side's client, which moves between the panes of
-		// the window shown. Option-J and Option-K step the list from either
-		// side.
-		{"M-j", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-j"},
-		{"M-k", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-k"},
-		append([]string{"M-J"}, list("F5")...),
-		append([]string{"M-K"}, list("F6")...),
+		// The small letters change what the right side shows, and the
+		// keyboard stays where it is: Option-j and Option-k step the list,
+		// Option-h and Option-l the tabs of the item shown.
+		append([]string{"M-j"}, list("F5")...),
+		append([]string{"M-k"}, list("F6")...),
+		{"M-h", "send-keys", "-t", pane, "F12", "T", "<"},
+		{"M-l", "send-keys", "-t", pane, "F12", "T", ">"},
+		// The capitals move the keyboard between the panes on the screen.
+		// Option-J and Option-K go on to the right side's client, which
+		// moves between the panes of the window shown.
+		{"M-J", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-J"},
+		{"M-K", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-K"},
+		{"M-H", "select-pane", "-t", pane},
+		{"M-L", "select-pane", "-t", viewerPane},
 		// Option-r moves to the next row that needs the person. Option-g
-		// moves to the list and starts a search.
+		// and Option-/ move to the list and start a search.
 		{"M-r", "send-keys", "-t", pane, "F12", "r"},
 		// Option-, and Option-. go back and forward through the rows that
 		// jumps left, as , and . do in the list.
@@ -364,6 +370,7 @@ func (v *View) Setup() error {
 		// Option-! goes to the status page for the whole tree, and back.
 		{"M-!", "send-keys", "-t", pane, "F12", "!"},
 		{"M-g", "select-pane", "-t", pane, "\\;", "send-keys", "-t", pane, "F12", "/"},
+		{"M-/", "select-pane", "-t", pane, "\\;", "send-keys", "-t", pane, "F12", "/"},
 		// Bay's command palette is not offered in the view.
 		append([]string{"M-p"}, message("not in the docket view")...),
 		append([]string{"M-N"}, list("F9")...),
@@ -383,10 +390,7 @@ func (v *View) Setup() error {
 		// and a double click on that line gives it the first width again.
 		{"MouseDrag1Border", "resize-pane", "-M"},
 		{"DoubleClick1Border", "resize-pane", "-t", pane, "-x", fmt.Sprint(SidebarWidth)},
-		// Option-h and Option-l move the keyboard to the list on the
-		// left and to the right side.
-		{"M-h", "select-pane", "-t", pane},
-		{"M-l", "select-pane", "-t", viewerPane},
+		// Option-d moves the keyboard to the other side.
 		{"M-d", "if-shell", "-F", "#{pane_at_left}", "select-pane -t '" + viewerPane + "'", "select-pane -t '" + pane + "'"},
 		// Leave the view: go back to the session the terminal came from,
 		// or detach when it came from outside tmux.
@@ -589,7 +593,7 @@ const (
 // ownKeys are the keys of bay's root table that the view binds itself.
 var ownKeys = map[string]bool{
 	"M-j": true, "M-k": true, "M-J": true, "M-K": true,
-	"M-h": true, "M-l": true, "M-r": true, "M-g": true, "M-?": true, "M-p": true, "M-!": true, "M--": true, "M-,": true, "M-.": true,
+	"M-h": true, "M-l": true, "M-H": true, "M-L": true, "M-/": true, "M-r": true, "M-g": true, "M-?": true, "M-p": true, "M-!": true, "M--": true, "M-,": true, "M-.": true,
 }
 
 // chordTable names the view's copy of one of bay's chord key tables.
