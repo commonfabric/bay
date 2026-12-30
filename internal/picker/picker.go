@@ -19,6 +19,9 @@ type Item struct {
 
 // Options configures picker behavior.
 type Options struct {
+	// Keys reads the keys, when a reader of the terminal already holds some
+	// that were typed. Nil reads them from the terminal.
+	Keys     *KeyReader
 	Prompt   string // filter prompt text (default: "> ")
 	Selected int    // initial cursor position (0-based index into items)
 }
@@ -107,7 +110,10 @@ func Run(items []Item, opts Options, in *os.File, out *os.File) (int, error) {
 	if cursor < 0 || cursor >= len(items) {
 		cursor = 0
 	}
-	reader := newKeyReader(in)
+	reader := opts.Keys
+	if reader == nil {
+		reader = newKeyReader(in)
+	}
 	prevHeight := 0
 
 	for {
