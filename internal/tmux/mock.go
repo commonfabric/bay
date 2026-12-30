@@ -245,6 +245,10 @@ type Mock struct {
 	// owner-checked command, before it reads the session.
 	OnOwned func(method string, o Owner)
 
+	// OnRespawnPane is an optional test hook run after RespawnPane has
+	// started a pane's program.
+	OnRespawnPane func(paneID string)
+
 	// RespawnPaneErr, when set, is what RespawnPane returns.
 	RespawnPaneErr error
 
@@ -857,6 +861,9 @@ func (m *Mock) RespawnPane(paneID string, cwd string, command string, env []stri
 	m.record("RespawnPane", append([]string{paneID, cwd, command}, env...)...)
 	if _, ok := m.panes[paneID]; !ok {
 		return fmt.Errorf("pane %q not found", paneID)
+	}
+	if m.OnRespawnPane != nil {
+		m.OnRespawnPane(paneID)
 	}
 	return m.RespawnPaneErr
 }

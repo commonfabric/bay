@@ -38,19 +38,36 @@ func TestOpenAndContinueHoldOneLock(t *testing.T) {
 	}
 	save(Record{State: Done})
 	held := func() bool {
-		lock, err := openLock(filepath.Join(s.root, "names.lock"), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, 0)
+		locks, err := filepath.Glob(filepath.Join(s.root, "conversations", "*.lock"))
+		if err != nil || len(locks) != 1 {
+			t.Fatalf("locks %v, %v", locks, err)
+		}
+		lock, err := openLock(locks[0], os.O_RDWR, syscall.LOCK_EX, 0)
 		if err == nil {
 			lock.Close()
 		}
 		return errors.Is(err, syscall.EWOULDBLOCK)
 	}
+	others := func() bool {
+		names, err := s.lockNames()
+		if err != nil {
+			return false
+		}
+		names.Close()
+		other, err := s.lockConversation("another")
+		if err != nil {
+			return false
+		}
+		other.Close()
+		return os.Remove(other.Name()) == nil
+	}
 
 	called := false
 	if err := s.Open("r1", "b1", folder, func(r Record) error {
-		called = r.Number == 1 && held()
+		called = r.Number == 1 && held() && others()
 		return nil
 	}); err != nil || !called {
-		t.Fatalf("Open: %v, called under the lock: %v", err, called)
+		t.Fatalf("Open: %v, called under only its own lock: %v", err, called)
 	}
 	if held() {
 		t.Error("the lock is held after Open")

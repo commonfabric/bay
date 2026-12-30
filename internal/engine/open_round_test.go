@@ -90,6 +90,29 @@ func TestOpenRound(t *testing.T) {
 	}
 }
 
+func TestOpenRoundWhenItsAgentEndsAtOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	eng, _ := testEngine(t)
+	bay, err := eng.BayNew(BayNewOptions{Dock: "labs", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock := mockOf(eng)
+	mock.OnRespawnPane = func(paneID string) {
+		if err := mock.KillPane(paneID); err != nil {
+			t.Error(err)
+		}
+	}
+	r := headless.Record{Number: 3, Program: "codex", Dock: "labs", BayID: bay.ID, State: headless.Done, ConversationID: "conv-3"}
+	if pane, opened, err := eng.OpenRound(r); err == nil || opened || !strings.Contains(err.Error(), "ended as soon as its pane") {
+		t.Errorf("OpenRound = %q, %v, %v", pane, opened, err)
+	}
+}
+
 func (e *Engine) mustBay(t *testing.T, id string) (*manifest.Dock, *manifest.Bay) {
 	t.Helper()
 	m, err := e.LoadManifest()
