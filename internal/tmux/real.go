@@ -431,12 +431,10 @@ func (r *Real) CapturePanes(paneIDs []string, lines int) (map[string]string, err
 	content := make(map[string]string, len(paneIDs))
 	for len(paneIDs) > 0 {
 		batch := paneIDs[:min(len(paneIDs), capturesPerCommand)]
-		// A pane cannot show the text that ends each capture, because the
-		// text is made after the pane's content.
-		end := "bay-capture-end-" + rand.Text()
+		format, end := captureEnd()
 		var args []string
 		for _, id := range batch {
-			args = append(args, "capture-pane", "-t", id, "-p", "-S", fmt.Sprintf("-%d", lines), ";", "display-message", "-p", end, ";")
+			args = append(args, "capture-pane", "-t", id, "-p", "-S", fmt.Sprintf("-%d", lines), ";", "display-message", "-p", format, ";")
 		}
 		cmd := command(args[:len(args)-1]...)
 		var stderr strings.Builder
@@ -457,6 +455,14 @@ func (r *Real) CapturePanes(paneIDs []string, lines int) (map[string]string, err
 		paneIDs = paneIDs[read:]
 	}
 	return content, nil
+}
+
+// captureEnd makes the text that ends each capture, and the tmux format that
+// prints it. The two differ, so a pane that shows the command lines of
+// running programs, this tmux command among them, does not show the text.
+func captureEnd() (format, text string) {
+	id := rand.Text()
+	return "bay-capture-end##" + id, "bay-capture-end#" + id
 }
 
 var errCutShort = errors.New("the output is not whole")

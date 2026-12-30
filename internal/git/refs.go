@@ -1,7 +1,6 @@
 package git
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"io/fs"
@@ -125,7 +124,7 @@ type packedRefs struct {
 
 type packedFile struct {
 	info os.FileInfo
-	data []byte
+	ids  map[string]string // the object ID of each ref, by its full name
 }
 
 // resolve returns the commit of a full ref name, or "" when the repository
@@ -147,17 +146,13 @@ func (p *packedRefs) resolve(s refStore, ref string) (id string, known bool) {
 	if err != nil {
 		return "", false
 	}
-	end := bytes.Index(packed, []byte(" "+ref+"\n"))
-	if end < 0 {
-		return "", true
-	}
-	id = string(packed[bytes.LastIndexByte(packed[:end], '\n')+1 : end])
-	return id, isObjectID(id)
+	id, found := packed[ref]
+	return id, !found || isObjectID(id)
 }
 
-// read returns the content of a packed-refs file. Git replaces the file as a
-// whole, so the content read before holds while the file is the same one.
-func (p *packedRefs) read(path string) ([]byte, error) {
+// read returns the refs of a packed-refs file. Git replaces the file as a
+// whole, so the refs read before hold while the file is the same one.
+func (p *packedRefs) read(path string) (map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -171,7 +166,7 @@ func (p *packedRefs) read(path string) ([]byte, error) {
 	defer p.mu.Unlock()
 	if have, ok := p.files[path]; ok && os.SameFile(have.info, info) &&
 		have.info.Size() == info.Size() && have.info.ModTime().Equal(info.ModTime()) {
-		return have.data, nil
+		return have.ids, nil
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
@@ -180,8 +175,25 @@ func (p *packedRefs) read(path string) ([]byte, error) {
 	if p.files == nil {
 		p.files = map[string]packedFile{}
 	}
-	p.files[path] = packedFile{info, data}
-	return data, nil
+	ids := parsePackedRefs(string(data))
+	p.files[path] = packedFile{info, ids}
+	return ids, nil
+}
+
+// parsePackedRefs reads the lines "<object ID> <ref>". A line that begins
+// with "#" is a header, and one that begins with "^" has the object that the
+// tag of the line before it names.
+func parsePackedRefs(data string) map[string]string {
+	ids := make(map[string]string, strings.Count(data, "\n"))
+	for line := range strings.Lines(data) {
+		if line[0] == '#' || line[0] == '^' {
+			continue
+		}
+		if id, ref, ok := strings.Cut(strings.TrimSuffix(line, "\n"), " "); ok {
+			ids[ref] = id
+		}
+	}
+	return ids
 }
 
 // ancestryKept is how long an answer about two commits is used again. The
