@@ -198,8 +198,9 @@ func areaIsQuiet(area string) (bool, error) {
 // since something last happened on them. It goes through their areas, the one
 // with the item that has waited longest first, and stops after it has told
 // one area's session, or started one. The items of an area whose session
-// cannot be started now are not reported, so that a later run does it. Once
-// the area has waited for attendHeldBack, they are reported without a start.
+// cannot be looked up or started now are not reported, so that a later run
+// does it. Once the area has waited for attendHeldBack, they are reported
+// without a start.
 func (a attender) attend() error {
 	const limit = time.Minute
 	a.state.LastRun = a.now
@@ -233,32 +234,29 @@ func (a attender) attend() error {
 		}
 		seen[u.Area] = true
 		live, err := a.live(u.Area)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", areaLabel(u.Area), err))
-			continue
+		quiet := false
+		if err == nil && !live {
+			quiet, err = a.quiet(u.Area)
 		}
 		tell := live
-		if !live {
-			quiet, err := a.quiet(u.Area)
-			if err != nil {
-				errs = append(errs, err)
-				continue
+		wait := err // why the area's session can be neither told nor started
+		if err != nil {
+			tell = false
+			errs = append(errs, fmt.Errorf("%s: %w", areaLabel(u.Area), err))
+		} else if !live && !quiet {
+			if !asked {
+				asked, noStart = true, a.roomToStart()
 			}
-			if !quiet {
-				if !asked {
-					asked, noStart = true, a.roomToStart()
-				}
-				if noStart != nil {
-					since, ok := a.state.Held[u.Area]
-					if !ok {
-						since = a.now
-					}
-					if a.now.Sub(since) < attendHeldBack {
-						held[u.Area] = since
-						continue
-					}
-				}
-				tell = noStart == nil
+			wait, tell = noStart, noStart == nil
+		}
+		if wait != nil {
+			since, ok := a.state.Held[u.Area]
+			if !ok {
+				since = a.now
+			}
+			if a.now.Sub(since) < attendHeldBack {
+				held[u.Area] = since
+				continue
 			}
 		}
 		reported := false

@@ -2482,9 +2482,11 @@ lets it, a Claude login is known to be less than 90% used, and fewer than 3
 of the sessions that it started in the last 4 hours still run. Until then the
 items of that area are not reported, and a later look tries again. Once the
 area has waited for 4 hours, its items are reported and no session is
-started. An area that was set to `docket set <area> --start-on-report off`
-gets the reports, and no session is started for it. `attend = false` in the
-`[docket]` section of the config turns the reports off.
+started. An area whose session bay cannot look up, for example because two
+sessions run in its bay, waits in the same way. An area that was set to
+`docket set <area> --start-on-report off` gets the reports, and no session is
+started for it. `attend = false` in the `[docket]` section of the config turns
+the reports off.
 
 Each look also runs `docket end-holds`, which ends the holds whose date has
 come, also when the reports are off. What fails or waits is written to

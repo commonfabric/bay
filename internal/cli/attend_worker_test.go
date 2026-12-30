@@ -28,22 +28,24 @@ func TestAttend(t *testing.T) {
 	docketTold := []string{"end-holds", "report a-late --unattended", "tell-area docket"}
 	held := errors.New("held")
 	for _, c := range []struct {
-		name    string
-		live    []string // the areas with a session
-		quiet   string
-		started map[string]time.Time
-		heldFor time.Duration // how long loom has waited for room
-		noUntil time.Time     // no session is started before
-		saveErr error
-		noStart error
-		off     bool
-		fail    string // the docket command that fails, with failErr
-		failErr error
-		findErr error
-		want    []string
-		after   []string // the areas recorded as started
-		waits   []string // the areas recorded as waiting for room
-		wantErr string
+		name     string
+		live     []string // the areas with a session
+		quiet    string
+		liveErr  string // the area whose session cannot be looked up
+		quietErr string // the area whose setting cannot be read
+		started  map[string]time.Time
+		heldFor  time.Duration // how long loom has waited for room
+		noUntil  time.Time     // no session is started before
+		saveErr  error
+		noStart  error
+		off      bool
+		fail     string // the docket command that fails, with failErr
+		failErr  error
+		findErr  error
+		want     []string
+		after    []string // the areas recorded as started
+		waits    []string // the areas recorded as waiting for room
+		wantErr  string
 	}{
 		{name: "the oldest area's session is started", want: loomTold, after: []string{"loom"}},
 		{name: "a running session is told", live: []string{"loom"}, noStart: held, want: loomTold},
@@ -52,6 +54,11 @@ func TestAttend(t *testing.T) {
 		{name: "loom has waited nearly long enough", noStart: held, heldFor: attendHeldBack - time.Minute, want: []string{"end-holds"}, waits: []string{"docket", "loom"}, wantErr: "held"},
 		{name: "loom has waited long enough: it is reported without a start", noStart: held, heldFor: attendHeldBack, want: loom, waits: []string{"docket"}, wantErr: "held"},
 		{name: "there is room again after a wait", heldFor: attendHeldBack, want: loomTold, after: []string{"loom"}},
+		{name: "loom's session cannot be looked up: the next area's is started", liveErr: "loom", want: docketTold, after: []string{"docket"}, waits: []string{"loom"}, wantErr: "lookup"},
+		{name: "it could not be looked up for nearly long enough", liveErr: "loom", heldFor: attendHeldBack - time.Minute, want: docketTold, after: []string{"docket"}, waits: []string{"loom"}, wantErr: "lookup"},
+		{name: "it could not be looked up for long enough: loom is reported without a start", liveErr: "loom", heldFor: attendHeldBack, want: append(slices.Clone(loom), docketTold[1:]...), after: []string{"docket"}, wantErr: "lookup"},
+		{name: "loom's setting cannot be read", quietErr: "loom", want: docketTold, after: []string{"docket"}, waits: []string{"loom"}, wantErr: "setting"},
+		{name: "the setting could not be read for long enough", quietErr: "loom", heldFor: attendHeldBack, want: append(slices.Clone(loom), docketTold[1:]...), after: []string{"docket"}, wantErr: "setting"},
 		{name: "the file was damaged lately", noUntil: now.Add(time.Minute), want: []string{"end-holds"}, waits: []string{"docket", "loom"}, wantErr: "damaged"},
 		{name: "the file was damaged long ago", noUntil: now, want: loomTold, after: []string{"loom"}},
 		{name: "the state cannot be saved", saveErr: held, want: []string{"end-holds"}, wantErr: "held"},
@@ -85,8 +92,18 @@ func TestAttend(t *testing.T) {
 					}
 					return "", nil
 				},
-				live:     func(area string) (bool, error) { return slices.Contains(c.live, area), nil },
-				quiet:    func(area string) (bool, error) { return area == c.quiet, nil },
+				live: func(area string) (bool, error) {
+					if area == c.liveErr {
+						return false, errors.New("lookup failed")
+					}
+					return slices.Contains(c.live, area), nil
+				},
+				quiet: func(area string) (bool, error) {
+					if area == c.quietErr {
+						return false, errors.New("setting unreadable")
+					}
+					return area == c.quiet, nil
+				},
 				mayStart: func() error { asked++; return c.noStart },
 				state:    &state, save: func(attendState) error { return c.saveErr },
 			}.attend()
