@@ -522,9 +522,10 @@ type Surface struct {
 	Lead    string  `json:"lead,omitempty"`
 	Command *string `json:"command,omitempty"` // type=cmd: shell command to execute
 
-	// Conversation is the agent conversation that ran in the pane when
-	// the bay was closed. The archive of closed bays holds it; closing a
-	// bay replaces any that the manifest holds.
+	// Conversation is the agent conversation that the pane was opened on,
+	// such as a headless round's; it stays until the pane closes. In the
+	// archive of closed bays it is the conversation that ran in the pane
+	// when the bay was closed.
 	Conversation *Conversation `json:"conversation,omitempty"`
 
 	// CarriedOn says that the pane's conversation, or its work, goes on in
@@ -559,6 +560,9 @@ type Conversation struct {
 	Login   string `json:"login,omitempty"` // the login's configuration directory
 	ID      string `json:"id"`              // as the program's resume option takes it
 	File    string `json:"file,omitempty"`  // the file that holds it
+	// Args are the program's arguments each time bay resumes it in its
+	// pane, such as its model.
+	Args []string `json:"args,omitempty"`
 }
 
 // UnmarshalJSON reads a surface, and takes a conversation recorded under

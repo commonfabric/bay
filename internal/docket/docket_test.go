@@ -678,6 +678,7 @@ func newFakeView(f *fakeTmux) *View {
 			return "", false
 		},
 		StatusCommand: func(item string) string { return "bay docket status " + item },
+		RoundCommand:  func(round, row string) string { return "bay docket round " + round + " --row " + row },
 		StartDesk:     func() error { f.exists[deskTarget] = true; f.calls = append(f.calls, "start-desk"); return nil },
 	}
 }
@@ -951,6 +952,12 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 	}
 	if _, err := v.Show(Row{Name: "people", Area: true}, true); err != nil || f.ran("select-pane") != 2 {
 		t.Errorf("enter on an area: %v", f.calls)
+	}
+
+	// A round's row shows the round's page.
+	if note, err := v.Show(Row{Name: "restart r3", Round: "r3", BayRow: "restart loom/b7"}, true); err != nil || note != "" ||
+		f.ran("respawn-window -k -t =_docket-aux:record bay docket round r3 --row restart loom/b7") != 1 || f.ran("select-pane") != 3 {
+		t.Errorf("a round's page was not shown: %q %v", note, f.calls)
 	}
 
 	// While the view shows status pages, a row with a window shows its

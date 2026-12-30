@@ -9,6 +9,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/panes"
+	"github.com/commonfabric/bay/internal/running"
 )
 
 // uniqueSurfaceName returns a name that doesn't collide with existing surfaces.
@@ -156,6 +157,10 @@ type SurfaceAddOptions struct {
 	// fresh. Ignored for non-agent surfaces.
 	Resume bool
 
+	// Conversation, when not nil, is the conversation that an agent surface
+	// resumes, under Account. Its program is the one Agent runs.
+	Conversation *manifest.Conversation
+
 	// lead is Surface.Lead of an agent surface.
 	lead string
 	// carry, when not nil, starts the agent on a copy of the conversation
@@ -200,7 +205,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		if err := e.validateAgentName(agent); err != nil {
 			return err
 		}
-		if opts.Account == "" && !opts.Resume && opts.carry == nil && opts.move == nil {
+		if opts.Account == "" && !opts.Resume && opts.Conversation == nil && opts.carry == nil && opts.move == nil {
 			asked := agent
 			agent, opts.Account = e.chooseAgentAndAccount(dockName, agent, !opts.AllowFallback && !e.Config.OwnFallbacks(agent), opts.Prompt != "")
 			opts.lead = e.leadFor(asked, agent)
@@ -366,6 +371,10 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		agentArgs = append(slices.Clip(agentArgs), "--resume", opts.carry.on.Conversation)
 		launchArgs = nil
 	}
+	if c := opts.Conversation; c != nil {
+		agentArgs = append(running.ResumeArgs(c.Program, c.ID), agentArgs...)
+		launchArgs = conversationArgs(c, cwd)
+	}
 
 	prompt := opts.Prompt
 	if opts.carry == nil {
@@ -380,6 +389,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	}
 	surface.Name = uniqueSurfaceName(bay, name)
 	surface.Lead = opts.lead
+	surface.Conversation = opts.Conversation
 	surface.Tmux.PaneID = tmuxPaneID
 	surface.Tmux.WindowID = tmuxWindowID
 	surface.Tmux.LayoutGroup = layoutGroup

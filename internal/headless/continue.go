@@ -3,6 +3,7 @@ package headless
 import (
 	"fmt"
 	"os"
+	"slices"
 )
 
 // Continuation returns a round that goes on with the conversation of the
@@ -16,19 +17,64 @@ func (s Store) Continuation(id string, next Record) (Record, error) {
 	switch {
 	case earlier.Dock != next.Dock || earlier.BayID != next.BayID:
 		return next, fmt.Errorf("round %s is of bay %s/%s, not of %s/%s", id, earlier.Dock, earlier.BayID, next.Dock, next.BayID)
-	case earlier.Program != "codex":
-		return next, fmt.Errorf("round %s cannot be continued: only Codex keeps a round's conversation (it ran %s)", id, earlier.Program)
-	case earlier.active():
-		return next, fmt.Errorf("round %s is still running; wait for it, or stop it", id)
-	case earlier.State == BrokenOff:
-		return next, fmt.Errorf("round %s broke off, and its agent may still be running, so it cannot be continued", id)
-	case earlier.ConversationID == "":
-		return next, fmt.Errorf("round %s cannot be continued: it recorded no conversation", id)
 	}
-	next.Continues, next.ConversationID = id, earlier.ConversationID
+	if err := earlier.Continuable(); err != nil {
+		return next, err
+	}
+	next.Continues, next.ConversationID, next.Login = id, earlier.ConversationID, earlier.Login
 	next.Program, next.Role, next.Name = earlier.Program, earlier.RoundRole(), earlier.Name
 	next.Model, next.Effort, next.Agent = earlier.Model, earlier.Effort, earlier.Agent
 	return next, nil
+}
+
+// Continuable says why the round's conversation cannot go on, or nil.
+func (r Record) Continuable() error {
+	id := r.ID()
+	switch {
+	case r.Program != "codex":
+		return fmt.Errorf("round %s cannot be continued: only Codex keeps a round's conversation (it ran %s)", id, r.Program)
+	case r.active():
+		return fmt.Errorf("round %s is still running; wait for it, or stop it", id)
+	case r.State == BrokenOff:
+		return fmt.Errorf("round %s broke off, and its agent may still be running, so it cannot be continued", id)
+	case r.ConversationID == "":
+		return fmt.Errorf("round %s cannot be continued: it recorded no conversation", id)
+	}
+	return nil
+}
+
+// Open calls open with the finished round id of the bay with the given ID
+// and folder, when its conversation can be opened in a pane. No round takes
+// the conversation until open returns.
+func (s Store) Open(id, bay, path string, open func(Record) error) error {
+	lock, err := s.lockNames()
+	if err != nil {
+		return fmt.Errorf("another round is being started or opened; try again: %w", err)
+	}
+	defer lock.Close()
+	r, err := s.openable(id, bay, path)
+	if err != nil {
+		return err
+	}
+	return open(r)
+}
+
+func (s Store) openable(id, bay, path string) (Record, error) {
+	r, err := s.Show(id)
+	if err != nil {
+		return r, err
+	}
+	if err := r.Continuable(); err != nil {
+		return r, err
+	}
+	records, err := s.List(bay, path)
+	if err != nil {
+		return r, err
+	}
+	if !slices.ContainsFunc(records, func(other Record) bool { return other.Number == r.Number }) {
+		return r, fmt.Errorf("round %s is of bay %s/%s, which is closed", id, r.Dock, r.BayID)
+	}
+	return r, checkConversationFree(records, r.ConversationID)
 }
 
 // checkConversationFree refuses a round whose conversation another round

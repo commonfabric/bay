@@ -18,6 +18,8 @@ import (
 const (
 	// FromList: the list of what ran in each pane names the conversation.
 	FromList = "list"
+	// FromRecord: bay's record of the pane names the conversation.
+	FromRecord = "record"
 	// FromLatest: no conversation is known; the agent's resume_args resume
 	// its latest conversation in the folder.
 	FromLatest = "latest"
@@ -39,7 +41,7 @@ type Start struct {
 	// Working reports that the conversation was working on a turn when
 	// the list was made.
 	Working bool
-	From    string // FromList or FromLatest
+	From    string // FromList, FromRecord or FromLatest
 	Command string // what is typed into the pane
 }
 
@@ -58,6 +60,9 @@ type resumeTarget struct {
 	working            bool
 	from               string
 	folder             string
+	// opened is the pane's own record of the conversation, when bay opened
+	// the pane on it.
+	opened *manifest.Conversation
 }
 
 // targetOf returns the conversation that the list names for surface s of
@@ -74,9 +79,17 @@ func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, w
 	if p != nil && p.Agent != nil && p.Agent.Conversation != "" && programAgents[p.Agent.Program] != "" {
 		a := p.Agent
 		if _, err := os.Stat(a.File); a.File == "" || err == nil {
-			return &resumeTarget{a.Program, a.Login, a.Conversation, a.Working, FromList, a.Folder}
+			target := &resumeTarget{program: a.Program, login: a.Login, id: a.Conversation, working: a.Working, from: FromList, folder: a.Folder}
+			if c := s.Conversation; c != nil && c.ID == a.Conversation {
+				target.opened = c
+			}
+			return target
 		}
 		warn(fmt.Sprintf("%s/%s:%s: the file of conversation %s is gone (%s); it is not resumed", dock, bay.ID, s.Name, a.Conversation, a.File))
+		return nil
+	}
+	if c := s.Conversation; c != nil && c.ID != "" && programAgents[c.Program] != "" {
+		return &resumeTarget{program: c.Program, login: c.Login, id: c.ID, from: FromRecord, opened: c}
 	}
 	return nil
 }
@@ -171,6 +184,9 @@ func (e *Engine) agentLine(dock, agentName, account, cwd string, target *resumeT
 	agentArgs = append(slices.Clip(agentArgs), login...)
 	var cmd string
 	var err error
+	if target != nil && target.opened != nil {
+		agentArgs = append(agentArgs, conversationArgs(target.opened, cwd)...)
+	}
 	if target == nil {
 		cmd, err = e.buildAgentCommand(agentName, agentArgs, launchArgs, "", true)
 	} else {

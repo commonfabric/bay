@@ -1686,6 +1686,7 @@ bay agent wait r12 --print
 bay agent show r12 --json
 bay agent ls --all
 bay agent ls --by-item
+bay agent open r12
 bay agent stop r12
 bay agent codex reviewer --headless --brief review.txt
 bay agent wait my-item/reviewer --print
@@ -1715,8 +1716,21 @@ round's commits, and otherwise from the earlier round's last commit, so
 its branch then holds both rounds' work. Uncommitted changes in the earlier
 clone are not carried over. The earlier clone may be removed first. A round
 that is running or broke off cannot be continued, nor can a Claude round,
-whose conversation is not saved.
+whose conversation is not saved. The new round runs under the login that has
+the conversation, whichever login starts it. While the conversation is open
+in a pane of the bay, `--continue` refuses.
 
+- `open` opens a finished Codex round's conversation in a new pane of its
+  bay, so that you can go on with it by hand. Codex works there in the bay's
+  folder, not in the round's clone, with the round's model and login, and
+  with the permissions of any Codex pane. If a pane already has the
+  conversation, bay selects that pane. Bay refuses while a round of the same
+  conversation runs, for a round that broke off, once the bay is closed, and
+  for a Claude round. If the round's login is not Codex's own, the
+  `[accounts]` section must have it. A later `bay recover` resumes the
+  conversation in the pane, with the same model. Bay takes the conversation
+  to be open until the pane closes, also when you start or resume another
+  conversation in that pane.
 - `wait` prints the result path when one exists. `--print` prints the
   contents, including any partial result. It exits 0 for `done` and
   1 for `failed`, `stopped`, `broken-off`, or a timeout. Without
@@ -1757,7 +1771,8 @@ whose conversation is not saved.
   - the tokens they read, how many of those came from the provider's cache,
     and the tokens they wrote. A round that was stopped may not have
     reported its tokens. If it is continued, the next round's count includes
-    them;
+    them. Tokens used in a pane that `bay agent open` made are also in
+    the count of the next round that continues the conversation;
   - the PRs linked to the item in docket.
 
   The lead's own time and tokens are not counted. If a fallback agent took
@@ -1798,7 +1813,7 @@ whose conversation is not saved.
   before sending SIGKILL. A round whose Codex finished with a result
   before the stop reached it ends as `done`.
 
-`wait`, `show`, `ls`, `stop`, `bring-back`, and `remove-clone` are reserved program names for
+`wait`, `show`, `ls`, `stop`, `open`, `bring-back`, and `remove-clone` are reserved program names for
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 
@@ -1882,6 +1897,7 @@ bay status-line <field>                     # output for tmux status bar
 ```
 bay docket view                             # open the item list beside bay windows
 bay docket status <item>                    # show an item's status page in any terminal
+bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 ```
 
@@ -1931,8 +1947,23 @@ session:
   `r12 reviewer review running 4m`. It shows
   waiting or running rounds and rounds that ended less than an hour ago.
   For a broken-off round with no end time, it uses the last recorded start
-  or creation time. Folding an area hides its round rows. The cursor skips
-  round rows, and they leave the item's mark and the area's tally unchanged.
+  or creation time. Folding an area hides its round rows. Round rows leave the item's
+  mark and the area's tally unchanged.
+
+  Move the cursor to a round's row to see the round's page on the right side;
+  `Enter` puts the keyboard there. The page shows what the agent wrote, the
+  commands it ran with the last lines of their output, and the start of the
+  brief. While the round runs, the page follows it. Once the round has ended,
+  the page begins with its result and, for an implement round, its commits.
+  On the page, `j`, `k`, Space, `g`, `G` and the mouse wheel scroll, `b` shows
+  all of the brief, and `o` opens a finished Codex round's conversation in a
+  new pane of its bay, as `bay agent open` does, and shows that bay's window.
+  When no row of the list shows that window, as for a round of the desk's
+  bay, the page stays and names the pane.
+  A Claude round can be read but not opened, because its conversation is not
+  saved. On a round's row, `-` goes to its item, and `n` and `p` go between
+  the item's rounds. The keys that change an item do nothing there and say
+  so. For a round that is no longer listed, use `bay docket round`.
 
   The other marks and colors of a row:
 
@@ -2333,7 +2364,8 @@ Items tell their area about something that needs it with `docket report
 default.
 
 `bay docket status <item>` shows the same page in any terminal, and prints
-it when its output is not a terminal.
+it when its output is not a terminal. `bay docket round <number>` does the
+same for the page of a headless round.
 
 `bay docket check [dock/bay...]` compares what each bay's agent session says
 with the docket entries for that bay, and reports where they differ. It
