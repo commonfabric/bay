@@ -1231,8 +1231,8 @@ It reads docket's files and bay's manifest. It changes an item's level
 when the person presses `>` or `<`, runs `docket promote`, `docket keep`
 or `docket drop` when the person reviews an idea or paused item on an
 area's status page, moves an item among its siblings
-when the person presses `[` or `]`, closes an item or a bay when the
-person presses `x` or `X`, reopens a closed item on `R`, makes a
+when the person presses `[` or `]`, closes an item when the
+person presses `x`, reopens a closed item on `R`, makes a
 follow-up item on `N`, and starts a session for an item, as `bay start`
 does, when the person presses `S`. It keeps its marks and hotlist in
 docket's root item folder (`items/_root/marks.json`, `hotlist.json`,
@@ -1262,11 +1262,9 @@ lifecycle state. When a bay has several agent panes, the words after the
 mark name the pane. Keeping `bay state` current is what makes a row read
 `✓` once its PR is open and its agent has ended its turn.
 
-An item with several bays has a row for each bay beneath its own row:
-`↳`, then the bay's own mark from that bay's lifecycle state and waiting
-mark, then the label, then `?N` and `✋` for the open questions and trials
-asked from that bay (the entry's `bay` field). The item's row still counts
-every question and trial of the item.
+An item with several bays has one row, which counts every question and
+trial of the item. The header above the right side has a tab for each bay,
+with `▶` on a tab whose bay needs the person.
 
 An open goal in front shows an age (`▁` `▃` `▅` `▇`) once nobody has worked
 on it for 2, 4, 8 or 16 weekdays. The count starts at the last of: a prompt

@@ -268,7 +268,7 @@ func TestAStartWaitsForNoPrompt(t *testing.T) {
 	for name, busy := range map[string]func(s *Sidebar){
 		"a follow-up":     func(s *Sidebar) { s.following = "cache" },
 		"a close":         func(s *Sidebar) { s.pending, s.closing = "x", "cache" },
-		"a finished look": func(s *Sidebar) { s.AskBayClose(BayClose{Ref: "labs/b1"}, FinishBay{Ref: "labs/b1"}) },
+		"a finished look": func(s *Sidebar) { s.AskFinish(Finish{Item: "cache", Bays: []FinishBay{{Ref: "labs/b1"}}}) },
 	} {
 		s := startList(t, "cache")
 		s.startAsk = StartAsk{Item: "cache", Docks: []string{"labs"}, Offered: true}
