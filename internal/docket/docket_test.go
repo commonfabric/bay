@@ -83,7 +83,7 @@ func TestLoadItemsReadsEveryItemAndAnEmptyStateHasNone(t *testing.T) {
 
 func TestRowsShowFrontItemsUnderTheirAreasAndHideBackAndClosedOnes(t *testing.T) {
 	s := NewSidebar(tree())
-	want := DeskRow + ",people,restart,tooling,sidebar,sidebar bay/b8,sidebar loom/b19"
+	want := DeskRow + ",people,restart,tooling,sidebar"
 	if got := names(s); got != want {
 		t.Errorf("rows = %s\nwant   %s", got, want)
 	}
@@ -99,7 +99,7 @@ func TestRowsShowFrontItemsUnderTheirAreasAndHideBackAndClosedOnes(t *testing.T)
 
 func TestAnAreaWithNoBayShowsItsOwnRowFoldedOrNot(t *testing.T) {
 	s := NewSidebar(tree())
-	// Rows: the desk, people, restart, tooling, sidebar and its bays.
+	// Rows: the desk, people, restart, tooling and sidebar.
 	if got := s.Shown(); !got.Desk {
 		t.Errorf("on the desk: shown %+v", got)
 	}
@@ -132,7 +132,7 @@ func TestAFilterListsEveryItemOfAnAreaItMatches(t *testing.T) {
 
 func TestAFilterLeavesTheRightSideAloneUntilItIsKeptOrLeft(t *testing.T) {
 	s := NewSidebar(tree())
-	// Rows: the desk, people, restart, tooling, sidebar and its bays.
+	// Rows: the desk, people, restart, tooling and sidebar.
 	toRow(s, "restart")
 	if s.Current().Name != "restart" {
 		t.Fatalf("on %s", s.Current().Name)
@@ -194,7 +194,7 @@ func TestTheCursorReturnsToTheShownRowWhenItsOwnRowLeavesTheList(t *testing.T) {
 
 func TestLevelKeysNameTheItemAndItsNewLevel(t *testing.T) {
 	s := NewSidebar(tree())
-	// Rows: the desk, people, restart, tooling, sidebar and its bays.
+	// Rows: the desk, people, restart, tooling and sidebar.
 	if a := s.Key(">"); a != Deeper {
 		t.Fatalf(">: %v", a)
 	}
@@ -239,7 +239,7 @@ func TestTheCursorKeepsItsPlaceWhenItsRowLeavesTheList(t *testing.T) {
 
 func TestMarksAreSetDrawnAndTakenOff(t *testing.T) {
 	s := NewSidebar(tree())
-	// Rows: the desk, people, restart, tooling, sidebar and its bays.
+	// Rows: the desk, people, restart, tooling and sidebar.
 	toRow(s, "restart")
 	if a := s.Key("m"); a != None {
 		t.Fatalf("m: %v", a)
@@ -298,7 +298,7 @@ func TestAMarkBringsItsRowIntoTheListAndTwoQuotesGoBack(t *testing.T) {
 		t.Fatalf("'r under a fold: %v on %s", a, s.Current().Name)
 	}
 	s.Key("'")
-	if a := s.Key("b"); a != Show || s.Current().Name != "sidebar loom/b19" {
+	if a := s.Key("b"); a != Show || s.Current().Name != "sidebar" || s.Shown().Bays[0] != "loom/b19" {
 		t.Fatalf("'b: %v on %s", a, s.Current().Name)
 	}
 	s.Key("'")
@@ -352,12 +352,10 @@ func TestARowSaysWhenItsBayIsGone(t *testing.T) {
 	}
 	all := strings.Join(text, "\n")
 	// restart has the one bay loom/b7; sidebar has bay/b8 and loom/b19.
-	for _, want := range []string{"▶ restart ?1! (bay gone)", "↳ loom/b19 (gone)", "↳ ● bay/b8"} {
-		if !strings.Contains(all, want) {
-			t.Errorf("no %q in:\n%s", want, all)
-		}
+	if want := "▶ restart ?1! (bay gone)"; !strings.Contains(all, want) {
+		t.Errorf("no %q in:\n%s", want, all)
 	}
-	if strings.Contains(all, "↳ bay/b8 (gone)") || strings.Count(all, "(bay gone)") != 1 {
+	if strings.Count(all, "(bay gone)") != 1 {
 		t.Errorf("marked a bay that exists:\n%s", all)
 	}
 }
@@ -394,7 +392,7 @@ func TestTheShownRowIsMarkedWhenTheCursorIsOnAnotherRow(t *testing.T) {
 
 func TestMovingTheCursorAsksForTheRowToBeShownAndSpaceFoldsAnArea(t *testing.T) {
 	s := NewSidebar(tree())
-	// Rows: the desk, people, restart, tooling, sidebar and its bays.
+	// Rows: the desk, people, restart, tooling and sidebar.
 	if a := s.Key("?"); a != Help {
 		t.Errorf("?: %v", a)
 	}
@@ -487,7 +485,7 @@ func TestRenderKeepsTheCursorInViewAndClipsLongLines(t *testing.T) {
 	if len(lines) != 4 {
 		t.Fatalf("%d lines", len(lines))
 	}
-	if !strings.Contains(lines[cursor], "↳ ○ loo") {
+	if !strings.Contains(lines[cursor], "▶ sideba") {
 		t.Errorf("cursor line = %q", lines[cursor])
 	}
 	for _, line := range lines {
@@ -946,7 +944,7 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 		t.Errorf("focus moved without being asked: %v", f.calls)
 	}
 
-	if _, err := v.Show(Row{Name: "sidebar bay/b8", Bays: []string{"bay/b8"}, Bay: "bay/b8"}, false); err != nil {
+	if _, err := v.Show(Row{Name: "sidebar bay/b8", Bays: []string{"bay/b8"}}, false); err != nil {
 		t.Fatal(err)
 	}
 	if f.ran("respawn-window -k -t =_docket-item:status bay docket status sidebar") != 1 {
@@ -1196,7 +1194,9 @@ func TestClickGoesToTheRowAndIgnoresLinesBelowTheRows(t *testing.T) {
 		}
 	}
 	// A click counts from the first row drawn, not the first row.
-	s = NewSidebar(tree())
+	items := tree()
+	items["extra"] = Item{Name: "extra", Title: "Extra", Kind: "goal", Parent: ptr("tooling"), Status: "open", Level: "front"}
+	s = NewSidebar(items)
 	s.Key("G")
 	s.Render(30, 4) // room for the last two rows
 	rows := s.Rows()
@@ -1325,7 +1325,7 @@ func TestLevelsCycleAndTheHeadingSaysWhichAreShown(t *testing.T) {
 
 func TestUnfoldAllShowsEveryAreaAndPutsTheFoldsBack(t *testing.T) {
 	s := NewSidebar(tree())
-	// Rows: the desk, people, restart, tooling, sidebar and its bays.
+	// Rows: the desk, people, restart, tooling and sidebar.
 	s.Key("j")
 	s.Key(" ") // fold people
 	folded := names(s)
@@ -1448,7 +1448,7 @@ func TestRowsAreStyledByKindAndTheLastLineIsABar(t *testing.T) {
 		}
 		return "not drawn"
 	}
-	for text, want := range map[string]string{"the desk": "desk", "⌄": "area", "↳": "bay", "?1": "question", "!": "blocking", " restart": ""} {
+	for text, want := range map[string]string{"the desk": "desk", "⌄": "area", "?1": "question", "!": "blocking", " restart": ""} {
 		if got := styleOf(text); got != want {
 			t.Errorf("%q is drawn as %q, want %q", text, got, want)
 		}
@@ -1491,7 +1491,7 @@ func TestRowsAreStyledByKindAndTheLastLineIsABar(t *testing.T) {
 			legend += span.Style + " "
 		}
 	}
-	for _, style := range []string{"area", "desk", "bay", "dim", "waiting", "question", "blocking"} {
+	for _, style := range []string{"area", "desk", "dim", "waiting", "question", "blocking"} {
 		if !strings.Contains(legend, style) {
 			t.Errorf("the legend has no entry drawn as %q", style)
 		}
@@ -1546,7 +1546,7 @@ func TestANewSidebarIsGivenTheSavedWidth(t *testing.T) {
 func TestBookmarkKeysFromTheRightSideActWhileAFilterIsTyped(t *testing.T) {
 	s := NewSidebar(tree())
 	s.Key("j")
-	toRow(s, "sidebar")
+	toRow(s, "tooling")
 	if a := keyShown(s, "j"); a != Show {
 		t.Fatalf("j: %v", a)
 	}
@@ -1630,62 +1630,6 @@ func TestXClosesAnItemOnlyWithNothingListedUnderIt(t *testing.T) {
 	press("esc", "g")
 	if press("x"); s.Notice() != "the desk cannot be closed" {
 		t.Errorf("desk: %q", s.Notice())
-	}
-}
-
-func TestXAndShiftXCloseTheBayOnABayRow(t *testing.T) {
-	s := NewSidebar(tree())
-	s.SetMissing(map[string]bool{"loom/b19": true})
-	press := func(keys ...string) (a Action) {
-		for _, k := range keys {
-			a = s.Key(k)
-		}
-		return a
-	}
-	at := func(name string) {
-		t.Helper()
-		for press("j"); s.Current().Name != name; press("j") {
-			if s.Current().Name == s.Rows()[len(s.Rows())-1].Name {
-				t.Fatalf("no row %s in %s", name, names(s))
-			}
-		}
-	}
-	at("sidebar")
-	if press("X"); s.Notice() != "X closes a bay; on a bay's row" {
-		t.Errorf("X on an item: %q", s.Notice())
-	}
-	at("sidebar bay/b8")
-	ask := func(key string) Action {
-		t.Helper()
-		if a := press(key); a != InspectBay {
-			t.Fatalf("%s: %v", key, a)
-		}
-		s.AskBayClose(s.BayAsked(), FinishBay{Ref: s.BayAsked().Ref})
-		return None
-	}
-	ask("x")
-	if a := press("y"); a != CloseBay {
-		t.Fatalf("x y: %v", a)
-	}
-	if b := s.BayCloseRequest(); b != (BayClose{Item: "sidebar", Ref: "bay/b8"}) {
-		t.Errorf("x: %+v", b)
-	}
-	ask("X")
-	if a := press("y"); a != CloseBay {
-		t.Fatalf("X y: %v", a)
-	}
-	if b := s.BayCloseRequest(); b != (BayClose{Item: "sidebar", Ref: "bay/b8", Force: true}) {
-		t.Errorf("X: %+v", b)
-	}
-	ask("x")
-	if a := press("n"); a != None || s.BayCloseRequest().Ref != "" {
-		t.Errorf("x n: %v", a)
-	}
-	// A bay that no longer exists is taken off its item, never forced.
-	at("sidebar loom/b19")
-	press("X", "y")
-	if b := s.BayCloseRequest(); b != (BayClose{Item: "sidebar", Ref: "loom/b19", Gone: true}) {
-		t.Errorf("gone: %+v", b)
 	}
 }
 
@@ -1869,39 +1813,6 @@ func TestSetupGivesTheRightPaneItsOwnPrefix(t *testing.T) {
 		if f.ran(want) < 1 {
 			t.Errorf("not run: %q in %v", want, f.calls)
 		}
-	}
-}
-
-func TestShiftBShowsARowForEveryBayWhereXClosesIt(t *testing.T) {
-	items := tree()
-	people := items["people"]
-	people.Sites = []Site{{"bay", "loom/b1"}}
-	items["people"] = people
-	s := NewSidebar(items)
-	before := names(s)
-	if strings.Contains(before, "restart loom/b7") || strings.Contains(before, "people loom/b1") {
-		t.Fatalf("bay rows before B: %s", before)
-	}
-	s.Key("B")
-	after := names(s)
-	for _, want := range []string{"people,people loom/b1,", "restart,restart loom/b7,", "sidebar,sidebar bay/b8,sidebar loom/b19"} {
-		if !strings.Contains(after, want) {
-			t.Errorf("after B, no %q in %s", want, after)
-		}
-	}
-
-	toRow(s, "restart loom/b7")
-	if a := s.Key("x"); a != InspectBay {
-		t.Fatalf("x: %v", a)
-	}
-	s.AskBayClose(s.BayAsked(), FinishBay{Ref: "loom/b7"})
-	if a := s.Key("y"); a != CloseBay || s.BayCloseRequest() != (BayClose{Item: "restart", Ref: "loom/b7"}) {
-		t.Errorf("x y on a single bay's row: %v %+v", a, s.BayCloseRequest())
-	}
-
-	s.Key("B")
-	if names(s) != before {
-		t.Errorf("B again: %s, want %s", names(s), before)
 	}
 }
 
@@ -2160,14 +2071,14 @@ func hotNames(s *Sidebar) string {
 
 func TestStarAddsTheRowToTheHotlistAndTakesItOff(t *testing.T) {
 	s := NewSidebar(tree())
-	// Rows: the desk, people, restart, tooling, sidebar and its bays.
+	// Rows: the desk, people, restart, tooling and sidebar.
 	toRow(s, "restart")
 	if a := s.Key("*"); a != HotlistChanged || s.Current().Name != "restart" || s.Current().HotRow {
 		t.Fatalf("*: %v on %+v", a, s.Current())
 	}
 	s.Key("j") // tooling
 	s.Key("*")
-	if got := names(s); got != DeskRow+","+hotHeadName+",restart,tooling,people,restart,tooling,sidebar,sidebar bay/b8,sidebar loom/b19" {
+	if got := names(s); got != DeskRow+","+hotHeadName+",restart,tooling,people,restart,tooling,sidebar" {
 		t.Fatalf("rows = %q", got)
 	}
 	if s.Current().Name != "tooling" || s.Current().HotRow {
@@ -2330,15 +2241,16 @@ func TestBracketsOutsideTheHotlistMoveAnItemAmongItsShownSiblings(t *testing.T) 
 func TestAHotlistRowOfAClosedItemIsForgotten(t *testing.T) {
 	items := tree()
 	s := NewSidebar(items)
-	s.SetHotlist([]string{"restart", "sidebar loom/b19"})
-	if got := hotNames(s); got != "restart,sidebar loom/b19" {
+	// A name with a bay after the item's stands for the item.
+	s.SetHotlist([]string{"restart", "sidebar loom/b19", "sidebar"})
+	if got := hotNames(s); got != "restart,sidebar" {
 		t.Fatalf("hotlist = %s", got)
 	}
 	closed := items["restart"]
 	closed.Status = "closed"
 	items["restart"] = closed
 	s.SetItems(items)
-	if !s.ForgetHotlist() || hotNames(s) != "sidebar loom/b19" {
+	if !s.ForgetHotlist() || hotNames(s) != "sidebar" {
 		t.Errorf("hotlist = %s", hotNames(s))
 	}
 }
@@ -2399,7 +2311,7 @@ func TestOGoesBetweenAHotlistRowAndItsRowInItsArea(t *testing.T) {
 
 func TestTheOtherCopyOfAHotlistRowIsMarked(t *testing.T) {
 	s := NewSidebar(tree())
-	s.SetHotlist([]string{"images", "people", "sidebar loom/b19"})
+	s.SetHotlist([]string{"images", "people", "sidebar"})
 	marked := func() string {
 		lines, _ := s.RenderLines(40, 20)
 		var out []string
@@ -2421,9 +2333,8 @@ func TestTheOtherCopyOfAHotlistRowIsMarked(t *testing.T) {
 		{hotPrefix + "people", "people"},
 		{"people", "*people"},
 		{"restart", ""},
-		{hotPrefix + "sidebar loom/b19", "sidebar loom/b19"},
-		{"sidebar loom/b19", "*sidebar loom/b19"},
-		{"sidebar", ""},
+		{hotPrefix + "sidebar", "sidebar"},
+		{"sidebar", "*sidebar"},
 	} {
 		at(c.cursor)
 		if got := marked(); got != c.want {
@@ -2433,13 +2344,13 @@ func TestTheOtherCopyOfAHotlistRowIsMarked(t *testing.T) {
 	// A row in a folded area is not marked, and drawing does not unfold it.
 	at("tooling")
 	s.Key(" ")
-	at(hotPrefix + "sidebar loom/b19")
+	at(hotPrefix + "sidebar")
 	if got := marked(); got != "" || s.rowNamed("sidebar") >= 0 {
 		t.Errorf("in a folded area: marked %q, rows %s", got, names(s))
 	}
 	// The marked row is the one o goes to.
 	s.Key("o")
-	if got := marked(); got != "*sidebar loom/b19" {
+	if got := marked(); got != "*sidebar" {
 		t.Errorf("after o: marked %q on %s", got, s.Current().Name)
 	}
 }
@@ -2526,8 +2437,8 @@ func press(s *Sidebar, key string) (string, Action, string) {
 
 func TestNAndPStepBetweenSiblingsAndStayPutAtTheEnds(t *testing.T) {
 	s := NewSidebar(tree())
-	// Rows: the desk, people, restart, tooling, sidebar, and sidebar's two
-	// bays. images is not at the front level.
+	// Rows: the desk, people, restart, tooling and sidebar. images is not at
+	// the front level.
 	for _, c := range []struct {
 		key, row string
 		action   Action
@@ -2542,11 +2453,7 @@ func TestNAndPStepBetweenSiblingsAndStayPutAtTheEnds(t *testing.T) {
 		{"j", "restart", Show, ""},
 		{"n", "restart", None, "last under people"},
 		{"p", "restart", None, "first under people"},
-		{"G", "sidebar loom/b19", Show, ""},
-		{"n", "sidebar loom/b19", None, "last under sidebar"},
-		{"f10", "sidebar bay/b8", Show, ""},
-		{"p", "sidebar bay/b8", None, "first under sidebar"},
-		{"k", "sidebar", Show, ""},
+		{"G", "sidebar", Show, ""},
 		{"n", "sidebar", None, "last under tooling"},
 	} {
 		if row, a, notice := press(s, c.key); row != c.row || a != c.action || notice != c.notice {
@@ -2566,8 +2473,7 @@ func TestSiblingStepsPassOverFoldedAndUnfoldedRowsAlike(t *testing.T) {
 	if row, a, _ := press(s, "n"); row != "tooling" || a != Show {
 		t.Errorf("n over a folded area: on %s (%v)", row, a)
 	}
-	// An item's own row is a sibling of the items beside it; its bay rows
-	// are passed over.
+	// An item with several bays is a sibling of the items beside it.
 	items := tree()
 	more := items["tooling"]
 	more.Order = []string{"sidebar", "extra"}
@@ -2575,14 +2481,12 @@ func TestSiblingStepsPassOverFoldedAndUnfoldedRowsAlike(t *testing.T) {
 	items["extra"] = Item{Name: "extra", Title: "Extra", Kind: "goal", Parent: ptr("tooling"), Status: "open", Level: "front"}
 	s = NewSidebar(items)
 	s.Key("G") // extra
-	for range 3 {
-		s.Key("k")
-	}
+	s.Key("k")
 	if s.Current().Name != "sidebar" {
 		t.Fatalf("on %s", s.Current().Name)
 	}
 	if row, _, _ := press(s, "n"); row != "extra" {
-		t.Errorf("n from an item that lists bays: on %s", row)
+		t.Errorf("n from an item with several bays: on %s", row)
 	}
 }
 
@@ -2688,10 +2592,10 @@ func TestSearchCountsMatchesInLevelsNotShown(t *testing.T) {
 	}
 }
 
-func TestSearchMatchesNamesTitlesAndBaysWithARow(t *testing.T) {
+func TestSearchMatchesNamesAndTitlesAndNotBays(t *testing.T) {
 	s := NewSidebar(tree())
-	// restart's one bay, loom/b7, has no row of its own.
-	for _, query := range []string{"b7", "nothing"} {
+	// The list shows no bays, so a bay's name matches nothing.
+	for _, query := range []string{"b7", "b19", "nothing"} {
 		for _, key := range append(append([]string{"/"}, strings.Split(query, "")...), "enter") {
 			s.Key(key)
 		}
@@ -2699,17 +2603,6 @@ func TestSearchMatchesNamesTitlesAndBaysWithARow(t *testing.T) {
 			t.Errorf("%s: notice %q on %s", query, s.Notice(), s.Current().Name)
 		}
 	}
-	// A bay that has its own row is shown, so it matches, and the cursor
-	// goes to that row.
-	for _, key := range []string{"/", "b", "1", "9", "enter"} {
-		s.Key(key)
-	}
-	if s.Current().Name != "sidebar loom/b19" {
-		t.Errorf("b19: on %s", s.Current().Name)
-	}
-	// An item and its bay rows are one match, at the first row that
-	// matches: "b" is in sidebar and in both its bays.
-	s.Key("g")
 	for _, key := range []string{"/", "s", "i", "d", "e", "b", "enter"} {
 		s.Key(key)
 	}
@@ -2888,7 +2781,7 @@ func TestTheRootItemOrdersTheTopOfTheTreeAndIsNotARow(t *testing.T) {
 	s := NewSidebar(items)
 	// root.json's order is ignored once the root item exists.
 	s.SetRootOrder([]string{"people", "tooling"})
-	if got := names(s); got != DeskRow+",tooling,sidebar,sidebar bay/b8,sidebar loom/b19,people,restart" {
+	if got := names(s); got != DeskRow+",tooling,sidebar,people,restart" {
 		t.Errorf("rows = %s", got)
 	}
 	desk := s.Rows()[0]
@@ -2913,13 +2806,13 @@ func TestRMovesToTheNextWaitingRowAndWrapsPastTheEnd(t *testing.T) {
 	if a := s.Key("r"); a != None || s.Notice() == "" {
 		t.Errorf("r with nothing waiting: %v %q", a, s.Notice())
 	}
-	// A bay that waits is the place to go, not the row of its item.
+	// The item whose bay waits shows the tab of that bay.
 	s.SetWaiting(map[string]bool{"loom/b19": true})
-	if a := s.Key("r"); a != Show || s.Current().Name != "sidebar loom/b19" {
+	if a := s.Key("r"); a != Show || s.Current().Name != "sidebar" || s.Shown().Bays[0] != "loom/b19" {
 		t.Errorf("r: %v on %q", a, s.Current().Name)
 	}
 	s.Key("G")
-	if a := s.Key("r"); a != Show || s.Current().Name != "sidebar loom/b19" {
+	if a := s.Key("r"); a != Show || s.Current().Name != "sidebar" {
 		t.Errorf("r from the last row: %v on %q", a, s.Current().Name)
 	}
 	// An item that needs the person for another reason is a stop too: a

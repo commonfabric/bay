@@ -1140,15 +1140,6 @@ func askIfThere(s *docket.Sidebar, row string, ask func()) (note string) {
 	return s.Notice()
 }
 
-// lookForClose finds what closing one bay now would lose.
-func lookForClose(ref string) docket.FinishBay {
-	eng, err := newEngine()
-	if err != nil {
-		return docket.FinishBay{Ref: ref, Found: &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}}
-	}
-	return inspectBay(eng, ref)
-}
-
 func noteOf(note string, err error) string {
 	if err != nil {
 		return err.Error()
@@ -1228,10 +1219,6 @@ func followUp(of, parent, text string) (name string, err error) {
 	return name, nil
 }
 
-// closeTimeout bounds a 'bay close' that the list runs. A worktree can take
-// minutes to remove.
-const closeTimeout = 10 * time.Minute
-
 func boundedCommand(limit time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
@@ -1259,50 +1246,6 @@ func carryOn(p docket.PaneRef) (note string, err error) {
 		return "", fmt.Errorf("%s/%s was not carried on: %s", p.Bay, p.Pane, strings.TrimPrefix(text, "Error: "))
 	}
 	return text, nil
-}
-
-// closeShown closes a bay whose loss the person was shown.
-func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) {
-	dock, bayID, _ := strings.Cut(b.Ref, "/")
-	if err := eng.BayCloseApproved(dock, bayID, b.Snapshot); err != nil {
-		return "", fmt.Errorf("%s is left: %w", b.Ref, err)
-	}
-	return b.Ref + " is closed", nil
-}
-
-// closeBay closes a bay that x or X asked about. One whose loss was shown
-// closes only while it holds what was shown; any other closes with 'bay
-// close', which refuses to lose anything. A bay that no longer exists is
-// taken off its item instead.
-func closeBay(b docket.BayClose) (note string, err error) {
-	if b.Gone {
-		out, err := boundedCommand(docketTimeout, "docket", "site", b.Item, "bay", b.Ref, "--remove")
-		if err != nil {
-			return "", fmt.Errorf("docket site --remove: %s", strings.TrimSpace(string(out)))
-		}
-		return b.Ref + " is off " + b.Item, nil
-	}
-	dock, bayID, ok := strings.Cut(b.Ref, "/")
-	if !ok {
-		return "", fmt.Errorf("%s does not name a dock and a bay", b.Ref)
-	}
-	// X closes, as x does, only what the person was shown.
-	if b.Snapshot != "" {
-		eng, err := newEngine()
-		if err != nil {
-			return "", err
-		}
-		return closeShown(eng, b)
-	}
-	self, err := selfProgram()
-	if err != nil {
-		return "", err
-	}
-	out, err := boundedCommand(closeTimeout, self, append(configArgs(), "close", bayID, "--dock", dock)...)
-	if err != nil {
-		return "", fmt.Errorf("bay close %s: %s", b.Ref, strings.TrimSpace(string(out)))
-	}
-	return b.Ref + " is closed", nil
 }
 
 // listWidth follows the width of the list's pane, to keep the width the
@@ -1742,14 +1685,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 						return askIfThere(sidebar, row.Name, func() { sidebar.AskFinish(f) })
 					}
 				})
-			case docket.InspectBay:
-				row, b := sidebar.Current(), sidebar.BayAsked()
-				note = jobs.start("checking "+b.Ref, func() func() string {
-					found := lookForClose(b.Ref)
-					return func() string {
-						return askIfThere(sidebar, row.Name, func() { sidebar.AskBayClose(b, found) })
-					}
-				})
 			case docket.FinishClose:
 				f := sidebar.FinishRequest()
 				note = jobs.start("closing "+f.Item, func() func() string {
@@ -1798,15 +1733,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 					note = name + " is made"
 					action = sidebar.GoTo(name)
 				}
-			case docket.CloseBay:
-				b := sidebar.BayCloseRequest()
-				note = jobs.start("closing "+b.Ref, func() func() string {
-					done, err := closeBay(b)
-					return func() string {
-						reload()
-						return noteOf(done, err)
-					}
-				})
 			case docket.Deeper, docket.Nearer:
 				item, level, ok := sidebar.LevelChange(action)
 				switch {

@@ -212,26 +212,6 @@ func (s *Sidebar) Idle() bool {
 	return s.pending == "" && s.second == nil && !s.dropping && s.following == "" && !s.typing && !s.searching && !s.command
 }
 
-// BayAsked returns the bay InspectBay is about.
-func (s *Sidebar) BayAsked() BayClose { return s.inspect }
-
-// AskBayClose asks whether to close one bay, and names what that loses.
-func (s *Sidebar) AskBayClose(b BayClose, found FinishBay) {
-	b.Snapshot = found.Snapshot
-	text, _ := Loss(b.Ref, found.Found)
-	if found.Refused && found.Found != nil {
-		s.notice = b.Ref + ": " + found.Found.Detail
-		return
-	}
-	if found.Found != nil && found.Found.Kind == manifest.BlockError {
-		dock, id, _ := strings.Cut(b.Ref, "/")
-		s.notice = b.Ref + ": what it would lose could not be checked (" + found.Found.Detail +
-			"); in a terminal, run: bay close " + id + " --dock " + dock
-		return
-	}
-	s.bayClose, s.pending, s.details, s.loses = b, "x", []string{text}, found.Found != nil
-}
-
 // FinishRequest returns the bays FinishClose asks to close.
 func (s *Sidebar) FinishRequest() Finish {
 	f := s.finish

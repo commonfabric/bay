@@ -265,6 +265,41 @@ func (s *Sidebar) Header(tab string, facts map[string]TabFacts) Header {
 	return h
 }
 
+// chooseTab makes the bay that a row's name gives the tab that its item
+// shows, when the cursor is on the item's own row.
+func (s *Sidebar) chooseTab(name string) {
+	item, ref, ok := strings.Cut(name, " ")
+	if ok && s.Current().Name == item && slices.Contains(s.items[item].BayRefs(), ref) {
+		s.tabs[item] = ref
+	}
+}
+
+// chooseWaitingTab makes the first bay that needs the person the tab that
+// the cursor's item shows, when the cursor is on the item's own row and the
+// tab shown last does not need the person.
+func (s *Sidebar) chooseWaitingTab() {
+	row, first := s.Current(), ""
+	item, ok := s.items[row.Name]
+	if !ok {
+		return
+	}
+	facts, last := s.Facts(), s.lastTab(row.Name, item.BayRefs())
+	for _, ref := range item.BayRefs() {
+		if s.missing[ref] || StandBay(item, ref, facts).Mark != MarkNeedsYou {
+			continue
+		}
+		if ref == last {
+			return
+		}
+		if first == "" {
+			first = ref
+		}
+	}
+	if first != "" {
+		s.tabs[row.Name] = first
+	}
+}
+
 // SetTabShown tells the list whether the right side shows a bay's window, and
 // not a status page.
 func (s *Sidebar) SetTabShown(shown bool) { s.tabShown = shown }
