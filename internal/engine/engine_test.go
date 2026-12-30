@@ -1279,6 +1279,63 @@ func TestBayClose_AcceptsASquash(t *testing.T) {
 	}
 }
 
+func TestBayClose_SavesTheFilesBeforeItRemovesThem(t *testing.T) {
+	for name, c := range map[string]struct {
+		fails, force, closes bool
+	}{
+		"saved":                        {closes: true},
+		"not saved":                    {fails: true},
+		"not saved, but forced":        {fails: true, force: true, closes: true},
+		"saved, although it is forced": {force: true, closes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			g := eng.Git.(*git.Mock)
+			if c.fails {
+				g.SetSaveError(errors.New("disk full"))
+			}
+			err = eng.BayClose("labs", bay.ID, c.force)
+			if (err == nil) != c.closes {
+				t.Fatalf("BayClose: %v", err)
+			}
+			if !c.closes {
+				if !strings.Contains(err.Error(), "disk full") || !strings.Contains(err.Error(), "bay close "+bay.ID+" --force") {
+					t.Errorf("the refusal is %q", err)
+				}
+				if n := len(g.RemovedWorktrees()); n != 0 {
+					t.Errorf("%d worktrees removed", n)
+				}
+				m, _ := eng.LoadManifest()
+				if m.FindDock("labs").FindBayByID(bay.ID) == nil {
+					t.Error("the bay is gone from the record")
+				}
+				return
+			}
+			if n := len(g.Calls("SaveWorktree")); n != 1 {
+				t.Errorf("saved %d times", n)
+			}
+			archive, err := manifest.LoadArchive(eng.archivePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := git.SavedRefs + bay.ID + "-1"
+			if c.fails {
+				want = ""
+			}
+			if got := archive.FindDock("labs").FindBayByID(bay.ID).Saved; got != want {
+				t.Errorf("the archive has saved %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestBayClose_DeletesPushedBranchOnForce(t *testing.T) {
 	eng, _ := testEngine(t)
 

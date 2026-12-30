@@ -15,6 +15,10 @@ type Interface interface {
 	// worktree checks it out directly.
 	CreateWorktree(repoPath, worktreePath, branch string) error
 	RemoveWorktree(repoPath string, worktreePath string, force bool) error
+	// SaveWorktree records the files of the worktree at path, the ones git
+	// ignores apart, as a commit on top of its HEAD, and returns the ref that
+	// keeps the commit for SavedFor. name is part of the ref.
+	SaveWorktree(path, name string) (ref string, err error)
 	// CheckoutDetach moves the worktree at path to a detached HEAD at ref
 	// (e.g. "origin/main"). It targets the ref directly, never a local
 	// branch, so it can return a worktree to a clean base without

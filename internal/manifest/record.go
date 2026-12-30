@@ -77,6 +77,7 @@ type recordBay struct {
 	RemovingSince     int64              `json:"removing_since,omitempty"`
 	Kept              bool               `json:"kept,omitempty"`
 	KeptHolds         string             `json:"kept_holds,omitempty"`
+	Saved             string             `json:"saved,omitempty"`
 	Left              []LeftConversation `json:"left,omitempty"`
 	Panes             []recordPane       `json:"panes"`
 	Windows           []recordWindow     `json:"windows,omitempty"`
@@ -260,7 +261,7 @@ func encodeBay(b *Bay) (recordBay, recordBayState, error) {
 		Item: b.Item, ItemSince: b.ItemSince, Role: b.Role, State: b.State,
 		PendingCloseAt: b.PendingCloseAt, CloseBlocked: b.CloseBlocked,
 		ClosingSince: b.ClosingSince, RemovingSince: b.RemovingSince,
-		Kept: b.Kept, KeptHolds: b.KeptHolds, Left: b.Left,
+		Kept: b.Kept, KeptHolds: b.KeptHolds, Saved: b.Saved, Left: b.Left,
 	}
 	bs := recordBayState{
 		LastFocused: b.LastFocused, LastActive: b.LastActive,
@@ -447,7 +448,7 @@ func decodeBay(rb recordBay, bs recordBayState) (Bay, error) {
 		LastFocused:             bs.LastFocused, LastActive: bs.LastActive,
 		PendingCloseAt: rb.PendingCloseAt, CloseBlocked: rb.CloseBlocked,
 		ClosingSince: rb.ClosingSince, RemovingSince: rb.RemovingSince,
-		Kept: rb.Kept, KeptHolds: rb.KeptHolds, Left: rb.Left,
+		Kept: rb.Kept, KeptHolds: rb.KeptHolds, Saved: rb.Saved, Left: rb.Left,
 		Prepare: bs.Prepare, PendingSurfaces: bs.PendingSurfaces,
 	}
 	if w := rb.Worktree; w != nil {

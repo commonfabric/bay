@@ -701,7 +701,17 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
+	saved := ""
 	if removes {
+		// What the worktree holds is saved, so that the bay can be brought
+		// back. Without a save only force removes it.
+		if pathExists(bay.Path) {
+			if saved, err = e.Git.SaveWorktree(bay.Path, bayID); err != nil && !force {
+				return closeBayResult{}, fmt.Errorf("bay %q is kept, because its files could not be saved: %w. 'bay close %s --force' closes it without saving them", bayID, err, bayID)
+			} else if err != nil {
+				fmt.Fprintf(os.Stderr, "bay: the files of %s:%s could not be saved before it closed: %v\n", dockName, bayID, err)
+			}
+		}
 		// The bay is marked before the removal, so that a later close
 		// knows a missing folder as one that this close removed.
 		marked := bay.RemovingSince == 0
@@ -761,6 +771,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
+	bay.Saved = saved
 	e.archive(dockName, bay, fresh)
 
 	// Remove from manifest atomically in case another command updated the dock.
