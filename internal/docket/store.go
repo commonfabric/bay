@@ -44,6 +44,8 @@ type Item struct {
 	ClosedAt  string     `json:"closed_at"` // when it was closed
 	ClosedBy  *ClosedBy  `json:"closed_by"` // who closed it, when docket recorded it
 	Links     []string   `json:"links"`
+	Repo      string     `json:"repo"`      // of an area: the repository of new worktrees on it and beneath it, or ""
+	Agent     string     `json:"agent"`     // of an area: the agent of new sessions on it and beneath it, or ""
 	Aliases   []string   `json:"aliases"`   // the item's old names; each still names it
 	PointsTo  []Pointer  `json:"points_to"` // the entries its Purpose, State, Handoff and open entries point to
 

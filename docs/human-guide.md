@@ -336,9 +336,23 @@ names another place, and `--name <name>` another name.
 
 With `--start`, bay makes a bay for the item and starts an agent in it with
 the text as its first instruction. The window you are in stays. The worktree
-is in the repository that the area's other bays use, or else the current
-one; `--repo <name>` names another. A repository's name is its dock's name.
-`--agent` and `--account` choose the agent and its login.
+is in the area's usual repository, or else the one that the area's other
+bays use, or else the current one; `--repo <name>` names another. A
+repository's name is its dock's name. `--agent` and `--account` choose the
+agent and its login.
+
+An area can name its usual repository and agent:
+
+```
+docket set view --repo bay --agent codex
+```
+
+New sessions on the area and on every item beneath it use them, unless an
+area nearer to the item names others. `--repo ""` and `--agent ""` remove
+them. Every command that starts a session on an item uses the agent, unless
+`--agent` names another. `default` names the dock's default agent, both as
+`--agent default` and as an area's usual one. A name that bay does not know
+is an error that says which area to correct.
 
 #### Starting a session for an item
 
@@ -356,8 +370,9 @@ agent would be given: its first instruction and the item's record,
 including the Handoff. Without `--dock`, the bay goes in the dock of the
 item's last closed bay, or the first dock recommended for the item
 (`docket site <item> dock <dock>`, which `bay spinoff --dock` runs for a
-new item), or the dock all bays of its area are in, or else the current
-dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
+new item), or its area's usual repository, or the dock all bays of its area
+are in, or else the current dock. The agent is the area's usual one unless
+`--agent` names another. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
 With `--role <role>`, `bay start` starts a second session on an item that

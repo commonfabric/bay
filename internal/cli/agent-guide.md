@@ -969,8 +969,11 @@ up after them: `bay agent remove-clone <number>` and
 `git branch -d implement/<number>` once a round's branch is merged.
 Without `--dock`, the dock is that of the item's last closed bay, or the
 first recommended for the item (`docket site <item> dock <dock>`; an item
-can have several), or the one all bays of its area are in, or the current
-one.
+can have several), or the usual one of the nearest area that names one, or
+the one all bays of its area are in, or the current one. Without `--agent`,
+the agent is the usual one of the nearest area that names one, or else the
+dock's default. `docket set <area> --repo DOCK --agent AGENT` names both, and
+the agent `default` is the dock's default.
 
 #### `bay state [id] [<state>]`
 
@@ -1263,7 +1266,9 @@ and keeps what it found in `docket-activity.json` in bay's data folder.
 #### `bay docket new "<what the work is>" [--under ITEM] [--name NAME] [--start | --idea] [--ongoing] [--repo NAME] [--agent NAME] [--account NAME]`
 
 Create a docket item. The text's first line becomes the title, the whole
-text the Purpose, and its first words the name. The first line of the output
+text the Purpose, and the title's first words the name. A line of the text
+that is a heading of the record, such as `## State`, is stored and shown with
+a backslash before it. The first line of the output
 is the item's name. Without a flag the item is front work with no session.
 
 - `--under ITEM`: the place in the tree. An empty value is the top. The
@@ -1273,8 +1278,10 @@ is the item's name. Without a flag the item is front work with no session.
 - `--idea`: an idea, which needs a place under an area. `--ongoing`: an area.
 - `--start`: also make a bay in the background, and start an agent in it with
   the text as its first instruction. `--repo` names the dock whose checkout
-  the worktree comes from. The default is the dock that the area's other bays
-  use, or else the current one. What can be checked, such as the dock and the
+  the worktree comes from. The default is the usual one of the nearest area
+  that names one (`docket set <area> --repo DOCK --agent AGENT`), or the dock
+  that the area's other bays use, or else the current one. The default agent
+  is the area's usual one, or else the dock's. What can be checked, such as the dock and the
   agent, is checked before the item is made. When the agent then does not
   start, the item stays, and the error names the `bay start` command to run.
 
