@@ -89,7 +89,7 @@ func TestGitGuard(t *testing.T) {
 // onlyReads are the methods of git.Interface that change no repository or
 // worktree that exists.
 var onlyReads = map[string]bool{
-	"Clone": true, "IsGitRepo": true, "RepoRoot": true, "IsDirty": true, "WorktreeMatchesRecoverableRef": true,
+	"Clone": true, "IsGitRepo": true, "RepoRoot": true, "TopLevelNames": true, "IsDirty": true, "WorktreeMatchesRecoverableRef": true,
 	"HasUnpushedCommits": true, "LocalHeadInMergedPR": true, "CurrentBranch": true, "IsIgnored": true,
 	"ExpandExcludes": true, "BranchExists": true, "PRForBranch": true, "IsMergedIntoDefault": true,
 	"UnmergedCommits": true, "Changes": true, "StatusCount": true, "Head": true, "IgnoredFiles": true,

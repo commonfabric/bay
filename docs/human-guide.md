@@ -185,9 +185,9 @@ Each bay has three identity concepts:
 - An **ID** like `b1001`, `b1002`, `b1003` — the stable handle. Set at creation,
   never changes. Every command that targets a
   bay takes the ID: `bay close b1001`, `bay show b1001`,
-  `bay edit b1001`. The ID matches the on-disk directory basename for
-  worktree bays (so `~/projects/myproject-worktrees/b1001` is
-  bay `b1001`). Older bays may still have legacy `w<N>` IDs and paths;
+  `bay edit b1001`. A bay made without a docket item has a worktree folder
+  of the same name, such as `~/projects/myproject-worktrees/b1001`.
+  Older bays may still have legacy `w<N>` IDs and paths;
   those persisted IDs remain valid.
 - A **Name** like `auth-fix` — an optional friendly tag. Sticky once
   set. May be empty initially; sync fills it from the branch on first
@@ -216,11 +216,21 @@ the bay for life and is not given to another bay after the bay closes. A bay
 made before this has an ID below `b1001`, which it keeps until it closes;
 such an ID may have had an earlier bay.
 
+A bay made for a docket item, as `bay start` makes one, has a worktree folder
+named after the item, such as `~/projects/myproject-worktrees/search`. The
+folder keeps its name when the item is renamed. A name is not given out twice
+in one worktree directory: the next worktree for `search` gets `search-2`,
+also after the first is closed. The name of the repository's own folder, and
+those at the top of its tree such as `src`, are not used: an item named `src`
+gets `src-2`. The names given out are kept in `worktree-folders`, beside the
+manifest. When bay cannot tell whether a name was used, the folder takes the
+bay's ID.
+
 The next number is kept in `next-bay-number`, beside the manifest. Restoring
 a manifest backup does not change it. Each time bay gives a number out, it
 goes above the highest one in the manifest, closed bays and docket's items.
 If the file is lost, bay works the number out from those and the worktree
-folders. When one of those cannot be read, `bay new` stops and says which,
+folders that are named by an ID. When one of those cannot be read, `bay new` stops and says which,
 and you write a number above every bay's, closed ones included, to the file.
 Replace every older `bay` program, and restart `bay monitor`, when you
 install this. `bay new` refuses a number that another bay has.
@@ -3332,7 +3342,7 @@ Other fields:
 - `name` — canonical bay label, the same string the picker and
   `bay ls` show (`home`, `b1`, or `b1.auth-fix`). Never blank for a
   real bay. Equivalent to the label portion of `full`.
-- `dir` — path-derived worktree dir basename (`b1`).
+- `dir` — the bay's ID (`b1`), or for an external bay the name of its folder.
 - `branch`, `pr`, `status` — worktree metadata (suppressed for home).
 - `dock` — current tmux session name.
 - `merged` — count of merged bays in the current dock (e.g.

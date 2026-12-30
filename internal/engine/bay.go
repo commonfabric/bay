@@ -136,15 +136,16 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if err := os.MkdirAll(wtDir, 0o755); err != nil {
 			return nil, fmt.Errorf("creating worktree dir: %w", err)
 		}
-		// The worktree dir is named by the bay's number and independent
-		// of the bay name. The name can be renamed or auto-updated as
-		// work pivots, but the on-disk directory stays stable.
-		if bayID, err = e.reserveBayID(); err != nil {
+		// The folder is named after the item, or by the bay's number when
+		// it has none. It keeps its name when the item is renamed or the
+		// bay moves to another item.
+		repoPath := config.ExpandPath(dock.Path)
+		item, taken := e.folderNamesOf(repoPath, opts.Item)
+		var folder string
+		if bayID, folder, err = e.reserveBay(wtDir, item, taken); err != nil {
 			return nil, err
 		}
-		bayPath = filepath.Join(wtDir, bayID)
-
-		repoPath := config.ExpandPath(dock.Path)
+		bayPath = filepath.Join(wtDir, folder)
 
 		// Only fetch when --branch is used so the common case (no branch)
 		// stays fast. The detached worktree uses origin/<default> which
@@ -1786,9 +1787,9 @@ func (e *Engine) ResolveByWindowID(tmuxWindowID string) (dockName, bayID string,
 	return "", "", nil, fmt.Errorf("no bay found for tmux window %s", tmuxWindowID)
 }
 
-// BayDirTag returns the path-derived display tag for a bay.
-// For worktree bays this is usually the stable worktree directory
-// basename (b1001, b1002, ...; legacy bays may still be w<N>).
+// BayDirTag returns the display tag for a bay. For a worktree bay it is the
+// bay's ID (b1001, b1002, ...; legacy bays may still be w<N>), and for an
+// external bay the name of its folder.
 func BayDirTag(bay *manifest.Bay) string {
 	if bay == nil || bay.Path == "" {
 		return ""
@@ -1800,6 +1801,10 @@ func BayDirTag(bay *manifest.Bay) string {
 	}
 	// A folder named like another bay's ID does not label this bay.
 	if manifest.IsBayID(base) && bay.ID != "" && base != bay.ID {
+		return bay.ID
+	}
+	// Nor does a folder named after the bay's item.
+	if bay.Type == manifest.BayTypeWorktree && bay.ID != "" && !manifest.IsBayID(base) {
 		return bay.ID
 	}
 	return base

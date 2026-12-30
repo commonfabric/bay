@@ -15,6 +15,8 @@ type Call struct {
 
 // repoState holds the simulated state for a single repository path.
 type repoState struct {
+	topLevel         []string
+	topLevelErr      error
 	notGitRepo       bool // inverted so the zero value keeps the "is a repo" default
 	dirty            bool
 	unpushed         bool
@@ -518,6 +520,18 @@ func (m *Mock) LocalHeadInMergedPR(path string, pr string) (bool, error) {
 		return r.prStates[pr] == "MERGED" && r.head == head, nil
 	}
 	return r.mergedPRs[pr], nil
+}
+
+// SetTopLevelNames sets what TopLevelNames returns for the repository.
+func (m *Mock) SetTopLevelNames(repoPath string, names []string, err error) {
+	r := m.repo(repoPath)
+	r.topLevel, r.topLevelErr = names, err
+}
+
+func (m *Mock) TopLevelNames(repoPath string) ([]string, error) {
+	m.record("TopLevelNames", repoPath)
+	r := m.repo(repoPath)
+	return r.topLevel, r.topLevelErr
 }
 
 func (m *Mock) CurrentBranch(path string) (string, error) {
