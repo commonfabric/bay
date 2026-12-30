@@ -28,6 +28,11 @@ type Interface interface {
 	// ServerRunning reports whether the tmux server runs. An error means
 	// tmux gave another error than finding no server.
 	ServerRunning() (bool, error)
+	// ServerVariable returns an environment variable of the tmux server's
+	// global environment, which is the one it was started with unless a
+	// set-environment changed it. It is "" when the variable is not set. An
+	// error means tmux did not answer, or no server runs.
+	ServerVariable(name string) (string, error)
 
 	// Windows
 	NewWindow(session string, name string, cwd string) (string, error) // returns tmux window ID like "@4"

@@ -137,6 +137,9 @@ type Monitor struct {
 	// carryOnHeld is why stopped panes were last not carried on, as it was
 	// written to the log.
 	carryOnHeld string
+	// ownerProblem is why it was last not known whose bays the tmux server
+	// has, as it was written to the log.
+	ownerProblem string
 
 	// tracked records which windows currently carry the monitor's red
 	// window-status-style, so we skip re-applying the style and know which
@@ -299,9 +302,9 @@ var ErrNoSessions = errors.New("no dock has a tmux session")
 var ErrDataFolderGone = errors.New("bay's data folder is gone")
 
 // EndedItself reports whether err is one that Run returns when the monitor
-// has nothing left to watch.
+// has nothing to watch.
 func EndedItself(err error) bool {
-	return errors.Is(err, ErrNoServer) || errors.Is(err, ErrNoSessions) || errors.Is(err, ErrDataFolderGone)
+	return ofOtherOwner(err) || errors.Is(err, ErrNoServer) || errors.Is(err, ErrNoSessions) || errors.Is(err, ErrDataFolderGone)
 }
 
 // sessionsGone reports whether no recorded dock has had its tmux session at
@@ -376,10 +379,15 @@ func (m *Monitor) SetRuntimeStatus(path, version string) {
 // when ctx is cancelled. It returns ErrNoServer once tmux has reported no
 // server for NoServerLimit, ErrNoSessions once no recorded dock has had its
 // tmux session for NoSessionsLimit, and ErrDataFolderGone once the data
-// folder was removed or replaced. In each case a cleanup that runs begins no
-// further bay, and Run returns once it has finished. The runtime status
-// file is removed only while it names this process.
+// folder was removed or replaced. It returns an OtherOwnerError, before it
+// checks any window, when the tmux server has the bays of another data
+// folder. In each case a cleanup that runs begins no further bay, and Run
+// returns once it has finished. The runtime status file is removed only
+// while it names this process.
 func (m *Monitor) Run(ctx context.Context) error {
+	if err := m.CheckOwner(); ofOtherOwner(err) {
+		return err
+	}
 	if m.runtimeStatusPath != "" {
 		defer m.removeOwnRuntimeStatus()
 	}
@@ -407,6 +415,17 @@ func (m *Monitor) Run(ctx context.Context) error {
 				m.stopping.Store(true)
 				return err
 			}
+			// The server can be another one than at the last check.
+			ownerErr := m.CheckOwner()
+			if ofOtherOwner(ownerErr) {
+				m.stopping.Store(true)
+				return ownerErr
+			}
+			before := m.ownerProblem
+			m.logChange(&m.ownerProblem, "nothing is checked while it is not known whose bays the tmux server has", ownerErr)
+			if m.ownerProblem != before {
+				m.noteIdle(exe, m.ownerProblem, time.Now())
+			}
 			// If the bay binary has been replaced, exec the new one
 			// in place. syscall.Exec preserves the PID and falls
 			// through on failure (ENOENT mid-swap, etc.) so the next
@@ -418,7 +437,11 @@ func (m *Monitor) Run(ctx context.Context) error {
 				_ = syscall.Exec(exe, os.Args, os.Environ())
 			}
 			// Errors during a check cycle are non-fatal; we log and continue.
-			_ = m.CheckOnce()
+			// Nothing is checked while it is not known whose bays the
+			// server has.
+			if ownerErr == nil {
+				_ = m.CheckOnce()
+			}
 			m.refreshRuntimeStatusIfDue(exe, time.Now())
 		}
 	}
@@ -484,6 +507,15 @@ func (m *Monitor) removeOwnRuntimeStatus() {
 		return
 	}
 	_ = os.Remove(m.runtimeStatusPath)
+}
+
+// noteIdle writes why nothing is checked, or "", to the runtime status file.
+func (m *Monitor) noteIdle(exe, why string, now time.Time) {
+	m.runtimeStatus.Idle = why
+	if m.runtimeStatusPath == "" || exe == "" || m.runtimeStatus.PID == 0 {
+		return
+	}
+	_ = m.writeRuntimeStatus(exe, now)
 }
 
 func (m *Monitor) refreshRuntimeStatusIfDue(exe string, now time.Time) {
@@ -1046,6 +1078,9 @@ func (m *Monitor) clearHighlight(owner panes.Owner, windowID string) error {
 // therefore sees end-of-file when that command exits, not when the
 // monitor does.
 func (m *Monitor) Start() error {
+	if err := m.CheckOwner(); ofOtherOwner(err) {
+		return err
+	}
 	exe, err := executable()
 	if err != nil {
 		return fmt.Errorf("finding executable: %w", err)

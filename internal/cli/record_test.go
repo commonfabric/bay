@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -190,5 +191,77 @@ func TestBayProgramsOlderThan_StartedByName(t *testing.T) {
 				t.Errorf("found %q, want one with %q", names, tt.want)
 			}
 		})
+	}
+}
+
+// The bays' files move into docket's items only when bay's data and
+// docket's are both the user's own, or both are not.
+func TestMoveTabs_Command(t *testing.T) {
+	dir := t.TempDir()
+	dataDir, docketDir := filepath.Join(dir, "bay"), filepath.Join(dir, "docket")
+	p := config.Paths{DataDir: dataDir, ManifestFile: filepath.Join(dataDir, "manifest.json"), ArchiveFile: filepath.Join(dataDir, "archive.json")}
+	for path, text := range map[string]string{
+		p.ManifestFile:                                         `{"version":7,"docks":[{"name":"labs","bays":[{"id":"b1","name":"","type":"worktree","item":"auth","surfaces":[]}]}]}`,
+		filepath.Join(docketDir, "layout.json"):                `{"items": "id"}`,
+		filepath.Join(docketDir, "items", "aaa1", "item.json"): `{"id": "aaa1", "name": "auth"}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordMoves = true
+	defer func() { recordMoves = false; olderBayPrograms = findOlderBayPrograms }()
+	var older []string
+	olderBayPrograms = func(string) ([]string, error) { return older, nil }
+	t0 := time.Now()
+	t.Setenv("DOCKET_STATE", "")
+	moveRecord(p, t0)
+	moveRecord(p, t0)
+	if manifest.TabsMoved(p.ManifestFile) {
+		t.Fatal("bay data that is not the user's own was joined to the user's docket")
+	}
+
+	t.Setenv("DOCKET_STATE", docketDir)
+	older = []string{"pid 12"}
+	moveRecord(p, t0)
+	if manifest.TabsMoved(p.ManifestFile) || !strings.Contains(tabsMoveProblem(p), "pid 12") {
+		t.Fatalf("with an older program: the note is %q", tabsMoveProblem(p))
+	}
+	older = nil
+	moveRecord(p, time.Now())
+	if manifest.TabsMoved(p.ManifestFile) {
+		t.Error("tried again at once")
+	}
+
+	// Bay does not wait for a docket command that holds docket's lock.
+	lock, err := os.Create(filepath.Join(docketDir, ".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	moveRecord(p, start.Add(2*recordRetryOlder))
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("waited %s for docket's lock", took)
+	}
+	// The note keeps the time of the first try, with the reason of the last.
+	if want := t0.Format(time.RFC3339) + ": " + manifest.ErrDocketBusy.Error(); manifest.TabsMoved(p.ManifestFile) || tabsMoveProblem(p) != want {
+		t.Fatalf("with docket busy: the note is %q, want %q", tabsMoveProblem(p), want)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	moveRecord(p, time.Now().Add(2*recordRetryOlder))
+	if !manifest.TabsMoved(p.ManifestFile) || tabsMoveProblem(p) != "" {
+		t.Errorf("not moved: %q", tabsMoveProblem(p))
+	}
+	if _, err := os.Stat(filepath.Join(docketDir, "items", "aaa1", "tabs", "labs-b1.json")); err != nil {
+		t.Error(err)
 	}
 }

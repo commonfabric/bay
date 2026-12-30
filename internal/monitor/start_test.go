@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/panes"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 const startHelperEnv = "BAY_TEST_START_HELPER_DIR"
@@ -37,7 +38,7 @@ func TestStartHelper(t *testing.T) {
 		t.Skip("helper process only")
 	}
 	executable = func() (string, error) { return filepath.Join(dir, "fake-bay"), nil }
-	m := New(panes.Tmux(nil), "", "", filepath.Join(dir, "data", "monitor.pid"), 1)
+	m := New(panes.Tmux(tmux.NewMock()), "", "", filepath.Join(dir, "data", "monitor.pid"), 1)
 	if err := m.Start(); err != nil {
 		t.Fatal(err)
 	}

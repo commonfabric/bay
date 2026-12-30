@@ -249,9 +249,12 @@ Important invariants:
   detects a merge.
 - Bay's record of docks and bays is a folder of JSON files,
   `~/.local/share/bay/record/`: `docks/<dock>/dock.json`, one
-  `docks/<dock>/bays/<id>.json` for each bay, `docks/<dock>/state.json`
-  for tmux ids and other running state, and `docks/<dock>/closed.json` for
-  closed bays. `record/schema.json` says what each field means. Read it
+  `docks/<dock>/bays/<id>.json` for each bay with no docket item,
+  `docks/<dock>/state.json` for tmux ids and other running state, and
+  `docks/<dock>/closed.json` for closed bays. A bay with an item has its file
+  in the item's folder, `~/.local/share/docket/items/<item
+  id>/tabs/<dock>-<bay id>.json`, and closed ones are in `closed.json` there.
+  Do not write these files. `record/schema.json` says what each field means. Read it
   with `bay show --json` or `bay ls --json` rather than the files. The
   record replaced `manifest.json`, which now holds a notice that is not
   JSON. The first bay command that finds no older bay program running
@@ -2136,7 +2139,8 @@ with the last error. It also warns when bay cannot tell whether a dock's
 session is its own, or cannot read tmux's panes, and so leaves the records of
 closed panes in place, and when a dock's tmux session is not the one bay
 recorded. It says whether the record has moved out of `manifest.json`,
-why not if not (such as an older bay program that still runs), and any
+why not if not (such as an older bay program that still runs), why and since
+when bays' files have not moved to their items' folders if they have not, and any
 file or field of the record that its schema does not name. It lists the
 running bay programs that are not this build. If bay
 descriptions stop appearing, run this first.
@@ -2173,7 +2177,9 @@ with the installed `bay` binary. Use `--verbose` for version, executable,
 heartbeat, and reload-generation details. Use `--json` for structured
 output with `running`, `pid`, `freshness`, `reason`, `monitor`, and
 `current` fields. `freshness` is one of `not_running`, `current`,
-`stale`, `unknown`, or `different_executable`.
+`stale`, `unknown`, or `different_executable`. `monitor.idle` is present
+while the monitor runs and checks nothing, and says why: it cannot tell
+whose bays the tmux server has.
 
 `bay monitor stop` returns once the monitor has exited, waiting up to 10
 seconds. A stopping monitor begins no further bay in a cleanup pass. It
@@ -2201,6 +2207,13 @@ starts it again.
 
 In a trial or test that runs bay with a private `HOME` or `XDG_DATA_HOME`,
 set `BAY_NO_MONITOR_AUTOSTART=1`, or run `bay monitor stop` in it at the end.
+Also unset `TMUX`, set a private `TMUX_TMPDIR`, and start the tmux server
+with the same `HOME` and `XDG_DATA_HOME`. A monitor refuses to start, and
+one that runs exits, on a tmux server that has the bays of another data
+directory: the one that `HOME` and `XDG_DATA_HOME` in the environment the
+server was started with lead to, or, when `HOME` is not the account's home
+directory, the account's own. The monitor of `~/.local/share/bay` in the
+account's home directory is never refused.
 
 A monitor, worker or popup that bay starts gets `--config <absolute path>`
 when the command that started it was given `--config`, so it reads the

@@ -2910,6 +2910,34 @@ It also ends itself, and says so, in two other cases:
   at its next check, 3 seconds later by default. The log goes with the
   directory.
 
+A monitor does not watch a tmux server that has the bays of another data
+directory. Bay looks at the `HOME` and `XDG_DATA_HOME` that the tmux server
+was started with. When they lead to another data directory than the
+monitor's, and a dock recorded there has its session on that server,
+`bay monitor start` fails and says which directory it is, other commands
+start no monitor, and a monitor that already runs ends itself and says so
+in `monitor.log`. `bay doctor` also gives the reason. This keeps a trial
+with a private `HOME` from marking the windows of your real tmux. To give a
+trial a monitor, unset `TMUX`, set `TMUX_TMPDIR` to a private directory,
+and start the tmux server with the trial's `HOME` and `XDG_DATA_HOME`.
+
+The monitor of your account's own data directory, `~/.local/share/bay` in
+the home directory the user database has for you, is never refused. A test
+that ran without a private `TMUX_TMPDIR` after a restart can have started
+the tmux server that your bays then run on. For the same reason, a monitor
+with another `HOME` is also refused on any tmux server where a dock of
+your own runs, whatever that server was started with.
+
+If you set `XDG_DATA_HOME`, set it where the tmux server is started too. If
+the server was started without it, a copy of bay's record that is left in
+`~/.local/share/bay`, and has the ID of a session that runs, keeps your
+monitor from starting. Bay cannot tell that from a trial that sets only
+`XDG_DATA_HOME`.
+
+While tmux or the other directory's record cannot be read, a running
+monitor checks nothing and goes on once they can be. `bay monitor status`,
+`bay doctor` and `monitor.log` say so and give the reason.
+
 While no monitor runs, the work it does in the background pauses:
 backups, merge detection, branch sync and the scheduled cleanup of closed
 items' bays. It goes on when the next bay command starts the monitor.
@@ -3170,11 +3198,11 @@ replaced whole when it changes:
 | File | What it holds |
 |------|---------------|
 | `schema.json` | What each file and each field means |
-| `whole.json` | The order of the docks, and the health of the summarizer that writes descriptions |
+| `whole.json` | The record's id, where docket's items are, the order of the docks, and the health of the summarizer that writes descriptions |
 | `docks/<dock>/dock.json` | The dock: its checkout, default agent, terminal, its own panes, the panes closed in the last hour, and the ids of its bays |
-| `docks/<dock>/bays/<id>.json` | One bay: its name, type, folder, branch and pull request, item and role, description, close marks, and its panes. Each tmux window is a tree of the panes split from each other |
+| `docks/<dock>/bays/<id>.json` | One bay with no docket item: its name, type, folder, branch and pull request, item and role, description, close marks, and its panes. Each tmux window is a tree of the panes split from each other |
 | `docks/<dock>/state.json` | What holds only while things run: tmux and process ids, the dock's tmux session id, when each bay was last used and its pull request last checked, the summarizer's back-off, and the state of prepare steps |
-| `docks/<dock>/closed.json` | The dock's closed bays |
+| `docks/<dock>/closed.json` | The dock's closed bays that have no docket item |
 
 A change to one dock takes only that dock's lock, in `record/locks/`,
 so changes to different docks run at once. A change to the whole record,
@@ -3195,11 +3223,28 @@ and writes nothing. `bay doctor` says where the record is, why it has
 not moved yet, and any file or field that does not match the schema. It
 also lists the running bay programs that are not this build.
 
-A later version of bay will keep the file of each bay that works on a
-docket item in that item's folder, as
+The file of a bay that works on a docket item is in that item's folder, as
 `~/.local/share/docket/items/<item id>/tabs/<dock>-<bay id>.json`, and the
-item's closed bays in `closed.json` beside it. This version reads and writes
-a record in either form. It does not move the files.
+item's closed bays are in `closed.json` beside it. The folder a bay's file is
+in is the only record of the bay's item. Only bay writes these files. A bay
+with no item keeps its file in bay's own record, and so does a bay whose item
+docket does not have. `whole.json` says where docket's items are, relative to
+the `record` folder. So a copy of bay's data folder needs a copy of docket's
+beside it, and bay stops with an error when that is missing.
+
+The first bay command that finds no older bay program running, and no docket
+command changing docket's files, moves the files there, when docket names its
+items' folders by id. Otherwise bay tries again a minute later. Restart a bay
+program that has run since before bay was installed, such as `bay docket
+view` or the monitor, if `bay doctor` names it. The move compares the new
+files with the record before it writes them, and stops at any difference. A
+move that was interrupted loses nothing: the next command finishes it. No
+command moves the files back. The move first keeps a copy of bay's record and
+of docket's folder in `~/.local/share/bay/before-item-tabs.tar.gz`. To go back,
+stop every bay program, and put its `bay/record` and `docket` folders back in
+place of the present ones. The copy does not hold docket's own backups, so
+first move the `backups` folder out of the present `docket` folder, and then
+into the one you put back. Going back loses every change made since the move.
 
 Each copy in `~/.local/share/bay/backups/` is still the whole record in
 the form of `manifest.json`.

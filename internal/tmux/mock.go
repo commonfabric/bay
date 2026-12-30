@@ -210,6 +210,9 @@ type Mock struct {
 	// Started is what ServerStarted returns while a session exists.
 	Started time.Time
 
+	// ServerEnv is the environment the server was started with.
+	ServerEnv map[string]string
+
 	sessions       map[string]bool
 	sessionOptions map[string]map[string]string // session name -> option key -> value
 	windows        map[string]*mockWindow       // keyed by window ID
@@ -924,6 +927,15 @@ func (m *Mock) PaneExists(paneID string) (bool, error) {
 func (m *Mock) ServerRunning() (bool, error) {
 	m.record("ServerRunning")
 	return len(m.sessions) > 0, nil
+}
+
+// ServerVariable reads ServerEnv.
+func (m *Mock) ServerVariable(name string) (string, error) {
+	m.record("ServerVariable", name)
+	if len(m.sessions) == 0 {
+		return "", fmt.Errorf("no server running")
+	}
+	return m.ServerEnv[name], nil
 }
 
 func (m *Mock) ListAllPanes() ([]Pane, error) {

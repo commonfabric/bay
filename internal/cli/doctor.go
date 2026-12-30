@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -178,34 +179,8 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 	if monCfgErr != nil {
 		fmt.Fprintf(w, "[WARN] monitor: %v\n", monCfgErr)
 		ok = false
-	} else {
-		assessment, monErr := mon.StatusAssessment(cliVersion)
-		if monitorAssessmentLooksUnstarted(assessment, monErr) {
-			// Lazy retry: the auto-start hook in
-			// PersistentPreRunE forks `bay monitor run` before
-			// doctor's RunE runs, but the forked child writes
-			// its PID file asynchronously. A first-call check
-			// that runs before the child has finished startup may
-			// report "not running" or live-without-metadata. The
-			// retry only fires on that negative path so the steady
-			// state is still instant.
-			time.Sleep(150 * time.Millisecond)
-			assessment, monErr = mon.StatusAssessment(cliVersion)
-		}
-		switch {
-		case monErr != nil || !assessment.Running:
-			if monitorAutostartOff() {
-				fmt.Fprintf(w, "[WARN] monitor not running; bay commands do not start it while %s is set\n", noMonitorAutostartEnv)
-			} else {
-				fmt.Fprintln(w, "[WARN] monitor not running")
-			}
-			ok = false
-		case monitorAssessmentDegraded(assessment):
-			fmt.Fprintf(w, "[WARN] %s\n", lowerFirst(formatMonitorStatusOneLine(assessment)))
-			ok = false
-		default:
-			fmt.Fprintf(w, "[OK] %s\n", lowerFirst(formatMonitorStatusOneLine(assessment)))
-		}
+	} else if !checkMonitor(w, mon) {
+		ok = false
 	}
 
 	if !checkBackup(w, eng.Config.Backup, bayPaths().DataDir, time.Now()) {
@@ -349,6 +324,42 @@ func lowerFirst(s string) string {
 	return strings.ToLower(s[:1]) + s[1:]
 }
 
+// checkMonitor reports whether the monitor runs and is current, and writes
+// what it found.
+func checkMonitor(w io.Writer, mon *monitor.Monitor) bool {
+	assessment, monErr := mon.StatusAssessment(cliVersion)
+	if monitorAssessmentLooksUnstarted(assessment, monErr) {
+		// Lazy retry: the auto-start hook in
+		// PersistentPreRunE forks `bay monitor run` before
+		// doctor's RunE runs, but the forked child writes
+		// its PID file asynchronously. A first-call check
+		// that runs before the child has finished startup may
+		// report "not running" or live-without-metadata. The
+		// retry only fires on that negative path so the steady
+		// state is still instant.
+		time.Sleep(150 * time.Millisecond)
+		assessment, monErr = mon.StatusAssessment(cliVersion)
+	}
+	switch {
+	case monErr != nil || !assessment.Running:
+		var other *monitor.OtherOwnerError
+		if errors.As(mon.CheckOwner(), &other) {
+			fmt.Fprintf(w, "[WARN] monitor not running, and bay does not start it: %v\n", other)
+		} else if monitorAutostartOff() {
+			fmt.Fprintf(w, "[WARN] monitor not running; bay commands do not start it while %s is set\n", noMonitorAutostartEnv)
+		} else {
+			fmt.Fprintln(w, "[WARN] monitor not running")
+		}
+		return false
+	case monitorAssessmentDegraded(assessment):
+		fmt.Fprintf(w, "[WARN] %s\n", lowerFirst(formatMonitorStatusOneLine(assessment)))
+		return false
+	default:
+		fmt.Fprintf(w, "[OK] %s\n", lowerFirst(formatMonitorStatusOneLine(assessment)))
+		return true
+	}
+}
+
 // monitorAssessmentLooksUnstarted returns true if the assessment looks like
 // the monitor was just forked but hasn't finished writing its files yet.
 func monitorAssessmentLooksUnstarted(a monitor.StatusAssessment, err error) bool {
@@ -364,7 +375,7 @@ func monitorAssessmentDegraded(a monitor.StatusAssessment) bool {
 	if a.Freshness == monitor.StatusFreshnessStale || a.Freshness == monitor.StatusFreshnessUnknown {
 		return true
 	}
-	return a.Reason == monitor.StatusReasonHeartbeatStale
+	return a.Reason == monitor.StatusReasonHeartbeatStale || a.Idle() != ""
 }
 
 // missingKeybindings returns the canonical bindings whose exact line is
@@ -564,7 +575,7 @@ func reportOtherBuilds(w io.Writer, p config.Paths) {
 func checkRecord(w io.Writer, p config.Paths) bool {
 	if !manifest.HasRecord(p.ManifestFile) {
 		if why := recordMoveProblem(p); why != "" {
-			fmt.Fprintf(w, "[WARN] the record is still in manifest.json; the last try to move it: %s\n", why)
+			fmt.Fprintf(w, "[WARN] the record is still in manifest.json; its move waits since %s\n", why)
 			return false
 		}
 		fmt.Fprintln(w, "[INFO] the record is still in manifest.json; the next bay command moves it")
@@ -578,5 +589,9 @@ func checkRecord(w io.Writer, p config.Paths) bool {
 		fmt.Fprintf(w, "[OK] record in %s matches its schema\n", filepath.Join(p.DataDir, manifest.RecordDir))
 	}
 	reportOtherBuilds(w, p)
+	if why := tabsMoveProblem(p); why != "" {
+		fmt.Fprintf(w, "[WARN] record: the bays' files are not in their items' folders yet; their move waits since %s\n", why)
+		return false
+	}
 	return len(problems) == 0
 }

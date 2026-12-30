@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // A bay that works on a docket item has its file in that item's folder:
@@ -480,8 +479,9 @@ func (s store) moveChanged(before, after recordFiles, scope func(rel string) boo
 // bays' files moved.
 const beforeTabsFile = "before-item-tabs.tar.gz"
 
-// docketLockWait is how long the move waits for a docket command to end.
-const docketLockWait = 10 * time.Second
+// ErrDocketBusy means that the bays' files were not moved, because a docket
+// command held docket's lock.
+var ErrDocketBusy = errors.New("a docket command is changing docket's files")
 
 // keepBefore writes beforeTabsFile in dataDir. The caller holds the record's
 // lock and docket's.
@@ -586,6 +586,7 @@ func CanMoveTabs(docketDir string) bool {
 // it moved them. It moves nothing when the record already keeps them
 // there, or when docket's folder is not ready for it.
 //
+// It returns ErrDocketBusy when a docket command holds docket's lock.
 // It returns an error wrapping ErrOlderPrograms when older names bay
 // programs that cannot read the record after the move. It compares what
 // the moved files hold with the record before it writes them. The files
@@ -608,9 +609,14 @@ func MoveTabs(path, docketDir string, older func() ([]string, error)) (bool, err
 		} else if len(names) > 0 {
 			return fmt.Errorf("%w: %s", ErrOlderPrograms, strings.Join(names, "; "))
 		}
-		unlock, err := lockFile(filepath.Join(docketDir, ".lock"), docketLockWait)
+		// Docket's lock is tried once and not waited for, since every other
+		// bay program waits while the record's lock is held here.
+		unlock, err := lockFile(filepath.Join(docketDir, ".lock"), 1)
+		if errors.Is(err, ErrLocked) {
+			return ErrDocketBusy
+		}
 		if err != nil {
-			return fmt.Errorf("waiting for docket: %w", err)
+			return fmt.Errorf("taking docket's lock: %w", err)
 		}
 		defer unlock()
 		if err := open.moveTabs(path, realDir(filepath.Join(docketDir, "items"))); err != nil {

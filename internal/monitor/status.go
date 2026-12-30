@@ -51,6 +51,8 @@ type RuntimeStatus struct {
 	StartedAt  time.Time `json:"started_at"`
 	LastSeenAt time.Time `json:"last_seen_at"`
 	Generation int       `json:"generation"`
+	// Idle is why the monitor checks nothing now, or "".
+	Idle string `json:"idle,omitempty"`
 	BinaryIdentity
 }
 
@@ -64,6 +66,14 @@ type StatusAssessment struct {
 	Reason    string            `json:"reason"`
 	Monitor   *RuntimeStatus    `json:"monitor,omitempty"`
 	Current   CurrentBayRuntime `json:"current"`
+}
+
+// Idle is why the running monitor checks nothing now, or "".
+func (a StatusAssessment) Idle() string {
+	if !a.Running || a.Monitor == nil || a.Monitor.PID != a.PID {
+		return ""
+	}
+	return a.Monitor.Idle
 }
 
 // CurrentBayRuntime describes the bay binary currently running the status
