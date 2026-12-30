@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
@@ -166,5 +167,63 @@ func TestTheTwinBackgroundContinuesAfterAStyledSpan(t *testing.T) {
 	want := twinStyle + styles["area"] + "⌄ people\x1b[0m" + twinStyle + " x"
 	if got := styledOn(line, twinStyle); got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestAClickShowsItsRowWhenItsReleaseWaitsBehindIt(t *testing.T) {
+	var p putOff
+	// The list was busy, so the press and its release wait together. The
+	// press moves the cursor and puts the show off.
+	if a := p.after(docket.Show, 1); a != docket.None {
+		t.Fatalf("press: %v", a)
+	}
+	// The release acts on nothing, and is the last event waiting.
+	if a := p.after(docket.None, 0); a != docket.Show {
+		t.Fatalf("release: %v", a)
+	}
+	if a := p.after(docket.None, 0); a != docket.None {
+		t.Errorf("a show was owed twice: %v", a)
+	}
+}
+
+func TestAHeldKeyShowsOnlyTheRowItStopsOn(t *testing.T) {
+	var p putOff
+	for waiting := 3; waiting > 0; waiting-- {
+		if a := p.after(docket.Show, waiting); a != docket.None {
+			t.Fatalf("with %d keys waiting: %v", waiting, a)
+		}
+	}
+	if a := p.after(docket.Show, 0); a != docket.Show {
+		t.Errorf("last key: %v", a)
+	}
+	// Enter with keys waiting shows at once and settles what was owed.
+	p.after(docket.Show, 1)
+	if a := p.after(docket.ShowAndFocus, 1); a != docket.ShowAndFocus || p.owed {
+		t.Errorf("enter: %v, owed %v", a, p.owed)
+	}
+}
+
+func TestTheViewShowsOnlyAWindowShownToBeTheBaysOwn(t *testing.T) {
+	surface := func(id int, window, pane string) manifest.Surface {
+		return manifest.Surface{ID: id, Tmux: &manifest.TmuxAttrs{WindowID: window, PaneID: pane}}
+	}
+	// b1118's record names @61 and %63 from before tmux restarted. tmux
+	// has since given those ids to b1110's pane, which has b1110's stamp.
+	// b1118's own pane, made by recovery, is %66 in @64.
+	live := "@61 %63 b1110/7\n@64 %66 b1118/9\n@64 %67 \n"
+	run := func(args ...string) (string, error) { return live, nil }
+	stale := &manifest.Bay{ID: "b1118", Surfaces: []manifest.Surface{surface(9, "@61", "%63")}}
+	if got := ownWindows(run, "loom", stale); len(got) != 0 {
+		t.Errorf("a stale record gave %v", got)
+	}
+	own := &manifest.Bay{ID: "b1118", Surfaces: []manifest.Surface{surface(9, "@61", "%63"), surface(9, "@64", "%66"), surface(10, "@64", "%67")}}
+	if got := ownWindows(run, "loom", own); !slices.Equal(got, []string{"@64"}) {
+		t.Errorf("windows %v, want [@64]", got)
+	}
+	// A surface with no id has no stamp, so nothing shows its window to
+	// be the bay's.
+	unstamped := &manifest.Bay{ID: "b1118", Surfaces: []manifest.Surface{surface(0, "@64", "%66")}}
+	if got := ownWindows(run, "loom", unstamped); len(got) != 0 {
+		t.Errorf("an unstamped surface gave %v", got)
 	}
 }
