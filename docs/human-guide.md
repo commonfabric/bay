@@ -2427,9 +2427,9 @@ the list for other programs.
 `bay docket priority <item>` prints what says how important an item's work
 is: its level, its place among the open items beside it, its share of the
 machine, and the items above it. `docket priority <item>` runs it. A share is
-a weight beside the other shares, set with `docket set <item> --share 20`. An
-item with no share of its own uses the share of the nearest item above that
-has one. `--json` prints the same for other programs.
+a weight beside the other shares, set with `docket set <area> --share 20`.
+Only an area can be given one. An item uses the share of the nearest item
+above that has one. `--json` prints the same for other programs.
 
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets

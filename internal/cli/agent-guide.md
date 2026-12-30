@@ -1454,7 +1454,8 @@ is the item's name, an old name of it, or its fixed id.
   it has a share.
 - `parents`: the items above it, nearest first.
 
-`docket set <item> --share <number>` sets a share.
+`docket set <area> --share <number>` sets a share. Only an area can be given
+one.
 
 #### `bay docket check [dock/bay...] [--show] [--force]`
 

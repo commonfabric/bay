@@ -21,7 +21,8 @@ the items above it. An item with no share of its own has the share of the
 nearest item above that has one.
 
 Other programs use this command with --json and do not read docket's files.
-'docket set <item> --share <number>' sets a share.`,
+'docket set <area> --share <number>' sets a share, which only an area can
+be given.`,
 		Args:        cobra.ExactArgs(1),
 		Annotations: map[string]string{noMonitorAutostartAnnotation: "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {
