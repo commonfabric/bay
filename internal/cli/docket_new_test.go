@@ -151,10 +151,10 @@ func TestDocketNewUsesTheAreasUsualAgent(t *testing.T) {
 	set("codex", "nowhere")
 	o.Agent = ""
 	const fix = "docket set tooling --repo"
-	if err := f.starter.create(o, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), fix) {
+	if err := f.starter.create(o, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), fix) || !strings.Contains(err.Error(), "give --repo") {
 		t.Errorf("create: %v", err)
 	}
-	if dock, err := f.offeredDock("search"); err == nil || !strings.Contains(err.Error(), fix) {
+	if dock, err := f.offeredDock("search"); err == nil || !strings.Contains(err.Error(), fix) || !strings.Contains(err.Error(), "give --dock") {
 		t.Errorf("offeredDock = %q, %v", dock, err)
 	}
 }

@@ -165,7 +165,7 @@ func (s starter) offeredDock(name string) (string, error) {
 	}
 	facts := docket.StartFactsFrom(m, archive)
 	if len(facts.OwnDocks(items, item.Name)) == 0 {
-		if err := checkUsualRepo(items, item.Name, facts.Docks); err != nil {
+		if err := checkUsualRepo(items, item.Name, facts.Docks, "--dock"); err != nil {
 			return "", err
 		}
 	}
@@ -177,14 +177,14 @@ func (s starter) offeredDock(name string) (string, error) {
 }
 
 // checkUsualRepo returns an error when the usual repository at the item is
-// not one of docks.
-func checkUsualRepo(items map[string]docket.Item, name string, docks []string) error {
+// not one of docks. flag is the command's flag that names another.
+func checkUsualRepo(items map[string]docket.Item, name string, docks []string, flag string) error {
 	repo, area := docket.UsualRepo(items, name)
 	if repo == "" || slices.Contains(docks, repo) {
 		return nil
 	}
 	return fmt.Errorf("the usual repository of the area %s is %q, and bay has no dock of that name with a checkout; "+
-		"name another with docket set %s --repo <dock>, or choose one for this session", area, repo, area)
+		"name another with docket set %s --repo <dock>, or give %s <dock> for this session", area, repo, area, flag)
 }
 
 // startFactsCache reads bay's manifest and archive again only when their
