@@ -230,11 +230,7 @@ func checkMessage(line string) error {
 
 // ago writes how long before now a time was, in whole minutes or hours.
 func ago(now, then time.Time) string {
-	d := now.Sub(then)
-	if d < time.Hour {
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	}
-	return fmt.Sprintf("%dh", int(d.Hours()))
+	return docket.WaitText(now.Sub(then))
 }
 
 // findAreaSession finds the session of an area or of the desk. An area's
@@ -520,12 +516,13 @@ func startAreaBay(area, prompt string) error {
 	if err != nil {
 		return err
 	}
-	dock, err := s.offeredDock(area)
+	byHand := fmt.Sprintf("start its session with bay start %s --dock <dock>", area)
+	dock, err := s.offeredDock(area, byHand)
 	if err != nil {
 		return err
 	}
 	if dock == "" {
-		return fmt.Errorf("no dock is offered for %s; start its session with bay start %s --dock <dock>", area, area)
+		return fmt.Errorf("no dock is offered for %s; %s", area, byHand)
 	}
 	return s.startWith(area, dock, "", "", prompt)
 }

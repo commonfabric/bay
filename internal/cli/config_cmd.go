@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/BurntSushi/toml"
 	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/spf13/cobra"
@@ -215,11 +214,11 @@ func prepareConfigFileForEdit(configPath string) error {
 }
 
 // configShowString returns the effective config as a TOML document.
-// Re-uses the same encoder bay's config save path uses, so the output
+// It is the text that bay saves, so the output
 // round-trips back through `bay config edit`.
 func configShowString(cfg *config.Config) (string, error) {
 	var buf bytes.Buffer
-	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
+	if err := cfg.Write(&buf); err != nil {
 		return "", fmt.Errorf("encoding config: %w", err)
 	}
 	return buf.String(), nil

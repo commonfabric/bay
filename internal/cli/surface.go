@@ -286,6 +286,7 @@ func lastSurfaceCloseRefusal(eng *engine.Engine, dockName string, bay *manifest.
 
 func newSurfaceRestoreCmd() *cobra.Command {
 	var list bool
+	var bay string
 
 	cmd := &cobra.Command{
 		Use:   "restore",
@@ -305,11 +306,16 @@ surface in its parent bay.
 			if err != nil {
 				return err
 			}
+			if bay != "" {
+				return runBayRestore(eng, bay)
+			}
 			return runSurfaceRestore(eng, list)
 		},
 	}
 
+	cmd.Flags().StringVar(&bay, "bay", "", "open this closed bay again: its ID, or <dock>:<ID>")
 	cmd.Flags().BoolVar(&list, "list", false, "show the undo-close queue without restoring")
+	cmd.MarkFlagsMutuallyExclusive("bay", "list")
 
 	return cmd
 }
@@ -326,12 +332,12 @@ surface in its parent bay.
 func runSurfaceRestore(eng *engine.Engine, list bool) error {
 	dockName, err := resolveCurrentDock(eng)
 	if err != nil {
-		return err
+		return shownError(eng, err)
 	}
 
 	entries, err := eng.ListClosedEntries(dockName)
 	if err != nil {
-		return err
+		return shownError(eng, err)
 	}
 	// Sync so panes the user just exited (Ctrl-D, kill-pane) are stripped
 	// and can be discovered for immediate Option+Z. Keep entries from this
@@ -340,7 +346,7 @@ func runSurfaceRestore(eng *engine.Engine, list bool) error {
 	discovered := eng.SyncAllForRestore()
 	if len(discovered) > 0 {
 		if err := eng.MoveClosedEntriesBelowKnown(dockName, discovered, entries); err != nil {
-			return err
+			return shownError(eng, err)
 		}
 	}
 
@@ -348,8 +354,14 @@ func runSurfaceRestore(eng *engine.Engine, list bool) error {
 		return printClosedQueue(eng, dockName)
 	}
 
-	_, restoreErr := eng.SurfaceRestore(dockName)
+	entry, passedOver, restoreErr := eng.SurfaceRestore(dockName)
+	if entry != nil && entry.Kind == manifest.ClosedKindBay {
+		return bayRestored(eng, dockName, entry.Bay, passedOver, restoreErr)
+	}
 	switch {
+	case restoreErr == nil && passedOver != nil:
+		notifyFor(eng, keyText(passedOverText(passedOver)), 5000)
+		return nil
 	case restoreErr == nil:
 		// No success toast: the restored pane appearing is the user-visible
 		// feedback. A tmux display-message fired here (even async with
@@ -361,9 +373,66 @@ func runSurfaceRestore(eng *engine.Engine, list bool) error {
 	case errors.Is(restoreErr, engine.ErrNothingToRestore):
 		notify(eng, fmt.Sprintf("Nothing to restore in dock %q.", dockName))
 		return nil
+	case passedOver != nil:
+		return shownError(eng, fmt.Errorf("%w; %s", restoreErr, passedOverText(passedOver)))
 	default:
-		return restoreErr
+		return shownError(eng, restoreErr)
 	}
+}
+
+// shownError puts err on the tmux message line, where a command that a key
+// ran is seen, and returns it for the terminal.
+func shownError(eng *engine.Engine, err error) error {
+	_ = eng.Panes.MessageAsync(keyText(oneLine(err)), 5000)
+	return err
+}
+
+// passedOverText says which closed bays a restore passed over, and why.
+func passedOverText(passedOver error) string { return "passed over: " + oneLine(passedOver) }
+
+// oneLine is the text of err, with joined errors on one line.
+func oneLine(err error) string { return strings.ReplaceAll(err.Error(), "\n", "; ") }
+
+// runBayRestore handles 'bay restore --bay': it opens a closed bay again,
+// named by its ID, or by its dock and ID.
+func runBayRestore(eng *engine.Engine, ref string) error {
+	dockName, bayID, ok := strings.Cut(strings.Replace(ref, "/", ":", 1), ":")
+	if !ok {
+		bayID = ref
+		var err error
+		if dockName, err = resolveCurrentDock(eng); err != nil {
+			return err
+		}
+	}
+	bay, err := eng.BayRestore(dockName, bayID)
+	if bay == nil {
+		return err
+	}
+	return bayRestored(eng, dockName, bayID, nil, err)
+}
+
+// bayRestored puts a bay that was opened again back on its docket item, and
+// says what of it is missing and which bays were passed over.
+func bayRestored(eng *engine.Engine, dockName, bayID string, passedOver, missing error) error {
+	if bay, err := eng.BayShow(dockName, bayID); err == nil && bay.Item != "" && usesOwnState() {
+		args := []string{"site", bay.Item, "bay", dockName + "/" + bayID}
+		if bay.Role != "" {
+			args = append(args, "--role", bay.Role)
+		}
+		if out, err := boundedCommand(docketTimeout, "docket", args...); err != nil {
+			missing = errors.Join(missing, fmt.Errorf("%s:%s is not on its docket item %s: %s", dockName, bayID, bay.Item, strings.TrimSpace(string(out))))
+		}
+	}
+	// One message holds both, as a second one replaces the first.
+	switch {
+	case passedOver != nil && missing != nil:
+		return shownError(eng, fmt.Errorf("%w; %s", missing, passedOverText(passedOver)))
+	case passedOver != nil:
+		notifyFor(eng, keyText(passedOverText(passedOver)), 5000)
+	case missing != nil:
+		return shownError(eng, missing)
+	}
+	return nil
 }
 
 // notify sends a message via tmux display-message AND stderr, so the user
@@ -435,6 +504,8 @@ func printClosedQueue(eng *engine.Engine, dockName string) error {
 				extra = " cmd=" + engine.TruncateTabName(s.Command, 40)
 			}
 			fmt.Printf("%d. %s surface %s/%s (%s)%s\n", i+1, age, s.Bay, s.Name, s.Type, extra)
+		case manifest.ClosedKindBay:
+			fmt.Printf("%d. %s bay %s\n", i+1, age, e.Bay)
 		default:
 			fmt.Printf("%d. %s %s\n", i+1, age, e.Kind)
 		}

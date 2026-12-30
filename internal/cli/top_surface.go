@@ -236,6 +236,7 @@ func resolveSurfaceBay(eng *engine.Engine, bayFlag, dockFlag string) (string, st
 // newTopRestoreCmd is `bay restore` — top-level alias for `bay sf restore`.
 func newTopRestoreCmd() *cobra.Command {
 	var list bool
+	var bay string
 
 	cmd := &cobra.Command{
 		Use:   "restore",
@@ -248,18 +249,29 @@ and sync-discovered pane exits (for up to 1 hour). 'bay restore'
 surface in its parent bay.
 
   bay restore             restore the most recent close
-  bay restore --list      show the queue`,
+  bay restore --list      show the queue
+
+A closed bay is in the queue too. It opens again with its ID, its folder,
+its panes and the files that were saved when it closed. Its save is kept
+for 30 days, longer than the queue keeps its entry:
+
+  bay restore --bay b1001   open that closed bay again`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			eng, err := newEngine()
 			if err != nil {
 				return err
 			}
+			if bay != "" {
+				return runBayRestore(eng, bay)
+			}
 			return runSurfaceRestore(eng, list)
 		},
 	}
 
+	cmd.Flags().StringVar(&bay, "bay", "", "open this closed bay again: its ID, or <dock>:<ID>")
 	cmd.Flags().BoolVar(&list, "list", false, "show the undo-close queue without restoring")
+	cmd.MarkFlagsMutuallyExclusive("bay", "list")
 
 	return cmd
 }

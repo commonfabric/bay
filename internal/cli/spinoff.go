@@ -95,7 +95,7 @@ To start a session for an item that is already there, use bay start.`,
 			}
 			if start != "" {
 				if o.Dock == "" {
-					if o.Dock, err = s.offeredDock(start); err != nil {
+					if o.Dock, err = s.offeredDock(start, giveDock); err != nil {
 						return err
 					}
 				}

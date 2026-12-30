@@ -702,7 +702,7 @@ type ClosedEntryKind string
 
 const (
 	ClosedKindSurface ClosedEntryKind = "surface"
-	// ClosedKindBay is reserved for Step 2 of undo-close.
+	ClosedKindBay     ClosedEntryKind = "bay"
 )
 
 // ClosedQueueMax caps the number of undo-close entries retained per dock.
@@ -720,6 +720,9 @@ type ClosedEntry struct {
 	ClosedAt int64           `json:"closed_at"` // unix seconds; used for TTL expiry
 	Kind     ClosedEntryKind `json:"kind"`
 	Surface  *ClosedSurface  `json:"surface,omitempty"` // Kind == ClosedKindSurface
+	Bay      string          `json:"bay,omitempty"`     // Kind == ClosedKindBay: the ID of a bay in the archive
+	Saved    string          `json:"saved,omitempty"`   // Kind == ClosedKindBay: that bay's Saved, since IDs are used again
+	Name     string          `json:"name,omitempty"`    // Kind == ClosedKindBay: the bay's name when it closed
 }
 
 // ClosedSurface records enough state to recreate a closed surface in its

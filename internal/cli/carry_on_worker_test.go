@@ -69,7 +69,7 @@ func TestPassGate(t *testing.T) {
 func TestLogCarryOn(t *testing.T) {
 	dir := t.TempDir()
 	for _, text := range []string{"a\nb", "a\nb", "c", "a\nb"} {
-		logCarryOn(dir, errors.New(text), time.Unix(0, 0).UTC())
+		logWorker(dir, "carry-on.log", errors.New(text), time.Unix(0, 0).UTC())
 	}
 	got, _ := os.ReadFile(filepath.Join(dir, "logs", "carry-on.log"))
 	if want := "1970-01-01T00:00:00Z a; b\n1970-01-01T00:00:00Z c\n1970-01-01T00:00:00Z a; b\n"; string(got) != want {

@@ -688,7 +688,7 @@ go of a file that git already ignores. List the patterns
 for a dock in bay's config:
 
 ```toml
-[docks.loom]
+[repositories.loom]
 bayignore = [".python-runtime/", "vendor/labs/", "vendor/labs/deno.json"]
 ```
 
@@ -773,7 +773,7 @@ Closes that aren't the last surface in a bay are unaffected, and
 ### Undo-close
 
 `Option+z` (or `bay sf restore`) restores the most recently closed
-surface in the current dock. Bay keeps a per-dock LRU queue of the
+surface or bay in the current dock. Bay keeps a per-dock LRU queue of the
 last 10 bay-initiated closes or sync-discovered pane exits, retained
 for 1 hour. `bay sf close`, `Option+w`, last-surface closes, and
 closed tmux panes discovered by sync all push an entry; `bay sf
@@ -784,8 +784,28 @@ it stays ahead of newly discovered exits.
 
 Restore recreates the surface in its parent bay. If the
 bay has since been closed (e.g. the 60s orphan-cleanup grace
-window elapsed), the entry is silently discarded — hit `Option+z`
-again to reach the next entry.
+window elapsed), the entry is silently discarded, and the same press
+restores the entry before it.
+
+A closed bay opens again with its ID, its folder, its name, its docket item
+and its panes. Its agents resume their conversations. An agent starts a new
+conversation when its own now runs in another pane, went on under another
+login, or has no file any more, or when bay cannot read what runs now; a
+message then says so. An agent whose conversation bay did not record also
+starts a new one. Its worktree is at the
+commit it was at, with the changed and new files that were saved when it
+closed; none of them is staged, except a file that git ignores. Files that git ignored are not there, except
+those that bay copies into every new worktree. The worktree is on its branch
+again, unless the branch has moved or another worktree has it; a message then
+says so. The queue names a closed bay for 1 hour. For the 30 days that its
+files are saved, `bay restore --bay <id>` opens it. A bay on a docket item
+that is closed, or that has another primary bay now, is not opened; `bay
+restore --bay` says why. `Option+z` passes over such a bay and opens what
+closed before it. A message for 5 seconds then says which bays it passed over
+and why. When nothing else can be restored, or the restore fails, the message
+says that. The queue does not get a bay that closed because its docket item
+did, or one whose folder `--force` could not remove. Bay IDs are used again: `--bay` opens the bay
+that closed last of those that had the ID.
 
 Restored agent surfaces relaunch with the agent's configured
 `resume_args` so the prior conversation continues rather than
@@ -1159,6 +1179,17 @@ containing spaces or other special characters, so a multi-word value
 (e.g. an initial prompt) reaches the agent as a single argument;
 leading-tilde paths still expand.
 
+### Reports of unattended items
+
+While the monitor runs, it reports the docket items in front that nobody has
+moved for four hours, and starts the session of the area above them when none
+runs; see `bay docket unattended` in the command reference. To turn it off:
+
+```toml
+[docket]
+attend = false   # default: true
+```
+
 ### Model profiles
 
 A profile is an agent that `extends` a base agent — the same client
@@ -1170,7 +1201,7 @@ launching `claude --model <name>` (`opus` pins `opus[1m]`, the
 `Option+o o` launch fable / opus in the current bay.
 
 Profiles work everywhere an agent name does: `bay new --agent=fable`,
-`bay agent fable --pane`, dock defaults (`[docks.dev] agent =
+`bay agent fable --pane`, dock defaults (`[repositories.dev] agent =
 "fable"`), `default_agent`, and your own tmux keybindings (pin custom
 bindings with `# bay-keep:` so `bay setup` preserves them). The
 palette's agent picker labels profiles with their base client —
@@ -1297,23 +1328,32 @@ reasoning effort (`-c model_reasoning_effort=...` for Codex, `--effort` for
 Claude). Bay refuses a round for a profile with other arguments, a
 `command` or an `env`, because a round's permissions are bay's to set.
 
-### Per-dock overrides (optional)
+### Per-repository overrides (optional)
+
+`[repositories.<name>]` holds the settings of one repository, by its dock's
+name. The table was called `docks` before. `[docks.<name>]` is still read, and
+bay keeps each entry in the table where you wrote it. When a name is in both,
+bay uses the one in `repositories`, and `bay doctor` says so.
+
+A bay from before this table does not know it, and removes every
+`[repositories.<name>]` when it saves the config. Keep to `[docks.<name>]`
+until every bay that uses the config is updated.
 
 Override the default agent or agent args for a specific dock:
 
 ```toml
-[docks.dev]
+[repositories.dev]
 agent = "codex"                                # override default agent
 terminal = "ghostty"                           # host terminal app
 
-[docks.dev.agent_args]
+[repositories.dev.agent_args]
 codex = ["--full-auto"]                        # per-dock agent args override
 
-[docks.dev.launch_agent_args]
+[repositories.dev.launch_agent_args]
 codex = ["--model", "o3"]                      # per-dock launch-only args
 ```
 
-`bayignore = [...]` under `[docks.<name>]` lists patterns of git-ignored
+`bayignore = [...]` under `[repositories.<name>]` lists patterns of git-ignored
 files that may be deleted with a bay when its item closes; see
 [Closing a docket item](#closing-a-docket-item).
 
@@ -1729,6 +1769,7 @@ bay edit --window               # editor in new window
 bay edit --dock                 # dock editor (all bays)
 bay home                        # focus/create dock checkout shell
 bay restore                     # alias for bay surface restore (undo-close)
+bay restore --bay <id>          # open a closed bay again, with the files saved when it closed
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
 
@@ -1961,6 +2002,7 @@ bay docket status <item>                    # show an item's status page in any 
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 bay docket unattended                       # list the front items that nobody moves
+bay docket running                          # list what runs now, with its item
 bay docket priority <item>                  # show an item's level, place and share of the machine
 ```
 
@@ -2468,12 +2510,42 @@ keeps its reports in `docket-check/` in bay's data directory, and a bay whose
 session and entries are unchanged is not asked again. `--show` prints the kept
 reports without checking, and `--force` checks again.
 
+`bay docket running` lists every agent session in a tmux pane and every
+headless round that runs or waits for its turn: its docket item, its dock and tab, its
+program, its login, the computer it runs on, its state, and how long it has
+had that state. The state is what Claude says of its session: `busy`, `idle`,
+`waiting` for a person, or `shell`, which is idle while a command it started
+runs. Codex and Antigravity do not say it, so their state is `running`, with
+no time. What has no item comes last. `--json` prints an array.
+
 `bay docket unattended` lists the front items that nobody moves next, and how
 long nothing has happened on each. An item is not listed while an agent works
 in one of its bays, while it has an open question or trial for you, while a
 report it sent waits for its area, or while it is held. A hold that names no
 item and no date counts for seven days. Areas are not listed. `--json` prints
 the list for other programs.
+
+While the monitor runs, an item that has been unattended for four hours is
+reported to the area above it, and to the desk when there is no area. The
+area's session is told, or one is started. It continues the item, holds it,
+pauses it or closes it. An item is reported once: it is not reported again
+until something changes on it.
+
+The monitor looks every ten minutes, and tells or starts one session each
+time. It starts one only when the `gate` command of the `[recover]` section
+lets it, a Claude login is known to be less than 90% used, and fewer than 3
+of the sessions that it started in the last 4 hours still run. Until then the
+items of that area are not reported, and a later look tries again. Once the
+area has waited for 4 hours, its items are reported and no session is
+started. An area whose session bay cannot look up, for example because two
+sessions run in its bay, waits in the same way. An area that was set to
+`docket set <area> --start-on-report off` gets the reports, and no session is
+started for it. `attend = false` in the `[docket]` section of the config turns
+the reports off.
+
+Each look also runs `docket end-holds`, which ends the holds whose date has
+come, also when the reports are off. What fails or waits is written to
+`~/.local/share/bay/logs/attend.log`.
 
 `bay docket priority <item>` prints what says how important an item's work
 is: its level, its place among the open items beside it, its share of the
@@ -2666,8 +2738,8 @@ Prepare steps are setup commands, such as installing dependencies, that
 bay runs in the background when it creates a bay. A repository defines
 them in `[[bay_prepare]]` blocks in a `.bay.toml` file at its root. Bay
 reads that file only when `trust_repo_bay_toml = true` is set in bay's
-config, at the top level or under `[docks.<name>]`. A dock can define
-its own steps under `[[docks.<name>.bay_prepare]]` in bay's config.
+config, at the top level or under `[repositories.<name>]`. A dock can define
+its own steps under `[[repositories.<name>.bay_prepare]]` in bay's config.
 `docs/design/prepare.md` describes the fields.
 
 ## Keybindings
@@ -2701,7 +2773,7 @@ prefix required — just press the key combo directly.
 |-----|--------|
 | `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
 | `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
-| `Option+z` | Restore most recently closed surface (undo-close) |
+| `Option+z` | Restore the most recently closed surface or bay (undo-close) |
 | `Option+/` | Flash current bay (label — first line of description — branch — PR#N) |
 | `Option+?` | Popup with full bay description (including body) |
 | `Option+p` | Command palette (Tab inside to flip window/pane mode) |
@@ -3672,8 +3744,13 @@ git for-each-ref refs/bay/closed           # in the dock's checkout
 git worktree add --detach <folder> <ref>
 ```
 
+`bay restore --bay <id>` opens the bay again with those files (see
+[Undo-close](#undo-close)).
+
 When the files cannot be saved, the bay is kept and the message says why;
-`--force` closes it without a save. The next close in the repository deletes
+`--force` closes it without a save and prints a warning. A save that takes
+longer than 2 minutes, as with gigabytes of new files, counts as one that
+cannot be made. The next close in the repository deletes
 the saves older than 30 days. `git log --all` lists the saves that remain.
 
 **"A git command works, but bay says that it fails, or keeps a bay because something could not be checked."**

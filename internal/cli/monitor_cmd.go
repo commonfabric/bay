@@ -52,6 +52,8 @@ func newMonitorWithConfig() (*monitor.Monitor, error) {
 	mon.SetRuntimeStatus(p.MonitorStatus, cliVersion)
 	if run := itemCleanup(p.ManifestFile, mon.Stopping); run != nil {
 		mon.SetCleanup(run)
+		// The reports, as the cleanup, are of the user's own items only.
+		mon.SetAttend(eng.DispatchAttendWorker)
 	}
 	return mon, nil
 }

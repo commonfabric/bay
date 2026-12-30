@@ -88,8 +88,8 @@ func proc(pid, ppid int, comm string, start time.Time) occupant.Process {
 
 // claudeFile is Claude's per-process file for a process started at start.
 func claudeFile(pid int, id, cwd, status string, start time.Time) string {
-	return fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":%q,"procStart":%q,"status":%q,"kind":"interactive"}`,
-		pid, id, cwd, start.Format("Mon Jan 2 15:04:05 2006"), status)
+	return fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":%q,"procStart":%q,"status":%q,"statusUpdatedAt":%d,"kind":"interactive"}`,
+		pid, id, cwd, start.Format("Mon Jan 2 15:04:05 2006"), status, start.Add(time.Minute).UnixMilli())
 }
 
 func row(session, window, pane string, pid int, folder string) panes.PaneRow {
@@ -169,7 +169,7 @@ func TestBuild(t *testing.T) {
 		t.Errorf("%%1's place: %+v", p1)
 	}
 	want1 := Agent{Program: "claude", PID: 100, Login: home + "/.claude", Conversation: "aaaa", Folder: "/w/b1",
-		File: home + "/.claude/projects/-w-b1/aaaa.jsonl", Status: "busy", Working: true, Found: FoundRecord}
+		File: home + "/.claude/projects/-w-b1/aaaa.jsonl", Status: "busy", StatusAt: t0.Add(time.Minute), Working: true, Found: FoundRecord}
 	if *p1.Agent != want1 {
 		t.Errorf("%%1's agent:\n got %+v\nwant %+v", *p1.Agent, want1)
 	}

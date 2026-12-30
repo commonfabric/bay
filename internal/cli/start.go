@@ -116,7 +116,7 @@ Without --dock, the bay goes in the primary bay's dock.
 				return s.show(args[0], dock, agent)
 			}
 			if dock == "" {
-				if dock, err = s.offeredDock(args[0]); err != nil {
+				if dock, err = s.offeredDock(args[0], giveDock); err != nil {
 					return err
 				}
 			}
@@ -145,7 +145,7 @@ Without --dock, the bay goes in the primary bay's dock.
 // offeredDock returns the dock to offer for the item, or "" for none. It is
 // an error when the item's area names a repository that bay does not have,
 // and the item points to no dock of its own.
-func (s starter) offeredDock(name string) (string, error) {
+func (s starter) offeredDock(name, otherwise string) (string, error) {
 	item, err := s.item(name)
 	if err != nil {
 		return "", nil
@@ -165,7 +165,7 @@ func (s starter) offeredDock(name string) (string, error) {
 	}
 	facts := docket.StartFactsFrom(m, archive)
 	if len(facts.OwnDocks(items, item.Name)) == 0 {
-		if err := checkUsualRepo(items, item.Name, facts.Docks); err != nil {
+		if err := checkUsualRepo(items, item.Name, facts.Docks, otherwise); err != nil {
 			return "", err
 		}
 	}
@@ -176,15 +176,19 @@ func (s starter) offeredDock(name string) (string, error) {
 	return docks[0], nil
 }
 
+// giveDock is what a command with the flag --dock says of it.
+const giveDock = "give --dock <dock> for this session"
+
 // checkUsualRepo returns an error when the usual repository at the item is
-// not one of docks.
-func checkUsualRepo(items map[string]docket.Item, name string, docks []string) error {
+// not one of docks. otherwise says how the person starts this session in
+// another repository.
+func checkUsualRepo(items map[string]docket.Item, name string, docks []string, otherwise string) error {
 	repo, area := docket.UsualRepo(items, name)
 	if repo == "" || slices.Contains(docks, repo) {
 		return nil
 	}
 	return fmt.Errorf("the usual repository of the area %s is %q, and bay has no dock of that name with a checkout; "+
-		"name another with docket set %s --repo <dock>, or choose one for this session", area, repo, area)
+		"name another with docket set %s --repo <dock>, or %s", area, repo, area, otherwise)
 }
 
 // startFactsCache reads bay's manifest and archive again only when their
@@ -476,7 +480,7 @@ func (s starter) show(name, dock, agent string) error {
 	}
 	if agent == "" {
 		if dock == "" {
-			if dock, err = s.offeredDock(name); err != nil {
+			if dock, err = s.offeredDock(name, giveDock); err != nil {
 				return err
 			}
 		}

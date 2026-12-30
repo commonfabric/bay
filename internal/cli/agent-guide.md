@@ -637,7 +637,9 @@ Before the worktree is removed, its changed and new files are saved for 30 days
 as a commit in the dock's repository, under `refs/bay/closed/<bay ID>-<time>`;
 the closed bay's record names it in `saved`. Files that git ignores and the
 contents of nested repositories are not saved, so the refusals above still
-apply. A bay whose files cannot be saved is kept, unless `--force` is given.
+apply. `bay restore --bay <id>` opens the bay again with its ID, folder, panes
+and saved files, none of them staged except those that git ignores. Of several
+closed bays that had the ID it opens the one that closed last. A bay whose files cannot be saved is kept, unless `--force` is given.
 
 Uncommitted files are found by comparing the files with the commit. A file that
 `git status` does not list (`skip-worktree`, `assume-unchanged`,
@@ -745,7 +747,7 @@ close is the last surface, the surface is queued and `PendingCloseAt`
 is scheduled; restoring within the grace window recreates the surface
 via `SurfaceAdd`, which clears `PendingCloseAt` as part of its normal
 cancel path. Past the grace window, the bay is gone and a `bay sf
-restore` call drops the stale entry silently.
+restore` call drops the stale entry silently and restores the one before it.
 
 #### `bay tidy [id] [--dock <name>]`
 
@@ -1491,6 +1493,22 @@ an open item. Reports are kept under bay's data directory in `docket-check/`,
 and a bay whose session and entries are unchanged is not asked again.
 `--show` prints the kept reports; `--force` checks again.
 
+#### `bay docket running [--json]`
+
+List every agent session in a tmux pane, and every headless round that runs
+or waits for its turn. Each line gives the docket item, the tab, the program,
+the login, the computer, the state, and the time in that state. The command
+changes nothing.
+
+`--json` prints an array of `{"item", "bay", "tab", "pane", "round",
+"program", "login", "computer", "state", "since"}`. A field that is not known
+or does not apply is left out: a session has a `pane`, and a headless round
+has a `round`, such as `r12`. `bay` is `dock/bay`. `state` of a Claude session
+is what Claude says: `busy`, `idle`, `waiting` (for a person) or `shell`
+(idle, while a command it started runs). `state` of Codex and Antigravity is
+`running`, without `since`. A headless round is `running` or `waiting` (for
+its turn).
+
 #### `bay docket unattended [--json]`
 
 List the open goals at the front that nobody moves next, and how long
@@ -1508,9 +1526,15 @@ person does not. Areas are left out. The time counts from the last change to
 the item's record, prompt or agent's work in its bays, end of a hold, or
 handling of a report it sent. The command changes nothing in docket.
 
-`--json` prints an array of `{"item", "since", "told"}`. `told` is true when
+`--json` prints an array of `{"item", "area", "since", "told"}`. `area` is
+the area that hears the item's reports, or `_root` for the desk. `told` is true when
 docket has already reported the item as unattended and nothing has happened
 on it since.
+
+The monitor reports an item that has been unattended for four hours to the
+area above, once, with `docket report <item> --unattended`, and tells or
+starts the area's session. To settle such a report, continue the item, hold
+it, pause it or close it, and then mark the report handled.
 
 ### Surface commands
 
@@ -1608,6 +1632,7 @@ replayed — the resumed session keeps its own session state.
 bay sf restore            # restore most recent
 bay sf restore --list     # show the queue without restoring
 bay restore               # alias
+bay restore --bay b1001   # open a closed bay again, with the files saved when it closed
 ```
 
 Bound to `Option+z` in tmux (mirror of `Option+w`, which closes a surface).
@@ -2271,7 +2296,7 @@ bay prepare --kill            # stop running steps
 
 Steps are defined in `[[bay_prepare]]` blocks in `.bay.toml` at the
 repository root, which bay reads only when `trust_repo_bay_toml = true`
-is set in bay's config, or under `[[docks.<name>.bay_prepare]]` in bay's
+is set in bay's config, or under `[[repositories.<name>.bay_prepare]]` in bay's
 config.
 
 #### `bay monitor start|stop|status`
