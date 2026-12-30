@@ -58,11 +58,20 @@ func TestOpenRound(t *testing.T) {
 	if target := eng.targetOf("labs", now, s, func(string) {}); target == nil || target.id != "conv-3" || target.login != other || target.from != FromRecord {
 		t.Errorf("recovery resumes %+v", target)
 	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := eng.startOf("labs", now, s, "%9", now.Path, m, func(string) {})
+	if err != nil || !strings.Contains(start.Command, "codex resume conv-3 ") || !strings.Contains(start.Command, " -m gpt-x -c model_reasoning_effort=high") || !strings.Contains(start.Command, now.Path) {
+		t.Errorf("recovery starts %+v, %v", start, err)
+	}
 
 	// Once the pane is gone the conversation is opened again.
 	if err := mock.KillPane(s.Tmux.PaneID); err != nil {
 		t.Fatal(err)
 	}
+	eng.SyncAll()
 	if _, opened, err := eng.OpenRound(r); err != nil || !opened {
 		t.Errorf("after the pane closed: opened %v, %v", opened, err)
 	}

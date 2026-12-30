@@ -149,8 +149,8 @@ func newDocketView() (*docket.View, error) {
 		StatusCommand: func(item string) string {
 			return shellQuote(self) + " docket status " + shellQuote(item)
 		},
-		RoundCommand: func(item, round string) string {
-			return shellQuote(self) + configShellArgs() + " docket round " + shellQuote(round) + " --item " + shellQuote(item)
+		RoundCommand: func(round, row string) string {
+			return shellQuote(self) + configShellArgs() + " docket round " + shellQuote(round) + " --row " + shellQuote(row)
 		},
 		StartDesk: func() error {
 			out, err := exec.Command("docket", "desk", "--no-switch").CombinedOutput()

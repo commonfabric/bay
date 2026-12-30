@@ -160,9 +160,6 @@ type SurfaceAddOptions struct {
 	// Conversation, when not nil, is the conversation that an agent surface
 	// resumes, under Account. Its program is the one Agent runs.
 	Conversation *manifest.Conversation
-	// ResumeWith are the arguments that the resumed Conversation is given
-	// after the agent's own.
-	ResumeWith []string
 
 	// lead is Surface.Lead of an agent surface.
 	lead string
@@ -376,7 +373,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	}
 	if c := opts.Conversation; c != nil {
 		agentArgs = append(running.ResumeArgs(c.Program, c.ID), agentArgs...)
-		launchArgs = opts.ResumeWith
+		launchArgs = conversationArgs(c, cwd)
 	}
 
 	prompt := opts.Prompt

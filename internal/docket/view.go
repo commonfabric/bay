@@ -67,8 +67,9 @@ type View struct {
 	// item or area.
 	StatusCommand func(item string) string
 	// RoundCommand is the shell command that shows the page of a headless
-	// round, given as its number, that is listed under an item.
-	RoundCommand func(item, round string) string
+	// round, given as its number. bayRow is the row of the list that shows
+	// the window of the round's bay, or empty when none does.
+	RoundCommand func(round, bayRow string) string
 	// Page is set while the right side shows the status page of the row
 	// under the cursor in place of the row's window. A row with no window
 	// shows its status page whether or not Page is set.
@@ -937,7 +938,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 		return "", err
 	}
 	if row.Round != "" && command == "" {
-		command = v.RoundCommand(strings.Fields(row.Name)[0], row.Round)
+		command = v.RoundCommand(row.Round, row.BayRow)
 	}
 	window, dock, dir := "", "", ""
 	switch {

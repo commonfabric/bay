@@ -67,6 +67,7 @@ type Row struct {
 	Label     string   // a bay's row: the name it shows for the bay
 	Load      AreaLoad // on an area: its front goals, ideas and paused items, and how many are due for review
 	Round     string   // set on a headless round's row: its number, such as r12
+	BayRow    string   // on a headless round's row: the row that shows its bay's window, or empty when none does
 	review    reviewLine
 }
 
@@ -586,7 +587,7 @@ func (s *Sidebar) rebuild() {
 			tree[k].Remind, tree[k].Wait = r.Level(s.remindAt), WaitText(s.remindAt.Sub(r.Since))
 		}
 	}
-	rows = append(rows, s.reviewRows(DeskRow, root.BayRefs(), 0)...)
+	rows = append(rows, s.reviewRows(root, root.BayRefs(), 0)...)
 	split := s.hotPlace(tree)
 	rows = append(rows, tree[:split]...)
 	rows = append(rows, hot...)
@@ -659,7 +660,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				}
 				var reviews []Row
 				if withReviews {
-					reviews = s.reviewRows(item.Name, bays, depth)
+					reviews = s.reviewRows(item, bays, depth)
 				}
 				row.Folded = s.folded[item.Name] && s.filter == ""
 				if row.Folded {
@@ -697,7 +698,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 					out = append(out, s.bayRows(item, depth)...)
 				}
 				if withReviews {
-					out = append(out, s.reviewRows(item.Name, bays, depth)...)
+					out = append(out, s.reviewRows(item, bays, depth)...)
 				}
 				if item.Status == "open" || stand.Mark == MarkNeedsYou {
 					tally.Add(stand)

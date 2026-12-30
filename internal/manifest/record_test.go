@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -605,7 +606,7 @@ func TestMigrate_KeepsOpenConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := m.FindDock("labs").FindBayByID("b1").Surfaces
-	if want := (Conversation{Program: "claude", Login: "/l", ID: "x", File: "/l/x.jsonl"}); s[0].Conversation == nil || *s[0].Conversation != want {
+	if want := (Conversation{Program: "claude", Login: "/l", ID: "x", File: "/l/x.jsonl"}); s[0].Conversation == nil || !reflect.DeepEqual(*s[0].Conversation, want) {
 		t.Errorf("recorded as session: %+v, want %+v", s[0].Conversation, want)
 	}
 	if s[1].Conversation == nil || s[1].Conversation.ID != "y" {

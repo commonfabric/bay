@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/commonfabric/bay/internal/config"
+	"github.com/commonfabric/bay/internal/detach"
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/headless"
 	"github.com/spf13/cobra"
@@ -39,11 +41,14 @@ func newRoundOpenCmd() *cobra.Command {
 		if err != nil {
 			return fmt.Errorf("the bay of round %s: %w", id, err)
 		}
-		if r, err = reviewStore().Openable(id, bay.ID, config.ExpandPath(bay.Path)); err != nil {
+		// A pane that was just closed may still be in the record.
+		eng.SyncAll()
+		var pane string
+		var opened bool
+		if err := reviewStore().Open(id, bay.ID, config.ExpandPath(bay.Path), func(r headless.Record) (err error) {
+			pane, opened, err = eng.OpenRound(r)
 			return err
-		}
-		pane, opened, err := eng.OpenRound(r)
-		if err != nil {
+		}); err != nil {
 			return err
 		}
 		said := "is open in the pane"
@@ -56,7 +61,7 @@ func newRoundOpenCmd() *cobra.Command {
 }
 
 func newDocketRoundCmd() *cobra.Command {
-	var item string
+	var row string
 	cmd := &cobra.Command{
 		Use:   "round <number>",
 		Short: "Show the page of a headless round",
@@ -74,10 +79,10 @@ open' does. Without a terminal the page is printed.`,
 			if err != nil {
 				return err
 			}
-			return runRoundPage(id, item)
+			return runRoundPage(id, row)
 		},
 	}
-	cmd.Flags().StringVar(&item, "item", "", "the docket item whose window the view shows once the conversation is open")
+	cmd.Flags().StringVar(&row, "row", "", "the row of the docket view's list to go to once the conversation is open")
 	return cmd
 }
 
@@ -120,25 +125,37 @@ func (p *roundPage) build(width int) (headless.Record, []docket.Line, error) {
 	}, width), nil
 }
 
-// openRoundTimeout bounds a 'bay agent open' that a round's page runs.
-const openRoundTimeout = 30 * time.Second
-
 // openRound opens the round's conversation in a pane and returns what to
-// tell the person.
+// tell the person. The program that opens it runs in its own session and
+// writes to a file, so that it finishes when this page is closed.
 func openRound(id string) (note string, ok bool) {
 	self, err := selfProgram()
 	if err != nil {
 		return err.Error(), false
 	}
-	out, err := boundedCommand(openRoundTimeout, self, append(configArgs(), "agent", "open", id)...)
-	text := strings.TrimPrefix(strings.TrimSpace(string(out)), "Error: ")
+	out, err := os.CreateTemp("", "bay-open-")
+	if err != nil {
+		return err.Error(), false
+	}
+	defer out.Close()
+	defer os.Remove(out.Name())
+	cmd := exec.Command(self, append(configArgs(), "agent", "open", id)...)
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := detach.Start(cmd); err != nil {
+		return err.Error(), false
+	}
+	err = cmd.Wait()
+	said, _ := os.ReadFile(out.Name())
+	// Warnings come before the line that says what happened.
+	lines := strings.Split(strings.TrimSpace(string(said)), "\n")
+	text := strings.TrimPrefix(lines[len(lines)-1], "Error: ")
 	if err != nil && text == "" {
 		text = err.Error()
 	}
 	return text, err == nil
 }
 
-func runRoundPage(id, item string) error {
+func runRoundPage(id, row string) error {
 	page := roundPage{id: id}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
@@ -174,14 +191,12 @@ func runRoundPage(id, item string) error {
 		}
 		return width, height
 	}
-	var round headless.Record
 	build := func() {
 		width, _ := size()
 		r, lines, err := page.build(width)
 		if err != nil {
 			lines = plainLines(err.Error(), width)
 		}
-		round = r
 		view.SetPage(r, lines)
 	}
 	last := ""
@@ -233,10 +248,10 @@ func runRoundPage(id, item string) error {
 		case o := <-opened:
 			opening = false
 			view.SetNotice(o.note)
-			// In the docket view, the list goes to the item and shows the
-			// window that has the pane, with the keyboard there.
-			if o.ok && item != "" && inDocketView() {
-				toList([]string{"F12", "@"}, []string{"-l", item + " " + round.Dock + "/" + round.BayID}, []string{"Enter"})
+			// In the docket view, the list goes to the row that shows the
+			// window with the pane, and the keyboard goes there.
+			if o.ok && row != "" && inDocketView() {
+				toList([]string{"F12", "@"}, []string{"-l", row}, []string{"Enter"})
 			}
 		case <-ctx.Done():
 			return nil

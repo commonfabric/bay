@@ -27,7 +27,9 @@ const (
 var errStop = errors.New("stop requested")
 
 // Start saves the brief, then waits for the detached runner to publish a record.
-func (s Store) Start(record Record, brief []byte, executable string) (string, error) {
+// free says why the conversation that a round continues cannot be given to
+// it, or nil. It runs under the lock that Open holds.
+func (s Store) Start(record Record, brief []byte, executable string, free func() error) (string, error) {
 	if err := ValidateRound(record.Program, record.Role); err != nil {
 		return "", err
 	}
@@ -61,6 +63,9 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 		}
 		if record.Continues != "" {
 			if err := checkConversationFree(records, record.ConversationID); err != nil {
+				return "", err
+			}
+			if err := free(); err != nil {
 				return "", err
 			}
 		}

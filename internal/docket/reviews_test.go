@@ -217,6 +217,20 @@ func TestARoundRowIsShownAndHasNoItemKeys(t *testing.T) {
 	}
 }
 
+func TestBayRowOfNamesTheRowThatShowsTheBaysWindow(t *testing.T) {
+	sites := []Site{{Kind: "bay", Ref: "loom/b1"}, {Kind: "bay", Ref: "loom/b2"}}
+	for _, c := range []struct{ name, kind, bay, want string }{
+		{"restart", "", "loom/b2", "restart loom/b2"},
+		{"people", "area", "loom/b1", "people"},
+		{"people", "area", "loom/b2", ""},
+		{RootItem, "", "loom/b1", ""},
+	} {
+		if got := bayRowOf(Item{Name: c.name, Kind: c.kind, Sites: sites}, c.bay); got != c.want {
+			t.Errorf("%s, bay %s: %q, want %q", c.name, c.bay, got, c.want)
+		}
+	}
+}
+
 func TestTheRowThatCountsMoreRoundsIsPassedOver(t *testing.T) {
 	s := NewSidebar(tree())
 	now := time.Now()

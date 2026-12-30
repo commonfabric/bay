@@ -1778,7 +1778,8 @@ commits, and otherwise from the earlier round's last commit. Uncommitted
 changes in the earlier clone are not carried over. Rounds that are running
 or `broken-off`, and Claude rounds, cannot be continued. The new round runs
 under the login that has the conversation. `--continue` refuses while the
-conversation is open in a pane of the bay.
+conversation is open in a pane of the bay, which it is until that pane
+closes.
 `open <number>` opens a finished Codex round's conversation in a new pane of
 its bay, for the person to go on with. Codex works there in the bay's folder,
 not in the round's clone, and with the permissions of any Codex pane. To give

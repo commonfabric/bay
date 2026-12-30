@@ -15,6 +15,7 @@ const maxReviewRows = 5
 type reviewLine struct {
 	number int
 	about  string // what the list's title line says of the round
+	bay    string // the round's bay, as dock/bay
 	label  Span
 	age    string
 }
@@ -55,8 +56,9 @@ func formatReview(record headless.Record, now time.Time) (line reviewLine, ok bo
 		return reviewLine{}, false
 	}
 	label, age := roundLabel(record, now)
-	about := record.ID() + ", a headless round of " + record.Dock + "/" + record.BayID
-	return reviewLine{number: record.Number, about: about, label: label, age: age}, true
+	bay := record.Dock + "/" + record.BayID
+	about := record.ID() + ", a headless round of " + bay
+	return reviewLine{number: record.Number, about: about, bay: bay, label: label, age: age}, true
 }
 
 // roundTime returns the time that a round's age counts from, and the word
@@ -120,8 +122,8 @@ func reviewDuration(d time.Duration) string {
 	}
 }
 
-// reviewRows lists the newest reviews across the bays of the named item.
-func (s *Sidebar) reviewRows(item string, bays []string, depth int) []Row {
+// reviewRows lists the newest reviews across the bays of the item or area.
+func (s *Sidebar) reviewRows(item Item, bays []string, depth int) []Row {
 	if len(s.reviews) == 0 {
 		return nil
 	}
@@ -133,10 +135,27 @@ func (s *Sidebar) reviewRows(item string, bays []string, depth int) []Row {
 	var rows []Row
 	for _, line := range lines[:min(len(lines), maxReviewRows)] {
 		id := fmt.Sprintf("r%d", line.number)
-		rows = append(rows, Row{Name: item + " " + id, Title: line.about, Depth: depth + 1, Round: id, review: line})
+		rows = append(rows, Row{Name: item.Name + " " + id, Title: line.about, Depth: depth + 1, Round: id,
+			BayRow: bayRowOf(item, line.bay), review: line})
 	}
 	if more := len(lines) - maxReviewRows; more > 0 {
 		rows = append(rows, Row{Depth: depth + 1, review: reviewLine{label: Span{fmt.Sprintf("and %d more", more), "dim"}}})
 	}
 	return rows
+}
+
+// bayRowOf names the row that shows the window of the bay, which is one of
+// the item's, or is empty when none does. The desk's row shows the desk's
+// own session, and an area's row its first bay.
+func bayRowOf(item Item, bay string) string {
+	switch {
+	case item.Name == RootItem:
+		return ""
+	case item.Kind == "area":
+		if refs := item.BayRefs(); len(refs) == 0 || refs[0] != bay {
+			return ""
+		}
+		return item.Name
+	}
+	return item.Name + " " + bay
 }

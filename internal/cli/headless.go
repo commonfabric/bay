@@ -84,11 +84,11 @@ func addHeadlessCommands(cmd *cobra.Command) {
 			Item: bay.Item, Lead: eng.LeadAgent(bay, os.Getenv("TMUX_PANE"), !cmd.Flags().Changed("bay")),
 			OwnerID: cmp.Or(os.Getenv("ANTIGRAVITY_CONVERSATION_ID"), os.Getenv("CLAUDE_CODE_SESSION_ID")),
 		}
-		start := func() error {
+		start := func(free func() error) error {
 			if eng.Config.Agents[record.Program].Disabled {
 				return fmt.Errorf("agent %q is disabled", record.Program)
 			}
-			id, err := reviewStore().Start(record, prompt, exe)
+			id, err := reviewStore().Start(record, prompt, exe, free)
 			if err != nil {
 				return err
 			}
@@ -103,16 +103,13 @@ func addHeadlessCommands(cmd *cobra.Command) {
 			if record, err = reviewStore().Continuation(id, record); err != nil {
 				return err
 			}
-			m, err := eng.LoadManifest()
-			if err != nil {
+			return start(func() error {
+				pane, err := eng.ConversationPane(dock, bay.ID, record.ConversationID)
+				if err == nil && pane != nil {
+					err = fmt.Errorf("the conversation of round %s is open in the pane %s of this bay; give the work to the agent there, or close the pane", id, pane.Name)
+				}
 				return err
-			}
-			if pane, err := eng.ConversationPane(m.FindDock(dock), bay, record.ConversationID); err != nil {
-				return err
-			} else if pane != nil {
-				return fmt.Errorf("the conversation of round %s is open in the pane %s of this bay; give the work to the agent there, or close the pane", id, pane.Name)
-			}
-			return start()
+			})
 		}
 		round, err := roundAgent(eng, bay, !cmd.Flags().Changed("bay"), role, model, args)
 		if err != nil {
@@ -135,7 +132,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		}
 		record.Program, record.Role, record.Name = round.Program, role, name
 		record.Model, record.Effort, record.Agent = round.Model, round.Effort, round.Name
-		return start()
+		return start(nil)
 	}
 
 	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newRoundOpenCmd(), newBringBackCmd(), newRemoveCloneCmd())

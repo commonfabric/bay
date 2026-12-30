@@ -43,9 +43,23 @@ func (r Record) Continuable() error {
 	return nil
 }
 
-// Openable returns the finished round id of the bay with the given ID and
-// folder, when its conversation can be opened in a pane.
-func (s Store) Openable(id, bay, path string) (Record, error) {
+// Open calls open with the finished round id of the bay with the given ID
+// and folder, when its conversation can be opened in a pane. No round takes
+// the conversation until open returns.
+func (s Store) Open(id, bay, path string, open func(Record) error) error {
+	lock, err := s.lockNames()
+	if err != nil {
+		return fmt.Errorf("another round is being started or opened; try again: %w", err)
+	}
+	defer lock.Close()
+	r, err := s.openable(id, bay, path)
+	if err != nil {
+		return err
+	}
+	return open(r)
+}
+
+func (s Store) openable(id, bay, path string) (Record, error) {
 	r, err := s.Show(id)
 	if err != nil {
 		return r, err

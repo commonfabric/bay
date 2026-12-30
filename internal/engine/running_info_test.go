@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/manifest"
@@ -148,7 +149,7 @@ func TestRunningShownAndArchived(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := manifest.Conversation{Program: "claude", Login: "/l", ID: "x", File: "/l/x.jsonl"}
-	if c := archive.FindDock("labs").FindBayByID(bay.ID).Surfaces[0].Conversation; c == nil || *c != want {
+	if c := archive.FindDock("labs").FindBayByID(bay.ID).Surfaces[0].Conversation; c == nil || !reflect.DeepEqual(*c, want) {
 		t.Errorf("archive: %+v", c)
 	}
 }

@@ -1728,7 +1728,9 @@ in a pane of the bay, `--continue` refuses.
   conversation runs, for a round that broke off, once the bay is closed, and
   for a Claude round. If the round's login is not Codex's own, the
   `[accounts]` section must have it. A later `bay recover` resumes the
-  conversation in the pane.
+  conversation in the pane, with the same model. Bay takes the conversation
+  to be open until the pane closes, also when you start or resume another
+  conversation in that pane.
 - `wait` prints the result path when one exists. `--print` prints the
   contents, including any partial result. It exits 0 for `done` and
   1 for `failed`, `stopped`, `broken-off`, or a timeout. Without
@@ -1956,6 +1958,8 @@ session:
   On the page, `j`, `k`, Space, `g`, `G` and the mouse wheel scroll, `b` shows
   all of the brief, and `o` opens a finished Codex round's conversation in a
   new pane of its bay, as `bay agent open` does, and shows that bay's window.
+  When no row of the list shows that window, as for a round of the desk's
+  bay, the page stays and names the pane.
   A Claude round can be read but not opened, because its conversation is not
   saved. On a round's row, `-` goes to its item, and `n` and `p` go between
   the item's rounds. The keys that change an item do nothing there and say
