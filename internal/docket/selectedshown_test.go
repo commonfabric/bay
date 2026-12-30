@@ -132,3 +132,30 @@ func TestRestoreShowsTheRowAgainWhenTheRightSideChangedWindow(t *testing.T) {
 		t.Errorf("status page not shown: %v", f.calls)
 	}
 }
+
+func TestAFailedRestoreIsReportedOnce(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{recordTarget: true, "@7": true}, panes: 2, clients: "/dev/ttys9\n"}
+	v := newFakeView(f)
+	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	f.active = "@record"
+	f.fail = map[string]bool{"switch-client": true}
+	if restored, _, err := v.Restore(); !restored || err == nil {
+		t.Fatalf("restored %v, err %v: the failed show is not reported", restored, err)
+	}
+	for tick := range 3 {
+		if restored, _, err := v.Restore(); restored || err != nil {
+			t.Errorf("tick %d after the failure: restored %v, err %v", tick, restored, err)
+		}
+	}
+	// A show that succeeds lets Restore act again.
+	f.fail = nil
+	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	f.active = "@record"
+	if restored, _, err := v.Restore(); !restored || err != nil || f.active != "@7" {
+		t.Errorf("after a new show: restored %v, err %v, right side on %s", restored, err, f.active)
+	}
+}

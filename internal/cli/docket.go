@@ -342,9 +342,6 @@ func (b *bayWindows) waiting(marks *tmuxMarks) map[string]bool {
 	return waiting
 }
 
-// flaggedWindows returns the windows, as session and window id joined by a
-// tab, that rang the terminal bell or that have a pane bay marks as
-// waiting. It returns nil when tmux cannot list them.
 // ownWindows returns the windows recorded for the bay's surfaces that are
 // shown to be the bay's own: the surface's recorded pane is in the recorded
 // window of the dock's session, and has the surface's stamp. tmux gives the
@@ -373,6 +370,9 @@ func ownWindows(t docket.Tmux, dock string, bay *manifest.Bay) []string {
 	return windows
 }
 
+// flaggedWindows returns the windows, as session and window id joined by a
+// tab, that rang the terminal bell or that have a pane bay marks as
+// waiting. It returns nil when tmux cannot list them.
 func flaggedWindows() map[string]bool {
 	if marks := readTmuxMarks(); marks != nil {
 		return marks.windows
