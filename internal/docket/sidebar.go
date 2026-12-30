@@ -128,6 +128,7 @@ type Sidebar struct {
 	originFolds map[string]bool // the folds when the search began
 	wrapped     string          // "top" or "bottom" when the last search move went past the end of the list
 	rows        []Row
+	tabShown    bool              // the right side shows a bay's window, and not a status page
 	tabs        map[string]string // for each item, the bay whose tab the right side showed last
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
 	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@", "#" or "%" while a status page sends a name; else ""
@@ -953,6 +954,9 @@ const (
 	// Window asks the caller to show the current row's window in place
 	// of its status page, and to move the keyboard there.
 	Window
+	// ShowTab asks the caller to show the current row's window in place of
+	// its status page. The keyboard stays where it is.
+	ShowTab
 	// StatusOf asks the caller to show the current row's status page in place
 	// of its window.
 	StatusOf
@@ -1322,7 +1326,7 @@ func (s *Sidebar) key(key string) Action {
 		sent = key
 		if key == "T" {
 			// A click on a tab in the header sends F12, T and the tab's
-			// letter.
+			// letter. Option-h and Option-l send F12, T and < or >.
 			s.command, s.pending = false, "T"
 			return None
 		}
@@ -1339,7 +1343,7 @@ func (s *Sidebar) key(key string) Action {
 	if pending := s.pending; pending != "" {
 		s.pending = ""
 		if pending == "T" {
-			return s.clickTab(key)
+			return s.goTab(key)
 		}
 		if pending == "S" {
 			if p := s.starting; sent == "" && p != nil {
@@ -2490,8 +2494,8 @@ var levelTags = []string{"", "(fb)", "(fbs)"}
 // ListFocusHint and PageFocusHint are what the foot of the list and the
 // bar of a status page say while the keyboard is in another pane.
 const (
-	ListFocusHint = "Option-h to type here"
-	PageFocusHint = "Option-l to type here"
+	ListFocusHint = "Option-H to type here"
+	PageFocusHint = "Option-L to type here"
 )
 
 // SetFocused says whether the keyboard is in the list's pane. While it is

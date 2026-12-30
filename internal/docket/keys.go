@@ -185,12 +185,19 @@ const KeysHelp = `In the list:
                   but say so
 
 From either side:
-  Option-j, Option-k   move to the right side and select the pane below
-                       or above in the window shown
-  Option-J, Option-K   move down or up one row, from either side; the
-                       keyboard stays where it is
+The small letters h, j, k and l change what is shown, and the keyboard
+stays on the side where it is. The capitals move the keyboard between the
+panes on the screen.
+  Option-j, Option-k   go to the next or previous row, as j and k do
+  Option-h, Option-l   go to the item's previous or next tab; from a
+                       status page, to the tab shown last. The first and
+                       the last tab are ends, and a notice says so
+  Option-H, Option-L   move the keyboard to the list, or to the right
+                       side
+  Option-J, Option-K   move the keyboard to the pane below or above on
+                       the right side
   Option-r             move to the next row that needs you, as r does
-  Option-g             move to the list and start a search, as / does
+  Option-g, Option-/   move to the list and start a search, as / does
   Bay's other Option keys (Option-s, -a, -o and so on) act on the bay
   shown on the right. Option-p, bay's command palette, is not in the
   view: it shows a notice.
@@ -208,11 +215,10 @@ From either side:
                        hotlist; Option-' then ' goes back
   Option-M, a letter   mark the row the right side shows
   Option-1 to Option-9 go to that row of the hotlist
-  Option-h, Option-l   move to the list, or to the right side
   Option-d             move between the list and the right side
   Option-D             leave the view, as Q does
 
-Option-J, -K, -r, -N, -P, Option-Space and the mark keys work while
+Option-j, -k, -h, -l, -r, -N, -P, Option-Space and the mark keys work while
 the list is collapsed or the right side is zoomed, and the row's name is
 then shown on the bottom row of the terminal.
 What a key has to tell you is shown there too, for three seconds, from

@@ -1472,7 +1472,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 	shownOnce := false // the list has shown a row since it started
 	// The header is drawn again when the right side shows something else,
 	// and at each tick, as a mark, a branch or the width may have changed.
-	drawHeader := func() { _ = view.SetHeader(sidebar.Header(view.Tab(), windows.tabs)) }
+	drawHeader := func() {
+		sidebar.SetTabShown(view.Tab() != "")
+		_ = view.SetHeader(sidebar.Header(view.Tab(), windows.tabs))
+	}
 	// showRow shows the cursor's row on the right side. After !, the desk's
 	// row shows the status page for the whole tree, whatever the right side
 	// shows for other rows.
@@ -1679,6 +1682,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case docket.Window:
 				view.Page = false
 				action = docket.ShowAndFocus
+			case docket.ShowTab:
+				view.Page = false
+				action = docket.Show
 			case docket.StatusOf:
 				view.Page = true
 				action = docket.Show

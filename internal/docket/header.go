@@ -265,20 +265,56 @@ func (s *Sidebar) Header(tab string, facts map[string]TabFacts) Header {
 	return h
 }
 
-// clickTab goes to the tab of the item shown that the letter names, as
-// Format gives the tabs their letters.
-func (s *Sidebar) clickTab(letter string) Action {
+// SetTabShown tells the list whether the right side shows a bay's window, and
+// not a status page.
+func (s *Sidebar) SetTabShown(shown bool) { s.tabShown = shown }
+
+// goTab goes to a tab of the item shown: the one that a letter names, as
+// Format gives the tabs their letters, or with "<" or ">" the one before or
+// after the tab shown. From a status page "<" and ">" go to the tab that was
+// shown last. At the first or last tab the tab stays, and a notice says so.
+func (s *Sidebar) goTab(key string) Action {
 	item, ok := s.itemShown()
-	if !ok || len(letter) != 1 {
+	if !ok {
+		s.notice = "the right side shows no item with tabs"
 		return None
 	}
-	refs, k := item.BayRefs(), int(letter[0])-'a'
-	if k < 0 || k >= len(refs) {
+	refs := item.BayRefs()
+	if len(refs) == 0 {
+		s.notice = item.Name + " has no tab"
 		return None
 	}
-	s.tabs[item.Name] = refs[k]
+	k := slices.Index(refs, s.lastTab(item.Name, refs))
+	switch {
+	case key == "<" || key == ">":
+		if !s.tabShown {
+			break
+		}
+		if key == "<" {
+			k--
+		} else {
+			k++
+		}
+		if len(refs) == 1 {
+			s.notice = item.Name + " has one tab"
+			return None
+		}
+		if k < 0 {
+			s.notice = "this is the first tab"
+			return None
+		}
+		if k == len(refs) {
+			s.notice = "this is the last tab"
+			return None
+		}
+	case len(key) == 1 && key[0] >= 'a' && int(key[0]-'a') < len(refs):
+		k = int(key[0] - 'a')
+	default:
+		return None
+	}
 	if s.jump("go to", item.Name) != Show {
 		return None
 	}
-	return Window
+	s.tabs[item.Name] = refs[k]
+	return ShowTab
 }
