@@ -2177,7 +2177,9 @@ with the installed `bay` binary. Use `--verbose` for version, executable,
 heartbeat, and reload-generation details. Use `--json` for structured
 output with `running`, `pid`, `freshness`, `reason`, `monitor`, and
 `current` fields. `freshness` is one of `not_running`, `current`,
-`stale`, `unknown`, or `different_executable`.
+`stale`, `unknown`, or `different_executable`. `monitor.idle` is present
+while the monitor runs and checks nothing, and says why: it cannot tell
+whose bays the tmux server has.
 
 `bay monitor stop` returns once the monitor has exited, waiting up to 10
 seconds. A stopping monitor begins no further bay in a cleanup pass. It
@@ -2209,7 +2211,9 @@ Also unset `TMUX`, set a private `TMUX_TMPDIR`, and start the tmux server
 with the same `HOME` and `XDG_DATA_HOME`. A monitor refuses to start, and
 one that runs exits, on a tmux server that has the bays of another data
 directory: the one that `HOME` and `XDG_DATA_HOME` in the environment the
-server was started with lead to.
+server was started with lead to, or, on the account's default tmux server,
+the account's own. The monitor of the account's own data directory is never
+refused.
 
 A monitor, worker or popup that bay starts gets `--config <absolute path>`
 when the command that started it was given `--config`, so it reads the

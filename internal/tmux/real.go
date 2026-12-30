@@ -214,6 +214,10 @@ func (r *Real) ServerVariable(name string) (string, error) {
 	return value, nil
 }
 
+func (r *Real) ServerSocket() (string, error) {
+	return run("display-message", "-p", "#{socket_path}")
+}
+
 func (r *Real) ListSessions() ([]Session, error) {
 	out, err := run("list-sessions", "-F", "#{session_name}")
 	if err != nil {

@@ -3,9 +3,11 @@ package monitor
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
@@ -50,6 +52,7 @@ func TestCheckOwner(t *testing.T) {
 	}{
 		{name: "the server's own data", serverID: "one", live: "one", own: true},
 		{name: "a private home, or a copy of the data", serverID: "one", live: "one", want: true},
+		{name: "a dock recorded without a session ID", serverID: "", live: "two", want: true},
 		{name: "a server without the other data's sessions", serverID: "one", live: "two"},
 		{name: "no data in the server's home", serverID: "none", live: "one"},
 		{name: "a server without HOME", serverID: "one", live: "one", noEnv: true},
@@ -146,5 +149,153 @@ func TestRun_EndsWhenTheServerGetsOtherBays(t *testing.T) {
 	m := monitorIn(t, dataOf(t, t.TempDir(), "one"), mock)
 	if err := runUntil(t, m, func() { dataOf(t, home, "one") }); !ofOtherOwner(err) {
 		t.Fatalf("Run = %v, want an OtherOwnerError", err)
+	}
+}
+
+// setAccount sets the account's home directory and its default socket.
+func setAccount(t *testing.T, home, socket string) {
+	t.Helper()
+	oldFolder, oldSocket := accountDataFolder, defaultSocket
+	accountDataFolder = func() string { return filepath.Join(home, ".local", "share", "bay") }
+	defaultSocket = func() string { return socket }
+	t.Cleanup(func() { accountDataFolder, defaultSocket = oldFolder, oldSocket })
+}
+
+// TestCheckOwner_AServerThatATestStarted has the account's docks on a tmux
+// server that was started with a test's home, which holds a copy of the
+// account's record.
+func TestCheckOwner_AServerThatATestStarted(t *testing.T) {
+	account, scratch := t.TempDir(), t.TempDir()
+	real, copied := dataOf(t, account, "one"), dataOf(t, scratch, "one")
+	setAccount(t, account, "/tmp/tmux-1/default")
+	mock := &silentTmux{Mock: tmux.NewMock()}
+	mock.ServerEnv = map[string]string{"HOME": scratch}
+	startSession(t, mock, "one")
+
+	for _, socket := range []string{"/tmp/tmux-1/default", "/private/s"} {
+		mock.Socket = socket
+		if err := monitorIn(t, real, mock).CheckOwner(); err != nil {
+			t.Errorf("the account's monitor on %s: %v", socket, err)
+		}
+	}
+	mock.Socket = "/tmp/tmux-1/default"
+	var other *OtherOwnerError
+	if err := monitorIn(t, copied, mock).CheckOwner(); !errors.As(err, &other) || other.Other != real {
+		t.Errorf("the test's monitor on the default server: %v, want refused for %s", err, real)
+	}
+	mock.Socket = "/private/s"
+	if err := monitorIn(t, copied, mock).CheckOwner(); err != nil {
+		t.Errorf("the test's monitor on its own server: %v", err)
+	}
+	// The account's monitor needs no answer from tmux.
+	mock.unreachable = true
+	if err := monitorIn(t, real, mock).CheckOwner(); err != nil {
+		t.Errorf("the account's monitor when tmux does not answer: %v", err)
+	}
+}
+
+// TestCheckOwner_BaysInDocketItems has the other record in the form that
+// keeps the bays' files in docket's items.
+func TestCheckOwner_BaysInDocketItems(t *testing.T) {
+	home := t.TempDir()
+	dir := dataOf(t, home, "one")
+	path := filepath.Join(dir, "manifest.json")
+	mf := manifest.New()
+	mf.Docks = []manifest.Dock{{Name: "work", SessionID: "one", Bays: []manifest.Bay{
+		{ID: "b1", Name: "first", Type: manifest.BayTypeWorktree, Item: "auth"},
+	}}}
+	if err := manifesttest.Save(path, mf); err != nil {
+		t.Fatal(err)
+	}
+	docket := filepath.Join(filepath.Dir(dir), "docket")
+	item := filepath.Join(docket, "items", "aaa1")
+	if err := os.MkdirAll(item, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for file, text := range map[string]string{
+		filepath.Join(item, "item.json"):     `{"id":"aaa1","name":"auth"}`,
+		filepath.Join(docket, "layout.json"): `{"items":"id"}`,
+	} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := func() ([]string, error) { return nil, nil }
+	if !manifest.HasRecord(path) {
+		if moved, err := manifest.Migrate(path, none); err != nil || !moved {
+			t.Fatalf("Migrate: %v, %v", moved, err)
+		}
+	}
+	if moved, err := manifest.MoveTabs(path, docket, none); err != nil || !moved {
+		t.Fatalf("MoveTabs: %v, %v", moved, err)
+	}
+
+	mock := &silentTmux{Mock: tmux.NewMock()}
+	mock.ServerEnv = map[string]string{"HOME": home}
+	startSession(t, mock, "one")
+	m := monitorIn(t, dataOf(t, t.TempDir(), "two"), mock)
+	if err := m.CheckOwner(); !ofOtherOwner(err) {
+		t.Errorf("CheckOwner = %v, want an OtherOwnerError", err)
+	}
+	// A copy without docket's items cannot be read.
+	if err := os.Rename(docket, docket+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CheckOwner(); !errors.Is(err, manifest.ErrNoItems) {
+		t.Errorf("without docket's items: %v, want ErrNoItems", err)
+	}
+}
+
+// TestRun_ChecksNothingWhileTheOwnerIsNotKnown also covers that the status
+// file says so, and that the checks go on once the owner is known.
+func TestRun_ChecksNothingWhileTheOwnerIsNotKnown(t *testing.T) {
+	home := t.TempDir()
+	other := filepath.Join(dataOf(t, home, "two"), "manifest.json")
+	readable, err := os.ReadFile(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mock := &silentTmux{Mock: tmux.NewMock()}
+	mock.ServerEnv = map[string]string{"HOME": home}
+	startSession(t, mock, "one")
+	m := monitorIn(t, dataOf(t, t.TempDir(), "one"), mock)
+	m.log = io.Discard
+	status := filepath.Join(t.TempDir(), "monitor-status.json")
+	m.SetRuntimeStatus(status, "v1")
+	checks := make(chan struct{}, 100)
+	m.SetCleanup(func() { checks <- struct{}{} }) // every check starts it
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- m.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	idle := func(want bool) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if s, err := ReadRuntimeStatus(status); err == nil && (s.Idle != "") == want {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("the status file did not come to say idle %v", want)
+			}
+		}
+	}
+	idle(true)
+	select {
+	case <-checks:
+		t.Fatal("a check ran while the owner was not known")
+	case <-time.After(1500 * time.Millisecond):
+	}
+	if err := os.WriteFile(other, readable, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idle(false)
+	select {
+	case <-checks:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no check ran once the owner was known")
 	}
 }

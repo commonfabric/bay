@@ -47,6 +47,7 @@ func (h tmuxHost) Started() (time.Time, error) { return h.t.ServerStarted() }
 func (h tmuxHost) StartedWith(name string) (string, error) {
 	return h.t.ServerVariable(name)
 }
+func (h tmuxHost) Address() (string, error) { return h.t.ServerSocket() }
 
 func (h tmuxHost) OpenTab(group, name, dir string) (string, error) {
 	return h.t.NewWindow(group, name, dir)

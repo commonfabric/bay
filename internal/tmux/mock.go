@@ -213,6 +213,9 @@ type Mock struct {
 	// ServerEnv is the environment the server was started with.
 	ServerEnv map[string]string
 
+	// Socket is the path of the server's socket.
+	Socket string
+
 	sessions       map[string]bool
 	sessionOptions map[string]map[string]string // session name -> option key -> value
 	windows        map[string]*mockWindow       // keyed by window ID
@@ -925,6 +928,15 @@ func (m *Mock) ServerVariable(name string) (string, error) {
 		return "", fmt.Errorf("no server running")
 	}
 	return m.ServerEnv[name], nil
+}
+
+// ServerSocket reads Socket.
+func (m *Mock) ServerSocket() (string, error) {
+	m.record("ServerSocket")
+	if len(m.sessions) == 0 {
+		return "", fmt.Errorf("no server running")
+	}
+	return m.Socket, nil
 }
 
 func (m *Mock) ListAllPanes() ([]Pane, error) {

@@ -226,7 +226,11 @@ func formatMonitorStatusOneLine(assessment monitor.StatusAssessment) string {
 	if !assessment.Running {
 		return "Monitor not running"
 	}
-	return fmt.Sprintf("Monitor running (pid %d, %s)", assessment.PID, monitorStatusDetail(assessment))
+	line := fmt.Sprintf("Monitor running (pid %d, %s)", assessment.PID, monitorStatusDetail(assessment))
+	if why := assessment.Idle(); why != "" {
+		line += "; it checks nothing, because it is not known whose bays the tmux server has: " + why
+	}
+	return line
 }
 
 func monitorStatusDetail(assessment monitor.StatusAssessment) string {
@@ -269,6 +273,9 @@ func formatMonitorStatusVerbose(assessment monitor.StatusAssessment) string {
 	fmt.Fprintf(&sb, "freshness: %s\n", assessment.Freshness)
 	if assessment.Reason != "" {
 		fmt.Fprintf(&sb, "reason: %s\n", assessment.Reason)
+	}
+	if why := assessment.Idle(); why != "" {
+		fmt.Fprintf(&sb, "checks nothing: %s\n", why)
 	}
 	if assessment.Monitor != nil {
 		fmt.Fprintf(&sb, "monitor version: %s\n", assessment.Monitor.Version)

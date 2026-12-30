@@ -421,7 +421,11 @@ func (m *Monitor) Run(ctx context.Context) error {
 				m.stopping.Store(true)
 				return ownerErr
 			}
-			m.logChange(&m.ownerProblem, "tmux server's owner", ownerErr)
+			before := m.ownerProblem
+			m.logChange(&m.ownerProblem, "nothing is checked while it is not known whose bays the tmux server has", ownerErr)
+			if m.ownerProblem != before {
+				m.noteIdle(exe, m.ownerProblem, time.Now())
+			}
 			// If the bay binary has been replaced, exec the new one
 			// in place. syscall.Exec preserves the PID and falls
 			// through on failure (ENOENT mid-swap, etc.) so the next
@@ -503,6 +507,15 @@ func (m *Monitor) removeOwnRuntimeStatus() {
 		return
 	}
 	_ = os.Remove(m.runtimeStatusPath)
+}
+
+// noteIdle writes why nothing is checked, or "", to the runtime status file.
+func (m *Monitor) noteIdle(exe, why string, now time.Time) {
+	m.runtimeStatus.Idle = why
+	if m.runtimeStatusPath == "" || exe == "" || m.runtimeStatus.PID == 0 {
+		return
+	}
+	_ = m.writeRuntimeStatus(exe, now)
 }
 
 func (m *Monitor) refreshRuntimeStatusIfDue(exe string, now time.Time) {

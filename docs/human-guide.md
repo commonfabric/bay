@@ -2920,8 +2920,17 @@ in `monitor.log`. `bay doctor` also gives the reason. This keeps a trial
 with a private `HOME` from marking the windows of your real tmux. To give a
 trial a monitor, unset `TMUX`, set `TMUX_TMPDIR` to a private directory,
 and start the tmux server with the trial's `HOME` and `XDG_DATA_HOME`.
+
+The monitor of your account's own data directory, `~/.local/share/bay` in
+the home directory the user database has for you, is never refused. A test
+that ran without a private `TMUX_TMPDIR` after a restart can have started
+the tmux server that your bays then run on. For the same reason, a monitor
+of another data directory is also refused on your default tmux server
+while a dock of your own runs there, whatever that server was started with.
+
 While tmux or the other directory's record cannot be read, a running
-monitor checks nothing, and says so in `monitor.log`.
+monitor checks nothing and goes on once they can be. `bay monitor status`,
+`bay doctor` and `monitor.log` say so and give the reason.
 
 While no monitor runs, the work it does in the background pauses:
 backups, merge detection, branch sync and the scheduled cleanup of closed
