@@ -803,3 +803,41 @@ func TestDockWithNoBays_SessionIDIsTheRecordedOne(t *testing.T) {
 	}
 	same("after bay new")
 }
+
+// A session that has another ID than the one recorded for its dock keeps it
+// when a bay or the home shell is made there, and the record keeps its own.
+func TestASessionWithAnotherIDKeepsIt(t *testing.T) {
+	for name, run := range map[string]func(*Engine) error{
+		"bay new": func(e *Engine) error { _, err := e.BayNew(BayNewOptions{Dock: "labs"}); return err },
+		"home shell": func(e *Engine) error {
+			m, err := e.LoadManifest()
+			if err != nil {
+				return err
+			}
+			return e.ensureDockSessionForHomeSurface("labs", m.FindDock("labs"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			mockTmux := mockOf(eng)
+			if err := mockTmux.NewSession("labs"); err != nil {
+				t.Fatal(err)
+			}
+			if err := mockTmux.SetSessionOption("labs", panes.GroupIDMarker, "others"); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.withDock("labs", func(m *manifest.Manifest) error {
+				m.FindDock("labs").SessionID = "ended"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := run(eng); err != nil {
+				t.Fatal(err)
+			}
+			if recorded, live := markers(t, eng, mockTmux); recorded != "ended" || live != "others" {
+				t.Errorf("recorded ID %q, session's ID %q; want ended and others", recorded, live)
+			}
+		})
+	}
+}

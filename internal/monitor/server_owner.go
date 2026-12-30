@@ -135,10 +135,11 @@ func serverHasBaysOf(host panes.Host, dir string, byName bool) (bool, error) {
 
 // AccountFolderElsewhere is the account's own data folder, in the home
 // directory that the user database has, when HOME is another directory. It
-// is "" when HOME is the account's, or the account's is not known.
+// is "" when HOME is the account's or is empty, or the account's is not
+// known.
 func AccountFolderElsewhere() string {
-	home := accountHome()
-	if home == "" || sameFolder(os.Getenv("HOME"), home) {
+	home, now := accountHome(), os.Getenv("HOME")
+	if home == "" || now == "" || sameFolder(now, home) {
 		return ""
 	}
 	return config.DataDirIn(home, "")

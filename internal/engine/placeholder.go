@@ -100,26 +100,26 @@ func (e *Engine) tagSession(name string) (string, error) {
 	return id, nil
 }
 
-// adoptSession records the ID of the dock's session in dock, after tagging
-// the session when it has none. The ID of a dock with recorded tmux surfaces
-// is not changed: a session without a tag gets one that is not recorded, so
-// that the surfaces are kept until bay recover. The caller holds the lock of
-// the dock's record, so that of several commands that adopt a session one
+// adoptSession tags the dock's session when it has no tag, and records its
+// ID in dock. A session with another ID than the recorded one is not changed,
+// and neither is the record: its tag can be that of a bay with another
+// record. The ID of a dock with recorded tmux surfaces is not changed either,
+// so that the surfaces are kept until bay recover. The caller holds the lock
+// of the dock's record, so that of several commands that adopt a session one
 // tags it, and the others find the ID recorded.
 func (e *Engine) adoptSession(dock *manifest.Dock) error {
-	if dockHasRecordedTmuxSurfaces(dock) {
-		marker, err := e.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
-		if err != nil {
-			return fmt.Errorf("reading the tmux session's marker: %w", err)
-		}
-		if marker == "" {
-			_, err = e.tagSession(dock.Name)
-		}
-		return err
-	}
-	id, err := e.ensureSession(dock.Name, dock.SessionID)
+	id, err := e.Panes.Marker(panes.OnGroup(dock.Name), panes.GroupIDMarker)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading the tmux session's marker: %w", err)
+	}
+	tagged := id != ""
+	if !tagged {
+		if id, err = e.tagSession(dock.Name); err != nil {
+			return err
+		}
+	}
+	if dockHasRecordedTmuxSurfaces(dock) || (tagged && dock.SessionID != "") {
+		return nil
 	}
 	dock.SessionID = id
 	return nil

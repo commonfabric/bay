@@ -398,12 +398,12 @@ func (e *Engine) ensureDockSessionForHomeSurface(dockName string, dock *manifest
 		if dockHasRecordedTmuxSurfaces(dock) {
 			return false, nil
 		}
-		sessionID, err := e.ensureSession(dockName, dock.SessionID)
-		if err != nil || dock.SessionID == sessionID {
+		if _, err := e.makeSession(dockName); err != nil {
 			return false, err
 		}
-		dock.SessionID = sessionID
-		return true, nil
+		recorded := dock.SessionID
+		err := e.adoptSession(dock)
+		return err == nil && dock.SessionID != recorded, err
 	})
 }
 
