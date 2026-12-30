@@ -7,6 +7,9 @@ type Interface interface {
 	Clone(url string, destPath string) error
 	IsGitRepo(path string) bool
 	RepoRoot(path string) (string, error)
+	// TopLevelNames lists the files and folders at the top of the
+	// repository's tree, at HEAD.
+	TopLevelNames(repoPath string) ([]string, error)
 
 	// Worktree operations
 	// CreateWorktree creates a git worktree. If branch is empty the

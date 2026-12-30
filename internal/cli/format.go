@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -305,13 +304,8 @@ func bayMetaCols(bay engine.BayInfo, showCounts, short bool) []metaCol {
 		cols[0] = descField(first, engine.MaxDescriptionFirstLineLen, short)
 	}
 	cols[1] = metaField("br", truncateListField(bay.Branch, listBranchStrMax), short)
-	// Surface the raw ID only when the label hides it — i.e. external bays
-	// whose ID isn't reflected in either the path-derived dir tag or Name.
-	dir := ""
-	if bay.Path != "" {
-		dir = filepath.Base(bay.Path)
-	}
-	if bay.ID != "" && bay.ID != bay.Name && bay.ID != dir {
+	// Surface the raw ID only when the label hides it, as for external bays.
+	if !labelShowsID(bay) {
 		cols[2] = metaField("id", bay.ID, short)
 	}
 	if bay.Dirty {
@@ -716,18 +710,20 @@ func writeAlignedRows(b *strings.Builder, rows []showRow, minWidth int) {
 	}
 }
 
+// labelShowsID reports whether the bay's label begins with its ID, or the
+// bay has none.
+func labelShowsID(bay engine.BayInfo) bool {
+	id, _, _ := strings.Cut(bay.Label(), ".")
+	return bay.ID == "" || id == bay.ID
+}
+
 func FormatBayShow(dockName string, bay *engine.BayInfo, long bool) string {
 	var b strings.Builder
 
 	var rows []showRow
 	rows = append(rows, showRow{"bay", bay.Label()})
-	// Surface the raw ID only when the label hides it — external bays whose
-	// ID matches neither the path-derived dir tag nor the Name.
-	dir := ""
-	if bay.Path != "" {
-		dir = filepath.Base(bay.Path)
-	}
-	if bay.ID != "" && bay.ID != bay.Name && bay.ID != dir {
+	// Surface the raw ID only when the label hides it, as for external bays.
+	if !labelShowsID(*bay) {
 		rows = append(rows, showRow{"id", bay.ID})
 	}
 	if bay.Description != "" {

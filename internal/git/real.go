@@ -206,6 +206,14 @@ func gitOutput(path string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+func (r *Real) TopLevelNames(repoPath string) ([]string, error) {
+	out, err := gitOutputRaw(repoPath, "ls-tree", "--name-only", "-z", "--full-tree", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), nil
+}
+
 func (r *Real) HasUnpushedCommits(path string) (bool, error) {
 	cmd := localCmd("git", "-C", path, "log", "@{upstream}..", "--oneline")
 	out, err := cmd.Output()
