@@ -74,14 +74,28 @@ func docketResult(out string, err error) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// maxAttendStarted is how many area sessions that the worker started may
-// run at once.
+// maxAttendStarted is how many area sessions that the worker started in the
+// last attendCounts may run at once.
 const maxAttendStarted = 3
+
+// attendCounts is how long a session that the worker started counts toward
+// maxAttendStarted.
+const attendCounts = 4 * time.Hour
+
+// attendHeldBack is how long the reports of an area wait for room to start
+// its session. After that they are written, and no session is started.
+const attendHeldBack = 4 * time.Hour
 
 // attendState is what the worker keeps between its runs.
 type attendState struct {
 	LastRun time.Time `json:"last_run"`
-	Started []string  `json:"started"` // the areas whose session the worker started and that still runs
+	// Started is when the worker started the session of each area.
+	Started map[string]time.Time `json:"started,omitempty"`
+	// Held is since when the reports of an area wait for room.
+	Held map[string]time.Time `json:"held,omitempty"`
+	// NoStartsUntil is set when the file was damaged, because the sessions
+	// started before are then not known.
+	NoStartsUntil time.Time `json:"no_starts_until,omitzero"`
 }
 
 // attender reports the items that nobody moves.
@@ -110,14 +124,7 @@ func runAttend(dataDir string, now time.Time) error {
 		return err
 	}
 	path := filepath.Join(dataDir, "attend.json")
-	var state attendState
-	data, err := os.ReadFile(path)
-	if err == nil {
-		err = json.Unmarshal(data, &state)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("reading what the last run did: %w", err)
-	}
+	state, damaged := readAttendState(path, now)
 	// The monitor's own clock and the start of the worker differ a little.
 	if since := now.Sub(state.LastRun); since >= 0 && since < monitor.AttendInterval-time.Minute {
 		return nil
@@ -133,11 +140,7 @@ func runAttend(dataDir string, now time.Time) error {
 		}
 		return os.Rename(tmp, path)
 	}
-	state.LastRun = now
-	if err := save(state); err != nil {
-		return err
-	}
-	return attender{
+	err = attender{
 		now: now, report: eng.Config.Docket.EffectiveAttend(), find: findUnattended, run: runDocketFor,
 		live: func(area string) (bool, error) {
 			s, err := findAreaSession(area)
@@ -154,6 +157,25 @@ func runAttend(dataDir string, now time.Time) error {
 		},
 		state: &state, save: save,
 	}.attend()
+	return errors.Join(damaged, err)
+}
+
+// readAttendState reads what the worker kept. A file that is damaged gives a
+// state in which no session is started for attendCounts, and the error.
+func readAttendState(path string, now time.Time) (attendState, error) {
+	var state attendState
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return state, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &state)
+	}
+	if err != nil {
+		return attendState{NoStartsUntil: now.Add(attendCounts)},
+			fmt.Errorf("%s cannot be read, so no session is started for %s: %w", path, attendCounts, err)
+	}
+	return state, nil
 }
 
 // areaIsQuiet reports whether docket set area --start-on-report off was
@@ -176,14 +198,21 @@ func areaIsQuiet(area string) (bool, error) {
 // since something last happened on them. It goes through their areas, the one
 // with the item that has waited longest first, and stops after it has told
 // one area's session, or started one. The items of an area whose session
-// cannot be started now are not reported, so that a later run does it.
+// cannot be started now are not reported, so that a later run does it. Once
+// the area has waited for attendHeldBack, they are reported without a start.
 func (a attender) attend() error {
 	const limit = time.Minute
+	a.state.LastRun = a.now
+	saved := a.save(*a.state)
 	var errs []error
 	if out, err := a.run(limit, "end-holds"); errors.Is(err, errOldDocket) {
 		return err
 	} else if err != nil {
 		errs = append(errs, fmt.Errorf("docket end-holds: %w: %s", err, out))
+	}
+	if saved != nil {
+		// Without the file, sessions could be started in every run.
+		return errors.Join(append(errs, saved)...)
 	}
 	if !a.report {
 		return errors.Join(errs...)
@@ -197,6 +226,7 @@ func (a attender) attend() error {
 	var noStart error // why no session can be started in this run
 	asked := false
 	seen := map[string]bool{}
+	held := map[string]time.Time{}
 	for _, u := range due {
 		if seen[u.Area] {
 			continue
@@ -219,9 +249,16 @@ func (a attender) attend() error {
 					asked, noStart = true, a.roomToStart()
 				}
 				if noStart != nil {
-					continue
+					since, ok := a.state.Held[u.Area]
+					if !ok {
+						since = a.now
+					}
+					if a.now.Sub(since) < attendHeldBack {
+						held[u.Area] = since
+						continue
+					}
 				}
-				tell = true
+				tell = noStart == nil
 			}
 		}
 		reported := false
@@ -243,7 +280,10 @@ func (a attender) attend() error {
 			continue
 		}
 		if !live {
-			a.state.Started = append(a.state.Started, u.Area)
+			if a.state.Started == nil {
+				a.state.Started = map[string]time.Time{}
+			}
+			a.state.Started[u.Area] = a.now
 			if err := a.save(*a.state); err != nil {
 				errs = append(errs, err)
 			}
@@ -256,19 +296,35 @@ func (a attender) attend() error {
 	if noStart != nil {
 		errs = append(errs, fmt.Errorf("no area's session is started now: %w", noStart))
 	}
+	// An area that this run did not come to goes on waiting.
+	for _, u := range due {
+		if since, ok := a.state.Held[u.Area]; ok && !seen[u.Area] {
+			held[u.Area] = since
+		}
+	}
+	a.state.Held = held
+	if err := a.save(*a.state); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
 // roomToStart says why the worker may not start a session now, or returns
-// nil. It forgets the sessions it started that have ended.
+// nil. It forgets the sessions it started that have ended or no longer count.
 func (a attender) roomToStart() error {
-	var running []string
-	for _, area := range a.state.Started {
-		if live, err := a.live(area); live || err != nil {
-			running = append(running, area)
-		}
+	if a.now.Before(a.state.NoStartsUntil) {
+		return fmt.Errorf("the file of the started sessions was damaged; the next start is after %s", a.state.NoStartsUntil.Local().Format("15:04"))
 	}
-	a.state.Started = running
+	var running []string
+	for area, at := range a.state.Started {
+		live, err := a.live(area)
+		if a.now.Sub(at) >= attendCounts || !live && err == nil {
+			delete(a.state.Started, area)
+			continue
+		}
+		running = append(running, area)
+	}
+	slices.Sort(running)
 	if len(running) >= maxAttendStarted {
 		return fmt.Errorf("%d that were started for such reports still run: %s", len(running), strings.Join(running, ", "))
 	}

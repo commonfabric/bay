@@ -2,6 +2,9 @@ package cli
 
 import (
 	"errors"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -28,7 +31,10 @@ func TestAttend(t *testing.T) {
 		name    string
 		live    []string // the areas with a session
 		quiet   string
-		started []string
+		started map[string]time.Time
+		heldFor time.Duration // how long loom has waited for room
+		noUntil time.Time     // no session is started before
+		saveErr error
 		noStart error
 		off     bool
 		fail    string // the docket command that fails, with failErr
@@ -36,16 +42,24 @@ func TestAttend(t *testing.T) {
 		findErr error
 		want    []string
 		after   []string // the areas recorded as started
+		waits   []string // the areas recorded as waiting for room
 		wantErr string
 	}{
 		{name: "the oldest area's session is started", want: loomTold, after: []string{"loom"}},
 		{name: "a running session is told", live: []string{"loom"}, noStart: held, want: loomTold},
-		{name: "no room to start one: the next running one is told", live: []string{"docket"}, noStart: held, want: docketTold, wantErr: "held"},
-		{name: "no room to start any: nothing is reported", noStart: held, want: []string{"end-holds"}, wantErr: "held"},
+		{name: "no room to start one: the next running one is told", live: []string{"docket"}, noStart: held, want: docketTold, waits: []string{"loom"}, wantErr: "held"},
+		{name: "no room to start any: nothing is reported", noStart: held, want: []string{"end-holds"}, waits: []string{"docket", "loom"}, wantErr: "held"},
+		{name: "loom has waited nearly long enough", noStart: held, heldFor: attendHeldBack - time.Minute, want: []string{"end-holds"}, waits: []string{"docket", "loom"}, wantErr: "held"},
+		{name: "loom has waited long enough: it is reported without a start", noStart: held, heldFor: attendHeldBack, want: loom, waits: []string{"docket"}, wantErr: "held"},
+		{name: "there is room again after a wait", heldFor: attendHeldBack, want: loomTold, after: []string{"loom"}},
+		{name: "the file was damaged lately", noUntil: now.Add(time.Minute), want: []string{"end-holds"}, waits: []string{"docket", "loom"}, wantErr: "damaged"},
+		{name: "the file was damaged long ago", noUntil: now, want: loomTold, after: []string{"loom"}},
+		{name: "the state cannot be saved", saveErr: held, want: []string{"end-holds"}, wantErr: "held"},
 		{name: "a quiet area is reported and not started", quiet: "loom", want: append(slices.Clone(loom), docketTold[1:]...), after: []string{"docket"}},
 		{name: "a quiet area with a session is told", quiet: "loom", live: []string{"loom"}, want: loomTold},
-		{name: "too many started ones run", live: []string{"x", "y", "z"}, started: []string{"x", "y", "z"}, want: []string{"end-holds"}, after: []string{"x", "y", "z"}, wantErr: "still run"},
-		{name: "one of the started ones has ended", live: []string{"x", "y"}, started: []string{"x", "y", "z"}, want: loomTold, after: []string{"x", "y", "loom"}},
+		{name: "too many started ones run", live: []string{"x", "y", "z"}, started: map[string]time.Time{"x": at(1), "y": at(2), "z": at(3)}, want: []string{"end-holds"}, after: []string{"x", "y", "z"}, waits: []string{"docket", "loom"}, wantErr: "still run"},
+		{name: "one of the started ones has ended", live: []string{"x", "y"}, started: map[string]time.Time{"x": at(1), "y": at(2), "z": at(3)}, want: loomTold, after: []string{"loom", "x", "y"}},
+		{name: "one was started too long ago to count", live: []string{"x", "y", "z"}, started: map[string]time.Time{"x": at(1), "y": at(2), "z": at(4)}, want: loomTold, after: []string{"loom", "x", "y"}},
 		{name: "turned off", off: true, want: []string{"end-holds"}},
 		{name: "one report fails", fail: "report b-oldest", failErr: held, want: loomTold, after: []string{"loom"}, wantErr: "b-oldest"},
 		{name: "end-holds fails", fail: "end-holds", failErr: held, want: loomTold, after: []string{"loom"}, wantErr: "end-holds"},
@@ -55,7 +69,10 @@ func TestAttend(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var ran []string
-			state := attendState{Started: c.started}
+			state := attendState{Started: c.started, NoStartsUntil: c.noUntil}
+			if c.heldFor > 0 {
+				state.Held = map[string]time.Time{"loom": now.Add(-c.heldFor), "gone": at(9)}
+			}
 			asked := 0
 			err := attender{
 				now: now, report: !c.off,
@@ -71,7 +88,7 @@ func TestAttend(t *testing.T) {
 				live:     func(area string) (bool, error) { return slices.Contains(c.live, area), nil },
 				quiet:    func(area string) (bool, error) { return area == c.quiet, nil },
 				mayStart: func() error { asked++; return c.noStart },
-				state:    &state, save: func(attendState) error { return nil },
+				state:    &state, save: func(attendState) error { return c.saveErr },
 			}.attend()
 			if (err != nil) != (c.wantErr != "") || err != nil && !strings.Contains(err.Error(), c.wantErr) {
 				t.Errorf("error %v, want one with %q", err, c.wantErr)
@@ -79,13 +96,38 @@ func TestAttend(t *testing.T) {
 			if !slices.Equal(ran, c.want) {
 				t.Errorf("ran %q, want %q", ran, c.want)
 			}
-			if !slices.Equal(state.Started, c.after) {
-				t.Errorf("started %q, want %q", state.Started, c.after)
+			if got := slices.Sorted(maps.Keys(state.Started)); !slices.Equal(got, c.after) {
+				t.Errorf("started %q, want %q", got, c.after)
+			}
+			if got := slices.Sorted(maps.Keys(state.Held)); !slices.Equal(got, c.waits) {
+				t.Errorf("waiting %q, want %q", got, c.waits)
 			}
 			if asked > 1 {
 				t.Errorf("asked %d times whether there is room", asked)
 			}
 		})
+	}
+}
+
+func TestReadAttendState(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "attend.json")
+	if s, err := readAttendState(path, now); err != nil || !s.NoStartsUntil.IsZero() {
+		t.Errorf("no file: %+v, %v", s, err)
+	}
+	for text, damaged := range map[string]bool{
+		`{"last_run":"2026-12-30T11:00:00Z","started":{"loom":"2026-12-30T11:00:00Z"}}`: false,
+		`{"last_run":"2026-12-30T11:59:00Z","started":["loom"]}`:                        true,
+		`{"last_run":`: true,
+		``:             true,
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := readAttendState(path, now)
+		if (err != nil) != damaged || s.NoStartsUntil.Equal(now.Add(attendCounts)) != damaged || s.LastRun.IsZero() != damaged {
+			t.Errorf("%s: %+v, %v", text, s, err)
+		}
 	}
 }
 

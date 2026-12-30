@@ -1159,6 +1159,17 @@ containing spaces or other special characters, so a multi-word value
 (e.g. an initial prompt) reaches the agent as a single argument;
 leading-tilde paths still expand.
 
+### Reports of unattended items
+
+While the monitor runs, it reports the docket items in front that nobody has
+moved for four hours, and starts the session of the area above them when none
+runs; see `bay docket unattended` in the command reference. To turn it off:
+
+```toml
+[docket]
+attend = false   # default: true
+```
+
 ### Model profiles
 
 A profile is an agent that `extends` a base agent — the same client
@@ -2467,16 +2478,13 @@ until something changes on it.
 
 The monitor looks every ten minutes, and tells or starts one session each
 time. It starts one only when the `gate` command of the `[recover]` section
-lets it and a Claude login is known to be less than 90% used, and while fewer
-than 3 sessions that it started for such reports still run. Until then the
-items of that area are not reported, and a later look tries again. An area
-that was set to `docket set <area> --start-on-report off` gets the reports,
-and no session is started for it. To turn the reports off:
-
-```toml
-[docket]
-attend = false   # default: true
-```
+lets it, a Claude login is known to be less than 90% used, and fewer than 3
+of the sessions that it started in the last 4 hours still run. Until then the
+items of that area are not reported, and a later look tries again. Once the
+area has waited for 4 hours, its items are reported and no session is
+started. An area that was set to `docket set <area> --start-on-report off`
+gets the reports, and no session is started for it. `attend = false` in the
+`[docket]` section of the config turns the reports off.
 
 Each look also runs `docket end-holds`, which ends the holds whose date has
 come, also when the reports are off. What fails or waits is written to

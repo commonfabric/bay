@@ -37,20 +37,21 @@ type Item struct {
 	Holds     []Hold     `json:"holds"`
 	Remaining *string    `json:"remaining"` // what is left, in a line
 	Share     *float64   `json:"share"`     // the part of the machine its work gets, as a weight, or nil when it has none of its own
+	Outcome   *string    `json:"outcome"`   // of a closed item: "finished" or "dropped"
+	Note      string     `json:"outcome_note"`
+	Updated   string     `json:"updated"`
+	Cleanup   string     `json:"cleanup"`   // of a closed item: "wanted" when bay is to close its bays, "kept" when not, "" when it was closed before either
+	ClosedAt  string     `json:"closed_at"` // when it was closed
+	ClosedBy  *ClosedBy  `json:"closed_by"` // who closed it, when docket recorded it
+	Links     []string   `json:"links"`
+	Repo      string     `json:"repo"`      // of an area: the repository of new worktrees on it and beneath it, or ""
+	Agent     string     `json:"agent"`     // of an area: the agent of new sessions on it and beneath it, or ""
+	Aliases   []string   `json:"aliases"`   // the item's old names; each still names it
+	PointsTo  []Pointer  `json:"points_to"` // the entries its Purpose, State, Handoff and open entries point to
+
 	// StartOnReport says whether a report starts the area's session; nil when
 	// that was never set.
-	StartOnReport *bool     `json:"start_on_report"`
-	Outcome       *string   `json:"outcome"` // of a closed item: "finished" or "dropped"
-	Note          string    `json:"outcome_note"`
-	Updated       string    `json:"updated"`
-	Cleanup       string    `json:"cleanup"`   // of a closed item: "wanted" when bay is to close its bays, "kept" when not, "" when it was closed before either
-	ClosedAt      string    `json:"closed_at"` // when it was closed
-	ClosedBy      *ClosedBy `json:"closed_by"` // who closed it, when docket recorded it
-	Links         []string  `json:"links"`
-	Repo          string    `json:"repo"`      // of an area: the repository of new worktrees on it and beneath it, or ""
-	Agent         string    `json:"agent"`     // of an area: the agent of new sessions on it and beneath it, or ""
-	Aliases       []string  `json:"aliases"`   // the item's old names; each still names it
-	PointsTo      []Pointer `json:"points_to"` // the entries its Purpose, State, Handoff and open entries point to
+	StartOnReport *bool `json:"start_on_report"`
 
 	// An idea or paused item is reviewed in turn. Parked is when it took
 	// that level; Reviewed is its last review, or nil; Kept counts the
