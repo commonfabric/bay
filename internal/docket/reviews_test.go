@@ -15,10 +15,13 @@ import (
 	"github.com/commonfabric/bay/internal/manifest/manifesttest"
 )
 
+// ofReview reports whether the row is one of the lines for rounds.
+func ofReview(r Row) bool { return r.review.label.Text != "" }
+
 func reviewTexts(s *Sidebar) []string {
 	var texts []string
 	for _, row := range s.Rows() {
-		if !row.selectable() {
+		if ofReview(row) {
 			texts = append(texts, Line{Spans: rowSpans(row)}.String())
 		}
 	}
@@ -41,7 +44,7 @@ func TestReviewRowsFollowTheItemsBaysAndLeaveTheirMarksAlone(t *testing.T) {
 	lines, _ := s.RenderLines(60, 15)
 	var got []string
 	for k, row := range s.Rows() {
-		if row.selectable() {
+		if !ofReview(row) {
 			got = append(got, row.Name)
 		} else {
 			got = append(got, lines[k].String())
@@ -61,7 +64,7 @@ func TestReviewRowsFollowTheItemsBaysAndLeaveTheirMarksAlone(t *testing.T) {
 			t.Errorf("%q has no %q span", text, style)
 		}
 	}
-	if got := slices.DeleteFunc(slices.Clone(s.Rows()), func(r Row) bool { return !r.selectable() }); !reflect.DeepEqual(got, before) {
+	if got := slices.DeleteFunc(slices.Clone(s.Rows()), ofReview); !reflect.DeepEqual(got, before) {
 		t.Errorf("item and bay rows changed from %+v to %+v", before, got)
 	}
 }
@@ -126,7 +129,7 @@ func TestFoldingHidesReviewsOfTheAreaAndItsItems(t *testing.T) {
 	}
 }
 
-func TestReviewRowsAreSkippedByTheCursor(t *testing.T) {
+func TestTheCursorMovesThroughRoundRows(t *testing.T) {
 	items := tree()
 	area := items["tooling"]
 	area.Sites = []Site{{"bay", "bay/b9"}}
@@ -143,10 +146,11 @@ func TestReviewRowsAreSkippedByTheCursor(t *testing.T) {
 		t.Fatalf("2: action %v, row %+v", a, s.Current())
 	}
 	for _, c := range []struct{ key, row string }{
-		{"1", "restart"}, {"n", "sidebar"}, {"o", "sidebar"}, {"G", "sidebar loom/b19"}, {"n", "sidebar loom/b19"},
-		{"j", "sidebar loom/b19"}, {"K", DeskRow}, {"J", "sidebar loom/b19"},
-		{"1", "restart"}, {"o", "restart"}, {"j", "tooling"}, {"k", "restart"},
-		{"down", "tooling"}, {"up", "restart"}, {"j", "tooling"}, {"j", "sidebar"}, {"p", "sidebar"},
+		{"1", "restart"}, {"n", "sidebar"}, {"o", "sidebar"}, {"G", "sidebar r3"}, {"n", "sidebar r3"},
+		{"-", "sidebar"}, {"n", "sidebar"}, {"G", "sidebar r3"}, {"k", "sidebar loom/b19"}, {"n", "sidebar loom/b19"},
+		{"K", hotHeadName}, {"J", "sidebar loom/b19"}, {"j", "sidebar r3"},
+		{"1", "restart"}, {"o", "restart"}, {"j", "restart r1"}, {"n", "restart r1"}, {"-", "restart"},
+		{"down", "restart r1"}, {"j", "tooling"}, {"j", "tooling r2"}, {"j", "sidebar"}, {"p", "sidebar"},
 		{"r", "restart"},
 	} {
 		if row, _, _ := press(s, c.key); row != c.row {
@@ -166,15 +170,82 @@ func TestReviewRowsAreSkippedByTheCursor(t *testing.T) {
 	}
 	s.RenderLines(60, 20)
 	for k, row := range s.Rows() {
-		if !row.selectable() {
-			if a := s.Click(k, 4); a != None || s.Current().Name != "sidebar" {
+		if ofReview(row) {
+			if a := s.Click(k, 4); a != Show || s.Current().Name != row.Name {
 				t.Errorf("click on %q: action %v, cursor on %q", row.review.label.Text, a, s.Current().Name)
 			}
 		}
 	}
 }
 
-func TestCursorSkipsAReviewWhenItsItemLeavesTheList(t *testing.T) {
+// The keys that act on an item do nothing on a round's row but say so, and
+// the row stays under the cursor as the round goes on.
+func TestARoundRowIsShownAndHasNoItemKeys(t *testing.T) {
+	s := NewSidebar(tree())
+	now := time.Now()
+	round := headless.Record{Number: 4, Dock: "loom", BayID: "b7", State: headless.Running, Created: now, Started: &now}
+	s.setReviews([]headless.Record{round}, now)
+	goTo(t, s, "restart")
+	if row, a, _ := press(s, "j"); row != "restart r4" || a != Show || s.Shown().Round != "r4" {
+		t.Fatalf("j: action %v, shows %+v", a, s.Shown())
+	}
+	s.Showed()
+	if a := s.Key("enter"); a != ShowAndFocus {
+		t.Errorf("enter: action %v", a)
+	}
+	for _, key := range strings.Split("x X S C > < R N m * d o [ ] s", " ") {
+		if row, a, notice := press(s, key); row != "restart r4" || a != None || notice != roundRowNotice {
+			t.Errorf("%q: on %q, action %v, notice %q", key, row, a, notice)
+		}
+	}
+	for _, key := range []string{"f12", "m", "q"} {
+		s.Key(key)
+	}
+	if len(s.Marks()) != 0 {
+		t.Errorf("a round's row was marked: %v", s.Marks())
+	}
+	round.State, round.Ended = headless.Done, &now
+	s.setReviews([]headless.Record{round}, now)
+	if got := s.Current().Name; got != "restart r4" || s.ShowsOther() != "" {
+		t.Errorf("after the round ended: on %q, right side shows %q", got, s.ShowsOther())
+	}
+	// A round that leaves the list takes the cursor to its item when the
+	// list starts again.
+	s = NewSidebar(tree())
+	if !s.ReturnTo("restart r4") || s.Current().Name != "restart" {
+		t.Errorf("returned to %q", s.Current().Name)
+	}
+}
+
+func TestBayRowOfNamesTheRowThatShowsTheBaysWindow(t *testing.T) {
+	sites := []Site{{Kind: "bay", Ref: "loom/b1"}, {Kind: "bay", Ref: "loom/b2"}}
+	for _, c := range []struct{ name, kind, bay, want string }{
+		{"restart", "", "loom/b2", "restart loom/b2"},
+		{"people", "area", "loom/b1", "people"},
+		{"people", "area", "loom/b2", ""},
+		{RootItem, "", "loom/b1", ""},
+	} {
+		if got := bayRowOf(Item{Name: c.name, Kind: c.kind, Sites: sites}, c.bay); got != c.want {
+			t.Errorf("%s, bay %s: %q, want %q", c.name, c.bay, got, c.want)
+		}
+	}
+}
+
+func TestTheRowThatCountsMoreRoundsIsPassedOver(t *testing.T) {
+	s := NewSidebar(tree())
+	now := time.Now()
+	var records []headless.Record
+	for n := 1; n <= maxReviewRows+1; n++ {
+		records = append(records, headless.Record{Number: n, Dock: "loom", BayID: "b7", State: headless.Waiting, Created: now})
+	}
+	s.setReviews(records, now)
+	goTo(t, s, "restart r2")
+	if row, _, _ := press(s, "j"); row != "tooling" {
+		t.Errorf("j from the last round shown: on %q", row)
+	}
+}
+
+func TestCursorStaysInTheListWhenItsItemLeaves(t *testing.T) {
 	items := tree()
 	s := NewSidebar(items)
 	now := time.Now()
@@ -183,8 +254,8 @@ func TestCursorSkipsAReviewWhenItsItemLeavesTheList(t *testing.T) {
 	delete(items, "sidebar")
 	delete(items, "tooling")
 	s.SetItems(items)
-	if got := s.Current().Name; got != "restart" {
-		t.Errorf("cursor on %q after reload, want restart", got)
+	if got := s.Current().Name; got != "restart r1" {
+		t.Errorf("cursor on %q after reload, want the last row, restart r1", got)
 	}
 }
 

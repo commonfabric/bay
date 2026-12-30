@@ -21,7 +21,10 @@ const KeysHelp = `In the list:
                   folded area with one in it, from the last row to
                   the first
   g, G            go to the first or last row
-  Enter           move to the right side, also from an area
+  Enter           move to the right side, also from an area. On a
+                  headless round's row (r12 ...) that is the round's
+                  page, where o opens a finished Codex round's
+                  conversation in a pane of its bay
   Space           fold or unfold the area under the cursor
   u               unfold every area; u again puts the folds back
   /               search names and titles of items and areas, and the
@@ -161,7 +164,8 @@ const KeysHelp = `In the list:
                   is a move by -, !, ', a digit, o, r, Z, or a search. The
                   list keeps the last thirty rows, each once. '' still
                   switches between the last two rows
-  -               go to the row's parent: from a bay's row to its item,
+  -               go to the row's parent: from a bay's or a
+                  headless round's row to its item,
                   from an item or area to the item or area it is under,
                   and from a row at the top of the tree to the desk. A
                   parent that is not in the list is brought in, as ' brings

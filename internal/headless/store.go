@@ -48,6 +48,7 @@ type Record struct {
 	Folder         string     `json:"folder"`
 	OwnerID        string     `json:"owner_session_id,omitempty"`
 	ConversationID string     `json:"conversation_id,omitempty"`
+	Login          string     `json:"login,omitempty"` // the program's login folder, which holds the conversation
 	Continues      string     `json:"continues,omitempty"`
 	State          string     `json:"state"`
 	Created        time.Time  `json:"created"`
@@ -124,7 +125,8 @@ func (s Store) Named(bay, path, name string) (Record, error) {
 }
 
 // lockNames holds the lock under which a named round is checked against
-// the bay's running rounds and saved.
+// the bay's running rounds and saved, and under which a conversation is
+// given to a round or to a pane.
 func (s Store) lockNames() (*os.File, error) {
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return nil, err

@@ -152,6 +152,9 @@ func fixtureCodex(dir string, args []string) error {
 			return fmt.Errorf("%s was inherited", key)
 		}
 	}
+	if want := os.Getenv("BAY_HEADLESS_TEST_CODEX_HOME"); want != "" && os.Getenv("CODEX_HOME") != want {
+		return fmt.Errorf("CODEX_HOME = %q, want %q", os.Getenv("CODEX_HOME"), want)
+	}
 	input, err := io.ReadAll(os.Stdin)
 	if resumed && implement {
 		note, ok := bytes.CutSuffix(input, brief)

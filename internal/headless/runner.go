@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/detach"
 )
 
@@ -26,7 +27,9 @@ const (
 var errStop = errors.New("stop requested")
 
 // Start saves the brief, then waits for the detached runner to publish a record.
-func (s Store) Start(record Record, brief []byte, executable string) (string, error) {
+// free says why the conversation that a round continues cannot be given to
+// it, or nil. It runs under the lock that Open holds.
+func (s Store) Start(record Record, brief []byte, executable string, free func() error) (string, error) {
 	if err := ValidateRound(record.Program, record.Role); err != nil {
 		return "", err
 	}
@@ -62,6 +65,9 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 			if err := checkConversationFree(records, record.ConversationID); err != nil {
 				return "", err
 			}
+			if err := free(); err != nil {
+				return "", err
+			}
 		}
 	}
 	if record.Role == Implement {
@@ -84,6 +90,9 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 		return "", err
 	}
 	record.Number, record.Folder = number, key
+	if record.Login == "" {
+		record.Login = config.ProgramFolder(record.Program, os.Getenv)
+	}
 	record.Created = time.Now().UTC()
 	reviewFiles(dir, &record)
 	if err := record.writeBrief(brief); err != nil {
@@ -240,6 +249,12 @@ func runRound(dir string, r *Record) error {
 	}
 	cmd := exec.Command(r.Program, args...)
 	cmd.Dir, cmd.Env = r.programDir(), adapter.env(programEnv(r.Role))
+	if r.Continues != "" && r.Login != "" {
+		// The conversation is found only under the login that has it.
+		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(entry string) bool {
+			return strings.HasPrefix(entry, "CODEX_HOME=")
+		}), "CODEX_HOME="+r.Login)
+	}
 	if r.Role == Implement {
 		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(entry string) bool {
 			return strings.HasPrefix(entry, "TMPDIR=")
