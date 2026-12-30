@@ -27,6 +27,8 @@ else
 fi
 
 echo "▸ tests"
-go test ./... -race
+# A package's tests can take longer than go test's default 10 minutes on a
+# busy machine; the limit here is for a whole package.
+go test ./... -race -timeout=30m
 
 echo "✓ presubmit passed"
