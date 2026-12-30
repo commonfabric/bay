@@ -279,6 +279,7 @@ type bayWindows struct {
 	agents  map[string][]agentPane // for each bay, its agent panes in the order of their surface IDs
 	limits  limitCache
 	blocks  map[string]*manifest.CloseBlock // for each bay that could not be closed, why
+	tabs    map[string]docket.TabFacts      // for each bay with a worktree, its branch and PR
 }
 
 func (b *bayWindows) load() map[string][]string {
@@ -314,6 +315,7 @@ func (b *bayWindows) load() map[string][]string {
 	b.read, b.windows, b.states = changed, map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
 	b.agents = map[string][]agentPane{}
+	b.tabs = map[string]docket.TabFacts{}
 	for _, dock := range m.Docks {
 		for _, bay := range dock.Bays {
 			if bay.CloseBlocked != nil {
@@ -323,6 +325,9 @@ func (b *bayWindows) load() map[string][]string {
 				b.states[dock.Name+"/"+bay.ID] = state
 			}
 			ref := dock.Name + "/" + bay.ID
+			if w := bay.Worktree; w != nil {
+				b.tabs[ref] = docket.TabFacts{Branch: w.Branch, PR: w.PR}
+			}
 			for _, s := range bay.Surfaces {
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
 					b.windows[ref] = append(b.windows[ref], dock.Name+"\t"+s.Tmux.WindowID)
@@ -757,10 +762,12 @@ func saveWidth(path, oldPath string, width int) error {
 }
 
 // viewState is what the list keeps between runs: the key of the row the
-// right side last showed, and the areas that are folded.
+// right side last showed, the areas that are folded, and for each item the
+// bay whose tab the right side showed last.
 type viewState struct {
-	Row    string   `json:"row"`
-	Folded []string `json:"folded,omitempty"`
+	Row    string            `json:"row"`
+	Folded []string          `json:"folded,omitempty"`
+	Tabs   map[string]string `json:"tabs,omitempty"`
 }
 
 // loadViewState reads the list's saved state. A file that is missing or
@@ -1439,6 +1446,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// the row the right side still shows from before.
 	state := loadViewState(bayPaths().DocketViewRow)
 	sidebar.SetFolds(state.Folded)
+	sidebar.SetTabs(state.Tabs)
 	sidebar.ReturnTo(state.Row)
 	state.Folded = sidebar.Folds()
 	// The list starts at the width it had when it was last used. A width
@@ -1462,6 +1470,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 	}
 	note := ""
 	shownOnce := false // the list has shown a row since it started
+	// The header is drawn again when the right side shows something else,
+	// and at each tick, as a mark, a branch or the width may have changed.
+	drawHeader := func() { _ = view.SetHeader(sidebar.Header(view.Tab(), windows.tabs)) }
 	// showRow shows the cursor's row on the right side. After !, the desk's
 	// row shows the status page for the whole tree, whatever the right side
 	// shows for other rows.
@@ -1476,8 +1487,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 		} else {
 			shownOnce = true
 			sidebar.Showed()
-			state.Row = sidebar.ShownKey()
+			state.Row, state.Tabs = sidebar.ShownKey(), sidebar.Tabs()
 			_ = saveViewState(bayPaths().DocketViewRow, state)
+			drawHeader()
 		}
 	}
 	// A prompt whose keys the list cannot show is shown in full on the
@@ -1842,6 +1854,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 		case <-resized:
+			drawHeader()
 		case n := <-checked:
 			checking = false
 			if again {
@@ -1894,6 +1907,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			} else {
 				changed = sidebar.RefreshReviews(manifestPath) || changed
 			}
+			drawHeader()
 			if !changed {
 				continue
 			}

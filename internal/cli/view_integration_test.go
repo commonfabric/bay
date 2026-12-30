@@ -3,9 +3,11 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -168,5 +170,71 @@ func TestIntegration_ADoubleClickReachesTheListAsTwoPresses(t *testing.T) {
 	}
 	if got := strings.Join(presses, " "); got != "click:2:4 double:2:4" {
 		t.Errorf("presses %q from %q", got, out)
+	}
+}
+
+// TestIntegration_TheHeaderShowsTabsAndTakesAClick draws the header in a
+// terminal, and clicks on its second tab. The list gets F12, T and b.
+func TestIntegration_TheHeaderShowsTabsAndTakesAClick(t *testing.T) {
+	run, tmux, attach := privateTmux(t)
+	const list = "sh -c 'exec cat' docket sidebar"
+	tmux("new-session", "-d", "-s", "labs", "-n", "b1", "-x", "120", "-y", "20", "cat")
+	tmux("set-option", "-g", "mouse", "on")
+	view := &docket.View{Tmux: run, SidebarCommand: list, TmuxCommand: "tmux -u"}
+	if err := view.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	// The terminal the person uses is a window of the same server.
+	tmux("new-session", "-d", "-s", "terminal", "-x", "120", "-y", "20", attach+" attach-session -t =_docket")
+	waitFor(t, "the start of both clients", func() bool {
+		return len(strings.Fields(tmux("list-clients", "-F", "#{client_pid}"))) == 2
+	})
+	waitFor(t, "the view's size", func() bool { return tmux("display-message", "-p", "-t", "=_docket:view", "#{window_width}") == "120" })
+	h := docket.Header{Item: "item", Branch: "a#b-100%", PR: "494", Tabs: []docket.HeaderTab{{Name: "labs", Shown: true}, {Name: "notes", Waits: true}}}
+	if err := view.SetHeader(h); err != nil {
+		t.Fatal(err)
+	}
+	// A second setup, as when 'bay docket view' is run again, keeps the
+	// header, and drawing the same header again changes nothing.
+	if err := view.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	drew := 0
+	view.Tmux = func(args ...string) (string, error) {
+		if args[0] == "set-option" {
+			drew++
+		}
+		return run(args...)
+	}
+	if err := view.SetHeader(h); err != nil || drew != 0 {
+		t.Errorf("the same header was drawn %d times more: %v", drew, err)
+	}
+	first := func() string {
+		out, err := run("capture-pane", "-p", "-t", "=_docket:view.{right}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, _, _ := strings.Cut(out, "\n")
+		return line
+	}
+	waitFor(t, "the header", func() bool { return strings.Contains(first(), "labs") })
+	if got := strings.Join(strings.Fields(first()), " "); got != "item labs notes ▶ a#b-100% #494" {
+		t.Errorf("the header is %q", got)
+	}
+	left := tmux("display-message", "-p", "-t", "=_docket:view.{right}", "#{pane_left}")
+	offset, _ := strconv.Atoi(left)
+	// click presses the column so many before the text.
+	click := func(text string, before int) {
+		at := offset + len([]rune(first()[:strings.Index(first(), text)])) - before + 1
+		tmux("send-keys", "-t", "terminal:", "-l", fmt.Sprintf("\x1b[<0;%d;1M\x1b[<0;%d;1m", at, at))
+	}
+	got := func() string { return tmux("capture-pane", "-p", "-t", "=_docket:view.{left}") }
+	click("item", 0)
+	click("notes", 1)
+	click("labs", 1)
+	click("notes", 0)
+	waitFor(t, "the clicks", func() bool { return strings.Count(got(), "T") >= 3 })
+	if keys := strings.ReplaceAll(got(), "^[[24~", ""); keys != "TbTaTb" {
+		t.Errorf("the list got %q, want TbTaTb", keys)
 	}
 }
