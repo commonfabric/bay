@@ -84,6 +84,23 @@ func (e *Engine) tagSession(name string) (string, error) {
 	return id, nil
 }
 
+// adoptSession records the ID of the dock's session in dock, after tagging
+// the session when it has none. It is for a dock with no recorded ID and no
+// recorded tmux surfaces, and leaves any other as it is. The caller holds
+// the lock of the dock's record, so that of several commands that adopt a
+// session one tags it, and the others find the ID recorded.
+func (e *Engine) adoptSession(dock *manifest.Dock) error {
+	if dock.SessionID != "" || dockHasRecordedTmuxSurfaces(dock) {
+		return nil
+	}
+	id, err := e.ensureSession(dock.Name, "")
+	if err != nil {
+		return err
+	}
+	dock.SessionID = id
+	return nil
+}
+
 // ensureSessionForBay is the BayNew flavor of ensureSession.
 // Differs from ensureSession in two ways:
 //
@@ -98,29 +115,37 @@ func (e *Engine) tagSession(name string) (string, error) {
 //     whether persisting that new marker is safe: a dock may have
 //     existing manifest surfaces even when its tmux session is gone.
 //
-// Returns (id, sessionCreated, err). When the session already
-// existed, id echoes expectedSessionID and sessionCreated is false.
-func (e *Engine) ensureSessionForBay(name, expectedSessionID string) (string, bool, error) {
+// With adopt, a created session is not tagged: the caller calls
+// adoptSession when it holds the record's lock.
+//
+// Returns (sessionCreated, err).
+func (e *Engine) ensureSessionForBay(name string, adopt bool) (bool, error) {
 	exists, err := e.Panes.HasGroup(name)
 	if err != nil {
-		return "", false, fmt.Errorf("checking tmux session: %w", err)
+		return false, fmt.Errorf("checking tmux session: %w", err)
 	}
 	if exists {
-		return expectedSessionID, false, nil
+		return false, nil
 	}
 	if err := e.Panes.NewGroup(name); err != nil {
-		return "", false, fmt.Errorf("creating tmux session: %w", err)
+		// Another command can have made it since.
+		if exists, existsErr := e.Panes.HasGroup(name); existsErr == nil && exists {
+			return false, nil
+		}
+		return false, fmt.Errorf("creating tmux session: %w", err)
 	}
 	windows, lerr := e.Panes.ListTabs(name)
 	if lerr == nil && len(windows) > 0 {
 		_ = e.Panes.SetMarker(panes.OnTab(windows[0].ID), panes.PlaceholderMarker, "1")
 		_ = e.Panes.RenameTab(windows[0].ID, placeholderName)
 	}
-	id, err := e.tagSession(name)
-	if err != nil {
-		return "", false, err
+	if adopt {
+		return true, nil
 	}
-	return id, true, nil
+	if _, err := e.tagSession(name); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // dockHasRecordedTmuxSurfaces reports whether the dock's manifest

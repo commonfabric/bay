@@ -1246,12 +1246,18 @@ func tmuxServerRunning() bool {
 
 // tmuxSourceFile applies a conf file to the running tmux server.
 func tmuxSourceFile(path string) error {
+	if err := checkServer(); err != nil {
+		return err
+	}
 	return exec.Command("tmux", "source-file", path).Run()
 }
 
 // tmuxApplyLines runs lines of tmux configuration in the running tmux
 // server.
 func tmuxApplyLines(lines []string) error {
+	if err := checkServer(); err != nil {
+		return err
+	}
 	cmd := exec.Command("tmux", "source-file", "-")
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {

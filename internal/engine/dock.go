@@ -307,6 +307,9 @@ func (e *Engine) DockClose(name string, force bool) error {
 // the kills. A caller running inside one of the dock's windows runs
 // DockCloseFinish in a process that killing the window does not stop.
 func (e *Engine) DockCloseState(name string, force bool) error {
+	if err := e.mayClose(); err != nil {
+		return err
+	}
 	m, _ := e.LoadManifest()
 	var dock *manifest.Dock
 	if m != nil {

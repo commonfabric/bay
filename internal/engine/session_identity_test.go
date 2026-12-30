@@ -488,6 +488,42 @@ func TestBayNew_DoesNotPersistSessionIDWhenSessionExists(t *testing.T) {
 	}
 }
 
+// TestBayNew_RecordsTheIDOfASessionItDidNotMake has a dock with no recorded
+// surfaces, whose session runs before its first bay.
+func TestBayNew_RecordsTheIDOfASessionItDidNotMake(t *testing.T) {
+	for _, tt := range []struct{ name, marker, want string }{
+		{"a session with an ID", "its-uuid", "its-uuid"},
+		{"a session without one", "", "new-uuid"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			eng, _ := testEngine(t)
+			withDeterministicSessionID(t, "new-uuid")
+			mockTmux := mockOf(eng)
+			if err := mockTmux.NewSession("labs"); err != nil {
+				t.Fatal(err)
+			}
+			if tt.marker != "" {
+				if err := mockTmux.SetSessionOption("labs", panes.GroupIDMarker, tt.marker); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 { // the second bay leaves the ID as it is
+				if _, err := eng.BayNew(BayNewOptions{Dock: "labs"}); err != nil {
+					t.Fatalf("BayNew: %v", err)
+				}
+				m, err := eng.LoadManifest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				marker, _ := mockTmux.GetSessionOption("labs", panes.GroupIDMarker)
+				if got := m.FindDock("labs").SessionID; got != tt.want || marker != tt.want {
+					t.Errorf("recorded ID %q, session's ID %q; want %q", got, marker, tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestBayNew_DoesNotPersistSessionIDWhenCreatingSessionWithLegacySurfaces(t *testing.T) {
 	eng, _ := testEngine(t)
 	seedSurfaceBay(t, eng, "labs", "old-bay")

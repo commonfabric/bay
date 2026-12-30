@@ -96,6 +96,11 @@ var tellTimeout = 5 * time.Second
 
 // tellTmux is realTmux with groupCommand.
 func tellTmux(args ...string) (string, error) {
+	if changesTmux(args) {
+		if err := checkServer(); err != nil {
+			return "", err
+		}
+	}
 	return tmuxOutput(groupCommand(tellTimeout, "tmux", args...))
 }
 

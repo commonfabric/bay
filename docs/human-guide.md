@@ -2966,6 +2966,14 @@ the server was started without it, a copy of bay's record that is left in
 monitor from starting. Bay cannot tell that from a trial that sets only
 `XDG_DATA_HOME`.
 
+Bay commands follow the same rule. On a tmux server that has the bays of
+another data directory, a command that opens, closes, renames, marks or
+selects a session, window or pane, types into one, or loads tmux
+configuration, fails with the same message and leaves tmux as it was.
+Closing a bay or a dock fails there before its worktrees are touched.
+Commands that only read, such as `bay ls`, still work. While tmux or the
+other directory's record cannot be read, such a command fails too.
+
 While tmux or the other directory's record cannot be read, a running
 monitor checks nothing and goes on once they can be. `bay monitor status`,
 `bay doctor` and `monitor.log` say so and give the reason.

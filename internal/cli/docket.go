@@ -49,6 +49,11 @@ its own in docket's folder.`,
 }
 
 func realTmux(args ...string) (string, error) {
+	if changesTmux(args) {
+		if err := checkServer(); err != nil {
+			return "", err
+		}
+	}
 	return tmuxOutput(exec.Command("tmux", args...))
 }
 
