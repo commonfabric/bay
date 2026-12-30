@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -325,5 +326,54 @@ func TestIntegration_AMoveTakesTwoTmuxCommands(t *testing.T) {
 	}
 	if got := tmux("list-windows", "-t", "=_docket-item:", "-F", "#{window_id}"); !strings.Contains(got, windows["labs/b2"]) {
 		t.Errorf("the window is gone: %s", got)
+	}
+}
+
+// TestIntegration_TheListIsToldOfEachClose sends the signs of two closes at
+// once to a list that takes them, and takes one back.
+func TestIntegration_TheListIsToldOfEachClose(t *testing.T) {
+	run, tmux, _ := privateTmux(t)
+	view := &docket.View{Tmux: run, SidebarCommand: "sh -c 'exec cat' docket sidebar", TmuxCommand: "tmux"}
+	tmux("new-session", "-d", "-s", "outer", "cat")
+	if err := view.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMUX", tmux("display-message", "-p", "#{socket_path}")+",1,0")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	list := "=_docket:view.{left}"
+	pane := tmux("display-message", "-p", "-t", list, "#{pane_id}")
+	drawn := func() int { return strings.Count(tmux("capture-pane", "-p", "-t", list), "X") }
+
+	tellListClosing("labs/b1", true)
+	if got := tabsClosing(run); len(got) != 0 || drawn() != 0 {
+		t.Fatalf("a list that does not take closes was told: %v, %d", got, drawn())
+	}
+	tmux("set-option", "-g", closingOption+"labs/b9", "1")
+	takeClosing(run, tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=outer:", "cat"))()
+	if got := tabsClosing(run); !slices.Equal(got, []string{"labs/b9"}) {
+		t.Errorf("a list outside the view left %v", got)
+	}
+	takeClosing(run, pane)
+	tmux("respawn-pane", "-k", "-t", pane, "sh -c 'exec cat' docket sidebar")
+	tellListClosing("labs/b1", true)
+	if got := tabsClosing(run); len(got) != 0 || drawn() != 0 {
+		t.Fatalf("a list that took the place of a killed one was told: %v, %d", got, drawn())
+	}
+	tmux("set-option", "-g", closingOption+"labs/b9", "1")
+	end := takeClosing(run, pane)
+	tellListClosing("labs/b1", true)
+	tellListClosing("loom/b2.x", true)
+	if got := tabsClosing(run); !slices.Equal(got, []string{"labs/b1", "loom/b2.x"}) {
+		t.Errorf("closing %v", got)
+	}
+	tellListClosing("labs/b1", false)
+	if got := tabsClosing(run); !slices.Equal(got, []string{"loom/b2.x"}) {
+		t.Errorf("closing %v after one was taken back", got)
+	}
+	waitFor(t, "the signs", func() bool { return drawn() == 3 })
+	end()
+	tellListClosing("labs/b3", true)
+	if got := tabsClosing(run); !slices.Equal(got, []string{"loom/b2.x"}) || drawn() != 3 {
+		t.Errorf("closing %v after the list ended", got)
 	}
 }

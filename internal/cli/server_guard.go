@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/commonfabric/bay/internal/monitor"
@@ -22,6 +23,8 @@ type serverGuard struct {
 
 	// holds is how long a check that passed holds; 0 means guardHolds.
 	holds time.Duration
+
+	refreshing atomic.Bool
 
 	mu      sync.Mutex
 	passed  bool
@@ -50,8 +53,13 @@ func (g *serverGuard) check() error {
 }
 
 // refresh asks again without making a change wait for the answer. A check
-// that no longer passes refuses the next change.
+// that no longer passes refuses the next change. While one refresh waits for
+// tmux, another does nothing.
 func (g *serverGuard) refresh() {
+	if !g.refreshing.CompareAndSwap(false, true) {
+		return
+	}
+	defer g.refreshing.Store(false)
 	at := time.Now()
 	err := g.ask()
 	g.mu.Lock()

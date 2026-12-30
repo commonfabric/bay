@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1463,7 +1464,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 			sidebar.Showed()
 			state.Row, state.Tabs = sidebar.ShownKey(), sidebar.Tabs()
 			_ = saveViewState(bayPaths().DocketViewRow, state)
-			drawHeader()
+			if view.DrewHeader() {
+				sidebar.SetTabShown(view.Tab() != "")
+			} else {
+				drawHeader()
+			}
 		}
 	}
 	// A prompt whose keys the list cannot show is shown in full on the
@@ -1520,12 +1525,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 		fmt.Print(b.String())
 	}
 	// docket rewrites the stamp whenever it changes an item.
-	// closing is the tab that Option-W is closing. The list leaves it out
-	// from the key press on, until the close ends or gives up.
-	var closing struct {
-		ref   string
-		since time.Time
-	}
+	// closing has the tabs that Option-W is closing, and since when. The
+	// list leaves them out from the key press on, until the close ends or
+	// gives up.
+	closing := map[string]time.Time{}
+	defer takeClosing(view.Tmux, view.ListPane)()
 	itemsChanged := newItemsWatch(manifestPath, filepath.Join(stateDir, "changed"))
 	reload := func() {
 		sidebar.RefreshReviews(manifestPath)
@@ -1535,8 +1539,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 			return
 		}
 		itemsChanged.read()
-		if closing.ref != "" {
-			items = docket.WithoutBay(items, closing.ref)
+		for ref := range closing {
+			items = docket.WithoutBay(items, ref)
 		}
 		sidebar.SetItems(items)
 		if order, err := docket.LoadRootOrder(stateDir); err == nil {
@@ -1669,21 +1673,30 @@ func runSidebar(view *docket.View, stateDir string) error {
 				view.Page = false
 				action = docket.Show
 			case docket.TabClosing:
-				was := closing.ref
-				closing.ref, closing.since = tabClosing(), time.Now()
-				shownTab := view.Tab()
-				next := ""
-				if closing.ref != "" && closing.ref == shownTab {
+				was, now := closing, tabsClosing(view.Tmux)
+				closing = map[string]time.Time{}
+				for _, ref := range now {
+					closing[ref] = cmp.Or(was[ref], time.Now())
+				}
+				shownTab, next := view.Tab(), ""
+				_, closes := closing[shownTab]
+				if closes {
 					next = sidebar.TabBeside(shownTab)
 				}
 				reload()
+				// A tab that was kept is shown again.
+				kept := ""
+				for ref := range was {
+					if _, still := closing[ref]; !still && sidebar.HasTab(ref) {
+						kept = ref
+					}
+				}
 				switch {
-				case closing.ref != "" && closing.ref == shownTab:
+				case closes:
 					sidebar.SetTab(next)
 					action = docket.Show
-				case closing.ref == "" && was != "" && sidebar.HasTab(was):
-					// The tab was kept, so it is shown again.
-					sidebar.SetTab(was)
+				case kept != "":
+					sidebar.SetTab(kept)
 					action = docket.Show
 				default:
 					drawHeader()
@@ -1900,9 +1913,12 @@ func runSidebar(view *docket.View, stateDir string) error {
 				flash(strings.TrimSpace("the right side's window changed, so it shows its row again. " + shown))
 			}
 			// A close that ended without a word no longer hides its tab.
-			if closing.ref != "" && time.Since(closing.since) > closingFor {
-				closing.ref = ""
-				itemsChanged.due = true
+			for ref, since := range closing {
+				if time.Since(since) > closingFor {
+					delete(closing, ref)
+					forgetClosing(view.Tmux, ref)
+					itemsChanged.due = true
+				}
 			}
 			if itemsChanged.stale() {
 				reload()

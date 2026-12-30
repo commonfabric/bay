@@ -100,6 +100,8 @@ type View struct {
 	// tab is the bay whose window the right side shows, as dock/bay, or ""
 	// while it shows a status page or the desk.
 	tab string
+	// drewHeader says that the last show drew the header.
+	drewHeader bool
 }
 
 // display is what one call of show put on the right side.
@@ -231,6 +233,10 @@ const headerOption = "status-format[0]"
 // Tab returns the bay whose window the right side shows, as dock/bay, or ""
 // while it shows a status page or the desk.
 func (v *View) Tab() string { return v.tab }
+
+// DrewHeader reports whether the last Show drew the header that HeaderFor
+// gave.
+func (v *View) DrewHeader() bool { return v.drewHeader }
 
 // SetHeader draws the header, in the columns the right side has now.
 func (v *View) SetHeader(h Header) error {
@@ -1022,7 +1028,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	p, quick := v.placementOf(row, command)
 	if quick {
 		if window, ok := v.quickShow(row, p, focus); ok {
-			v.last, v.window, v.tab = display{row, command, v.Page}, window, p.tab
+			v.last, v.window, v.tab, v.drewHeader = display{row, command, v.Page}, window, p.tab, v.HeaderFor != nil
 			return "", nil
 		}
 	}
@@ -1097,7 +1103,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	}
 	// The right side shows the row from here on, so a later step that
 	// fails gives a note, not an error.
-	v.last, v.window, v.tab = display{row, command, v.Page}, window, tab
+	v.last, v.window, v.tab, v.drewHeader = display{row, command, v.Page}, window, tab, false
 	if dock != "" {
 		v.markSeen(dock, window)
 	}

@@ -317,11 +317,11 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	}
 	// The close may take a while.
 	_ = eng.Panes.Message(keyText(fmt.Sprintf("closing %s:%s", dockName, bayID)), 5000)
-	tellViewClosing(dockName + "/" + bayID)
+	tellViewClosing(dockName+"/"+bayID, true)
 	if bay.Type == manifest.BayTypeWorktree {
 		// What the bay holds now, if anything, is asked about.
 		if err := eng.BayClose(dockName, bayID, false); err != nil {
-			tellViewClosing("")
+			tellViewClosing(dockName+"/"+bayID, false)
 			var refused *engine.NotOwnerError
 			if errors.As(err, &refused) {
 				return showNotOwner(eng, err)
@@ -332,7 +332,7 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	}
 	err = runBayCloseWith(eng, dockName, bayID, force, false, false)
 	if err != nil {
-		tellViewClosing("")
+		tellViewClosing(dockName+"/"+bayID, false)
 	}
 	return err
 }
@@ -425,11 +425,11 @@ func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out i
 	if rows > 0 {
 		// The popup of Option+Shift+W is over the docket view.
 		fmt.Fprintf(out, "Closing %s:%s ...", dockName, bayID)
-		tellViewClosing(dockName + "/" + bayID)
+		tellViewClosing(dockName+"/"+bayID, true)
 	}
 	err = eng.BayCloseApproved(dockName, bayID, found.Snapshot)
 	if err != nil && rows > 0 {
-		tellViewClosing("")
+		tellViewClosing(dockName+"/"+bayID, false)
 	}
 	return err
 }

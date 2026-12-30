@@ -26,6 +26,20 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	// No test reaches the tmux server of the person who runs it. Without TMUX
+	// a tmux command goes to the default socket, which is in TMUX_TMPDIR.
+	sockets, err := os.MkdirTemp("", "bay-tmux-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	for name, value := range map[string]string{"TMUX": "", "TMUX_PANE": "", "TMUX_TMPDIR": sockets} {
+		if err := os.Setenv(name, value); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
+	tellViewClosing = func(string, bool) {}
 	forceCloseReading = 0
 	accountFolder = func() string { return "" }
 	recordMoves = false
@@ -36,6 +50,7 @@ func TestMain(m *testing.M) {
 		return "", errors.New("a test does not start this program")
 	}
 	code := m.Run()
+	_ = os.RemoveAll(sockets)
 	if headlessHelper.dir != "" {
 		_ = os.RemoveAll(headlessHelper.dir)
 	}
