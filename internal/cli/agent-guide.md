@@ -633,6 +633,12 @@ loses on stderr, or `NOT CHECKED`, and closes without asking. A line beginning
 `Not removed:` names the folder when it could not be removed: the bay is closed,
 and the folder is still there.
 
+Before the worktree is removed, its changed and new files are saved for 30 days
+as a commit in the dock's repository, under `refs/bay/closed/<bay ID>-<time>`;
+the closed bay's record names it in `saved`. Files that git ignores and the
+contents of nested repositories are not saved, so the refusals above still
+apply. A bay whose files cannot be saved is kept, unless `--force` is given.
+
 Uncommitted files are found by comparing the files with the commit. A file that
 `git status` does not list (`skip-worktree`, `assume-unchanged`,
 `status.showUntrackedFiles=no`) counts, and so does one with a conflict, or
@@ -969,8 +975,11 @@ up after them: `bay agent remove-clone <number>` and
 `git branch -d implement/<number>` once a round's branch is merged.
 Without `--dock`, the dock is that of the item's last closed bay, or the
 first recommended for the item (`docket site <item> dock <dock>`; an item
-can have several), or the one all bays of its area are in, or the current
-one.
+can have several), or the usual one of the nearest area that names one, or
+the one all bays of its area are in, or the current one. Without `--agent`,
+the agent is the usual one of the nearest area that names one, or else the
+dock's default. `docket set <area> --repo DOCK --agent AGENT` names both, and
+the agent `default` is the dock's default.
 
 #### `bay state [id] [<state>]`
 
@@ -1263,7 +1272,9 @@ and keeps what it found in `docket-activity.json` in bay's data folder.
 #### `bay docket new "<what the work is>" [--under ITEM] [--name NAME] [--start | --idea] [--ongoing] [--repo NAME] [--agent NAME] [--account NAME]`
 
 Create a docket item. The text's first line becomes the title, the whole
-text the Purpose, and its first words the name. The first line of the output
+text the Purpose, and the title's first words the name. A line of the text
+that is a heading of the record, such as `## State`, is stored and shown with
+a backslash before it. The first line of the output
 is the item's name. Without a flag the item is front work with no session.
 
 - `--under ITEM`: the place in the tree. An empty value is the top. The
@@ -1273,8 +1284,10 @@ is the item's name. Without a flag the item is front work with no session.
 - `--idea`: an idea, which needs a place under an area. `--ongoing`: an area.
 - `--start`: also make a bay in the background, and start an agent in it with
   the text as its first instruction. `--repo` names the dock whose checkout
-  the worktree comes from. The default is the dock that the area's other bays
-  use, or else the current one. What can be checked, such as the dock and the
+  the worktree comes from. The default is the usual one of the nearest area
+  that names one (`docket set <area> --repo DOCK --agent AGENT`), or the dock
+  that the area's other bays use, or else the current one. The default agent
+  is the area's usual one, or else the dock's. What can be checked, such as the dock and the
   agent, is checked before the item is made. When the agent then does not
   start, the item stays, and the error names the `bay start` command to run.
 
@@ -1421,6 +1434,41 @@ was not started, has a number of the area's alone and is marked with
 names it while no report an item sent to the area has the same number. An item's session tells its
 area about something that needs it, such as being ready for review or
 stalled, with `docket report <item> "<text>"`.
+
+#### `bay docket priority <item> [--json]`
+
+Print what says how important a docket item's work is. `docket priority`
+runs it. Other programs use this and do not read docket's files. `<item>`
+is the item's name, an old name of it, or its fixed id.
+
+```json
+{
+  "item": "restart",
+  "id": "k3v9",
+  "status": "open",
+  "level": "front",
+  "place": 2,
+  "siblings": 5,
+  "share": 20,
+  "share_from": "tooling",
+  "parents": ["docket", "tooling"]
+}
+```
+
+- `level`: `front`, `paused`, `idea`, `back` or `shelved`.
+- `place`: the item's place among the open items with the same parent,
+  from 1, and `siblings` is how many there are, the item included. A
+  closed item has place 0.
+- `share`: the item's share of the machine, a weight beside the other
+  shares. An item with no share of its own has the share of the nearest
+  item above that has one, and `share_from` names the item it comes from.
+  Items with the same `share_from` use one share together. `share` is
+  `null` and `share_from` is `""` when neither the item nor an item above
+  it has a share.
+- `parents`: the items above it, nearest first.
+
+`docket set <area> --share <number>` sets a share. Only an area can be given
+one.
 
 #### `bay docket check [dock/bay...] [--show] [--force]`
 

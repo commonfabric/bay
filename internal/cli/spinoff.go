@@ -93,12 +93,11 @@ To start a session for an item that is already there, use bay start.`,
 					return fmt.Errorf("%w; name the dock with --dock", err)
 				}
 			}
-			if o.Agent == "default" {
-				o.Agent = ""
-			}
 			if start != "" {
 				if o.Dock == "" {
-					o.Dock = s.offeredDock(start)
+					if o.Dock, err = s.offeredDock(start); err != nil {
+						return err
+					}
 				}
 				if o.Dock == "" {
 					if o.Dock, err = resolveCurrentDock(eng); err != nil {
@@ -191,7 +190,11 @@ func (s spinoff) create(o spinoffOptions) error {
 		return fmt.Errorf("--account is for the agent, and --wait starts none; give --account to bay start when the item starts")
 	}
 	if !o.Wait {
-		if err := s.eng.CanStartAgent(o.Dock, o.Agent, o.Account); err != nil {
+		agent, err := s.agentFor(parent, o.Agent)
+		if err != nil {
+			return err
+		}
+		if err := s.eng.CanStartAgent(o.Dock, agent, o.Account); err != nil {
 			return err
 		}
 	}

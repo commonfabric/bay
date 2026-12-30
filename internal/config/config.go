@@ -58,6 +58,10 @@ type AgentConfig struct {
 	// FallbackAgents may take this agent's place when every login of its
 	// program is full, in place of the dock's or top-level fallback_agents.
 	FallbackAgents []string `toml:"fallback_agents,omitempty"`
+	// Key is the letter that chooses the agent after Option+o: one small
+	// letter, or "" for none. Without it, a built-in agent keeps the letter
+	// it has in DefaultAgentKeys.
+	Key *string `toml:"key,omitempty"`
 	// Disabled removes the agent from resolution — use it to drop a
 	// built-in profile (or any agent) without redefining it.
 	Disabled bool `toml:"disabled,omitempty"`
@@ -749,6 +753,8 @@ func (c *Config) Validate() []string {
 		source := fmt.Sprintf("docks.%s.bay_prepare", name)
 		errs = append(errs, ValidatePrepareSource(source, dock.BayPrepare)...)
 	}
+	_, problems := c.AgentKeys()
+	errs = append(errs, problems...)
 	return append(errs, c.validateAccounts()...)
 }
 

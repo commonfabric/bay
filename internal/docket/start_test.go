@@ -72,6 +72,26 @@ func TestStartDocks(t *testing.T) {
 	}
 }
 
+func TestAnAreasUsualRepositoryAndAgentHoldBeneathIt(t *testing.T) {
+	above := func(name string) *string { return &name }
+	items := map[string]Item{
+		"tools":  {Name: "tools", Kind: "area", Repo: "labs", Agent: "codex"},
+		"view":   {Name: "view", Kind: "area", Parent: above("tools"), Agent: "opus"},
+		"search": {Name: "search", Kind: "goal", Parent: above("view"), Sites: []Site{{Kind: "bay", Ref: "loom/b1"}}},
+		"alone":  {Name: "alone", Kind: "goal"},
+		"shut":   {Name: "shut", Kind: "area", Parent: above("tools"), Status: "closed", Repo: "loom", Agent: "opus"},
+		"inside": {Name: "inside", Kind: "goal", Parent: above("shut")},
+	}
+	for name, want := range map[string][2]string{
+		"tools": {"labs", "codex"}, "view": {"labs", "opus"}, "search": {"labs", "opus"}, "inside": {"labs", "codex"}, "alone": {"", ""}, "": {"", ""},
+	} {
+		agent, _ := UsualAgent(items, name)
+		if got := [2]string{AreaDock(items, name), agent}; got != want {
+			t.Errorf("%q: %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestStartFactsAreReadFromTheManifestAndTheArchive(t *testing.T) {
 	closed := func(id, item, role, branch string, used int64) manifest.Bay {
 		return manifest.Bay{ID: id, Item: item, Role: role, LastActive: used, Worktree: &manifest.WorktreeAttrs{Branch: branch}}

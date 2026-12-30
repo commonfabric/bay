@@ -36,6 +36,7 @@ type Item struct {
 	Sites     []Site     `json:"sites"`
 	Holds     []Hold     `json:"holds"`
 	Remaining *string    `json:"remaining"` // what is left, in a line
+	Share     *float64   `json:"share"`     // the part of the machine its work gets, as a weight, or nil when it has none of its own
 	Outcome   *string    `json:"outcome"`   // of a closed item: "finished" or "dropped"
 	Note      string     `json:"outcome_note"`
 	Updated   string     `json:"updated"`
@@ -43,6 +44,8 @@ type Item struct {
 	ClosedAt  string     `json:"closed_at"` // when it was closed
 	ClosedBy  *ClosedBy  `json:"closed_by"` // who closed it, when docket recorded it
 	Links     []string   `json:"links"`
+	Repo      string     `json:"repo"`      // of an area: the repository of new worktrees on it and beneath it, or ""
+	Agent     string     `json:"agent"`     // of an area: the agent of new sessions on it and beneath it, or ""
 	Aliases   []string   `json:"aliases"`   // the item's old names; each still names it
 	PointsTo  []Pointer  `json:"points_to"` // the entries its Purpose, State, Handoff and open entries point to
 

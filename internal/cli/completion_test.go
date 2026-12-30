@@ -510,8 +510,8 @@ func TestAgentCandidates_IncludesBuiltinsProfilesAndConfig(t *testing.T) {
 		}
 	}
 	// Built-in model profiles are offered and labeled with their base client.
-	if desc["fable"] != "fable (claude)" {
-		t.Errorf("fable desc = %q, want %q", desc["fable"], "fable (claude)")
+	if desc["fable"] != "claude" {
+		t.Errorf("fable desc = %q, want claude", desc["fable"])
 	}
 	if _, ok := desc["opus"]; !ok {
 		t.Errorf("built-in profile opus missing from completions: %v", got)

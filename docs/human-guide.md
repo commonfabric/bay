@@ -336,9 +336,23 @@ names another place, and `--name <name>` another name.
 
 With `--start`, bay makes a bay for the item and starts an agent in it with
 the text as its first instruction. The window you are in stays. The worktree
-is in the repository that the area's other bays use, or else the current
-one; `--repo <name>` names another. A repository's name is its dock's name.
-`--agent` and `--account` choose the agent and its login.
+is in the area's usual repository, or else the one that the area's other
+bays use, or else the current one; `--repo <name>` names another. A
+repository's name is its dock's name. `--agent` and `--account` choose the
+agent and its login.
+
+An area can name its usual repository and agent:
+
+```
+docket set view --repo bay --agent codex
+```
+
+New sessions on the area and on every item beneath it use them, unless an
+area nearer to the item names others. `--repo ""` and `--agent ""` remove
+them. Every command that starts a session on an item uses the agent, unless
+`--agent` names another. `default` names the dock's default agent, both as
+`--agent default` and as an area's usual one. A name that bay does not know
+is an error that says which area to correct.
 
 #### Starting a session for an item
 
@@ -356,8 +370,9 @@ agent would be given: its first instruction and the item's record,
 including the Handoff. Without `--dock`, the bay goes in the dock of the
 item's last closed bay, or the first dock recommended for the item
 (`docket site <item> dock <dock>`, which `bay spinoff --dock` runs for a
-new item), or the dock all bays of its area are in, or else the current
-dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
+new item), or its area's usual repository, or the dock all bays of its area
+are in, or else the current dock. The agent is the area's usual one unless
+`--agent` names another. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
 With `--role <role>`, `bay start` starts a second session on an item that
@@ -1197,6 +1212,27 @@ whatever model Claude Code would pick itself, and resumed sessions
 always continue on the model they were last using (launch args are
 never replayed on resume).
 
+### Letters for agents
+
+`key` gives an agent the letter that chooses it after `Option+o` in the
+docket view:
+
+```toml
+[agents.neon-astra]
+extends = "antigravity"
+key = "n"
+```
+
+A key is one small letter. Without a `key`, `claude` has `c`, `codex` `x`,
+`antigravity` `g`, `fable` `f` and `opus` `o`. Another `key` changes the
+letter, and `key = ""` removes it. In a dock's own tmux session, `Option+o`
+does not read `key`: its letters are always these five. An agent with no
+letter is behind `/` in the popup.
+
+Two agents with one letter are a mistake: neither gets it, and the popup and
+`bay doctor` say so. Bay reads the config when the key is pressed, so a
+change works at once.
+
 ### Combinations of models
 
 One model can direct another. A combination is an agent with `helpers`:
@@ -1925,6 +1961,7 @@ bay docket status <item>                    # show an item's status page in any 
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 bay docket unattended                       # list the front items that nobody moves
+bay docket priority <item>                  # show an item's level, place and share of the machine
 ```
 
 docket is a separate tool that keeps a tree of work items. Each item names the
@@ -2424,6 +2461,13 @@ report it sent waits for its area, or while it is held. A hold that names no
 item and no date counts for seven days. Areas are not listed. `--json` prints
 the list for other programs.
 
+`bay docket priority <item>` prints what says how important an item's work
+is: its level, its place among the open items beside it, its share of the
+machine, and the items above it. `docket priority <item>` runs it. A share is
+a weight beside the other shares, set with `docket set <area> --share 20`.
+Only an area can be given one. An item uses the share of the nearest item
+above that has one. `--json` prints the same for other programs.
+
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets
 one window belong to two sessions, and each session has its own current
@@ -2528,10 +2572,28 @@ The keys that move the cursor, fold, or use marks from either side work
 while the list is collapsed and while a pane of the view is zoomed. When the list cannot be
 seen, the row's name is shown for three seconds on the bottom row of the terminal.
 
-Bay's other `Option` keys, such as `Option+s`, `Option+a` and the
-`Option+o` menus, act on the bay shown on the right: the view binds
-them again to run from that bay's folder. With no bay shown they do
-nothing. `Option+p`, bay's command palette, is not offered in the view;
+`Option+o` opens a popup that lists the agents, each with its letter, and
+waits for a key:
+
+| Key | Action |
+|-----|--------|
+| An agent's letter | That agent in a new pane of the bay shown |
+| The capital of the letter | The same, in a window of its own |
+| `/` | Every agent, the ones used last first, with a filter |
+| `b`, then a letter | A new bay with that agent |
+| `h`, then a letter, `Enter`, `s` or `e` | The dock's main checkout: that agent, the checkout, a shell or an editor |
+| `Escape` | Close the popup |
+
+The default agent comes first. Beside each name is the program that the agent
+runs. "The program's own model" marks an agent with no model named, such as
+`claude`: the program uses the model it is set to use. The last column says when the logins of an
+agent's program are nearly out of quota, or have no reading. The letters come
+from the config: [Letters for agents](#letters-for-agents). When an agent has
+the letter `b`, `h`, `s` or `e`, the letter chooses that agent.
+
+Bay's other `Option` keys, such as `Option+s` and `Option+a`, act on the
+bay shown on the right: the view binds them again to run from that bay's
+folder. With no bay shown they do nothing. `Option+p`, bay's command palette, is not offered in the view;
 it shows the notice "not in the docket view". Every other key goes to the
 window on the right, including the tmux prefix. The `_docket` session has its own key table and no prefix; no other
 session's keys or options are changed.
@@ -2631,6 +2693,9 @@ prefix required — just press the key combo directly.
 | `Option+p` | Command palette (Tab inside to flip window/pane mode) |
 
 ### Agent chord (`Option+o`)
+
+This is `Option+o` in a dock's own tmux session. In the docket view it opens
+a popup: [The docket view](#the-docket-view).
 
 `Option+o` opens a tmux key-table for agent shortcuts and home
 checkout actions. Each chord shows a 2-second toast reminding you of
@@ -3580,6 +3645,22 @@ it, but a commit made in it after the question changes what `y` agrees to.
 the bay without asking. When the folder cannot be removed, because a folder in
 it cannot be read for example, the bay is closed and a line beginning
 `Not removed:` says where the folder is.
+
+Just before a close removes a worktree, bay saves the worktree's files in the
+dock's repository for 30 days, also with `--force`. The save is a commit on top
+of the worktree's last commit. It has the changed and the new files. It does
+not have files that git ignores, or what is inside a submodule or another
+repository in the folder, so a close names the same losses as before. To see
+the saves, and to get the files of one back in a new folder:
+
+```
+git for-each-ref refs/bay/closed           # in the dock's checkout
+git worktree add --detach <folder> <ref>
+```
+
+When the files cannot be saved, the bay is kept and the message says why;
+`--force` closes it without a save. The next close in the repository deletes
+the saves older than 30 days. `git log --all` lists the saves that remain.
 
 **"A git command works, but bay says that it fails, or keeps a bay because something could not be checked."**
 Bay removes git's own variables (the list `git rev-parse --local-env-vars`

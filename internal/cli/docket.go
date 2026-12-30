@@ -60,6 +60,7 @@ its own in docket's folder.`,
 		newDocketCheckCmd(),
 		newDocketTellCmd(),
 		newDocketUnattendedCmd(),
+		newDocketPriorityCmd(),
 		newDocketNewCmd(),
 	)
 	return cmd
@@ -1949,10 +1950,19 @@ func lookupBay(manifestFile, ref string) *manifest.Bay {
 	return dock.FindBayByID(bayID)
 }
 
-// viewBayKeys lists bay's own keys for the docket view to bind again.
+// viewBayKeys lists bay's own keys for the docket view to bind again. In
+// place of the chord that Option+o begins, and its key tables, the view has
+// a popup.
 func viewBayKeys() []docket.BayKey {
 	var keys []docket.BayKey
 	for _, kb := range bayKeybindings {
+		if kb.table != "" {
+			continue
+		}
+		if kb.key == "M-o" {
+			keys = append(keys, docket.BayKey{Key: kb.key, Command: agentPopupCommand, Verb: agentPopupVerb})
+			continue
+		}
 		keys = append(keys, docket.BayKey{
 			Table: kb.table, Key: kb.key, Command: kb.cmd,
 			Tmux: kb.isTmuxCommand, Verb: kb.tmuxVerb, Global: kb.global,

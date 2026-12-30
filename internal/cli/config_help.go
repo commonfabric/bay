@@ -56,6 +56,13 @@ MODEL PROFILES
   ["--model", "opus"] for plain opus), replace it by setting command
   or extends, or remove it with disabled = true.
 
+LETTERS FOR AGENTS
+
+  key = "n" in an agent's entry is the letter that chooses it after
+  Option+o in the docket view: one small letter, or "" for none. The
+  built-in agents have c (claude), x (codex), g (antigravity), f (fable)
+  and o (opus). Two agents with one letter have none.
+
 COMBINATIONS OF MODELS
 
   An agent can direct helpers, which work in headless rounds. The roles

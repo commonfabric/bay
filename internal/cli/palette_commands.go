@@ -16,6 +16,7 @@ import (
 // paletteEnv collects the long-lived state the palette commands all
 // need. buildPaletteEntries threads it through every Action closure.
 type paletteEnv struct {
+	Keys    *picker.KeyReader // for picker.Options.Keys, or nil
 	Engine  *engine.Engine
 	Scope   palette.Scope
 	Ctx     *engine.Context
@@ -573,7 +574,7 @@ func paletteAgentPick(env *paletteEnv) (string, bool) {
 		return agentDisplayName(env.Engine.Config, name)
 	})
 
-	sel, err := (&picker.Builtin{}).Pick(items, picker.Options{Prompt: "agent type> "})
+	sel, err := (&picker.Builtin{}).Pick(items, picker.Options{Prompt: "agent type> ", Keys: env.Keys})
 	if err != nil || sel < 0 {
 		return "", false
 	}
@@ -648,29 +649,10 @@ func agentAvailable(cfg *config.Config, agent string) bool {
 // availableAgents returns the sorted list of known, built-in-profile,
 // and configured agent names that resolve (disabled entries drop out).
 func availableAgents(cfg *config.Config) []string {
-	seen := map[string]bool{}
-	for name := range config.KnownAgents {
-		seen[name] = true
+	if cfg == nil {
+		cfg = &config.Config{}
 	}
-	for name := range config.BuiltinProfiles {
-		seen[name] = true
-	}
-	if cfg != nil {
-		for name := range cfg.Agents {
-			seen[name] = true
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		if cfg != nil {
-			if _, ok := cfg.ResolveAgent(name); !ok {
-				continue
-			}
-		}
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
+	return cfg.AgentNames()
 }
 
 // formatSurfaceShow produces a multi-line human-readable summary of s,

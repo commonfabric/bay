@@ -103,12 +103,9 @@ func StartFactsFrom(m, archive *manifest.Manifest) StartFacts {
 	return f
 }
 
-// StartDocks lists the docks a session for the named item can start in.
-// offered reports whether the first of them is the one to offer: the dock
-// of the item's last closed bay, or the first dock recommended for the
-// item, or the only dock of the bays in the nearest area that holds any.
-// The other recommended docks come next.
-func StartDocks(items map[string]Item, name string, f StartFacts) (docks []string, offered bool) {
+// OwnDocks lists the docks that the item itself points to: the one of its
+// last closed bay, and those recommended for it.
+func (f StartFacts) OwnDocks(items map[string]Item, name string) (docks []string) {
 	add := func(dock string) {
 		if slices.Contains(f.Docks, dock) && !slices.Contains(docks, dock) {
 			docks = append(docks, dock)
@@ -122,6 +119,21 @@ func StartDocks(items map[string]Item, name string, f StartFacts) (docks []strin
 			add(s.Ref)
 		}
 	}
+	return docks
+}
+
+// StartDocks lists the docks a session for the named item can start in.
+// offered reports whether the first of them is the one to offer: the dock
+// of the item's last closed bay, or the first dock recommended for the
+// item, or the usual one of its area, as AreaDock gives it.
+// The other recommended docks come next.
+func StartDocks(items map[string]Item, name string, f StartFacts) (docks []string, offered bool) {
+	docks = f.OwnDocks(items, name)
+	add := func(dock string) {
+		if slices.Contains(f.Docks, dock) && !slices.Contains(docks, dock) {
+			docks = append(docks, dock)
+		}
+	}
 	offered = len(docks) > 0
 	if !offered {
 		add(AreaDock(items, name))
@@ -133,10 +145,43 @@ func StartDocks(items map[string]Item, name string, f StartFacts) (docks []strin
 	return docks, offered
 }
 
-// AreaDock returns the only dock of the bays of the nearest of the item and
-// the areas above it that has bays, on itself or on the open items beneath
-// it. It returns "" when those bays are in several docks or there are none.
+// UsualAgent returns the usual agent that the nearest open area at or above
+// the item names, and that area. Both are "" when none names one. The agent
+// "default" is the default one of the session's repository.
+func UsualAgent(items map[string]Item, name string) (agent, area string) {
+	return nearestAbove(items, name, func(it Item) string { return it.Agent })
+}
+
+// UsualRepo returns the usual repository that the nearest open area at or
+// above the item names, and that area. Both are "" when none names one.
+func UsualRepo(items map[string]Item, name string) (repo, area string) {
+	return nearestAbove(items, name, func(it Item) string { return it.Repo })
+}
+
+// nearestAbove returns the first value of field that is not "" in an open
+// item, from the item up to the top of the tree, and the name of its item.
+func nearestAbove(items map[string]Item, name string, field func(Item) string) (value, at string) {
+	for seen := 0; seen < len(items) && name != "" && name != RootItem; seen++ {
+		item := items[name]
+		if v := field(item); v != "" && item.Status != "closed" {
+			return v, item.Name
+		}
+		if item.Parent == nil {
+			break
+		}
+		name = *item.Parent
+	}
+	return "", ""
+}
+
+// AreaDock returns the repository that UsualRepo gives. Without one, it returns the only dock of the
+// bays of the nearest of the item and the areas above it that has bays, on
+// itself or on the open items beneath it. It returns "" when those bays are
+// in several docks or there are none.
 func AreaDock(items map[string]Item, name string) string {
+	if repo, _ := UsualRepo(items, name); repo != "" {
+		return repo
+	}
 	for seen := 0; seen < len(items) && name != "" && name != RootItem; seen++ {
 		item := items[name]
 		found := map[string]bool{}

@@ -221,9 +221,12 @@ type Bay struct {
 	// Kept, in the archive, says that the bay was archived and its worktree
 	// at Path was kept. KeptHolds is what the worktree held then that is
 	// nowhere else, or what could not be checked; empty when nothing.
-	Kept      bool      `json:"kept,omitempty"`
-	KeptHolds string    `json:"kept_holds,omitempty"`
-	Surfaces  []Surface `json:"surfaces"`
+	Kept      bool   `json:"kept,omitempty"`
+	KeptHolds string `json:"kept_holds,omitempty"`
+	// Saved, in the archive, is the ref in the dock's repository that keeps
+	// the files the worktree had when it was removed.
+	Saved    string    `json:"saved,omitempty"`
+	Surfaces []Surface `json:"surfaces"`
 	// Left are the conversations that went on under another login, oldest
 	// first.
 	Left            []LeftConversation `json:"left,omitempty"`
