@@ -151,12 +151,15 @@ const KeysHelp = `In the list:
                   items with more than one bay
   b               collapse the list to a narrow strip
   =               give the list its first width again
-  click           go to the row; on the ⌄ or › before an area's name,
-                  fold or unfold the area and leave the cursor where
-                  it is. A double click on an area's name goes to it
-                  and folds or unfolds it. A click
-                  on « at the bottom, collapse the list. A click
-                  anywhere on the collapsed list expands it
+  click           go to the row; on the ⌄ or › before an area's name
+                  or before the word hotlist, fold or unfold it and
+                  leave the cursor where it is, or on the area when the
+                  cursor's row is folded away; on « at the bottom,
+                  collapse the list; anywhere on the collapsed list,
+                  expand it
+  double click    on an area's name or the word hotlist, go to the row
+                  and fold or unfold it; on the hotlist's "+N more"
+                  row, list every reminder, or only the first three
   drag            on the line between the panes, change the list's
                   width; a double click there gives the first width.
                   The width is kept for the next start of the view
