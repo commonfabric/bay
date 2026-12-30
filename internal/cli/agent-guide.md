@@ -1622,14 +1622,13 @@ under is `running.login`.
 Close a named surface. Pass `self` to close the current pane's
 surface. Two protections may apply (both skipped by `--force`):
 
-- **Last surface in bay, non-interactive invocation**: requires
-  a second close attempt for the same bay while a tmux status
-  message is still displayed (~4 seconds; the message duration *is*
-  the deadline). The first attempt flashes the message and exits 0
-  without closing. Designed to keep a stray `Option+w` from collapsing
-  a bay's only pane. Interactive command-line closes proceed on
-  the first command. Agents invoking close programmatically should pass
-  `--force`.
+- **Last surface in bay, no terminal**: the command closes nothing and
+  ends with an error, however often it runs, because a bay does not
+  outlive its last pane. Close the bay with `bay close <id>`, which keeps
+  a bay that holds unsaved work. `--force` on a bay's last surface closes
+  the bay as well, and loses its unsaved work. Only the `Option+w` key
+  closes the bay from here, after a second press. At a terminal the
+  command closes the pane at once.
 - **Agent surface (non-last)**: TTY y/N prompt to protect conversation
   context. Auto-confirms when stdin is not a terminal.
 

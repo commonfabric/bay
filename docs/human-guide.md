@@ -769,21 +769,26 @@ those are explicit user actions and close immediately.
 
 ### Last-surface close confirmation
 
-Closing the only surface in a bay from a non-interactive
-invocation, such as the `Option+w` keybinding, requires a second close
-attempt to keep a stray keypress from tearing down the visible pane.
-The second attempt closes the bay with its pane, as a bay does not outlive
-its last pane. A worktree that holds something to lose is kept, and the
-message says what it holds; `Option+W` asks whether to close it anyway.
-The first attempt flashes a status-line message ("press again to close …:
-it would have no pane left") and leaves the surface intact; the message stays
-on screen for as long as the second tap is accepted, 4 seconds, so when it
-disappears the confirmation window has expired. A second `Option+w`
-while the message is still up proceeds normally. Interactive
-command-line invocations close the last surface on the first command.
+The `Option+w` keybinding on the only pane of a bay requires a second
+press, to keep a stray keypress from closing it. The second press closes
+the bay with its pane, as a bay does not outlive its last pane. A
+worktree that holds something to lose is kept, and the message says what
+it holds; `Option+W` asks whether to close it anyway. A bay whose tab
+has another pane that bay did not open, such as one that a tmux key
+split off, is kept too, until that pane is closed.
+
+The first press shows a message ("press again to close …: it would have
+no pane left") and closes nothing. A press within 0.7 seconds of the
+message does nothing, so that a held key does not close the bay before
+you can read it. The message stays on screen for as long as the second
+press is accepted, 4 seconds.
+
+`bay sf close` at a terminal closes the last surface on the first
+command. Run without a terminal, as by an agent, it closes nothing and
+says so.
 
 Closes that aren't the last surface in a bay are unaffected, and
-`--force` skips the double-tap entirely.
+`--force` closes without asking.
 
 ### Undo-close
 
@@ -2229,20 +2234,22 @@ session:
 
       collection-naming  fix-names  review-names ▶        #494
 
-  A tab has its bay's name, which bay takes from the branch unless you give
-  one. A bay with no name has its role in the item, or else the name of its
-  repository. The branch is shown when it is not the tab's name. The tab shown has a lighter background. While the right
-  side shows a status page, no tab has it. `▶` marks a tab in which an agent
-  waits for you. A click on a tab shows it, and `Option+h` and `Option+l` go to
-  the previous and the next tab. When the tab shown closes, as with
-  `Option+W`, the right side shows the tab after it, or the one before it
-  when it was the last. `Option+w` on a tab's only pane
-  closes the tab too. With both keys the right side changes when the close
-  begins; a tab that is kept after all is shown again. A tab whose last
-  pane ended by itself stays until bay closes its bay. It shows the item's
-  status page, and `Option+h`, `Option+l`, `Option+w` and `Option+W` work on it. When the row is too narrow, the
-  branch goes first, then the names of the other tabs are cut short, and
-  then `‹` and `›` say that there are more tabs on that side. The header is
+  A tab has its bay's name, which bay takes from the branch unless you
+  give one. A bay with no name has its role in the item, or else the
+  name of its repository. The branch is shown when it is not the tab's
+  name. The tab shown has a lighter background. While the right side
+  shows a status page, no tab has it. `▶` marks a tab in which an agent
+  waits for you. A click on a tab shows it, and `Option+h` and
+  `Option+l` go to the previous and the next tab. When the tab shown
+  closes, as with `Option+W`, the right side shows the tab after it, or
+  the one before it when it was the last. `Option+w` on a tab's only
+  pane closes the tab too. With both keys the right side changes when
+  the close begins; a tab that is kept after all is shown again. A tab
+  whose last pane ended by itself stays until bay closes its bay. It
+  shows the item's status page, and `Option+h`, `Option+l`, `Option+w`
+  and `Option+W` work on it. When the row is too narrow, the branch goes
+  first, then the names of the other tabs are cut short, and then `‹`
+  and `›` say that there are more tabs on that side. The header is
   brought up to date every two seconds.
   Closing a bay with `bay close` takes the bay off the docket items that
   name it and notes it in each item's history. `docket doctor` lists the

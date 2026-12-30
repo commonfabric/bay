@@ -302,10 +302,55 @@ func bayWithoutPanes(eng *engine.Engine) (string, *manifest.Bay) {
 // kept, and nothing asks about it.
 const lastPaneProbe = 10 * time.Second
 
-// closeLastPane closes a bay that has one pane, or none, for a key such as Option+w. A
-// bay does not outlive its last pane, so the second press closes the bay. A
-// bay that holds something to lose is kept, and the message says so.
+// pressedKey reports whether a tmux key runs this command. A program that
+// tmux runs for a key has no pane; one that an agent or a shell in tmux runs
+// has the pane of its caller. It is a variable so that tests can answer.
+var pressedKey = func() bool {
+	return os.Getenv("TMUX") != "" && os.Getenv("TMUX_PANE") == ""
+}
+
+// otherPanes counts the panes in the bay's windows that bay has not recorded,
+// such as one that tmux's own keys split off.
+func otherPanes(eng *engine.Engine, bay *manifest.Bay) (int, error) {
+	windows, recorded := map[string]bool{}, map[string]bool{}
+	for _, s := range bay.Surfaces {
+		if s.Tmux != nil {
+			windows[s.Tmux.WindowID], recorded[s.Tmux.PaneID] = true, true
+		}
+	}
+	if len(windows) == 0 {
+		return 0, nil
+	}
+	all, err := eng.Panes.ListAllPanes()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range all {
+		if windows[p.TabID] && !recorded[p.ID] && !p.Dead {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// closeLastPane closes a bay that has one pane, or none, for a key such as
+// Option+w. A bay does not outlive its last pane, so the second press closes
+// the bay. A bay that holds something to lose, or whose window has a pane
+// that bay has not recorded, is kept, and the message says so. A command
+// that no key runs closes nothing.
 func closeLastPane(eng *engine.Engine, dockName string, bay *manifest.Bay) error {
+	if !pressedKey() {
+		return fmt.Errorf("%s:%s is kept: closing its last pane closes the bay. 'bay close %s --dock %s' closes it", dockName, bay.ID, bay.ID, dockName)
+	}
+	if n, err := otherPanes(eng, bay); err != nil || n > 0 {
+		why := "its tab has another pane, which bay did not open. Close that pane first."
+		if err != nil {
+			why = "its panes could not be counted: " + err.Error()
+		}
+		notifyFor(eng, keyText(fmt.Sprintf("%s: bay kept: %s", engine.BayCompactLabel(bay), why)), 5000)
+		return nil
+	}
 	kept := func() bool {
 		if bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
 			return false
@@ -323,12 +368,12 @@ func closeLastPane(eng *engine.Engine, dockName string, bay *manifest.Bay) error
 		return nil
 	}
 	_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("closing %q", engine.BayCompactLabel(bay))), 5000)
-	tellViewClosing(dockName + "/" + bay.ID)
+	tellViewClosing(dockName+"/"+bay.ID, true)
 	err := eng.BayClose(dockName, bay.ID, false)
 	if err == nil || errors.Is(err, engine.ErrBayClosedMeanwhile) {
 		return nil
 	}
-	tellViewClosing("")
+	tellViewClosing(dockName+"/"+bay.ID, false)
 	var refused *engine.NotOwnerError
 	if errors.As(err, &refused) {
 		return showNotOwner(eng, err)

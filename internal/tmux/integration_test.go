@@ -455,6 +455,18 @@ func TestIntegration_ListPanesReportsDeadPane(t *testing.T) {
 	if panes[rootPaneID].Dead {
 		t.Fatalf("live root pane reported dead: %+v", panes[rootPaneID])
 	}
+	all, err := r.ListAllPanes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range all {
+		if p.WindowID != winID || p.Dead != (p.ID == deadPane) {
+			t.Errorf("ListAllPanes has %+v; the dead pane is %s", p, deadPane)
+		}
+	}
+	if len(all) != 2 {
+		t.Errorf("ListAllPanes has %d panes, want 2", len(all))
+	}
 }
 
 // TestIntegration_WindowTargetsNameTheSession checks that SelectWindow and

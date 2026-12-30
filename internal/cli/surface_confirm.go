@@ -53,22 +53,22 @@ func tapConfirmed(path string, flash flashFunc, dockName, bayName string, msg fu
 	return false
 }
 
-// forceCloseReading is the least time between the message of a forced close
-// and the press that agrees to it. A press before that does nothing.
+// forceCloseReading is the least time between the message of a key that
+// closes a bay and the press that agrees to it. A press before that does nothing.
 var forceCloseReading = 700 * time.Millisecond
 
 // refusalShown is how long a key shows why it does not close a bay.
 const refusalShown = 10 * time.Second
 
-// tapPrompt is what the first press of the key that force-closes a bay
-// does: it shows text and waits for a second press, or it asks the person
-// in another way, and waits for no press.
+// tapPrompt is what the first press of a key that closes a bay does: it
+// shows text and waits for a second press, or, with ask, it has told or
+// asked the person in another way, and waits for no press.
 type tapPrompt struct {
 	text string
 	ask  bool
 }
 
-// forceTapConfirmed is tapConfirmed for the key that force-closes a bay. A
+// forceTapConfirmed is tapConfirmed for the keys that close a bay. A
 // press counts as the second only from reading after the first press's
 // message. It reports whether the press confirms, and whether the first
 // press asks in another way.
@@ -107,16 +107,18 @@ func since(when, now time.Time) time.Duration {
 // confirmLastSurfaceClose decides whether to proceed with closing the last
 // surface in a bay. kept looks at what the bay holds, and reports whether
 // that keeps the bay. It runs at the first press only, and the time for the
-// second press counts from its end. label names the bay in the message.
+// second press counts from its end. label names the bay in the message. The
+// second press counts as forceTapConfirmed says, as it closes a whole bay.
 //
 // Package-level var so tests can substitute a deterministic implementation.
 var confirmLastSurfaceClose = func(flash flashFunc, dockName, bayName, label string, kept func() bool) bool {
-	if !recordedRecently(bayPaths().CloseConfirm, dockName, bayName, time.Now()) && kept() {
-		return false
-	}
-	return tapConfirmed(bayPaths().CloseConfirm, flash, dockName, bayName, func() string {
-		return fmt.Sprintf("press again to close %q: it would have no pane left", label)
+	confirmed, _ := forceTapConfirmed(forceCloseReading, bayPaths().CloseConfirm, flash, dockName, bayName, func() tapPrompt {
+		if kept() {
+			return tapPrompt{ask: true}
+		}
+		return tapPrompt{text: fmt.Sprintf("press again to close %q: it would have no pane left", label)}
 	})
+	return confirmed
 }
 
 // confirmLastHomeClose uses the same double-tap record as normal last-surface

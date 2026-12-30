@@ -581,17 +581,17 @@ func (r *Real) ListPanes(windowID string) ([]Pane, error) {
 }
 
 func (r *Real) ListAllPanes() ([]Pane, error) {
-	out, err := run("list-panes", "-a", "-F", "#{pane_id} #{window_id}")
+	out, err := run("list-panes", "-a", "-F", "#{pane_id} #{window_id} #{pane_dead}")
 	if err != nil {
 		return nil, err
 	}
 	var panes []Pane
 	for line := range strings.SplitSeq(out, "\n") {
-		id, win, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok {
+		parts := strings.Fields(line)
+		if len(parts) != 3 {
 			return nil, fmt.Errorf("unexpected list-panes output: %q", line)
 		}
-		panes = append(panes, Pane{ID: id, WindowID: win})
+		panes = append(panes, Pane{ID: parts[0], WindowID: parts[1], Dead: parts[2] == "1"})
 	}
 	return panes, nil
 }
