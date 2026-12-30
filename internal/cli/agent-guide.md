@@ -882,6 +882,25 @@ Waiting detection uses three mechanisms, all feeding into
   `~/.config/bay/waiting-patterns.txt`. One regex per line; the monitor
   reloads on every cycle (default 3s), so no restart is needed.
 
+#### `bay waiting capture [--pane <id>]`
+
+Diagnostic for the pattern-based mechanism above. Captures a pane exactly
+as the monitor does (last 20 lines, ANSI stripped) and tests it against
+the live `waiting-patterns.txt`.
+
+- Defaults to the current pane; pass `--pane '#{pane_id}'` from a tmux
+  binding to target the focused pane instead of tmux's "current".
+- If a pattern already matches, prints `prompt already detected — /<regex>/`
+  and writes nothing.
+- If none match, writes a timestamped sample with a context header to
+  `~/.local/share/bay/waiting-samples/<ts>-<bay>.txt` and prints the path.
+  The verdict also flags the common false causes — monitor not running, or
+  a non-monitored surface type — so an unmatched capture isn't mistaken for
+  a pattern gap.
+
+Use it to collect real prompts that `--next-waiting` misses, then add a
+matching regex line to `waiting-patterns.txt`.
+
 ### Dock management
 
 ```

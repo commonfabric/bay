@@ -160,6 +160,8 @@ func NewRootCmd(version string) *cobra.Command {
 	doctorCmd.GroupID = "infra"
 	monitorCmd := newMonitorCmd()
 	monitorCmd.GroupID = "infra"
+	waitingCmd := newWaitingCmd()
+	waitingCmd.GroupID = "infra"
 
 	// Other commands.
 	versionCmd := newVersionCmd(version)
@@ -198,6 +200,7 @@ func NewRootCmd(version string) *cobra.Command {
 		recoverCmd,
 		doctorCmd,
 		monitorCmd,
+		waitingCmd,
 		versionCmd,
 		newPaletteCmd(), // hidden, for M-p keybinding
 		prepareWorkerCmd,

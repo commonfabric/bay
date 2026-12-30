@@ -38,8 +38,10 @@ const (
 	// highlightStyle is the tmux window-status-style applied to waiting windows.
 	highlightStyle = "fg=red,bg=colour238,bold"
 
-	// captureLinesCount is how many lines to capture from each pane.
-	captureLinesCount = 20
+	// CaptureLines is how many lines to capture from each pane. Exported so
+	// diagnostics (e.g. `bay waiting capture`) sample exactly what the
+	// monitor matches against.
+	CaptureLines = 20
 
 	// MergeCheckCycles is how many check cycles between merge detection runs.
 	// With a default 3-second interval, 100 cycles = ~5 minutes.
@@ -557,6 +559,13 @@ func hasMonitorableSurface(s manifest.Surface) bool {
 	return s.Type == manifest.SurfaceTypeAgent || s.Type == manifest.SurfaceTypeCmd
 }
 
+// Monitorable reports whether the monitor watches this surface type for
+// waiting prompts. Exported so diagnostics can tell the user when a capture
+// came from a surface (e.g. a plain shell) the monitor never inspects.
+func Monitorable(s manifest.Surface) bool {
+	return hasMonitorableSurface(s)
+}
+
 // checkWindow captures all panes in a tmux window and returns true if any match a pattern.
 func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
 	if len(patterns) == 0 {
@@ -569,7 +578,7 @@ func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
 	}
 
 	for _, pane := range panes {
-		content, err := m.tmux.CapturePane(pane.ID, captureLinesCount)
+		content, err := m.tmux.CapturePane(pane.ID, CaptureLines)
 		if err != nil {
 			continue
 		}

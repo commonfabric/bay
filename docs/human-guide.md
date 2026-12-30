@@ -686,9 +686,31 @@ bay setup                                   # first-time setup
 bay recover                                 # reconstruct all state after reboot
 bay doctor                                  # health checks
 bay monitor start|stop|status               # manage background monitor
+bay waiting capture [--pane <id>]           # test a pane against waiting patterns; save a sample if unmatched
 bay completion bash|zsh|fish                # generate completion script
 bay version                                 # show version + commit
 ```
+
+#### Teaching new prompts to Option+r
+
+`Option+r` only finds a bay when the monitor recognizes its prompt — it
+matches each agent pane against the regexes in
+`~/.config/bay/waiting-patterns.txt`. When an agent shows a prompt that
+doesn't turn its tab red, `bay waiting capture` is how you teach it:
+
+- It captures the pane exactly as the monitor does (last 20 lines, ANSI
+  stripped) and tests it against the live patterns.
+- If a pattern already matches, it tells you which one and saves nothing.
+- If none match, it saves a timestamped sample under
+  `~/.local/share/bay/waiting-samples/` with a context header — and flags
+  the common false causes up front (monitor not running, or a surface
+  type that isn't monitored).
+
+Collect samples as you hit unrecognized prompts, then turn the batch into
+new regex lines in `waiting-patterns.txt` (the monitor reloads it every
+cycle, so a new pattern goes live within a few seconds). Bind it to a key
+so you can fire it while focused on the prompt — see
+[Optional bindings](#optional-bindings).
 
 ## Keybindings
 
@@ -756,6 +778,25 @@ a sequence like H-J-L keeps the Shift held the whole time. For
 creation keys, lowercase opens a split pane in the current window and
 Shift opens a new window. The bay picker (`Option+g`) is usually the fastest way to
 jump across bays — fuzzy-match by name or description.
+
+### Optional bindings
+
+These aren't installed by `bay setup` — add them to `~/.tmux.conf`
+yourself if you want them.
+
+| Key | Action |
+|-----|--------|
+| `Option+R` | Capture the focused pane and test it against the waiting patterns (`bay waiting capture`) |
+
+```tmux
+# Capture an unrecognized agent prompt for turning into a waiting pattern.
+bind -n M-R run-shell "bay waiting capture --pane '#{pane_id}'"
+```
+
+Passing `--pane '#{pane_id}'` targets the pane you're focused on at the
+moment you press the key (Alt-keys reach tmux before the agent does), so
+it works even while the agent owns the pane. See
+[Teaching new prompts to Option+r](#teaching-new-prompts-to-optionr).
 
 ### Installing and updating
 
