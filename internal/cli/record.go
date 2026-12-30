@@ -18,8 +18,8 @@ import (
 // move.
 var recordMoves = true
 
-// olderBayPrograms names the bay programs that read manifest.json of the
-// data folder dataDir. Tests replace it.
+// olderBayPrograms names the running bay programs of another build that use
+// the data folder dataDir. Tests replace it.
 var olderBayPrograms = findOlderBayPrograms
 
 // recordMoveNote is the file, in bay's data folder, that holds why the

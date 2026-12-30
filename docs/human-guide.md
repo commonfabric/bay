@@ -1393,6 +1393,12 @@ ignores, branches other than a bay's own that are on no remote, commits
 in submodules, files stored with Git LFS, or work done after the last
 copy.
 
+Making a copy holds bay's lock until docket's folder is copied too, because
+a bay's file can be in the folder of its docket item. Docket's lock is held
+while docket's folder is copied. Putting a copy back holds both locks until
+the files are in place. A bay or docket command that changes something waits
+for its lock.
+
 ## Agent integration
 
 ### Bay awareness
@@ -3142,7 +3148,14 @@ It stops at any difference and keeps the files. Then it renames each
 file to `<name>.migrated` and leaves in its place a short notice that is
 not JSON. An older bay program stops at that notice with a parse error,
 and writes nothing. `bay doctor` says where the record is, why it has
-not moved yet, and any file or field that does not match the schema.
+not moved yet, and any file or field that does not match the schema. It
+also lists the running bay programs that are not this build.
+
+A later version of bay will keep the file of each bay that works on a
+docket item in that item's folder, as
+`~/.local/share/docket/items/<item id>/tabs/<dock>-<bay id>.json`, and the
+item's closed bays in `closed.json` beside it. This version reads and writes
+a record in either form. It does not move the files.
 
 Each copy in `~/.local/share/bay/backups/` is still the whole record in
 the form of `manifest.json`.

@@ -542,6 +542,23 @@ func checkRunning(w io.Writer, sys running.System, home, dataDir string, now tim
 	return ok
 }
 
+// reportOtherBuilds names the running bay programs that are not this build.
+// A change of the record's format waits until none is left.
+func reportOtherBuilds(w io.Writer, p config.Paths) {
+	others, err := olderBayPrograms(p.DataDir)
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "[INFO] programs: finding the running bay programs: %v\n", err)
+	case len(others) == 0:
+		fmt.Fprintln(w, "[OK] programs: every running bay program is this build")
+	default:
+		fmt.Fprintf(w, "[INFO] programs: %d running bay program(s) are not this build; restart them to have them read the record as this one does\n", len(others))
+		for _, o := range others {
+			fmt.Fprintf(w, "       %s\n", o)
+		}
+	}
+}
+
 // checkRecord reports where bay's record is kept, and any problem with
 // its files or with moving it out of manifest.json.
 func checkRecord(w io.Writer, p config.Paths) bool {
@@ -560,5 +577,6 @@ func checkRecord(w io.Writer, p config.Paths) bool {
 	if len(problems) == 0 {
 		fmt.Fprintf(w, "[OK] record in %s matches its schema\n", filepath.Join(p.DataDir, manifest.RecordDir))
 	}
+	reportOtherBuilds(w, p)
 	return len(problems) == 0
 }

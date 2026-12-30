@@ -2088,7 +2088,8 @@ session is its own, or cannot read tmux's panes, and so leaves the records of
 closed panes in place, and when a dock's tmux session is not the one bay
 recorded. It says whether the record has moved out of `manifest.json`,
 why not if not (such as an older bay program that still runs), and any
-file or field of the record that its schema does not name. If bay
+file or field of the record that its schema does not name. It lists the
+running bay programs that are not this build. If bay
 descriptions stop appearing, run this first.
 
 #### `bay prepare [id] [--wait] [--timeout DURATION] [--log] [--follow] [--retry] [--kill]`
