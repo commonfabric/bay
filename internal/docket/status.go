@@ -66,6 +66,9 @@ type PageSource struct {
 	// Found is what was found just now in the bays of a half-closed item,
 	// by dock/bay. A nil entry found nothing that closing would lose.
 	Found map[string]*manifest.CloseBlock
+	// Looking has the bays that are being looked in, by dock/bay, of which
+	// nothing is in Found yet.
+	Looking map[string]bool
 	// Ages are the ages of the goals in front, by name.
 	Ages map[string]Age
 	// Start is what decides whether a session can be started for an item.
