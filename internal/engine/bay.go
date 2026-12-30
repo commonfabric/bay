@@ -1926,6 +1926,17 @@ func bayWindowLabel(bay *manifest.Bay) string {
 // When primaryLabel is empty and no compact label is available, falls back to
 // the bay's ID so the tab still has a stable label.
 func (e *Engine) updateWindowNames(owner panes.Owner, bay *manifest.Bay, primaryLabel string) {
+	e.renameTabs(owner, bay, primaryLabel, nil)
+}
+
+// renameTabs is updateWindowNames without the renames that current shows to
+// change nothing.
+func (e *Engine) renameTabs(owner panes.Owner, bay *manifest.Bay, primaryLabel string, current tabNames) {
+	rename := func(tabID, name string) {
+		if !current.settled(owner.Group, tabID, name) {
+			_, _ = e.Panes.RenameTabOf(owner, tabID, name)
+		}
+	}
 	if primaryLabel == "" {
 		primaryLabel = bayWindowLabel(bay)
 	}
@@ -1943,9 +1954,9 @@ func (e *Engine) updateWindowNames(owner panes.Owner, bay *manifest.Bay, primary
 	for _, s := range bay.Surfaces {
 		if s.Tmux != nil && s.Tmux.WindowID != "" && !seen[s.Tmux.WindowID] {
 			if s.Tmux.LayoutGroup <= 1 {
-				_, _ = e.Panes.RenameTabOf(owner, s.Tmux.WindowID, primaryLabel)
+				rename(s.Tmux.WindowID, primaryLabel)
 			} else if surfName := firstInGroup[s.Tmux.LayoutGroup]; surfName != "" {
-				_, _ = e.Panes.RenameTabOf(owner, s.Tmux.WindowID, ":"+surfName)
+				rename(s.Tmux.WindowID, ":"+surfName)
 			}
 			seen[s.Tmux.WindowID] = true
 		}
@@ -1978,14 +1989,39 @@ const (
 // when the user next attaches than clobber all names to 3 chars in CI / bay
 // invocations from outside tmux.
 func (e *Engine) refreshDockWindowNames(dock *manifest.Dock) {
+	e.refreshWindowNames([]manifest.Dock{*dock})
+}
+
+// refreshWindowNames is refreshDockWindowNames for several docks. It reads
+// the screen's width and the tabs' names once for all of them, and renames
+// only the tabs that have another name.
+func (e *Engine) refreshWindowNames(docks []manifest.Dock) {
+	if len(docks) == 0 {
+		return
+	}
 	clientWidth, err := e.Panes.ScreenWidth()
-	truncate := err == nil && clientWidth > 0
-	maxLen := 0
-	if truncate {
-		reserved, rerr := e.Panes.TabBarReserved()
-		if rerr != nil || reserved <= 0 {
+	if err != nil {
+		clientWidth = 0
+	}
+	reserved := 0
+	if clientWidth > 0 {
+		reserved, err = e.Panes.TabBarReserved()
+		if err != nil || reserved <= 0 {
 			reserved = tabStatusBarOverheadFallback
 		}
+	}
+	names := e.readTabNames()
+	for i := range docks {
+		e.refreshDockNames(&docks[i], clientWidth, reserved, names)
+	}
+}
+
+// refreshDockNames renames the tabs of one dock. A clientWidth of 0 or less
+// leaves the names at their full length.
+func (e *Engine) refreshDockNames(dock *manifest.Dock, clientWidth, reserved int, current tabNames) {
+	truncate := clientWidth > 0
+	maxLen := 0
+	if truncate {
 		maxLen = maxTabNameLen(clientWidth, reserved, len(dock.Bays))
 	}
 	var commonPrefixes []string
@@ -2002,8 +2038,36 @@ func (e *Engine) refreshDockWindowNames(dock *manifest.Dock) {
 		if truncate {
 			name = TruncateBayCompactLabelWithSiblings(bay, maxLen, commonPrefixes[i])
 		}
-		e.updateWindowNames(bayOwner(dock, bay), bay, name)
+		e.renameTabs(bayOwner(dock, bay), bay, name, current)
 	}
+}
+
+// tabNames is the name of each tab, by its group and ID. nil means that the
+// names are not known.
+type tabNames map[tabKey]string
+
+type tabKey struct{ group, tabID string }
+
+func (e *Engine) readTabNames() tabNames {
+	rows, err := e.Panes.PaneRows()
+	if err != nil {
+		return nil
+	}
+	names := make(tabNames, len(rows))
+	for _, r := range rows {
+		names[tabKey{r.Group, r.TabID}] = r.TabName
+	}
+	return names
+}
+
+// settled reports whether a rename of the group's tab would change nothing:
+// the tab has the name, or the group does not have the tab.
+func (n tabNames) settled(group, tabID, name string) bool {
+	if n == nil {
+		return false
+	}
+	current, exists := n[tabKey{group, tabID}]
+	return !exists || current == name
 }
 
 // refreshDockWindowNamesByName loads the manifest, finds the named dock, and

@@ -799,6 +799,17 @@ func (m *Mock) CapturePane(paneID string, lines int) (string, error) {
 	return p.capture, nil
 }
 
+func (m *Mock) CapturePanes(paneIDs []string, lines int) (map[string]string, error) {
+	m.record("CapturePanes", append([]string{fmt.Sprintf("%d", lines)}, paneIDs...)...)
+	content := map[string]string{}
+	for _, id := range paneIDs {
+		if p, ok := m.panes[id]; ok {
+			content[id] = p.capture
+		}
+	}
+	return content, nil
+}
+
 func (m *Mock) SetPaneOption(paneID string, option string, value string) error {
 	m.record("SetPaneOption", paneID, option, value)
 	p, ok := m.panes[paneID]

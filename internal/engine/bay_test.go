@@ -274,3 +274,50 @@ func TestRefreshDockWindowNames_StripsSharedPrefixInMixedDock(t *testing.T) {
 		}
 	}
 }
+
+// A tab that has its name is not renamed again, one whose name was changed
+// is, and one that the dock's session does not have is left alone.
+func TestRefreshWindowNames_RenamesOnlyWhatDiffers(t *testing.T) {
+	eng, _ := testEngine(t)
+	mock := mockOf(eng)
+	if err := mock.NewSession("labs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.SetSessionOption("labs", panes.GroupIDMarker, "id-1"); err != nil {
+		t.Fatal(err)
+	}
+	win, err := mock.NewWindow("labs", "zsh", "/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	surface := func(windowID string) []manifest.Surface {
+		return []manifest.Surface{{Name: "agent", Tmux: &manifest.TmuxAttrs{WindowID: windowID, LayoutGroup: 1}}}
+	}
+	docks := []manifest.Dock{{Name: "labs", SessionID: "id-1", Bays: []manifest.Bay{
+		{ID: "b1", Name: "one", Surfaces: surface(win)},
+		{ID: "b2", Name: "two", Surfaces: surface("@999")},
+	}}}
+	renames := func() int {
+		mock.Calls = nil
+		eng.refreshWindowNames(docks)
+		n := 0
+		for _, c := range mock.Calls {
+			if c.Method == "RenameWindowOf" {
+				n++
+			}
+		}
+		return n
+	}
+	if n := renames(); n != 1 {
+		t.Errorf("%d renames at first, want 1", n)
+	}
+	if n := renames(); n != 0 {
+		t.Errorf("%d renames of a tab that has its name, want 0", n)
+	}
+	if err := mock.RenameWindow(win, "other"); err != nil {
+		t.Fatal(err)
+	}
+	if n := renames(); n != 1 {
+		t.Errorf("%d renames after the name was changed, want 1", n)
+	}
+}

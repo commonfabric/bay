@@ -81,6 +81,10 @@ type Interface interface {
 	SplitWindowOf(o Owner, windowID string, paneID string, dir string, cwd string, before, background bool) (string, error)
 	SendKeys(paneID string, keys string) error
 	CapturePane(paneID string, lines int) (string, error)
+	// CapturePanes is CapturePane for many panes, in few tmux commands. The
+	// result has no entry for a pane that does not exist. On an error it
+	// has the panes read before it.
+	CapturePanes(paneIDs []string, lines int) (map[string]string, error)
 	// RespawnPane replaces the pane's process with command. env holds
 	// KEY=VALUE strings passed to tmux as -e, which sets them in the
 	// respawned process directly rather than through shell quoting;

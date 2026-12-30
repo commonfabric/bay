@@ -298,6 +298,22 @@ func SessionHolds(t panes.Host, dock *manifest.Dock) bool {
 	return sessionState(t, ownerOf(dock)) == idsHold
 }
 
+// SessionsHeld is SessionHolds for each of docks, by dock name. It asks the
+// holder once, and again only for a dock that the answer does not settle.
+func SessionsHeld(t panes.Host, docks []manifest.Dock) map[string]bool {
+	held := make(map[string]bool, len(docks))
+	snap, err := t.Snapshot()
+	for i := range docks {
+		dock := &docks[i]
+		if err != nil || snap.Unclear[dock.Name] != "" {
+			held[dock.Name] = SessionHolds(t, dock)
+			continue
+		}
+		held[dock.Name] = dock.SessionID != "" && snap.Markers[dock.Name] == dock.SessionID
+	}
+	return held
+}
+
 // DockSessionRuns reports whether dock's tmux session runs. A session that
 // has the dock's name and not the ID the dock's record has is another
 // session. A record without an ID is matched by name alone. An error means

@@ -155,7 +155,6 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 	// previously-scheduled auto-closes whose grace windows have
 	// elapsed since the last sync.
 
-	var dockNames []string
 	var discoveredClosed []manifest.ClosedEntry
 	// Bays whose PendingCloseAt has expired — finalize via
 	// BayClose after the lock releases (BayClose acquires its own lock).
@@ -248,12 +247,6 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 			}
 		}
 
-		// Capture dock names so we can refresh tab names after the
-		// lock is released (tmux RPCs shouldn't block the manifest).
-		dockNames = make([]string, len(m.Docks))
-		for i := range m.Docks {
-			dockNames[i] = m.Docks[i].Name
-		}
 		return changed, nil
 	})
 	if syncErr != nil {
@@ -291,9 +284,9 @@ func (e *Engine) syncAll(enforceClosedQueueCap bool) []manifest.ClosedEntry {
 		}
 	}
 
-	// Refresh tab name lengths for all docks.
-	for _, name := range dockNames {
-		e.refreshDockWindowNamesByName(name)
+	// Refresh tab name lengths for all docks, from the record as it is now.
+	if m, err := e.LoadManifest(); err == nil {
+		e.refreshWindowNames(m.Docks)
 	}
 	return discoveredClosed
 }
