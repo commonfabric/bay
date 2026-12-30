@@ -2491,7 +2491,8 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |
-| Click | Go to the row; a click on an area row the cursor is already on folds or unfolds it; on `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
+| Click | Go to the row. On the `⌄` or `›` before an area's name or before the hotlist's own row, fold or unfold it and leave the cursor where it is; when the cursor's row is folded away, the cursor goes to the area. On `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
+| Double click | On an area's row or the hotlist's own row, go to the row and fold or unfold it. The two presses come within half a second. `Space` folds and unfolds from the keyboard |
 | Drag | On the line between the panes, change the list's width. Expanding a collapsed list gives it the width it had. A double click on that line gives the first width again. The width is saved, and the list starts at it the next time the view starts |
 | Wheel | Scroll the list. The cursor stays on its row, which can go out of sight; the next key brings it back |
 | `,` / `.` | Go back / forward through the rows that jumps left, as `Ctrl+o` and `Ctrl+i` do in vim. A jump is a move by `-`, `!`, `'`, a digit, `o`, `r`, `Z`, or a search (`/`, `n`, `p`). The list keeps the last thirty such rows, each once, at the place of the last jump that left it. The first step back adds the row you are on, so `.` returns to it. A row whose item has been closed is passed over. `''` still switches between the last two rows |

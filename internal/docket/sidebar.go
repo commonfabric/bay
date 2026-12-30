@@ -75,6 +75,17 @@ type Row struct {
 // how many more rounds there are is the one it passes over.
 func (r Row) selectable() bool { return r.Round != "" || r.review.label.Text == "" }
 
+// foldable reports whether the row folds: an area in the tree, or the
+// hotlist's own row.
+func (r Row) foldable() bool { return (r.Area || r.HotHead) && !r.HotRow }
+
+// onFoldMark reports whether column, counted from 0, is on the mark before
+// a foldable row's name or on the space after that mark.
+func (r Row) onFoldMark(column int) bool {
+	start := 2 * r.Depth
+	return column >= start && column < start+2
+}
+
 // ofItem reports whether the row is an item's own row, and not one for a bay
 // or a headless round of the item.
 func (r Row) ofItem() bool { return r.Bay == "" && r.Round == "" && r.selectable() }
@@ -100,6 +111,8 @@ type Sidebar struct {
 	dismiss     string            // the item whose reminder d asks to dismiss
 	sibling     SiblingMove
 	folded      map[string]bool
+	pressed     string          // the key (rowKey) of the foldable row the last mouse press was on; else ""
+	pressedMark bool            // that press was on the mark before the row's name
 	levels      int             // 0 front; 1 front and back; 2 every level
 	allBays     bool            // every item and area with a bay gets a row for each bay
 	saved       map[string]bool // the folds to restore while every area is unfolded; else nil
@@ -2149,13 +2162,24 @@ func (s *Sidebar) ancestors(name string) []string {
 }
 
 // Click applies a mouse press at the given line and column of the last
-// Render, both counted from 0. On a row it moves the cursor there; on an
-// area row the cursor was already on, it folds or unfolds it. On the mark at the start of the
-// last bar it collapses the sidebar, and anywhere on a collapsed sidebar
-// it expands it. Elsewhere it does nothing.
+// Render, both counted from 0. On the mark before an area's name, or before
+// the hotlist's own row, it folds or unfolds that row and leaves the cursor
+// where it is. Elsewhere on a row it moves the cursor there. On the mark at
+// the start of the last bar it collapses the sidebar, and anywhere on a
+// collapsed sidebar it expands it. Elsewhere it does nothing.
 func (s *Sidebar) Click(line, column int) Action { return s.did(s.click(line, column)) }
 
+// DoubleClick applies the second press of a double click, after Click
+// applied the first. It acts on the row of the first press, which can have
+// moved to another line since. On the text of an area or of the hotlist's
+// own row it folds or unfolds the row, and on the mark before the text it
+// does so once more. Elsewhere it is a further click.
+func (s *Sidebar) DoubleClick(line, column int) Action {
+	return s.did(s.doubleClick(line, column))
+}
+
 func (s *Sidebar) click(line, column int) Action {
+	s.pressed = ""
 	if s.width < CollapsedBelow {
 		return Expand
 	}
@@ -2169,16 +2193,49 @@ func (s *Sidebar) click(line, column int) Action {
 	if line < 0 || line >= s.body || k >= len(s.rows) || !s.rows[k].selectable() {
 		return None
 	}
-	// A click on an area folds or unfolds it only when the cursor was
-	// already there; any other click only moves the cursor.
+	row := s.rows[k]
+	if row.foldable() {
+		s.pressed, s.pressedMark = rowKey(row), row.onFoldMark(column)
+		if s.pressedMark {
+			return s.foldInPlace(k)
+		}
+	}
 	wasThere := s.cursor == k
 	s.cursor = k
-	switch {
-	case wasThere && s.rows[k].More:
+	if wasThere && row.More {
 		s.toggleReminders()
-	case wasThere && (s.rows[k].Area || s.rows[k].HotHead):
-		s.toggleFold()
 	}
+	return Show
+}
+
+func (s *Sidebar) doubleClick(line, column int) Action {
+	k := -1
+	if s.pressed != "" {
+		k = s.rowKeyed(s.pressed)
+	}
+	if k < 0 {
+		return s.click(line, column)
+	}
+	if s.pressedMark {
+		return s.foldInPlace(k)
+	}
+	s.cursor = k
+	s.toggleFold()
+	return Show
+}
+
+// foldInPlace folds or unfolds the row at index k, and keeps the lines
+// above it where they are. The cursor stays on its row, and goes to the
+// folded row when its own row is no longer listed.
+func (s *Sidebar) foldInPlace(k int) Action {
+	name, at := s.rows[k].Name, rowKey(s.Current())
+	s.scrolled = true
+	s.folded[name] = !s.folded[name]
+	s.rebuild()
+	if s.rowKeyed(at) >= 0 {
+		return None
+	}
+	s.cursor, s.moved = s.rowKeyed(name), false
 	return Show
 }
 
@@ -2211,7 +2268,7 @@ func (s *Sidebar) SetFolds(names []string) {
 
 func (s *Sidebar) toggleFold() {
 	row := s.Current()
-	if !(row.Area || row.HotHead) || row.HotRow {
+	if !row.foldable() {
 		return
 	}
 	s.folded[row.Name] = !s.folded[row.Name]

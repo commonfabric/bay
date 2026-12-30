@@ -151,8 +151,10 @@ const KeysHelp = `In the list:
                   items with more than one bay
   b               collapse the list to a narrow strip
   =               give the list its first width again
-  click           go to the row; a click on the area the cursor is
-                  already on folds or unfolds it;
+  click           go to the row; on the ⌄ or › before an area's name,
+                  fold or unfold the area and leave the cursor where
+                  it is. A double click on an area's name goes to it
+                  and folds or unfolds it. A click
                   on « at the bottom, collapse the list. A click
                   anywhere on the collapsed list expands it
   drag            on the line between the panes, change the list's
