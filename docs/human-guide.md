@@ -1925,6 +1925,7 @@ bay docket status <item>                    # show an item's status page in any 
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 bay docket unattended                       # list the front items that nobody moves
+bay docket priority <item>                  # show an item's level, place and share of the machine
 ```
 
 docket is a separate tool that keeps a tree of work items. Each item names the
@@ -2422,6 +2423,13 @@ in one of its bays, while it has an open question or trial for you, while a
 report it sent waits for its area, or while it is held. A hold that names no
 item and no date counts for seven days. Areas are not listed. `--json` prints
 the list for other programs.
+
+`bay docket priority <item>` prints what says how important an item's work
+is: its level, its place among the open items beside it, its share of the
+machine, and the items above it. `docket priority <item>` runs it. A share is
+a weight beside the other shares, set with `docket set <item> --share 20`. An
+item with no share of its own uses the share of the nearest item above that
+has one. `--json` prints the same for other programs.
 
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets

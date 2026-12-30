@@ -1422,6 +1422,40 @@ names it while no report an item sent to the area has the same number. An item's
 area about something that needs it, such as being ready for review or
 stalled, with `docket report <item> "<text>"`.
 
+#### `bay docket priority <item> [--json]`
+
+Print what says how important a docket item's work is. `docket priority`
+runs it. Other programs use this and do not read docket's files. `<item>`
+is the item's name, an old name of it, or its fixed id.
+
+```json
+{
+  "item": "restart",
+  "id": "k3v9",
+  "status": "open",
+  "level": "front",
+  "place": 2,
+  "siblings": 5,
+  "share": 20,
+  "share_from": "tooling",
+  "parents": ["docket", "tooling"]
+}
+```
+
+- `level`: `front`, `paused`, `idea`, `back` or `shelved`.
+- `place`: the item's place among the open items with the same parent,
+  from 1, and `siblings` is how many there are, the item included. A
+  closed item has place 0.
+- `share`: the item's share of the machine, a weight beside the other
+  shares. An item with no share of its own has the share of the nearest
+  item above that has one, and `share_from` names the item it comes from.
+  Items with the same `share_from` use one share together. `share` is
+  `null` and `share_from` is `""` when neither the item nor an item above
+  it has a share.
+- `parents`: the items above it, nearest first.
+
+`docket set <item> --share <number>` sets a share.
+
 #### `bay docket check [dock/bay...] [--show] [--force]`
 
 Compare what each bay's agent session says with the docket entries for the

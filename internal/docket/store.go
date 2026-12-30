@@ -36,6 +36,7 @@ type Item struct {
 	Sites     []Site     `json:"sites"`
 	Holds     []Hold     `json:"holds"`
 	Remaining *string    `json:"remaining"` // what is left, in a line
+	Share     *float64   `json:"share"`     // the part of the machine its work gets, as a weight, or nil when it has none of its own
 	Outcome   *string    `json:"outcome"`   // of a closed item: "finished" or "dropped"
 	Note      string     `json:"outcome_note"`
 	Updated   string     `json:"updated"`
