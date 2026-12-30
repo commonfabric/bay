@@ -2136,9 +2136,10 @@ session:
   whichever side the keyboard is on, and while the list is collapsed or
   hidden. No line of the screen is kept for it. A notice never holds up a
   key: the next key acts at once and takes the notice away. The view sets
-  tmux's `status-position` to `bottom` for its own sessions, `_docket` and
-  `_docket-item`, so that notices are at the bottom whatever your setting
-  is for other sessions. Switching between windows and status pages with
+  tmux's `status-position` to `bottom` for its own sessions, `_docket`,
+  so that notices are at the bottom whatever your setting is for other
+  sessions. A notice that a command on the right side shows can take the
+  place of the header of tabs, the right side's first row, while it lasts. Switching between windows and status pages with
   `s` shows no notice.
 
   Lasting conditions are on the desk's row. While `docket doctor` finds
@@ -2166,9 +2167,22 @@ session:
 - The right side shows the bay window of the item chosen in the list, with
   all of that window's panes. An item with no bay window shows its status
   page, and `s` shows the status page of any row (see below).
-  The row of an item with more than one bay always shows the item's status
-  page. Each bay has a row of its own below it, which shows that bay's
-  window.
+  The row of an item with more than one bay shows the bay that the right
+  side showed last for that item, or its primary bay. Each bay also has a
+  row of its own below it, which shows that bay's window.
+- The first row of the right side is the header of tabs. It gives the
+  item's name, then a tab for each of its bays, the primary bay first, and
+  at the right end the branch and PR of the bay shown:
+
+      collection-naming  labs  review ▶          fix-names  #494
+
+  A primary bay's tab has the name of its dock, and any other bay's tab has
+  the bay's role. The tab shown has a lighter background. While the right
+  side shows a status page, no tab has it. `▶` marks a tab in which an agent
+  waits for you. A click on a tab shows it. When the row is too narrow, the
+  branch goes first, then the names of the other tabs are cut short, and
+  then `‹` and `›` say that there are more tabs on that side. The header is
+  brought up to date every two seconds.
   Closing a bay with `bay close` takes the bay off the docket items that
   name it and notes it in each item's history. `docket doctor` lists the
   open items whose bay does not exist or has no window.
@@ -2497,7 +2511,7 @@ session and entries are unchanged is not asked again. `--show` prints the kept
 reports without checking, and `--force` checks again.
 
 `bay docket running` lists every agent session in a tmux pane and every
-headless round that runs or waits for its turn: its docket item, its tab, its
+headless round that runs or waits for its turn: its docket item, its dock and tab, its
 program, its login, the computer it runs on, its state, and how long it has
 had that state. The state is what Claude says of its session: `busy`, `idle`,
 `waiting` for a person, or `shell`, which is idle while a command it started
@@ -2604,7 +2618,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + paused + back, then every level, ideas and shelved too |
-| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page, and so does the row of an item with more than one bay |
+| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page |
 | `B` | Show a row for every bay of every item and area, where `x` closes the bay. `B` again lists bays only for items with more than one |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |

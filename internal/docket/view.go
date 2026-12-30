@@ -94,6 +94,9 @@ type View struct {
 	// shown.
 	last   display
 	window string
+	// tab is the bay whose window the right side shows, as dock/bay, or ""
+	// while it shows a status page or the desk.
+	tab string
 }
 
 // display is what one call of show put on the right side.
@@ -192,8 +195,8 @@ func (v *View) ensureItemSession() (started bool, err error) {
 	if _, err := v.Tmux("new-session", "-d", "-s", ItemSession, "-n", StatusWindow, StatusWelcome); err != nil {
 		return false, fmt.Errorf("start the status window: %w", err)
 	}
-	if _, err := v.Tmux("set-option", "-t", itemTarget, "status", "off"); err != nil {
-		return true, fmt.Errorf("hide the status window's status line: %w", err)
+	if _, err := v.Tmux("set-option", "-t", itemTarget, "status", "on"); err != nil {
+		return true, fmt.Errorf("show the header: %w", err)
 	}
 	return true, nil
 }
@@ -205,10 +208,44 @@ func (v *View) setItemSession() error {
 	if _, err := v.Tmux("set-option", "-w", "-t", statusTarget, "remain-on-exit", "on"); err != nil {
 		return fmt.Errorf("keep the status window: %w", err)
 	}
-	if _, err := v.Tmux("set-option", "-t", itemTarget, "status-position", "bottom"); err != nil {
-		return fmt.Errorf("set where the right side shows messages: %w", err)
+	// The session's status line is the header, on the first row of the
+	// right side.
+	opts := [][2]string{{"status", "on"}, {"status-position", "top"}}
+	if text, err := v.Tmux("show-options", "-qv", "-t", itemTarget, headerOption); err != nil || strings.TrimSpace(text) == "" {
+		opts = append(opts, [2]string{headerOption, Header{}.Format(0)})
+	}
+	for _, opt := range opts {
+		if _, err := v.Tmux("set-option", "-t", itemTarget, opt[0], opt[1]); err != nil {
+			return fmt.Errorf("set %s of the header: %w", opt[0], err)
+		}
 	}
 	return v.bindItemPrefix()
+}
+
+// headerOption is the tmux option that holds the header's text.
+const headerOption = "status-format[0]"
+
+// Tab returns the bay whose window the right side shows, as dock/bay, or ""
+// while it shows a status page or the desk.
+func (v *View) Tab() string { return v.tab }
+
+// SetHeader draws the header, in the columns the right side has now.
+func (v *View) SetHeader(h Header) error {
+	out, err := v.Tmux("display-message", "-p", "-t", viewerPane, "#{pane_width}", ";", "show-options", "-qv", "-t", itemTarget, headerOption)
+	if err != nil {
+		return err
+	}
+	columns, drawn, _ := strings.Cut(out, "\n")
+	width, err := strconv.Atoi(strings.TrimSpace(columns))
+	if err != nil {
+		return fmt.Errorf("read the right side's width: %w", err)
+	}
+	text := h.Format(width)
+	if text == strings.TrimSuffix(drawn, "\n") {
+		return nil
+	}
+	_, err = v.Tmux("set-option", "-t", itemTarget, headerOption, text)
+	return err
 }
 
 // oldSessions are the names that the view's sessions, and the windows they
@@ -491,6 +528,7 @@ func itemMouseBindings(listing string) string {
 // the right pane's table too. The copies are made each time the view is
 // set up.
 func (v *View) bindItemPrefix() error {
+	pane := v.listTarget()
 	for _, opt := range [][2]string{{"key-table", itemKeyTable}, {"prefix", "None"}, {"prefix2", "None"}} {
 		if _, err := v.Tmux("set-option", "-t", itemTarget, opt[0], opt[1]); err != nil {
 			return fmt.Errorf("set %s for the right pane: %w", opt[0], err)
@@ -504,7 +542,7 @@ func (v *View) bindItemPrefix() error {
 	if err != nil {
 		return fmt.Errorf("read the root keys: %w", err)
 	}
-	commands := itemPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + itemMouseBindings(rootListing) + v.itemBayKeys()
+	commands := itemPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + itemMouseBindings(rootListing) + v.itemBayKeys() + headerClick(pane)
 	for _, opt := range []string{"prefix", "prefix2"} {
 		out, err := v.Tmux("show-options", "-gv", opt)
 		if key := strings.TrimSpace(out); err == nil && key != "" && key != "None" {
@@ -623,6 +661,18 @@ func (v *View) itemBayKeys() string {
 		if k.Global && k.Table == "" {
 			fmt.Fprintf(&b, "bind-key -T %s %s %s\n", itemKeyTable, k.Key, k.Command)
 		}
+	}
+	return b.String()
+}
+
+// headerClick returns the tmux commands that send the list a click on a tab
+// in the header: F12, T and the tab's letter. A click on another part of the
+// header does nothing. tmux gives the second and third of several quick
+// clicks names of their own, also when they are on different tabs.
+func headerClick(list string) string {
+	var b strings.Builder
+	for _, key := range []string{"MouseDown1Status", "SecondClick1Status", "TripleClick1Status"} {
+		fmt.Fprintf(&b, "bind-key -T %s %s if-shell -F '#{m:[a-z],#{mouse_status_range}}' \"run-shell -C \\\"send-keys -t '%s' F12 T #{mouse_status_range}\\\"\"\n", itemKeyTable, key, list)
 	}
 	return b.String()
 }
@@ -977,7 +1027,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	if row.Round != "" && command == "" {
 		command = v.RoundCommand(row.Round, row.BayRow)
 	}
-	window, dock, dir := "", "", ""
+	window, dock, dir, tab := "", "", "", ""
 	switch {
 	case v.Page || row.Area || command != "":
 		// The status page is shown below, in the status window.
@@ -992,7 +1042,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 		bayDock, _, _ := strings.Cut(row.Bays[0], "/")
 		if id, ok := v.BayWindow(row.Bays[0]); ok && v.inDock(bayDock, id) {
 			window = id
-			dock = bayDock
+			dock, tab = bayDock, row.Bays[0]
 			if v.BayDir != nil {
 				dir, _ = v.BayDir(row.Bays[0])
 			}
@@ -1031,7 +1081,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	}
 	// The right side shows the row from here on, so a later step that
 	// fails gives a note, not an error.
-	v.last, v.window = display{row, command, v.Page}, window
+	v.last, v.window, v.tab = display{row, command, v.Page}, window, tab
 	if dock != "" {
 		v.markSeen(dock, window)
 	}
