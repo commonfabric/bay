@@ -1552,8 +1552,17 @@ func runSidebar(view *docket.View, stateDir string) error {
 		check()
 	}
 
-	keys := make(chan string, 64)
-	go readKeys(keys)
+	// A double click is timed when its presses are read, so that the time
+	// the list takes to show a row does not count.
+	read, keys := make(chan string), make(chan string, 64)
+	go readKeys(read)
+	go func() {
+		var clicks docket.DoubleClicks
+		for key := range read {
+			keys <- clicks.Name(key, time.Now())
+		}
+		close(keys)
+	}()
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
 	viewRunning = newLiveRunning()
@@ -1614,11 +1623,15 @@ func runSidebar(view *docket.View, stateDir string) error {
 				sidebar.SetStartFacts(startFacts.load())
 			}
 			var action docket.Action
-			if at, ok := strings.CutPrefix(key, "click:"); ok {
+			if press, at, _ := strings.Cut(key, ":"); press == "click" || press == "double" {
 				line, column, _ := strings.Cut(at, ":")
 				l, _ := strconv.Atoi(line)
 				c, _ := strconv.Atoi(column)
-				action = sidebar.Click(l, c)
+				if press == "double" {
+					action = sidebar.DoubleClick(l, c)
+				} else {
+					action = sidebar.Click(l, c)
+				}
 			} else {
 				held := sidebar.SecondOpening()
 				action = sidebar.Key(key)

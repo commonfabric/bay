@@ -129,3 +129,44 @@ func TestIntegration_AnOldSessionStaysWhenItsNewNameIsInUse(t *testing.T) {
 		}
 	}
 }
+
+// TestIntegration_ADoubleClickReachesTheListAsTwoPresses clicks twice in the
+// view's left pane, through a terminal attached to it, and reads what tmux
+// passes on to the program there.
+func TestIntegration_ADoubleClickReachesTheListAsTwoPresses(t *testing.T) {
+	run, tmux, attach := privateTmux(t)
+	got := filepath.Join(t.TempDir(), "got")
+	list := "sh -c 'stty raw -echo; printf \"\\033[?1000h\\033[?1006h\"; exec cat >" + got + "' docket sidebar"
+	view := &docket.View{Tmux: run, SidebarCommand: list, TmuxCommand: "tmux"}
+	tmux("new-session", "-d", "-s", "outer", "-x", "160", "-y", "40", "cat")
+	if err := view.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	tmux("set-option", "-g", "mouse", "on")
+	tmux("respawn-pane", "-k", "-t", "=outer:", attach+" attach-session -t '=_docket'")
+	waitFor(t, "the list asking for the mouse", func() bool {
+		return tmux("list-clients", "-t", "=_docket", "-F", "x") != "" &&
+			tmux("display-message", "-p", "-t", "=_docket:.{left}", "#{mouse_any_flag}") == "1"
+	})
+	click := "\x1b[<0;5;3M\x1b[<0;5;3m"
+	tmux("send-keys", "-l", "-t", "=outer:", click)
+	time.Sleep(100 * time.Millisecond)
+	tmux("send-keys", "-l", "-t", "=outer:", click)
+	// tmux waits for a third press before it is done with the second.
+	time.Sleep(time.Second)
+	out, err := os.ReadFile(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, _ := docket.ParseKeys(string(out))
+	var clicks docket.DoubleClicks
+	var presses []string
+	for _, name := range names {
+		if name = clicks.Name(name, time.Now()); strings.HasPrefix(name, "click:") || strings.HasPrefix(name, "double:") {
+			presses = append(presses, name)
+		}
+	}
+	if got := strings.Join(presses, " "); got != "click:2:4 double:2:4" {
+		t.Errorf("presses %q from %q", got, out)
+	}
+}
