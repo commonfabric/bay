@@ -24,7 +24,7 @@ var recordMoves = true
 var olderBayPrograms = findOlderBayPrograms
 
 // recordMoveNote is the file, in bay's data folder, that holds why the
-// last try to move the record did not, and when.
+// last try to move the record did not, and since when the move waits.
 const recordMoveNote = "record-move.txt"
 
 // How long after a try that did not move the record bay tries again:
@@ -57,7 +57,7 @@ func moveRecord(p config.Paths, now time.Time) {
 		return olderBayPrograms(p.DataDir)
 	})
 	if err != nil {
-		_ = os.WriteFile(note, []byte(now.Format(time.RFC3339)+": "+err.Error()+"\n"), 0o644)
+		noteTry(note, now, err)
 		if !errors.Is(err, manifest.ErrOlderPrograms) {
 			fmt.Fprintf(os.Stderr, "bay: the record stays in manifest.json: %v\n", err)
 		}
@@ -70,7 +70,8 @@ func moveRecord(p config.Paths, now time.Time) {
 }
 
 // tabsMoveNote is the file, in bay's data folder, that holds why the last
-// try to move bays' files into docket's items did not, and when.
+// try to move bays' files into docket's items did not, and since when the
+// move waits.
 const tabsMoveNote = "tabs-move.txt"
 
 // docketDirFor is the docket folder whose items this bay's record names:
@@ -102,7 +103,7 @@ func moveTabs(p config.Paths, docketDir string, now time.Time) {
 		return olderBayPrograms(p.DataDir)
 	})
 	if err != nil {
-		_ = os.WriteFile(note, []byte(now.Format(time.RFC3339)+": "+err.Error()+"\n"), 0o644)
+		noteTry(note, now, err)
 		if !endsOnItsOwn(err.Error()) {
 			fmt.Fprintf(os.Stderr, "bay: the bays' files stay in %s: %v\n", filepath.Join(p.DataDir, manifest.RecordDir), err)
 		}
@@ -112,6 +113,20 @@ func moveTabs(p config.Paths, docketDir string, now time.Time) {
 	if moved {
 		fmt.Fprintf(os.Stderr, "bay: moved the bays' files into the folders of their items in %s\n", docketDir)
 	}
+}
+
+// noteTry writes to the file note why a try at now did not make its move.
+// The note begins with the time of the first such try, which later tries
+// keep. The file's own time is that of the last.
+func noteTry(note string, now time.Time, why error) {
+	since := now.Format(time.RFC3339)
+	if data, err := os.ReadFile(note); err == nil {
+		first, _, _ := strings.Cut(string(data), ": ")
+		if _, err := time.Parse(time.RFC3339, first); err == nil {
+			since = first
+		}
+	}
+	_ = os.WriteFile(note, []byte(since+": "+why.Error()+"\n"), 0o644)
 }
 
 // triedLately reports whether the move that note is about was tried too
@@ -135,8 +150,9 @@ func endsOnItsOwn(why string) bool {
 	return strings.Contains(why, manifest.ErrOlderPrograms.Error()) || strings.Contains(why, manifest.ErrDocketBusy.Error())
 }
 
-// tabsMoveProblem is why the bays' files have not moved into docket's
-// items yet, from the note of the last try; "" when none was noted.
+// tabsMoveProblem is since when, and why, the bays' files have not moved
+// into docket's items, from the note of the last try; "" when none was
+// noted.
 func tabsMoveProblem(p config.Paths) string {
 	if manifest.TabsMoved(p.ManifestFile) {
 		return ""
@@ -148,8 +164,8 @@ func tabsMoveProblem(p config.Paths) string {
 	return strings.TrimSpace(string(data))
 }
 
-// recordMoveProblem is why the record has not moved out of manifest.json
-// yet, from the note of the last try; "" when it has moved or none was
+// recordMoveProblem is since when, and why, the record has not moved out of
+// manifest.json, from the note of the last try; "" when it has moved or none was
 // noted.
 func recordMoveProblem(p config.Paths) string {
 	if manifest.HasRecord(p.ManifestFile) {

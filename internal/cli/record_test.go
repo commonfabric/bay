@@ -250,8 +250,9 @@ func TestMoveTabs_Command(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("waited %s for docket's lock", took)
 	}
-	if manifest.TabsMoved(p.ManifestFile) || !strings.Contains(tabsMoveProblem(p), manifest.ErrDocketBusy.Error()) {
-		t.Fatalf("with docket busy: the note is %q", tabsMoveProblem(p))
+	// The note keeps the time of the first try, with the reason of the last.
+	if want := t0.Format(time.RFC3339) + ": " + manifest.ErrDocketBusy.Error(); manifest.TabsMoved(p.ManifestFile) || tabsMoveProblem(p) != want {
+		t.Fatalf("with docket busy: the note is %q, want %q", tabsMoveProblem(p), want)
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
 		t.Fatal(err)
