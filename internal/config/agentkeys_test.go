@@ -74,11 +74,19 @@ extends = "claude"
 command = "my-agent-cli"
 [agents.codex]
 launch_args = ["--model", "large"]
+[agents.printer]
+extends = "claude"
+args = ["-p"]
+[agents.fast]
+extends = "codex"
+launch_args = ["-p", "fast"]
 `)
 	for name, want := range map[string]string{
 		"claude": ownModel, "opus": "claude", "antigravity": ownModel, "codex": "codex", "astra": "codex", "mine": "my-agent-cli",
 		"neon-astra": "antigravity, " + ownModel + ", astra implements, opus or codex reviews",
 		"wrapped":    "my-agent-cli",
+		"printer":    "claude, " + ownModel,
+		"fast":       "codex",
 	} {
 		if got := cfg.AgentAbout(name); got != want {
 			t.Errorf("AgentAbout(%s) = %q, want %q", name, got, want)
