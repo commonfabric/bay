@@ -131,8 +131,9 @@ Important invariants:
   view` once and cached. Merged is set to true automatically when bay
   detects a merge.
 - Bay does not generate config files into worktrees. Project
-  instructions go in the repo's `CLAUDE.local.md` (or equivalent).
-  Per-bay context is discoverable via `bay pwd --json`.
+  instructions go in the repo's `CLAUDE.local.md` (Claude),
+  `AGENTS.md` (Codex), or `GEMINI.md` (Gemini). Per-bay context is
+  discoverable via `bay pwd --json`.
 
 ## Parsing and output
 
@@ -861,12 +862,12 @@ bay dock sync [name]
 a `home` shell at the dock checkout path. Auto-bootstrap through
 `bay new` creates only the requested worktree bay. `bay dock init` sets
 up bay awareness: appends a short block to each agent's project file
-(e.g., `CLAUDE.local.md`) — pointer to `bay agent-guide` plus an explicit
-"at session start, check the workspace description with `bay describe`"
-trigger — and creates `.worktreeinclude` if missing. Older single-line
-pointers from prior bay versions are rewritten in place. `bay dock sync`
-copies `.worktreeinclude` matches from the checkout into existing
-worktrees.
+(`CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`) — pointer to
+`bay agent-guide` plus an explicit "at session start, check the
+workspace description with `bay describe`" trigger — and creates
+`.worktreeinclude` if missing. Older single-line pointers from prior
+bay versions are rewritten in place. `bay dock sync` copies
+`.worktreeinclude` matches from the checkout into existing worktrees.
 
 `.worktreeinclude` uses gitignore syntax. Each pattern is resolved by
 git; matching files are copied from the dock checkout into new worktrees.

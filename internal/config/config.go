@@ -51,8 +51,8 @@ type AgentInfo struct {
 // override exists for the agent.
 var KnownAgents = map[string]AgentInfo{
 	"claude": {Command: "claude", ResumeArgs: "--continue", ProjectFile: "CLAUDE.local.md"},
-	"codex":  {Command: "codex", ResumeArgs: "resume --last"},
-	"gemini": {Command: "gemini", ResumeArgs: "--resume latest"},
+	"codex":  {Command: "codex", ResumeArgs: "resume --last", ProjectFile: "AGENTS.md"},
+	"gemini": {Command: "gemini", ResumeArgs: "--resume latest", ProjectFile: "GEMINI.md"},
 }
 
 // ResolveAgent returns the effective AgentInfo for a named agent,

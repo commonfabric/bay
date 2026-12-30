@@ -396,20 +396,22 @@ awareness model. New docks run this setup automatically for their
 checkout.
 
 This does two things:
-1. For each built-in agent with a project file (e.g., `CLAUDE.local.md`
-   for Claude Code), writes a short awareness block: a pointer to
-   `bay agent-guide` plus an explicit *"at session start, check the
-   workspace description with `bay describe`"* trigger. Uses the local
-   file so bay awareness doesn't pollute the shared project config.
-   Any pre-existing single-line pointer (starts with *"This project
-   uses bay"* and references `bay agent-guide`) is rewritten in place
-   on the next `bay dock init`, regardless of which historical phrasing
-   it used. Files bay creates are added to both `.gitignore` and
-   `.worktreeinclude`. Pre-existing project files are left out of both
-   unless they're already gitignored (in which case they go in
-   `.worktreeinclude` so worktrees stay in sync) — bay never adds an
-   unignored file to `.worktreeinclude`, since `bay dock sync` would
-   refuse to copy it.
+1. For each built-in agent with a project file (Claude →
+   `CLAUDE.local.md`, Codex → `AGENTS.md`, Gemini → `GEMINI.md`),
+   writes a short awareness block: a pointer to `bay agent-guide`
+   plus an explicit *"at session start, check the workspace
+   description with `bay describe`"* trigger. Any pre-existing
+   single-line pointer (starts with *"This project uses bay"* and
+   references `bay agent-guide`) is rewritten in place on the next
+   `bay dock init`, regardless of which historical phrasing it used.
+   Files bay creates are added to both `.gitignore` and
+   `.worktreeinclude` — so for projects without a checked-in
+   `AGENTS.md`/`GEMINI.md`, bay's variant stays per-developer.
+   Pre-existing project files are left out of both unless they're
+   already gitignored (in which case they go in `.worktreeinclude`
+   so worktrees stay in sync) — bay never adds an unignored file to
+   `.worktreeinclude`, since `bay dock sync` would refuse to copy
+   it.
 2. Creates `.worktreeinclude` if missing, so gitignored files (`.env`,
    etc.) get copied to new worktrees.
 
@@ -444,9 +446,9 @@ aid, not just a label. Expect them to:
   every pause.
 
 The dock setup writes an explicit "At session start" trigger into each
-project's local agent file (e.g. `CLAUDE.local.md`), which agents pick
-up automatically — no user-global config needed. The full guidance for
-agents lives in `bay agent-guide`.
+agent's project file (`CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`),
+which agents pick up automatically — no user-global config needed. The
+full guidance for agents lives in `bay agent-guide`.
 
 `bay describe` only writes bay metadata, so it's safe to allowlist
 and skip the permission prompt. For Claude Code, add to

@@ -2186,7 +2186,9 @@ func TestDockInit_LeavesGitignoreAloneForExistingFiles(t *testing.T) {
 	}
 
 	// User already has the project file — bay should append awareness
-	// but not touch .gitignore.
+	// but not gitignore it. Other agents' project files don't exist, so
+	// bay creates and gitignores them — that's expected and not under
+	// test here.
 	projectFile := filepath.Join(repoDir, "CLAUDE.local.md")
 	os.WriteFile(projectFile, []byte("# My Project\n"), 0o644)
 
@@ -2194,9 +2196,9 @@ func TestDockInit_LeavesGitignoreAloneForExistingFiles(t *testing.T) {
 		t.Fatalf("DockInit: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(repoDir, ".gitignore")); !os.IsNotExist(err) {
-		gitignore, _ := os.ReadFile(filepath.Join(repoDir, ".gitignore"))
-		t.Errorf(".gitignore should be untouched for pre-existing project files, got:\n%s", gitignore)
+	gitignore, _ := os.ReadFile(filepath.Join(repoDir, ".gitignore"))
+	if strings.Contains(string(gitignore), "CLAUDE.local.md") {
+		t.Errorf("pre-existing CLAUDE.local.md should not be added to .gitignore, got:\n%s", gitignore)
 	}
 }
 
@@ -2219,13 +2221,16 @@ func TestDockInit_SkipsWorktreeincludeForUnignoredExistingFile(t *testing.T) {
 		t.Fatalf("DockInit: %v", err)
 	}
 
-	// .worktreeinclude must not list the file — dock sync would refuse it.
+	// .worktreeinclude must not list the pre-existing-and-unignored file
+	// — dock sync would refuse it. Other agents' project files (which
+	// bay creates) may legitimately appear there.
 	wt, _ := os.ReadFile(filepath.Join(repoDir, ".worktreeinclude"))
 	if strings.Contains(string(wt), "CLAUDE.local.md") {
 		t.Errorf("non-gitignored pre-existing file should not be in .worktreeinclude, got:\n%s", wt)
 	}
-	if _, err := os.Stat(filepath.Join(repoDir, ".gitignore")); !os.IsNotExist(err) {
-		t.Errorf(".gitignore should be untouched for pre-existing project files")
+	gitignore, _ := os.ReadFile(filepath.Join(repoDir, ".gitignore"))
+	if strings.Contains(string(gitignore), "CLAUDE.local.md") {
+		t.Errorf("pre-existing CLAUDE.local.md should not be added to .gitignore, got:\n%s", gitignore)
 	}
 }
 
