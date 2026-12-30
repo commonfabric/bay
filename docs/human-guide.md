@@ -1726,6 +1726,11 @@ bay next                                 # next bay in dock
 bay prev                                 # prev bay in dock
 ```
 
+Without `--branch` or `--dir`, a new bay's worktree starts at a detached
+HEAD at `origin/<default>`, the default branch as last fetched. In a
+repository that has no such ref, such as one with no remote, it starts at
+the local default branch.
+
 ### Surface management
 
 `bay surface new` (or `bay sf new`) has subcommands for each surface type:

@@ -574,6 +574,10 @@ keybinding (Option+c), which runs via `run-shell` where the CWD is the
 server's, not yours — there the tmux session wins, so bays land in the
 dock you're looking at.
 
+Without `--branch` or `--dir`, the worktree starts at a detached HEAD at
+`origin/<default>`. In a repository that has no such ref, such as one with
+no remote, it starts at the local default branch.
+
 Default behavior opens a shell. Use `--agent` for the dock's default
 agent, or `--agent TYPE` for a specific one. Or create the bay
 first and add an agent with `bay agent`. TYPE is a built-in agent
