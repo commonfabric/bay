@@ -8,6 +8,8 @@ import (
 )
 
 const bothTables = `
+[docket]
+attend = false
 [docks.loom]
 agent = "codex"
 [docks.labs]
@@ -59,6 +61,9 @@ func TestSaveKeepsEachEntryInItsTable(t *testing.T) {
 	again, err := Parse(written(t, c))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if again.Docket.EffectiveAttend() {
+		t.Error("a save lost [docket] attend")
 	}
 	if again.hidden["labs"].Agent != "codex" || again.Repositories["labs"].Agent != "opus" || len(again.Repositories) != 2 || len(again.Docks) != 3 {
 		t.Errorf("after a save: %+v", again)
