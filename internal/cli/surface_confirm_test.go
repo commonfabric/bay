@@ -98,7 +98,10 @@ func withConfirmStubs(t *testing.T, lastSurface, agent func(name string) bool) (
 	})
 
 	shouldConfirmLastSurfaceClose = func() bool { return true }
-	confirmLastSurfaceClose = func(_ flashFunc, dock, bay string) bool {
+	confirmLastSurfaceClose = func(_ flashFunc, dock, bay string, kept func() bool) bool {
+		if kept() {
+			return false
+		}
 		lc = append(lc, dock+":"+bay)
 		if lastSurface == nil {
 			return true
@@ -436,19 +439,19 @@ func TestConfirmLastSurfaceClose_DefaultBehavior(t *testing.T) {
 		return nil
 	}
 
-	if confirmLastSurfaceClose(flash, "labs", "b1001") {
+	if confirmLastSurfaceClose(flash, "labs", "b1001", nothingKept) {
 		t.Fatal("first call should require a second tap")
 	}
 	if len(msgs) != 1 {
 		t.Errorf("first call should flash a message, got %d", len(msgs))
 	}
 
-	if !confirmLastSurfaceClose(flash, "labs", "b1001") {
+	if !confirmLastSurfaceClose(flash, "labs", "b1001", nothingKept) {
 		t.Fatal("second call within window should accept")
 	}
 
 	// Third call after a successful confirm starts fresh — file was cleared.
-	if confirmLastSurfaceClose(flash, "labs", "b1001") {
+	if confirmLastSurfaceClose(flash, "labs", "b1001", nothingKept) {
 		t.Error("third call (after consume) should require a fresh tap")
 	}
 }
@@ -456,12 +459,12 @@ func TestConfirmLastSurfaceClose_DefaultBehavior(t *testing.T) {
 func TestConfirmLastSurfaceClose_DifferentBay_DoesNotCarry(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
-	if confirmLastSurfaceClose(noFlash, "labs", "b1001") {
+	if confirmLastSurfaceClose(noFlash, "labs", "b1001", nothingKept) {
 		t.Fatal("first call on b1001 should require second tap")
 	}
 	// Pressing again on a DIFFERENT bay should not consume b1001's
 	// pending confirmation — each bay stands alone.
-	if confirmLastSurfaceClose(noFlash, "labs", "b1002") {
+	if confirmLastSurfaceClose(noFlash, "labs", "b1002", nothingKept) {
 		t.Error("close on b1002 should not be accepted by b1001's pending tap")
 	}
 }
@@ -827,7 +830,7 @@ func TestConfirmBayCloseTap_IndependentOfSurfaceCloseRecord(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	msg := func() tapPrompt { return tapPrompt{text: "msg"} }
-	if confirmLastSurfaceClose(noFlash, "labs", "b1001") {
+	if confirmLastSurfaceClose(noFlash, "labs", "b1001", nothingKept) {
 		t.Fatal("first surface tap should require a second tap")
 	}
 	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); ok {
@@ -1010,5 +1013,29 @@ func TestRunSurfaceClose_SelfInABayWithoutPanes(t *testing.T) {
 	}
 	if _, err := eng.BayShow("labs", "b1001"); err == nil || len(*last) != 1 || len(mockGit.RemovedWorktrees()) != 1 {
 		t.Errorf("the bay is still open: %v, asked %v", err, *last)
+	}
+}
+
+// nothingKept is the look at a bay that holds nothing to lose.
+func nothingKept() bool { return false }
+
+// The look at what a bay holds runs at the first press only, and a slow one
+// does not use up the time for the second press.
+func TestConfirmLastSurfaceCloseLooksOnce(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	looks := 0
+	flash := func(string, int) error { return nil }
+	look := func() bool { looks++; return false }
+	if confirmLastSurfaceClose(flash, "labs", "b1001", look) {
+		t.Fatal("the first press confirms")
+	}
+	if !confirmLastSurfaceClose(flash, "labs", "b1001", look) || looks != 1 {
+		t.Errorf("the second press does not confirm, or looks again: %d looks", looks)
+	}
+	if confirmLastSurfaceClose(flash, "labs", "b1001", func() bool { return true }) {
+		t.Error("a bay that is kept is closed")
+	}
+	if confirmLastSurfaceClose(flash, "labs", "b1001", look) {
+		t.Error("a press after a refusal confirms")
 	}
 }

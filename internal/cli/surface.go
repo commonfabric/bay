@@ -297,21 +297,29 @@ func bayWithoutPanes(eng *engine.Engine) (string, *manifest.Bay) {
 	return dockName, bay
 }
 
+// lastPaneProbe is how long closeLastPane waits to learn what a bay holds. It
+// is longer than tapProbe, as a bay that could not be looked at in time is
+// kept, and nothing asks about it.
+const lastPaneProbe = 10 * time.Second
+
 // closeLastPane closes a bay that has one pane, or none, for a key such as Option+w. A
 // bay does not outlive its last pane, so the second press closes the bay. A
 // bay that holds something to lose is kept, and the message says so.
 func closeLastPane(eng *engine.Engine, dockName string, bay *manifest.Bay) error {
-	if bay.Type == manifest.BayTypeWorktree {
+	kept := func() bool {
+		if bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
+			return false
+		}
 		// The look can take a second or more. What follows it replaces this.
-		_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("looking at what closing %q would lose ...", engine.BayCompactLabel(bay))), int((tapProbe+time.Second)/time.Millisecond))
+		_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("looking at what closing %q would lose ...", engine.BayCompactLabel(bay))), int((lastPaneProbe+time.Second)/time.Millisecond))
+		losses := eng.Losses(dockName, bay.ID, lastPaneProbe)
+		if losses == "" {
+			return false
+		}
+		notifyFor(eng, fmt.Sprintf("%s: bay kept: closing it loses %s. Option+Shift+W closes it anyway.", engine.BayCompactLabel(bay), losses), 5000)
+		return true
 	}
-	if msg, err := lastSurfaceCloseRefusal(eng, dockName, bay); err != nil {
-		return err
-	} else if msg != "" {
-		notifyFor(eng, msg, 5000)
-		return nil
-	}
-	if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bay.ID) {
+	if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bay.ID, kept) {
 		return nil
 	}
 	_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("closing %q", engine.BayCompactLabel(bay))), 5000)
@@ -327,16 +335,6 @@ func closeLastPane(eng *engine.Engine, dockName string, bay *manifest.Bay) error
 	}
 	notifyFor(eng, err.Error(), 5000)
 	return nil
-}
-
-func lastSurfaceCloseRefusal(eng *engine.Engine, dockName string, bay *manifest.Bay) (string, error) {
-	if bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
-		return "", nil
-	}
-	if losses := eng.Losses(dockName, bay.ID, tapProbe); losses != "" {
-		return fmt.Sprintf("%s: bay kept: closing it loses %s. Option+Shift+W closes it anyway.", engine.BayCompactLabel(bay), losses), nil
-	}
-	return "", nil
 }
 
 func newSurfaceRestoreCmd() *cobra.Command {
