@@ -8,6 +8,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/docketwrite"
+	"github.com/commonfabric/bay/internal/engine"
 	"github.com/spf13/cobra"
 )
 
@@ -38,6 +39,8 @@ standard error where the item went.
 
 With --start, a bay is made for the item, without leaving the current
 window, and an agent in it starts with the text as its first instruction.
+With an empty text, the item is named untitled-1, or the next such name,
+and the agent gets no instruction.
 The worktree is made in the area's usual repository, or else the one that
 the area's other bays use, or else the current one. --repo names another.
 A repository's name is its dock's name. The agent is the area's usual one,
@@ -88,7 +91,7 @@ or else the repository's. An area gets both with docket set <area> --repo
 // checked is checked before the item is made.
 func (s starter) create(o docketNewOptions, warn io.Writer) error {
 	o.Text = strings.TrimSpace(o.Text)
-	if o.Text == "" {
+	if o.Text == "" && (!o.Start || o.Ongoing) {
 		return fmt.Errorf("say what the work is")
 	}
 	if strings.ContainsRune(o.Text, 0) {
@@ -128,7 +131,7 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 		}
 	}
 	made, err := docketwrite.Create(s.stateDir, docketwrite.NewItem{
-		Text: o.Text, Name: o.Name, Parent: parent, Area: o.Ongoing, Idea: o.Idea, Bay: bay,
+		Text: o.Text, Untitled: o.Text == "", Name: o.Name, Parent: parent, Area: o.Ongoing, Idea: o.Idea, Bay: bay,
 	})
 	if err != nil {
 		return err
@@ -147,11 +150,19 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 	if !o.Start {
 		return nil
 	}
-	if err := s.startWith(made.Name, o.Repo, o.Agent, "", newItemPrompt(made.Name, o.Text, o.Ongoing && hasAreaRole())); err != nil {
-		return fmt.Errorf("item %s was made, but no agent was started: %w; try %s", made.Name, err, startAgain(made.Name, o))
+	if o.Text == "" {
+		err = s.launch(made.Name, engine.BayNewOptions{Dock: o.Repo, Agent: o.Agent})
+	} else {
+		err = s.startWith(made.Name, o.Repo, o.Agent, "", newItemPrompt(made.Name, o.Text, o.Ongoing && hasAreaRole()))
+	}
+	if err != nil {
+		return fmt.Errorf("item %s"+itemWasMade+" no agent was started: %w; try %s", made.Name, err, startAgain(made.Name, o))
 	}
 	return nil
 }
+
+// itemWasMade is in the error of create when the item was made.
+const itemWasMade = " was made, but"
 
 // startAgain is the command that starts the agent that create could not.
 func startAgain(item string, o docketNewOptions) string {

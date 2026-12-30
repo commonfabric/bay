@@ -91,10 +91,11 @@ const (
 	inThisBay popupPlace = iota
 	inNewBay
 	inCheckout
+	inNewItem // the bay of an item that is being typed
 )
 
 func (w popupPlace) title() string {
-	return [...]string{"Agent in this bay", "New bay with an agent", "In the main checkout"}[w]
+	return [...]string{"Agent in this bay", "New bay with an agent", "In the main checkout", "Agent for the new item"}[w]
 }
 
 // args are bay's arguments that open the agent. window asks for a window of
@@ -184,6 +185,8 @@ func (p *agentPopup) menu() keymenu.Menu {
 		m.Title += ": " + p.bay
 	}
 	switch p.where {
+	case inNewItem:
+		m.Foot = append(m.Foot, "/  others ("+fmt.Sprint(p.unkeyed)+")   Esc: back")
 	case inThisBay:
 		m.Foot = append(m.Foot, "/  others ("+fmt.Sprint(p.unkeyed)+")   Shift: its own window   Esc: cancel")
 		var places []string

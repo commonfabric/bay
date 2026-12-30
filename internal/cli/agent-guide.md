@@ -1291,6 +1291,9 @@ is the item's name. Without a flag the item is front work with no session.
   agent, is checked before the item is made. When the agent then does not
   start, the item stays, and the error names the `bay start` command to run.
 
+With an empty text, `--start` makes an item named `untitled-1`, or the next
+such name, and its agent gets no first instruction.
+
 ```bash
 bay docket new "Search the item list" --under docket --start --repo bay
 ```

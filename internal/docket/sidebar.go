@@ -942,6 +942,9 @@ const (
 	Quit
 	// Help asks the caller to show KeysHelp.
 	Help
+	// NewItem asks the caller to open the popup that makes an item, for a
+	// place near the row under the cursor.
+	NewItem
 	// State asks the caller to switch the right side between the status
 	// page of the current row and the row's window.
 	State
@@ -1475,6 +1478,8 @@ func (s *Sidebar) key(key string) Action {
 		s.toggleUnfoldAll()
 	case "s":
 		return State
+	case "i":
+		return NewItem
 	case "!":
 		return s.wholeTree()
 	case ",":

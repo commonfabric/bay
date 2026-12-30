@@ -539,6 +539,7 @@ type BayKey struct {
 	Tmux    bool   // Command is a tmux command and runs as it is
 	Verb    string // the tmux command that runs Command in a shell: run-shell or a display-popup
 	Global  bool   // a tmux command bay binds in every session, such as moving between panes
+	Always  bool   // a popup that opens also when the right side shows no bay
 }
 
 // dirOption holds the folder of the bay shown on the right, or nothing
@@ -577,6 +578,9 @@ func bayKeyCommand(k BayKey, draws bool) string {
 	// display-popup expands formats in its start directory and not in
 	// its shell command; run-shell expands them in its shell command and
 	// not in its start directory. With no bay shown the key does nothing.
+	if k.Always {
+		return fmt.Sprintf(`%s -t %s -d "%s" "%s"`, k.Verb, itemTarget, dirFormat, k.Command)
+	}
 	if strings.HasPrefix(k.Verb, "display-popup") {
 		return fmt.Sprintf(`if-shell -F "%s" "%s -t %s -d '%s' '%s || true'"`, dirFormat, k.Verb, itemTarget, dirFormat, k.Command)
 	}

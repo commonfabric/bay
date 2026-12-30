@@ -35,7 +35,7 @@ func (m Menu) Lines(width, height int) []string {
 		below = append(below, "")
 	}
 	for _, p := range m.Problems {
-		below = append(below, wrap(p, width-4)...)
+		below = append(below, Wrap(p, width-4)...)
 	}
 	below = append(below, "")
 	below = append(below, m.Foot...)
@@ -108,7 +108,8 @@ func cut(line string, width int) string {
 	return line
 }
 
-func wrap(text string, width int) (lines []string) {
+// Wrap breaks the text into lines of at most width characters, at its spaces.
+func Wrap(text string, width int) (lines []string) {
 	line := ""
 	for _, word := range strings.Fields(text) {
 		if line != "" && len([]rune(line))+1+len([]rune(word)) > width {
@@ -150,11 +151,22 @@ func (s *Screen) Show(lines []string) {
 	fmt.Fprint(s.out, "\x1b[H\x1b[2J"+strings.Join(lines, "\r\n"))
 }
 
+// Edit draws the lines and puts the cursor at the row and column, both
+// counted from 0. It returns the next key, as picker.KeyReader's ReadText
+// does. Text that the person pastes comes between two keys of its own.
+func (s *Screen) Edit(lines []string, row, column int) int {
+	s.Show(lines)
+	fmt.Fprintf(s.out, "\x1b[%d;%dH\x1b[?25h\x1b[?2004h", row+1, column+1)
+	key := s.keys.ReadText()
+	fmt.Fprint(s.out, "\x1b[?25l")
+	return key
+}
+
 // Lend clears the terminal for another program part that reads keys from it,
 // and returns the reader, which holds the keys typed and not yet read.
 func (s *Screen) Lend() *picker.KeyReader {
 	s.Show(nil)
-	fmt.Fprint(s.out, "\x1b[?25h")
+	fmt.Fprint(s.out, "\x1b[?25h\x1b[?2004l")
 	return s.keys
 }
 
@@ -163,7 +175,7 @@ func (s *Screen) Tell(text string) {
 	width, _ := s.Size()
 	var lines []string
 	for line := range strings.SplitSeq(text, "\n") {
-		lines = append(lines, wrap(line, width-1)...)
+		lines = append(lines, Wrap(line, width-1)...)
 	}
 	s.Show(append(lines, "", "Press a key."))
 	s.Key()

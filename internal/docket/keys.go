@@ -120,6 +120,10 @@ const KeysHelp = `In the list:
                   bay's row, which an area has only while B shows all
                   bays. An item whose last bay was
                   closed can be started again
+  i               make an item: type what the work is and press Enter.
+                  Tab chooses between work with an agent on it, a note,
+                  an idea and an area, Shift-Tab the place in the tree,
+                  and Option-o the agent
   C               carry on a session that is out of quota under another
                   login: a copy of its conversation opens in a new
                   pane beside it. Answer Claude's question there:
@@ -190,6 +194,7 @@ From either side:
                        keyboard stays where it is
   Option-r             move to the next row that needs you, as r does
   Option-g             move to the list and start a search, as / does
+  Option-c             make an item, as i does
   Bay's other Option keys (Option-s, -a, -o and so on) act on the bay
   shown on the right. Option-p, bay's command palette, is not in the
   view: it shows a notice.

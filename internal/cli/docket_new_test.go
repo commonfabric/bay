@@ -211,3 +211,21 @@ func TestDocketRefusesACommandItDoesNotHave(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestDocketNewWithNoTextStartsABlankAgent(t *testing.T) {
+	f := newItemFixture(t)
+	if err := f.starter.create(docketNewOptions{Start: true, Repo: "labs"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(f.out.String(), "untitled-1\n") || !strings.Contains(f.out.String(), "Started an agent on untitled-1 in labs/b1001") {
+		t.Errorf("output = %q", f.out)
+	}
+	for _, c := range f.tmux.Calls {
+		if c.Method == "RespawnPane" && len(c.Args) >= 3 && strings.Contains(c.Args[2], "untitled-1") {
+			t.Errorf("the agent was given an instruction: %q", c.Args[2])
+		}
+	}
+	if err := f.starter.create(docketNewOptions{Start: true, Ongoing: true, Repo: "labs"}, &bytes.Buffer{}); err == nil {
+		t.Error("an area with no text was made")
+	}
+}

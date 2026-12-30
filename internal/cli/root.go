@@ -398,6 +398,7 @@ func NewRootCmd(version string) *cobra.Command {
 		monitorCmd,
 		versionCmd,
 		newPaletteCmd(),    // hidden, for M-p keybinding
+		newItemPopupCmd(),  // hidden, for Option+c in the docket view
 		newAgentPopupCmd(), // hidden, for Option+o in the docket view
 		prepareWorkerCmd,
 		describeWorkerCmd,
