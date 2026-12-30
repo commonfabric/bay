@@ -97,11 +97,13 @@ func newEngine() (*engine.Engine, error) {
 		}
 	}
 
-	t := dockPanes{Host: newHost(), manifestFile: p.ManifestFile}
+	host := newGuardedHost(newHost(), p.DataDir)
+	t := dockPanes{Host: host, manifestFile: p.ManifestFile}
 	g := gitpkg.NewReal()
 
 	eng := engine.New(cfg, p.ConfigFile, p.ManifestFile, p.ArchiveFile, t, g)
 	eng.BaysClosed = tellDocketBaysClosed
+	eng.MayClose = host.guard.check
 	eng.Running = func() *running.List {
 		list, _ := running.Newest(p.DataDir)
 		return list

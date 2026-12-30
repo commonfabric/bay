@@ -2230,7 +2230,9 @@ one that runs exits, on a tmux server that has the bays of another data
 directory: the one that `HOME` and `XDG_DATA_HOME` in the environment the
 server was started with lead to, or, when `HOME` is not the account's home
 directory, the account's own. The monitor of `~/.local/share/bay` in the
-account's home directory is never refused.
+account's home directory is never refused. Commands that change tmux, such
+as `bay new`, `bay recover` and `bay sf new`, fail on such a server with
+the same message; commands that only read still work.
 
 A monitor, worker or popup that bay starts gets `--config <absolute path>`
 when the command that started it was given `--config`, so it reads the

@@ -25,6 +25,10 @@ import (
 
 // Engine is the core coordinator for all bay operations.
 type Engine struct {
+	// MayClose, when set, is asked before a bay or a dock is closed, and
+	// its error is the refusal. Nothing was changed then.
+	MayClose func() error
+
 	Config       *config.Config
 	Panes        panes.Host
 	Git          git.Interface
@@ -477,4 +481,12 @@ func (e *Engine) launchSurfaceInTmux(tmuxPaneID, dockName string, surfaceType ma
 	}
 
 	return s, nil
+}
+
+// mayClose is MayClose, or nil when that is not set.
+func (e *Engine) mayClose() error {
+	if e.MayClose == nil {
+		return nil
+	}
+	return e.MayClose()
 }

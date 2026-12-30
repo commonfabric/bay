@@ -196,10 +196,16 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 	// instance, and persisting a new SessionID here would defeat the
 	// gate's mismatched-marker preservation and let the next SyncAll
 	// strip them. The user runs `bay recover` to reconcile after a
-	// restart. When BayNew creates the session, persisting is still safe
-	// only if this dock did not already have recorded tmux surfaces.
+	// restart. Persisting is safe only if this dock did not already have
+	// recorded tmux surfaces.
 	persistCreatedSessionID := !dockHasRecordedTmuxSurfaces(dock)
 	sessionID, sessionCreated, err := e.ensureSessionForBay(dockName, dock.SessionID)
+	// A dock with no recorded tmux surfaces has none that a new session ID
+	// could strip, so the ID of a session that bay did not make is recorded
+	// too.
+	if err == nil && !sessionCreated && dock.SessionID == "" && persistCreatedSessionID {
+		sessionID, err = e.ensureSession(dockName, "")
+	}
 	if err != nil {
 		rollbackWorktree()
 		return nil, err
@@ -295,10 +301,10 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 			return fmt.Errorf("unknown dock %q", dockName)
 		}
 
-		// Persist SessionID only when BayNew created the session
-		// itself. See ensureSessionForBay's comment for why
-		// adopting an existing session's marker is unsafe here.
-		if sessionCreated && persistCreatedSessionID && dock.SessionID == "" {
+		// Persist SessionID only when the dock had no recorded tmux
+		// surfaces, before and now. See ensureSessionForBay's comment
+		// for why another dock's is unsafe to write here.
+		if persistCreatedSessionID && dock.SessionID == "" && !dockHasRecordedTmuxSurfaces(dock) {
 			dock.SessionID = sessionID
 		}
 
@@ -485,6 +491,9 @@ type removal struct {
 
 // closeBayStateConfirmed closes a bay's state in the way how says.
 func (e *Engine) closeBayStateConfirmed(dockName, bayID string, force bool, additionalClosingWindowIDs []string, how removal) (closeBayResult, error) {
+	if err := e.mayClose(); err != nil {
+		return closeBayResult{}, err
+	}
 	result, err := e.removeBayState(dockName, bayID, force, additionalClosingWindowIDs, how)
 	if err == nil && !manifest.IsReservedBayID(bayID) {
 		e.reportClosed(dockName + "/" + bayID)
