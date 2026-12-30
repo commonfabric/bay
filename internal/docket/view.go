@@ -220,23 +220,35 @@ var oldSessions = []struct{ session, window, toSession, toWindow string }{
 	{"docket-desk", DeskWindow, DeskSession, DeskWindow},
 }
 
+// oldItemKeyTables are the key tables of the right side's session under its
+// earlier names.
+var oldItemKeyTables = []string{"docket-aux", "docket-aux-prefix"}
+
 // renameOldSessions gives a session of the view that still has an old name
 // its name now, so that what runs in it, such as the desk's agent, keeps
-// running. It reports whether it renamed the right side's session.
+// running. A session whose new name is in use stays as it is. It reports
+// whether it renamed the right side's session.
 func (v *View) renameOldSessions() (item bool) {
 	for _, s := range oldSessions {
 		old := "=" + s.session + ":" + s.window
-		if !v.has(old) || v.has("="+s.toSession+":"+s.toWindow) {
+		if !v.has(old) {
 			continue
 		}
-		// The window and the session are renamed in one step, so that no
-		// session is left with only one of its new names.
+		if _, err := v.Tmux("has-session", "-t", "="+s.toSession); err == nil {
+			continue
+		}
+		// The session and the window are renamed in one step. The session
+		// comes first: when tmux refuses it, the window keeps its name. A
+		// session that has a window of the new name keeps both windows.
 		args := []string{"rename-session", "-t", "=" + s.session, s.toSession}
-		if s.window != s.toWindow {
-			args = append([]string{"rename-window", "-t", old, s.toWindow, ";"}, args...)
+		if s.window != s.toWindow && !v.has("="+s.session+":"+s.toWindow) {
+			args = append(args, ";", "rename-window", "-t", "="+s.toSession+":"+s.window, s.toWindow)
 		}
 		if _, err := v.Tmux(args...); err == nil && s.toSession == ItemSession {
 			item = true
+			for _, table := range oldItemKeyTables {
+				_, _ = v.Tmux("unbind-key", "-q", "-a", "-T", table)
+			}
 		}
 	}
 	return item

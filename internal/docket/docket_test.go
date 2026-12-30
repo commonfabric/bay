@@ -616,13 +616,15 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 			delete(f.exists, args[2])
 			f.exists[args[2][:strings.Index(args[2], ":")+1]+args[3]] = true
 		}
-		return f.run(args[5:]...)
 	case "rename-session":
 		for target := range f.exists {
 			if rest, ok := strings.CutPrefix(target, args[2]+":"); ok {
 				delete(f.exists, target)
 				f.exists["="+args[3]+":"+rest] = true
 			}
+		}
+		if len(args) > 5 {
+			return f.run(args[5:]...)
 		}
 	case "new-session":
 		f.exists["="+args[3]+":"+args[5]] = true
@@ -1929,12 +1931,16 @@ func TestSetupStartsTheListAgainWhenItRenamesTheRightSidesSession(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"rename-window -t =_docket-aux:record status ; rename-session -t =_docket-aux _docket-item",
+		"rename-session -t =_docket-aux _docket-item ; rename-window -t =_docket-item:record status",
+		"unbind-key -q -a -T docket-aux-prefix",
 		"respawn-pane -k -t %1 bay docket sidebar",
 	} {
 		if f.ran(want) != 1 {
 			t.Errorf("not run once: %q in %v", want, f.calls)
 		}
+	}
+	if f.ran("unbind-key -q -a -T docket-aux") != 2 {
+		t.Errorf("the old key tables were not cleared: %v", f.calls)
 	}
 	if f.ran("new-session") != 0 {
 		t.Errorf("started a session: %v", f.calls)
@@ -1944,6 +1950,26 @@ func TestSetupStartsTheListAgainWhenItRenamesTheRightSidesSession(t *testing.T) 
 	}
 	if f.ran("rename-window") != 1 || f.ran("respawn-pane") != 1 {
 		t.Errorf("the second setup renamed or started something: %v", f.calls)
+	}
+}
+
+func TestSetupLeavesAnOldSessionWhoseNewNameIsInUse(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{"=_docket-aux:record": true, "=_docket-item:other": true, "=_docket:view": true}, panes: 2, clients: "/dev/ttys9\n"}
+	if err := newFakeView(f).Setup(); err != nil {
+		t.Fatal(err)
+	}
+	if f.ran("rename-session") != 0 || f.ran("rename-window") != 0 || !f.exists["=_docket-item:status"] {
+		t.Errorf("want nothing renamed and a status window in _docket-item: %v", f.calls)
+	}
+}
+
+func TestSetupKeepsAStatusWindowOfTheOldSession(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{"=_docket-aux:record": true, "=_docket-aux:status": true, "=_docket:view": true}, panes: 2, clients: "/dev/ttys9\n"}
+	if err := newFakeView(f).Setup(); err != nil {
+		t.Fatal(err)
+	}
+	if f.ran("rename-session -t =_docket-aux _docket-item") != 1 || f.ran("rename-window") != 0 {
+		t.Errorf("want only the session renamed: %v", f.calls)
 	}
 }
 

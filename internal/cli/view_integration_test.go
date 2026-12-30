@@ -13,11 +13,10 @@ import (
 	"github.com/commonfabric/bay/internal/docket"
 )
 
-// TestIntegration_TheViewsSessionTakesItsNewName sets up the view on a tmux
-// server that runs the view of an earlier version, with a bay's window on
-// the right side. The windows and the right side's client stay, and the
-// list starts again. The server is the test's own.
-func TestIntegration_TheViewsSessionTakesItsNewName(t *testing.T) {
+// privateTmux returns functions that run a command on a tmux server of the
+// test's own, and the server's start command.
+func privateTmux(t *testing.T) (run func(args ...string) (string, error), tmux func(args ...string) string, client string) {
+	t.Helper()
 	program, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("no tmux")
@@ -28,7 +27,7 @@ func TestIntegration_TheViewsSessionTakesItsNewName(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(dir, "s")
-	run := func(args ...string) (string, error) {
+	run = func(args ...string) (string, error) {
 		cmd := exec.Command(program, append([]string{"-u", "-f", "/dev/null", "-S", socket}, args...)...)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "SHELL=/bin/sh", "TERM=xterm-256color"}
 		return tmuxOutput(cmd)
@@ -37,7 +36,7 @@ func TestIntegration_TheViewsSessionTakesItsNewName(t *testing.T) {
 		_, _ = run("kill-server")
 		_ = os.RemoveAll(dir)
 	})
-	tmux := func(args ...string) string {
+	tmux = func(args ...string) string {
 		t.Helper()
 		out, err := run(args...)
 		if err != nil {
@@ -45,6 +44,24 @@ func TestIntegration_TheViewsSessionTakesItsNewName(t *testing.T) {
 		}
 		return strings.TrimSpace(out)
 	}
+	return run, tmux, "env -u TMUX " + program + " -u -S '" + socket + "'"
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%s did not happen", what)
+		}
+	}
+}
+
+// TestIntegration_TheViewsSessionTakesItsNewName sets up the view on a tmux
+// server that runs the view of an earlier version, with a bay's window on
+// the right side. The windows and the right side's client stay, and the
+// list starts again. The server is the test's own.
+func TestIntegration_TheViewsSessionTakesItsNewName(t *testing.T) {
+	run, tmux, attach := privateTmux(t)
 	tmux("new-session", "-d", "-s", "labs", "-n", "b1", "-x", "160", "-y", "40", "cat")
 	bay := tmux("display-message", "-p", "-t", "=labs:b1", "#{window_id}")
 	tmux("new-session", "-d", "-s", "_docket-aux", "-n", "record", "cat")
@@ -52,20 +69,19 @@ func TestIntegration_TheViewsSessionTakesItsNewName(t *testing.T) {
 	tmux("link-window", "-s", bay, "-t", "=_docket-aux:")
 	list := "sh -c 'exec cat' docket sidebar"
 	tmux("new-session", "-d", "-s", "_docket", "-n", "view", "-x", "160", "-y", "40", list)
-	tmux("split-window", "-h", "-d", "-t", "=_docket:view", "env -u TMUX "+program+" -S '"+socket+"' attach-session -t '=_docket-aux'")
+	tmux("split-window", "-h", "-d", "-t", "=_docket:view", attach+" attach-session -t '=_docket-aux'")
 	clients := func() string { return tmux("list-clients", "-F", "#{client_pid} #{client_session}") }
-	for end := time.Now().Add(10 * time.Second); clients() == ""; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the right side's client did not start")
-		}
-	}
+	waitFor(t, "the start of the right side's client", func() bool { return clients() != "" })
 	client, _, _ := strings.Cut(clients(), " ")
 	pids := func() []string {
 		return strings.Fields(tmux("list-panes", "-t", "=_docket:view", "-F", "#{pane_pid}"))
 	}
 	before := pids()
 
-	view := &docket.View{Tmux: run, SidebarCommand: list, TmuxCommand: program}
+	for _, table := range []string{"docket-aux", "docket-aux-prefix"} {
+		tmux("bind-key", "-T", table, "x", "display-message", "old")
+	}
+	view := &docket.View{Tmux: run, SidebarCommand: list, TmuxCommand: "tmux"}
 	for range 2 {
 		if err := view.Setup(); err != nil {
 			t.Fatal(err)
@@ -87,5 +103,29 @@ func TestIntegration_TheViewsSessionTakesItsNewName(t *testing.T) {
 	after := pids()
 	if len(before) != 2 || len(after) != 2 || after[0] == before[0] || after[1] != before[1] {
 		t.Errorf("panes before %v, after %v; want a new list and the same right side", before, after)
+	}
+	if keys := tmux("list-keys"); strings.Contains(keys, "docket-aux") {
+		t.Errorf("the old key tables still have keys: %s", keys)
+	}
+}
+
+// TestIntegration_AnOldSessionStaysWhenItsNewNameIsInUse sets up the view
+// where both the old and the new session exist and the new one has no status
+// window. The old session keeps its name and all of its windows' names.
+func TestIntegration_AnOldSessionStaysWhenItsNewNameIsInUse(t *testing.T) {
+	run, tmux, _ := privateTmux(t)
+	tmux("new-session", "-d", "-s", "_docket-aux", "-n", "record", "-x", "160", "-y", "40", "cat")
+	tmux("new-window", "-d", "-t", "=_docket-aux:", "-n", "other", "cat")
+	tmux("new-session", "-d", "-s", "_docket-item", "-n", "b1", "-x", "160", "-y", "40", "cat")
+	view := &docket.View{Tmux: run, SidebarCommand: "sh -c 'exec cat' docket sidebar", TmuxCommand: "tmux"}
+	for range 2 {
+		if err := view.Setup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for session, want := range map[string]string{"_docket-aux": "record\nother", "_docket-item": "b1\nstatus"} {
+		if got := tmux("list-windows", "-t", "="+session, "-F", "#{window_name}"); got != want {
+			t.Errorf("windows of %s: %q, want %q", session, got, want)
+		}
 	}
 }
