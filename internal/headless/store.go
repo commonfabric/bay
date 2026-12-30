@@ -48,6 +48,7 @@ type Record struct {
 	Folder         string     `json:"folder"`
 	OwnerID        string     `json:"owner_session_id,omitempty"`
 	ConversationID string     `json:"conversation_id,omitempty"`
+	Login          string     `json:"login,omitempty"` // the program's login folder, which holds the conversation
 	Continues      string     `json:"continues,omitempty"`
 	State          string     `json:"state"`
 	Created        time.Time  `json:"created"`

@@ -14,6 +14,7 @@ const maxReviewRows = 5
 
 type reviewLine struct {
 	number int
+	about  string // what the list's title line says of the round
 	label  Span
 	age    string
 }
@@ -47,30 +48,44 @@ func (s *Sidebar) setReviews(records []headless.Record, now time.Time) bool {
 	return true
 }
 
-func formatReview(record headless.Record, now time.Time) (reviewLine, bool) {
-	state, style := record.State, ""
-	stamp, prefix, suffix := record.Created, "", ""
-	switch state {
-	case headless.Waiting:
-	case headless.Running:
-		if record.Started != nil {
-			stamp = *record.Started
-		}
-	default:
+// formatReview returns the round's line in the list. ok is false for a round
+// that ended an hour ago or more, which the list leaves out.
+func formatReview(record headless.Record, now time.Time) (line reviewLine, ok bool) {
+	if stamp, _ := roundTime(record); !record.Active() && (stamp.IsZero() || now.Sub(stamp) >= time.Hour) {
+		return reviewLine{}, false
+	}
+	label, age := roundLabel(record, now)
+	about := record.ID() + ", a headless round of " + record.Dock + "/" + record.BayID
+	return reviewLine{number: record.Number, about: about, label: label, age: age}, true
+}
+
+// roundTime returns the time that a round's age counts from, and the word
+// that says which time it is when that is not the start or the end. The
+// time is zero for a round that ended and did not record when.
+func roundTime(record headless.Record) (stamp time.Time, prefix string) {
+	switch {
+	case record.State == headless.Waiting:
+		return record.Created, ""
+	case record.State == headless.Running && record.Started != nil:
+		return *record.Started, ""
+	case record.State == headless.Running:
+		return record.Created, ""
+	case record.Ended != nil:
+		return *record.Ended, ""
+	case record.State == headless.BrokenOff && record.Started != nil:
+		return *record.Started, "started "
+	case record.State == headless.BrokenOff:
+		return record.Created, "created "
+	}
+	return time.Time{}, ""
+}
+
+// roundLabel names a round with its role, model and state, and gives its age.
+func roundLabel(record headless.Record, now time.Time) (label Span, age string) {
+	state, style, suffix := record.State, "", ""
+	stamp, prefix := roundTime(record)
+	if !record.Active() {
 		style, suffix = "dim", " ago"
-		if record.Ended != nil {
-			stamp = *record.Ended
-		} else if state == headless.BrokenOff {
-			prefix = "created "
-			if record.Started != nil {
-				stamp, prefix = *record.Started, "started "
-			}
-		} else {
-			return reviewLine{}, false
-		}
-		if stamp.IsZero() || now.Sub(stamp) >= time.Hour {
-			return reviewLine{}, false
-		}
 		if state == headless.BrokenOff {
 			state = "broken off"
 		}
@@ -86,11 +101,10 @@ func formatReview(record headless.Record, now time.Time) (reviewLine, bool) {
 	if model := record.ModelLabel(); model != "" {
 		role += " " + model
 	}
-	line := reviewLine{number: record.Number, label: Span{id + " " + role + " " + state, style}}
 	if !stamp.IsZero() {
-		line.age = " " + prefix + reviewDuration(max(0, now.Sub(stamp))) + suffix
+		age = " " + prefix + reviewDuration(max(0, now.Sub(stamp))) + suffix
 	}
-	return line, true
+	return Span{id + " " + role + " " + state, style}, age
 }
 
 func reviewDuration(d time.Duration) string {
@@ -106,8 +120,8 @@ func reviewDuration(d time.Duration) string {
 	}
 }
 
-// reviewRows lists the newest reviews across the item's bays.
-func (s *Sidebar) reviewRows(bays []string, depth int) []Row {
+// reviewRows lists the newest reviews across the bays of the named item.
+func (s *Sidebar) reviewRows(item string, bays []string, depth int) []Row {
 	if len(s.reviews) == 0 {
 		return nil
 	}
@@ -118,7 +132,8 @@ func (s *Sidebar) reviewRows(bays []string, depth int) []Row {
 	slices.SortFunc(lines, func(a, b reviewLine) int { return cmp.Compare(b.number, a.number) })
 	var rows []Row
 	for _, line := range lines[:min(len(lines), maxReviewRows)] {
-		rows = append(rows, Row{Depth: depth + 1, review: line})
+		id := fmt.Sprintf("r%d", line.number)
+		rows = append(rows, Row{Name: item + " " + id, Title: line.about, Depth: depth + 1, Round: id, review: line})
 	}
 	if more := len(lines) - maxReviewRows; more > 0 {
 		rows = append(rows, Row{Depth: depth + 1, review: reviewLine{label: Span{fmt.Sprintf("and %d more", more), "dim"}}})

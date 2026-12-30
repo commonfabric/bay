@@ -44,7 +44,7 @@ paused items, by running 'docket promote', 'docket keep' and
 'docket drop'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
 	}
-	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketCheckCmd(), newDocketTellCmd())
+	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketRoundCmd(), newDocketCheckCmd(), newDocketTellCmd())
 	return cmd
 }
 
@@ -148,6 +148,9 @@ func newDocketView() (*docket.View, error) {
 		BayKeys: viewBayKeys(),
 		StatusCommand: func(item string) string {
 			return shellQuote(self) + " docket status " + shellQuote(item)
+		},
+		RoundCommand: func(item, round string) string {
+			return shellQuote(self) + configShellArgs() + " docket round " + shellQuote(round) + " --item " + shellQuote(item)
 		},
 		StartDesk: func() error {
 			out, err := exec.Command("docket", "desk", "--no-switch").CombinedOutput()

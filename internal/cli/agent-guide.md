@@ -1260,6 +1260,13 @@ front (`docket hold --item`) or a date (`docket hold --until`); the count
 starts again when it ends. The view reads the agents' transcripts for this
 and keeps what it found in `docket-activity.json` in bay's data folder.
 
+#### `bay docket round <number>`
+
+Print the page of a headless round: its result and commits once it has ended,
+its brief, and what its agent wrote and did, with the last lines of each
+command's output. Use it to see how far a running round is. In a terminal the
+page stays open and follows the round.
+
 #### `bay docket status <item> [--closing]`
 
 With `--closing`, print what closing the item would ignore: its open
@@ -1769,8 +1776,14 @@ and name of the earlier one; giving any of those is an error. An implement
 round starts from the bay's HEAD when that holds the earlier round's
 commits, and otherwise from the earlier round's last commit. Uncommitted
 changes in the earlier clone are not carried over. Rounds that are running
-or `broken-off`, and Claude rounds, cannot be continued.
-`wait`, `show`, `ls`, `stop`, `bring-back`, and `remove-clone` are reserved program names under
+or `broken-off`, and Claude rounds, cannot be continued. The new round runs
+under the login that has the conversation. `--continue` refuses while the
+conversation is open in a pane of the bay.
+`open <number>` opens a finished Codex round's conversation in a new pane of
+its bay, for the person to go on with. Codex works there in the bay's folder,
+not in the round's clone, and with the permissions of any Codex pane. To give
+a round more work yourself, use `--continue`.
+`wait`, `show`, `ls`, `stop`, `open`, `bring-back`, and `remove-clone` are reserved program names under
 `bay agent`. Profiles with those names must be renamed before they
 can be launched with `bay agent`.
 
@@ -1865,6 +1878,7 @@ records. States are `waiting`, `running`, `done`, `failed`, and
   "folder": "16777233-42",
   "owner_session_id": "owner-uuid",
   "conversation_id": "codex-uuid",
+  "login": "/home/me/.codex",
   "state": "done",
   "created": "2026-12-01T20:00:00Z",
   "started": "2026-12-01T20:00:01Z",
@@ -1886,6 +1900,8 @@ records. States are `waiting`, `running`, `done`, `failed`, and
 }
 ```
 
+`login` is the folder of the login that has the round's conversation.
+Records made before bay kept it leave it out.
 The fields from `base_commit` through `clone` are present in implement
 records. A detached starting HEAD gives an empty `base_branch`. Bay
 adds `result_commit`, `head_on_branch`, `head_after`, `stray_commits`,

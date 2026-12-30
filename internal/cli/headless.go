@@ -103,6 +103,15 @@ func addHeadlessCommands(cmd *cobra.Command) {
 			if record, err = reviewStore().Continuation(id, record); err != nil {
 				return err
 			}
+			m, err := eng.LoadManifest()
+			if err != nil {
+				return err
+			}
+			if pane, err := eng.ConversationPane(m.FindDock(dock), bay, record.ConversationID); err != nil {
+				return err
+			} else if pane != nil {
+				return fmt.Errorf("the conversation of round %s is open in the pane %s of this bay; give the work to the agent there, or close the pane", id, pane.Name)
+			}
 			return start()
 		}
 		round, err := roundAgent(eng, bay, !cmd.Flags().Changed("bay"), role, model, args)
@@ -129,7 +138,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		return start()
 	}
 
-	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newBringBackCmd(), newRemoveCloneCmd())
+	cmd.AddCommand(newReviewWaitCmd(), newReviewShowCmd(), newReviewListCmd(), newReviewStopCmd(), newRoundOpenCmd(), newBringBackCmd(), newRemoveCloneCmd())
 }
 
 // roundAgent returns the agent that does a round: the one named, or else
@@ -282,7 +291,7 @@ func reviewStore() headless.Store { return headless.NewStore(bayPaths().Manifest
 
 func reservedReviewProgram(name string) bool {
 	switch name {
-	case "wait", "show", "ls", "stop", "bring-back", "remove-clone":
+	case "wait", "show", "ls", "stop", "open", "bring-back", "remove-clone":
 		return true
 	}
 	return false

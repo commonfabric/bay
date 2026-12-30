@@ -325,48 +325,11 @@ func runStatus(name string, closing bool) error {
 	draw := func() {
 		width, height := size()
 		lines, cursor := view.Render(width, height)
-		var b strings.Builder
-		b.WriteString("\x1b[H")
-		for k, line := range lines {
-			text := line.String()
-			pad := strings.Repeat(" ", max(0, width-docket.TextWidth(text)))
-			switch {
-			case k == cursor:
-				b.WriteString("\x1b[7m" + text + pad + "\x1b[0m")
-			case line.Bar:
-				b.WriteString(barStyle)
-				for _, span := range line.Spans {
-					b.WriteString(barSpan(span))
-				}
-				b.WriteString(pad + "\x1b[0m")
-			default:
-				b.WriteString(styled(line))
-			}
-			b.WriteString("\x1b[K")
-			if k < len(lines)-1 {
-				b.WriteString("\r\n")
-			}
-		}
-		if out := b.String(); out != last {
+		if out := pageScreen(lines, cursor, width); out != last {
 			last = out
 			fmt.Print(out)
 		}
 	}
-	// toList sends keys to the view's list. Outside the view there is no
-	// list, and the keys that need one say so.
-	toList := func(keys ...[]string) bool {
-		dv, err := newDocketView()
-		if err != nil {
-			return false
-		}
-		for _, k := range keys {
-			if _, err := realTmux(append([]string{"send-keys", "-t", dv.ListTarget()}, k...)...); err != nil {
-				return false
-			}
-		}
-		return true
-	}
-
 	// toListPane moves the keyboard to the view's list.
 	toListPane := func() bool {
 		dv, err := newDocketView()
@@ -469,6 +432,49 @@ func runStatus(name string, closing bool) error {
 		}
 		draw()
 	}
+}
+
+// pageScreen returns the terminal codes that draw the lines of a page, at
+// most width columns each, with the line at cursor in reverse.
+func pageScreen(lines []docket.Line, cursor, width int) string {
+	var b strings.Builder
+	b.WriteString("\x1b[H")
+	for k, line := range lines {
+		text := line.String()
+		pad := strings.Repeat(" ", max(0, width-docket.TextWidth(text)))
+		switch {
+		case k == cursor:
+			b.WriteString("\x1b[7m" + text + pad + "\x1b[0m")
+		case line.Bar:
+			b.WriteString(barStyle)
+			for _, span := range line.Spans {
+				b.WriteString(barSpan(span))
+			}
+			b.WriteString(pad + "\x1b[0m")
+		default:
+			b.WriteString(styled(line))
+		}
+		b.WriteString("\x1b[K")
+		if k < len(lines)-1 {
+			b.WriteString("\r\n")
+		}
+	}
+	return b.String()
+}
+
+// toList sends keys to the docket view's list, and reports whether it
+// could. Outside the view there is no list.
+func toList(keys ...[]string) bool {
+	dv, err := newDocketView()
+	if err != nil {
+		return false
+	}
+	for _, k := range keys {
+		if _, err := realTmux(append([]string{"send-keys", "-t", dv.ListTarget()}, k...)...); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // inDocketView reports whether this program's pane is one the docket

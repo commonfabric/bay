@@ -44,6 +44,10 @@ bay recover        # rebuild docks/bays/surfaces after a reboot
   as the round's and inspect it before running Git there. Hooks and
   configuration written during a round can run code on later Git commands.
 
+  The docket view lists each item's recent rounds. Select one to read it
+  while it runs. `bay agent open r12` opens a finished Codex round's
+  conversation in a pane, so that you can go on with it.
+
   Name `claude` in place of `codex` to run a read-only review with Claude
   Code, which gets only its Read, Grep and Glob tools.
 - **Attention signaling** — bay highlights a bay's tmux tab when its agent needs permission or finishes a turn; `Option+r` jumps to the next one waiting.

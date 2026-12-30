@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/commonfabric/bay/internal/headless"
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
@@ -65,10 +66,23 @@ type Row struct {
 	Hidden    int      // on the "+N more" row, how many reminders are past the first MaxReminders
 	Label     string   // a bay's row: the name it shows for the bay
 	Load      AreaLoad // on an area: its front goals, ideas and paused items, and how many are due for review
+	Round     string   // set on a headless round's row: its number, such as r12
 	review    reviewLine
 }
 
-func (r Row) selectable() bool { return r.review.label.Text == "" }
+// selectable reports whether the cursor can be on the row. The row that says
+// how many more rounds there are is the one it passes over.
+func (r Row) selectable() bool { return r.Round != "" || r.review.label.Text == "" }
+
+// ofItem reports whether the row is an item's own row, and not one for a bay
+// or a headless round of the item.
+func (r Row) ofItem() bool { return r.Bay == "" && r.Round == "" && r.selectable() }
+
+// roundRowNamed reports whether name is that of a headless round's row.
+func roundRowNamed(name string) bool {
+	_, id, ok := strings.Cut(name, " ")
+	return ok && headless.IsRoundID(id)
+}
 
 // Sidebar is the state of the list: which items are shown, and where the
 // cursor is. It has no terminal or tmux dependency.
@@ -291,6 +305,10 @@ func (s *Sidebar) mark(pending, key string) Action {
 		name := s.Current().Name
 		if pending == "M" && s.showing != "" {
 			name = s.showing
+		}
+		if roundRowNamed(name) {
+			s.notice = roundRowNotice
+			return None
 		}
 		// Setting a mark on the row that has it takes the mark off.
 		if s.marks[key] == name {
@@ -568,7 +586,7 @@ func (s *Sidebar) rebuild() {
 			tree[k].Remind, tree[k].Wait = r.Level(s.remindAt), WaitText(s.remindAt.Sub(r.Since))
 		}
 	}
-	rows = append(rows, s.reviewRows(root.BayRefs(), 0)...)
+	rows = append(rows, s.reviewRows(DeskRow, root.BayRefs(), 0)...)
 	split := s.hotPlace(tree)
 	rows = append(rows, tree[:split]...)
 	rows = append(rows, hot...)
@@ -641,12 +659,12 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				}
 				var reviews []Row
 				if withReviews {
-					reviews = s.reviewRows(bays, depth)
+					reviews = s.reviewRows(item.Name, bays, depth)
 				}
 				row.Folded = s.folded[item.Name] && s.filter == ""
 				if row.Folded {
 					for _, r := range below {
-						if !r.Area && r.Bay == "" && r.selectable() {
+						if !r.Area && r.ofItem() {
 							row.Inside++
 						}
 					}
@@ -679,7 +697,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 					out = append(out, s.bayRows(item, depth)...)
 				}
 				if withReviews {
-					out = append(out, s.reviewRows(bays, depth)...)
+					out = append(out, s.reviewRows(item.Name, bays, depth)...)
 				}
 				if item.Status == "open" || stand.Mark == MarkNeedsYou {
 					tally.Add(stand)
@@ -1038,7 +1056,7 @@ func (s *Sidebar) listsBays(k int) bool {
 // bays, and reports whether there was one.
 func (s *Sidebar) moveToItem(delta int) bool {
 	for k := s.cursor + delta; k >= 0 && k < len(s.rows); k += delta {
-		if s.rows[k].selectable() && !s.rows[k].Area && !s.listsBays(k) {
+		if s.rows[k].selectable() && s.rows[k].Round == "" && !s.rows[k].Area && !s.listsBays(k) {
 			s.cursor = k
 			return true
 		}
@@ -1159,7 +1177,7 @@ func (s *Sidebar) toParent() Action {
 	name, _, _ := strings.Cut(row.Name, " ")
 	parent := DeskRow
 	switch item := s.items[name]; {
-	case row.Bay != "" && !row.HotRow:
+	case (row.Bay != "" || row.Round != "") && !row.HotRow:
 		parent = name
 	case item.Parent != nil && *item.Parent != "" && *item.Parent != RootItem:
 		parent = *item.Parent
@@ -1204,6 +1222,10 @@ func (s *Sidebar) bayRowWaits(k int) bool {
 	}
 	return false
 }
+
+// roundRowNotice says why a key that acts on an item does nothing on a
+// headless round's row.
+const roundRowNotice = "this row is a headless round; - goes to its item"
 
 // JumpRows is how many rows J and K move the cursor.
 const JumpRows = 10
@@ -1371,6 +1393,10 @@ func (s *Sidebar) key(key string) Action {
 			s.notice = "this row is the hotlist's own; it has no item"
 			return None
 		}
+	}
+	if s.Current().Round != "" && slices.Contains([]string{" ", "x", "X", "S", "C", ">", "<", "R", "N", "m", "*", "d", "o", "[", "]", "s"}, key) {
+		s.notice = roundRowNotice
+		return None
 	}
 	switch key {
 	case "j", "down":
@@ -1972,9 +1998,9 @@ func (s *Sidebar) stepSibling(dir int) Action {
 		s.notice = "the desk has no siblings"
 		return None
 	}
-	if row.Bay != "" {
+	if row.Bay != "" || row.Round != "" {
 		item, _, _ := strings.Cut(row.Name, " ")
-		if k := s.cursor + dir; k >= 0 && k < len(s.rows) && s.rows[k].Bay != "" && strings.HasPrefix(s.rows[k].Name, item+" ") {
+		if k := s.cursor + dir; k >= 0 && k < len(s.rows) && (s.rows[k].Bay != "") == (row.Bay != "") && (s.rows[k].Round != "") == (row.Round != "") && strings.HasPrefix(s.rows[k].Name, item+" ") {
 			s.cursor = k
 			return Show
 		}
@@ -1995,7 +2021,7 @@ func (s *Sidebar) stepSibling(dir int) Action {
 		if !inner && (r.HotRow || r.More) {
 			continue
 		}
-		if r.Depth == row.Depth && r.Bay == "" {
+		if r.Depth == row.Depth && r.ofItem() {
 			s.cursor = k
 			return Show
 		}
@@ -2017,7 +2043,7 @@ func (s *Sidebar) parentLabel() string {
 		if r.Desk || r.inSection() {
 			break
 		}
-		if r.selectable() && r.Depth < row.Depth && r.Bay == "" {
+		if r.Depth < row.Depth && r.ofItem() {
 			return "under " + r.Name
 		}
 	}
@@ -2289,7 +2315,10 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 		}
 		// A row's marks are drawn at its end, and the rest of the row is
 		// shortened to leave room for them.
-		spans, marks := highlight(rowSpans(row), s.found()), s.marksOf(row.Name)
+		spans, marks := rowSpans(row), s.marksOf(row.Name)
+		if row.Round == "" {
+			spans = highlight(spans, s.found())
+		}
 		if marks != "" {
 			spans = append(clipSpans(spans, width-TextWidth(marks)-1), Span{" " + marks, "key"})
 		}
@@ -2615,7 +2644,7 @@ func headSpans(r Row) []Span {
 
 func baseSpans(r Row) []Span {
 	indent := strings.Repeat("  ", r.Depth)
-	if !r.selectable() {
+	if r.review.label.Text != "" {
 		return []Span{{indent + r.review.label.Text, r.review.label.Style}, {r.review.age, "dim"}}
 	}
 	var marks []Span

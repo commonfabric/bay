@@ -110,7 +110,7 @@ func (r Row) inSection() bool { return r.HotHead || r.HotRow || r.More }
 // topRow reports whether a row is the row of an item or area at the top of
 // the tree.
 func (r Row) topRow() bool {
-	return r.Depth == 0 && r.Bay == "" && r.selectable() && !r.Desk && !r.inSection()
+	return r.Depth == 0 && r.ofItem() && !r.Desk && !r.inSection()
 }
 
 // hotLives reports whether a hotlist row can still be drawn: its item is
@@ -455,7 +455,7 @@ func (s *Sidebar) reorder(down bool) Action {
 		if r.inSection() {
 			continue
 		}
-		if r.Depth == row.Depth && r.Bay == "" {
+		if r.Depth == row.Depth && r.ofItem() {
 			s.sibling = SiblingMove{Item: row.Name, Sibling: r.Name, After: down}
 			return MoveSibling
 		}

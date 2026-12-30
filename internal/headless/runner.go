@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/commonfabric/bay/internal/config"
 	"github.com/commonfabric/bay/internal/detach"
 )
 
@@ -84,6 +85,9 @@ func (s Store) Start(record Record, brief []byte, executable string) (string, er
 		return "", err
 	}
 	record.Number, record.Folder = number, key
+	if record.Login == "" {
+		record.Login = config.ProgramFolder(record.Program, os.Getenv)
+	}
 	record.Created = time.Now().UTC()
 	reviewFiles(dir, &record)
 	if err := record.writeBrief(brief); err != nil {
@@ -240,6 +244,12 @@ func runRound(dir string, r *Record) error {
 	}
 	cmd := exec.Command(r.Program, args...)
 	cmd.Dir, cmd.Env = r.programDir(), adapter.env(programEnv(r.Role))
+	if r.Continues != "" && r.Login != "" {
+		// The conversation is found only under the login that has it.
+		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(entry string) bool {
+			return strings.HasPrefix(entry, "CODEX_HOME=")
+		}), "CODEX_HOME="+r.Login)
+	}
 	if r.Role == Implement {
 		cmd.Env = append(slices.DeleteFunc(cmd.Env, func(entry string) bool {
 			return strings.HasPrefix(entry, "TMPDIR=")

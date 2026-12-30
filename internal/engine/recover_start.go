@@ -18,6 +18,8 @@ import (
 const (
 	// FromList: the list of what ran in each pane names the conversation.
 	FromList = "list"
+	// FromRecord: bay's record of the pane names the conversation.
+	FromRecord = "record"
 	// FromLatest: no conversation is known; the agent's resume_args resume
 	// its latest conversation in the folder.
 	FromLatest = "latest"
@@ -39,7 +41,7 @@ type Start struct {
 	// Working reports that the conversation was working on a turn when
 	// the list was made.
 	Working bool
-	From    string // FromList or FromLatest
+	From    string // FromList, FromRecord or FromLatest
 	Command string // what is typed into the pane
 }
 
@@ -77,6 +79,10 @@ func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, w
 			return &resumeTarget{a.Program, a.Login, a.Conversation, a.Working, FromList, a.Folder}
 		}
 		warn(fmt.Sprintf("%s/%s:%s: the file of conversation %s is gone (%s); it is not resumed", dock, bay.ID, s.Name, a.Conversation, a.File))
+		return nil
+	}
+	if c := s.Conversation; c != nil && c.ID != "" && programAgents[c.Program] != "" {
+		return &resumeTarget{program: c.Program, login: c.Login, id: c.ID, from: FromRecord}
 	}
 	return nil
 }
