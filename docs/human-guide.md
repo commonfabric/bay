@@ -1981,6 +1981,7 @@ bay docket status <item>                    # show an item's status page in any 
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 bay docket unattended                       # list the front items that nobody moves
+bay docket running                          # list what runs now, with its item
 bay docket priority <item>                  # show an item's level, place and share of the machine
 ```
 
@@ -2473,6 +2474,14 @@ transcripts of every Claude login (`~/.claude`, `~/.claude2` and so on). It
 keeps its reports in `docket-check/` in bay's data directory, and a bay whose
 session and entries are unchanged is not asked again. `--show` prints the kept
 reports without checking, and `--force` checks again.
+
+`bay docket running` lists every agent session in a tmux pane and every
+headless round that runs or waits for its turn: its docket item, its tab, its
+program, its login, the computer it runs on, its state, and how long it has
+had that state. The state is what Claude says of its session: `busy`, `idle`,
+`waiting` for a person, or `shell`, which is idle while a command it started
+runs. Codex and Antigravity do not say it, so their state is `running`, with
+no time. What has no item comes last. `--json` prints an array.
 
 `bay docket unattended` lists the front items that nobody moves next, and how
 long nothing has happened on each. An item is not listed while an agent works
