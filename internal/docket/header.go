@@ -1,15 +1,18 @@
 package docket
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/commonfabric/bay/internal/tmux"
 )
 
-// TabFacts is what the header shows about the worktree of the tab shown.
+// TabFacts is what the header shows about a tab.
 type TabFacts struct {
+	Name   string // the bay's name, or "" when it has none
 	Branch string
 	PR     string // the PR's number, or ""
 }
@@ -180,17 +183,15 @@ func (h Header) Format(width int) string {
 	return b.String()
 }
 
-// TabNames names the item's bays as its tabs, in the order of BayRefs. The
-// primary bay has the name of its dock, which is that of its repository,
-// and any other bay has its role. A later tab whose name is taken gets a
-// number: labs-2.
-func (i Item) TabNames() []string {
+// tabNames names the item's bays as its tabs, in the order of BayRefs. A tab
+// has its bay's own name, which says what the work in it is. A bay without
+// a name has its role in the item, or else the name of its repository. A
+// later tab whose name is taken gets a number: labs-2.
+func tabNames(i Item, facts map[string]TabFacts) []string {
 	var names []string
 	for _, ref := range i.BayRefs() {
-		name := i.Roles[ref]
-		if name == "" {
-			name, _, _ = strings.Cut(ref, "/")
-		}
+		dock, _, _ := strings.Cut(ref, "/")
+		name := cmp.Or(facts[ref].Name, i.Roles[ref], dock)
 		unique := name
 		for n := 2; slices.Contains(names, unique); n++ {
 			unique = fmt.Sprintf("%s-%d", name, n)
@@ -287,15 +288,40 @@ func (s *Sidebar) Header(tab string, facts map[string]TabFacts) Header {
 		return Header{}
 	}
 	h := Header{Item: item.Name}
-	names, stands := item.TabNames(), s.Facts()
+	names, stands := tabNames(item, facts), s.Facts()
 	for k, ref := range item.BayRefs() {
 		waits := item.Status == "open" && !s.missing[ref] && StandBay(item, ref, stands).Mark == MarkNeedsYou
 		h.Tabs = append(h.Tabs, HeaderTab{Name: names[k], Shown: ref == tab, Waits: waits})
 		if ref == tab {
 			h.Branch, h.PR = facts[ref].Branch, facts[ref].PR
+			// A branch that the tab is named after is not said twice.
+			if h.Branch == names[k] {
+				h.Branch = ""
+			}
 		}
 	}
 	return h
+}
+
+// HeaderFor is the header for a row that the right side is about to show.
+func (s *Sidebar) HeaderFor(row Row, tab string, facts map[string]TabFacts) Header {
+	was := s.showing
+	s.showing = row.Name
+	defer func() { s.showing = was }()
+	return s.Header(tab, facts)
+}
+
+// WithoutBay is the items with the bay taken off the item that has it.
+func WithoutBay(items map[string]Item, ref string) map[string]Item {
+	for name, item := range items {
+		if !slices.Contains(item.BayRefs(), ref) {
+			continue
+		}
+		items = maps.Clone(items)
+		item.Sites = slices.DeleteFunc(slices.Clone(item.Sites), func(site Site) bool { return site.Kind == "bay" && site.Ref == ref })
+		items[name] = item
+	}
+	return items
 }
 
 // chooseTab makes the bay that a row's name gives the tab that its item

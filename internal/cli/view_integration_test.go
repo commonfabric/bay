@@ -238,3 +238,92 @@ func TestIntegration_TheHeaderShowsTabsAndTakesAClick(t *testing.T) {
 		t.Errorf("the list got %q, want TbTaTb", keys)
 	}
 }
+
+// TestIntegration_AMoveTakesTwoTmuxCommands shows bays' windows and a status
+// page, counts the calls of tmux, and compares the outcome with that of the
+// longer way, which a part of the view that is missing makes the view take.
+func TestIntegration_AMoveTakesTwoTmuxCommands(t *testing.T) {
+	run, tmux, attach := privateTmux(t)
+	tmux("new-session", "-d", "-s", "labs", "-n", "home", "-x", "120", "-y", "20", "cat")
+	windows := map[string]string{}
+	for _, name := range []string{"b1", "b2"} {
+		windows["labs/"+name] = tmux("new-window", "-d", "-P", "-F", "#{window_id}", "-t", "=labs:", "-n", name, "cat")
+	}
+	view := &docket.View{
+		Tmux: run, SidebarCommand: "sh -c 'exec cat' docket sidebar", TmuxCommand: "tmux -u",
+		BayWindow:     func(ref string) (string, bool) { id, ok := windows[ref]; return id, ok },
+		BayDir:        func(ref string) (string, bool) { return "/tmp/" + ref + ";", true },
+		StatusCommand: func(item string) string { return "echo page of " + item + "; exec cat" },
+		HeaderFor: func(row docket.Row, tab string) docket.Header {
+			return docket.Header{Item: row.Name, Tabs: []docket.HeaderTab{{Name: "tab " + tab, Shown: true}}}
+		},
+	}
+	if err := view.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	tmux("new-session", "-d", "-s", "terminal", "-x", "120", "-y", "20", attach+" attach-session -t =_docket")
+	waitFor(t, "the start of both clients", func() bool {
+		return len(strings.Fields(tmux("list-clients", "-F", "#{client_pid}"))) == 2
+	})
+	calls := 0
+	view.Tmux = func(args ...string) (string, error) { calls++; return run(args...) }
+	show := func(what string, row docket.Row, window string, quick bool) {
+		t.Helper()
+		calls = 0
+		if note, err := view.Show(row, false); err != nil || note != "" {
+			t.Fatalf("%s: %q %v", what, note, err)
+		}
+		if quick != (calls == 2) {
+			t.Errorf("%s took %d calls of tmux", what, calls)
+		}
+		status := tmux("display-message", "-p", "-t", "=_docket-item:status", "#{window_id}")
+		if window == "" {
+			window = status
+		}
+		for _, line := range strings.Split(tmux("list-windows", "-t", "=_docket-item:", "-F", "#{window_id} #{window_active}"), "\n") {
+			id, active, _ := strings.Cut(line, " ")
+			if (id == window) != (active == "1") || (id != window && id != status) {
+				t.Errorf("%s: the right side has window %s, shown %s; want %s shown", what, id, active, window)
+			}
+		}
+		if quick {
+			if got := tmux("show-options", "-qv", "-t", "=_docket-item:", "status-format[0]"); !strings.Contains(got, row.Name) || !strings.Contains(got, "tab "+view.Tab()) {
+				t.Errorf("%s: the header is %q", what, got)
+			}
+		}
+		dir := ""
+		if tab := view.Tab(); tab != "" {
+			dir = "/tmp/" + tab + ";"
+		}
+		if got := tmux("show-options", "-gqv", "@docket-bay-dir"); got != dir {
+			t.Errorf("%s: the folder is %q, want %q", what, got, dir)
+		}
+	}
+	one, two := docket.Row{Name: "one", Bays: []string{"labs/b1"}}, docket.Row{Name: "two", Bays: []string{"labs/b2"}}
+	show("the first bay", one, windows["labs/b1"], true)
+	tmux("set-option", "-w", "-t", windows["labs/b2"], "@bay-waiting", "1")
+	tmux("set-option", "-p", "-t", windows["labs/b2"], "@bay-waiting", "1")
+	show("another bay", two, windows["labs/b2"], true)
+	for _, scope := range []string{"-wqv", "-pqv"} {
+		if got := tmux("show-options", scope, "-t", windows["labs/b2"], "@bay-waiting"); got != "" {
+			t.Errorf("the window shown still has the mark %q", got)
+		}
+	}
+	show("the same bay again", two, windows["labs/b2"], true)
+	show("an item with no bay", docket.Row{Name: "three"}, "", true)
+	waitFor(t, "the page", func() bool {
+		return strings.Contains(tmux("capture-pane", "-p", "-t", "=_docket-item:status"), "page of three")
+	})
+	// Without its status window the view is repaired first.
+	tmux("kill-window", "-t", "=_docket-item:status")
+	show("a bay, with no status window", one, windows["labs/b1"], false)
+	show("a bay after the repair", two, windows["labs/b2"], true)
+	// A window that only the view holds stays in it, and keeps running.
+	tmux("unlink-window", "-t", "=labs:"+windows["labs/b2"])
+	if note, err := view.Show(one, false); err != nil || !strings.Contains(note, "held only by the view") {
+		t.Errorf("leaving a window that only the view holds: %q %v", note, err)
+	}
+	if got := tmux("list-windows", "-t", "=_docket-item:", "-F", "#{window_id}"); !strings.Contains(got, windows["labs/b2"]) {
+		t.Errorf("the window is gone: %s", got)
+	}
+}

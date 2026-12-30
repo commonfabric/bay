@@ -78,6 +78,9 @@ type View struct {
 	// BayDir returns the folder of a bay given as "dock/bay", and false
 	// when the bay is unknown.
 	BayDir func(ref string) (string, bool)
+	// HeaderFor, if set, returns the header for a row that is about to be
+	// shown. tab is the bay whose window is shown, or "" for a status page.
+	HeaderFor func(row Row, tab string) Header
 	// BayKeys are bay's own tmux keys. The view binds them again so that
 	// they act on the bay shown on the right.
 	BayKeys []BayKey
@@ -683,13 +686,15 @@ func headerClick(list string) string {
 
 // setBayDir records the folder of the bay shown on the right, or clears
 // it when the right side shows no bay.
-func (v *View) setBayDir(dir string) {
-	args := []string{"set-option", "-g", dirOption, dir}
+func (v *View) setBayDir(dir string) { _, _ = v.Tmux(joinCommands([][]string{bayDirCommand(dir)})...) }
+
+// bayDirCommand is the tmux command of setBayDir.
+func bayDirCommand(dir string) []string {
 	// The keys' commands quote the folder.
 	if dir == "" || strings.ContainsAny(dir, "'\"\\$`") {
-		args = []string{"set-option", "-gu", dirOption}
+		return []string{"set-option", "-gu", dirOption}
 	}
-	_, _ = v.Tmux(args...)
+	return []string{"set-option", "-g", dirOption, dir}
 }
 
 // The key tables that read the mark after Option-' and Option-M.
@@ -1014,6 +1019,13 @@ func (v *View) ShowPage(row Row, command string) error {
 // show makes the right side show the row. When it returns an error the
 // right side still shows what it showed before.
 func (v *View) show(row Row, focus bool, command string) (note string, err error) {
+	p, quick := v.placementOf(row, command)
+	if quick {
+		if window, ok := v.quickShow(row, p, focus); ok {
+			v.last, v.window, v.tab = display{row, command, v.Page}, window, p.tab
+			return "", nil
+		}
+	}
 	if started, err := v.ensureItemSession(); err != nil {
 		return "", err
 	} else if started {
@@ -1107,6 +1119,34 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 		}
 	}
 	return note, nil
+}
+
+// placementOf says what quickShow has to show for a row, or false when the
+// row needs the steps of show: the desk, whose window may have to be
+// started, and a bay that has no window.
+func (v *View) placementOf(row Row, command string) (p placement, ok bool) {
+	if row.Round != "" && command == "" {
+		command = v.RoundCommand(row.Round, row.BayRow)
+	}
+	switch {
+	case command != "":
+		return placement{command: command}, true
+	case v.Page || row.Area || (!row.Desk && len(row.Bays) == 0):
+		name, _, _ := strings.Cut(row.Name, " ")
+		return placement{command: v.StatusCommand(name)}, name != ""
+	case row.Desk:
+		return p, false
+	}
+	id, ok := v.BayWindow(row.Bays[0])
+	if !ok {
+		return p, false
+	}
+	p.window, p.tab = id, row.Bays[0]
+	p.dock, _, _ = strings.Cut(p.tab, "/")
+	if v.BayDir != nil {
+		p.dir, _ = v.BayDir(p.tab)
+	}
+	return p, true
 }
 
 // Restore shows again what the right side was last made to show, when the

@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -17,6 +19,9 @@ import (
 type serverGuard struct {
 	host       panes.Host
 	dataFolder string
+
+	// holds is how long a check that passed holds; 0 means guardHolds.
+	holds time.Duration
 
 	mu      sync.Mutex
 	passed  bool
@@ -33,10 +38,29 @@ func (g *serverGuard) check() error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.passed && time.Since(g.checked) < guardHolds {
+	if g.passed && time.Since(g.checked) < cmp.Or(g.holds, guardHolds) {
 		return nil
 	}
 	g.passed = false
+	if err := g.ask(); err != nil {
+		return err
+	}
+	g.passed, g.checked = true, time.Now()
+	return nil
+}
+
+// refresh asks again without making a change wait for the answer. A check
+// that no longer passes refuses the next change.
+func (g *serverGuard) refresh() {
+	at := time.Now()
+	err := g.ask()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.passed, g.checked = err == nil, at
+}
+
+// ask is the check.
+func (g *serverGuard) ask() error {
 	// Without a tmux program there is no server that a command can change.
 	if err := monitor.CheckServer(g.host, g.dataFolder); err != nil && !errors.Is(err, exec.ErrNotFound) {
 		var other *monitor.OtherOwnerError
@@ -45,13 +69,19 @@ func (g *serverGuard) check() error {
 		}
 		return fmt.Errorf("tmux is not changed while it is not known whose bays its server has: %w", err)
 	}
-	g.passed, g.checked = true, time.Now()
 	return nil
 }
 
+// serverGuards has the guard of this process for each tmux server and data
+// folder that checkServer was asked about.
+var serverGuards sync.Map
+
 // checkServer is the check of a command that changes tmux by itself.
 func checkServer() error {
-	return (&serverGuard{host: newHost(), dataFolder: bayPaths().DataDir}).check()
+	folder := bayPaths().DataDir
+	about := [...]string{folder, os.Getenv("TMUX"), os.Getenv("TMUX_TMPDIR"), os.Getenv("PATH")}
+	guard, _ := serverGuards.LoadOrStore(about, &serverGuard{host: newHost(), dataFolder: folder})
+	return guard.(*serverGuard).check()
 }
 
 // guardedHost is a pane layer whose methods that change groups, tabs or

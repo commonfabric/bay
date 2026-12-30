@@ -655,7 +655,7 @@ git still has a record of it, and `--force` closes it. If the folder was moved, 
 `git worktree repair <new path>` there.
 
 `--tap` holds the close until a second identical invocation within
-1.5 s — it backs the Option+Shift+W keybinding for human users. A
+4 s — it backs the Option+Shift+W keybinding for human users. A
 worktree is closed that way only when it would lose nothing; otherwise the
 first invocation opens a tmux popup that asks as `bay close` does at a
 terminal. Agents should pass `--force` alone, never `--tap`.
@@ -1600,7 +1600,7 @@ surface. Two protections may apply (both skipped by `--force`):
 
 - **Last surface in bay, non-interactive invocation**: requires
   a second close attempt for the same bay while a tmux status
-  message is still displayed (~1.5 seconds; the message duration *is*
+  message is still displayed (~4 seconds; the message duration *is*
   the deadline). The first attempt flashes the message and exits 0
   without closing. Designed to keep a stray `Option+w` from collapsing
   a bay's only pane. Interactive command-line closes proceed on

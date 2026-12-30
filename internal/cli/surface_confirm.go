@@ -11,10 +11,9 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
-// closeConfirmWindow is the second-tap deadline. Short enough that two
-// presses read as deliberate (Claude Code's ctrl-D-twice timing), long
-// enough to forgive a moment of hesitation.
-const closeConfirmWindow = 1500 * time.Millisecond
+// closeConfirmWindow is the second-tap deadline, and how long the message
+// that asks for the second tap is shown: long enough to read it and decide.
+const closeConfirmWindow = 4 * time.Second
 
 // shouldConfirmLastSurfaceClose scopes the double-tap guard to non-interactive
 // invocations, which covers tmux run-shell keybindings such as Option+w.

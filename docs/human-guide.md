@@ -772,7 +772,7 @@ invocation, such as the `Option+w` keybinding, requires a second close
 attempt to keep a stray keypress from tearing down the visible pane.
 The first attempt flashes a status-line message ("press again to close
 last surface in …") and leaves the surface intact; the message stays
-on screen for exactly as long as the second tap is accepted, so when it
+on screen for as long as the second tap is accepted, 4 seconds, so when it
 disappears the confirmation window has expired. A second `Option+w`
 while the message is still up proceeds normally. Interactive
 command-line invocations close the last surface on the first command.
@@ -2181,15 +2181,17 @@ session:
   item's name, then a tab for each of its bays, the primary bay first, and
   at the right end the branch and PR of the bay shown:
 
-      collection-naming  labs  review ▶          fix-names  #494
+      collection-naming  fix-names  review-names ▶        #494
 
-  A primary bay's tab has the name of its dock, and any other bay's tab has
-  the bay's role. The tab shown has a lighter background. While the right
+  A tab has its bay's name, which bay takes from the branch unless you give
+  one. A bay with no name has its role in the item, or else the name of its
+  repository. The branch is shown when it is not the tab's name. The tab shown has a lighter background. While the right
   side shows a status page, no tab has it. `▶` marks a tab in which an agent
   waits for you. A click on a tab shows it, and `Option+h` and `Option+l` go to
   the previous and the next tab. When the tab shown closes, as with
   `Option+W`, the right side shows the tab after it, or the one before it
-  when it was the last. When the row is too narrow, the
+  when it was the last. With `Option+W` it does so when the close begins; a
+  tab that is kept after all is shown again. When the row is too narrow, the
   branch goes first, then the names of the other tabs are cut short, and
   then `‹` and `›` say that there are more tabs on that side. The header is
   brought up to date every two seconds.

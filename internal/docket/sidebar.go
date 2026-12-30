@@ -944,6 +944,8 @@ const (
 	// ShowTab asks the caller to show the current row's window in place of
 	// its status page. The keyboard stays where it is.
 	ShowTab
+	// TabClosing asks the caller to read which tab Option-W is closing.
+	TabClosing
 	// StatusOf asks the caller to show the current row's status page in place
 	// of its window.
 	StatusOf
@@ -1254,6 +1256,12 @@ func (s *Sidebar) key(key string) Action {
 			// letter. Option-h and Option-l send F12, T and < or >.
 			s.command, s.pending = false, "T"
 			return None
+		}
+		if key == "X" {
+			// Option-W sends F12 and X when it begins to close a tab, and
+			// when it gives up.
+			s.command = false
+			return TabClosing
 		}
 		if key == "m" {
 			// Option-M on the right side marks the row shown there.
