@@ -1,6 +1,7 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -335,5 +336,34 @@ func TestReal_ARestoreThatFailsLeavesNothing(t *testing.T) {
 	}
 	if got := gitOut(t, clone, "worktree", "list", "--porcelain"); strings.Contains(got, w) {
 		t.Errorf("git still lists it: %s", got)
+	}
+}
+
+// Only a save that git says is not there is gone.
+func TestReal_ASaveThatCannotBeReadIsNotGone(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := NewReal()
+	w := filepath.Join(t.TempDir(), "w")
+	gitRun(t, "-C", clone, "worktree", "add", "-b", "work", w)
+	ref, err := r.SaveWorktree(clone, w, "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "worktree", "remove", "--force", w)
+	if _, err := r.RestoreWorktree(clone, w, ref+"-other", ""); !errors.Is(err, ErrNoSave) {
+		t.Errorf("a save that is not there: %v", err)
+	}
+	if _, err := r.RestoreWorktree(filepath.Join(clone, "none"), w, ref, ""); err == nil || errors.Is(err, ErrNoSave) {
+		t.Errorf("a repository that cannot be read: %v", err)
+	}
+	was := localTimeout
+	t.Cleanup(func() { localTimeout = was })
+	localTimeout = time.Nanosecond
+	if _, err := r.RestoreWorktree(clone, w, ref, ""); err == nil || errors.Is(err, ErrNoSave) {
+		t.Errorf("a look that ran out of time: %v", err)
+	}
+	localTimeout = was
+	if _, err := r.RestoreWorktree(clone, w, ref, ""); err != nil {
+		t.Error(err)
 	}
 }

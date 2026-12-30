@@ -257,26 +257,32 @@ func (e *Engine) reopen(m *manifest.Manifest, dockName string, closed *manifest.
 }
 
 // notResumable takes from bay, a closed bay, the conversations that must not
-// be resumed: one that runs in another pane now, one that went on as a copy
-// under another login, and one whose file is gone. It returns the IDs of the
-// surfaces that had them, and says why for each.
+// be resumed: one that runs in another pane now, or may, as what runs cannot
+// be read, one that went on as a copy under another login, and one whose file
+// is gone. It says why for each. It returns the IDs of the surfaces that had
+// them, and of the agent panes with no conversation recorded: resuming the
+// newest one in the folder could take one that runs elsewhere.
 func (e *Engine) notResumable(bay *manifest.Bay) (startNew map[int]bool, why []string) {
 	var list *running.List
+	asked := false
 	startNew = map[int]bool{}
 	for i := range bay.Surfaces {
 		s := &bay.Surfaces[i]
 		c := s.Conversation
 		if c == nil || c.ID == "" {
+			if s.Type == manifest.SurfaceTypeAgent {
+				startNew[s.ID] = true
+			}
 			continue
 		}
 		same := func(id, file string) bool { return id == c.ID && (file == c.File || file == "" || c.File == "") }
-		if list == nil {
-			if list = e.runningNow(); list == nil {
-				list = &running.List{}
-			}
+		if !asked {
+			list, asked = e.runningNow(), true
 		}
 		reason := ""
-		if slices.ContainsFunc(list.Panes, func(p running.Pane) bool { return p.Agent != nil && same(p.Agent.Conversation, p.Agent.File) }) {
+		if list == nil {
+			reason = "may run in another pane, as what runs now could not be read"
+		} else if slices.ContainsFunc(list.Panes, func(p running.Pane) bool { return p.Agent != nil && same(p.Agent.Conversation, p.Agent.File) }) {
 			reason = "runs in another pane"
 		} else if slices.ContainsFunc(bay.Left, func(l manifest.LeftConversation) bool { return same(l.ID, l.File) }) {
 			reason = "went on under another login"

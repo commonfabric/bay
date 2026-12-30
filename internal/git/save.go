@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -222,9 +223,13 @@ func (r *Real) RestoreWorktree(repoPath, path, ref, branch string) (Restored, er
 	if _, err := os.Lstat(path); err == nil {
 		return Restored{}, fmt.Errorf("%s exists", path)
 	}
-	head, err := savingGit(repoPath, nil, "rev-parse", "--verify", ref+"^1")
-	if err != nil {
+	head, err := savingGit(repoPath, nil, "rev-parse", "--verify", "--quiet", ref+"^1")
+	// git exits with 1 when there is no such commit, and otherwise when it
+	// could not look.
+	if exit := new(exec.ExitError); errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return Restored{}, fmt.Errorf("the saved files %s are gone: %w", ref, errors.Join(ErrNoSave, err))
+	} else if err != nil {
+		return Restored{}, fmt.Errorf("the saved files %s could not be read: %w", ref, err)
 	}
 	if err := checkOutSave(repoPath, path, ref, head); err != nil {
 		if _, statErr := os.Lstat(path); statErr == nil {

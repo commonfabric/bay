@@ -222,6 +222,9 @@ func TestAConversationThatGoesOnElsewhereIsNotResumed(t *testing.T) {
 		"under another login": {"went on under another login", func(_ *Engine, bay *manifest.Bay) {
 			bay.Left = []manifest.LeftConversation{{ID: "c", File: file}}
 		}},
+		"when what runs cannot be read": {"may run in another pane", func(eng *Engine, _ *manifest.Bay) {
+			eng.RunningFresh = func() *running.List { return nil }
+		}},
 		"with no file": {"has no file", func(_ *Engine, bay *manifest.Bay) {
 			bay.Surfaces[0].Conversation.File = file + ".gone"
 		}},
@@ -230,6 +233,7 @@ func TestAConversationThatGoesOnElsewhereIsNotResumed(t *testing.T) {
 			eng, _ := testEngine(t)
 			one := conversation
 			bay := &manifest.Bay{ID: "b1", Surfaces: []manifest.Surface{{ID: 7, Name: "agent", Type: manifest.SurfaceTypeAgent, Agent: new("claude"), Conversation: &one}}}
+			eng.RunningFresh = func() *running.List { return &running.List{} }
 			c.change(eng, bay)
 			startNew, why := eng.notResumable(bay)
 			if got := strings.Join(why, ""); !strings.Contains(got, c.why) || (got == "") != (c.why == "") || startNew[7] != (c.why != "") {
@@ -247,5 +251,62 @@ func TestAConversationThatGoesOnElsewhereIsNotResumed(t *testing.T) {
 				t.Errorf("starts %q", start.Command)
 			}
 		})
+	}
+}
+
+// An agent pane whose conversation is not known starts a new one, and not
+// the newest one in the folder.
+func TestAnAgentWithNoRecordedConversationStartsNew(t *testing.T) {
+	eng, _ := testEngine(t)
+	bay := &manifest.Bay{ID: "b1", Surfaces: []manifest.Surface{
+		{ID: 7, Name: "agent", Type: manifest.SurfaceTypeAgent, Agent: new("claude")},
+		{ID: 8, Name: "logs", Type: manifest.SurfaceTypeShell},
+	}}
+	startNew, why := eng.notResumable(bay)
+	if len(why) != 0 || !startNew[7] || startNew[8] {
+		t.Fatalf("new %v, because %v", startNew, why)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := eng.startIn("labs", bay, &bay.Surfaces[0], "%9", "/w", m, startNew[7], func(string) {})
+	if err != nil || strings.Contains(start.Command, "--continue") || strings.Contains(start.Command, "--resume") {
+		t.Errorf("starts %+v, %v", start, err)
+	}
+}
+
+// One restore passes over the bays that can never open, and opens the one
+// that closed before them.
+func TestUndoClosePassesOverWhatCanNeverOpen(t *testing.T) {
+	eng, _ := testEngine(t)
+	bays := []*manifest.Bay{}
+	for range 3 {
+		bay, err := eng.BayNew(BayNewOptions{Dock: "labs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bays = append(bays, bay)
+	}
+	for _, bay := range bays {
+		if err := eng.BayClose("labs", bay.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(bay.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archived(t, eng, func(dock *manifest.Dock) {
+		dock.Bays = slices.DeleteFunc(dock.Bays, func(b manifest.Bay) bool { return b.ID != bays[0].ID })
+	})
+	entry, err := eng.SurfaceRestore("labs")
+	if err != nil || entry == nil || entry.Bay != bays[0].ID {
+		t.Fatalf("restored %+v, %v", entry, err)
+	}
+	if entries, err := eng.ListClosedEntries("labs"); err != nil || len(entries) != 0 {
+		t.Errorf("the queue has %v, %v", entries, err)
 	}
 }

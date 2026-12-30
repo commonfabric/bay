@@ -747,7 +747,7 @@ close is the last surface, the surface is queued and `PendingCloseAt`
 is scheduled; restoring within the grace window recreates the surface
 via `SurfaceAdd`, which clears `PendingCloseAt` as part of its normal
 cancel path. Past the grace window, the bay is gone and a `bay sf
-restore` call drops the stale entry silently.
+restore` call drops the stale entry silently and restores the one before it.
 
 #### `bay tidy [id] [--dock <name>]`
 

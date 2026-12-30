@@ -784,13 +784,15 @@ it stays ahead of newly discovered exits.
 
 Restore recreates the surface in its parent bay. If the
 bay has since been closed (e.g. the 60s orphan-cleanup grace
-window elapsed), the entry is silently discarded — hit `Option+z`
-again to reach the next entry.
+window elapsed), the entry is silently discarded, and the same press
+restores the entry before it.
 
 A closed bay opens again with its ID, its folder, its name, its docket item
 and its panes. Its agents resume their conversations. An agent starts a new
 conversation when its own now runs in another pane, went on under another
-login, or has no file any more; a message then says so. Its worktree is at the
+login, or has no file any more, or when bay cannot read what runs now; a
+message then says so. An agent whose conversation bay did not record also
+starts a new one. Its worktree is at the
 commit it was at, with the changed and new files that were saved when it
 closed; none of them is staged, except a file that git ignores. Files that git ignored are not there, except
 those that bay copies into every new worktree. The worktree is on its branch
@@ -798,8 +800,9 @@ again, unless the branch has moved or another worktree has it; a message then
 says so. The queue names a closed bay for 1 hour. For the 30 days that its
 files are saved, `bay restore --bay <id>` opens it. A bay on a docket item
 that is closed, or that has another primary bay now, is not opened, and the
-message says why. Its entry then leaves the queue, so the next `Option+z`
-opens what closed before it. Bay IDs are used again: `--bay` opens the bay
+message says why. `Option+z` passes over such a bay and opens what closed
+before it. The queue does not get a bay that closed because its docket item
+did, or one whose folder `--force` could not remove. Bay IDs are used again: `--bay` opens the bay
 that closed last of those that had the ID.
 
 Restored agent surfaces relaunch with the agent's configured

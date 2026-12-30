@@ -5148,6 +5148,11 @@ func TestForceSaysWhichFolderItLeft(t *testing.T) {
 		if _, err := eng.BayShow("labs", bay.ID); err == nil {
 			t.Errorf("there %v: not closed", there)
 		}
+		// Undo-close cannot make the worktree again over the folder, and
+		// a folder that was not there has no save.
+		if entries, err := eng.ListClosedEntries("labs"); err != nil || len(entries) != 0 {
+			t.Errorf("there %v: the queue has %v, %v", there, entries, err)
+		}
 	}
 }
 

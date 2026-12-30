@@ -478,6 +478,8 @@ type removal struct {
 	// confirm compares with what they were shown, so that nothing else is
 	// checked.
 	agreed, losesFiles bool
+	// noUndo keeps the bay out of the undo-close queue.
+	noUndo bool
 	// gone says that the worktree was removed before.
 	gone bool
 	// killFirst kills the windows of a bay that is not the home bay before
@@ -701,7 +703,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
-	saved := ""
+	saved, folderLeft := "", false
 	// The archive names the branch that the worktree is on now, which the
 	// record learns only later.
 	archivedWorktree := bay.Worktree
@@ -738,7 +740,8 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			if !force {
 				return closeBayResult{}, fmt.Errorf("removing worktree: %w", err)
 			}
-			if _, statErr := os.Lstat(bay.Path); !errors.Is(statErr, fs.ErrNotExist) && e.FolderLeft != nil {
+			_, statErr := os.Lstat(bay.Path)
+			if folderLeft = !errors.Is(statErr, fs.ErrNotExist); folderLeft && e.FolderLeft != nil {
 				e.FolderLeft(dockName, bayID, bay.Path, err)
 			}
 		}
@@ -799,8 +802,8 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if err := dock.RemoveBay(bayID); err != nil {
 			return err
 		}
-		// Undo-close can open the bay again.
-		if saved != "" || bay.Type == manifest.BayTypeExternal {
+		// Undo-close can open the bay again, unless a folder is in the way.
+		if !how.noUndo && !folderLeft && (saved != "" || bay.Type == manifest.BayTypeExternal) {
 			dock.PushClosedEntry(manifest.ClosedEntry{ClosedAt: time.Now().Unix(), Kind: manifest.ClosedKindBay, Bay: bayID, Saved: saved, Name: bay.Name})
 		}
 		return nil
