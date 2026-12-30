@@ -42,6 +42,8 @@ type Record struct {
 	Name           string     `json:"name,omitempty"`
 	Dock           string     `json:"dock"`
 	BayID          string     `json:"bay_id"`
+	Item           string     `json:"item,omitempty"` // the docket item the bay worked on
+	Lead           string     `json:"lead,omitempty"` // the agent of the bay that directs the round
 	Worktree       string     `json:"worktree"`
 	Folder         string     `json:"folder"`
 	OwnerID        string     `json:"owner_session_id,omitempty"`

@@ -1739,6 +1739,7 @@ fix=$(bay agent --headless --continue "$round" --brief fix.txt)
 bay agent wait "$review" --timeout 10m --print
 bay agent show "$round" --json
 bay agent ls --all --json
+bay agent ls --by-item --json
 bay agent stop "$review"
 ```
 
@@ -1786,7 +1787,8 @@ clone holds (`brought back as <branch>`, `not brought back`,
 `commits off its branch`, `submodule commits`, `uncommitted changes`,
 `no commits`, or `not checked`), the disk space that removing it would
 free, and the clone's path. With `--json`, each record also has
-`clone_bytes`. Commits off its
+`clone_bytes`. `ls --by-item` adds up the rounds of all bays, one line for
+each docket item and lead (see below). Commits off a clone's
 branch are those that any ref, reflog or HEAD in the clone reaches and
 that neither the round's branch nor the repository holds. Files the
 clone's `.gitignore` excludes are not counted. `bring-back <number>` brings a
@@ -1889,12 +1891,41 @@ the finished clone. `submodule_commits` lists the paths at which the
 round's branch records a submodule commit that the starting commit does
 not; such commits may exist only in the clone.
 `name` is present when the round was given a name, and `continues` holds
-the earlier round's number when the round continues one.
+the earlier round's number when the round continues one. `item` is the
+docket item the bay worked on when the round started, and `lead` the agent
+of the bay that directs the round; each is left out when there is none.
 `settings` lists the repository settings copied into the clone, as key
 and value pairs. `result_branch` names the branch if Bay created it.
 `bring_back_error` records why the commits were not brought back, and
 `inspect_error` records an error from reading the finished clone; an
 inspection error alone does not fail the round. After `bay agent bring-back`, these fields show what it found.
+
+`ls --by-item --json` returns one record for each item and lead:
+
+```json
+[
+  {
+    "item": "example-item",
+    "lead": "neon-astra",
+    "helpers": [{"agent": "astra", "role": "implement"}],
+    "rounds": 3,
+    "unfinished": 0,
+    "corrections": 1,
+    "no_result": 0,
+    "seconds": 742,
+    "tokens": {"input": 1286199, "cached_input": 1244488, "output": 5136},
+    "rounds_without_tokens": 0,
+    "prs": ["example/repo#12"]
+  }
+]
+```
+
+`item` and `lead` are empty for rounds that recorded none. `corrections`
+counts rounds that continue another. `no_result` counts rounds that did not
+end as `done` and implement rounds that made no commit. `seconds` is the time
+the helpers ran. `input` includes `cached_input`. `unfinished` rounds are
+waiting or running, and `rounds_without_tokens` ended without a count. The
+lead's own time and tokens are not counted.
 
 ### Global commands
 

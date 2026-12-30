@@ -169,8 +169,10 @@ code itself. The rounds and commits show whether it did.
 ### What is recorded
 
 For each item: the combination, its number of rounds, their time and tokens,
-how many were corrected or discarded, and the PR. Codex already reports tokens
-for each round. This allows a comparison over many items. It cannot prove that
+how many corrected an earlier round, how many ended with no result, and the
+PR. `bay agent ls --by-item` prints it. Bay cannot tell whether a lead threw
+away commits that a round made, so those rounds are not marked. The lead's own
+time and tokens are not counted. This allows a comparison over many items. It cannot prove that
 one combination is better, because the items differ.
 
 ### Build steps

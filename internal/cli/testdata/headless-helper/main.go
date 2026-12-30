@@ -214,7 +214,12 @@ func fixtureCodex(dir string, args []string) error {
 	if err := fixtureWait(dir, "release"); err != nil {
 		return err
 	}
-	fmt.Println(`{"type":"turn.completed"}`)
+	// Codex counts the whole conversation, with the rounds before this one.
+	usage := `{"input_tokens":1000,"cached_input_tokens":600,"output_tokens":50}`
+	if resumed {
+		usage = `{"input_tokens":2500,"cached_input_tokens":1800,"output_tokens":80}`
+	}
+	fmt.Println(`{"type":"turn.completed","usage":` + usage + `}`)
 	resultText := "review result\n"
 	if mode == "no-newline" {
 		resultText = "review result"
