@@ -96,7 +96,7 @@ func shownOnTheRight() bool {
 	if err != nil {
 		return false
 	}
-	held, err := realTmux("list-windows", "-t", "="+docket.AuxSession+":", "-F", "#{window_id}")
+	held, err := realTmux("list-windows", "-t", "="+docket.ItemSession+":", "-F", "#{window_id}")
 	if err != nil {
 		return false
 	}
@@ -1839,7 +1839,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				shownOnce = true
 				switch {
 				case sidebar.Showing() == "":
-					if err := view.ShowPage(docket.Row{}, docket.RecordWelcome); err != nil {
+					if err := view.ShowPage(docket.Row{}, docket.StatusWelcome); err != nil {
 						flash(err.Error())
 					}
 				case sidebar.ShowsOther() == "":

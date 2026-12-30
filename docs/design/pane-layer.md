@@ -216,11 +216,10 @@ panes only within a session.
 This document uses the docket view's session names that Mike chose on
 2026-12-28. The docket view's two sides are the list, on the left,
 and the item side, on the right, which shows the item chosen in the
-list. `_docket-item` holds the one window shown on the item side;
-today it is called `_docket-aux`. Its `status` window shows a
-status page; today it is called `record`. `_docket-computers` is new
-and holds one viewer per computer (see "Other computers"). The rename
-is done in `one-coherent-design.md` step 3.
+list. `_docket-item` holds the one window shown on the item side; it
+was called `_docket-aux`. Its `status` window shows a status page; it
+was called `record`. `_docket-computers` is new and holds one viewer
+per computer (see "Other computers").
 
 ### Which tabs are shown
 

@@ -2032,7 +2032,7 @@ session:
   hidden. No line of the screen is kept for it. A notice never holds up a
   key: the next key acts at once and takes the notice away. The view sets
   tmux's `status-position` to `bottom` for its own sessions, `_docket` and
-  `_docket-aux`, so that notices are at the bottom whatever your setting
+  `_docket-item`, so that notices are at the bottom whatever your setting
   is for other sessions. Switching between windows and status pages with
   `s` shows no notice.
 
@@ -2049,8 +2049,11 @@ session:
   also starts a right side that has ended, puts back a pane that was
   closed, and makes the view's window again when only the `_docket`
   session is left.
+  A right side that an earlier version of bay started, in a session named
+  `_docket-aux`, is renamed to `_docket-item` and keeps what it shows. The
+  list is then started again.
 - The right side is a second tmux client inside the right pane. It
-  always shows the `_docket-aux` session. If something moves it to
+  always shows the `_docket-item` session. If something moves it to
   another session, the list moves it back within two seconds and says
   which session it showed. A right side that showed the `_docket`
   session would draw the view inside itself, and the view's width would
