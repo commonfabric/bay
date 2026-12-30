@@ -75,13 +75,27 @@ func TestMoveRecord(t *testing.T) {
 // A process of another data folder does not stop the move, nor does
 // this program.
 func TestFindOlderBayPrograms_OnlyThisDataFolder(t *testing.T) {
+	pid := startBayByName(t, filepath.Dir(copyTestBinary(t, t.TempDir())), t.TempDir())
 	names, err := findOlderBayPrograms(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(names) != 0 {
-		t.Errorf("found %v", names)
+	if found := append(ofProcess(names, pid), ofProcess(names, os.Getpid())...); len(found) != 0 {
+		t.Errorf("found %q", found)
 	}
+}
+
+// ofProcess returns the names that are of the process pid. The names can
+// have a bay that runs outside the test, when what it runs or uses cannot
+// be read.
+func ofProcess(names []string, pid int) []string {
+	var of []string
+	for _, name := range names {
+		if strings.HasPrefix(name, fmt.Sprintf("pid %d, ", pid)) {
+			of = append(of, name)
+		}
+	}
+	return of
 }
 
 // waitingBayEnv makes the test binary stand in for a bay program that
@@ -121,8 +135,8 @@ func copyTestBinary(t *testing.T, dir string) string {
 }
 
 // startBayByName has a shell start the bay in dir by its bare name,
-// through PATH, with the data home xdg.
-func startBayByName(t *testing.T, dir, xdg string) {
+// through PATH, with the data home xdg, and returns its process ID.
+func startBayByName(t *testing.T, dir, xdg string) int {
 	t.Helper()
 	cmd := exec.Command("/bin/sh", "-c", "exec bay")
 	cmd.Env = append(os.Environ(), "PATH="+dir, "XDG_DATA_HOME="+xdg, waitingBayEnv+"=1")
@@ -141,6 +155,7 @@ func startBayByName(t *testing.T, dir, xdg string) {
 	if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" {
 		t.Fatalf("bay did not start: %q, %v", line, err)
 	}
+	return cmd.Process.Pid
 }
 
 // A bay started by its bare name is judged by the program file it runs.
@@ -172,7 +187,7 @@ func TestBayProgramsOlderThan_StartedByName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			xdg := t.TempDir()
-			startBayByName(t, filepath.Dir(tt.start), xdg)
+			pid := startBayByName(t, filepath.Dir(tt.start), xdg)
 			if tt.change != nil {
 				tt.change(t)
 			}
@@ -181,6 +196,7 @@ func TestBayProgramsOlderThan_StartedByName(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("found %q", names)
+			names = ofProcess(names, pid)
 			if tt.want == "" {
 				if len(names) != 0 {
 					t.Errorf("found %q, want none", names)

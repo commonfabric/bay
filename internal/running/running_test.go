@@ -248,7 +248,7 @@ func TestBuild_LinkedWindow(t *testing.T) {
 		{ID: "b9", Surfaces: []manifest.Surface{{Name: "agent", Tmux: &manifest.TmuxAttrs{PaneID: "%9"}}}},
 	}}}
 	list, err := Build(Inputs{Sys: sys, Manifest: m, Home: home, Now: t0, Panes: []panes.PaneRow{
-		row("_docket-aux", "@9", "%9", 100, "/w/b9"),
+		row("_docket-item", "@9", "%9", 100, "/w/b9"),
 		row("_view", "@2", "%2", 200, "/w"),
 		row("bay", "@9", "%9", 100, "/w/b9"),
 		row("_other", "@2", "%2", 200, "/w"),
@@ -259,7 +259,7 @@ func TestBuild_LinkedWindow(t *testing.T) {
 	if len(list.Panes) != 2 {
 		t.Fatalf("panes: %+v", list.Panes)
 	}
-	if p := list.Panes[0]; p.PaneID != "%9" || p.Session != "bay" || !slices.Equal(p.AlsoIn, []string{"_docket-aux"}) || p.Bay != "b9" {
+	if p := list.Panes[0]; p.PaneID != "%9" || p.Session != "bay" || !slices.Equal(p.AlsoIn, []string{"_docket-item"}) || p.Bay != "b9" {
 		t.Errorf("the bay's pane: %+v", p)
 	}
 	if p := list.Panes[1]; p.PaneID != "%2" || p.Session != "_view" || !slices.Equal(p.AlsoIn, []string{"_other"}) {
