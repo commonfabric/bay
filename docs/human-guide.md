@@ -336,9 +336,23 @@ names another place, and `--name <name>` another name.
 
 With `--start`, bay makes a bay for the item and starts an agent in it with
 the text as its first instruction. The window you are in stays. The worktree
-is in the repository that the area's other bays use, or else the current
-one; `--repo <name>` names another. A repository's name is its dock's name.
-`--agent` and `--account` choose the agent and its login.
+is in the area's usual repository, or else the one that the area's other
+bays use, or else the current one; `--repo <name>` names another. A
+repository's name is its dock's name. `--agent` and `--account` choose the
+agent and its login.
+
+An area can name its usual repository and agent:
+
+```
+docket set view --repo bay --agent codex
+```
+
+New sessions on the area and on every item beneath it use them, unless an
+area nearer to the item names others. `--repo ""` and `--agent ""` remove
+them. Every command that starts a session on an item uses the agent, unless
+`--agent` names another. `default` names the dock's default agent, both as
+`--agent default` and as an area's usual one. A name that bay does not know
+is an error that says which area to correct.
 
 #### Starting a session for an item
 
@@ -356,8 +370,9 @@ agent would be given: its first instruction and the item's record,
 including the Handoff. Without `--dock`, the bay goes in the dock of the
 item's last closed bay, or the first dock recommended for the item
 (`docket site <item> dock <dock>`, which `bay spinoff --dock` runs for a
-new item), or the dock all bays of its area are in, or else the current
-dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
+new item), or its area's usual repository, or the dock all bays of its area
+are in, or else the current dock. The agent is the area's usual one unless
+`--agent` names another. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
 With `--role <role>`, `bay start` starts a second session on an item that
@@ -1945,6 +1960,7 @@ bay docket status <item>                    # show an item's status page in any 
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 bay docket unattended                       # list the front items that nobody moves
+bay docket priority <item>                  # show an item's level, place and share of the machine
 ```
 
 docket is a separate tool that keeps a tree of work items. Each item names the
@@ -2442,6 +2458,13 @@ in one of its bays, while it has an open question or trial for you, while a
 report it sent waits for its area, or while it is held. A hold that names no
 item and no date counts for seven days. Areas are not listed. `--json` prints
 the list for other programs.
+
+`bay docket priority <item>` prints what says how important an item's work
+is: its level, its place among the open items beside it, its share of the
+machine, and the items above it. `docket priority <item>` runs it. A share is
+a weight beside the other shares, set with `docket set <area> --share 20`.
+Only an area can be given one. An item uses the share of the nearest item
+above that has one. `--json` prints the same for other programs.
 
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets
