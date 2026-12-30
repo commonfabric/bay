@@ -1159,6 +1159,17 @@ containing spaces or other special characters, so a multi-word value
 (e.g. an initial prompt) reaches the agent as a single argument;
 leading-tilde paths still expand.
 
+### Reports of unattended items
+
+While the monitor runs, it reports the docket items in front that nobody has
+moved for four hours, and starts the session of the area above them when none
+runs; see `bay docket unattended` in the command reference. To turn it off:
+
+```toml
+[docket]
+attend = false   # default: true
+```
+
 ### Model profiles
 
 A profile is an agent that `extends` a base agent — the same client
@@ -2469,6 +2480,28 @@ in one of its bays, while it has an open question or trial for you, while a
 report it sent waits for its area, or while it is held. A hold that names no
 item and no date counts for seven days. Areas are not listed. `--json` prints
 the list for other programs.
+
+While the monitor runs, an item that has been unattended for four hours is
+reported to the area above it, and to the desk when there is no area. The
+area's session is told, or one is started. It continues the item, holds it,
+pauses it or closes it. An item is reported once: it is not reported again
+until something changes on it.
+
+The monitor looks every ten minutes, and tells or starts one session each
+time. It starts one only when the `gate` command of the `[recover]` section
+lets it, a Claude login is known to be less than 90% used, and fewer than 3
+of the sessions that it started in the last 4 hours still run. Until then the
+items of that area are not reported, and a later look tries again. Once the
+area has waited for 4 hours, its items are reported and no session is
+started. An area whose session bay cannot look up, for example because two
+sessions run in its bay, waits in the same way. An area that was set to
+`docket set <area> --start-on-report off` gets the reports, and no session is
+started for it. `attend = false` in the `[docket]` section of the config turns
+the reports off.
+
+Each look also runs `docket end-holds`, which ends the holds whose date has
+come, also when the reports are off. What fails or waits is written to
+`~/.local/share/bay/logs/attend.log`.
 
 `bay docket priority <item>` prints what says how important an item's work
 is: its level, its place among the open items beside it, its share of the

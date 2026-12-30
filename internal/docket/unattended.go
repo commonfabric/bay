@@ -42,6 +42,7 @@ type MoveFacts struct {
 // Unattended is an open item in front that nobody moves.
 type Unattended struct {
 	Item  string    `json:"item"`
+	Area  string    `json:"area"`  // the area that hears its reports, or RootItem
 	Since time.Time `json:"since"` // when the last thing happened on it
 	// Told is set when docket has already reported it and nothing has
 	// happened on the item since.
@@ -118,7 +119,7 @@ func UnattendedItems(items map[string]Item, f MoveFacts, now time.Time) []Unatte
 		// Handling a report starts the time again, but is not itself a
 		// change of the item.
 		told := !reports.Unattended.IsZero() && !changed.After(reports.Unattended)
-		out = append(out, Unattended{Item: name, Since: later(changed, reports.Handled), Told: told})
+		out = append(out, Unattended{Item: name, Area: ReportArea(items, name), Since: later(changed, reports.Handled), Told: told})
 	}
 	slices.SortFunc(out, func(a, b Unattended) int { return strings.Compare(a.Item, b.Item) })
 	return out
@@ -168,4 +169,18 @@ func LoadSentReports(stateDir string, items map[string]Item) (map[string]SentRep
 		out[item.Name] = r
 	}
 	return out, nil
+}
+
+// ReportArea is the area that hears the reports of the item name: the
+// nearest open area above it, or RootItem, whose reports the desk reads.
+func ReportArea(items map[string]Item, name string) string {
+	seen := map[string]bool{name: true}
+	for at := items[name]; at.Parent != nil && !seen[*at.Parent]; {
+		at = items[*at.Parent]
+		seen[at.Name] = true
+		if at.Kind == "area" && at.Status == "open" && at.Name != RootItem {
+			return at.Name
+		}
+	}
+	return RootItem
 }

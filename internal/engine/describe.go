@@ -31,6 +31,11 @@ func (e *Engine) DispatchCarryOnWorker() error {
 	return e.dispatchWorker("carry-on-worker")
 }
 
+// DispatchAttendWorker starts a detached `bay attend-worker`.
+func (e *Engine) DispatchAttendWorker() error {
+	return e.dispatchWorker("attend-worker")
+}
+
 // DispatchBackupWorker starts a detached `bay backup --scheduled`.
 func (e *Engine) DispatchBackupWorker() error {
 	return e.dispatchWorker("backup", "--scheduled")

@@ -1524,9 +1524,15 @@ person does not. Areas are left out. The time counts from the last change to
 the item's record, prompt or agent's work in its bays, end of a hold, or
 handling of a report it sent. The command changes nothing in docket.
 
-`--json` prints an array of `{"item", "since", "told"}`. `told` is true when
+`--json` prints an array of `{"item", "area", "since", "told"}`. `area` is
+the area that hears the item's reports, or `_root` for the desk. `told` is true when
 docket has already reported the item as unattended and nothing has happened
 on it since.
+
+The monitor reports an item that has been unattended for four hours to the
+area above, once, with `docket report <item> --unattended`, and tells or
+starts the area's session. To settle such a report, continue the item, hold
+it, pause it or close it, and then mark the report handled.
 
 ### Surface commands
 
