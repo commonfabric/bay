@@ -1421,6 +1421,27 @@ an open item. Reports are kept under bay's data directory in `docket-check/`,
 and a bay whose session and entries are unchanged is not asked again.
 `--show` prints the kept reports; `--force` checks again.
 
+#### `bay docket unattended [--json]`
+
+List the open goals at the front that nobody moves next, and how long
+nothing has happened on each. An item is left out when one of these moves it:
+
+- an agent that is in the middle of a turn in one of its bays, or a headless
+  round that runs or waits there;
+- the person, through an open question or trial;
+- the area above, through a report the item sent that is not handled;
+- something outside, through a hold. A hold counts until the item it names
+  closes or its date comes. A hold that names neither counts for seven days.
+
+A bay's lifecycle state does not count, and a decision made without the
+person does not. Areas are left out. The time counts from the last change to
+the item's record, prompt or agent's work in its bays, end of a hold, or
+handling of a report it sent. The command changes nothing in docket.
+
+`--json` prints an array of `{"item", "since", "told"}`. `told` is true when
+docket has already reported the item as unattended and nothing has happened
+on it since.
+
 ### Surface commands
 
 #### `bay surface new <kind> [args] [--bay BAY] [--dock DOCK] [--window|--split h|v]`

@@ -1899,6 +1899,7 @@ bay docket view                             # open the item list beside bay wind
 bay docket status <item>                    # show an item's status page in any terminal
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
+bay docket unattended                       # list the front items that nobody moves
 ```
 
 docket is a separate tool that keeps a tree of work items. Each item names the
@@ -2386,6 +2387,13 @@ transcripts of every Claude login (`~/.claude`, `~/.claude2` and so on). It
 keeps its reports in `docket-check/` in bay's data directory, and a bay whose
 session and entries are unchanged is not asked again. `--show` prints the kept
 reports without checking, and `--force` checks again.
+
+`bay docket unattended` lists the front items that nobody moves next, and how
+long nothing has happened on each. An item is not listed while an agent works
+in one of its bays, while it has an open question or trial for you, while a
+report it sent waits for its area, or while it is held. A hold that names no
+item and no date counts for seven days. Areas are not listed. `--json` prints
+the list for other programs.
 
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets

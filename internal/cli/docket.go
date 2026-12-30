@@ -44,7 +44,7 @@ paused items, by running 'docket promote', 'docket keep' and
 'docket drop'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
 	}
-	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketRoundCmd(), newDocketCheckCmd(), newDocketTellCmd())
+	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketRoundCmd(), newDocketCheckCmd(), newDocketTellCmd(), newDocketUnattendedCmd())
 	return cmd
 }
 

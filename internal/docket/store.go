@@ -126,6 +126,7 @@ type Hold struct {
 	On    string `json:"on"`
 	Item  string `json:"item"`  // the item it waits on, or ""
 	Until string `json:"until"` // the date it waits for, as 2026-12-31, or ""
+	Added string `json:"added"` // when the hold was made
 }
 
 // Question is one entry an agent opened on an item for the item's owner.
