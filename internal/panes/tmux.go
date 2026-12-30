@@ -49,18 +49,20 @@ func (h tmuxHost) StartedWith(name string) (string, error) {
 }
 
 func (h tmuxHost) OpenTab(group, name, dir string) (string, error) {
-	return h.t.NewWindow(group, name, dir)
+	return h.t.NewWindow(group, tmux.FormatText(name), dir)
 }
 func (h tmuxHost) OpenTabInBackground(group, name, dir string) (string, error) {
-	return h.t.NewWindowInBackground(group, name, dir)
+	return h.t.NewWindowInBackground(group, tmux.FormatText(name), dir)
 }
 func (h tmuxHost) CloseTab(tabID string) error { return h.t.KillWindow(tabID) }
 func (h tmuxHost) CloseTabOf(o Owner, tabID string) (bool, error) {
 	return h.t.KillWindowOf(toTmux(o), tabID)
 }
-func (h tmuxHost) RenameTab(tabID, name string) error { return h.t.RenameWindow(tabID, name) }
+func (h tmuxHost) RenameTab(tabID, name string) error {
+	return h.t.RenameWindow(tabID, tmux.FormatText(name))
+}
 func (h tmuxHost) RenameTabOf(o Owner, tabID, name string) (bool, error) {
-	return h.t.RenameWindowOf(toTmux(o), tabID, name)
+	return h.t.RenameWindowOf(toTmux(o), tabID, tmux.FormatText(name))
 }
 
 func (h tmuxHost) ListTabs(group string) ([]Tab, error) {
@@ -70,7 +72,7 @@ func (h tmuxHost) ListTabs(group string) ([]Tab, error) {
 	}
 	tabs := make([]Tab, len(windows))
 	for i, w := range windows {
-		tabs[i] = Tab{ID: w.ID, Name: w.Name, Index: w.Index}
+		tabs[i] = Tab{ID: w.ID, Name: tmux.DrawnText(w.Name), Index: w.Index}
 	}
 	return tabs, err
 }
@@ -148,7 +150,7 @@ func (h tmuxHost) PaneRows() ([]PaneRow, error) {
 	out := make([]PaneRow, len(rows))
 	for i, r := range rows {
 		out[i] = PaneRow{
-			Group: r.Session, GroupID: r.SessionID, TabID: r.WindowID, TabName: r.WindowName,
+			Group: r.Session, GroupID: r.SessionID, TabID: r.WindowID, TabName: tmux.DrawnText(r.WindowName),
 			Arrangement: r.Layout, PaneID: r.PaneID, PID: r.PID, Dead: r.Dead, Folder: r.Folder,
 		}
 	}

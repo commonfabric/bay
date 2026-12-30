@@ -3360,6 +3360,10 @@ the shared prefix is replaced with a leading `…` so the unique tail
 of each name stays visible: `b1.…home-mail-…` and `b2.…lane-sched…`
 instead of two tabs that both crop to `codex-`.
 
+A tab shows a folder name or a surface name as it is, also when the
+name has characters that tmux reads as a style or a format, such as
+`#[fg=red]` or `#S`.
+
 ## Recovery
 
 Bay is designed for everything to be reconstructable after a reboot.

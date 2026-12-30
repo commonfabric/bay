@@ -1370,6 +1370,54 @@ func TestIntegration_StatusCommandTextIsDrawnAsItIs(t *testing.T) {
 	}
 }
 
+// TestIntegration_WindowNameIsDrawnAsItIs gives windows names written by
+// FormatText, in each way bay names a window, and reads the status line from
+// the client's screen. The name read back and the mock's name agree with it.
+func TestIntegration_WindowNameIsDrawnAsItIs(t *testing.T) {
+	const text = "a#b a##b a###b #[fg=red]x ##[y #{session_name} #(true) #S 100% %H:%M end#"
+	name := FormatText("QQ" + text + "ZZ")
+	for _, way := range []string{"new", "background", "rename", "rename owned"} {
+		t.Run(way, func(t *testing.T) {
+			s, winID, _ := setupSession(t)
+			s.mustCmd("set-option", "-g", "status-right", "")
+			r := s.realImplementation(t)
+			var err error
+			switch way {
+			case "new":
+				winID, err = r.NewWindow("test", name, "")
+			case "background":
+				winID, err = r.NewWindowInBackground("test", name, "")
+			case "rename":
+				err = r.RenameWindow(winID, name)
+			case "rename owned":
+				s.mustCmd("set-option", "-t", "test", SessionIDOption, "id-1")
+				_, err = r.RenameWindowOf(Owner{Session: "test", ID: "id-1"}, winID, name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := attachClient(t, s).find(t); got != text {
+				t.Errorf("drawn %q\n want %q", got, text)
+			}
+			windows, err := r.ListWindows("test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range windows {
+				if w.ID != winID {
+					continue
+				}
+				if got := DrawnText(w.Name); got != "QQ"+text+"ZZ" {
+					t.Errorf("read back as %q", got)
+				}
+				if got := storedWindowName(name); got != w.Name {
+					t.Errorf("the mock stores %q, tmux %q", got, w.Name)
+				}
+			}
+		})
+	}
+}
+
 // TestIntegration_RespawnPaneSetsEnv pins the -e flag against real tmux:
 // the variable must reach the respawned process, and a value containing
 // a space must survive intact. That second half is the reason the launch
