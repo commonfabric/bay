@@ -973,3 +973,42 @@ func TestAFirstPressThatCannotBeRecordedRefuses(t *testing.T) {
 		t.Errorf("%q", shown)
 	}
 }
+
+// Option+w on a tab whose last pane has ended closes the tab. While a pane
+// of the bay is open, a key pressed in a pane that is not the bay's closes
+// nothing.
+func TestRunSurfaceClose_SelfInABayWithoutPanes(t *testing.T) {
+	last, _ := withConfirmStubs(t, func(string) bool { return true }, nil)
+	eng, mockTmux, mockGit, _ := testNavEngine(t)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatalf("BayNew: %v", err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(bay.Path)
+	pane := bay.Surfaces[0].Tmux.PaneID
+	other, err := mockTmux.NewWindow("labs", "status", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panes, err := mockTmux.ListPanes(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mockTmux.SetCurrentPaneID(panes[0].ID)
+
+	if err := runSurfaceClose(eng, []string{"self"}, "", "", false); err == nil || len(*last) != 0 {
+		t.Fatalf("with a pane open: %v, asked %v", err, *last)
+	}
+	if err := mockTmux.KillPane(pane); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSurfaceClose(eng, []string{"self"}, "", "", false); err != nil {
+		t.Fatalf("runSurfaceClose: %v", err)
+	}
+	if _, err := eng.BayShow("labs", "b1001"); err == nil || len(*last) != 1 || len(mockGit.RemovedWorktrees()) != 1 {
+		t.Errorf("the bay is still open: %v, asked %v", err, *last)
+	}
+}

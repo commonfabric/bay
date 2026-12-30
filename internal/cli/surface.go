@@ -213,6 +213,11 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 
 	dockName, bayName, sName, err := resolveSurfaceToRemove(eng, args[0], bayFlag, dockFlag, force)
 	if err != nil {
+		if args[0] == "self" && bayFlag == "" && dockFlag == "" && !force && shouldConfirmLastSurfaceClose() {
+			if dock, bay := bayWithoutPanes(eng); bay != nil {
+				return closeLastPane(eng, dock, bay)
+			}
+		}
 		return err
 	}
 
@@ -269,7 +274,30 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 	return showNotOwner(eng, eng.SurfaceClose(dockName, bayName, sName, closeForce))
 }
 
-// closeLastPane closes the only pane of a bay for a key, such as Option+w. A
+// bayWithoutPanes returns the current bay when none of its panes is open, as
+// in the docket view on a tab whose last pane has ended. It returns nil for
+// a home bay, and when a pane is open or cannot be looked up.
+func bayWithoutPanes(eng *engine.Engine) (string, *manifest.Bay) {
+	dockName, bayID, err := eng.ResolveSelf()
+	if err != nil {
+		return "", nil
+	}
+	bay, err := eng.BayShow(dockName, bayID)
+	if err != nil || manifest.IsHomeBay(bay) {
+		return "", nil
+	}
+	for _, s := range bay.Surfaces {
+		if s.Tmux == nil {
+			continue
+		}
+		if open, err := eng.Panes.PaneExists(s.Tmux.PaneID); err != nil || open {
+			return "", nil
+		}
+	}
+	return dockName, bay
+}
+
+// closeLastPane closes a bay that has one pane, or none, for a key such as Option+w. A
 // bay does not outlive its last pane, so the second press closes the bay. A
 // bay that holds something to lose is kept, and the message says so.
 func closeLastPane(eng *engine.Engine, dockName string, bay *manifest.Bay) error {

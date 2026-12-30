@@ -776,7 +776,7 @@ The second attempt closes the bay with its pane, as a bay does not outlive
 its last pane. A worktree that holds something to lose is kept, and the
 message says what it holds; `Option+W` asks whether to close it anyway.
 The first attempt flashes a status-line message ("press again to close …:
-this is its last pane") and leaves the surface intact; the message stays
+it would have no pane left") and leaves the surface intact; the message stays
 on screen for as long as the second tap is accepted, 4 seconds, so when it
 disappears the confirmation window has expired. A second `Option+w`
 while the message is still up proceeds normally. Interactive
@@ -2240,7 +2240,7 @@ session:
   closes the tab too. With both keys the right side changes when the close
   begins; a tab that is kept after all is shown again. A tab whose last
   pane ended by itself stays until bay closes its bay. It shows the item's
-  status page, and `Option+h`, `Option+l` and `Option+W` work on it. When the row is too narrow, the
+  status page, and `Option+h`, `Option+l`, `Option+w` and `Option+W` work on it. When the row is too narrow, the
   branch goes first, then the names of the other tabs are cut short, and
   then `‹` and `›` say that there are more tabs on that side. The header is
   brought up to date every two seconds.
