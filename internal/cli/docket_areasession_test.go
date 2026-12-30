@@ -39,13 +39,13 @@ func (f *fakeTeller) teller(now time.Time, role bool) areaTeller {
 			f.calls = append(f.calls, "tell "+s.Pane+" "+line)
 			return tellResult{OK: f.notTold == "", Unsure: f.unsure, Note: f.notTold}
 		},
-		holds: func(s areaSession, text string) bool { return f.holds },
+		holds: func(s areaSession, text string, _ time.Time) bool { return f.holds },
 		start: func(area string, s areaSession, prompt string) error {
 			f.calls = append(f.calls, "start "+area+" in "+s.Ref)
 			f.found = f.started
 			return nil
 		},
-		alive: func(area, text string) error {
+		alive: func(area, text string, _ time.Time) error {
 			f.calls = append(f.calls, "alive")
 			if f.notAlive != "" {
 				return errors.New(f.notAlive)

@@ -146,6 +146,30 @@ func TestRunWho_SeveralCandidatesNoAgentFails(t *testing.T) {
 	}
 }
 
+func TestRunWho_StoppedLead(t *testing.T) {
+	eng, _, _, dir := testNavEngine(t)
+	made, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := eng.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bay := m.FindDock("labs").FindBayByID(made.ID)
+	bay.Item = "loom"
+	bay.StoppedLead = &manifest.StoppedLead{Surface: bay.Surfaces[0].ID, Agent: "claude"}
+	if err := manifesttest.Save(filepath.Join(dir, "manifest.json"), m); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{made.ID, made.ID + ":" + bay.Surfaces[0].Name} {
+		res, err := runWho(eng, &whoFakeSystem{}, target)
+		if err != nil || res.Occupied || !strings.Contains(res.Reason, "bay docket tell --from agent loom") {
+			t.Errorf("%s: %+v, %v", target, res, err)
+		}
+	}
+}
+
 func TestRunWho_NoOccupant(t *testing.T) {
 	eng, pids := whoFixture(t, "agent")
 	sys := &whoFakeSystem{procs: []occupant.Process{{PID: pids["agent"], PPID: 1, Comm: "-zsh"}}}

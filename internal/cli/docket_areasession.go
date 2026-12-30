@@ -57,6 +57,7 @@ type areaSession struct {
 	// Conversation is the session's conversation id, or "" when it cannot
 	// be read.
 	Conversation string
+	PID          int // the Claude process, for an area
 }
 
 // name is how a notice names the session.
@@ -109,14 +110,14 @@ type areaTeller struct {
 	// its input box; otherwise the note says why not.
 	tell func(s areaSession, line string) tellResult
 	// holds reports whether the session's conversation holds a message
-	// whose whole text is text.
-	holds func(s areaSession, text string) bool
+	// whose whole text is text, written at since or later.
+	holds func(s areaSession, text string, since time.Time) bool
 	// start starts the area's session with prompt: in its bay, in a new
 	// bay, or the desk.
 	start func(area string, s areaSession, prompt string) error
 	// alive waits until the area's session holds text, and says why not
 	// when it does not.
-	alive func(area, text string) error
+	alive func(area, text string, since time.Time) error
 	// save writes the attempt down before it is made.
 	save func(a attempt) error
 }
@@ -160,13 +161,14 @@ func (t areaTeller) tellArea(area, line, from string, resume *attempt) (tellResu
 		}
 		return r, nil
 	}
-	if err := t.save(attempt{Kind: kindStart, At: t.now().Unix()}); err != nil {
+	since := t.now()
+	if err := t.save(attempt{Kind: kindStart, At: since.Unix()}); err != nil {
 		return tellResult{}, fmt.Errorf("the progress of the message cannot be written: %w", err)
 	}
 	if err := t.start(area, s, prompt); err != nil {
 		return tellResult{}, err
 	}
-	if err := t.alive(area, prompt); err != nil {
+	if err := t.alive(area, prompt, since); err != nil {
 		return tellResult{Unsure: true, Note: "a session was started with the message, but " + err.Error() + "; look at it before sending the message again"}, nil
 	}
 	n, _ := t.find(area)
@@ -185,13 +187,13 @@ func (t areaTeller) resume(s areaSession, line, prompt string, a attempt) (tellR
 	case age > resumeLimit:
 		return unsure("that is too long ago to finish it")
 	case a.Kind == kindType && s.Pane != "" && s.Conversation != "" && s.Conversation == a.Conversation:
-		if t.holds(s, line) {
+		if t.holds(s, line, time.Unix(a.At, 0)) {
 			return tellResult{OK: true, Note: "told " + s.name() + " (by an earlier run)"}, true
 		}
 		return tellResult{}, false
 	case a.Kind == kindType:
 		return unsure("the session it was typing into is no longer the area's session, or cannot be read")
-	case s.Pane != "" && t.holds(s, prompt):
+	case s.Pane != "" && t.holds(s, prompt, time.Unix(a.At, 0)):
 		return tellResult{OK: true, Note: "started " + s.name() + " (by an earlier run)"}, true
 	case s.Pane != "":
 		return unsure("a session runs now, and it does not show the message")
@@ -332,6 +334,20 @@ func findAreaSession(area string) (areaSession, error) {
 		}
 	}
 	var chosen *found
+	if bay.StoppedLead != nil {
+		// The lead was stopped, so a Claude of the bay is the lead only in
+		// its pane, or in the pane where it was started again.
+		st := bay.StoppedPane()
+		claudes = slices.DeleteFunc(claudes, func(c found) bool {
+			return surfaceOf[c.pane] != "agent" && (st == nil || c.pane != st.Tmux.PaneID)
+		})
+		if len(claudes) == 0 {
+			if st == nil {
+				return s, nil
+			}
+			return s, noOtherAgent(eng.Config.ResolveAgent, &manifest.Bay{Surfaces: []manifest.Surface{*st}}, s.Ref)
+		}
+	}
 	switch {
 	case len(claudes) == 0:
 		return s, noOtherAgent(eng.Config.ResolveAgent, bay, s.Ref)
@@ -350,7 +366,7 @@ func findAreaSession(area string) (areaSession, error) {
 			return areaSession{}, fmt.Errorf("several panes of %s run Claude (%s), and none is the surface named agent", s.Ref, strings.Join(names, ", "))
 		}
 	}
-	s.Pane, s.Surface, s.Several = chosen.pane, surfaceOf[chosen.pane], agents > 1
+	s.Pane, s.Surface, s.Several, s.PID = chosen.pane, surfaceOf[chosen.pane], agents > 1, chosen.pid
 	if rec, err := processRecordOf(chosen.pid); err == nil {
 		s.Working, s.Conversation = rec.Status == "busy", rec.Conversation
 		s.Active = conversationTime(rec.Conversation)
@@ -461,13 +477,13 @@ func realAreaTeller() areaTeller {
 		find:    findAreaSession,
 		tell:    func(s areaSession, line string) tellResult { return tellPane(s, line, tellTmux) },
 		holds:   conversationHolds,
-		alive:   waitAlive,
+		alive:   leadAlive,
 		start: func(area string, s areaSession, prompt string) error {
 			switch {
 			case area == docket.RootItem:
 				return startDesk(prompt)
 			case s.Ref != "":
-				return startAgentIn(s.Ref, prompt)
+				return startLead(s.Ref, prompt)
 			}
 			return startAreaBay(area, prompt)
 		},
@@ -498,14 +514,14 @@ func runDocketDesk(command string) error {
 }
 
 // startAgentIn adds an agent surface with prompt to the bay ref, as a
-// split of its window, so that no tmux client changes window.
+// split of its window. The person goes on typing where they were.
 func startAgentIn(ref, prompt string) error {
 	eng, err := newEngine()
 	if err != nil {
 		return err
 	}
 	dock, bay, _ := strings.Cut(ref, "/")
-	return runSurfaceNew(eng, dock, bay, surfaceNewOpts{Type: manifest.SurfaceTypeAgent, SplitDir: "h", Prompt: prompt})
+	return runSurfaceNew(eng, dock, bay, surfaceNewOpts{Type: manifest.SurfaceTypeAgent, SplitDir: "h", Prompt: prompt, Background: true})
 }
 
 // startAreaBay starts the area's session in a new bay in the dock bay
@@ -527,15 +543,31 @@ func startAreaBay(area, prompt string) error {
 	return s.startWith(area, dock, "", "", prompt)
 }
 
+// leadAlive is waitAlive, and then forgets that bay stopped the area's lead.
+func leadAlive(area, text string, since time.Time) error {
+	if err := waitAlive(area, text, since); err != nil || area == docket.RootItem {
+		return err
+	}
+	eng, err := newEngine()
+	if err != nil {
+		return nil // the next run of the monitor's worker corrects the record
+	}
+	if s, err := findAreaSession(area); err == nil && s.Ref != "" {
+		dock, bay, _ := strings.Cut(s.Ref, "/")
+		_ = eng.LeadRuns(dock, bay, false)
+	}
+	return nil
+}
+
 // waitAlive waits until the area's session, found afresh, holds text as a
 // whole message. Its last look is after aliveWait has passed, so a wait
 // that was itself held up, as a stopped process is, still sees a session
 // that started meanwhile.
-func waitAlive(area, text string) error {
+func waitAlive(area, text string, since time.Time) error {
 	until := time.Now().Add(aliveWait)
 	for {
 		s, err := findAreaSession(area)
-		if err == nil && s.Pane != "" && conversationHolds(s, text) {
+		if err == nil && s.Pane != "" && conversationHolds(s, text, since) {
 			return nil
 		}
 		if time.Now().After(until) {
@@ -552,8 +584,8 @@ func waitAlive(area, text string) error {
 }
 
 // conversationHolds reports whether the session's conversation holds a
-// message whose whole text is text.
-func conversationHolds(s areaSession, text string) bool {
+// message whose whole text is text, written at since or later.
+func conversationHolds(s areaSession, text string, since time.Time) bool {
 	home, err := os.UserHomeDir()
 	if err != nil || s.Conversation == "" {
 		return false
@@ -563,7 +595,24 @@ func conversationHolds(s areaSession, text string) bool {
 		return false
 	}
 	data, err := os.ReadFile(path)
-	return err == nil && holdsMessage(data, text)
+	return err == nil && holdsMessageSince(data, text, since)
+}
+
+// holdsMessageSince is holdsMessage for the lines of data written at since
+// or later. A line without a time counts as such a line.
+func holdsMessageSince(data []byte, text string, since time.Time) bool {
+	for line := range bytes.Lines(data) {
+		if !holdsMessage(line, text) {
+			continue
+		}
+		var e struct {
+			Timestamp time.Time `json:"timestamp"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Timestamp.IsZero() || !e.Timestamp.Before(since.Truncate(time.Second)) {
+			return true
+		}
+	}
+	return false
 }
 
 // holdsMessage reports whether a conversation's file holds a message whose
@@ -1113,9 +1162,10 @@ func (c *areaSessionCache) get(area string) (areaSession, bool) {
 // <login>/sessions/<pid>.json.
 type processRecord struct {
 	PID          int    `json:"pid"`
-	Status       string `json:"status"`    // "idle", "busy", or "shell" while background shells run
-	Conversation string `json:"sessionId"` // the conversation's id
-	Tmux         string `json:"tmux"`      // the pane it runs in, as session:@window.%pane
+	Status       string `json:"status"`          // "idle", "busy", or "shell" while background shells run
+	Conversation string `json:"sessionId"`       // the conversation's id
+	Tmux         string `json:"tmux"`            // the pane it runs in, as session:@window.%pane
+	StatusAt     int64  `json:"statusUpdatedAt"` // when Status last changed, unix milliseconds
 }
 
 // processRecordOf returns the record Claude Code keeps for the process

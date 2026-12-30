@@ -76,6 +76,8 @@ type surfaceNewOpts struct {
 	SplitDir string
 	Prompt   string // for SurfaceTypeAgent: the first instruction, or ""
 	Account  string // for SurfaceTypeAgent: the login, or "" for the default
+	// Background leaves the person's window and pane the ones they type in.
+	Background bool
 }
 
 // validateSurfaceName rejects names containing a colon. Users who type
@@ -136,6 +138,7 @@ func runSurfaceNew(eng *engine.Engine, dockName, bayName string, opts surfaceNew
 		Command:       opts.Command,
 		SplitDir:      opts.SplitDir,
 		Prompt:        opts.Prompt,
+		Background:    opts.Background,
 	})
 }
 

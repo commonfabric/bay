@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/monitor"
 	"github.com/spf13/cobra"
 )
@@ -44,6 +45,7 @@ func newAttendWorkerCmd() *cobra.Command {
 			if err == nil {
 				defer release()
 				err = runAttend(paths.DataDir, time.Now())
+				err = errors.Join(err, runWakeLeads(), runStopLeads(time.Now()))
 			}
 			if err != nil {
 				logWorker(paths.DataDir, "attend.log", err, time.Now())
@@ -146,18 +148,22 @@ func runAttend(dataDir string, now time.Time) error {
 			s, err := findAreaSession(area)
 			return s.Pane != "", err
 		},
-		quiet: areaIsQuiet,
-		mayStart: func() error {
-			if !eng.HasLoginWithRoom(claudeProgram.comm) {
-				return errors.New("no Claude login is known to have quota left")
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), gateWait)
-			defer cancel()
-			return passGate(ctx, eng.Config.Recover.Gate, gate, gateRetry)
-		},
-		state: &state, save: save,
+		quiet:    areaIsQuiet,
+		mayStart: func() error { return roomForSession(eng) },
+		state:    &state, save: save,
 	}.attend()
 	return errors.Join(damaged, err)
+}
+
+// roomForSession says why the monitor may not start a session now, or
+// returns nil. It can wait for the machine.
+func roomForSession(eng *engine.Engine) error {
+	if !eng.HasLoginWithRoom(claudeProgram.comm) {
+		return errors.New("no Claude login is known to have quota left")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gateWait)
+	defer cancel()
+	return passGate(ctx, eng.Config.Recover.Gate, gate, gateRetry)
 }
 
 // readAttendState reads what the worker kept. A file that is damaged gives a

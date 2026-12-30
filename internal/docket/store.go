@@ -52,6 +52,9 @@ type Item struct {
 	// StartOnReport says whether a report starts the area's session; nil when
 	// that was never set.
 	StartOnReport *bool `json:"start_on_report"`
+	// KeepRunning says that the area's session is not stopped when it has
+	// nothing to do.
+	KeepRunning bool `json:"keep_running"`
 
 	// An idea or paused item is reviewed in turn. Parked is when it took
 	// that level; Reviewed is its last review, or nil; Kept counts the

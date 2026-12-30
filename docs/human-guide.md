@@ -593,7 +593,9 @@ If a bay's last pane disappears — via tmux-native kill
 `--force`) — bay schedules the bay for auto-close after a
 60-second grace window. You can rescue it during that window by
 adding a surface back (`bay sf new --bay <id>`); the pending close
-cancels. If you don't act, bay runs `bay close` with the normal
+cancels. A pane that ends by itself does not schedule the close while bay has
+stopped the bay's area session, because that session starts there again; see
+`bay docket unattended`. `bay close` closes such a bay. If you don't act, bay runs `bay close` with the normal
 safety gates: clean bays whose commits are pushed or already
 landed on the default branch get cleaned up; dirty bays or
 bays with unlanded commits stay in place, and so do bays with files
@@ -1200,6 +1202,17 @@ runs; see `bay docket unattended` in the command reference. To turn it off:
 attend = false   # default: true
 ```
 
+### Sessions of areas that have nothing to do
+
+The monitor stops the session of an area 30 minutes after its last turn when
+it has nothing to do, and a message or a report to the area starts it again;
+see `bay docket unattended` in the command reference. To turn it off:
+
+```toml
+[docket]
+stop_leads = false   # default: true
+```
+
 ### Model profiles
 
 A profile is an agent that `extends` a base agent — the same client
@@ -1581,6 +1594,10 @@ loom:b100:agent   idle    ~/.claude   b100-05  2.1.329  uds:/tmp/cc-socks/7249.s
 ```
 
 `*` marks your own surface.
+
+An area's session is not there while bay has it stopped, and `SendMessage` does
+not start it. `bay who` then says so. Agents reach an area's session with
+`bay docket tell`, which starts it when needed.
 
 Agents use the `address` as `SendMessage`'s `to`. `bay agent-guide`
 gives them the full procedure. `uds:` addressing is not part of Claude
@@ -2548,11 +2565,38 @@ lets it, a Claude login is known to be less than 90% used, and fewer than 3
 of the sessions that it started in the last 4 hours still run. Until then the
 items of that area are not reported, and a later look tries again. Once the
 area has waited for 4 hours, its items are reported and no session is
-started. An area whose session bay cannot look up, for example because two
+started for them then. An area whose session bay cannot look up, for example because two
 sessions run in its bay, waits in the same way. An area that was set to
 `docket set <area> --start-on-report off` gets the reports, and no session is
 started for it. `attend = false` in the `[docket]` section of the config turns
 the reports off.
+
+Each look also stops the session of an area that has had nothing to do for 30
+minutes. Its pane stays open with a shell. A message to the area starts the
+session again at once. The monitor starts it, within about ten minutes, for a
+report to the area, an answer from you, or another change that `docket follow`
+would have told it. An area with `--start-on-report off` is not started for a
+report. For these it waits until the machine has room and a login has quota,
+and it gives up after three starts that failed; a message still starts the
+session. These starts do not count towards the 3 sessions above. The session starts in the same pane, with the same conversation
+within an hour of its last turn, and from the area's record after that. When
+something runs in that pane's shell, or the pane was closed, the session starts
+in a new pane, and you go on typing where you were. If you start Claude in
+that pane yourself, it is the area's session from then on, and bay does not
+tell it what came in before; `docket show <area>` and
+`docket reports <area>` do.
+
+A session goes on while a terminal shows its window, also on the right side of
+the docket view, while text waits in its input box, while it shows a question, while it is stopped at a usage limit, and while a command it
+started, other than `docket follow`, or a headless round in its bay runs. It
+also goes on when an agent that it started inside itself wrote something in the last 30 minutes. A timer inside the
+session, such as a scheduled wake-up, does not keep it running and is lost.
+Only the session in the pane named `agent` is stopped.
+With a tmux too old to say whether a program takes pasted text, such as 3.4,
+bay cannot tell whether text waits in the input box, and stops no session.
+`docket set <area> --keep-running on` keeps the session of an area running.
+The desk's session is never stopped. `stop_leads = false` in the `[docket]`
+section of the config turns this off.
 
 Each look also runs `docket end-holds`, which ends the holds whose date has
 come, also when the reports are off. What fails or waits is written to

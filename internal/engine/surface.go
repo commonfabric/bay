@@ -161,6 +161,10 @@ type SurfaceAddOptions struct {
 	// resumes, under Account. Its program is the one Agent runs.
 	Conversation *manifest.Conversation
 
+	// Background opens the pane without making it, or its window, the one
+	// that the person types in.
+	Background bool
+
 	// lead is Surface.Lead of an agent surface.
 	lead string
 	// carry, when not nil, starts the agent on a copy of the conversation
@@ -169,9 +173,6 @@ type SurfaceAddOptions struct {
 	// move, when not nil, starts a replacement agent in a new pane beside
 	// the surface being moved, taking over its name and lifecycle state.
 	move *moving
-	// background opens the pane without making it, or its window, the one
-	// that the person types in.
-	background bool
 }
 
 // errNotSaved means that bay's record could not be written.
@@ -301,7 +302,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 	if tmuxWindowID != "" && (splitDir != "" || splitBefore) {
 		// Split an existing window. The surface gets a window of its own
 		// when nothing shows the pane to split to be the bay's.
-		newPaneID, splitErr := e.Panes.AddPaneOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore, opts.background)
+		newPaneID, splitErr := e.Panes.AddPaneOf(owner, tmuxWindowID, tmuxSplitTargetID, splitAxis, cwd, splitBefore, opts.Background)
 		switch {
 		case errors.Is(splitErr, panes.ErrNotOwner):
 			tmuxWindowID, splitFromSurface = "", 0
@@ -322,7 +323,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 			windowName = ":" + name
 		}
 		newWindow := e.Panes.OpenTab
-		if opts.background {
+		if opts.Background {
 			newWindow = e.Panes.OpenTabInBackground
 		}
 		winID, err := newWindow(dockName, windowName, cwd)
@@ -333,7 +334,7 @@ func (e *Engine) SurfaceAdd(opts SurfaceAddOptions) error {
 		if bay.Type == manifest.BayTypeHome && len(bay.Surfaces) == 0 {
 			_ = e.Panes.MoveTab(dockName, winID, 0)
 		} else {
-			e.positionNewWindow(dockName, winID, bayID, opts.background, nil)
+			e.positionNewWindow(dockName, winID, bayID, opts.Background, nil)
 		}
 
 		tmuxWindowID = winID

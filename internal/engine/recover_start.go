@@ -72,6 +72,9 @@ type resumeTarget struct {
 // pane resumes its login's newest conversation.
 func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, warn func(string)) *resumeTarget {
 	p := e.RecoverFrom.Find(dock, bay.ID, s.Name)
+	if s.Type == manifest.SurfaceTypeShell && bay.StoppedLead != nil && bay.StoppedLead.Surface == s.ID && e.listBefore(bay.StoppedLead.At+1) {
+		return nil // the list may name the agent that bay ended since
+	}
 	if p != nil && p.Agent != nil && e.listBeforeCarry(s) {
 		warn(fmt.Sprintf("%s/%s:%s: the list is from before this pane took its conversation over from another pane; it resumes its login's newest conversation", dock, bay.ID, s.Name))
 		return nil
@@ -98,11 +101,17 @@ func (e *Engine) targetOf(dock string, bay *manifest.Bay, s *manifest.Surface, w
 // its conversation over from another pane. Such a list names, for the
 // surface's name, the agent of the pane that had the name before.
 func (e *Engine) listBeforeCarry(s *manifest.Surface) bool {
-	if s.CarriedAt == 0 {
-		return false
+	return s.CarriedAt != 0 && e.listBefore(s.CarriedAt)
+}
+
+// listBefore reports whether the list was made before at, unix seconds, or
+// its time cannot be read, or there is no list.
+func (e *Engine) listBefore(at int64) bool {
+	if e.RecoverFrom == nil {
+		return true
 	}
 	made, err := time.Parse(time.RFC3339, e.RecoverFrom.Made)
-	return err != nil || made.Unix() < s.CarriedAt
+	return err != nil || made.Unix() < at
 }
 
 // startOf returns what recovery starts in surface s of bay, made as
