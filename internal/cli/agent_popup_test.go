@@ -1,0 +1,89 @@
+package cli
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/commonfabric/bay/internal/config"
+)
+
+func ptr(s string) *string { return &s }
+
+func popupConfig() *config.Config {
+	return &config.Config{Agents: map[string]config.AgentConfig{
+		"neon": {Extends: "antigravity", Key: ptr("n"), Helpers: map[string][]string{"implement": {"codex"}}},
+	}}
+}
+
+func TestAgentPopupListsAgentsAndTheirLetters(t *testing.T) {
+	p := agentPopupOf(popupConfig(), "opus", map[string]string{"antigravity": "no quota reading"})
+	text := strings.Join(p.menu().Lines(66, 18), "\n")
+	for _, want := range []string{"o  opus", "claude                         default", "n  neon", "antigravity, codex implements  no quota reading", "others (2)", "b  new bay"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	if p.rows[0].Key != "o" {
+		t.Errorf("the default is not first: %v", p.rows)
+	}
+}
+
+func TestAgentPopupKeys(t *testing.T) {
+	for keys, want := range map[string]string{
+		"n":       "agent neon --pane",
+		"N":       "agent neon --window",
+		"q o":     "agent opus --pane",
+		"b x":     "new -q --agent=codex",
+		"b X":     "",
+		"h c":     "agent claude --bay home",
+		"h enter": "home",
+		"h s":     "shell --bay home",
+		"h e":     "edit --bay home",
+		"enter":   "",
+		"s":       "",
+	} {
+		p := agentPopupOf(popupConfig(), "opus", nil)
+		for _, k := range strings.Fields(keys) {
+			p.press(k)
+		}
+		if got := strings.Join(p.args, " "); got != want || p.done != (want != "") {
+			t.Errorf("%s: %q, done %v; want %q", keys, got, p.done, want)
+		}
+	}
+	p := agentPopupOf(popupConfig(), "opus", nil)
+	if p.press(""); !p.done || p.args != nil || p.others {
+		t.Errorf("Escape: %+v", p)
+	}
+	p = agentPopupOf(popupConfig(), "opus", nil)
+	if p.press("/"); !p.done || !p.others {
+		t.Errorf("/: %+v", p)
+	}
+}
+
+func TestAgentPopupGivesALetterToTheAgentThatHasIt(t *testing.T) {
+	cfg := popupConfig()
+	cfg.Agents["big"] = config.AgentConfig{Extends: "claude", Key: ptr("b")}
+	p := agentPopupOf(cfg, "opus", nil)
+	if text := strings.Join(p.menu().Foot, " "); strings.Contains(text, "new bay") {
+		t.Errorf("foot = %q", text)
+	}
+	if p.press("b"); !slices.Equal(p.args, []string{"agent", "big", "--pane"}) {
+		t.Errorf("args = %v", p.args)
+	}
+}
+
+func TestTheViewOpensThePopupInPlaceOfTheChord(t *testing.T) {
+	found := false
+	for _, k := range viewBayKeys() {
+		if k.Table != "" {
+			t.Errorf("the view binds the chord key %s %s", k.Table, k.Key)
+		}
+		if k.Key == "M-o" {
+			found = k.Command == agentPopupCommand && k.Verb == agentPopupVerb && !k.Tmux
+		}
+	}
+	if !found {
+		t.Error("Option+o does not open the popup")
+	}
+}
