@@ -1318,6 +1318,15 @@ func (s *Sidebar) key(key string) Action {
 			s.command, s.pending = false, "T"
 			return None
 		}
+		if key == "O" {
+			// A key opened something in the last tab of the item whose
+			// status page shows.
+			s.command = false
+			if s.tabShown {
+				return None
+			}
+			return s.goTab("<")
+		}
 		if key == "X" {
 			// Option-W sends F12 and X when it begins to close a tab, and
 			// when it gives up.

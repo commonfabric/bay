@@ -243,3 +243,22 @@ func TestATabWithNoWindowIsShown(t *testing.T) {
 		t.Errorf("the next tab: %v, %v", a, s.Shown().Bays)
 	}
 }
+
+// A key that opens something on an item's status page has the list show the
+// item's last tab. While a tab shows, the list stays as it is.
+func TestOpeningOnAStatusPageShowsTheLastTab(t *testing.T) {
+	s := NewSidebar(tree())
+	place(t, s, "sidebar")
+	s.Showed()
+	s.SetTab("loom/b19")
+	s.SetTabShown(true)
+	s.Key("f12")
+	if a := s.Key("O"); a != None {
+		t.Errorf("with a tab shown it asks for %v", a)
+	}
+	s.SetTabShown(false)
+	s.Key("f12")
+	if a := s.Key("O"); a != ShowTab || !slices.Equal(s.Shown().Bays, []string{"loom/b19"}) {
+		t.Errorf("it asks for %v and shows %v", a, s.Shown().Bays)
+	}
+}

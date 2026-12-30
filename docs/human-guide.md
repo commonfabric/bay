@@ -2794,9 +2794,13 @@ and all of them are the item's Purpose.
 
 Bay's other `Option` keys, such as `Option+s` and `Option+a`, act on the
 bay shown on the right: the view binds them again to run from that bay's
-folder. With no bay shown they do nothing. `Option+p`, bay's command palette, is not offered in the view;
-it shows the notice "not in the docket view". Every other key goes to the
-window on the right, including the tmux prefix. The `_docket` session has its own key table and no prefix; no other
+folder. On an item's status page, the keys that open an agent, a shell
+or an editor act on the item's tab that was shown last, and that tab is
+then shown. With no bay to act on, the other keys do nothing, and these
+say that the item has no tab. `Option+p`, bay's command palette, is not
+offered in the view; it shows the notice "not in the docket view". Every
+other key goes to the window on the right, including the tmux prefix.
+The `_docket` session has its own key table and no prefix; no other
 session's keys or options are changed.
 
 The command reads docket's files (`$DOCKET_STATE`, default
