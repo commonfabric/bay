@@ -587,6 +587,12 @@ func bayKeyCommand(k BayKey, draws bool) string {
 	return fmt.Sprintf(`%s -t %s "[ -n '%s' ] && cd '%s' && %s || true"`, k.Verb, itemTarget, dirFormat, dirFormat, k.Command)
 }
 
+// PopupArgs returns tmux's arguments that open a popup where a bay key with
+// Always opens it. verb is the key's Verb.
+func PopupArgs(verb, command string) []string {
+	return append(strings.Fields(verb), "-t", itemTarget, "-d", dirFormat, command)
+}
+
 // bindBayKeys binds bay's keys that run bay, and the chords that lead to
 // them, in the view's key tables.
 func (v *View) bindBayKeys(draws bool) error {

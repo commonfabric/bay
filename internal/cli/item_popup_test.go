@@ -1,11 +1,18 @@
 package cli
 
 import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/docketwrite"
+	"github.com/commonfabric/bay/internal/keymenu"
+	"github.com/commonfabric/bay/internal/palette"
 	"github.com/commonfabric/bay/internal/picker"
 )
 
@@ -124,7 +131,7 @@ func TestItemLineShowsTheCursorWhereTheNextCharacterGoes(t *testing.T) {
 	typeLine(l, strings.Repeat("abcdefghij", 5))
 	const width = 40
 	for l.at > 0 {
-		lines, row, column := l.lines("", width)
+		lines, row, column := l.lines("", width, 30)
 		cells := []rune(lines[row])
 		if l.at < len(l.text) && cells[column] != l.text[l.at] {
 			t.Fatalf("at %d: row %d column %d of %q", l.at, row, column, lines)
@@ -148,5 +155,117 @@ func TestTheViewMakesAnItemWithOptionC(t *testing.T) {
 		if k.Key == "M-c" && (k.Command != itemPopupCommand || k.Verb != itemPopupVerb || !k.Always) {
 			t.Errorf("Option+c: %+v", k)
 		}
+	}
+}
+
+func TestItemLineOfALongTextFitsThePopup(t *testing.T) {
+	const width, height = 40, 12
+	l := &itemLine{}
+	typeLine(l, strings.Repeat("漢字かな 12", 40))
+	for l.at > 0 {
+		lines, row, column := l.lines("Enter makes it.", width, height)
+		if len(lines) > height || row >= len(lines) {
+			t.Fatalf("%d lines, the cursor on %d", len(lines), row)
+		}
+		for _, line := range lines[2 : row+1] {
+			if docket.TextWidth(line) > width {
+				t.Fatalf("too wide: %q", line)
+			}
+		}
+		if l.at < len(l.text) {
+			before, rest := "", []rune(lines[row])
+			for docket.TextWidth(before) < column {
+				before, rest = before+string(rest[0]), rest[1:]
+			}
+			if rest[0] != l.text[l.at] {
+				t.Fatalf("at %d the cursor is on %q, want %q", l.at, rest[0], l.text[l.at])
+			}
+		}
+		l.press(picker.KeyLeft)
+	}
+}
+
+func TestEscapeEndsAPasteThatHasNoEnd(t *testing.T) {
+	for _, key := range []int{picker.KeyEscape, picker.KeyCtrlC} {
+		l := &itemLine{}
+		l.press(picker.KeyPasteStart)
+		if l.press(key) != wantNothing {
+			t.Errorf("key %d is dropped", key)
+		}
+	}
+}
+
+// popupRun types keys into the popup, and returns the arguments of each item
+// it was asked to make. fail gives the error of each, by its number.
+func popupRun(t *testing.T, f *spinoffFixture, l *itemLine, keys string, fail ...string) [][]string {
+	t.Helper()
+	in, typed, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	if _, err := typed.WriteString(keys); err != nil {
+		t.Fatal(err)
+	}
+	typed.Close()
+	var made [][]string
+	recents := palette.LoadRecents(filepath.Join(t.TempDir(), "recents.json"))
+	runItemPopup(keymenu.Open(in, io.Discard), f.starter, f.items(t), l, recents, func(args []string) error {
+		made = append(made, args)
+		if n := len(made); n <= len(fail) && fail[n-1] != "" {
+			return errors.New(fail[n-1])
+		}
+		return nil
+	})
+	return made
+}
+
+func TestItemPopupMakesOneItemForAnEnter(t *testing.T) {
+	f := newItemFixture(t)
+	note := func() *itemLine { return &itemLine{kind: itemNote, place: "tooling", placed: true} }
+	want := []string{"docket", "new", "--under=tooling", "--", "one"}
+	if made := popupRun(t, f, note(), "one\r\r\r"); len(made) != 1 || !slices.Equal(made[0], want) {
+		t.Errorf("made %q", made)
+	}
+	if made := popupRun(t, f, note(), "one\x1b"); len(made) != 0 {
+		t.Errorf("Escape made %q", made)
+	}
+	// After a failure and a key that takes the message away, the line is
+	// as it was.
+	if made := popupRun(t, f, note(), "one\r \r!\r", "docket is busy"); len(made) != 2 || made[1][4] != "one!" {
+		t.Errorf("after a failure: %q", made)
+	}
+	if made := popupRun(t, f, note(), "one\rx\r", "item one"+itemWasMade+" no agent was started"); len(made) != 1 {
+		t.Errorf("after an item was made with no agent: %q", made)
+	}
+}
+
+func TestItemPopupUsesTheRepositoryOfTheInbox(t *testing.T) {
+	f := newItemFixture(t)
+	if _, err := docketwrite.Create(f.stateDir, docketwrite.NewItem{Text: "Inbox", Name: docketwrite.Inbox, Area: true}); err != nil {
+		t.Fatal(err)
+	}
+	items := f.items(t)
+	inbox := items[docketwrite.Inbox]
+	inbox.Repo = "labs"
+	items[docketwrite.Inbox] = inbox
+	l := newItemLine(items, "alone")
+	if says := l.makes(f.starter, items); !strings.Contains(says, "new worktree of labs") {
+		t.Errorf("the popup says %q", says)
+	}
+	if !l.chooseRepo(f.starter, items, nil) || l.repo != "" {
+		t.Errorf("a repository was asked for: %q", l.repo)
+	}
+	inbox.Repo = "gone"
+	items[docketwrite.Inbox] = inbox
+	if says := l.makes(f.starter, items); !strings.Contains(says, "no dock gone") {
+		t.Errorf("the popup says %q", says)
+	}
+}
+
+func TestAnEnterTypedAheadDoesNotChooseTheRepository(t *testing.T) {
+	f := newItemFixture(t)
+	if made := popupRun(t, f, &itemLine{placed: true}, "one\r\r"); len(made) != 0 {
+		t.Errorf("made %q", made)
 	}
 }

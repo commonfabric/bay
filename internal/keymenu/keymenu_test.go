@@ -2,6 +2,8 @@ package keymenu
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -47,5 +49,30 @@ func TestLinesFitTheTerminal(t *testing.T) {
 		if len([]rune(line)) > 40 {
 			t.Errorf("too wide: %q", line)
 		}
+	}
+}
+
+func TestEditDrawsOnceForKeysThatWait(t *testing.T) {
+	in, typed, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	defer typed.Close()
+	s := Open(in, io.Discard)
+	drawn := 0
+	view := func() ([]string, int, int) {
+		// The line is drawn when nothing waits, and only then is more typed.
+		drawn++
+		fmt.Fprint(typed, strings.Repeat("a", 1000))
+		return nil, 0, 0
+	}
+	for range 2000 {
+		if key := s.Edit(view); key != 'a' {
+			t.Fatalf("key %d", key)
+		}
+	}
+	if drawn != 2 {
+		t.Errorf("drawn %d times", drawn)
 	}
 }

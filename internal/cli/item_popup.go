@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/docketwrite"
@@ -47,7 +48,7 @@ func newItemPopupCmd() *cobra.Command {
 			if !cmd.Flags().Changed("at") {
 				at = rowItem(loadViewState(bayPaths().DocketViewRow).Row)
 			}
-			runItemPopup(screen, s, items, newItemLine(items, at))
+			runItemPopup(screen, s, items, newItemLine(items, at), palette.LoadRecents(bayPaths().PaletteRecents), makeItem)
 			return nil
 		},
 	}
@@ -61,8 +62,7 @@ func openItemPopup(at string) error {
 	if err != nil {
 		return err
 	}
-	args := append(strings.Fields(itemPopupVerb), shellQuote(self)+configShellArgs()+" item-popup --at "+shellQuote(at))
-	_, err = realTmux(args...)
+	_, err = realTmux(docket.PopupArgs(itemPopupVerb, shellQuote(self)+configShellArgs()+" item-popup --at "+shellQuote(at))...)
 	return err
 }
 
@@ -120,17 +120,24 @@ func newItemLine(items map[string]docket.Item, shown string) *itemLine {
 	return &itemLine{place: area, placed: area != ""}
 }
 
-// under names the place of the new item.
-func (l *itemLine) under() string {
+// above is the item above the new one, or "" for the top of the tree. With
+// no place set, it is the one that bay docket new chooses.
+func (l *itemLine) above() string {
 	if l.placed || l.kind == itemArea {
-		return cmp.Or(l.place, "the top of the tree")
+		return l.place
 	}
 	return docketwrite.Inbox
 }
 
+// under names the place of the new item.
+func (l *itemLine) under() string { return cmp.Or(l.above(), "the top of the tree") }
+
 // press applies a key, as picker.KeyReader's ReadText gives it.
 func (l *itemLine) press(key int) itemWant {
 	insert := func(c rune) {
+		if unicode.IsControl(c) && c != '\n' {
+			return
+		}
 		l.text = slices.Insert(l.text, l.at, c)
 		l.at++
 	}
@@ -138,7 +145,7 @@ func (l *itemLine) press(key int) itemWant {
 		switch {
 		case key == picker.KeyPasteEnd:
 			l.pasting = false
-		case key == picker.KeyEOF:
+		case key == picker.KeyEscape, key == picker.KeyCtrlC, key == picker.KeyEOF:
 			return wantNothing
 		case key == picker.KeyEnter:
 			insert('\n')
@@ -212,33 +219,57 @@ func (l *itemLine) remove(from int) {
 	l.at = from
 }
 
-// lines returns what the popup shows, and the cursor's row and column.
-// makes says what Enter makes.
-func (l *itemLine) lines(makes string, width int) (lines []string, row, column int) {
+// lines returns what the popup shows in a terminal of the given size, and
+// the cursor's row and column. makes says what Enter makes. Of a text that
+// does not fit, the rows near the cursor are shown.
+func (l *itemLine) lines(makes string, width, height int) (lines []string, row, column int) {
 	lines = []string{"  New item under " + l.under(), ""}
-	kind := "  [" + l.kind.String() + "]: "
-	room := max(width-len(kind)-1, 10)
-	row, column = len(lines)+l.at/room, len(kind)+l.at%room
-	text := []rune(strings.ReplaceAll(string(l.text), "\n", "⏎"))
-	for first := true; first || len(text) > 0; first = false {
-		n := min(room, len(text))
-		lines = append(lines, kind+string(text[:n]))
-		text, kind = text[n:], strings.Repeat(" ", len(kind))
-	}
-	for len(lines) <= row {
-		lines = append(lines, "")
-	}
-	lines = append(lines, "")
+	below := []string{""}
 	for _, part := range []string{makes, l.note} {
 		if part != "" {
-			lines = append(lines, "  "+strings.Join(keymenu.Wrap(part, width-4), "\r\n  "))
+			for _, line := range keymenu.Wrap(part, width-4) {
+				below = append(below, "  "+line)
+			}
 		}
 	}
 	last := "  Esc: cancel"
 	if l.kind == itemStart {
 		last += "                      Option-o: another agent"
 	}
-	return append(lines, "", "  Tab: start, note, idea, area     Shift-Tab: another place", last), row, column
+	below = append(below, "", "  Tab: start, note, idea, area     Shift-Tab: another place", last)
+
+	kind := "  [" + l.kind.String() + "]: "
+	rows, row, column := l.textRows(max(width-len(kind)-1, 10))
+	room := max(height-len(lines)-len(below), 1)
+	first := min(max(row-room+1, 0), max(len(rows)-room, 0))
+	row += len(lines) - first
+	for _, text := range rows[first:min(first+room, len(rows))] {
+		lines = append(lines, kind+text)
+		kind = strings.Repeat(" ", len(kind))
+	}
+	return append(lines, below...), row, column + len(kind)
+}
+
+// textRows breaks the text into rows of at most width columns, and returns
+// the row and the column of the cursor among them.
+func (l *itemLine) textRows(width int) (rows []string, row, column int) {
+	text, used := "", 0
+	for k := 0; k <= len(l.text); k++ {
+		// The cursor takes a column after the last character.
+		shown, size := "", 1
+		if k < len(l.text) {
+			shown = strings.ReplaceAll(string(l.text[k]), "\n", "⏎")
+			size = docket.TextWidth(shown)
+		}
+		if used+size > width {
+			rows, text, used = append(rows, text), "", 0
+		}
+		if k == l.at {
+			row, column = len(rows), used
+		}
+		text, used = text+shown, used+size
+	}
+	return append(rows, text), row, column
 }
 
 // makes says what Enter makes, in the state of the line.
@@ -251,12 +282,12 @@ func (l *itemLine) makes(s starter, items map[string]docket.Item) string {
 	case itemArea:
 		return "Enter makes an area, which holds other items and is never finished."
 	}
-	agent, err := s.agentFor(l.place, l.agent)
+	agent, err := s.agentFor(l.above(), l.agent)
 	if err != nil {
 		return err.Error()
 	}
-	repo, err := s.repoUnder(items, l.place)
-	if named, area := docket.UsualRepo(items, l.place); err != nil && named != "" {
+	repo, err := s.repoUnder(items, l.above())
+	if named, area := docket.UsualRepo(items, l.above()); err != nil && named != "" {
 		return fmt.Sprintf("Enter asks for the repository first: bay has no dock %s with a checkout, which the area %s names.", named, area)
 	} else if err != nil {
 		return "Enter asks for the repository first: none is known for this place."
@@ -283,8 +314,9 @@ func (l *itemLine) args() []string {
 	return append(args, "--", string(l.text))
 }
 
-func runItemPopup(screen *keymenu.Screen, s starter, items map[string]docket.Item, l *itemLine) {
-	recents := palette.LoadRecents(bayPaths().PaletteRecents)
+// runItemPopup shows the line until an item is made or the person gives up.
+// makeItem runs bay with the arguments that make the item.
+func runItemPopup(screen *keymenu.Screen, s starter, items map[string]docket.Item, l *itemLine, recents *palette.Recents, makeItem func([]string) error) {
 	type choice struct {
 		kind  itemKind
 		place string
@@ -292,19 +324,21 @@ func runItemPopup(screen *keymenu.Screen, s starter, items map[string]docket.Ite
 	}
 	makes, of := "", choice{kind: -1}
 	for {
-		if now := (choice{l.kind, l.place, l.agent}); now != of {
+		if now := (choice{l.kind, l.above(), l.agent}); now != of {
 			makes, of = l.makes(s, items), now
 		}
-		width, _ := screen.Size()
-		lines, row, column := l.lines(makes, width)
-		switch l.press(screen.Edit(lines, row, column)) {
+		key := screen.Edit(func() ([]string, int, int) {
+			width, height := screen.Size()
+			return l.lines(makes, width, height)
+		})
+		switch l.press(key) {
 		case wantNothing:
 			return
 		case wantPlace:
 			l.choosePlace(items, screen.Lend())
 		case wantAgent:
-			dock, _ := s.repoUnder(items, l.place)
-			usual, _ := s.agentFor(l.place, "")
+			dock, _ := s.repoUnder(items, l.above())
+			usual, _ := s.agentFor(l.above(), "")
 			if agent := chooseItemAgent(screen, s, cmp.Or(usual, s.eng.DefaultAgent(dock)), recents); agent != "" {
 				l.agent = agent
 			}
@@ -349,7 +383,7 @@ func makeItem(args []string) error {
 // gives up.
 func (l *itemLine) chooseRepo(s starter, items map[string]docket.Item, screen *keymenu.Screen) bool {
 	l.repo = ""
-	if _, err := s.repoUnder(items, l.place); err == nil {
+	if _, err := s.repoUnder(items, l.above()); err == nil {
 		return true
 	}
 	m, err := s.eng.LoadManifest()
@@ -366,7 +400,10 @@ func (l *itemLine) chooseRepo(s starter, items map[string]docket.Item, screen *k
 	for k, name := range docks {
 		rows = append(rows, picker.Item{Display: name, Value: k})
 	}
-	k, err := (&picker.Builtin{}).Pick(rows, picker.Options{Prompt: "repository> ", Keys: screen.Lend()})
+	// The answer is to a question that the person has seen.
+	keys := screen.Lend()
+	keys.Drop()
+	k, err := (&picker.Builtin{}).Pick(rows, picker.Options{Prompt: "repository> ", Keys: keys})
 	if err != nil || k < 0 || k >= len(docks) {
 		return false
 	}
@@ -377,7 +414,7 @@ func (l *itemLine) chooseRepo(s starter, items map[string]docket.Item, screen *k
 // choosePlace lets the person search the open items for the new one's place.
 func (l *itemLine) choosePlace(items map[string]docket.Item, keys *picker.KeyReader) {
 	names, rows := placeRows(items)
-	k, err := (&picker.Builtin{}).Pick(rows, picker.Options{Prompt: "under> ", Selected: max(slices.Index(names, l.place), 0), Keys: keys})
+	k, err := (&picker.Builtin{}).Pick(rows, picker.Options{Prompt: "under> ", Selected: max(slices.Index(names, l.above()), 0), Keys: keys})
 	if err == nil && k >= 0 && k < len(names) {
 		l.place, l.placed = names[k], true
 	}

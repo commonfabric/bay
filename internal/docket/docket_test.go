@@ -854,6 +854,7 @@ func TestSetupBindsBaysKeysToRunFromTheShownBaysFolder(t *testing.T) {
 	v := newFakeView(f)
 	v.BayKeys = []BayKey{
 		{Key: "M-s", Command: "bay shell --pane", Verb: "run-shell"},
+		{Key: "M-c", Command: "bay item-popup", Verb: "display-popup -w 80 -h 18 -E", Always: true},
 		{Key: "M-x", Command: "bay palette --split pane", Verb: "display-popup -w 80% -h 80% -E"},
 		{Key: "M-p", Command: "bay palette --split pane", Verb: "display-popup -w 80% -h 80% -E"},
 		{Key: "M-g", Command: "bay go --pick", Verb: "run-shell"},
@@ -867,6 +868,7 @@ func TestSetupBindsBaysKeysToRunFromTheShownBaysFolder(t *testing.T) {
 	for _, want := range []string{
 		`bind-key -T docket M-s run-shell -t =_docket-item: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay shell --pane || true"`,
 		"bind-key -T docket M-p display-message not in the docket view",
+		`bind-key -T docket M-c display-popup -w 80 -h 18 -E -t =_docket-item: -d "#{@docket-bay-dir}" "bay item-popup"`,
 		`bind-key -T docket M-x if-shell -F "#{@docket-bay-dir}" "display-popup -w 80% -h 80% -E -t =_docket-item: -d '#{@docket-bay-dir}' 'bay palette --split pane || true'"`,
 		`bind-key -T docket M-o display-message -d 2000 "agent" ; switch-client -T docket-bay-agent`,
 		`bind-key -T docket-bay-agent c run-shell -t =_docket-item: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay agent claude --pane || true"`,

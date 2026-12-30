@@ -2,7 +2,10 @@ package picker
 
 import (
 	"bytes"
+	"os"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 // Keys that only ReadText returns.
@@ -45,6 +48,26 @@ func (r *keyReader) ReadText() int {
 		return r.take(2, KeyOption-int(b))
 	}
 	return r.read()
+}
+
+// Drop forgets the keys typed and not yet read.
+func (r *keyReader) Drop() {
+	for r.buf = nil; r.Waiting() && r.more(); r.buf = nil {
+	}
+}
+
+// Waiting reports whether keys were typed that are not yet read.
+func (r *keyReader) Waiting() bool {
+	if len(r.buf) > 0 {
+		return true
+	}
+	f, ok := r.in.(*os.File)
+	if !ok {
+		return false
+	}
+	fds := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, 0)
+	return err == nil && n > 0 && fds[0].Revents&unix.POLLIN != 0
 }
 
 // sequence returns the key of the escape sequence that the buffer starts
