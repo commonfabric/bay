@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -71,19 +72,26 @@ func (c *Config) AgentKeys() (keys map[string]string, problems []string) {
 // program uses the model it is set to use.
 const ownModel = "the program's own model"
 
-// AgentAbout says in a few words what an agent is: the program it runs, or
-// ownModel for a program under its own name, and the agents that it gives
-// work to, such as "antigravity, astra implements".
+// AgentAbout says in a few words what an agent is: the program it runs,
+// ownModel when nothing names the model, and the agents that it gives work
+// to, such as "antigravity, astra implements". The program is left out when
+// it is the agent's own name.
 func (c *Config) AgentAbout(name string) string {
 	info, _ := c.ResolveAgent(name)
-	parts := []string{info.Command}
-	if base := c.ProfileBase(name); base != "" {
-		parts[0] = base
-	} else if program := CanonicalAgentName(name); KnownAgents[program].Command != "" {
-		parts[0] = program
-		if !namesModel(info.Args) && !namesModel(info.LaunchArgs) {
-			parts[0] = ownModel
-		}
+	program := cmp.Or(c.ProfileBase(name), CanonicalAgentName(name))
+	known, ok := KnownAgents[program]
+	var parts []string
+	switch {
+	case !ok && c.ProfileBase(name) != "":
+		parts = []string{program}
+	case !ok || info.Command != known.Command:
+		parts = []string{info.Command}
+	case namesModel(info.Args) || namesModel(info.LaunchArgs):
+		parts = []string{program}
+	case program == CanonicalAgentName(name):
+		parts = []string{ownModel}
+	default:
+		parts = []string{program, ownModel}
 	}
 	ac, _ := c.lookupAgentConfig(name)
 	for _, role := range c.HelperRoles(name) {
@@ -96,9 +104,11 @@ func (c *Config) AgentAbout(name string) string {
 	return strings.Join(parts, ", ")
 }
 
-// namesModel reports whether a program's arguments choose its model.
+// namesModel reports whether a program's arguments choose its model, or a
+// profile of the program, which can choose one.
 func namesModel(args []string) bool {
 	return slices.ContainsFunc(args, func(a string) bool {
-		return a == "-m" || a == "--model" || strings.HasPrefix(a, "--model=")
+		return slices.Contains([]string{"-m", "--model", "-p", "--profile"}, a) ||
+			strings.HasPrefix(a, "--model=") || strings.HasPrefix(a, "--profile=") || strings.HasPrefix(a, "model=")
 	})
 }

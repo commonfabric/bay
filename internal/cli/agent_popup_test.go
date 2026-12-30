@@ -19,7 +19,7 @@ func popupConfig() *config.Config {
 func TestAgentPopupListsAgentsAndTheirLetters(t *testing.T) {
 	p := agentPopupOf(popupConfig(), "opus", map[string]string{"antigravity": "no quota reading"})
 	text := strings.Join(p.menu().Lines(66, 18), "\n")
-	for _, want := range []string{"o  opus", "claude                         default", "n  neon", "antigravity, codex implements  no quota reading", "others (2)", "b  new bay"} {
+	for _, want := range []string{"o  opus", "claude  ", "  default\n", "  no quota reading\n", "n  neon", "antigravity, the program's ow…  no quota reading", "others (2)", "b  new bay"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}
@@ -85,5 +85,11 @@ func TestTheViewOpensThePopupInPlaceOfTheChord(t *testing.T) {
 	}
 	if !found {
 		t.Error("Option+o does not open the popup")
+	}
+}
+
+func TestFailureInLeavesTheWarningsOut(t *testing.T) {
+	if got := failureIn("config warning: a\nconfig warning: b\nError: no such bay\nTry again.\n"); got != "no such bay\nTry again." {
+		t.Errorf("got %q", got)
 	}
 }

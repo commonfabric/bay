@@ -15,6 +15,14 @@ func TestLines(t *testing.T) {
 	}
 }
 
+func TestLinesCutTheWidestColumn(t *testing.T) {
+	m := Menu{Rows: []Row{{"n", []string{"neon", strings.Repeat("w", 40), "default"}}, {"x", []string{"codex", "codex", ""}}}}
+	want := []string{"  n  neon   " + strings.Repeat("w", 18) + "…  default", "  x  codex  codex", ""}
+	if got := m.Lines(40, 20); !slices.Equal(got, want) {
+		t.Errorf("lines = %q", got)
+	}
+}
+
 func TestLinesFitTheTerminal(t *testing.T) {
 	m := Menu{Title: "Agent", Problems: []string{strings.Repeat("word ", 20)}, Foot: []string{"Esc: cancel"}}
 	for range 30 {
@@ -27,7 +35,11 @@ func TestLinesFitTheTerminal(t *testing.T) {
 			shown++
 		}
 	}
-	more := fmt.Sprintf("     and %d more", len(m.Rows)-shown)
+	hidden := len(m.Rows) - shown
+	more := fmt.Sprintf("     and %d more: %s", hidden, strings.TrimSpace(strings.Repeat("a ", hidden)))
+	if len(more) > 40 {
+		more = more[:39] + "…"
+	}
 	if len(got) != 14 || shown == 0 || !slices.Contains(got, more) || got[13] != "  Esc: cancel" {
 		t.Errorf("%d lines: %q", len(got), got)
 	}

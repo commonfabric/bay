@@ -43,22 +43,21 @@ func newAgentPopupCmd() *cobra.Command {
 				screen.Show(p.menu().Lines(screen.Size()))
 				p.press(screen.Key())
 			}
+			recents := palette.LoadRecents(bayPaths().PaletteRecents)
 			if p.others {
-				screen.Show(nil)
-				screen.Close()
-				recents := palette.LoadRecents(bayPaths().PaletteRecents)
-				agent, ok := paletteAgentPick(&paletteEnv{Engine: eng, Recents: recents, In: os.Stdin, Out: os.Stdout})
+				agent, ok := paletteAgentPick(&paletteEnv{Engine: eng, Recents: recents, In: os.Stdin, Out: os.Stdout, Keys: screen.Lend()})
 				if !ok {
 					return nil
 				}
-				recents.RecordAgentType(agent)
-				_ = recents.Save()
-				p.args = p.where.args(agent, false)
-				screen = keymenu.Open(os.Stdin, os.Stdout)
-				defer screen.Close()
+				p.choose(agent, false)
 			}
 			if p.args == nil {
 				return nil
+			}
+			if p.agent != "" {
+				recents.RecordAgentType(p.agent)
+				_ = recents.Save()
+				screen.Show([]string{"", "  Starting " + p.agent + "…"})
 			}
 			self, err := selfProgram()
 			if err != nil {
@@ -66,11 +65,23 @@ func newAgentPopupCmd() *cobra.Command {
 				return nil
 			}
 			if out, err := exec.Command(self, append(configArgs(), p.args...)...).CombinedOutput(); err != nil {
-				screen.Tell(strings.TrimPrefix(strings.TrimSpace(string(out)), "Error: "))
+				screen.Tell(failureIn(string(out)))
 			}
 			return nil
 		},
 	}
+}
+
+// failureIn is what a failed bay command said, without its warnings about
+// the config.
+func failureIn(output string) string {
+	var lines []string
+	for line := range strings.Lines(output) {
+		if !strings.HasPrefix(line, "config warning: ") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.TrimPrefix(strings.TrimSpace(strings.Join(lines, "")), "Error: ")
 }
 
 // popupPlace is where the popup opens what is chosen.
@@ -112,6 +123,13 @@ type agentPopup struct {
 	done   bool
 	others bool     // the person asked for the list of every agent
 	args   []string // bay's arguments that do what was chosen, or nil
+	agent  string   // the agent chosen, or ""
+}
+
+// choose chooses the agent, in the popup's place. window asks for a window
+// of its own.
+func (p *agentPopup) choose(agent string, window bool) {
+	p.agent, p.args, p.done = agent, p.where.args(agent, window), true
 }
 
 func newAgentPopup(eng *engine.Engine) *agentPopup {
@@ -197,7 +215,7 @@ func (p *agentPopup) menu() keymenu.Menu {
 // press applies a key, as keymenu.Screen gives it. A key with no meaning
 // changes nothing.
 func (p *agentPopup) press(key string) {
-	choose := func(args ...string) { p.args, p.done = args, true }
+	run := func(args ...string) { p.args, p.done = args, true }
 	small := strings.ToLower(key)
 	agent := p.agents[small]
 	switch {
@@ -207,18 +225,18 @@ func (p *agentPopup) press(key string) {
 		p.done, p.others = true, true
 	case key == "enter":
 		if p.where == inCheckout {
-			choose("home")
+			run("home")
 		}
 	case agent != "" && (key == small || p.where == inThisBay):
-		choose(p.where.args(agent, key != small)...)
+		p.choose(agent, key != small)
 	case p.where == inThisBay && key == "b":
 		p.where = inNewBay
 	case p.where == inThisBay && key == "h":
 		p.where = inCheckout
 	case p.where == inCheckout && key == "s":
-		choose("shell", "--bay", "home")
+		run("shell", "--bay", "home")
 	case p.where == inCheckout && key == "e":
-		choose("edit", "--bay", "home")
+		run("edit", "--bay", "home")
 	}
 }
 
