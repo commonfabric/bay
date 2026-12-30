@@ -575,7 +575,7 @@ func reportOtherBuilds(w io.Writer, p config.Paths) {
 func checkRecord(w io.Writer, p config.Paths) bool {
 	if !manifest.HasRecord(p.ManifestFile) {
 		if why := recordMoveProblem(p); why != "" {
-			fmt.Fprintf(w, "[WARN] the record is still in manifest.json; the last try to move it: %s\n", why)
+			fmt.Fprintf(w, "[WARN] the record is still in manifest.json; its move waits since %s\n", why)
 			return false
 		}
 		fmt.Fprintln(w, "[INFO] the record is still in manifest.json; the next bay command moves it")
@@ -590,7 +590,7 @@ func checkRecord(w io.Writer, p config.Paths) bool {
 	}
 	reportOtherBuilds(w, p)
 	if why := tabsMoveProblem(p); why != "" {
-		fmt.Fprintf(w, "[WARN] record: the bays' files are not in their items' folders yet; the last try to move them: %s\n", why)
+		fmt.Fprintf(w, "[WARN] record: the bays' files are not in their items' folders yet; their move waits since %s\n", why)
 		return false
 	}
 	return len(problems) == 0

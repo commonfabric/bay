@@ -2139,8 +2139,8 @@ with the last error. It also warns when bay cannot tell whether a dock's
 session is its own, or cannot read tmux's panes, and so leaves the records of
 closed panes in place, and when a dock's tmux session is not the one bay
 recorded. It says whether the record has moved out of `manifest.json`,
-why not if not (such as an older bay program that still runs), why bays'
-files have not moved to their items' folders if they have not, and any
+why not if not (such as an older bay program that still runs), why and since
+when bays' files have not moved to their items' folders if they have not, and any
 file or field of the record that its schema does not name. It lists the
 running bay programs that are not this build. If bay
 descriptions stop appearing, run this first.
