@@ -28,7 +28,7 @@ var olderBayPrograms = findOlderBayPrograms
 const recordMoveNote = "record-move.txt"
 
 // How long after a try that did not move the record bay tries again:
-// sooner when older bay programs ran, which end on their own.
+// sooner when what it waits for ends on its own.
 const (
 	recordRetryOlder = time.Minute
 	recordRetryError = time.Hour
@@ -103,7 +103,7 @@ func moveTabs(p config.Paths, docketDir string, now time.Time) {
 	})
 	if err != nil {
 		_ = os.WriteFile(note, []byte(now.Format(time.RFC3339)+": "+err.Error()+"\n"), 0o644)
-		if !errors.Is(err, manifest.ErrOlderPrograms) {
+		if !endsOnItsOwn(err.Error()) {
 			fmt.Fprintf(os.Stderr, "bay: the bays' files stay in %s: %v\n", filepath.Join(p.DataDir, manifest.RecordDir), err)
 		}
 		return
@@ -122,10 +122,17 @@ func triedLately(note string, now time.Time) bool {
 		return false
 	}
 	wait := recordRetryError
-	if data, _ := os.ReadFile(note); strings.Contains(string(data), manifest.ErrOlderPrograms.Error()) {
+	if data, _ := os.ReadFile(note); endsOnItsOwn(string(data)) {
 		wait = recordRetryOlder
 	}
 	return now.Sub(info.ModTime()) < wait
+}
+
+// endsOnItsOwn reports whether why, the text of a move's error, names
+// something that ends without a repair: older bay programs, or a docket
+// command.
+func endsOnItsOwn(why string) bool {
+	return strings.Contains(why, manifest.ErrOlderPrograms.Error()) || strings.Contains(why, manifest.ErrDocketBusy.Error())
 }
 
 // tabsMoveProblem is why the bays' files have not moved into docket's

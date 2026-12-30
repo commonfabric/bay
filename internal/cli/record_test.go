@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -233,6 +234,27 @@ func TestMoveTabs_Command(t *testing.T) {
 	moveRecord(p, time.Now())
 	if manifest.TabsMoved(p.ManifestFile) {
 		t.Error("tried again at once")
+	}
+
+	// Bay does not wait for a docket command that holds docket's lock.
+	lock, err := os.Create(filepath.Join(docketDir, ".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	moveRecord(p, start.Add(2*recordRetryOlder))
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("waited %s for docket's lock", took)
+	}
+	if manifest.TabsMoved(p.ManifestFile) || !strings.Contains(tabsMoveProblem(p), manifest.ErrDocketBusy.Error()) {
+		t.Fatalf("with docket busy: the note is %q", tabsMoveProblem(p))
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
 	}
 	moveRecord(p, time.Now().Add(2*recordRetryOlder))
 	if !manifest.TabsMoved(p.ManifestFile) || tabsMoveProblem(p) != "" {

@@ -3185,8 +3185,9 @@ docket does not have. `whole.json` says where docket's items are, relative to
 the `record` folder. So a copy of bay's data folder needs a copy of docket's
 beside it, and bay stops with an error when that is missing.
 
-The first bay command that finds no older bay program running moves the
-files there, when docket names its items' folders by id. Restart a bay
+The first bay command that finds no older bay program running, and no docket
+command changing docket's files, moves the files there, when docket names its
+items' folders by id. Otherwise bay tries again a minute later. Restart a bay
 program that has run since before bay was installed, such as `bay docket
 view` or the monitor, if `bay doctor` names it. The move compares the new
 files with the record before it writes them, and stops at any difference. A
@@ -3194,7 +3195,9 @@ move that was interrupted loses nothing: the next command finishes it. No
 command moves the files back. The move first keeps a copy of bay's record and
 of docket's folder in `~/.local/share/bay/before-item-tabs.tar.gz`. To go back,
 stop every bay program, and put its `bay/record` and `docket` folders back in
-place of the present ones. That loses every change made since the move.
+place of the present ones. The copy does not hold docket's own backups, so
+first move the `backups` folder out of the present `docket` folder, and then
+into the one you put back. Going back loses every change made since the move.
 
 Each copy in `~/.local/share/bay/backups/` is still the whole record in
 the form of `manifest.json`.
