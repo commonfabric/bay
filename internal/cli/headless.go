@@ -81,6 +81,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 		}
 		record := headless.Record{
 			Dock: dock, BayID: bay.ID, Worktree: config.ExpandPath(bay.Path),
+			Item: bay.Item, Lead: eng.LeadAgent(bay, os.Getenv("TMUX_PANE"), !cmd.Flags().Changed("bay")),
 			OwnerID: cmp.Or(os.Getenv("ANTIGRAVITY_CONVERSATION_ID"), os.Getenv("CLAUDE_CODE_SESSION_ID")),
 		}
 		start := func() error {
@@ -447,10 +448,10 @@ func printImplementation(out io.Writer, r headless.Record) error {
 }
 
 func newReviewListCmd() *cobra.Command {
-	var all, asJSON, clones bool
+	var all, asJSON, clones, byItem bool
 	cmd := newReviewCommand("ls", "List headless rounds", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
 		var id, path string
-		if !all {
+		if !all && !byItem {
 			_, _, bay, err := headlessTarget(cmd)
 			if err != nil {
 				return err
@@ -462,6 +463,9 @@ func newReviewListCmd() *cobra.Command {
 			return err
 		}
 		out := cmd.OutOrStdout()
+		if byItem {
+			return printByItem(out, records, asJSON)
+		}
 		if clones {
 			return printClones(out, records, asJSON)
 		}
@@ -482,6 +486,8 @@ func newReviewListCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&all, "all", false, "list rounds across all bays")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print round records as JSON")
 	cmd.Flags().BoolVar(&clones, "clones", false, "list implement rounds whose clone is kept, what each clone holds and its disk use")
+	cmd.Flags().BoolVar(&byItem, "by-item", false, "add up the rounds of all bays for each docket item: count, time and tokens")
+	cmd.MarkFlagsMutuallyExclusive("by-item", "clones")
 	return cmd
 }
 
