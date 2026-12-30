@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -150,4 +151,40 @@ func mouse(fields string, final byte) string {
 		return "wheeldown"
 	}
 	return ""
+}
+
+// DoubleClickTime is the longest time between the two presses of a double
+// click.
+const DoubleClickTime = 500 * time.Millisecond
+
+// DoubleClicks finds the double clicks among the names ParseKeys gives.
+type DoubleClicks struct {
+	line, column int
+	at           time.Time // when the last press came; zero when the next press cannot end a double click
+}
+
+// Name returns the name of a key that was read at the given time. The
+// second press of a double click is "double:", its line, ":" and its
+// column; every other key keeps its name. The two presses are on one line,
+// at most one column apart, with no key or turn of the wheel between them.
+func (d *DoubleClicks) Name(key string, at time.Time) string {
+	place, ok := strings.CutPrefix(key, "click:")
+	if !ok {
+		// The first press can bring the keyboard to the list, which is
+		// reported between the presses, as the button's release is.
+		if !strings.HasPrefix(key, "release:") && key != "focus-in" {
+			d.at = time.Time{}
+		}
+		return key
+	}
+	var line, column int
+	if _, err := fmt.Sscanf(place, "%d:%d", &line, &column); err != nil {
+		return key
+	}
+	if !d.at.IsZero() && at.Sub(d.at) <= DoubleClickTime && line == d.line && max(column-d.column, d.column-column) <= 1 {
+		d.at = time.Time{}
+		return "double:" + place
+	}
+	d.line, d.column, d.at = line, column, at
+	return key
 }

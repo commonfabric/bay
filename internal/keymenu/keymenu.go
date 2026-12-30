@@ -27,7 +27,8 @@ type Menu struct {
 }
 
 // Lines returns the menu as lines of at most width characters, and at most
-// height lines. Rows that do not fit are left out, and a line says how many.
+// height lines. The widest columns are cut until every column fits. Rows that
+// do not fit are left out, and a line gives their keys.
 func (m Menu) Lines(width, height int) []string {
 	var below []string
 	if len(m.Problems) > 0 {
@@ -57,21 +58,47 @@ func (m Menu) Lines(width, height int) []string {
 			widths[k] = max(widths[k], len([]rune(cell)))
 		}
 	}
+	fit(widths, width-len("  k  "))
 	for _, r := range rows {
 		line := fmt.Sprintf("%-3s", r.Key)
 		for k, cell := range r.Cells {
-			line += fmt.Sprintf("%-*s  ", widths[k], cell)
+			line += fmt.Sprintf("%-*s  ", widths[k], cut(cell, widths[k]))
 		}
 		out = append(out, line)
 	}
 	if more > 0 {
-		out = append(out, fmt.Sprintf("   and %d more", more))
+		var keys []string
+		for _, r := range m.Rows[len(rows):] {
+			keys = append(keys, r.Key)
+		}
+		out = append(out, fmt.Sprintf("   and %d more: %s", more, strings.Join(keys, " ")))
 	}
 	out = append(out, below...)
 	for k, line := range out {
 		out[k] = cut(strings.TrimRight("  "+line, " "), width)
 	}
 	return out
+}
+
+// fit narrows the widest columns until all of them, with two spaces between
+// them, take at most room characters. No column gets narrower than 8.
+func fit(widths []int, room int) {
+	total := -2
+	for _, w := range widths {
+		total += w + 2
+	}
+	for ; total > room; total-- {
+		widest := 0
+		for k, w := range widths {
+			if w > widths[widest] {
+				widest = k
+			}
+		}
+		if widths[widest] <= 8 {
+			return
+		}
+		widths[widest]--
+	}
 }
 
 func cut(line string, width int) string {
@@ -121,6 +148,14 @@ func (s *Screen) Close() {
 // Show draws the lines in place of what was shown.
 func (s *Screen) Show(lines []string) {
 	fmt.Fprint(s.out, "\x1b[H\x1b[2J"+strings.Join(lines, "\r\n"))
+}
+
+// Lend clears the terminal for another program part that reads keys from it,
+// and returns the reader, which holds the keys typed and not yet read.
+func (s *Screen) Lend() *picker.KeyReader {
+	s.Show(nil)
+	fmt.Fprint(s.out, "\x1b[?25h")
+	return s.keys
 }
 
 // Tell shows a text until a key is pressed.

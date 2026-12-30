@@ -16,6 +16,7 @@ import (
 // paletteEnv collects the long-lived state the palette commands all
 // need. buildPaletteEntries threads it through every Action closure.
 type paletteEnv struct {
+	Keys    *picker.KeyReader // for picker.Options.Keys, or nil
 	Engine  *engine.Engine
 	Scope   palette.Scope
 	Ctx     *engine.Context
@@ -573,7 +574,7 @@ func paletteAgentPick(env *paletteEnv) (string, bool) {
 		return agentDisplayName(env.Engine.Config, name)
 	})
 
-	sel, err := (&picker.Builtin{}).Pick(items, picker.Options{Prompt: "agent type> "})
+	sel, err := (&picker.Builtin{}).Pick(items, picker.Options{Prompt: "agent type> ", Keys: env.Keys})
 	if err != nil || sel < 0 {
 		return "", false
 	}

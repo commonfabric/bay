@@ -69,12 +69,16 @@ extends = "antigravity"
 helpers = { implement = ["astra"], review = ["opus", "codex"] }
 [agents.mine]
 command = "my-agent-cli"
+[agents.wrapped]
+extends = "claude"
+command = "my-agent-cli"
 [agents.codex]
 launch_args = ["--model", "large"]
 `)
 	for name, want := range map[string]string{
 		"claude": ownModel, "opus": "claude", "antigravity": ownModel, "codex": "codex", "astra": "codex", "mine": "my-agent-cli",
-		"neon-astra": "antigravity, astra implements, opus or codex reviews",
+		"neon-astra": "antigravity, " + ownModel + ", astra implements, opus or codex reviews",
+		"wrapped":    "my-agent-cli",
 	} {
 		if got := cfg.AgentAbout(name); got != want {
 			t.Errorf("AgentAbout(%s) = %q, want %q", name, got, want)

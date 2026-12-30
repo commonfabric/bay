@@ -75,6 +75,20 @@ type Row struct {
 // how many more rounds there are is the one it passes over.
 func (r Row) selectable() bool { return r.Round != "" || r.review.label.Text == "" }
 
+// foldable reports whether the row folds: an area in the tree, or the
+// hotlist's own row.
+func (r Row) foldable() bool { return (r.Area || r.HotHead) && !r.HotRow }
+
+// onFoldMark reports whether column, counted from 0, is on the mark before
+// the name in text, a foldable row as it is drawn, or on the space after
+// that mark.
+func onFoldMark(text string, column int) bool {
+	rest := strings.TrimLeft(text, " ")
+	start := len(text) - len(rest)
+	drawn := strings.HasPrefix(rest, FoldOpen) || strings.HasPrefix(rest, FoldFolded)
+	return drawn && column >= start && column < start+2
+}
+
 // ofItem reports whether the row is an item's own row, and not one for a bay
 // or a headless round of the item.
 func (r Row) ofItem() bool { return r.Bay == "" && r.Round == "" && r.selectable() }
@@ -100,6 +114,8 @@ type Sidebar struct {
 	dismiss     string            // the item whose reminder d asks to dismiss
 	sibling     SiblingMove
 	folded      map[string]bool
+	pressed     string          // the key (rowKey) of the row the last mouse press was on; "" when it was on none
+	pressedMark bool            // that press was on the mark before the row's name
 	levels      int             // 0 front; 1 front and back; 2 every level
 	allBays     bool            // every item and area with a bay gets a row for each bay
 	saved       map[string]bool // the folds to restore while every area is unfolded; else nil
@@ -166,7 +182,8 @@ type Sidebar struct {
 	top        int    // first row drawn
 	bars       int    // lines of bars the last Render drew
 	body       int    // rows the last Render had room for
-	scrolled   bool   // the wheel moved the rows since the last key
+	scrolled   bool   // the wheel or a click on a fold mark moved the rows since the last key
+	inPlace    bool   // a click folded a row since the last key or turn of the wheel: the lines above it stay, with empty lines below the last row
 	width      int    // columns the last Render had
 	full       int    // columns the last Render had when it was not collapsed
 }
@@ -1240,6 +1257,7 @@ func (s *Sidebar) key(key string) Action {
 	// The wheel scrolls the rows and leaves the cursor where it is, so
 	// the cursor's row can go out of sight. Any other key brings the
 	// cursor's row back into sight.
+	s.inPlace = false
 	switch key {
 	case "wheelup":
 		s.top, s.scrolled = s.top-1, true
@@ -2149,13 +2167,26 @@ func (s *Sidebar) ancestors(name string) []string {
 }
 
 // Click applies a mouse press at the given line and column of the last
-// Render, both counted from 0. On a row it moves the cursor there; on an
-// area row the cursor was already on, it folds or unfolds it. On the mark at the start of the
-// last bar it collapses the sidebar, and anywhere on a collapsed sidebar
-// it expands it. Elsewhere it does nothing.
+// Render, both counted from 0. On the mark before an area's name, or before
+// the hotlist's own row, it folds or unfolds that row and leaves the cursor
+// where it is. Elsewhere on a row it moves the cursor there. On the mark at
+// the start of the last bar it collapses the sidebar, and anywhere on a
+// collapsed sidebar it expands it. Elsewhere it does nothing.
 func (s *Sidebar) Click(line, column int) Action { return s.did(s.click(line, column)) }
 
+// DoubleClick applies the second press of a double click, after Click
+// applied the first. It acts on the row of the first press, which can have
+// moved to another line since. On the name of an area or of the hotlist's
+// own row it folds or unfolds the row, and on the hotlist's "+N more" row
+// it lists every reminder, or only the first ones. On the mark before a
+// name the first press has folded or unfolded the row, and the second does
+// nothing. Elsewhere it is a further click.
+func (s *Sidebar) DoubleClick(line, column int) Action {
+	return s.did(s.doubleClick(line, column))
+}
+
 func (s *Sidebar) click(line, column int) Action {
+	s.pressed = ""
 	if s.width < CollapsedBelow {
 		return Expand
 	}
@@ -2169,16 +2200,49 @@ func (s *Sidebar) click(line, column int) Action {
 	if line < 0 || line >= s.body || k >= len(s.rows) || !s.rows[k].selectable() {
 		return None
 	}
-	// A click on an area folds or unfolds it only when the cursor was
-	// already there; any other click only moves the cursor.
-	wasThere := s.cursor == k
-	s.cursor = k
-	switch {
-	case wasThere && s.rows[k].More:
-		s.toggleReminders()
-	case wasThere && (s.rows[k].Area || s.rows[k].HotHead):
-		s.toggleFold()
+	row := s.rows[k]
+	s.pressed = rowKey(row)
+	s.pressedMark = row.foldable() && onFoldMark(Line{Spans: s.rowLine(row, s.width)}.String(), column)
+	if s.pressedMark {
+		return s.foldInPlace(k)
 	}
+	s.cursor = k
+	return Show
+}
+
+func (s *Sidebar) doubleClick(line, column int) Action {
+	k := -1
+	if s.pressed != "" {
+		k = s.rowKeyed(s.pressed)
+	}
+	switch {
+	case k < 0:
+		return s.click(line, column)
+	case s.pressedMark:
+		return None
+	}
+	s.cursor = k
+	switch row := s.rows[k]; {
+	case row.More:
+		s.toggleReminders()
+	case row.foldable():
+		s.foldInPlace(k)
+	}
+	return Show
+}
+
+// foldInPlace folds or unfolds the row at index k, and keeps the lines
+// above it where they are. The cursor stays on its row, and goes to the
+// folded row when its own row is no longer listed.
+func (s *Sidebar) foldInPlace(k int) Action {
+	name, at := s.rows[k].Name, rowKey(s.Current())
+	s.scrolled, s.inPlace = true, true
+	s.folded[name] = !s.folded[name]
+	s.rebuild()
+	if s.rowKeyed(at) >= 0 {
+		return None
+	}
+	s.cursor, s.moved = s.rowKeyed(name), false
 	return Show
 }
 
@@ -2211,7 +2275,7 @@ func (s *Sidebar) SetFolds(names []string) {
 
 func (s *Sidebar) toggleFold() {
 	row := s.Current()
-	if !(row.Area || row.HotHead) || row.HotRow {
+	if !row.foldable() {
 		return
 	}
 	s.folded[row.Name] = !s.folded[row.Name]
@@ -2305,25 +2369,20 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 			s.top = s.cursor - body + 1
 		}
 	}
-	s.top = max(0, min(s.top, len(s.rows)-body))
+	last := len(s.rows) - body
+	if s.inPlace {
+		last = len(s.rows) - 1
+	}
+	s.top = max(0, min(s.top, last))
 	var lines []Line
 	shown, twin := s.shownRow(), s.twinRow()
 	for k := s.top; k < len(s.rows) && k < s.top+body; k++ {
 		row := s.rows[k]
 		if !row.selectable() {
-			lines = append(lines, Line{Spans: clipSpans(rowSpans(row), width)})
+			lines = append(lines, Line{Spans: s.rowLine(row, width)})
 			continue
 		}
-		// A row's marks are drawn at its end, and the rest of the row is
-		// shortened to leave room for them.
-		spans, marks := rowSpans(row), s.marksOf(row.Name)
-		if row.Round == "" {
-			spans = highlight(spans, s.found())
-		}
-		if marks != "" {
-			spans = append(clipSpans(spans, width-TextWidth(marks)-1), Span{" " + marks, "key"})
-		}
-		lines = append(lines, Line{Spans: clipSpans(spans, width), Shown: k == shown && k != s.cursor && s.rows[k].Name != s.rows[s.cursor].Name, Twin: k == twin})
+		lines = append(lines, Line{Spans: s.rowLine(row, width), Shown: k == shown && k != s.cursor && s.rows[k].Name != s.rows[s.cursor].Name, Twin: k == twin})
 	}
 	for len(lines) < body {
 		lines = append(lines, Line{})
@@ -2335,6 +2394,23 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 	s.footAt = len(lines)
 	lines = append(lines, Line{Spans: s.foot(width), Bar: true})
 	return lines, s.cursor - s.top
+}
+
+// rowLine draws a row in at most width columns, with what a search found
+// highlighted. The row's marks are at its end, and the rest of the row is
+// shortened to leave room for them.
+func (s *Sidebar) rowLine(row Row, width int) []Span {
+	spans := rowSpans(row)
+	if !row.selectable() {
+		return clipSpans(spans, width)
+	}
+	if row.Round == "" {
+		spans = highlight(spans, s.found())
+	}
+	if marks := s.marksOf(row.Name); marks != "" {
+		spans = append(clipSpans(spans, width-TextWidth(marks)-1), Span{" " + marks, "key"})
+	}
+	return clipSpans(spans, width)
 }
 
 // keyQuestion is a prompt that waits for one key: the question in full
@@ -2704,6 +2780,10 @@ func baseSpans(r Row) []Span {
 		fold := FoldOpen
 		if r.Folded {
 			fold = FoldFolded
+		}
+		if r.HotRow {
+			// A pinned area folds only in the tree.
+			fold = " "
 		}
 		if r.Closed {
 			return append(append([]Span{{indent + fold + " " + r.Name, "closed"}}, remindSpans(r)...), closedTail(r)...)
