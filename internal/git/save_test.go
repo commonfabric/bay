@@ -41,7 +41,7 @@ func TestReal_SaveWorktreeKeepsEveryFileThatRemovalWouldLose(t *testing.T) {
 	}
 	status := gitOut(t, w, "status", "--porcelain")
 
-	ref, err := r.SaveWorktree(w, "b1001")
+	ref, err := r.SaveWorktree(clone, w, "b1001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestReal_SaveWorktreeInAConflict(t *testing.T) {
 	if err := Command(t.Context(), "-C", clone, "merge", "one").Run(); err == nil {
 		t.Fatal("the merge has no conflict")
 	}
-	ref, err := r.SaveWorktree(clone, "b1002")
+	ref, err := r.SaveWorktree(clone, clone, "b1002")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,5 +118,102 @@ func TestReal_SavesAreDroppedAfterSavedFor(t *testing.T) {
 	// A worktree with no change is saved with HEAD's files.
 	if a, b := gitOut(t, clone, "rev-parse", again+"^{tree}"), gitOut(t, clone, "rev-parse", "HEAD^{tree}"); a != b {
 		t.Errorf("tree %s, want %s", a, b)
+	}
+}
+
+// TestReal_SaveWorktreeOfUnusualFolders saves folders that hold what git add
+// refuses or passes over.
+func TestReal_SaveWorktreeOfUnusualFolders(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	r := NewReal()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(clone, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(clone, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"in/kept", "in/same-time", "out/left-out", "folder/file", "was-file", ":(top)odd*"} {
+		write(name, "before")
+	}
+	gitRun(t, "-C", clone, "add", "-A")
+	gitRun(t, "-C", clone, "commit", "-m", "files")
+	gitRun(t, "-C", clone, "sparse-checkout", "set", "--no-cone", "/*", "!/out/")
+
+	// The size and the time are those that the index has.
+	at := filepath.Join(clone, "in/same-time")
+	info, err := os.Stat(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("in/same-time", "after!")
+	if err := os.Chtimes(at, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	write(":(top)odd*", "after")
+	// A folder becomes a link to one that has the same file, and a file
+	// becomes a folder.
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "file"), []byte("elsewhere"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(clone, "folder")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(clone, "folder")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(clone, "was-file")); err != nil {
+		t.Fatal(err)
+	}
+	write("was-file/inside", "new")
+	// A repository in the folder, with no commit.
+	gitRun(t, "init", filepath.Join(clone, "nested"))
+	write("nested/file", "not saved")
+	// Signing and hooks that never end are not started.
+	gitRun(t, "-C", clone, "config", "commit.gpgSign", "true")
+	gitRun(t, "-C", clone, "config", "gpg.program", "/usr/bin/false")
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "config", "core.hooksPath", hooks)
+
+	ref, err := r.SaveWorktree(clone, clone, "b1003")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"in/kept": "before", "in/same-time": "after!", "out/left-out": "before", ":(top)odd*": "after", "folder": other, "was-file/inside": "new",
+	} {
+		if got := gitOut(t, clone, "show", ref+":"+name); got != want {
+			t.Errorf("%s was saved as %q, want %q", name, got, want)
+		}
+	}
+	if files := gitOut(t, clone, "ls-tree", "-r", "--name-only", ref); strings.Contains(files, "nested") || strings.Contains(files, "folder/") {
+		t.Errorf("saved %q", files)
+	}
+}
+
+func TestReal_SaveWorktreeStopsAFilterThatNeverEnds(t *testing.T) {
+	clone := setupRemoteAndClone(t)
+	was := localTimeout
+	t.Cleanup(func() { localTimeout = was })
+	if err := os.WriteFile(filepath.Join(clone, ".gitattributes"), []byte("*.big filter=slow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, "a.big"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", clone, "config", "filter.slow.clean", "sleep 60")
+	localTimeout = 2 * time.Second
+	start := time.Now()
+	if ref, err := NewReal().SaveWorktree(clone, clone, "b1004"); err == nil {
+		t.Errorf("saved as %s", ref)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("the save took %s", took)
 	}
 }

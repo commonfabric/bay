@@ -1,12 +1,16 @@
 package git
 
 import (
-	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -17,13 +21,13 @@ const SavedRefs = "refs/bay/closed/"
 const SavedFor = 30 * 24 * time.Hour
 
 // SaveWorktree records what the worktree at path holds as a commit on top of
-// its HEAD, and returns the ref in the repository that keeps the commit. The
+// its HEAD, and returns the ref in its repository, repoPath, that keeps the commit. The
 // commit has every file that differs from HEAD, added ones included, and not
 // the files that git ignores or what is inside another repository in the
 // folder. The worktree, its index and its branch stay as they are. name is
 // part of the ref, which no other save has. Saves older than SavedFor are
 // dropped.
-func (r *Real) SaveWorktree(path, name string) (string, error) {
+func (r *Real) SaveWorktree(repoPath, path, name string) (string, error) {
 	return saveWorktree(r, path, name, time.Now())
 }
 
@@ -38,7 +42,7 @@ func saveWorktree(r *Real, path, name string, now time.Time) (string, error) {
 	}
 	tree := head + "^{tree}"
 	if len(changes.Names) > 0 {
-		if tree, err = treeOfFiles(path); err != nil {
+		if tree, err = treeOfFiles(path, changes.Names); err != nil {
 			return "", err
 		}
 	}
@@ -46,7 +50,7 @@ func saveWorktree(r *Real, path, name string, now time.Time) (string, error) {
 	commit, err := savingGit(path, []string{
 		"GIT_AUTHOR_NAME=bay", "GIT_AUTHOR_EMAIL=bay@localhost", "GIT_AUTHOR_DATE=" + date,
 		"GIT_COMMITTER_NAME=bay", "GIT_COMMITTER_EMAIL=bay@localhost", "GIT_COMMITTER_DATE=" + date,
-	}, "commit-tree", "-p", head, "-m", "bay: the files of "+name+" when it closed", tree)
+	}, "commit-tree", "--no-gpg-sign", "-p", head, "-m", "bay: the files of "+name+" when it closed", tree)
 	if err != nil {
 		return "", err
 	}
@@ -60,27 +64,105 @@ func saveWorktree(r *Real, path, name string, now time.Time) (string, error) {
 }
 
 // treeOfFiles writes the worktree's files as a tree, with an index of its
-// own. The index starts from what the worktree's index has, so that a file
-// that is staged and also ignored is in the tree. While the worktree has a
-// conflict, its index has no tree, and the index starts from HEAD.
-func treeOfFiles(path string) (string, error) {
+// own. The index starts as a copy of the worktree's, or as HEAD where the
+// worktree has none. Each of names, the files that differ from HEAD, is taken
+// out of it and added again from the folder, so the tree has what the folder
+// has, whatever the index remembers of a file, and whether or not git ignores
+// it. A file that a sparse checkout leaves out stays as the index has it.
+func treeOfFiles(path string, names []string) (string, error) {
 	dir, err := os.MkdirTemp("", "bay-git-index-*")
 	if err != nil {
 		return "", fmt.Errorf("creating temp index dir: %w", err)
 	}
 	defer os.RemoveAll(dir)
-	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
-	from, err := savingGit(path, nil, "write-tree")
+	index := filepath.Join(dir, "index")
+	env := []string{"GIT_INDEX_FILE=" + index}
+	from, err := savingGit(path, nil, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
-		from = "HEAD"
-	}
-	if _, err := savingGit(path, index, "read-tree", from); err != nil {
 		return "", err
 	}
-	if _, err := savingGit(path, index, "add", "-A", "--", ":/"); err != nil {
+	if err := copyIndex(from, index); errors.Is(err, fs.ErrNotExist) {
+		if _, err := savingGit(path, env, "read-tree", "HEAD"); err != nil {
+			return "", err
+		}
+	} else if err != nil {
 		return "", err
 	}
-	return savingGit(path, index, "write-tree")
+
+	var differ, present []string
+	for _, name := range names {
+		has, keep, err := savable(path, name)
+		if err != nil {
+			return "", err
+		}
+		if keep {
+			continue
+		}
+		differ = append(differ, name)
+		if has {
+			present = append(present, name)
+		}
+	}
+	if len(differ) > 0 {
+		if _, err := savingGitWith(path, env, strings.Join(differ, "\x00")+"\x00", "update-index", "--force-remove", "-z", "--stdin"); err != nil {
+			return "", err
+		}
+	}
+	if len(present) > 0 {
+		if _, err := savingGitWith(path, env, strings.Join(present, "\x00")+"\x00", "--literal-pathspecs", "add", "--force", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return "", err
+		}
+	}
+	return savingGit(path, env, "write-tree")
+}
+
+// copyIndex copies an index with its time of change. git compares that time
+// with those of the files, to know which of them it has to read again.
+func copyIndex(from, to string) error {
+	info, err := os.Stat(from)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(to, data, 0o600); err != nil {
+		return err
+	}
+	return os.Chtimes(to, info.ModTime(), info.ModTime())
+}
+
+// savable says whether the worktree has a file at name that git can add. keep
+// is true for what git cannot save and the index is left to say: another
+// repository in the folder, unless it is a submodule with a commit, and what
+// is named .git.
+func savable(root, name string) (has, keep bool, err error) {
+	if strings.HasSuffix(name, "/") || slices.ContainsFunc(strings.Split(name, "/"), func(part string) bool { return strings.EqualFold(part, ".git") }) {
+		return false, true, nil
+	}
+	// What is behind a link is not the worktree's.
+	for at := path.Dir(name); at != "."; at = path.Dir(at) {
+		if info, err := os.Lstat(filepath.Join(root, at)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return false, false, nil
+		}
+	}
+	p := filepath.Join(root, name)
+	info, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if info.IsDir() {
+		if _, err := os.Lstat(filepath.Join(p, ".git")); err != nil {
+			return false, false, nil
+		}
+		_, err := revParse(p, "HEAD")
+		return err == nil, err != nil, nil
+	}
+	return info.Mode().IsRegular() || info.Mode()&fs.ModeSymlink != 0, false, nil
 }
 
 // dropOldSaves removes the refs of saves older than SavedFor. What fails is
@@ -102,13 +184,17 @@ func dropOldSaves(path string, now time.Time) {
 }
 
 // savingGit runs git at path with env added to its environment, and returns
-// what it prints.
+// what it prints. It is stopped after localTimeout. git starts no hook, file
+// system monitor or prompt, but does run the filters that the files need.
 func savingGit(path string, env []string, args ...string) (string, error) {
-	cmd := Command(context.Background(), append([]string{"-c", "core.fsmonitor=false", "-c", "advice.addEmbeddedRepo=false", "-C", path}, args...)...)
-	if cmd.Env == nil {
-		cmd.Env = environ()
-	}
-	cmd.Env = append(cmd.Env, env...)
+	return savingGitWith(path, env, "", args...)
+}
+
+// savingGitWith is savingGit with input for the command to read.
+func savingGitWith(path string, env []string, input string, args ...string) (string, error) {
+	cmd := localCmd("git", append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-c", "advice.addEmbeddedRepo=false", "-C", path}, args...)...)
+	cmd.Env = append(append(cmd.Env, "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Stdin = strings.NewReader(input)
 	var problem strings.Builder
 	cmd.Stderr = &problem
 	out, err := cmd.Output()

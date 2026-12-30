@@ -706,7 +706,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		// What the worktree holds is saved, so that the bay can be brought
 		// back. Without a save only force removes it.
 		if pathExists(bay.Path) {
-			if saved, err = e.Git.SaveWorktree(bay.Path, bayID); err != nil && !force {
+			if saved, err = e.Git.SaveWorktree(config.ExpandPath(dock.Path), bay.Path, bayID); err != nil && !force {
 				return closeBayResult{}, fmt.Errorf("bay %q is kept, because its files could not be saved: %w. 'bay close %s --force' closes it without saving them", bayID, err, bayID)
 			} else if err != nil {
 				fmt.Fprintf(os.Stderr, "bay: the files of %s:%s could not be saved before it closed: %v\n", dockName, bayID, err)
