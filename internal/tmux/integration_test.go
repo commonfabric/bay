@@ -1491,17 +1491,21 @@ func TestIntegration_CapturePanes(t *testing.T) {
 		if got, err = r.CapturePanes(ids, 20); err != nil {
 			t.Fatal(err)
 		}
+		// The shell that the pane had first may have left its prompt.
+		for id, text := range got {
+			got[id] = text[strings.LastIndexByte(text, '\n')+1:]
+		}
 		if maps.Equal(got, want) {
 			break
 		}
 	}
 	if !maps.Equal(got, want) {
-		t.Errorf("captures = %q, want %q", got, want)
+		t.Errorf("last lines = %q, want %q", got, want)
 	}
 
 	// More panes than one command reads.
 	many := slices.Repeat([]string{root, second}, capturesPerCommand)
-	if got, err := r.CapturePanes(many, 20); err != nil || got[root] != "one" || got[second] != "two" {
+	if got, err := r.CapturePanes(many, 20); err != nil || !strings.HasSuffix(got[root], "one") || !strings.HasSuffix(got[second], "two") {
 		t.Errorf("captures of %d panes = %q, %v", len(many), got, err)
 	}
 	s.killServer()
