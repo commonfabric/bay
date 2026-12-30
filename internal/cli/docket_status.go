@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -46,16 +47,80 @@ A click chooses the entry under the mouse. o shows the item's whole record. With
 	return cmd
 }
 
-// foundBays keeps what was last found in the bays of a half-closed item,
-// so that a page that is built again every two seconds does not run git
-// each time.
-var foundBays struct {
+// foundFor is how long a page shows what was found in the bays before it
+// looks again.
+const foundFor = 2 * time.Minute
+
+// bayFindings is what was found in each bay that was looked in, by dock/bay.
+type bayFindings map[string]*manifest.CloseBlock
+
+// bayLooks looks in the bays of the item a page is for, off the page's key
+// loop, and keeps what was found. A look asks git and GitHub, and takes
+// seconds. The loop receives from done what a look found, and gives it to
+// finish.
+type bayLooks struct {
+	// begin prepares a look on the loop, and returns the slow part of it.
+	begin func(refs []string) func() bayFindings
+	done  chan bayFindings
+	busy  bool
+	refs  []string // the bays looked in last
 	at    time.Time
-	item  string
-	found map[string]*manifest.CloseBlock
+	found bayFindings
 }
 
-const foundFor = 2 * time.Minute
+func newBayLooks(begin func(refs []string) func() bayFindings) *bayLooks {
+	return &bayLooks{begin: begin, done: make(chan bayFindings, 1)}
+}
+
+// get returns at once what was last found, and which of the bays are being
+// looked in for the first time. It begins a look when the bays are others
+// than those looked in last, or that look is older than foundFor.
+func (b *bayLooks) get(refs []string) (found bayFindings, looking map[string]bool) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	if !b.busy && (!slices.Equal(refs, b.refs) || time.Since(b.at) >= foundFor) {
+		b.busy, b.refs = true, refs
+		look := b.begin(refs)
+		go func() { b.done <- look() }()
+	}
+	looking = map[string]bool{}
+	for _, ref := range refs {
+		if _, ok := b.found[ref]; !ok {
+			looking[ref] = true
+		}
+	}
+	return b.found, looking
+}
+
+// finish keeps what a look found.
+func (b *bayLooks) finish(found bayFindings) {
+	b.busy, b.at, b.found = false, time.Now(), found
+}
+
+// wait waits for the look that is under way, if any.
+func (b *bayLooks) wait() {
+	if b.busy {
+		b.finish(<-b.done)
+	}
+}
+
+// lookInBays prepares a look in each of the bays. Making the engine can
+// print a warning, so it is done before the look and not during it.
+func lookInBays(refs []string) func() bayFindings {
+	eng, err := newEngine()
+	return func() bayFindings {
+		found := bayFindings{}
+		for _, ref := range refs {
+			if err != nil {
+				found[ref] = &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}
+				continue
+			}
+			found[ref] = lookInBay(eng, ref)
+		}
+		return found
+	}
+}
 
 // lookInBay says what closing a bay now would lose. It reads the content
 // of nothing.
@@ -72,7 +137,8 @@ func lookInBay(eng *engine.Engine, ref string) *manifest.CloseBlock {
 	return eng.InspectClose(dock, dock.FindBayByID(id))
 }
 
-func findInBays(item docket.Item, missing, open map[string]bool, blocks map[string]*manifest.CloseBlock) map[string]*manifest.CloseBlock {
+// baysToLookIn lists the bays of an item that its page says the content of.
+func baysToLookIn(item docket.Item, missing, open map[string]bool, blocks map[string]*manifest.CloseBlock) []string {
 	var refs []string
 	for _, ref := range item.BayRefs() {
 		// Of an open item, only a bay that could not be closed is looked in.
@@ -80,27 +146,13 @@ func findInBays(item docket.Item, missing, open map[string]bool, blocks map[stri
 			refs = append(refs, ref)
 		}
 	}
-	if len(refs) == 0 {
-		return nil
-	}
-	if foundBays.item == item.Name && time.Since(foundBays.at) < foundFor {
-		return foundBays.found
-	}
-	eng, err := newEngine()
-	if err != nil {
-		return nil
-	}
-	found := map[string]*manifest.CloseBlock{}
-	for _, ref := range refs {
-		found[ref] = lookInBay(eng, ref)
-	}
-	foundBays.at, foundBays.item, foundBays.found = time.Now(), item.Name, found
-	return found
+	return refs
 }
 
 // statusPage builds the status page of the named item from docket's
-// files, bay's state file and tmux.
-func statusPage(stateDir, name string, width int, closing bool) (docket.Page, error) {
+// files, bay's state file, tmux and what looks has found in the item's bays.
+// It does not wait for a look in the bays.
+func statusPage(stateDir, name string, width int, closing bool, looks *bayLooks) (docket.Page, error) {
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
 		return docket.Page{}, err
@@ -121,6 +173,11 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 	for ref, ids := range windows.windows {
 		open[ref] = len(ids) > 0
 	}
+	var found bayFindings
+	var looking map[string]bool
+	if !closing {
+		found, looking = looks.get(baysToLookIn(items[name], missing, open, windows.blocks))
+	}
 	src := docket.PageSource{
 		Problems:  problems,
 		Ages:      savedAges(stateDir, items),
@@ -130,7 +187,8 @@ func statusPage(stateDir, name string, width int, closing bool) (docket.Page, er
 		RootOrder: order,
 		Facts:     docket.Facts{States: windows.states, Waiting: waiting, Busy: busy.bays, Missing: missing, Blocks: windows.blocks, Windows: open, Panes: windows.paneFacts(marks, busy.panes, time.Now())},
 		Now:       time.Now(),
-		Found:     findInBays(items[name], missing, open, windows.blocks),
+		Found:     found,
+		Looking:   looking,
 	}
 	if closing {
 		return docket.ClosingPage(src, name, width)
@@ -255,9 +313,15 @@ func runStatus(name string, closing bool) error {
 	if err != nil {
 		return err
 	}
+	looks := newBayLooks(lookInBays)
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
-		page, err := statusPage(stateDir, name, 100, closing)
+		page, err := statusPage(stateDir, name, 100, closing, looks)
+		if err == nil && looks.busy {
+			// A printed page is not drawn again, so it waits for the look.
+			looks.wait()
+			page, err = statusPage(stateDir, name, 100, closing, looks)
+		}
 		if err != nil {
 			return err
 		}
@@ -310,18 +374,23 @@ func runStatus(name string, closing bool) error {
 	}
 	// A page that cannot be built is shown as its error, and built again
 	// at the next change.
+	last := ""
 	build := func() {
 		width, _ := size()
-		page, err := statusPage(stateDir, name, width, closing)
+		busy := looks.busy
+		page, err := statusPage(stateDir, name, width, closing, looks)
 		if err != nil {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
+		}
+		if looks.busy && !busy {
+			// Beginning a look can print a warning over the page.
+			last = ""
 		}
 		view.SetPage(page)
 		for _, text := range takeUnseen(time.Now()) {
 			view.HoldNotice(text, true)
 		}
 	}
-	last := ""
 	draw := func() {
 		width, height := size()
 		lines, cursor := view.Render(width, height)
@@ -423,6 +492,9 @@ func runStatus(name string, closing bool) error {
 			tells.finish()
 			view.HoldNotice(said.Note, !said.OK)
 			view.SetTelling(tells.busy)
+		case found := <-looks.done:
+			looks.finish(found)
+			build()
 		case <-ended:
 			return nil
 		case <-resized:

@@ -2370,6 +2370,12 @@ default.
 it when its output is not a terminal. `bay docket round <number>` does the
 same for the page of a headless round.
 
+The page of a closed item with a bay left says what the bay holds now. To
+find that, bay asks git and GitHub, which takes seconds. The page is drawn
+at once, with "looking in the bay…" for each such bay, and is drawn again
+when the answer comes. It looks again every 2 minutes, and shows the last
+answer meanwhile. A printed page waits for the answer.
+
 `bay docket check [dock/bay...]` compares what each bay's agent session says
 with the docket entries for that bay, and reports where they differ. It
 reports three kinds of difference: a question the agent's latest reply asks
