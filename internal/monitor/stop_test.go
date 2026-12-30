@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/panes"
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 const standInEnv = "BAY_TEST_MONITOR_STAND_IN" // the mode, then the directory
@@ -39,7 +40,7 @@ func TestMonitorStandIn(t *testing.T) {
 		t.Skip("child process only")
 	}
 	pidPath := filepath.Join(dir, "monitor.pid")
-	m := New(panes.Tmux(nil), "", "", pidPath, 3600)
+	m := New(panes.Tmux(tmux.NewMock()), "", "", pidPath, 3600)
 	if mode == "unlocked" {
 		status := RuntimeStatus{Schema: runtimeStatusSchema, PID: os.Getpid(), Version: "main", StartedAt: time.Now()}
 		if err := WriteRuntimeStatusAtomic(StatusPathFor(pidPath), status); err != nil {

@@ -44,6 +44,9 @@ func (h tmuxHost) ListGroups() ([]Group, error) {
 
 func (h tmuxHost) Running() (bool, error)      { return h.t.ServerRunning() }
 func (h tmuxHost) Started() (time.Time, error) { return h.t.ServerStarted() }
+func (h tmuxHost) StartedWith(name string) (string, error) {
+	return h.t.ServerVariable(name)
+}
 
 func (h tmuxHost) OpenTab(group, name, dir string) (string, error) {
 	return h.t.NewWindow(group, name, dir)

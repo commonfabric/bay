@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -194,7 +195,10 @@ func runDoctor(eng *engine.Engine, w io.Writer) {
 		}
 		switch {
 		case monErr != nil || !assessment.Running:
-			if monitorAutostartOff() {
+			var other *monitor.OtherOwnerError
+			if errors.As(mon.CheckOwner(), &other) {
+				fmt.Fprintf(w, "[WARN] monitor not running, and bay does not start it: %v\n", other)
+			} else if monitorAutostartOff() {
 				fmt.Fprintf(w, "[WARN] monitor not running; bay commands do not start it while %s is set\n", noMonitorAutostartEnv)
 			} else {
 				fmt.Fprintln(w, "[WARN] monitor not running")

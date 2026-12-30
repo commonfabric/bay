@@ -37,6 +37,10 @@ type Host interface {
 	// Started returns when the pane holder started. It is an error when it
 	// does not run.
 	Started() (time.Time, error)
+	// StartedWith returns an environment variable that the pane holder was
+	// started with, or "" when it was not set. It is an error when the
+	// holder does not run.
+	StartedWith(name string) (string, error)
 
 	// Tabs
 

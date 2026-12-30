@@ -198,6 +198,22 @@ func (r *Real) ServerRunning() (bool, error) {
 	return false, err
 }
 
+func (r *Real) ServerVariable(name string) (string, error) {
+	out, err := run("show-environment", "-g", name)
+	if err != nil {
+		if strings.Contains(err.Error(), "unknown variable") {
+			return "", nil
+		}
+		return "", err
+	}
+	// A variable that is marked for removal is shown as "-NAME".
+	value, _ := strings.CutPrefix(out, name+"=")
+	if value == out {
+		return "", nil
+	}
+	return value, nil
+}
+
 func (r *Real) ListSessions() ([]Session, error) {
 	out, err := run("list-sessions", "-F", "#{session_name}")
 	if err != nil {
