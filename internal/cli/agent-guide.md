@@ -633,6 +633,12 @@ loses on stderr, or `NOT CHECKED`, and closes without asking. A line beginning
 `Not removed:` names the folder when it could not be removed: the bay is closed,
 and the folder is still there.
 
+Before the worktree is removed, its changed and new files are saved for 30 days
+as a commit in the dock's repository, under `refs/bay/closed/<bay ID>-<time>`;
+the closed bay's record names it in `saved`. Files that git ignores and the
+contents of nested repositories are not saved, so the refusals above still
+apply. A bay whose files cannot be saved is kept, unless `--force` is given.
+
 Uncommitted files are found by comparing the files with the commit. A file that
 `git status` does not list (`skip-worktree`, `assume-unchanged`,
 `status.showUntrackedFiles=no`) counts, and so does one with a conflict, or

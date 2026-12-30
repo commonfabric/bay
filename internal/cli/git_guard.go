@@ -151,6 +151,13 @@ func (g guardedGit) RemoveWorktree(repoPath, worktreePath string, force bool) er
 	return g.Interface.RemoveWorktree(repoPath, worktreePath, force)
 }
 
+func (g guardedGit) SaveWorktree(repoPath, path, name string) (string, error) {
+	if err := g.guard.check(repoPath, path); err != nil {
+		return "", err
+	}
+	return g.Interface.SaveWorktree(repoPath, path, name)
+}
+
 func (g guardedGit) CheckoutDetach(path, ref string) error {
 	if err := g.guard.check(path); err != nil {
 		return err

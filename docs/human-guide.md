@@ -3643,6 +3643,22 @@ the bay without asking. When the folder cannot be removed, because a folder in
 it cannot be read for example, the bay is closed and a line beginning
 `Not removed:` says where the folder is.
 
+Just before a close removes a worktree, bay saves the worktree's files in the
+dock's repository for 30 days, also with `--force`. The save is a commit on top
+of the worktree's last commit. It has the changed and the new files. It does
+not have files that git ignores, or what is inside a submodule or another
+repository in the folder, so a close names the same losses as before. To see
+the saves, and to get the files of one back in a new folder:
+
+```
+git for-each-ref refs/bay/closed           # in the dock's checkout
+git worktree add --detach <folder> <ref>
+```
+
+When the files cannot be saved, the bay is kept and the message says why;
+`--force` closes it without a save. The next close in the repository deletes
+the saves older than 30 days. `git log --all` lists the saves that remain.
+
 **"A git command works, but bay says that it fails, or keeps a bay because something could not be checked."**
 Bay removes git's own variables (the list `git rev-parse --local-env-vars`
 prints, and `GIT_ATTR_SOURCE`) from the environment of the git commands it starts, so that a git

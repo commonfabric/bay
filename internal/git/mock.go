@@ -78,6 +78,7 @@ type excludeMatch struct {
 // is already using it makes the change through Change.
 type Mock struct {
 	mu            sync.Mutex
+	saveError     error
 	calls         []Call
 	repos         map[string]*repoState
 	globalDirty   *bool
@@ -298,6 +299,23 @@ func (m *Mock) RemoveWorktree(repoPath, worktreePath string, force bool) error {
 	}
 	delete(r.worktrees, worktreePath)
 	return nil
+}
+
+// SetSaveError sets the error that SaveWorktree returns.
+func (m *Mock) SetSaveError(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.saveError = err
+}
+
+func (m *Mock) SaveWorktree(repoPath, path, name string) (string, error) {
+	m.record("SaveWorktree", repoPath, path, name)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.saveError != nil {
+		return "", m.saveError
+	}
+	return SavedRefs + name + "-1", nil
 }
 
 func (m *Mock) IsDirty(path string) (bool, error) {

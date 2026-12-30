@@ -155,7 +155,7 @@ func TestEngine_LeavesTheAccountsWorktrees(t *testing.T) {
 	refused("BayClose", eng.BayClose("work", "b1", true))
 	_, err = eng.BayNew(engine.BayNewOptions{Dock: "work", Shell: true})
 	refused("BayNew", err)
-	for _, method := range []string{"RemoveWorktree", "DeleteBranch", "CheckoutDetach", "CreateWorktree", "Fetch"} {
+	for _, method := range []string{"SaveWorktree", "RemoveWorktree", "DeleteBranch", "CheckoutDetach", "CreateWorktree", "Fetch"} {
 		if calls := mock.Calls(method); len(calls) > 0 {
 			t.Errorf("%s was called: %v", method, calls)
 		}
