@@ -415,9 +415,15 @@ func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out i
 			dockName, bayID, need, rows, bayID, dockName)
 	}
 	if rows > 0 {
-		fmt.Fprint(out, "\x1b[K")
+		// What was typed meanwhile is on the screen too, so all of it is
+		// cleared.
+		fmt.Fprint(out, "\x1b[H\x1b[J")
 	}
 	fmt.Fprint(out, strings.Join(lines, "\n"))
+	// What was typed before the question was shown does not answer it.
+	if terminal, ok := in.(*os.File); ok {
+		forgetTyped(int(terminal.Fd()))
+	}
 	line, readErr := bufio.NewReader(in).ReadString('\n')
 	if answer := strings.ToLower(strings.TrimSpace(line)); readErr != nil || (answer != "y" && answer != "yes") {
 		return fmt.Errorf("%s:%s is kept", dockName, bayID)
