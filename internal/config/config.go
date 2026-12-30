@@ -22,13 +22,23 @@ type Config struct {
 	Agents           map[string]AgentConfig   `toml:"agents,omitempty"`
 	Accounts         map[string]AccountConfig `toml:"accounts,omitempty"`
 	Editors          map[string]EditorConfig  `toml:"editors,omitempty"`
-	Docks            map[string]DockConfig    `toml:"docks,omitempty"`
-	Monitor          MonitorConfig            `toml:"monitor,omitempty"`
-	Describe         DescribeConfig           `toml:"describe,omitempty"`
-	Backup           BackupConfig             `toml:"backup,omitempty"`
-	Recover          RecoverConfig            `toml:"recover,omitempty"`
-	CarryOn          CarryOnConfig            `toml:"carry_on,omitempty"`
-	Docket           DocketConfig             `toml:"docket,omitempty"`
+	// Docks holds the settings of each repository, by its dock's name: those
+	// of the config's repositories table, and of the docks table, which is
+	// the table's old name.
+	Docks map[string]DockConfig `toml:"docks,omitempty"`
+	// Repositories is the repositories table as it was read. What bay uses,
+	// and changes, is Docks.
+	Repositories map[string]DockConfig `toml:"repositories,omitempty"`
+	Monitor      MonitorConfig         `toml:"monitor,omitempty"`
+	Describe     DescribeConfig        `toml:"describe,omitempty"`
+	Backup       BackupConfig          `toml:"backup,omitempty"`
+	Recover      RecoverConfig         `toml:"recover,omitempty"`
+	CarryOn      CarryOnConfig         `toml:"carry_on,omitempty"`
+	Docket       DocketConfig          `toml:"docket,omitempty"`
+
+	// hidden are the entries of the docks table whose name is also in the
+	// repositories table. Bay does not use them, and writes them back.
+	hidden map[string]DockConfig
 }
 
 // EditorConfig allows marking a custom editor as GUI.
@@ -695,6 +705,7 @@ func Parse(data string) (*Config, error) {
 	if cfg.Docks == nil {
 		cfg.Docks = make(map[string]DockConfig)
 	}
+	cfg.joinRepositories()
 	return &cfg, nil
 }
 
@@ -709,7 +720,7 @@ func Save(path string, cfg *Config) error {
 	}
 	defer f.Close()
 	enc := toml.NewEncoder(f)
-	return enc.Encode(cfg)
+	return enc.Encode(cfg.splitRepositories())
 }
 
 // Validate checks the config for errors.
@@ -754,19 +765,20 @@ func (c *Config) Validate() []string {
 	for name, dock := range c.Docks {
 		if dock.Agent != "" {
 			if _, ok := c.ResolveAgent(dock.Agent); !ok {
-				errs = append(errs, fmt.Sprintf("dock %q references unknown agent %q", name, dock.Agent))
+				errs = append(errs, fmt.Sprintf("%s %q references unknown agent %q", c.entryKind(name), name, dock.Agent))
 			}
 		}
 		for _, fb := range dock.FallbackAgents {
 			if _, ok := c.ResolveAgent(fb); !ok {
-				errs = append(errs, fmt.Sprintf("dock %q fallback_agents entry %q is not a known or configured agent", name, fb))
+				errs = append(errs, fmt.Sprintf("%s %q fallback_agents entry %q is not a known or configured agent", c.entryKind(name), name, fb))
 			}
 		}
-		source := fmt.Sprintf("docks.%s.bay_prepare", name)
+		source := fmt.Sprintf("%s.%s.bay_prepare", c.table(name), name)
 		errs = append(errs, ValidatePrepareSource(source, dock.BayPrepare)...)
 	}
 	_, problems := c.AgentKeys()
 	errs = append(errs, problems...)
+	errs = append(errs, c.twiceNamed()...)
 	return append(errs, c.validateAccounts()...)
 }
 

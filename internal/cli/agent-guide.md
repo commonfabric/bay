@@ -2277,7 +2277,7 @@ bay prepare --kill            # stop running steps
 
 Steps are defined in `[[bay_prepare]]` blocks in `.bay.toml` at the
 repository root, which bay reads only when `trust_repo_bay_toml = true`
-is set in bay's config, or under `[[docks.<name>.bay_prepare]]` in bay's
+is set in bay's config, or under `[[repositories.<name>.bay_prepare]]` in bay's
 config.
 
 #### `bay monitor start|stop|status`

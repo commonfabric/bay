@@ -269,9 +269,7 @@ func (e *Engine) DockRename(oldName, newName string) error {
 	}
 
 	// Rename config overrides if any.
-	if dockCfg, ok := e.Config.Docks[oldName]; ok {
-		e.Config.Docks[newName] = dockCfg
-		delete(e.Config.Docks, oldName)
+	if e.Config.RenameDock(oldName, newName) {
 		if e.configPath != "" {
 			if err := config.Save(e.configPath, e.Config); err != nil {
 				return fmt.Errorf("saving config: %w", err)
@@ -398,7 +396,7 @@ func (e *Engine) DockCloseState(name string, force bool) error {
 	}
 
 	// Remove config overrides.
-	delete(e.Config.Docks, name)
+	e.Config.RemoveDock(name)
 	if e.configPath != "" {
 		if err := config.Save(e.configPath, e.Config); err != nil {
 			return fmt.Errorf("saving config: %w", err)

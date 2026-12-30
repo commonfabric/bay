@@ -688,7 +688,7 @@ go of a file that git already ignores. List the patterns
 for a dock in bay's config:
 
 ```toml
-[docks.loom]
+[repositories.loom]
 bayignore = [".python-runtime/", "vendor/labs/", "vendor/labs/deno.json"]
 ```
 
@@ -1181,7 +1181,7 @@ launching `claude --model <name>` (`opus` pins `opus[1m]`, the
 `Option+o o` launch fable / opus in the current bay.
 
 Profiles work everywhere an agent name does: `bay new --agent=fable`,
-`bay agent fable --pane`, dock defaults (`[docks.dev] agent =
+`bay agent fable --pane`, dock defaults (`[repositories.dev] agent =
 "fable"`), `default_agent`, and your own tmux keybindings (pin custom
 bindings with `# bay-keep:` so `bay setup` preserves them). The
 palette's agent picker labels profiles with their base client —
@@ -1308,23 +1308,28 @@ reasoning effort (`-c model_reasoning_effort=...` for Codex, `--effort` for
 Claude). Bay refuses a round for a profile with other arguments, a
 `command` or an `env`, because a round's permissions are bay's to set.
 
-### Per-dock overrides (optional)
+### Per-repository overrides (optional)
+
+`[repositories.<name>]` holds the settings of one repository, by its dock's
+name. The table was called `docks` before. `[docks.<name>]` is still read, and
+bay keeps each entry in the table where you wrote it. When a name is in both,
+bay uses the one in `repositories`, and `bay doctor` says so.
 
 Override the default agent or agent args for a specific dock:
 
 ```toml
-[docks.dev]
+[repositories.dev]
 agent = "codex"                                # override default agent
 terminal = "ghostty"                           # host terminal app
 
-[docks.dev.agent_args]
+[repositories.dev.agent_args]
 codex = ["--full-auto"]                        # per-dock agent args override
 
-[docks.dev.launch_agent_args]
+[repositories.dev.launch_agent_args]
 codex = ["--model", "o3"]                      # per-dock launch-only args
 ```
 
-`bayignore = [...]` under `[docks.<name>]` lists patterns of git-ignored
+`bayignore = [...]` under `[repositories.<name>]` lists patterns of git-ignored
 files that may be deleted with a bay when its item closes; see
 [Closing a docket item](#closing-a-docket-item).
 
@@ -2685,8 +2690,8 @@ Prepare steps are setup commands, such as installing dependencies, that
 bay runs in the background when it creates a bay. A repository defines
 them in `[[bay_prepare]]` blocks in a `.bay.toml` file at its root. Bay
 reads that file only when `trust_repo_bay_toml = true` is set in bay's
-config, at the top level or under `[docks.<name>]`. A dock can define
-its own steps under `[[docks.<name>.bay_prepare]]` in bay's config.
+config, at the top level or under `[repositories.<name>]`. A dock can define
+its own steps under `[[repositories.<name>.bay_prepare]]` in bay's config.
 `docs/design/prepare.md` describes the fields.
 
 ## Keybindings
