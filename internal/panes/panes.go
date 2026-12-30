@@ -41,9 +41,6 @@ type Host interface {
 	// started with, or "" when it was not set. It is an error when the
 	// holder does not run.
 	StartedWith(name string) (string, error)
-	// Address is where programs reach the pane holder: for tmux, its
-	// socket. It is an error when the holder does not run.
-	Address() (string, error)
 
 	// Tabs
 

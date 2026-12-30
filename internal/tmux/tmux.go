@@ -33,9 +33,6 @@ type Interface interface {
 	// set-environment changed it. It is "" when the variable is not set. An
 	// error means tmux did not answer, or no server runs.
 	ServerVariable(name string) (string, error)
-	// ServerSocket returns the path of the tmux server's socket. An error
-	// means tmux did not answer, or no server runs.
-	ServerSocket() (string, error)
 
 	// Windows
 	NewWindow(session string, name string, cwd string) (string, error) // returns tmux window ID like "@4"

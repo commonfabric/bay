@@ -1444,17 +1444,6 @@ func TestIntegration_ServerVariable(t *testing.T) {
 			t.Errorf("ServerVariable(%s) = %q, %v; want %q", name, got, err, want)
 		}
 	}
-	socket, err := r.ServerSocket()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.Stat(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want, err := os.Stat(s.socketPath); err != nil || !os.SameFile(got, want) {
-		t.Errorf("ServerSocket = %s, want %s (%v)", socket, s.socketPath, err)
-	}
 }
 
 // TestIntegration_PaneCommand pins that a pane's foreground program is

@@ -58,6 +58,7 @@ func TestCheckOwner(t *testing.T) {
 		{name: "a server without HOME", serverID: "one", live: "one", noEnv: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			setAccount(t, t.TempDir(), t.TempDir())
 			serverHome := t.TempDir()
 			mock := &silentTmux{Mock: tmux.NewMock()}
 			if !tt.noEnv {
@@ -152,13 +153,13 @@ func TestRun_EndsWhenTheServerGetsOtherBays(t *testing.T) {
 	}
 }
 
-// setAccount sets the account's home directory and its default socket.
-func setAccount(t *testing.T, home, socket string) {
+// setAccount sets the account's home directory, and HOME.
+func setAccount(t *testing.T, account, home string) {
 	t.Helper()
-	oldFolder, oldSocket := accountDataFolder, defaultSocket
-	accountDataFolder = func() string { return filepath.Join(home, ".local", "share", "bay") }
-	defaultSocket = func() string { return socket }
-	t.Cleanup(func() { accountDataFolder, defaultSocket = oldFolder, oldSocket })
+	old := accountHome
+	accountHome = func() string { return account }
+	t.Cleanup(func() { accountHome = old })
+	t.Setenv("HOME", home)
 }
 
 // TestCheckOwner_AServerThatATestStarted has the account's docks on a tmux
@@ -167,30 +168,75 @@ func setAccount(t *testing.T, home, socket string) {
 func TestCheckOwner_AServerThatATestStarted(t *testing.T) {
 	account, scratch := t.TempDir(), t.TempDir()
 	real, copied := dataOf(t, account, "one"), dataOf(t, scratch, "one")
-	setAccount(t, account, "/tmp/tmux-1/default")
 	mock := &silentTmux{Mock: tmux.NewMock()}
 	mock.ServerEnv = map[string]string{"HOME": scratch}
 	startSession(t, mock, "one")
 
-	for _, socket := range []string{"/tmp/tmux-1/default", "/private/s"} {
-		mock.Socket = socket
-		if err := monitorIn(t, real, mock).CheckOwner(); err != nil {
-			t.Errorf("the account's monitor on %s: %v", socket, err)
-		}
+	setAccount(t, account, account)
+	if err := monitorIn(t, real, mock).CheckOwner(); err != nil {
+		t.Errorf("the account's monitor: %v", err)
 	}
-	mock.Socket = "/tmp/tmux-1/default"
-	var other *OtherOwnerError
-	if err := monitorIn(t, copied, mock).CheckOwner(); !errors.As(err, &other) || other.Other != real {
-		t.Errorf("the test's monitor on the default server: %v, want refused for %s", err, real)
-	}
-	mock.Socket = "/private/s"
-	if err := monitorIn(t, copied, mock).CheckOwner(); err != nil {
-		t.Errorf("the test's monitor on its own server: %v", err)
-	}
-	// The account's monitor needs no answer from tmux.
+	// It needs no answer from tmux.
 	mock.unreachable = true
 	if err := monitorIn(t, real, mock).CheckOwner(); err != nil {
 		t.Errorf("the account's monitor when tmux does not answer: %v", err)
+	}
+	mock.unreachable = false
+
+	setAccount(t, account, scratch)
+	var other *OtherOwnerError
+	if err := monitorIn(t, copied, mock).CheckOwner(); !errors.As(err, &other) || other.Other != real {
+		t.Errorf("the test's monitor: %v, want refused for %s", err, real)
+	}
+	// The test's bay gives the sessions it makes IDs of its own.
+	if err := mock.SetSessionOption("work", "@bay-session-id", "two"); err != nil {
+		t.Fatal(err)
+	}
+	if err := monitorIn(t, copied, mock).CheckOwner(); err != nil {
+		t.Errorf("the test's monitor on a server with its own docks: %v", err)
+	}
+	// A dock's name alone does not show it to be the account's.
+	dataOf(t, account, "")
+	if err := monitorIn(t, copied, mock).CheckOwner(); err != nil {
+		t.Errorf("the account's record has a dock of that name without an ID: %v", err)
+	}
+}
+
+// TestCheckOwner_AnAccountThatSetsXDGDataHome has the monitor of a data
+// folder outside the home directory, with HOME the account's, and another
+// record in the home directory.
+func TestCheckOwner_AnAccountThatSetsXDGDataHome(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		inHome   string // the session ID that the home directory's record has
+		inServer bool   // the server was started with XDG_DATA_HOME set
+		want     bool   // refused
+	}{
+		{name: "an old record", inHome: ""},
+		{name: "an old record, and the server has XDG_DATA_HOME", inHome: "", inServer: true},
+		{name: "a copy, and the server has XDG_DATA_HOME", inHome: "one", inServer: true},
+		// A trial that sets only XDG_DATA_HOME is refused on the server
+		// of the account's bays.
+		{name: "a copy", inHome: "one", want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			account, xdg := t.TempDir(), t.TempDir()
+			setAccount(t, account, account)
+			dataOf(t, account, tt.inHome)
+			dir := filepath.Join(xdg, "bay")
+			if err := os.Rename(dataOf(t, t.TempDir(), "one"), dir); err != nil {
+				t.Fatal(err)
+			}
+			mock := &silentTmux{Mock: tmux.NewMock()}
+			mock.ServerEnv = map[string]string{"HOME": account}
+			if tt.inServer {
+				mock.ServerEnv["XDG_DATA_HOME"] = xdg
+			}
+			startSession(t, mock, "one")
+			if err := monitorIn(t, dir, mock).CheckOwner(); ofOtherOwner(err) != tt.want || (!tt.want && err != nil) {
+				t.Errorf("CheckOwner = %v, want refused %v", err, tt.want)
+			}
+		})
 	}
 }
 
