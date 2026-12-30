@@ -485,7 +485,7 @@ func inDocketView() bool {
 		return false
 	}
 	out, err := realTmux("display-message", "-p", "-t", pane, "#{session_name}")
-	return err == nil && strings.TrimSpace(out) == docket.AuxSession
+	return err == nil && strings.TrimSpace(out) == docket.ItemSession
 }
 
 // discardTyped empties keys of what was typed while a command ran, so that

@@ -522,7 +522,7 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 	}
 	switch args[0] {
 	case "switch-client":
-		f.active = strings.TrimPrefix(args[len(args)-1], auxTarget)
+		f.active = strings.TrimPrefix(args[len(args)-1], itemTarget)
 	case "display-message":
 		switch args[len(args)-1] {
 		case "#{version}":
@@ -548,7 +548,7 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 		}
 		return "", fmt.Errorf("can't find session")
 	case "list-windows":
-		if args[1] == "-t" && args[2] != auxTarget {
+		if args[1] == "-t" && args[2] != itemTarget {
 			// A dock's windows: its bay windows, and @3, its current window.
 			out := "@3\n"
 			for target := range f.exists {
@@ -560,7 +560,7 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 		}
 		if args[1] == "-t" && strings.Contains(args[len(args)-1], "window_active") {
 			out := ""
-			for _, id := range append([]string{"@record"}, f.aux...) {
+			for _, id := range append([]string{"@status"}, f.aux...) {
 				flag := "0"
 				if id == f.active {
 					flag = "1"
@@ -571,8 +571,8 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 		}
 		if args[1] == "-t" {
 			out := ""
-			if f.exists[recordTarget] {
-				out = "@record\n"
+			if f.exists[statusTarget] {
+				out = "@status\n"
 			}
 			return out + strings.Join(f.aux, "\n") + "\n", nil
 		}
@@ -594,7 +594,7 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 			return "%" + w + "1\n%" + w + "2\n", nil
 		}
 		// The sidebar's pane may have been started by another copy of bay.
-		started := []string{"%1\t\"/other/bay docket sidebar\"", "%2\t\"env -u TMUX tmux -S \"${TMUX%%,*}\" attach-session -t '=_docket-aux'\""}
+		started := []string{"%1\t\"/other/bay docket sidebar\"", "%2\t\"env -u TMUX tmux -S \"${TMUX%%,*}\" attach-session -t '=_docket-item'\""}
 		if f.oldAux {
 			started[1] = "%2\t\"env -u TMUX tmux -S \"${TMUX%%,*}\" attach-session -t '=docket-aux'\""
 		}
@@ -611,6 +611,12 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 		delete(f.dead, args[3])
 	case "list-clients":
 		return f.clients, nil
+	case "rename-window":
+		if f.exists[args[2]] {
+			delete(f.exists, args[2])
+			f.exists[args[2][:strings.Index(args[2], ":")+1]+args[3]] = true
+		}
+		return f.run(args[5:]...)
 	case "rename-session":
 		for target := range f.exists {
 			if rest, ok := strings.CutPrefix(target, args[2]+":"); ok {
@@ -640,7 +646,7 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 	case "link-window":
 		f.aux = append(f.aux, args[3])
 	case "unlink-window":
-		id := strings.TrimPrefix(args[2], auxTarget)
+		id := strings.TrimPrefix(args[2], itemTarget)
 		if f.stuck[id] {
 			return "", fmt.Errorf("window only linked to one session")
 		}
@@ -692,8 +698,8 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 	if f.ran("new-session") != 2 || f.ran("split-window") != 1 {
 		t.Fatalf("first setup: %v", f.calls)
 	}
-	if f.ran("set-option -w -t =_docket-aux:record remain-on-exit on") != 1 {
-		t.Errorf("the record window is not kept when its pager quits: %v", f.calls)
+	if f.ran("set-option -w -t =_docket-item:status remain-on-exit on") != 1 {
+		t.Errorf("the status window is not kept when its pager quits: %v", f.calls)
 	}
 	if f.ran("set-option -t =_docket: prefix None") != 1 || f.ran("set-option -t =_docket: key-table docket") != 1 {
 		t.Errorf("session options not set: %v", f.calls)
@@ -787,10 +793,10 @@ func TestSetupCreatesTheSessionsOnceAndIsSafeToRepeat(t *testing.T) {
 	if f.ran(`bind-key -T docket MouseDown1Pane select-pane -t = \; send-keys -M`) != 1 {
 		t.Errorf("the mouse press is not bound to both commands: %v", f.calls)
 	}
-	// A drag over the record window, when its program asked for presses
+	// A drag over the status window, when its program asked for presses
 	// only, starts copy mode in the right pane; any other drag is passed on.
 	drag := "bind-key -T docket MouseDrag1Pane if-shell -F -t = #{pane_at_left} send-keys -M " +
-		"if-shell -F -t '=_docket-aux:' '#{&&:#{==:#{window_name},record},#{!:#{||:#{pane_in_mode},#{mouse_button_flag},#{mouse_all_flag}}}}' 'copy-mode -M' 'send-keys -M'"
+		"if-shell -F -t '=_docket-item:' '#{&&:#{==:#{window_name},status},#{!:#{||:#{pane_in_mode},#{mouse_button_flag},#{mouse_all_flag}}}}' 'copy-mode -M' 'send-keys -M'"
 	if f.ran(drag) != 1 {
 		t.Errorf("the mouse drag is not bound as %q: %v", drag, f.calls)
 	}
@@ -836,7 +842,7 @@ func TestTheViewsKeysKeepThePanesDrawn(t *testing.T) {
 	if shown != 4 {
 		t.Errorf("%d keys show a message, want M-p, M-', M-M and M-o: %v", shown, f.calls)
 	}
-	if got := auxPrefixBindings("bind-key -T prefix d detach-client", true); !strings.Contains(got, "display-message -C '"+tmux.PastList+"not in") {
+	if got := itemPrefixBindings("bind-key -T prefix d detach-client", true); !strings.Contains(got, "display-message -C '"+tmux.PastList+"not in") {
 		t.Errorf("the right pane's prefix key: %s", got)
 	}
 }
@@ -857,11 +863,11 @@ func TestSetupBindsBaysKeysToRunFromTheShownBaysFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`bind-key -T docket M-s run-shell -t =_docket-aux: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay shell --pane || true"`,
+		`bind-key -T docket M-s run-shell -t =_docket-item: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay shell --pane || true"`,
 		"bind-key -T docket M-p display-message not in the docket view",
-		`bind-key -T docket M-x if-shell -F "#{@docket-bay-dir}" "display-popup -w 80% -h 80% -E -t =_docket-aux: -d '#{@docket-bay-dir}' 'bay palette --split pane || true'"`,
+		`bind-key -T docket M-x if-shell -F "#{@docket-bay-dir}" "display-popup -w 80% -h 80% -E -t =_docket-item: -d '#{@docket-bay-dir}' 'bay palette --split pane || true'"`,
 		`bind-key -T docket M-o display-message -d 2000 "agent" ; switch-client -T docket-bay-agent`,
-		`bind-key -T docket-bay-agent c run-shell -t =_docket-aux: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay agent claude --pane || true"`,
+		`bind-key -T docket-bay-agent c run-shell -t =_docket-item: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay agent claude --pane || true"`,
 		`bind-key -T docket-bay-agent b switch-client -T docket-bay-agent-bay`,
 		"unbind-key -q -a -T docket-bay-agent",
 	} {
@@ -871,7 +877,7 @@ func TestSetupBindsBaysKeysToRunFromTheShownBaysFolder(t *testing.T) {
 	}
 	// Bay's keys that move between panes go to the right side's table.
 	v.BayKeys = append(v.BayKeys, BayKey{Key: "M-H", Command: "select-pane -L", Tmux: true, Global: true})
-	if got := v.auxBayKeys(); got != "bind-key -T docket-aux M-H select-pane -L\n" {
+	if got := v.itemBayKeys(); got != "bind-key -T docket-item M-H select-pane -L\n" {
 		t.Errorf("the right side's bay keys = %q", got)
 	}
 	// A key the view gives its own meaning is not bound to bay's command.
@@ -881,7 +887,7 @@ func TestSetupBindsBaysKeysToRunFromTheShownBaysFolder(t *testing.T) {
 }
 
 func TestShowRecordsTheFolderOfTheBayShown(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{"@7": true, recordTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
+	f := &fakeTmux{exists: map[string]bool{"@7": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
 	v.BayDir = func(ref string) (string, bool) { return "/work/" + ref, ref == "loom/b7" }
 	if _, err := v.Show(Row{Name: "x", Bays: []string{"loom/b7"}}, false); err != nil {
@@ -899,7 +905,7 @@ func TestShowRecordsTheFolderOfTheBayShown(t *testing.T) {
 }
 
 func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{"@7": true, "@9": false, recordTarget: true}, panes: 2, clients: "/dev/ttys1\n/dev/ttys9\n"}
+	f := &fakeTmux{exists: map[string]bool{"@7": true, "@9": false, statusTarget: true}, panes: 2, clients: "/dev/ttys1\n/dev/ttys9\n"}
 	delete(f.exists, "@9")
 	v := newFakeView(f)
 
@@ -907,8 +913,8 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 	if err != nil || note != "" {
 		t.Fatalf("bay window: %q %v", note, err)
 	}
-	if f.ran("link-window -d -s @7 -t =_docket-aux:") != 1 ||
-		f.ran("switch-client -c /dev/ttys9 -t =_docket-aux:@7") != 1 || f.ran("select-pane") != 1 {
+	if f.ran("link-window -d -s @7 -t =_docket-item:") != 1 ||
+		f.ran("switch-client -c /dev/ttys9 -t =_docket-item:@7") != 1 || f.ran("select-pane") != 1 {
 		t.Errorf("calls: %v", f.calls)
 	}
 
@@ -926,13 +932,13 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 	if err != nil || !strings.Contains(note, "no window") {
 		t.Fatalf("missing window: %q %v", note, err)
 	}
-	if f.ran("respawn-window -k -t =_docket-aux:record bay docket status gone") != 1 ||
-		f.ran("switch-client -c /dev/ttys9 -t =_docket-aux:@record") != 1 ||
-		f.ran("unlink-window -t =_docket-aux:@7") != 1 || len(f.aux) != 0 {
+	if f.ran("respawn-window -k -t =_docket-item:status bay docket status gone") != 1 ||
+		f.ran("switch-client -c /dev/ttys9 -t =_docket-item:@status") != 1 ||
+		f.ran("unlink-window -t =_docket-item:@7") != 1 || len(f.aux) != 0 {
 		t.Errorf("calls: %v", f.calls)
 	}
-	if f.ran("unlink-window -t =_docket-aux:@record") != 0 || f.ran("link-window -d -s @record") != 0 {
-		t.Errorf("the record window was linked or unlinked: %v", f.calls)
+	if f.ran("unlink-window -t =_docket-item:@status") != 0 || f.ran("link-window -d -s @status") != 0 {
+		t.Errorf("the status window was linked or unlinked: %v", f.calls)
 	}
 	if f.ran("select-pane") != 1 {
 		t.Errorf("focus moved without being asked: %v", f.calls)
@@ -941,13 +947,13 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 	if _, err := v.Show(Row{Name: "sidebar bay/b8", Bays: []string{"bay/b8"}, Bay: "bay/b8"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if f.ran("respawn-window -k -t =_docket-aux:record bay docket status sidebar") != 1 {
+	if f.ran("respawn-window -k -t =_docket-item:status bay docket status sidebar") != 1 {
 		t.Errorf("a bay row did not show its item's status page: %v", f.calls)
 	}
 
 	// An area shows its status page; with focus the keyboard moves there.
 	if note, err := v.Show(Row{Name: "people", Area: true}, false); err != nil || note != "" ||
-		f.ran("respawn-window -k -t =_docket-aux:record bay docket status people") != 1 || f.ran("select-pane") != 1 {
+		f.ran("respawn-window -k -t =_docket-item:status bay docket status people") != 1 || f.ran("select-pane") != 1 {
 		t.Errorf("an area's page was not shown: %q %v", note, f.calls)
 	}
 	if _, err := v.Show(Row{Name: "people", Area: true}, true); err != nil || f.ran("select-pane") != 2 {
@@ -956,7 +962,7 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 
 	// A round's row shows the round's page.
 	if note, err := v.Show(Row{Name: "restart r3", Round: "r3", BayRow: "restart loom/b7"}, true); err != nil || note != "" ||
-		f.ran("respawn-window -k -t =_docket-aux:record bay docket round r3 --row restart loom/b7") != 1 || f.ran("select-pane") != 3 {
+		f.ran("respawn-window -k -t =_docket-item:status bay docket round r3 --row restart loom/b7") != 1 || f.ran("select-pane") != 3 {
 		t.Errorf("a round's page was not shown: %q %v", note, f.calls)
 	}
 
@@ -965,17 +971,17 @@ func TestShowLinksTheBayWindowIntoTheViewsSessionOrShowsTheRecord(t *testing.T) 
 	v.Page = true
 	seen := f.ran("set-option -wu -t =loom:@7 @bay-waiting")
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil ||
-		f.ran("respawn-window -k -t =_docket-aux:record bay docket status restart") != 1 || f.ran("set-option -wu -t =loom:@7 @bay-waiting") != seen {
+		f.ran("respawn-window -k -t =_docket-item:status bay docket status restart") != 1 || f.ran("set-option -wu -t =loom:@7 @bay-waiting") != seen {
 		t.Errorf("the page of a row with a window: %v", f.calls)
 	}
 	if _, err := v.Show(Row{Name: DeskRow, Desk: true}, false); err != nil ||
-		f.ran("respawn-window -k -t =_docket-aux:record bay docket status "+DeskRow) != 1 {
+		f.ran("respawn-window -k -t =_docket-item:status bay docket status "+DeskRow) != 1 {
 		t.Errorf("the page of the desk: %v", f.calls)
 	}
 }
 
 func TestShowClearsTheWaitingMarkAndTheDocksBellFlag(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{"@7": true, "@9": true, recordTarget: true}, panes: 2, clients: "/dev/ttys9\n",
+	f := &fakeTmux{exists: map[string]bool{"@7": true, "@9": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n",
 		bell: map[string]bool{"=loom:@9": true}}
 	v := newFakeView(f)
 
@@ -1018,7 +1024,7 @@ func TestShowClearsTheWaitingMarkAndTheDocksBellFlag(t *testing.T) {
 }
 
 func TestShowKeepsAWindowThatOnlyTheViewHolds(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{"@7": true, "@5": true, recordTarget: true}, panes: 2, clients: "/dev/ttys9\n",
+	f := &fakeTmux{exists: map[string]bool{"@7": true, "@5": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n",
 		aux: []string{"@5"}, stuck: map[string]bool{"@5": true}}
 	v := newFakeView(f)
 	note, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false)
@@ -1031,7 +1037,7 @@ func TestShowKeepsAWindowThatOnlyTheViewHolds(t *testing.T) {
 }
 
 func TestShowStartsTheDeskOnlyWhenItIsNotRunning(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
 	for k := 0; k < 2; k++ {
 		if _, err := v.Show(Row{Name: DeskRow, Desk: true}, false); err != nil {
@@ -1039,7 +1045,7 @@ func TestShowStartsTheDeskOnlyWhenItIsNotRunning(t *testing.T) {
 		}
 	}
 	if f.ran("start-desk") != 1 || f.ran("link-window -d -s @desk") != 1 ||
-		f.ran("switch-client -c /dev/ttys9 -t =_docket-aux:@desk") != 2 {
+		f.ran("switch-client -c /dev/ttys9 -t =_docket-item:@desk") != 2 {
 		t.Errorf("calls: %v", f.calls)
 	}
 }
@@ -1054,7 +1060,7 @@ func TestShowRestartsTheRightPaneWhenItHasGoneAndFailsWithoutAClient(t *testing.
 }
 
 func TestSetupRestartsTheSidebarWhenOnlyTheRightPaneRemains(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true, viewTarget: true}, noList: true}
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true, viewTarget: true}, noList: true}
 	v := newFakeView(f)
 	for k := 0; k < 2; k++ {
 		if err := v.Setup(); err != nil {
@@ -1072,7 +1078,7 @@ func TestSetupRestartsTheSidebarWhenOnlyTheRightPaneRemains(t *testing.T) {
 }
 
 func TestSetupStartsAPaneAgainWhoseProgramHasEnded(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true, viewTarget: true}, panes: 2,
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true, viewTarget: true}, panes: 2,
 		dead: map[string]bool{"%1": true, "%2": true}}
 	v := newFakeView(f)
 	for k := 0; k < 2; k++ {
@@ -1106,7 +1112,7 @@ func TestSetupPutsMessagesAtTheBottomInTheViewsSessionsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f.ran("set-option -t =_docket: status-position bottom") != 1 ||
-		f.ran("set-option -t =_docket-aux: status-position bottom") != 1 {
+		f.ran("set-option -t =_docket-item: status-position bottom") != 1 {
 		t.Errorf("calls: %v", f.calls)
 	}
 	for _, c := range f.calls {
@@ -1119,7 +1125,7 @@ func TestSetupPutsMessagesAtTheBottomInTheViewsSessionsOnly(t *testing.T) {
 func TestSetupMakesTheViewWindowInASessionThatLostIt(t *testing.T) {
 	// The view's session is alive with another window, and its view
 	// window is gone.
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true, "=" + ViewSession + ":other": true}}
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true, "=" + ViewSession + ":other": true}}
 	v := newFakeView(f)
 	if err := v.Setup(); err != nil {
 		t.Fatal(err)
@@ -1804,19 +1810,19 @@ bind-key    -T prefix       n                    next-window
 bind-key    -T prefix       0                    select-window -t :=0
 bind-key    -T prefix       l                    last-window
 bind-key    -T copy-mode    q                    send-keys -X cancel`
-	got := strings.Split(strings.TrimSpace(auxPrefixBindings(listing, false)), "\n")
+	got := strings.Split(strings.TrimSpace(itemPrefixBindings(listing, false)), "\n")
 	want := []string{
-		"bind-key -T docket-aux-prefix ! display-message 'not in the docket view: this key acts on the view'",
-		"bind-key    -T docket-aux-prefix       %                    split-window -h",
-		"bind-key -T docket-aux-prefix \\$ display-message 'not in the docket view: this key acts on the view'",
-		"bind-key -r -T docket-aux-prefix       Up                   select-pane -U",
-		"bind-key -T docket-aux-prefix < display-message 'not in the docket view: this key acts on the view'",
-		"bind-key    -T docket-aux-prefix       [                    copy-mode",
-		"bind-key -T docket-aux-prefix d display-message 'not in the docket view: this key acts on the view'",
-		"bind-key -T docket-aux-prefix ( display-message 'not in the docket view: this key acts on the view'",
-		"bind-key -T docket-aux-prefix n display-message 'not in the docket view: this key acts on the view'",
-		"bind-key -T docket-aux-prefix 0 display-message 'not in the docket view: this key acts on the view'",
-		"bind-key -T docket-aux-prefix l display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -T docket-item-prefix ! display-message 'not in the docket view: this key acts on the view'",
+		"bind-key    -T docket-item-prefix       %                    split-window -h",
+		"bind-key -T docket-item-prefix \\$ display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -r -T docket-item-prefix       Up                   select-pane -U",
+		"bind-key -T docket-item-prefix < display-message 'not in the docket view: this key acts on the view'",
+		"bind-key    -T docket-item-prefix       [                    copy-mode",
+		"bind-key -T docket-item-prefix d display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -T docket-item-prefix ( display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -T docket-item-prefix n display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -T docket-item-prefix 0 display-message 'not in the docket view: this key acts on the view'",
+		"bind-key -T docket-item-prefix l display-message 'not in the docket view: this key acts on the view'",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got:\n%s", strings.Join(got, "\n"))
@@ -1833,13 +1839,13 @@ bind-key  -T root M-MouseDown3StatusLeft    display-menu -T "x" Detach d { detac
 bind-key  -T root C-MouseDown1Pane          swap-pane -s @
 bind-key  -T root M-h                       select-pane -L
 bind-key  -T prefix MouseDown1Pane          select-pane`
-	got := strings.Split(strings.TrimSpace(auxMouseBindings(listing)), "\n")
+	got := strings.Split(strings.TrimSpace(itemMouseBindings(listing)), "\n")
 	want := []string{
-		`bind-key  -T docket-aux MouseDown1Pane            select-pane -t = \; send-keys -M`,
-		`bind-key  -T docket-aux MouseDrag1Pane            if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -M }`,
-		`bind-key  -T docket-aux WheelUpPane               if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }`,
-		`bind-key  -T docket-aux DoubleClick1Pane          select-pane -t = \; copy-mode -H`,
-		"bind-key  -T docket-aux C-MouseDown1Pane          swap-pane -s @",
+		`bind-key  -T docket-item MouseDown1Pane            select-pane -t = \; send-keys -M`,
+		`bind-key  -T docket-item MouseDrag1Pane            if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -M }`,
+		`bind-key  -T docket-item WheelUpPane               if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }`,
+		`bind-key  -T docket-item DoubleClick1Pane          select-pane -t = \; copy-mode -H`,
+		"bind-key  -T docket-item C-MouseDown1Pane          swap-pane -s @",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got:\n%s", strings.Join(got, "\n"))
@@ -1853,13 +1859,13 @@ func TestSetupGivesTheRightPaneItsOwnPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"set-option -t =_docket-aux: key-table docket-aux",
-		"set-option -t =_docket-aux: prefix None",
-		"set-option -t =_docket-aux: prefix2 None",
+		"set-option -t =_docket-item: key-table docket-item",
+		"set-option -t =_docket-item: prefix None",
+		"set-option -t =_docket-item: prefix2 None",
 		"list-keys -T prefix",
 		"list-keys -T root",
-		"unbind-key -q -a -T docket-aux",
-		"unbind-key -q -a -T docket-aux-prefix",
+		"unbind-key -q -a -T docket-item",
+		"unbind-key -q -a -T docket-item-prefix",
 		"source-file ",
 	} {
 		if f.ran(want) < 1 {
@@ -1916,6 +1922,31 @@ func TestSetupRenamesTheViewsSessionsFromTheirOldNames(t *testing.T) {
 	}
 }
 
+func TestSetupStartsTheListAgainWhenItRenamesTheRightSidesSession(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{"=_docket-aux:record": true, "=_docket:view": true}, panes: 2, clients: "/dev/ttys9\n"}
+	v := newFakeView(f)
+	if err := v.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"rename-window -t =_docket-aux:record status ; rename-session -t =_docket-aux _docket-item",
+		"respawn-pane -k -t %1 bay docket sidebar",
+	} {
+		if f.ran(want) != 1 {
+			t.Errorf("not run once: %q in %v", want, f.calls)
+		}
+	}
+	if f.ran("new-session") != 0 {
+		t.Errorf("started a session: %v", f.calls)
+	}
+	if err := v.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	if f.ran("rename-window") != 1 || f.ran("respawn-pane") != 1 {
+		t.Errorf("the second setup renamed or started something: %v", f.calls)
+	}
+}
+
 func TestShowStartsTheRightPanesSessionAgainWhenItWasKilled(t *testing.T) {
 	f := &fakeTmux{exists: map[string]bool{"@7": true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
@@ -1923,10 +1954,10 @@ func TestShowStartsTheRightPanesSessionAgainWhenItWasKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"new-session -d -s _docket-aux -n record",
-		"set-option -w -t =_docket-aux:record remain-on-exit on",
-		"set-option -t =_docket-aux: key-table docket-aux",
-		"switch-client -c /dev/ttys9 -t =_docket-aux:@7",
+		"new-session -d -s _docket-item -n status",
+		"set-option -w -t =_docket-item:status remain-on-exit on",
+		"set-option -t =_docket-item: key-table docket-item",
+		"switch-client -c /dev/ttys9 -t =_docket-item:@7",
 	} {
 		if f.ran(want) != 1 {
 			t.Errorf("not run once: %q in %v", want, f.calls)
@@ -1959,7 +1990,7 @@ func TestTheRightPanesClientNamesTheSocketWithoutAShellVariable(t *testing.T) {
 	if err := newFakeView(f).Setup(); err != nil {
 		t.Fatal(err)
 	}
-	if f.ran("split-window -h -d -t =_docket:view env -u TMUX tmux -S '/dev/ttys9' attach-session -t '=_docket-aux'") != 1 {
+	if f.ran("split-window -h -d -t =_docket:view env -u TMUX tmux -S '/dev/ttys9' attach-session -t '=_docket-item'") != 1 {
 		t.Errorf("calls: %v", f.calls)
 	}
 }
@@ -1985,7 +2016,7 @@ func selectsIn(calls []string) string {
 }
 
 func TestShowKeepsTheWaitingMarkOfTheWindowItSelectsAgain(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{"@9": true, recordTarget: true}, panes: 2, clients: "/dev/ttys9\n",
+	f := &fakeTmux{exists: map[string]bool{"@9": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n",
 		bell: map[string]bool{"=loom:@9": true}, waiting: map[string]string{"-w =loom:@3": "1", "-p =loom:@3": "1"}}
 	v := newFakeView(f)
 	if _, err := v.Show(Row{Name: "other", Bays: []string{"loom/b9"}}, false); err != nil {
@@ -1999,7 +2030,7 @@ func TestShowKeepsTheWaitingMarkOfTheWindowItSelectsAgain(t *testing.T) {
 }
 
 func TestShowClearsTheBellOfTheDocksCurrentWindow(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{"@3": true, "@9": true, recordTarget: true}, panes: 2, clients: "/dev/ttys9\n",
+	f := &fakeTmux{exists: map[string]bool{"@3": true, "@9": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n",
 		bell: map[string]bool{"=loom:@3": true}}
 	v := newFakeView(f)
 	v.BayWindow = func(string) (string, bool) { return "@3", true }
@@ -2013,7 +2044,7 @@ func TestShowClearsTheBellOfTheDocksCurrentWindow(t *testing.T) {
 }
 
 func TestShowRefusesAWindowThatIsNotInTheBaysDock(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
 	// @7 exists, but as a window of the view's own session, not of loom.
 	f.exists["=_docket:view"] = true
@@ -2027,13 +2058,13 @@ func TestShowRefusesAWindowThatIsNotInTheBaysDock(t *testing.T) {
 	}
 }
 
-func TestShowStartsTheRecordWindowAgainInARunningSession(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{"@7": true, "=_docket-aux:@7": true}, panes: 2, clients: "/dev/ttys9\n"}
+func TestShowStartsTheStatusWindowAgainInARunningSession(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{"@7": true, "=_docket-item:@7": true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if f.ran("new-window -d -t =_docket-aux: -n record") != 1 || f.ran("new-session") != 0 {
+	if f.ran("new-window -d -t =_docket-item: -n status") != 1 || f.ran("new-session") != 0 {
 		t.Errorf("calls: %v", f.calls)
 	}
 }

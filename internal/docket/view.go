@@ -16,8 +16,8 @@ const (
 	// The sessions' names begin with "_", which bay refuses for a dock.
 	ViewSession  = tmux.ViewSession // holds the window with the sidebar
 	ViewWindow   = "view"           //
-	AuxSession   = "_docket-aux"    // holds the window that shows an item's record
-	RecordWindow = "record"         //
+	ItemSession  = "_docket-item"   // holds the window the right side shows
+	StatusWindow = "status"         // the window that shows status pages
 	DeskSession  = "_docket-desk"   // holds the desk agent's window
 	DeskWindow   = "desk"           //
 	KeyTable     = "docket"         // key table of clients attached to ViewSession
@@ -26,19 +26,20 @@ const (
 	// "_docket" also matches "_docket-desk".
 	sidebarPane   = "=" + ViewSession + ":" + ViewWindow + ".{left}"
 	viewerPane    = "=" + ViewSession + ":" + ViewWindow + ".{right}"
-	recordTarget  = "=" + AuxSession + ":" + RecordWindow
+	statusTarget  = "=" + ItemSession + ":" + StatusWindow
 	deskTarget    = "=" + DeskSession + ":" + DeskWindow
 	viewTarget    = "=" + ViewSession + ":" + ViewWindow
-	auxTarget     = "=" + AuxSession + ":"
-	RecordWelcome = "printf 'Choose an item in the list on the left.\\n'; exec cat"
+	itemTarget    = "=" + ItemSession + ":"
+	StatusWelcome = "printf 'Choose an item in the list on the left.\\n'; exec cat"
 	// The ends of the commands that start the sidebar and the client in
 	// the right pane.
 	sidebarSuffix = " docket sidebar"
-	clientAttach  = "attach-session -t '=" + AuxSession + "'"
-	// The end of that command when the session was named docket-aux. A
-	// client started so follows the session when it is renamed.
-	oldClientAttach = "attach-session -t '=docket-aux'"
+	clientAttach  = "attach-session -t '=" + ItemSession + "'"
 )
+
+// oldClientAttach are the ends of that command under the session's earlier
+// names. A client started so follows the session when it is renamed.
+var oldClientAttach = []string{"attach-session -t '=docket-aux'", "attach-session -t '=_docket-aux'"}
 
 // Tmux runs one tmux command and returns its standard output.
 type Tmux func(args ...string) (string, error)
@@ -46,13 +47,13 @@ type Tmux func(args ...string) (string, error)
 // View arranges the tmux session that shows the sidebar on the left and,
 // on the right, the window of whichever item is chosen.
 //
-// The right pane runs a second tmux client attached to AuxSession. Showing
-// an item links the item's window into AuxSession and selects it there. A
+// The right pane runs a second tmux client attached to ItemSession. Showing
+// an item links the item's window into ItemSession and selects it there. A
 // linked window is the same window in both sessions, so it keeps its panes
 // and keys typed in the right pane reach it. Each session has its own
 // current window, so choosing an item does not move the item's own
-// session, and that session's status line is not shown. AuxSession holds
-// the record window and at most one linked window.
+// session, and that session's status line is not shown. ItemSession holds
+// the status window and at most one linked window.
 type View struct {
 	Tmux Tmux
 	// SidebarCommand is the shell command that runs the sidebar.
@@ -163,74 +164,90 @@ func (v *View) inDock(dock, window string) bool {
 	return false
 }
 
-// auxWindows returns the ids of the windows in AuxSession.
-func (v *View) auxWindows() ([]string, error) {
-	out, err := v.Tmux("list-windows", "-t", auxTarget, "-F", "#{window_id}")
+// itemWindows returns the ids of the windows in ItemSession.
+func (v *View) itemWindows() ([]string, error) {
+	out, err := v.Tmux("list-windows", "-t", itemTarget, "-F", "#{window_id}")
 	if err != nil {
 		return nil, fmt.Errorf("list the right pane's windows: %w", err)
 	}
 	return strings.Fields(out), nil
 }
 
-// ensureAux starts the right pane's session when it is not running, as
-// when it has been killed, and reports whether it started it.
-func (v *View) ensureAux() (started bool, err error) {
-	if v.has(recordTarget) {
+// ensureItemSession starts the right pane's session when it is not running, as
+// when it has been killed, and reports whether it started or
+// renamed it.
+func (v *View) ensureItemSession() (started bool, err error) {
+	if v.has(statusTarget) {
 		return false, nil
 	}
-	if _, err := v.Tmux("has-session", "-t", "="+AuxSession); err == nil {
-		if _, err := v.Tmux("new-window", "-d", "-t", auxTarget, "-n", RecordWindow, RecordWelcome); err != nil {
-			return false, fmt.Errorf("start the record window: %w", err)
+	if v.renameOldSessions() {
+		return true, nil
+	}
+	if _, err := v.Tmux("has-session", "-t", "="+ItemSession); err == nil {
+		if _, err := v.Tmux("new-window", "-d", "-t", itemTarget, "-n", StatusWindow, StatusWelcome); err != nil {
+			return false, fmt.Errorf("start the status window: %w", err)
 		}
 		return true, nil
 	}
-	if _, err := v.Tmux("new-session", "-d", "-s", AuxSession, "-n", RecordWindow, RecordWelcome); err != nil {
-		return false, fmt.Errorf("start the record window: %w", err)
+	if _, err := v.Tmux("new-session", "-d", "-s", ItemSession, "-n", StatusWindow, StatusWelcome); err != nil {
+		return false, fmt.Errorf("start the status window: %w", err)
 	}
-	if _, err := v.Tmux("set-option", "-t", auxTarget, "status", "off"); err != nil {
-		return true, fmt.Errorf("hide the record window's status line: %w", err)
+	if _, err := v.Tmux("set-option", "-t", itemTarget, "status", "off"); err != nil {
+		return true, fmt.Errorf("hide the status window's status line: %w", err)
 	}
 	return true, nil
 }
 
-// setAux sets the options and keys of the right pane's session.
-func (v *View) setAux() error {
-	// The record window stays when the record's pager is quit, so the
+// setItemSession sets the options and keys of the right pane's session.
+func (v *View) setItemSession() error {
+	// The status window stays when the record's pager is quit, so the
 	// next item's record can be shown in it.
-	if _, err := v.Tmux("set-option", "-w", "-t", recordTarget, "remain-on-exit", "on"); err != nil {
-		return fmt.Errorf("keep the record window: %w", err)
+	if _, err := v.Tmux("set-option", "-w", "-t", statusTarget, "remain-on-exit", "on"); err != nil {
+		return fmt.Errorf("keep the status window: %w", err)
 	}
-	if _, err := v.Tmux("set-option", "-t", auxTarget, "status-position", "bottom"); err != nil {
+	if _, err := v.Tmux("set-option", "-t", itemTarget, "status-position", "bottom"); err != nil {
 		return fmt.Errorf("set where the right side shows messages: %w", err)
 	}
-	return v.bindAuxPrefix()
+	return v.bindItemPrefix()
 }
 
-// oldSessions maps the names the view's sessions had before they began
-// with "_" to their names now.
-var oldSessions = [][3]string{
-	{"docket", ViewSession, ViewWindow},
-	{"docket-aux", AuxSession, RecordWindow},
-	{"docket-desk", DeskSession, DeskWindow},
+// oldSessions are the names that the view's sessions, and the windows they
+// are known by, had in earlier versions, and their names now.
+var oldSessions = []struct{ session, window, toSession, toWindow string }{
+	{"docket", ViewWindow, ViewSession, ViewWindow},
+	{"docket-aux", "record", ItemSession, StatusWindow},
+	{"_docket-aux", "record", ItemSession, StatusWindow},
+	{"docket-desk", DeskWindow, DeskSession, DeskWindow},
 }
 
-// renameOldSessions gives a session of the view that still has its old
-// name its name now, so that what runs in it, such as the desk's agent,
-// keeps running.
-func (v *View) renameOldSessions() {
+// renameOldSessions gives a session of the view that still has an old name
+// its name now, so that what runs in it, such as the desk's agent, keeps
+// running. It reports whether it renamed the right side's session.
+func (v *View) renameOldSessions() (item bool) {
 	for _, s := range oldSessions {
-		if v.has("="+s[0]+":"+s[2]) && !v.has("="+s[1]+":"+s[2]) {
-			_, _ = v.Tmux("rename-session", "-t", "="+s[0], s[1])
+		old := "=" + s.session + ":" + s.window
+		if !v.has(old) || v.has("="+s.toSession+":"+s.toWindow) {
+			continue
+		}
+		// The window and the session are renamed in one step, so that no
+		// session is left with only one of its new names.
+		args := []string{"rename-session", "-t", "=" + s.session, s.toSession}
+		if s.window != s.toWindow {
+			args = append([]string{"rename-window", "-t", old, s.toWindow, ";"}, args...)
+		}
+		if _, err := v.Tmux(args...); err == nil && s.toSession == ItemSession {
+			item = true
 		}
 	}
+	return item
 }
 
 // Setup creates what is missing of the two sessions and their panes, and
 // sets the keys. It changes nothing that is already in place, so it is
 // safe to run again.
 func (v *View) Setup() error {
-	v.renameOldSessions()
-	if _, err := v.ensureAux(); err != nil {
+	renamed := v.renameOldSessions()
+	if _, err := v.ensureItemSession(); err != nil {
 		return err
 	}
 	if !v.has(viewTarget) {
@@ -247,6 +264,13 @@ func (v *View) Setup() error {
 	pane, err := v.ensureViewer()
 	if err != nil {
 		return err
+	}
+	if renamed {
+		// The list that runs was started by the version that used the old
+		// name, and looks for the session under it.
+		if _, err := v.Tmux("respawn-pane", "-k", "-t", pane, v.SidebarCommand); err != nil {
+			return fmt.Errorf("start the list again: %w", err)
+		}
 	}
 	// The view's sessions show tmux's messages on the bottom row of the
 	// terminal, wherever the status line of the bay sessions is. The
@@ -322,14 +346,14 @@ func (v *View) Setup() error {
 		// passed on to that pane. The backslash keeps both commands in
 		// the binding; a bare ";" would end the bind-key command.
 		{"MouseDown1Pane", "select-pane", "-t", "=", "\\;", "send-keys", "-M"},
-		// A drag on the right side, while it shows the record window and
+		// A drag on the right side, while it shows the status window and
 		// the program there asked for presses but not for drags, as a
 		// status page does, starts tmux's copy mode in the right pane.
 		// The selection is then copied as in any tmux pane, by the
 		// terminal's own client, so it reaches the system clipboard. Any
 		// other drag is passed on to the pane under it.
 		{"MouseDrag1Pane", "if-shell", "-F", "-t", "=", "#{pane_at_left}", "send-keys -M",
-			"if-shell -F -t '" + auxTarget + "' '" + recordDragsCopy + "' 'copy-mode -M' 'send-keys -M'"},
+			"if-shell -F -t '" + itemTarget + "' '" + statusDragsCopy + "' 'copy-mode -M' 'send-keys -M'"},
 	}
 	for d := '1'; d <= '9'; d++ {
 		binds = append(binds, append([]string{"M-" + string(d)}, "send-keys", "-t", pane, "F12", string(d)))
@@ -350,26 +374,26 @@ func (v *View) Setup() error {
 	if err := v.bindBayKeys(draws); err != nil {
 		return err
 	}
-	return v.setAux()
+	return v.setItemSession()
 }
 
-// recordDragsCopy is true, in the right pane's session, while its window
-// is the record window and the program there is not in a tmux mode and
+// statusDragsCopy is true, in the right pane's session, while its window
+// is the status window and the program there is not in a tmux mode and
 // did not ask for reports of the mouse moving with a button held.
-const recordDragsCopy = "#{&&:#{==:#{window_name}," + RecordWindow + "},#{!:#{||:#{pane_in_mode},#{mouse_button_flag},#{mouse_all_flag}}}}"
+const statusDragsCopy = "#{&&:#{==:#{window_name}," + StatusWindow + "},#{!:#{||:#{pane_in_mode},#{mouse_button_flag},#{mouse_all_flag}}}}"
 
 // The key tables of the client in the right pane.
 const (
-	auxKeyTable    = "docket-aux"
-	auxPrefixTable = "docket-aux-prefix"
+	itemKeyTable    = "docket-item"
+	itemPrefixTable = "docket-item-prefix"
 )
 
-// auxBlocked are the tmux commands the right pane's prefix keys do not
+// itemBlocked are the tmux commands the right pane's prefix keys do not
 // run. Each acts on the session or the client of the right pane, which
 // belong to the view: it would detach the client, attach it to another
 // session, add to, rename or end the view's session, or show another of
 // the session's windows in place of the one the list chose.
-var auxBlocked = map[string]bool{
+var itemBlocked = map[string]bool{
 	"detach-client": true, "switch-client": true, "attach-session": true,
 	"choose-tree": true, "choose-client": true, "choose-session": true,
 	"new-session": true, "rename-session": true, "kill-session": true, "kill-server": true,
@@ -379,7 +403,7 @@ var auxBlocked = map[string]bool{
 }
 
 // listedBinding reads a line of list-keys output. It returns the key of a
-// binding in table, and whether the binding runs a command of auxBlocked.
+// binding in table, and whether the binding runs a command of itemBlocked.
 // ok is false for a line of another table.
 func listedBinding(line, table string) (key string, blocked, ok bool) {
 	fields := strings.Fields(line)
@@ -388,15 +412,15 @@ func listedBinding(line, table string) (key string, blocked, ok bool) {
 		return "", false, false
 	}
 	for _, f := range fields[at+2:] {
-		blocked = blocked || auxBlocked[f]
+		blocked = blocked || itemBlocked[f]
 	}
 	return fields[at+1], blocked, true
 }
 
-// auxPrefixBindings returns tmux commands that copy the prefix table
-// listed by list-keys into auxPrefixTable. A binding that runs a command
-// of auxBlocked shows a message instead.
-func auxPrefixBindings(listing string, draws bool) string {
+// itemPrefixBindings returns tmux commands that copy the prefix table
+// listed by list-keys into itemPrefixTable. A binding that runs a command
+// of itemBlocked shows a message instead.
+func itemPrefixBindings(listing string, draws bool) string {
 	var b strings.Builder
 	for _, line := range strings.Split(listing, "\n") {
 		key, blocked, ok := listedBinding(line, "prefix")
@@ -406,10 +430,10 @@ func auxPrefixBindings(listing string, draws bool) string {
 		if blocked {
 			message := tmux.MessageArgs(draws, "not in the docket view: this key acts on the view")
 			text := len(message) - 1
-			fmt.Fprintf(&b, "bind-key -T %s %s %s '%s'\n", auxPrefixTable, key, strings.Join(message[:text], " "), message[text])
+			fmt.Fprintf(&b, "bind-key -T %s %s %s '%s'\n", itemPrefixTable, key, strings.Join(message[:text], " "), message[text])
 			continue
 		}
-		fmt.Fprintln(&b, strings.Replace(line, "-T prefix ", "-T "+auxPrefixTable+" ", 1))
+		fmt.Fprintln(&b, strings.Replace(line, "-T prefix ", "-T "+itemPrefixTable+" ", 1))
 	}
 	return b.String()
 }
@@ -430,33 +454,33 @@ func isMouseKey(key string) bool {
 	return false
 }
 
-// auxMouseBindings returns tmux commands that copy the mouse keys of the
-// root table listed by list-keys into auxKeyTable, so that clicks, drags
+// itemMouseBindings returns tmux commands that copy the mouse keys of the
+// root table listed by list-keys into itemKeyTable, so that clicks, drags
 // and the wheel act in the right pane as they do in any other tmux pane.
-// A binding that runs a command of auxBlocked is left out.
-func auxMouseBindings(listing string) string {
+// A binding that runs a command of itemBlocked is left out.
+func itemMouseBindings(listing string) string {
 	var b strings.Builder
 	for _, line := range strings.Split(listing, "\n") {
 		key, blocked, ok := listedBinding(line, "root")
 		if !ok || blocked || !isMouseKey(key) {
 			continue
 		}
-		fmt.Fprintln(&b, strings.Replace(line, "-T root ", "-T "+auxKeyTable+" ", 1))
+		fmt.Fprintln(&b, strings.Replace(line, "-T root ", "-T "+itemKeyTable+" ", 1))
 	}
 	return b.String()
 }
 
-// bindAuxPrefix gives the right pane's client a prefix of its own. tmux
+// bindItemPrefix gives the right pane's client a prefix of its own. tmux
 // has one prefix table for every session, so the session of the right
 // pane turns tmux's prefix off and binds the same prefix keys to a copy
-// of the prefix table, from which the commands of auxBlocked are left
+// of the prefix table, from which the commands of itemBlocked are left
 // out. tmux does not look in the root table for a key missing from a
 // session's own key table, so the root table's mouse keys are copied into
 // the right pane's table too. The copies are made each time the view is
 // set up.
-func (v *View) bindAuxPrefix() error {
-	for _, opt := range [][2]string{{"key-table", auxKeyTable}, {"prefix", "None"}, {"prefix2", "None"}} {
-		if _, err := v.Tmux("set-option", "-t", auxTarget, opt[0], opt[1]); err != nil {
+func (v *View) bindItemPrefix() error {
+	for _, opt := range [][2]string{{"key-table", itemKeyTable}, {"prefix", "None"}, {"prefix2", "None"}} {
+		if _, err := v.Tmux("set-option", "-t", itemTarget, opt[0], opt[1]); err != nil {
 			return fmt.Errorf("set %s for the right pane: %w", opt[0], err)
 		}
 	}
@@ -468,14 +492,14 @@ func (v *View) bindAuxPrefix() error {
 	if err != nil {
 		return fmt.Errorf("read the root keys: %w", err)
 	}
-	commands := auxPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + auxMouseBindings(rootListing) + v.auxBayKeys()
+	commands := itemPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + itemMouseBindings(rootListing) + v.itemBayKeys()
 	for _, opt := range []string{"prefix", "prefix2"} {
 		out, err := v.Tmux("show-options", "-gv", opt)
 		if key := strings.TrimSpace(out); err == nil && key != "" && key != "None" {
-			commands += fmt.Sprintf("bind-key -T %s %s switch-client -T %s\n", auxKeyTable, key, auxPrefixTable)
+			commands += fmt.Sprintf("bind-key -T %s %s switch-client -T %s\n", itemKeyTable, key, itemPrefixTable)
 		}
 	}
-	for _, table := range []string{auxKeyTable, auxPrefixTable} {
+	for _, table := range []string{itemKeyTable, itemPrefixTable} {
 		if _, err := v.Tmux("unbind-key", "-q", "-a", "-T", table); err != nil {
 			return fmt.Errorf("clear the keys of %s: %w", table, err)
 		}
@@ -542,9 +566,9 @@ func bayKeyCommand(k BayKey, draws bool) string {
 	// its shell command; run-shell expands them in its shell command and
 	// not in its start directory. With no bay shown the key does nothing.
 	if strings.HasPrefix(k.Verb, "display-popup") {
-		return fmt.Sprintf(`if-shell -F "%s" "%s -t %s -d '%s' '%s || true'"`, dirFormat, k.Verb, auxTarget, dirFormat, k.Command)
+		return fmt.Sprintf(`if-shell -F "%s" "%s -t %s -d '%s' '%s || true'"`, dirFormat, k.Verb, itemTarget, dirFormat, k.Command)
 	}
-	return fmt.Sprintf(`%s -t %s "[ -n '%s' ] && cd '%s' && %s || true"`, k.Verb, auxTarget, dirFormat, dirFormat, k.Command)
+	return fmt.Sprintf(`%s -t %s "[ -n '%s' ] && cd '%s' && %s || true"`, k.Verb, itemTarget, dirFormat, dirFormat, k.Command)
 }
 
 // bindBayKeys binds bay's keys that run bay, and the chords that lead to
@@ -577,15 +601,15 @@ func (v *View) bindBayKeys(draws bool) error {
 	return nil
 }
 
-// auxBayKeys returns the tmux commands that bind bay's global keys, such
+// itemBayKeys returns the tmux commands that bind bay's global keys, such
 // as the ones that move between panes, in the right side's key table. The
 // view's own table passes them to the right side, where they act on the
 // window shown.
-func (v *View) auxBayKeys() string {
+func (v *View) itemBayKeys() string {
 	var b strings.Builder
 	for _, k := range v.BayKeys {
 		if k.Global && k.Table == "" {
-			fmt.Fprintf(&b, "bind-key -T %s %s %s\n", auxKeyTable, k.Key, k.Command)
+			fmt.Fprintf(&b, "bind-key -T %s %s %s\n", itemKeyTable, k.Key, k.Command)
 		}
 	}
 	return b.String()
@@ -731,7 +755,8 @@ func (v *View) ensurePanes() (string, error) {
 		// tmux prints the command inside double quotes.
 		command = strings.Trim(command, "\"")
 		isSidebar := sidebar == "" && strings.HasSuffix(command, sidebarSuffix)
-		isViewer := strings.HasSuffix(command, clientAttach) || strings.HasSuffix(command, oldClientAttach)
+		isViewer := strings.HasSuffix(command, clientAttach) ||
+			slices.ContainsFunc(oldClientAttach, func(old string) bool { return strings.HasSuffix(command, old) })
 		if dead == "1" && (isSidebar || isViewer) {
 			// The pane's program has ended. It is started again in the
 			// same pane, which keeps its place and width.
@@ -792,9 +817,9 @@ func (v *View) viewerClient() (string, error) {
 	return "", fmt.Errorf("the right pane has no tmux client yet")
 }
 
-// KeepViewer moves the right pane's client back to AuxSession when it
+// KeepViewer moves the right pane's client back to ItemSession when it
 // is attached to another session, and returns the name of that session.
-// It returns "" when the client is in AuxSession or there is no right
+// It returns "" when the client is in ItemSession or there is no right
 // pane. A right pane that shows ViewSession draws the view inside
 // itself, and tmux then sizes the view's window to the right pane, again
 // and again, so that the window narrows until the terminal is used.
@@ -810,10 +835,10 @@ func (v *View) KeepViewer() (string, error) {
 	}
 	for line := range strings.SplitSeq(clients, "\n") {
 		client, session, _ := strings.Cut(line, "\t")
-		if client != tty || session == AuxSession {
+		if client != tty || session == ItemSession {
 			continue
 		}
-		if _, err := v.Tmux("switch-client", "-c", tty, "-t", auxTarget); err != nil {
+		if _, err := v.Tmux("switch-client", "-c", tty, "-t", itemTarget); err != nil {
 			return "", err
 		}
 		return session, nil
@@ -824,7 +849,7 @@ func (v *View) KeepViewer() (string, error) {
 // OuterClient returns the tty of the client that tmux takes as current
 // for a command this process runs, for a command that moves that client.
 // It refuses the right pane's client: that client always shows
-// AuxSession.
+// ItemSession.
 func (v *View) OuterClient() (string, error) {
 	tty, err := v.Tmux("display-message", "-p", "#{client_tty}")
 	if err != nil {
@@ -914,7 +939,7 @@ func (v *View) Show(row Row, focus bool) (note string, err error) {
 }
 
 // ShowPage shows, on the right side, what a shell command draws in the
-// record window.
+// status window.
 func (v *View) ShowPage(row Row, command string) error {
 	_, err := v.show(row, false, command)
 	return err
@@ -923,10 +948,10 @@ func (v *View) ShowPage(row Row, command string) error {
 // show makes the right side show the row. When it returns an error the
 // right side still shows what it showed before.
 func (v *View) show(row Row, focus bool, command string) (note string, err error) {
-	if started, err := v.ensureAux(); err != nil {
+	if started, err := v.ensureItemSession(); err != nil {
 		return "", err
 	} else if started {
-		if err := v.setAux(); err != nil {
+		if err := v.setItemSession(); err != nil {
 			return "", err
 		}
 	}
@@ -943,7 +968,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	window, dock, dir := "", "", ""
 	switch {
 	case v.Page || row.Area || command != "":
-		// The status page is shown below, in the record window.
+		// The status page is shown below, in the status window.
 	case row.Desk:
 		if !v.has(deskTarget) {
 			if err := v.StartDesk(); err != nil {
@@ -963,20 +988,20 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 			note = row.Bays[0] + " has no window; showing the status page"
 		}
 	}
-	record := v.windowID(recordTarget)
+	record := v.windowID(statusTarget)
 	if window == "" {
 		if command == "" {
 			command = v.StatusCommand(strings.Fields(row.Name)[0])
 		}
-		if _, err := v.Tmux("respawn-window", "-k", "-t", recordTarget, command); err != nil {
+		if _, err := v.Tmux("respawn-window", "-k", "-t", statusTarget, command); err != nil {
 			return "", fmt.Errorf("show the status page: %w", err)
 		}
 		window = record
 	}
 	if window == "" {
-		return "", fmt.Errorf("the record window was closed; run 'bay docket view' again")
+		return "", fmt.Errorf("the status window was closed; run 'bay docket view' again")
 	}
-	held, err := v.auxWindows()
+	held, err := v.itemWindows()
 	if err != nil {
 		return "", err
 	}
@@ -985,11 +1010,11 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 		linked = linked || id == window
 	}
 	if !linked {
-		if _, err := v.Tmux("link-window", "-d", "-s", window, "-t", auxTarget); err != nil {
+		if _, err := v.Tmux("link-window", "-d", "-s", window, "-t", itemTarget); err != nil {
 			return "", fmt.Errorf("bring %s into the right pane: %w", window, err)
 		}
 	}
-	if _, err := v.Tmux("switch-client", "-c", client, "-t", auxTarget+window); err != nil {
+	if _, err := v.Tmux("switch-client", "-c", client, "-t", itemTarget+window); err != nil {
 		return "", fmt.Errorf("show %s: %w", window, err)
 	}
 	// The right side shows the row from here on, so a later step that
@@ -1006,7 +1031,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 		if id == window || id == record {
 			continue
 		}
-		if _, err := v.Tmux("unlink-window", "-t", auxTarget+id); err != nil {
+		if _, err := v.Tmux("unlink-window", "-t", itemTarget+id); err != nil {
 			note = strings.TrimSpace(note + " " + id + " is held only by the view and was kept")
 		}
 	}
@@ -1020,7 +1045,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 
 // Restore shows again what the right side was last made to show, when the
 // right side shows another window: as when that window closed and tmux
-// chose another window of AuxSession, or a new window took the place of
+// chose another window of ItemSession, or a new window took the place of
 // the bay's window. It reports whether it tried to show anything. When
 // that show fails, Restore does nothing more until a show succeeds, so the
 // failure is reported once.
@@ -1028,7 +1053,7 @@ func (v *View) Restore() (restored bool, note string, err error) {
 	if v.window == "" {
 		return false, "", nil
 	}
-	out, err := v.Tmux("list-windows", "-t", auxTarget, "-F", "#{window_active} #{window_id}")
+	out, err := v.Tmux("list-windows", "-t", itemTarget, "-F", "#{window_active} #{window_id}")
 	if err != nil {
 		return false, "", nil
 	}

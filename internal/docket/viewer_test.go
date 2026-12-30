@@ -57,7 +57,7 @@ func TestKeepViewerMovesTheRightSideBackToItsSession(t *testing.T) {
 	if moved != ViewSession {
 		t.Errorf("KeepViewer reported %q, want %q", moved, ViewSession)
 	}
-	if len(c.calls) != 1 || c.calls[0] != "switch-client -c /dev/ttys9 -t "+auxTarget {
+	if len(c.calls) != 1 || c.calls[0] != "switch-client -c /dev/ttys9 -t "+itemTarget {
 		t.Errorf("calls = %v, want only the right pane's client moved", c.calls)
 	}
 	if c.sessions["/dev/ttys1"] != ViewSession {
@@ -80,7 +80,7 @@ func TestKeepViewerDoesNothingWithoutARightPane(t *testing.T) {
 }
 
 func TestOuterClientRefusesTheRightSide(t *testing.T) {
-	sessions := map[string]string{"/dev/ttys9": AuxSession, "/dev/ttys1": ViewSession}
+	sessions := map[string]string{"/dev/ttys9": ItemSession, "/dev/ttys1": ViewSession}
 	c := &clientTmux{viewerTTY: "/dev/ttys9", current: "/dev/ttys9", sessions: sessions}
 	v := &View{Tmux: c.run}
 	if tty, err := v.OuterClient(); err == nil {

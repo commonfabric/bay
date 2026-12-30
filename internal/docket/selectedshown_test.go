@@ -74,7 +74,7 @@ func TestTheHotlistsOwnRowDoesNotDisagree(t *testing.T) {
 }
 
 func TestAFailedSwitchLeavesWhatTheViewKnowsItShows(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true, "@7": true, "@9": true}, panes: 2, clients: "/dev/ttys9\n"}
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true, "@7": true, "@9": true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestAFailedSwitchLeavesWhatTheViewKnowsItShows(t *testing.T) {
 }
 
 func TestAFailureAfterTheSwitchIsANote(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true, "@7": true}, panes: 2, clients: "/dev/ttys9\n"}
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true, "@7": true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
 	f.fail = map[string]bool{"select-pane": true}
 	note, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, true)
@@ -102,7 +102,7 @@ func TestAFailureAfterTheSwitchIsANote(t *testing.T) {
 }
 
 func TestRestoreShowsTheRowAgainWhenTheRightSideChangedWindow(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true, "@7": true}, panes: 2, clients: "/dev/ttys9\n"}
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true, "@7": true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
 	if restored, _, _ := v.Restore(); restored {
 		t.Error("restored before anything was shown")
@@ -113,9 +113,9 @@ func TestRestoreShowsTheRowAgainWhenTheRightSideChangedWindow(t *testing.T) {
 	if restored, _, err := v.Restore(); restored || err != nil {
 		t.Errorf("restored while the right side shows the row: %v", err)
 	}
-	// The bay's window closes, and tmux shows the record window, which
+	// The bay's window closes, and tmux shows the status window, which
 	// holds another item's status page.
-	f.active = "@record"
+	f.active = "@status"
 	f.calls = nil
 	restored, _, err := v.Restore()
 	if !restored || err != nil || f.active != "@7" {
@@ -125,21 +125,21 @@ func TestRestoreShowsTheRowAgainWhenTheRightSideChangedWindow(t *testing.T) {
 	v.BayWindow = func(string) (string, bool) { return "", false }
 	f.active = "@other"
 	restored, note, err := v.Restore()
-	if !restored || err != nil || f.active != "@record" || !strings.Contains(note, "has no window") {
+	if !restored || err != nil || f.active != "@status" || !strings.Contains(note, "has no window") {
 		t.Errorf("restored %v, note %q, err %v, right side on %s", restored, note, err, f.active)
 	}
-	if f.ran("respawn-window -k -t "+recordTarget+" bay docket status restart") != 1 {
+	if f.ran("respawn-window -k -t "+statusTarget+" bay docket status restart") != 1 {
 		t.Errorf("status page not shown: %v", f.calls)
 	}
 }
 
 func TestAFailedRestoreIsReportedOnce(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{recordTarget: true, "@7": true}, panes: 2, clients: "/dev/ttys9\n"}
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true, "@7": true}, panes: 2, clients: "/dev/ttys9\n"}
 	v := newFakeView(f)
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	f.active = "@record"
+	f.active = "@status"
 	f.fail = map[string]bool{"switch-client": true}
 	if restored, _, err := v.Restore(); !restored || err == nil {
 		t.Fatalf("restored %v, err %v: the failed show is not reported", restored, err)
@@ -154,7 +154,7 @@ func TestAFailedRestoreIsReportedOnce(t *testing.T) {
 	if _, err := v.Show(Row{Name: "restart", Bays: []string{"loom/b7"}}, false); err != nil {
 		t.Fatal(err)
 	}
-	f.active = "@record"
+	f.active = "@status"
 	if restored, _, err := v.Restore(); !restored || err != nil || f.active != "@7" {
 		t.Errorf("after a new show: restored %v, err %v, right side on %s", restored, err, f.active)
 	}
