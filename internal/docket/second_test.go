@@ -139,11 +139,11 @@ func TestGoToBay(t *testing.T) {
 	rules.Sites = append(rules.Sites, Site{Kind: "bay", Ref: "loom/b9"})
 	s.items["rules"] = rules
 	s.rebuild()
-	if !s.GoToBay("rules", "loom/b9") || s.Current().Bay != "loom/b9" {
+	if !s.GoToBay("rules", "loom/b9") || s.Current().Name != "rules" || s.Shown().Bays[0] != "loom/b9" {
 		t.Errorf("at %+v", s.Current())
 	}
-	if s.GoToBay("rules", "loom/b8") || s.Current().Bay != "loom/b9" {
-		t.Errorf("a bay with no row moved the cursor to %+v", s.Current())
+	if s.GoToBay("rules", "loom/b8") || s.Shown().Bays[0] != "loom/b9" {
+		t.Errorf("a bay the item does not list changed what is shown to %+v", s.Shown())
 	}
 }
 

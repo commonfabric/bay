@@ -44,6 +44,8 @@ type Host interface {
 
 	// Tabs
 
+	// A tab's name is plain text, which the tab bar shows as it is.
+
 	// OpenTab opens a tab in the group and makes it the group's current
 	// tab. It returns the tab's id.
 	OpenTab(group, name, dir string) (string, error)

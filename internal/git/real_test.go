@@ -196,3 +196,61 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatalf("write %s: %v", path, err)
 	}
 }
+
+// A new worktree starts at the local default branch while the repository has
+// no copy of origin's, whether or not it has a remote.
+func TestReal_CreateWorktree_NoRemoteDefaultBranch(t *testing.T) {
+	for name, remote := range map[string]string{
+		"no remote":              "",
+		"a remote never fetched": "https://example.invalid/repo.git",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			repo := filepath.Join(root, "repo")
+			runGit(t, "", "init", "--initial-branch", "main", repo)
+			runGit(t, repo, "config", "user.email", "bay@example.test")
+			runGit(t, repo, "config", "user.name", "Bay Tests")
+			runGit(t, repo, "commit", "--allow-empty", "-m", "initial")
+			if remote != "" {
+				runGit(t, repo, "remote", "add", "origin", remote)
+			}
+			want, err := revParse(repo, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, repo, "checkout", "-b", "feature")
+			runGit(t, repo, "commit", "--allow-empty", "-m", "feature")
+
+			r := NewReal()
+			wt := filepath.Join(root, "wt")
+			if err := r.CreateWorktree(repo, wt, ""); err != nil {
+				t.Fatalf("CreateWorktree: %v", err)
+			}
+			if got, err := r.Head(wt); err != nil || got != want {
+				t.Errorf("Head = %q, %v; want main's commit %q", got, err, want)
+			}
+			if branch, err := r.CurrentBranch(wt); err != nil || branch != "" {
+				t.Errorf("CurrentBranch = %q, %v; want a detached HEAD", branch, err)
+			}
+		})
+	}
+}
+
+// Origin's copy of the default branch is the base even when the local branch
+// is ahead of it.
+func TestReal_CreateWorktree_PrefersOrigin(t *testing.T) {
+	repo := newRealGitRepo(t)
+	want, err := revParse(repo, "refs/remotes/origin/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "commit", "--allow-empty", "-m", "ahead")
+	r := NewReal()
+	wt := filepath.Join(t.TempDir(), "wt")
+	if err := r.CreateWorktree(repo, wt, ""); err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	if got, err := r.Head(wt); err != nil || got != want {
+		t.Errorf("Head = %q, %v; want origin/main's commit %q", got, err, want)
+	}
+}

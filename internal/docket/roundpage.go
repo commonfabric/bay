@@ -223,7 +223,7 @@ func (v *RoundView) Key(key string) RoundAction {
 	case key == "s":
 		v.notice = "a headless round has no window; this page is all there is to show"
 	case key == "q" || key == "esc":
-		v.notice = "Option-h goes back to the list"
+		v.notice = "Option-H goes back to the list"
 	}
 	return RoundNone
 }

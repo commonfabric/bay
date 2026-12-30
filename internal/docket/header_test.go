@@ -85,8 +85,8 @@ func TestAClickOnATabShowsIt(t *testing.T) {
 	place(t, s, "restart")
 	s.Key("f12")
 	s.Key("T")
-	if a := s.Key("b"); a != Window {
-		t.Fatalf("the click asks for %v, want Window", a)
+	if a := s.Key("b"); a != ShowTab {
+		t.Fatalf("the click asks for %v, want ShowTab", a)
 	}
 	if got := s.Shown(); got.Name != "sidebar" || !slices.Equal(got.Bays, []string{"loom/b19"}) {
 		t.Errorf("the click shows %q %v", got.Name, got.Bays)
@@ -103,5 +103,77 @@ func TestAClickOnATabShowsIt(t *testing.T) {
 	s.Key("T")
 	if a := s.Key("c"); a != None {
 		t.Errorf("a click past the tabs asks for %v", a)
+	}
+}
+
+func TestOptionHAndLGoThroughTheTabs(t *testing.T) {
+	s := NewSidebar(tree())
+	place(t, s, "sidebar")
+	s.Showed()
+	press := func(key string) (Action, string) {
+		s.Key("f12")
+		s.Key("T")
+		a := s.Key(key)
+		if a == ShowTab {
+			s.Showed()
+			s.SetTabShown(true)
+		}
+		return a, s.Tabs()["sidebar"]
+	}
+	// From the status page the first press shows the tab shown last.
+	s.SetTabShown(false)
+	for _, c := range []struct {
+		key    string
+		action Action
+		tab    string
+		notice string
+	}{
+		{">", ShowTab, "bay/b8", ""},
+		{">", ShowTab, "loom/b19", ""},
+		{">", None, "loom/b19", "this is the last tab"},
+		{"<", ShowTab, "bay/b8", ""},
+		{"<", None, "bay/b8", "this is the first tab"},
+	} {
+		if a, tab := press(c.key); a != c.action || tab != c.tab || s.Notice() != c.notice {
+			t.Errorf("%s: action %v, tab %s, notice %q; want %+v", c.key, a, tab, s.Notice(), c)
+		}
+	}
+	place(t, s, "restart")
+	s.Showed()
+	if a, _ := press(">"); a != None || s.Notice() != "restart has one tab" {
+		t.Errorf("an item with one tab: %v %q", a, s.Notice())
+	}
+	place(t, s, "people")
+	s.Showed()
+	if a, _ := press(">"); a != None || s.Notice() != "people has no tab" {
+		t.Errorf("an area with no tab: %v %q", a, s.Notice())
+	}
+}
+
+func TestTheTabBesideAClosedOne(t *testing.T) {
+	items := tree()
+	sidebar := items["sidebar"]
+	sidebar.Sites = append(sidebar.Sites, Site{"bay", "loom/b20"})
+	items["sidebar"] = sidebar
+	s := NewSidebar(items)
+	place(t, s, "sidebar")
+	s.Showed()
+	for ref, want := range map[string]string{"bay/b8": "loom/b19", "loom/b19": "loom/b20", "loom/b20": "loom/b19", "loom/b7": ""} {
+		if got := s.TabBeside(ref); got != want {
+			t.Errorf("beside %s: %q, want %q", ref, got, want)
+		}
+	}
+	// The item no longer lists the tab that closed.
+	s.SetMissing(map[string]bool{"loom/b19": true})
+	if s.HasTab("loom/b19") || !s.HasTab("loom/b20") {
+		t.Error("HasTab does not follow the bays that exist")
+	}
+	s.SetTab("loom/b19")
+	if got := s.Shown().Bays[0]; got == "loom/b19" {
+		t.Errorf("shows the closed tab")
+	}
+	s.SetTab("loom/b20")
+	if got := s.Shown().Bays[0]; got != "loom/b20" {
+		t.Errorf("shows %s, want loom/b20", got)
 	}
 }
