@@ -119,13 +119,11 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 				return fmt.Errorf("%w; name the repository with --repo", err)
 			}
 		}
-		switch o.Agent {
-		case "":
-			o.Agent = docket.UsualAgent(items, parent)
-		case "default":
-			o.Agent = ""
+		agent, err := s.agentFor(parent, o.Agent)
+		if err != nil {
+			return err
 		}
-		if err := s.eng.CanStartAgent(o.Repo, o.Agent, s.account); err != nil {
+		if err := s.eng.CanStartAgent(o.Repo, agent, s.account); err != nil {
 			return err
 		}
 	}
@@ -202,6 +200,9 @@ func (s starter) repoUnder(items map[string]docket.Item, parent string) (string,
 		return "", err
 	}
 	docket.ApplyBayLinks(items, docket.BayLinksFromManifest(m))
+	if err := checkUsualRepo(items, parent, docket.StartFactsFrom(m, nil).Docks); err != nil {
+		return "", err
+	}
 	if repo := docket.AreaDock(items, parent); repo != "" {
 		return repo, nil
 	}

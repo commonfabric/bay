@@ -520,7 +520,10 @@ func startAreaBay(area, prompt string) error {
 	if err != nil {
 		return err
 	}
-	dock := s.offeredDock(area)
+	dock, err := s.offeredDock(area)
+	if err != nil {
+		return err
+	}
 	if dock == "" {
 		return fmt.Errorf("no dock is offered for %s; start its session with bay start %s --dock <dock>", area, area)
 	}

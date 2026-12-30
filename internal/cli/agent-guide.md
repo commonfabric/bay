@@ -969,8 +969,11 @@ up after them: `bay agent remove-clone <number>` and
 `git branch -d implement/<number>` once a round's branch is merged.
 Without `--dock`, the dock is that of the item's last closed bay, or the
 first recommended for the item (`docket site <item> dock <dock>`; an item
-can have several), or the one all bays of its area are in, or the current
-one.
+can have several), or the usual one of the nearest area that names one, or
+the one all bays of its area are in, or the current one. Without `--agent`,
+the agent is the usual one of the nearest area that names one, or else the
+dock's default. `docket set <area> --repo DOCK --agent AGENT` names both, and
+the agent `default` is the dock's default.
 
 #### `bay state [id] [<state>]`
 

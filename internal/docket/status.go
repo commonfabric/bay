@@ -1244,7 +1244,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	}
 }
 
-var sectionRe = regexp.MustCompile(`(?i)^## (purpose|state|history|handoff)[\s\p{Z}]*$`)
+var sectionRe = regexp.MustCompile(`(?i)^## (purpose|state|history|handoff)[\s\v\x1c-\x1f\x{85}\p{Z}]*$`)
 
 // SectionOf returns the section of a record that the line begins, in small
 // letters, or "" when it begins none. Docket reads a record by the same rule.

@@ -112,26 +112,50 @@ func TestDocketNewUsesTheAreasUsualAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := func(agent string) {
+	set := func(agent, repo string) {
 		t.Helper()
-		text := strings.Replace(string(data), "{", `{"repo": "labs", "agent": "`+agent+`",`, 1)
+		text := strings.Replace(string(data), "{", `{"repo": "`+repo+`", "agent": "`+agent+`",`, 1)
 		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	set("no-such-agent")
+	set("no-such-agent", "labs")
 	o := docketNewOptions{Text: "Find items", Start: true, Under: "search", UnderSet: true}
-	if err := f.starter.create(o, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "no-such-agent") {
+	if err := f.starter.create(o, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "docket set tooling --agent") {
 		t.Errorf("err = %v", err)
 	}
 	o.Agent = "default"
 	if err := f.starter.create(o, &bytes.Buffer{}); err != nil || !strings.Contains(f.out.String(), "in labs/") {
 		t.Errorf("err = %v, output = %q", err, f.out)
 	}
-	for asked, want := range map[string]string{"": "no-such-agent", "default": "", "codex": "codex"} {
-		if got := f.agentFor("search", asked); got != want {
-			t.Errorf("agentFor(%q) = %q, want %q", asked, got, want)
+	for _, c := range [][3]string{
+		{"codex", "", "codex"}, {"codex", "default", ""}, {"codex", "claude", "claude"},
+		{"default", "", ""}, {"no-such-agent", "claude", "claude"},
+	} {
+		set(c[0], "labs")
+		if got, err := f.agentFor("search", c[1]); got != c[2] || err != nil {
+			t.Errorf("area's agent %q, asked for %q: %q, %v; want %q", c[0], c[1], got, err, c[2])
 		}
+	}
+	set("no-such-agent", "labs")
+	const agentFix = "docket set tooling --agent"
+	if err := f.start("search", "labs", "", ""); err == nil || !strings.Contains(err.Error(), agentFix) {
+		t.Errorf("start: %v", err)
+	}
+	if err := f.start("search", "labs", "claude", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.startSecond("search", "", "", "review", ""); err == nil || !strings.Contains(err.Error(), agentFix) {
+		t.Errorf("startSecond: %v", err)
+	}
+	set("codex", "nowhere")
+	o.Agent = ""
+	const fix = "docket set tooling --repo"
+	if err := f.starter.create(o, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), fix) {
+		t.Errorf("create: %v", err)
+	}
+	if dock, err := f.offeredDock("search"); err == nil || !strings.Contains(err.Error(), fix) {
+		t.Errorf("offeredDock = %q, %v", dock, err)
 	}
 }
 

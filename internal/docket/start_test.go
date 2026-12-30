@@ -79,11 +79,14 @@ func TestAnAreasUsualRepositoryAndAgentHoldBeneathIt(t *testing.T) {
 		"view":   {Name: "view", Kind: "area", Parent: above("tools"), Agent: "opus"},
 		"search": {Name: "search", Kind: "goal", Parent: above("view"), Sites: []Site{{Kind: "bay", Ref: "loom/b1"}}},
 		"alone":  {Name: "alone", Kind: "goal"},
+		"shut":   {Name: "shut", Kind: "area", Parent: above("tools"), Status: "closed", Repo: "loom", Agent: "opus"},
+		"inside": {Name: "inside", Kind: "goal", Parent: above("shut")},
 	}
 	for name, want := range map[string][2]string{
-		"tools": {"labs", "codex"}, "view": {"labs", "opus"}, "search": {"labs", "opus"}, "alone": {"", ""}, "": {"", ""},
+		"tools": {"labs", "codex"}, "view": {"labs", "opus"}, "search": {"labs", "opus"}, "inside": {"labs", "codex"}, "alone": {"", ""}, "": {"", ""},
 	} {
-		if got := [2]string{AreaDock(items, name), UsualAgent(items, name)}; got != want {
+		agent, _ := UsualAgent(items, name)
+		if got := [2]string{AreaDock(items, name), agent}; got != want {
 			t.Errorf("%q: %v, want %v", name, got, want)
 		}
 	}
