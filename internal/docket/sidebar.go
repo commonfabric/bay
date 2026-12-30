@@ -128,6 +128,7 @@ type Sidebar struct {
 	originFolds map[string]bool // the folds when the search began
 	wrapped     string          // "top" or "bottom" when the last search move went past the end of the list
 	rows        []Row
+	tabs        map[string]string // for each item, the bay whose tab the right side showed last
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
 	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@", "#" or "%" while a status page sends a name; else ""
 	closing     string            // the item x asks to close; else ""
@@ -190,7 +191,7 @@ type Sidebar struct {
 
 // NewSidebar returns a sidebar over items with the cursor on the first row.
 func NewSidebar(items map[string]Item) *Sidebar {
-	s := &Sidebar{folded: map[string]bool{}, marks: map[string]string{}}
+	s := &Sidebar{folded: map[string]bool{}, marks: map[string]string{}, tabs: map[string]string{}}
 	s.SetItems(items)
 	return s
 }
@@ -863,7 +864,11 @@ func (s *Sidebar) did(action Action) Action {
 // caller calls it once the right side has changed, so the list knows only
 // what the right side shows, not what it was asked to show.
 func (s *Sidebar) Showed() {
-	s.showing, s.moved = s.Shown().Name, false
+	row := s.Shown()
+	s.showing, s.moved = row.Name, false
+	if item, ok := s.itemShown(); ok && len(row.Bays) > 0 && row.Round == "" {
+		s.tabs[item.Name] = row.Bays[0]
+	}
 }
 
 // ShowsOther returns the name of the row the right side shows when that is
@@ -914,10 +919,10 @@ func (s *Sidebar) Current() Row { return s.rows[s.cursor] }
 func (s *Sidebar) Shown() Row {
 	row := s.rows[s.cursor]
 	if row.Area && len(row.Bays) > 0 {
-		return Row{Name: row.Name, Title: row.Title, Bays: row.Bays}
+		return Row{Name: row.Name, Title: row.Title, Bays: []string{s.lastTab(row.Name, row.Bays)}}
 	}
 	if row.severalBays() {
-		row.Bays = nil
+		row.Bays = []string{s.lastTab(row.Name, row.Bays)}
 	}
 	return row
 }
@@ -1315,6 +1320,12 @@ func (s *Sidebar) key(key string) Action {
 		key = sent
 	} else if s.command {
 		sent = key
+		if key == "T" {
+			// A click on a tab in the header sends F12, T and the tab's
+			// letter.
+			s.command, s.pending = false, "T"
+			return None
+		}
 		if key == "m" {
 			// Option-M on the right side marks the row shown there.
 			s.command, s.pending = false, "M"
@@ -1327,6 +1338,9 @@ func (s *Sidebar) key(key string) Action {
 	s.startAsk = StartAsk{}
 	if pending := s.pending; pending != "" {
 		s.pending = ""
+		if pending == "T" {
+			return s.clickTab(key)
+		}
 		if pending == "S" {
 			if p := s.starting; sent == "" && p != nil {
 				open, start, req := p.key(key)

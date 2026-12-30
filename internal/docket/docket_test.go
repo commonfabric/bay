@@ -1107,14 +1107,14 @@ func TestSetupStartsAPaneAgainWhoseProgramHasEnded(t *testing.T) {
 	}
 }
 
-func TestSetupPutsMessagesAtTheBottomInTheViewsSessionsOnly(t *testing.T) {
+func TestSetupSetsTheStatusPositionInTheViewsSessionsOnly(t *testing.T) {
 	f := &fakeTmux{exists: map[string]bool{}}
 	v := newFakeView(f)
 	if err := v.Setup(); err != nil {
 		t.Fatal(err)
 	}
 	if f.ran("set-option -t =_docket: status-position bottom") != 1 ||
-		f.ran("set-option -t =_docket-item: status-position bottom") != 1 {
+		f.ran("set-option -t =_docket-item: status-position top") != 1 {
 		t.Errorf("calls: %v", f.calls)
 	}
 	for _, c := range f.calls {
