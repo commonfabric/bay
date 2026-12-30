@@ -122,8 +122,8 @@ func parseTmuxMarks(out string) *tmuxMarks {
 // marks it as waiting, or when its window rang the bell and it is the
 // bay's only agent pane in that window. It also waits while it takes over a
 // conversation. Marks are not read when marks is
-// nil.
-func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]docket.PaneFacts {
+// nil. A pane is busy when busy, keyed by tmux pane id, holds its pane.
+func (b *bayWindows) paneFacts(marks *tmuxMarks, busy map[string]bool, now time.Time) map[string][]docket.PaneFacts {
 	facts := map[string][]docket.PaneFacts{}
 	for ref, panes := range b.agents {
 		inWindow := map[string]int{}
@@ -132,6 +132,9 @@ func (b *bayWindows) paneFacts(marks *tmuxMarks, now time.Time) map[string][]doc
 		}
 		for _, p := range panes {
 			f := docket.PaneFacts{Name: p.name, State: p.state, Waiting: p.asks}
+			if _, id, _ := strings.Cut(p.pane, "\t"); id != "" {
+				f.Busy = busy[id]
+			}
 			if marks != nil && p.pane != "" {
 				f.Waiting = f.Waiting || marks.panes[p.pane] || (marks.bells[p.window] && inWindow[p.window] == 1)
 			}

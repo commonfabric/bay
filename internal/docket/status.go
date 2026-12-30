@@ -244,9 +244,10 @@ func (b *pageBuilder) ages(items []Item) {
 }
 
 // bays adds a line for each of the item's bays: its lifecycle mark, word
-// and meaning, and whether its session waits for input. When the bay has
-// several agent panes, a line follows for each, and the bay's line says
-// its session waits only when no pane's line does.
+// and meaning, whether its session waits for input, and whether its agent
+// is in the middle of a turn. When the bay has several agent panes, a line
+// follows for each, and the bay's line says its session waits, or its
+// agent is in a turn, only when no pane's line does.
 func (b *pageBuilder) bays(item Item) bool {
 	refs := item.BayRefs()
 	for _, ref := range refs {
@@ -267,6 +268,9 @@ func (b *pageBuilder) bays(item Item) bool {
 		case b.src.Facts.Waiting[ref] && !(b.src.Facts.paneNamed(ref) && paneWaits(panes)):
 			text += "; its session stopped and waits for input"
 		}
+		if b.src.Facts.Busy[ref] && !(b.src.Facts.paneNamed(ref) && paneBusy(panes)) {
+			text += "; its agent is in the middle of a turn"
+		}
 		if block := b.src.Facts.Blocks[ref]; block != nil && item.Status != "closed" {
 			text += "; bay could not close it: " + block.Short()
 			if block.Detail != "" {
@@ -284,8 +288,8 @@ func (b *pageBuilder) bays(item Item) bool {
 }
 
 // paneLine says in one line where one agent pane of a bay stands: its
-// lifecycle state, and whether its agent waits for input or is out of
-// quota.
+// lifecycle state, whether its agent waits for input or is out of quota,
+// and whether it is in the middle of a turn.
 func paneLine(ref string, p PaneFacts) string {
 	var parts []string
 	if p.State == "" {
@@ -299,6 +303,9 @@ func paneLine(ref string, p PaneFacts) string {
 		parts = append(parts, "out of quota "+p.OutOfQuota)
 	case p.Waiting:
 		parts = append(parts, "stopped and waits for input")
+	}
+	if p.Busy {
+		parts = append(parts, "in the middle of a turn")
 	}
 	return ref + "/" + p.Name + ": " + strings.Join(parts, "; ")
 }

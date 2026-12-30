@@ -1233,9 +1233,12 @@ needs the person). The view works the
 mark out from docket's questions, trials, holds and work state, from each
 pane's lifecycle state (`bay state`), from bay's waiting mark on each
 pane, and from a Claude conversation that ends in a usage limit not yet
-reset, which reads as out of quota. When a bay has several agent panes,
-the words after the mark name the pane. Keeping `bay state` current is
-what makes a row read `✓` once its PR is open.
+reset, which reads as out of quota. A Claude Code session in one of the
+bay's windows that is in the middle of a turn, as the record Claude Code
+keeps for each running process says, makes the row read `●` whatever the
+lifecycle state. When a bay has several agent panes, the words after the
+mark name the pane. Keeping `bay state` current is what makes a row read
+`✓` once its PR is open and its agent has ended its turn.
 
 An item with several bays has a row for each bay beneath its own row:
 `↳`, then the bay's own mark from that bay's lifecycle state and waiting

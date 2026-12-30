@@ -1867,9 +1867,9 @@ session:
   | Mark | Meaning | What sets it |
   |------|---------|--------------|
   | orange `▶` | Needs you | A question or a trial waits. Or, on an item with no hold: a bay's session set its lifecycle state to `judging` or `trying`, a bay's session stopped and waits for input (bay marks its pane or window as waiting, or it rang the terminal bell), or a Claude session in a bay is out of quota (its conversation ends in Claude's notice that the login hit a usage limit, and the limit has not reset yet) |
-  | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or the item's first bay has set no lifecycle state and docket's work state is `running` |
+  | dim `●` | An agent is working | A bay's lifecycle state is `building`, `answering` or `main`; or a Claude Code session in one of a bay's windows is in the middle of a turn, whatever the bay's lifecycle state; or the item's first bay has set no lifecycle state and docket's work state is `running` |
   | dim `‖` | Waits on something outside | The item has a hold (`docket hold`) and no question or trial waits: a hold says the work waits, whatever its bays last said. Or its work state is `held`, or its first bay is `stacked` or `review` |
-  | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done` |
+  | dim `✓` | Done and landing | The item's first bay is `pr`, `ci`, `merged` or `done`, and no agent in its bays is in the middle of a turn |
   | dim `○` | Idle | The item has a bay; nothing is moving and nothing is asked |
   | dim `▷` | No bay | Nobody has started it: yours to start |
   | dim `⊡` | Closing | The item is closed and a bay of it is left; the reason follows the name |
@@ -1878,7 +1878,10 @@ session:
   Only `▶` is drawn in a strong colour, so that the rows that need you
   stand out. The lifecycle states are the ones a bay's session sets with `bay state`.
   A session that never sets one still gets a mark from docket's work state,
-  holds and questions; it cannot get `✓`. The list checks every two
+  holds and questions; it cannot get `✓`. Whether an agent is in the
+  middle of a turn comes from the record Claude Code keeps for each running
+  session (`~/.claude*/sessions/<pid>.json`); agents other than Claude Code
+  are not seen this way. The list checks every two
   seconds. Showing a bay's window clears bay's waiting mark as selecting
   its tab in the dock does; while the agent's prompt is still on screen,
   bay marks it again.

@@ -72,11 +72,16 @@ func TestPaneFacts(t *testing.T) {
 		bells: map[string]bool{"labs\t@1": true, "labs\t@2": true},
 	}
 	want := []docket.PaneFacts{{Name: "a"}, {Name: "b", Waiting: true}, {Name: "c", State: "building", Waiting: true}}
-	if got := b.paneFacts(marks, time.Now()); !reflect.DeepEqual(got["labs/b1"], want) {
+	if got := b.paneFacts(marks, nil, time.Now()); !reflect.DeepEqual(got["labs/b1"], want) {
 		t.Errorf("got %+v\nwant %+v", got["labs/b1"], want)
 	}
-	if got := b.paneFacts(nil, time.Now()); got["labs/b1"][1].Waiting {
+	if got := b.paneFacts(nil, nil, time.Now()); got["labs/b1"][1].Waiting {
 		t.Error("with no marks read, a pane waits")
+	}
+	// A pane is busy by its tmux pane id, whatever session it is in.
+	got := b.paneFacts(nil, map[string]bool{"%3": true}, time.Now())["labs/b1"]
+	if got[0].Busy || got[1].Busy || !got[2].Busy {
+		t.Errorf("with pane %%3 busy: %+v", got)
 	}
 }
 
@@ -92,17 +97,17 @@ func TestPaneFacts_OutOfQuota(t *testing.T) {
 	b.agents = map[string][]agentPane{"labs/b1": {{name: "agent", transcript: path}}}
 	la, _ := time.LoadLocation("America/Los_Angeles")
 	now := time.Date(2026, 11, 4, 9, 0, 0, 0, la)
-	if got := b.paneFacts(nil, now)["labs/b1"][0].OutOfQuota; got != "until Nov 6 at 2am (weekly limit)" {
+	if got := b.paneFacts(nil, nil, now)["labs/b1"][0].OutOfQuota; got != "until Nov 6 at 2am (weekly limit)" {
 		t.Errorf("got %q", got)
 	}
-	if got := b.paneFacts(nil, time.Date(2026, 11, 6, 2, 0, 0, 0, la))["labs/b1"][0].OutOfQuota; got != "" {
+	if got := b.paneFacts(nil, nil, time.Date(2026, 11, 6, 2, 0, 0, 0, la))["labs/b1"][0].OutOfQuota; got != "" {
 		t.Errorf("after the reset: %q", got)
 	}
 	prompt := `{"type":"user","message":{"content":"go on"},"timestamp":"2026-11-06T10:00:00Z"}` + "\n"
 	if err := os.WriteFile(path, []byte(notice+prompt), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := b.paneFacts(nil, now)["labs/b1"][0].OutOfQuota; got != "" {
+	if got := b.paneFacts(nil, nil, now)["labs/b1"][0].OutOfQuota; got != "" {
 		t.Errorf("after a prompt: %q", got)
 	}
 }
@@ -205,7 +210,7 @@ func TestAgentPanes_CarriedOn(t *testing.T) {
 	facts := func(surfaces ...manifest.Surface) []docket.PaneFacts {
 		var b bayWindows
 		b.agents = map[string][]agentPane{"labs/b1": agentPanes("labs", &manifest.Bay{ID: "b1", Surfaces: surfaces}, list)}
-		return b.paneFacts(nil, now)["labs/b1"]
+		return b.paneFacts(nil, nil, now)["labs/b1"]
 	}
 	if got := facts(stopped, next); len(got) != 1 || got[0].Name != "agent" || got[0].OutOfQuota != "" || !got[0].Waiting {
 		t.Errorf("while the new pane is there: %+v", got)

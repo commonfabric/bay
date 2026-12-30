@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -225,5 +226,50 @@ func TestTheViewShowsOnlyAWindowShownToBeTheBaysOwn(t *testing.T) {
 	unstamped := &manifest.Bay{ID: "b1118", Surfaces: []manifest.Surface{surface(0, "@64", "%66")}}
 	if got := ownWindows(run, "loom", unstamped); len(got) != 0 {
 		t.Errorf("an unstamped surface gave %v", got)
+	}
+}
+
+func TestABayIsBusyWhenAClaudeProcessInOneOfItsWindowsIsBusy(t *testing.T) {
+	windows := map[string][]string{
+		"loom/b1": {"loom\t@10", "loom\t@11"},
+		"loom/b2": {"loom\t@20"},
+		"bay/b3":  {"bay\t@30"},
+	}
+	records := []processRecord{
+		{PID: 1, Status: "busy", Tmux: "loom:@11.%5"},
+		{PID: 2, Status: "idle", Tmux: "loom:@20.%6"},
+		{PID: 3, Status: "shell", Tmux: "bay:@30.%7"},
+		// A window keeps its id when it moves to another session.
+		{PID: 4, Status: "busy", Tmux: "elsewhere:@30.%8"},
+		{PID: 5, Status: "busy", Tmux: "loom:@99.%9"},
+		{PID: 6, Status: "busy"},
+	}
+	got := busyIn(windows, records)
+	if want := map[string]bool{"loom/b1": true, "bay/b3": true}; !reflect.DeepEqual(got.bays, want) {
+		t.Errorf("busy bays = %v, want %v", got.bays, want)
+	}
+	if want := map[string]bool{"%5": true, "%8": true, "%9": true}; !reflect.DeepEqual(got.panes, want) {
+		t.Errorf("busy panes = %v, want %v", got.panes, want)
+	}
+}
+
+func TestRunningRecordsSkipsTheRecordsOfEndedProcesses(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	write := func(login string, pid int, status string) {
+		dir := filepath.Join(home, login, "sessions")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(map[string]any{"pid": pid, "status": status, "tmux": "s:@1.%1"})
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(pid)+".json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".claude", os.Getpid(), "busy")
+	write(".claude2", 1<<30, "busy")
+	got := runningRecords()
+	if len(got) != 1 || got[0].PID != os.Getpid() || got[0].Status != "busy" || got[0].Tmux != "s:@1.%1" {
+		t.Errorf("runningRecords = %+v, want only this process's record", got)
 	}
 }
