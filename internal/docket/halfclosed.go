@@ -476,10 +476,18 @@ func (b *pageBuilder) notClosed(item Item) {
 			headed = true
 		}
 		b.text("bay", bayLeft(ref, block))
+		b.looking(ref)
 		if recorded {
 			b.text("", "As last recorded, up to 15 minutes ago:")
 		}
 		b.names(ref, block)
+	}
+}
+
+// looking says that the bay is being looked in, when it is.
+func (b *pageBuilder) looking(ref string) {
+	if b.src.Looking[ref] {
+		b.text("dim", ref+": looking in the bay…")
 	}
 }
 
@@ -502,6 +510,7 @@ func (b *pageBuilder) halfClosed(item Item) {
 		if checked {
 			b.text("bay", "now "+bayLeft(ref, found))
 		}
+		b.looking(ref)
 		// The names are those found now, unless that could not be told.
 		if checked && (found == nil || found.Kind != manifest.BlockError) {
 			block = found
