@@ -585,6 +585,11 @@ func (m *Mock) Fetch(path string) error {
 	return m.repo(path).fetchErr
 }
 
+func (m *Mock) FetchOrigin(path string) error {
+	m.record("FetchOrigin", path)
+	return m.repo(path).fetchErr
+}
+
 func (m *Mock) IsMergedIntoDefault(path, branch string) (bool, error) {
 	m.record("IsMergedIntoDefault", path, branch)
 	return m.repo(path).merged[branch], nil

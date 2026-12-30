@@ -533,35 +533,32 @@ func (m *Monitor) CheckOnce() error {
 	// Collect the set of windows we visit this cycle, so we can clear stale entries.
 	visited := make(map[string]bool)
 
+	// The recorded window IDs are of a dock's windows only while its
+	// session is the one they were recorded in. Otherwise they may name
+	// windows of other bays, which are not read or marked.
+	held := engine.SessionsHeld(m.host, mf.Docks)
+	waitingWindows, allRead := m.waitingWindows(monitoredWindows(mf, held), patterns)
+
 	for i := range mf.Docks {
 		dock := &mf.Docks[i]
-		// The recorded window IDs are of the dock's windows only while
-		// its session is the one they were recorded in. Otherwise they
-		// may name windows of other bays, which are not read or marked.
-		held := engine.SessionHolds(m.host, dock)
 		for j := range dock.Bays {
 			bay := &dock.Bays[j]
 			owner := engine.OwnerOfBay(dock, bay)
 			for _, s := range bay.Surfaces {
-				if s.Tmux == nil || s.Tmux.WindowID == "" {
-					continue
-				}
 				if !hasMonitorableSurface(s) {
 					continue
 				}
-				if !held {
+				if !held[dock.Name] {
 					m.forget(s.Tmux.WindowID)
 					continue
 				}
 
 				visited[s.Tmux.WindowID] = true
-				waiting := m.checkWindow(s.Tmux.WindowID, patterns)
-
-				if waiting {
+				if waitingWindows[s.Tmux.WindowID] {
 					if err := m.setHighlight(owner, s.Tmux.WindowID); err != nil {
 						continue
 					}
-				} else {
+				} else if allRead {
 					if err := m.clearHighlight(owner, s.Tmux.WindowID); err != nil {
 						continue
 					}
@@ -872,10 +869,14 @@ func (m *Monitor) detectMerges(mf *manifest.Manifest) []mergedBay {
 				continue
 			}
 
-			// Fetch once per repo path.
-			if !fetched[bay.Path] {
-				_ = m.git.Fetch(bay.Path)
-				fetched[bay.Path] = true
+			// The worktrees of one repository share what a fetch gets.
+			repo := git.CommonDir(bay.Path)
+			if repo == "" {
+				repo = bay.Path
+			}
+			if !fetched[repo] {
+				_ = m.git.FetchOrigin(bay.Path)
+				fetched[repo] = true
 			}
 
 			isMerged, err := m.git.IsMergedIntoDefault(bay.Path, bay.Worktree.Branch)
@@ -916,33 +917,62 @@ func recordMerges(path string, merged []mergedBay) error {
 	})
 }
 
-// hasMonitorableSurface returns true if the surface is an agent or cmd that should be monitored.
+// hasMonitorableSurface returns true if the surface is an agent or cmd in a
+// window, which should be monitored.
 func hasMonitorableSurface(s manifest.Surface) bool {
+	if s.Tmux == nil || s.Tmux.WindowID == "" {
+		return false
+	}
 	return s.Type == manifest.SurfaceTypeAgent || s.Type == manifest.SurfaceTypeCmd
 }
 
-// checkWindow captures all panes in a tmux window and returns true if any match a pattern.
-func (m *Monitor) checkWindow(windowID string, patterns []*regexp.Regexp) bool {
-	if len(patterns) == 0 {
-		return false
-	}
-
-	list, err := m.host.ListPanes(windowID)
-	if err != nil {
-		return false
-	}
-
-	for _, pane := range list {
-		content, err := m.host.Read(pane.ID, captureLinesCount)
-		if err != nil {
+// monitoredWindows returns the windows of the docks that are held which have
+// a monitorable surface.
+func monitoredWindows(mf *manifest.Manifest, held map[string]bool) map[string]bool {
+	windows := map[string]bool{}
+	for i := range mf.Docks {
+		if !held[mf.Docks[i].Name] {
 			continue
 		}
-		cleaned := StripANSI(content)
-		if CheckPane(cleaned, patterns) {
-			return true
+		for _, bay := range mf.Docks[i].Bays {
+			for _, s := range bay.Surfaces {
+				if hasMonitorableSurface(s) {
+					windows[s.Tmux.WindowID] = true
+				}
+			}
 		}
 	}
-	return false
+	return windows
+}
+
+// waitingWindows reads every pane of the windows and returns the windows
+// that have a pane that matches a pattern. When allRead is false, the holder
+// did not answer in full, and a window that is not returned may wait too.
+func (m *Monitor) waitingWindows(windows map[string]bool, patterns []*regexp.Regexp) (waiting map[string]bool, allRead bool) {
+	if len(patterns) == 0 || len(windows) == 0 {
+		return nil, true
+	}
+	all, err := m.host.ListAllPanes()
+	if err != nil {
+		return nil, false
+	}
+	windowOf := map[string]string{}
+	var ids []string
+	for _, pane := range all {
+		// A window that is in several sessions is listed for each.
+		if _, listed := windowOf[pane.ID]; !listed && windows[pane.TabID] {
+			windowOf[pane.ID] = pane.TabID
+			ids = append(ids, pane.ID)
+		}
+	}
+	content, err := m.host.ReadAll(ids, captureLinesCount)
+	waiting = map[string]bool{}
+	for id, text := range content {
+		if CheckPane(StripANSI(text), patterns) {
+			waiting[windowOf[id]] = true
+		}
+	}
+	return waiting, err == nil
 }
 
 // setHighlight marks a window as waiting by setting the tmux user option and style.

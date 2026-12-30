@@ -97,6 +97,10 @@ type Host interface {
 	Type(paneID, keys string) error
 	// Read returns the last lines of the pane's screen and history.
 	Read(paneID string, lines int) (string, error)
+	// ReadAll is Read for many panes, in few steps. The result has no entry
+	// for a pane that does not exist. On an error it has the panes read
+	// before it.
+	ReadAll(paneIDs []string, lines int) (map[string]string, error)
 	// Restart replaces the pane's program with command, run in folder.
 	// env holds KEY=VALUE strings set in the program's environment
 	// directly; pass nil for none.

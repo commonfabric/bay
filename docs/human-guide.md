@@ -3515,7 +3515,7 @@ open a real surface. Checkout-backed docks now use a `home` shell for
 normal empty-dock cases.
 
 **"How does bay know my branch and PR without me telling it?"**
-Branch is detected via `git rev-parse` on every sync cycle. PR number
+The branch is read from the worktree's `HEAD` file on every sync cycle. PR number
 is detected via `gh pr view` once a branch exists. Both are cached in
 the manifest.
 

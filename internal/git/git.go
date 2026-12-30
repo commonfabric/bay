@@ -63,6 +63,9 @@ type Interface interface {
 
 	// Merge detection
 	Fetch(path string) error
+	// FetchOrigin fetches from origin, whichever remote the current branch
+	// of path tracks.
+	FetchOrigin(path string) error
 	IsMergedIntoDefault(path, branch string) (bool, error)
 
 	// UnmergedCommits counts the commits of HEAD that are not on the

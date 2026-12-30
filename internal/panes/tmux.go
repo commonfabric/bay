@@ -111,6 +111,9 @@ func (h tmuxHost) Type(paneID, keys string) error { return h.t.SendKeys(paneID, 
 func (h tmuxHost) Read(paneID string, lines int) (string, error) {
 	return h.t.CapturePane(paneID, lines)
 }
+func (h tmuxHost) ReadAll(paneIDs []string, lines int) (map[string]string, error) {
+	return h.t.CapturePanes(paneIDs, lines)
+}
 func (h tmuxHost) Restart(paneID, folder, command string, env []string) error {
 	return h.t.RespawnPane(paneID, folder, command, env)
 }

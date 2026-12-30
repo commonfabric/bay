@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -405,6 +406,45 @@ func (r *Real) CapturePane(paneID string, lines int) (string, error) {
 	return out, nil
 }
 
+// capturesPerCommand bounds the panes read by one tmux command. tmux refuses
+// a command of more than 1000 arguments or 16 KB, and CapturePanes uses 11
+// arguments and about 100 bytes for a pane.
+const capturesPerCommand = 80
+
+func (r *Real) CapturePanes(paneIDs []string, lines int) (map[string]string, error) {
+	content := make(map[string]string, len(paneIDs))
+	for len(paneIDs) > 0 {
+		batch := paneIDs[:min(len(paneIDs), capturesPerCommand)]
+		// A pane cannot show the text that ends each capture, because the
+		// text is made after the pane's content.
+		end := "bay-capture-end-" + rand.Text()
+		var args []string
+		for _, id := range batch {
+			args = append(args, "capture-pane", "-t", id, "-p", "-S", fmt.Sprintf("-%d", lines), ";", "display-message", "-p", end, ";")
+		}
+		cmd := command(args[:len(args)-1]...)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		captures := strings.Split(string(out), end+"\n")
+		read := min(len(captures)-1, len(batch))
+		for i := range read {
+			content[batch[i]] = strings.TrimSpace(captures[i])
+		}
+		if read < len(batch) {
+			// tmux runs no command after one that fails.
+			if !strings.Contains(stderr.String(), "can't find pane") {
+				return content, fmt.Errorf("tmux capture-pane -t %s: %w (%s)", batch[read], errors.Join(err, errCutShort), strings.TrimSpace(stderr.String()))
+			}
+			read++
+		}
+		paneIDs = paneIDs[read:]
+	}
+	return content, nil
+}
+
+var errCutShort = errors.New("the output is not whole")
+
 func (r *Real) RespawnPane(paneID string, cwd string, command string, env []string) error {
 	// -k kills the pane's process if still alive before respawning.
 	// Without -k, respawn-pane fails on live panes with "pane still active".
@@ -508,11 +548,15 @@ func (r *Real) ListAllPanes() ([]Pane, error) {
 const paneRowFormat = "#{session_name}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{" + SessionIDOption + "}\t#{pane_current_path}"
 
 func (r *Real) ListPaneRows() ([]PaneRow, error) {
-	out, err := run("list-panes", "-a", "-F", paneRowFormat)
+	// -u: in a locale that is not UTF-8, tmux otherwise prints "_" for each
+	// character of a name outside ASCII.
+	cmd := command("list-panes", "-a", "-F", paneRowFormat)
+	cmd.Args = slices.Insert(cmd.Args, 1, "-u")
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("tmux list-panes: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	return parsePaneRows(out)
+	return parsePaneRows(strings.TrimSpace(string(out)))
 }
 
 func (r *Real) ServerStarted() (time.Time, error) {

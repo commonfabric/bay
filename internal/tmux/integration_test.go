@@ -17,6 +17,7 @@ package tmux
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1445,5 +1446,63 @@ func TestIntegration_PaneCommand(t *testing.T) {
 	}
 	if got, err := r.PaneCommand("%9999"); err == nil {
 		t.Errorf("missing pane: %q, no error", got)
+	}
+}
+
+// A pane that does not exist ends the tmux command that reads the panes. The
+// panes after it are read all the same.
+func TestIntegration_CapturePanes(t *testing.T) {
+	s, _, root := setupSession(t)
+	r := s.realImplementation(t)
+	show := func(pane, text string) {
+		s.mustCmd("respawn-pane", "-k", "-t", pane, "printf '\\n\\n"+text+"\\n'; sleep 60")
+	}
+	second, third := s.split(root, "h", false), s.split(root, "v", false)
+	show(root, "one")
+	show(second, "two")
+	show(third, "three")
+	want := map[string]string{root: "one", second: "two", third: "three"}
+	ids := []string{"%997", root, "%998", second, third, "%999"}
+	var got map[string]string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		var err error
+		if got, err = r.CapturePanes(ids, 20); err != nil {
+			t.Fatal(err)
+		}
+		if maps.Equal(got, want) {
+			break
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("captures = %q, want %q", got, want)
+	}
+
+	// More panes than one command reads.
+	many := slices.Repeat([]string{root, second}, capturesPerCommand)
+	if got, err := r.CapturePanes(many, 20); err != nil || got[root] != "one" || got[second] != "two" {
+		t.Errorf("captures of %d panes = %q, %v", len(many), got, err)
+	}
+	s.killServer()
+	if got, err := r.CapturePanes(ids, 20); err == nil || len(got) != 0 {
+		t.Errorf("with no server: captures = %q, %v; want an error", got, err)
+	}
+}
+
+// A tab's name reads as it was given, in a locale that is not UTF-8 too.
+func TestIntegration_ListPaneRowsKeepsNames(t *testing.T) {
+	s, winID, _ := setupSession(t)
+	r := s.realImplementation(t)
+	t.Setenv("LC_ALL", "C")
+	for _, name := range []string{"w1.…home-…", ":agent #2", "a  b"} {
+		if err := r.RenameWindow(winID, name); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := r.ListPaneRows()
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("rows = %+v, %v", rows, err)
+		}
+		if rows[0].WindowName != name {
+			t.Errorf("name = %q, want %q", rows[0].WindowName, name)
+		}
 	}
 }
