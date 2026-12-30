@@ -20,6 +20,10 @@ type reportEvent struct {
 	ID    string `json:"id"`
 	Item  string `json:"item"` // on a handled line, the id of the item that sent the report
 	To    string `json:"to"`   // on a sent report, the id of the area it went to
+	At    int64  `json:"at"`   // when, in seconds
+	// Unattended is set on a report that docket sent because nobody was
+	// moving the item.
+	Unattended bool `json:"unattended"`
 }
 
 // reportKey names a report: the id of the item that sent it, or "" for a

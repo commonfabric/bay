@@ -975,8 +975,11 @@ up after them: `bay agent remove-clone <number>` and
 `git branch -d implement/<number>` once a round's branch is merged.
 Without `--dock`, the dock is that of the item's last closed bay, or the
 first recommended for the item (`docket site <item> dock <dock>`; an item
-can have several), or the one all bays of its area are in, or the current
-one.
+can have several), or the usual one of the nearest area that names one, or
+the one all bays of its area are in, or the current one. Without `--agent`,
+the agent is the usual one of the nearest area that names one, or else the
+dock's default. `docket set <area> --repo DOCK --agent AGENT` names both, and
+the agent `default` is the dock's default.
 
 #### `bay state [id] [<state>]`
 
@@ -1266,6 +1269,32 @@ front (`docket hold --item`) or a date (`docket hold --until`); the count
 starts again when it ends. The view reads the agents' transcripts for this
 and keeps what it found in `docket-activity.json` in bay's data folder.
 
+#### `bay docket new "<what the work is>" [--under ITEM] [--name NAME] [--start | --idea] [--ongoing] [--repo NAME] [--agent NAME] [--account NAME]`
+
+Create a docket item. The text's first line becomes the title, the whole
+text the Purpose, and the title's first words the name. A line of the text
+that is a heading of the record, such as `## State`, is stored and shown with
+a backslash before it. The first line of the output
+is the item's name. Without a flag the item is front work with no session.
+
+- `--under ITEM`: the place in the tree. An empty value is the top. The
+  default is the nearest open area at or above your bay's item. When there is
+  none, it is the area `inbox`, or for a new area the top. The place chosen
+  is printed on standard error.
+- `--idea`: an idea, which needs a place under an area. `--ongoing`: an area.
+- `--start`: also make a bay in the background, and start an agent in it with
+  the text as its first instruction. `--repo` names the dock whose checkout
+  the worktree comes from. The default is the usual one of the nearest area
+  that names one (`docket set <area> --repo DOCK --agent AGENT`), or the dock
+  that the area's other bays use, or else the current one. The default agent
+  is the area's usual one, or else the dock's. What can be checked, such as the dock and the
+  agent, is checked before the item is made. When the agent then does not
+  start, the item stays, and the error names the `bay start` command to run.
+
+```bash
+bay docket new "Search the item list" --under docket --start --repo bay
+```
+
 #### `bay docket round <number>`
 
 Print the page of a headless round: its result and commits once it has ended,
@@ -1406,6 +1435,41 @@ names it while no report an item sent to the area has the same number. An item's
 area about something that needs it, such as being ready for review or
 stalled, with `docket report <item> "<text>"`.
 
+#### `bay docket priority <item> [--json]`
+
+Print what says how important a docket item's work is. `docket priority`
+runs it. Other programs use this and do not read docket's files. `<item>`
+is the item's name, an old name of it, or its fixed id.
+
+```json
+{
+  "item": "restart",
+  "id": "k3v9",
+  "status": "open",
+  "level": "front",
+  "place": 2,
+  "siblings": 5,
+  "share": 20,
+  "share_from": "tooling",
+  "parents": ["docket", "tooling"]
+}
+```
+
+- `level`: `front`, `paused`, `idea`, `back` or `shelved`.
+- `place`: the item's place among the open items with the same parent,
+  from 1, and `siblings` is how many there are, the item included. A
+  closed item has place 0.
+- `share`: the item's share of the machine, a weight beside the other
+  shares. An item with no share of its own has the share of the nearest
+  item above that has one, and `share_from` names the item it comes from.
+  Items with the same `share_from` use one share together. `share` is
+  `null` and `share_from` is `""` when neither the item nor an item above
+  it has a share.
+- `parents`: the items above it, nearest first.
+
+`docket set <area> --share <number>` sets a share. Only an area can be given
+one.
+
 #### `bay docket check [dock/bay...] [--show] [--force]`
 
 Compare what each bay's agent session says with the docket entries for the
@@ -1426,6 +1490,27 @@ the quotation before acting. A bay is checked when it has entries, or works on
 an open item. Reports are kept under bay's data directory in `docket-check/`,
 and a bay whose session and entries are unchanged is not asked again.
 `--show` prints the kept reports; `--force` checks again.
+
+#### `bay docket unattended [--json]`
+
+List the open goals at the front that nobody moves next, and how long
+nothing has happened on each. An item is left out when one of these moves it:
+
+- an agent that is in the middle of a turn in one of its bays, or a headless
+  round that runs or waits there;
+- the person, through an open question or trial;
+- the area above, through a report the item sent that is not handled;
+- something outside, through a hold. A hold counts until the item it names
+  closes or its date comes. A hold that names neither counts for seven days.
+
+A bay's lifecycle state does not count, and a decision made without the
+person does not. Areas are left out. The time counts from the last change to
+the item's record, prompt or agent's work in its bays, end of a hold, or
+handling of a report it sent. The command changes nothing in docket.
+
+`--json` prints an array of `{"item", "since", "told"}`. `told` is true when
+docket has already reported the item as unattended and nothing has happened
+on it since.
 
 ### Surface commands
 

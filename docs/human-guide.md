@@ -316,6 +316,44 @@ no agent is started.
 The new item goes under the original when that is an area and beside it
 when that is a goal, unless `--under <item>` or `--top` is given.
 
+#### Creating an item from one line
+
+`bay docket new "<what the work is>"` creates a docket item. The first line
+of the text becomes the item's title, the whole text its Purpose, and its
+first words its name. The command prints the name.
+
+```
+bay docket new "Search the item list"                    # only note it
+bay docket new "Search the item list" --start            # and start an agent on it
+bay docket new "Search by date too" --idea               # an idea, reviewed on its area's page
+bay docket new "Everything about search" --ongoing       # an area, which holds other items
+```
+
+The item goes under the nearest area at or above the item that the current
+bay works on. When there is none, it goes under the area `inbox`, and a new
+area goes to the top of the tree. The command says where. `--under <item>`
+names another place, and `--name <name>` another name.
+
+With `--start`, bay makes a bay for the item and starts an agent in it with
+the text as its first instruction. The window you are in stays. The worktree
+is in the area's usual repository, or else the one that the area's other
+bays use, or else the current one; `--repo <name>` names another. A
+repository's name is its dock's name. `--agent` and `--account` choose the
+agent and its login.
+
+An area can name its usual repository and agent:
+
+```
+docket set view --repo bay --agent codex
+```
+
+New sessions on the area and on every item beneath it use them, unless an
+area nearer to the item names others. `--repo ""` and `--agent ""` remove
+them. Every command that starts a session on an item uses the agent, unless
+`--agent` names another. `default` names the dock's default agent, both as
+`--agent default` and as an area's usual one. A name that bay does not know
+is an error that says which area to correct.
+
 #### Starting a session for an item
 
 `bay start <item>` creates a bay for an open item or area that has no
@@ -332,8 +370,9 @@ agent would be given: its first instruction and the item's record,
 including the Handoff. Without `--dock`, the bay goes in the dock of the
 item's last closed bay, or the first dock recommended for the item
 (`docket site <item> dock <dock>`, which `bay spinoff --dock` runs for a
-new item), or the dock all bays of its area are in, or else the current
-dock. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
+new item), or its area's usual repository, or the dock all bays of its area
+are in, or else the current dock. The agent is the area's usual one unless
+`--agent` names another. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
 With `--role <role>`, `bay start` starts a second session on an item that
@@ -1173,6 +1212,26 @@ whatever model Claude Code would pick itself, and resumed sessions
 always continue on the model they were last using (launch args are
 never replayed on resume).
 
+### Letters for agents
+
+`key` gives an agent the letter that chooses it after `Option+o` in the
+docket view:
+
+```toml
+[agents.neon-astra]
+extends = "antigravity"
+key = "n"
+```
+
+A key is one small letter. Without a `key`, `claude` has `c`, `codex` `x`,
+`antigravity` `g`, `fable` `f` and `opus` `o`. Another `key` changes the
+letter, and `key = ""` removes it. An agent with no letter is behind `/` in
+the popup.
+
+Two agents with one letter are a mistake: neither gets it, and the popup and
+`bay doctor` say so. Bay reads the config when the key is pressed, so a
+change works at once.
+
 ### Combinations of models
 
 One model can direct another. A combination is an agent with `helpers`:
@@ -1896,9 +1955,12 @@ bay status-line <field>                     # output for tmux status bar
 
 ```
 bay docket view                             # open the item list beside bay windows
+bay docket new "<what the work is>"         # create an item from one line; --start starts an agent on it
 bay docket status <item>                    # show an item's status page in any terminal
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
+bay docket unattended                       # list the front items that nobody moves
+bay docket priority <item>                  # show an item's level, place and share of the machine
 ```
 
 docket is a separate tool that keeps a tree of work items. Each item names the
@@ -2032,7 +2094,7 @@ session:
   hidden. No line of the screen is kept for it. A notice never holds up a
   key: the next key acts at once and takes the notice away. The view sets
   tmux's `status-position` to `bottom` for its own sessions, `_docket` and
-  `_docket-aux`, so that notices are at the bottom whatever your setting
+  `_docket-item`, so that notices are at the bottom whatever your setting
   is for other sessions. Switching between windows and status pages with
   `s` shows no notice.
 
@@ -2049,8 +2111,11 @@ session:
   also starts a right side that has ended, puts back a pane that was
   closed, and makes the view's window again when only the `_docket`
   session is left.
+  A right side that an earlier version of bay started, in a session named
+  `_docket-aux`, is renamed to `_docket-item` and keeps what it shows. The
+  list is then started again.
 - The right side is a second tmux client inside the right pane. It
-  always shows the `_docket-aux` session. If something moves it to
+  always shows the `_docket-item` session. If something moves it to
   another session, the list moves it back within two seconds and says
   which session it showed. A right side that showed the `_docket`
   session would draw the view inside itself, and the view's width would
@@ -2387,6 +2452,20 @@ keeps its reports in `docket-check/` in bay's data directory, and a bay whose
 session and entries are unchanged is not asked again. `--show` prints the kept
 reports without checking, and `--force` checks again.
 
+`bay docket unattended` lists the front items that nobody moves next, and how
+long nothing has happened on each. An item is not listed while an agent works
+in one of its bays, while it has an open question or trial for you, while a
+report it sent waits for its area, or while it is held. A hold that names no
+item and no date counts for seven days. Areas are not listed. `--json` prints
+the list for other programs.
+
+`bay docket priority <item>` prints what says how important an item's work
+is: its level, its place among the open items beside it, its share of the
+machine, and the items above it. `docket priority <item>` runs it. A share is
+a weight beside the other shares, set with `docket set <area> --share 20`.
+Only an area can be given one. An item uses the share of the nearest item
+above that has one. `--json` prints the same for other programs.
+
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets
 one window belong to two sessions, and each session has its own current
@@ -2490,10 +2569,28 @@ The keys that move the cursor, fold, or use marks from either side work
 while the list is collapsed and while a pane of the view is zoomed. When the list cannot be
 seen, the row's name is shown for three seconds on the bottom row of the terminal.
 
-Bay's other `Option` keys, such as `Option+s`, `Option+a` and the
-`Option+o` menus, act on the bay shown on the right: the view binds
-them again to run from that bay's folder. With no bay shown they do
-nothing. `Option+p`, bay's command palette, is not offered in the view;
+`Option+o` opens a popup that lists the agents, each with its letter, and
+waits for a key:
+
+| Key | Action |
+|-----|--------|
+| An agent's letter | That agent in a new pane of the bay shown |
+| The capital of the letter | The same, in a window of its own |
+| `/` | Every agent, the ones used last first, with a filter |
+| `b`, then a letter | A new bay with that agent |
+| `h`, then a letter, `Enter`, `s` or `e` | The dock's main checkout: that agent, the checkout, a shell or an editor |
+| `Escape` | Close the popup |
+
+The default agent comes first. Beside each name is the program that the agent
+runs. "The program's own model" marks a program with no model named, such as
+`claude`: it uses the model it is set to use. The last column says when the logins of an
+agent's program are nearly out of quota, or have no reading. The letters come
+from the config: [Letters for agents](#letters-for-agents). When an agent has
+the letter `b`, `h`, `s` or `e`, the letter chooses that agent.
+
+Bay's other `Option` keys, such as `Option+s` and `Option+a`, act on the
+bay shown on the right: the view binds them again to run from that bay's
+folder. With no bay shown they do nothing. `Option+p`, bay's command palette, is not offered in the view;
 it shows the notice "not in the docket view". Every other key goes to the
 window on the right, including the tmux prefix. The `_docket` session has its own key table and no prefix; no other
 session's keys or options are changed.
@@ -2593,6 +2690,9 @@ prefix required — just press the key combo directly.
 | `Option+p` | Command palette (Tab inside to flip window/pane mode) |
 
 ### Agent chord (`Option+o`)
+
+This is `Option+o` in a dock's own tmux session. In the docket view it opens
+a popup: [The docket view](#the-docket-view).
 
 `Option+o` opens a tmux key-table for agent shortcuts and home
 checkout actions. Each chord shows a 2-second toast reminding you of

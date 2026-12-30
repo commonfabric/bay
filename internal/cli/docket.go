@@ -34,17 +34,35 @@ func newDocketCmd() *cobra.Command {
 		Long: `Show docket's work items in a list beside the bay window of the chosen item.
 
 docket is a separate tool that keeps a tree of work items. These commands
-read its files. The view changes an item's level, by running
-'docket set', when > or < is pressed in the list, and closes an item, by
-running 'docket close', when x is pressed. On a status page its keys
+read its files, and 'bay docket new' writes a new item. The view changes an
+item's level, by running 'docket set', when > or < is pressed in the list,
+and closes an item, by running 'docket close', when x is pressed. On a status page its keys
 dismiss or reverse a decision made without you, answer a trial and clear
 an alert, by running 'docket dismiss', 'docket reverse', 'docket answer'
 and 'docket clear', and on an area's page they review its ideas and
 paused items, by running 'docket promote', 'docket keep' and
 'docket drop'. It keeps its marks and the list's width in files of
 its own in docket's folder.`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(newDocketViewCmd(), newDocketSidebarCmd(), newDocketKeysCmd(), newDocketStatusCmd(), newDocketRoundCmd(), newDocketCheckCmd(), newDocketTellCmd())
+	cmd.AddCommand(
+		newDocketViewCmd(),
+		newDocketSidebarCmd(),
+		newDocketKeysCmd(),
+		newDocketStatusCmd(),
+		newDocketRoundCmd(),
+		newDocketCheckCmd(),
+		newDocketTellCmd(),
+		newDocketUnattendedCmd(),
+		newDocketPriorityCmd(),
+		newDocketNewCmd(),
+	)
 	return cmd
 }
 
@@ -96,7 +114,7 @@ func shownOnTheRight() bool {
 	if err != nil {
 		return false
 	}
-	held, err := realTmux("list-windows", "-t", "="+docket.AuxSession+":", "-F", "#{window_id}")
+	held, err := realTmux("list-windows", "-t", "="+docket.ItemSession+":", "-F", "#{window_id}")
 	if err != nil {
 		return false
 	}
@@ -1839,7 +1857,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				shownOnce = true
 				switch {
 				case sidebar.Showing() == "":
-					if err := view.ShowPage(docket.Row{}, docket.RecordWelcome); err != nil {
+					if err := view.ShowPage(docket.Row{}, docket.StatusWelcome); err != nil {
 						flash(err.Error())
 					}
 				case sidebar.ShowsOther() == "":
@@ -1919,10 +1937,19 @@ func lookupBay(manifestFile, ref string) *manifest.Bay {
 	return dock.FindBayByID(bayID)
 }
 
-// viewBayKeys lists bay's own keys for the docket view to bind again.
+// viewBayKeys lists bay's own keys for the docket view to bind again. In
+// place of the chord that Option+o begins, and its key tables, the view has
+// a popup.
 func viewBayKeys() []docket.BayKey {
 	var keys []docket.BayKey
 	for _, kb := range bayKeybindings {
+		if kb.table != "" {
+			continue
+		}
+		if kb.key == "M-o" {
+			keys = append(keys, docket.BayKey{Key: kb.key, Command: agentPopupCommand, Verb: agentPopupVerb})
+			continue
+		}
 		keys = append(keys, docket.BayKey{
 			Table: kb.table, Key: kb.key, Command: kb.cmd,
 			Tmux: kb.isTmuxCommand, Verb: kb.tmuxVerb, Global: kb.global,

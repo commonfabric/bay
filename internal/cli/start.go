@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -76,7 +77,10 @@ that an earlier bay of the item left.
 
 Without --dock, the bay goes in the dock of the item's last closed bay, or
 the first dock recommended for the item (docket site <item> dock <dock>),
-or the dock all bays of its area are in, or else the current dock.
+or its area's usual one (docket set <area> --repo <dock>), or the dock all
+bays of its area are in, or else the current dock. Without --agent, it is
+the area's usual agent (docket set <area> --agent <agent>), or else the
+dock's.
 
   bay start view-search               create the bay and start the agent
   bay start view-search --dock labs   in another dock
@@ -106,31 +110,27 @@ Without --dock, the bay goes in the primary bay's dock.
 				if show {
 					return s.showSecond(args[0], role, prompt)
 				}
-				if agent == "default" {
-					agent = ""
-				}
 				return s.startSecond(args[0], dock, agent, role, prompt)
 			}
 			if show {
 				return s.show(args[0], dock, agent)
 			}
 			if dock == "" {
-				dock = s.offeredDock(args[0])
+				if dock, err = s.offeredDock(args[0]); err != nil {
+					return err
+				}
 			}
 			if dock == "" {
 				if dock, err = resolveCurrentDock(s.eng); err != nil {
 					return fmt.Errorf("%w; name the dock with --dock", err)
 				}
 			}
-			if agent == "default" {
-				agent = ""
-			}
 			return s.start(args[0], dock, agent, branch)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&dock, "dock", "", "dock for the bay (default: the item's last or recommended one, its area's, or the current one)")
-	f.StringVar(&agent, "agent", "", "agent to start (default: the dock's); claude, codex, or antigravity, or a profile of one")
+	f.StringVar(&agent, "agent", "", "agent to start (default: the area's usual one, or the dock's); claude, codex, or antigravity, or a profile of one")
 	f.StringVar(&account, "account", "", accountFlagUsage)
 	f.StringVar(&branch, "branch", "", "existing branch to start on (default: the default branch)")
 	f.StringVar(&role, "role", "", "start a second session, in a bay with this role, on an item that has a bay")
@@ -142,30 +142,49 @@ Without --dock, the bay goes in the primary bay's dock.
 	return cmd
 }
 
-// offeredDock returns the dock to offer for the item, or "" for none.
-func (s starter) offeredDock(name string) string {
+// offeredDock returns the dock to offer for the item, or "" for none. It is
+// an error when the item's area names a repository that bay does not have,
+// and the item points to no dock of its own.
+func (s starter) offeredDock(name string) (string, error) {
 	item, err := s.item(name)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	m, err := s.eng.LoadManifest()
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	items, err := docket.LoadItems(s.stateDir)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	docket.ApplyBayLinks(items, docket.BayLinksFromManifest(m))
 	archive, err := manifest.Load(s.archive)
 	if err != nil {
 		archive = nil
 	}
-	docks, offered := docket.StartDocks(items, item.Name, docket.StartFactsFrom(m, archive))
-	if !offered {
-		return ""
+	facts := docket.StartFactsFrom(m, archive)
+	if len(facts.OwnDocks(items, item.Name)) == 0 {
+		if err := checkUsualRepo(items, item.Name, facts.Docks); err != nil {
+			return "", err
+		}
 	}
-	return docks[0]
+	docks, offered := docket.StartDocks(items, item.Name, facts)
+	if !offered {
+		return "", nil
+	}
+	return docks[0], nil
+}
+
+// checkUsualRepo returns an error when the usual repository at the item is
+// not one of docks.
+func checkUsualRepo(items map[string]docket.Item, name string, docks []string) error {
+	repo, area := docket.UsualRepo(items, name)
+	if repo == "" || slices.Contains(docks, repo) {
+		return nil
+	}
+	return fmt.Errorf("the usual repository of the area %s is %q, and bay has no dock of that name with a checkout; "+
+		"name another with docket set %s --repo <dock>, or choose one for this session", area, repo, area)
 }
 
 // startFactsCache reads bay's manifest and archive again only when their
@@ -413,6 +432,29 @@ func (s starter) item(name string) (docket.Item, error) {
 	return item, nil
 }
 
+// agentFor returns the agent for a session on the item: the one asked for, or
+// without one the usual agent of its area. It returns "" for the dock's
+// default agent, which "default" names, as a request and as an area's agent.
+func (s starter) agentFor(name, asked string) (string, error) {
+	agent := asked
+	if asked == "" {
+		items, err := docket.LoadItems(s.stateDir)
+		if err != nil {
+			return "", err
+		}
+		var area string
+		agent, area = docket.UsualAgent(items, docket.Renamed(name, docket.Renames(items)))
+		if _, ok := s.eng.Config.ResolveAgent(agent); !ok && agent != "" && agent != "default" {
+			return "", fmt.Errorf("the usual agent of the area %s is %q, which bay does not know; "+
+				"name another with docket set %s --agent <agent>, or give --agent", area, agent, area)
+		}
+	}
+	if agent == "default" {
+		return "", nil
+	}
+	return agent, nil
+}
+
 // show prints the first instruction that agent gets, and the item's record.
 // Without an agent it is the default one of the dock, and without a dock that
 // of the bay that start would make. It changes nothing.
@@ -429,9 +471,14 @@ func (s starter) show(name, dock, agent string) error {
 	if note != "" {
 		fmt.Fprintln(s.out, note)
 	}
-	if agent == "" || agent == "default" {
+	if agent, err = s.agentFor(name, agent); err != nil {
+		return err
+	}
+	if agent == "" {
 		if dock == "" {
-			dock = s.offeredDock(name)
+			if dock, err = s.offeredDock(name); err != nil {
+				return err
+			}
 		}
 		if dock == "" {
 			// Without a dock, the default agent is the config's.
@@ -494,6 +541,11 @@ func (s starter) startWith(name, dock, agent, branch, prompt string) error {
 // launch creates a bay for the item as opts says, with an agent in it, and
 // records the bay on the item.
 func (s starter) launch(item string, opts engine.BayNewOptions) error {
+	agent, err := s.agentFor(item, opts.Agent)
+	if err != nil {
+		return err
+	}
+	opts.Agent = agent
 	opts.Item, opts.RequireAgent, opts.Background = item, true, true
 	opts.Account = s.account
 	bay, err := s.eng.BayNew(opts)

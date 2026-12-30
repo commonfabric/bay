@@ -1244,8 +1244,19 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	}
 }
 
+var sectionRe = regexp.MustCompile(`(?i)^## (purpose|state|history|handoff)[\s\v\x1c-\x1f\x{85}\p{Z}]*$`)
+
+// SectionOf returns the section of a record that the line begins, in small
+// letters, or "" when it begins none. Docket reads a record by the same rule.
+func SectionOf(line string) string {
+	if m := sectionRe.FindStringSubmatch(line); m != nil {
+		return strings.ToLower(m[1])
+	}
+	return ""
+}
+
 // recordSection returns the text under the "## title" heading of a record
-// file, up to the next "## " heading. A missing file or section gives "".
+// file, up to the next section. A missing file or section gives "".
 func recordSection(path, title string) (string, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -1257,8 +1268,8 @@ func recordSection(path, title string) (string, error) {
 	var lines []string
 	inside := false
 	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "## ") {
-			inside = strings.TrimSpace(strings.TrimPrefix(line, "## ")) == title
+		if section := SectionOf(line); section != "" {
+			inside = section == strings.ToLower(title)
 			continue
 		}
 		if inside {

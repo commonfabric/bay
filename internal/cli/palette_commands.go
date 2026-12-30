@@ -648,29 +648,10 @@ func agentAvailable(cfg *config.Config, agent string) bool {
 // availableAgents returns the sorted list of known, built-in-profile,
 // and configured agent names that resolve (disabled entries drop out).
 func availableAgents(cfg *config.Config) []string {
-	seen := map[string]bool{}
-	for name := range config.KnownAgents {
-		seen[name] = true
+	if cfg == nil {
+		cfg = &config.Config{}
 	}
-	for name := range config.BuiltinProfiles {
-		seen[name] = true
-	}
-	if cfg != nil {
-		for name := range cfg.Agents {
-			seen[name] = true
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		if cfg != nil {
-			if _, ok := cfg.ResolveAgent(name); !ok {
-				continue
-			}
-		}
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
+	return cfg.AgentNames()
 }
 
 // formatSurfaceShow produces a multi-line human-readable summary of s,

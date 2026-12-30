@@ -2,6 +2,7 @@ package docket
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -67,6 +68,28 @@ func MarkPointers(text string, from Item, names map[string]Item) string {
 		return text
 	}
 	return b.String() + text[at:]
+}
+
+// PointersIn returns the entries of items that text points to, in the order
+// they first appear, each once and by its item's name now.
+func PointersIn(text string, items map[string]Item) []Pointer {
+	names := itemNames(items)
+	var found []Pointer
+	for _, m := range pointerRe.FindAllStringIndex(text, -1) {
+		if !pointerBoundary(text, m[0]-1) || !pointerBoundary(text, m[1]) {
+			continue
+		}
+		f := strings.Fields(text[m[0]:m[1]])
+		item, ok := names[f[0]]
+		if !ok {
+			continue
+		}
+		p := Pointer{Item: item.Name, ID: f[1]}
+		if _, ok := item.entry(p.ID); ok && !slices.Contains(found, p) {
+			found = append(found, p)
+		}
+	}
+	return found
 }
 
 // pointerBoundary reports whether the byte at i, if any, cannot be part
