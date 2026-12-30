@@ -637,7 +637,9 @@ Before the worktree is removed, its changed and new files are saved for 30 days
 as a commit in the dock's repository, under `refs/bay/closed/<bay ID>-<time>`;
 the closed bay's record names it in `saved`. Files that git ignores and the
 contents of nested repositories are not saved, so the refusals above still
-apply. A bay whose files cannot be saved is kept, unless `--force` is given.
+apply. `bay restore --bay <id>` opens the bay again with its ID, folder, panes
+and saved files, none of them staged except those that git ignores. Of several
+closed bays that had the ID it opens the one that closed last. A bay whose files cannot be saved is kept, unless `--force` is given.
 
 Uncommitted files are found by comparing the files with the commit. A file that
 `git status` does not list (`skip-worktree`, `assume-unchanged`,
@@ -1630,6 +1632,7 @@ replayed — the resumed session keeps its own session state.
 bay sf restore            # restore most recent
 bay sf restore --list     # show the queue without restoring
 bay restore               # alias
+bay restore --bay b1001   # open a closed bay again, with the files saved when it closed
 ```
 
 Bound to `Option+z` in tmux (mirror of `Option+w`, which closes a surface).

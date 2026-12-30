@@ -702,6 +702,16 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
 	saved := ""
+	// The archive names the branch that the worktree is on now, which the
+	// record learns only later.
+	archivedWorktree := bay.Worktree
+	if removes && bay.Worktree != nil && pathExists(bay.Path) {
+		if branch, err := e.Git.CurrentBranch(bay.Path); err == nil {
+			now := *bay.Worktree
+			now.Branch = branch
+			archivedWorktree = &now
+		}
+	}
 	if removes {
 		// What the worktree holds is saved, so that the bay can be brought
 		// back. Without a save only force removes it.
@@ -771,7 +781,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
-	bay.Saved = saved
+	bay.Saved, bay.Worktree = saved, archivedWorktree
 	e.archive(dockName, bay, fresh)
 
 	// Remove from manifest atomically in case another command updated the dock.
@@ -786,7 +796,14 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if now := dock.FindBayByID(bayID); now != nil {
 			windowIDs, owner = windowIDsForBay(now), bayOwner(dock, now)
 		}
-		return dock.RemoveBay(bayID)
+		if err := dock.RemoveBay(bayID); err != nil {
+			return err
+		}
+		// Undo-close can open the bay again.
+		if saved != "" || bay.Type == manifest.BayTypeExternal {
+			dock.PushClosedEntry(manifest.ClosedEntry{ClosedAt: time.Now().Unix(), Kind: manifest.ClosedKindBay, Bay: bayID, Saved: saved, Name: bay.Name})
+		}
+		return nil
 	}); err != nil {
 		return closeBayResult{}, err
 	}

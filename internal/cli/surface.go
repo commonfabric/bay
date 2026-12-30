@@ -286,6 +286,7 @@ func lastSurfaceCloseRefusal(eng *engine.Engine, dockName string, bay *manifest.
 
 func newSurfaceRestoreCmd() *cobra.Command {
 	var list bool
+	var bay string
 
 	cmd := &cobra.Command{
 		Use:   "restore",
@@ -305,11 +306,16 @@ surface in its parent bay.
 			if err != nil {
 				return err
 			}
+			if bay != "" {
+				return runBayRestore(eng, bay)
+			}
 			return runSurfaceRestore(eng, list)
 		},
 	}
 
+	cmd.Flags().StringVar(&bay, "bay", "", "open this closed bay again: its ID, or <dock>:<ID>")
 	cmd.Flags().BoolVar(&list, "list", false, "show the undo-close queue without restoring")
+	cmd.MarkFlagsMutuallyExclusive("bay", "list")
 
 	return cmd
 }
@@ -348,7 +354,10 @@ func runSurfaceRestore(eng *engine.Engine, list bool) error {
 		return printClosedQueue(eng, dockName)
 	}
 
-	_, restoreErr := eng.SurfaceRestore(dockName)
+	entry, restoreErr := eng.SurfaceRestore(dockName)
+	if entry != nil && entry.Kind == manifest.ClosedKindBay {
+		return bayRestored(eng, dockName, entry.Bay, restoreErr)
+	}
 	switch {
 	case restoreErr == nil:
 		// No success toast: the restored pane appearing is the user-visible
@@ -364,6 +373,42 @@ func runSurfaceRestore(eng *engine.Engine, list bool) error {
 	default:
 		return restoreErr
 	}
+}
+
+// runBayRestore handles 'bay restore --bay': it opens a closed bay again,
+// named by its ID, or by its dock and ID.
+func runBayRestore(eng *engine.Engine, ref string) error {
+	dockName, bayID, ok := strings.Cut(strings.Replace(ref, "/", ":", 1), ":")
+	if !ok {
+		bayID = ref
+		var err error
+		if dockName, err = resolveCurrentDock(eng); err != nil {
+			return err
+		}
+	}
+	bay, err := eng.BayRestore(dockName, bayID)
+	if bay == nil {
+		return err
+	}
+	return bayRestored(eng, dockName, bayID, err)
+}
+
+// bayRestored puts a bay that was opened again back on its docket item, and
+// says what of it is missing.
+func bayRestored(eng *engine.Engine, dockName, bayID string, missing error) error {
+	if bay, err := eng.BayShow(dockName, bayID); err == nil && bay.Item != "" && usesOwnState() {
+		args := []string{"site", bay.Item, "bay", dockName + "/" + bayID}
+		if bay.Role != "" {
+			args = append(args, "--role", bay.Role)
+		}
+		if out, err := boundedCommand(docketTimeout, "docket", args...); err != nil {
+			missing = errors.Join(missing, fmt.Errorf("%s:%s is not on its docket item %s: %s", dockName, bayID, bay.Item, strings.TrimSpace(string(out))))
+		}
+	}
+	if missing != nil {
+		_ = eng.Panes.MessageAsync(keyText(missing.Error()), 5000)
+	}
+	return missing
 }
 
 // notify sends a message via tmux display-message AND stderr, so the user
@@ -435,6 +480,8 @@ func printClosedQueue(eng *engine.Engine, dockName string) error {
 				extra = " cmd=" + engine.TruncateTabName(s.Command, 40)
 			}
 			fmt.Printf("%d. %s surface %s/%s (%s)%s\n", i+1, age, s.Bay, s.Name, s.Type, extra)
+		case manifest.ClosedKindBay:
+			fmt.Printf("%d. %s bay %s\n", i+1, age, e.Bay)
 		default:
 			fmt.Printf("%d. %s %s\n", i+1, age, e.Kind)
 		}

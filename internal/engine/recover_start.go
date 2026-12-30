@@ -112,6 +112,12 @@ func (e *Engine) listBeforeCarry(s *manifest.Surface) bool {
 // starts nothing, unless the list names another conversation in it. A conversation that works in another folder than
 // cwd that exists is resumed there. warn receives what is not resumed.
 func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pane, cwd string, m *manifest.Manifest, warn func(string)) (*Start, error) {
+	return e.startIn(dock, bay, s, pane, cwd, m, false, warn)
+}
+
+// startIn is startOf. With startNew, an agent pane starts a new conversation
+// and a shell pane starts nothing.
+func (e *Engine) startIn(dock string, bay *manifest.Bay, s *manifest.Surface, pane, cwd string, m *manifest.Manifest, startNew bool, warn func(string)) (*Start, error) {
 	if s.Type != manifest.SurfaceTypeAgent && s.Type != manifest.SurfaceTypeShell {
 		return nil, nil
 	}
@@ -123,7 +129,10 @@ func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pa
 	if bay.CarriedOnFrom(s, running) {
 		return nil, nil
 	}
-	target := e.targetOf(dock, bay, s, warn)
+	var target *resumeTarget
+	if !startNew {
+		target = e.targetOf(dock, bay, s, warn)
+	}
 	if s.Type == manifest.SurfaceTypeShell && target == nil {
 		return nil, nil
 	}
@@ -144,7 +153,7 @@ func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pa
 	if agentName == "" {
 		return nil, errors.New("missing agent configuration")
 	}
-	cmd, err := e.agentLine(dock, agentName, account, cwd, target, m)
+	cmd, err := e.agentLine(dock, agentName, account, cwd, target, startNew, m)
 	if err != nil {
 		return nil, err
 	}
@@ -164,8 +173,9 @@ func (e *Engine) startOf(dock string, bay *manifest.Bay, s *manifest.Surface, pa
 
 // agentLine returns the command line that starts agentName in dock under
 // account, in the folder cwd: resuming target, under target's login, or,
-// when target is nil, with the agent's resume_args.
-func (e *Engine) agentLine(dock, agentName, account, cwd string, target *resumeTarget, m *manifest.Manifest) (string, error) {
+// when target is nil, with the agent's resume_args, or with startNew as a new
+// conversation.
+func (e *Engine) agentLine(dock, agentName, account, cwd string, target *resumeTarget, startNew bool, m *manifest.Manifest) (string, error) {
 	agentArgs, launchArgs := e.resolvedAgentArgs(dock, agentName, m)
 	login := e.loginArgs(agentName, account, cwd)
 	if target != nil && target.login != "" {
@@ -188,7 +198,7 @@ func (e *Engine) agentLine(dock, agentName, account, cwd string, target *resumeT
 		agentArgs = append(agentArgs, conversationArgs(target.opened, cwd)...)
 	}
 	if target == nil {
-		cmd, err = e.buildAgentCommand(agentName, agentArgs, launchArgs, "", true)
+		cmd, err = e.buildAgentCommand(agentName, agentArgs, launchArgs, "", !startNew)
 	} else {
 		cmd, err = e.buildResumeCommand(agentName, agentArgs, running.ResumeArgs(target.program, target.id))
 	}
@@ -218,7 +228,7 @@ func (e *Engine) ResumeCommand(a *running.Agent) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return e.agentLine("", agentName, "", "", &resumeTarget{program: a.Program, login: a.Login, id: a.Conversation, folder: a.Folder}, m)
+	return e.agentLine("", agentName, "", "", &resumeTarget{program: a.Program, login: a.Login, id: a.Conversation, folder: a.Folder}, false, m)
 }
 
 // withLogin sets in env the variable that names program's login folder to

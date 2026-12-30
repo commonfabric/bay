@@ -876,7 +876,7 @@ func sameClosedEntry(a, b manifest.ClosedEntry) bool {
 		return false
 	}
 	if a.Surface == nil || b.Surface == nil {
-		return a.Surface == nil && b.Surface == nil
+		return a.Surface == nil && b.Surface == nil && a.Bay == b.Bay && a.Saved == b.Saved
 	}
 	return *a.Surface == *b.Surface
 }
@@ -934,6 +934,13 @@ func (e *Engine) SurfaceRestore(dockName string) (*manifest.ClosedEntry, error) 
 			return nil, err
 		}
 		return entry, nil
+	case manifest.ClosedKindBay:
+		bay, err := e.bayRestore(dockName, entry.Bay, entry)
+		if bay == nil {
+			return nil, err
+		}
+		// The bay is open, also when something in it is missing.
+		return entry, err
 	default:
 		// Unknown kind — drop it so we don't get stuck.
 		_ = e.dropClosedEntry(dockName, entry.ClosedAt)

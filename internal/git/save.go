@@ -199,7 +199,74 @@ func savingGitWith(path string, env []string, input string, args ...string) (str
 	cmd.Stderr = &problem
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %s: %w", args[0], strings.TrimSpace(problem.String()), err)
+		return "", fmt.Errorf("git %s: %s: %w", strings.Join(args[:min(2, len(args))], " "), strings.TrimSpace(problem.String()), err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// Restored says what RestoreWorktree did about the branch.
+type Restored struct {
+	OnBranch   bool // the branch is checked out
+	MadeBranch bool // the branch was gone and was made again
+}
+
+// RestoreWorktree makes the worktree path again from ref, which SaveWorktree
+// returned. HEAD is the commit that it was at, and the files that differed
+// from it are changes that are not staged, except that a file which git
+// ignores is staged, as it was. branch, when it is not empty, is checked out
+// if it is still at that commit and in no other worktree, and is made again
+// if it is gone. Otherwise HEAD is detached. When it fails, it leaves no
+// worktree.
+func (r *Real) RestoreWorktree(repoPath, path, ref, branch string) (Restored, error) {
+	if _, err := os.Lstat(path); err == nil {
+		return Restored{}, fmt.Errorf("%s exists", path)
+	}
+	head, err := savingGit(repoPath, nil, "rev-parse", "--verify", ref+"^1")
+	if err != nil {
+		return Restored{}, fmt.Errorf("the saved files %s are gone: %w", ref, errors.Join(ErrNoSave, err))
+	}
+	if err := checkOutSave(repoPath, path, ref, head); err != nil {
+		if _, statErr := os.Lstat(path); statErr == nil {
+			// A worktree that git was stopped in making is locked.
+			_, _ = savingGit(repoPath, nil, "worktree", "unlock", path)
+			if removeErr := r.RemoveWorktree(repoPath, path, true); removeErr != nil {
+				err = fmt.Errorf("%w; and %s was not removed: %w", err, path, removeErr)
+			}
+		}
+		return Restored{}, err
+	}
+	if branch == "" {
+		return Restored{}, nil
+	}
+	args := []string{"switch", "--quiet", branch}
+	at, err := savingGit(repoPath, nil, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	made := err != nil
+	if made {
+		args = []string{"switch", "--quiet", "--no-track", "-c", branch}
+	} else if at != head {
+		return Restored{}, nil
+	}
+	_, err = savingGit(path, nil, args...)
+	return Restored{OnBranch: err == nil, MadeBranch: made && err == nil}, nil
+}
+
+// ErrNoSave is in the error of a restore whose save is gone.
+var ErrNoSave = errors.New("no save")
+
+// checkOutSave makes the worktree path with the files of ref and with HEAD at
+// head.
+func checkOutSave(repoPath, path, ref, head string) error {
+	if _, err := savingGit(repoPath, nil, "worktree", "add", "--detach", path, ref); err != nil {
+		return err
+	}
+	if _, err := savingGit(path, nil, "reset", "--mixed", "--quiet", head); err != nil {
+		return err
+	}
+	// Only a file that was staged can be in the save and be ignored.
+	ignored, err := gitOutputRaw(path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+	if err != nil || ignored == "" {
+		return err
+	}
+	_, err = savingGitWith(path, nil, ignored, "--literal-pathspecs", "add", "--force", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul")
+	return err
 }

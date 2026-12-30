@@ -20,6 +20,9 @@ type Interface interface {
 	// keeps the commit in the repository repoPath for SavedFor. name is part
 	// of the ref.
 	SaveWorktree(repoPath, path, name string) (ref string, err error)
+	// RestoreWorktree makes the worktree path again from ref, a ref that
+	// SaveWorktree returned.
+	RestoreWorktree(repoPath, path, ref, branch string) (Restored, error)
 	// CheckoutDetach moves the worktree at path to a detached HEAD at ref
 	// (e.g. "origin/main"). It targets the ref directly, never a local
 	// branch, so it can return a worktree to a clean base without
