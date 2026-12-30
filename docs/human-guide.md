@@ -3114,9 +3114,12 @@ heartbeat is old but the version and binary match, status still reports
 `bay monitor start` that follows it starts a new monitor. A monitor that
 is stopping begins no further bay in a cleanup pass. It does not wait
 for the checks of a bay, which can ask the remote and GitHub; the next
-monitor makes them again. A close of a bay that has begun is finished
-first. It looks at the bay again just before the removal is recorded,
-and a stop seen there leaves the bay in place. When that takes
+monitor makes them again. A fetch left from those checks can clash with
+one of the next monitor, which then records an error as the reason the bay
+is kept; a later pass clears it. The monitor does wait for a close of a
+bay that has begun to run to its end, and for the reason a bay is kept to
+be written. The close looks at the bay again just before the removal is
+recorded, and a stop seen there leaves the bay in place. When that takes
 more than 10 seconds, `stop` reports that the monitor has not exited, and
 the monitor keeps `monitor.pid` until it does exit. Running
 `bay monitor stop` again ends it at once. A later cleanup pass finishes

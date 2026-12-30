@@ -2320,10 +2320,11 @@ whose bays the tmux server has.
 
 `bay monitor stop` returns once the monitor has exited, waiting up to 10
 seconds. A stopping monitor begins no further bay in a cleanup pass, and
-does not wait for the checks of a bay. A close that has begun is finished:
-it looks at the bay again just before recording its removal, and leaves the
+does not wait for the checks of a bay. It waits for a close that has begun
+to run to its end, and for the reason a bay is kept to be written. The close
+looks at the bay again just before recording its removal, and leaves the
 bay in place if a stop was asked for; a removal already recorded is
-finished. If the monitor is still running after
+carried out. If the monitor is still running after
 10 seconds, `stop` exits non-zero and `monitor.pid` stays; a second
 `bay monitor stop` ends the monitor at once. Only one monitor runs at a
 time. A running monitor holds a lock on `monitor.lock` in bay's data
