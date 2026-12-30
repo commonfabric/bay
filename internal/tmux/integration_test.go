@@ -1424,6 +1424,39 @@ func TestIntegration_ServerRunning(t *testing.T) {
 	}
 }
 
+// TestIntegration_ServerVariable pins that a variable is read from the
+// environment the server was started with, and not from the caller's.
+func TestIntegration_ServerVariable(t *testing.T) {
+	s := startTmux(t)
+	r := s.realImplementation(t)
+	if _, err := r.ServerVariable("BAY_TEST_VAR"); err == nil {
+		t.Error("no error before the server started")
+	}
+	t.Setenv("BAY_TEST_VAR", "/a folder=1")
+	s.newDetachedSession("test")
+	t.Setenv("BAY_TEST_VAR", "/another")
+	t.Setenv("BAY_TEST_LATER", "x")
+	s.mustCmd("set-environment", "-g", "-r", "BAY_TEST_REMOVED")
+	for name, want := range map[string]string{
+		"BAY_TEST_VAR": "/a folder=1", "BAY_TEST_LATER": "", "BAY_TEST_REMOVED": "",
+	} {
+		if got, err := r.ServerVariable(name); err != nil || got != want {
+			t.Errorf("ServerVariable(%s) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	socket, err := r.ServerSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, err := os.Stat(s.socketPath); err != nil || !os.SameFile(got, want) {
+		t.Errorf("ServerSocket = %s, want %s (%v)", socket, s.socketPath, err)
+	}
+}
+
 // TestIntegration_PaneCommand pins that a pane's foreground program is
 // read by its name, and that a missing pane is an error.
 func TestIntegration_PaneCommand(t *testing.T) {

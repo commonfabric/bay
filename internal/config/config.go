@@ -637,10 +637,16 @@ func DefaultConfigDir() string {
 
 // DefaultDataDir returns the default data directory.
 func DefaultDataDir() string {
-	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
-		return filepath.Join(xdg, "bay")
-	}
 	home, _ := os.UserHomeDir()
+	return DataDirIn(home, os.Getenv("XDG_DATA_HOME"))
+}
+
+// DataDirIn is the data directory in an environment with these values of
+// HOME and XDG_DATA_HOME.
+func DataDirIn(home, xdgDataHome string) string {
+	if xdgDataHome != "" {
+		return filepath.Join(xdgDataHome, "bay")
+	}
 	return filepath.Join(home, ".local", "share", "bay")
 }
 

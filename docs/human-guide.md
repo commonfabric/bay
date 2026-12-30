@@ -2910,6 +2910,28 @@ It also ends itself, and says so, in two other cases:
   at its next check, 3 seconds later by default. The log goes with the
   directory.
 
+A monitor does not watch a tmux server that has the bays of another data
+directory. Bay looks at the `HOME` and `XDG_DATA_HOME` that the tmux server
+was started with. When they lead to another data directory than the
+monitor's, and a dock recorded there has its session on that server,
+`bay monitor start` fails and says which directory it is, other commands
+start no monitor, and a monitor that already runs ends itself and says so
+in `monitor.log`. `bay doctor` also gives the reason. This keeps a trial
+with a private `HOME` from marking the windows of your real tmux. To give a
+trial a monitor, unset `TMUX`, set `TMUX_TMPDIR` to a private directory,
+and start the tmux server with the trial's `HOME` and `XDG_DATA_HOME`.
+
+The monitor of your account's own data directory, `~/.local/share/bay` in
+the home directory the user database has for you, is never refused. A test
+that ran without a private `TMUX_TMPDIR` after a restart can have started
+the tmux server that your bays then run on. For the same reason, a monitor
+of another data directory is also refused on your default tmux server
+while a dock of your own runs there, whatever that server was started with.
+
+While tmux or the other directory's record cannot be read, a running
+monitor checks nothing and goes on once they can be. `bay monitor status`,
+`bay doctor` and `monitor.log` say so and give the reason.
+
 While no monitor runs, the work it does in the background pauses:
 backups, merge detection, branch sync and the scheduled cleanup of closed
 items' bays. It goes on when the next bay command starts the monitor.
