@@ -1263,7 +1263,9 @@ and keeps what it found in `docket-activity.json` in bay's data folder.
 #### `bay docket new "<what the work is>" [--under ITEM] [--name NAME] [--start | --idea] [--ongoing] [--repo NAME] [--agent NAME] [--account NAME]`
 
 Create a docket item. The text's first line becomes the title, the whole
-text the Purpose, and its first words the name. The first line of the output
+text the Purpose, and the title's first words the name. A line of the text
+that is a heading of the record, such as `## State`, is stored and shown with
+a backslash before it. The first line of the output
 is the item's name. Without a flag the item is front work with no session.
 
 - `--under ITEM`: the place in the tree. An empty value is the top. The

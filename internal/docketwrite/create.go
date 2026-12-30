@@ -262,8 +262,7 @@ func (s store) writeItem(item map[string]any) error {
 // lineEnds are the characters at which docket ends a line of a record.
 const lineEnds = "\n\r\v\f\x1c\x1d\x1e\u0085\u2028\u2029"
 
-// headingRe matches the start of a line that begins a section of a record.
-var headingRe = regexp.MustCompile("(^|[" + lineEnds + "])## ")
+var lineRe = regexp.MustCompile("[^" + lineEnds + "]+")
 
 // titleOf is the title of an item made from text: its first line.
 func titleOf(text string) string {
@@ -274,14 +273,19 @@ func titleOf(text string) string {
 }
 
 // record is the text of a new item's record. A line of the purpose that
-// would begin a section gets a backslash before it, which Markdown does not
-// show.
+// would begin a section gets a backslash before it, and docket and bay show
+// the line with that backslash.
 func record(title, purpose string) string {
 	parts := []string{"# " + title, ""}
 	for _, section := range []string{"Purpose", "State", "History", "Handoff"} {
 		text := ""
 		if section == "Purpose" {
-			text = headingRe.ReplaceAllString(purpose, `$1\## `)
+			text = lineRe.ReplaceAllStringFunc(purpose, func(line string) string {
+				if docket.SectionOf(line) != "" {
+					return `\` + line
+				}
+				return line
+			})
 		}
 		parts = append(parts, "## "+section, "", text, "")
 	}

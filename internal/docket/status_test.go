@@ -2006,3 +2006,16 @@ func TestStatusPageReadsTheRecordInTheItemsFolder(t *testing.T) {
 		t.Errorf("the page does not show the State:\n%s", text)
 	}
 }
+
+func TestOnlyTheRecordsOwnHeadingsEndASection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.md")
+	text := "# T\n\n## Purpose\n\nFind\n## Detail\nitems\n\\## State\nfast\n\n## State \n\nDone.\n"
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for title, want := range map[string]string{"Purpose": "Find\n## Detail\nitems\n\\## State\nfast", "State": "Done.", "History": ""} {
+		if got, err := recordSection(path, title); err != nil || got != want {
+			t.Errorf("%s = %q, %v; want %q", title, got, err, want)
+		}
+	}
+}
