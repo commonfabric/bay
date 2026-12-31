@@ -2,6 +2,7 @@ package picker
 
 import (
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +33,70 @@ func TestReadTextJoinsACharacterReadInParts(t *testing.T) {
 func TestReadTextGivesEscapeAlone(t *testing.T) {
 	if got := NewKeyReader(strings.NewReader("\x1b")).ReadText(); got != KeyEscape {
 		t.Errorf("got %d", got)
+	}
+}
+
+// readPiped returns the keys of what is typed, read from a pipe.
+func readPiped(t *testing.T, typed string) (keys []int) {
+	t.Helper()
+	in, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	if _, err := io.WriteString(w, typed); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	for r := NewKeyReader(in); ; {
+		key := r.ReadText()
+		if key == KeyEOF {
+			return keys
+		}
+		keys = append(keys, key)
+	}
+}
+
+func TestReadTextEndsAPasteOfAnyLength(t *testing.T) {
+	for n := 240; n < 520; n++ {
+		keys := readPiped(t, "\x1b[200~"+strings.Repeat("a", n)+"\x1b[201~b")
+		if len(keys) != n+3 || keys[0] != KeyPasteStart || keys[n] != 'a' || keys[n+1] != KeyPasteEnd || keys[n+2] != 'b' {
+			t.Errorf("%d pasted characters gave %d keys, the last %v", n, len(keys), keys[max(len(keys)-8, 0):])
+		}
+	}
+}
+
+func TestReadTextJoinsAKeyReadInParts(t *testing.T) {
+	for n := 250; n < 260; n++ {
+		keys := readPiped(t, strings.Repeat("a", n)+"\x1b[Zb")
+		if len(keys) != n+2 || keys[n] != KeyShiftTab || keys[n+1] != 'b' {
+			t.Errorf("after %d characters: %v", n, keys[n-1:])
+		}
+	}
+}
+
+func TestReadTextIgnoresControlBytesInAPaste(t *testing.T) {
+	const pasted = "a\x1b\x03b\x1b[31mc\x1bod\r\ne\n\nf\x1b["
+	want := []int{KeyPasteStart, 'a', 'b', '[', '3', '1', 'm', 'c', 'o', 'd', KeyEnter, 'e', KeyEnter, KeyEnter, 'f', '[', KeyPasteEnd, 'g', KeyEscape}
+	keys := slices.DeleteFunc(readPiped(t, "\x1b[200~"+pasted+"\x1b[201~g\x1b"), func(key int) bool { return key == KeyUnknown })
+	if !slices.Equal(keys, want) {
+		t.Errorf("got  %v\nwant %v", keys, want)
+	}
+}
+
+func TestReadTextGivesAKeyPressedInAPasteWithNoEnd(t *testing.T) {
+	for typed, want := range map[string]int{"\x1b": KeyEscape, "\x03": KeyCtrlC} {
+		in, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		defer w.Close()
+		io.WriteString(w, "\x1b[200~a"+typed)
+		r := NewKeyReader(in)
+		if got := []int{r.ReadText(), r.ReadText(), r.ReadText()}; got[2] != want {
+			t.Errorf("%q gave %v", typed, got)
+		}
 	}
 }
 

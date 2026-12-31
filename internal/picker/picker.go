@@ -180,6 +180,9 @@ type KeyReader = keyReader
 type keyReader struct {
 	in  io.Reader
 	buf []byte // unprocessed bytes from previous read
+
+	pasting  bool // ReadText is between KeyPasteStart and KeyPasteEnd
+	returned bool // the last byte of the paste was a carriage return
 }
 
 // NewKeyReader returns a KeyReader that reads from in. Callers that need
