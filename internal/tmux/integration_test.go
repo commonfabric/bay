@@ -665,7 +665,7 @@ func TestIntegration_PanesOpenInTheFolderGiven(t *testing.T) {
 			return id, r.RespawnPane(id, dir, "", nil)
 		},
 	}
-	for _, name := range []string{"a#S", "b##S", "c#{session_name}", "d#(true)", "e#[x]", "f##[x]", "g###[x]", "h#,#}", "i 100% %H", "it's", "end#"} {
+	for _, name := range []string{"a#S", "b##S", "c#{session_name}", "d#(true)", "e#[x]", "f##[x]", "g###[x]", "h#,#}", "i 100% %H", "it's", "end#", "j;", "k;;", `l\;`, "m#;"} {
 		dir := filepath.Join(parent, name)
 		if err := os.Mkdir(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -690,6 +690,52 @@ func TestIntegration_PanesOpenInTheFolderGiven(t *testing.T) {
 			s.mustCmd("kill-pane", "-t", pane)
 		}
 	}
+}
+
+// TestIntegration_TextThatEndsInASemicolon gives tmux names, option values,
+// keys and commands whose last character is ";".
+func TestIntegration_TextThatEndsInASemicolon(t *testing.T) {
+	s, winID, _ := setupSession(t)
+	s.mustCmd("set-option", "-t", "test", SessionIDOption, "id-1")
+	r := s.realImplementation(t)
+	owner := Owner{Session: "test", ID: "id-1"}
+	name := func() string { return s.mustCmd("display-message", "-p", "-t", winID, "#{window_name}") }
+	for _, text := range []string{"a;", "b;;"} {
+		if err := r.RenameWindow(winID, text); err != nil || name() != text {
+			t.Errorf("rename to %q: name %q, %v", text, name(), err)
+		}
+		if ok, err := r.RenameWindowOf(owner, winID, "of "+text); !ok || err != nil || name() != "of "+text {
+			t.Errorf("owned rename to %q: name %q, %v, %v", "of "+text, name(), ok, err)
+		}
+	}
+	for _, text := range []string{"a;", "b;;", `c\;`} {
+		if err := r.SetWindowOption(winID, "@text", text); err != nil {
+			t.Error(err)
+		}
+		if got, err := r.GetWindowOption(winID, "@text"); err != nil || got != text {
+			t.Errorf("option %q: %q, %v", text, got, err)
+		}
+	}
+
+	pane := s.mustCmd("new-window", "-d", "-t", "test", "-P", "-F", "#{pane_id}", "exec sleep 60")
+	shows := func(want string) {
+		t.Helper()
+		got := ""
+		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(got, want) && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			got = s.mustCmd("capture-pane", "-p", "-t", pane)
+		}
+		if !strings.Contains(got, want) {
+			t.Errorf("the pane shows %q, want %q", got, want)
+		}
+	}
+	if err := r.RespawnPane(pane, "/", `echo "$TEXT"; exec cat;`, []string{"TEXT=set;"}); err != nil {
+		t.Fatal(err)
+	}
+	shows("set;")
+	if err := r.SendKeys(pane, "typed;"); err != nil {
+		t.Fatal(err)
+	}
+	shows("typed;")
 }
 
 // TestIntegration_PaneStateWhenServerIsGone pins the difference between a

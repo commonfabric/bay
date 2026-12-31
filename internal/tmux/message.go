@@ -153,12 +153,12 @@ func MessageArgs(draws bool, text string, opts ...string) []string {
 
 // ShowMessage shows a person a message, as MessageArgs describes it, and
 // keeps the panes drawn meanwhile. A tmux that refuses to do that is given
-// the message without it.
+// the message without it. run is given a line as CommandLine writes it.
 func ShowMessage(run func(args ...string) (string, error), text string, opts ...string) error {
-	if _, err := run(MessageArgs(true, text, opts...)...); err == nil {
+	if _, err := run(CommandLine(MessageArgs(true, text, opts...))...); err == nil {
 		return nil
 	}
-	_, err := run(MessageArgs(false, text, opts...)...)
+	_, err := run(CommandLine(MessageArgs(false, text, opts...))...)
 	return err
 }
 
@@ -170,7 +170,7 @@ func showMessageAsync(text string, opts ...string) error {
 		return fmt.Errorf("open %s: %w", os.DevNull, err)
 	}
 	defer devNull.Close()
-	script := "tmux " + shellWords(MessageArgs(true, text, opts...)) + " || exec tmux " + shellWords(MessageArgs(false, text, opts...))
+	script := "tmux " + shellWords(CommandLine(MessageArgs(true, text, opts...))) + " || exec tmux " + shellWords(CommandLine(MessageArgs(false, text, opts...)))
 	cmd := exec.Command("sh", "-c", script)
 	cmd.Stdin = devNull
 	cmd.Stdout = devNull

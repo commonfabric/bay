@@ -27,7 +27,7 @@ func OnScreenPanes() map[string]bool {
 // Attach attaches this process's terminal to target, and returns when the
 // client detaches.
 func Attach(target string) error {
-	attach := exec.Command("tmux", "attach-session", "-t", target)
+	attach := exec.Command("tmux", CommandLine([]string{"attach-session", "-t", target})...)
 	attach.Stdin, attach.Stdout, attach.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return attach.Run()
 }
