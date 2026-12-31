@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestEachBayRowHasItsOwnMarkAndTheQuestionsItAsked(t *testing.T) {
+func TestAnItemsRowCountsTheQuestionsOfItsBays(t *testing.T) {
 	items := tree()
 	sidebar := items["sidebar"]
 	sidebar.Questions = []Question{{}, {Bay: "loom/b19"}, {Kind: KindTrial, Bay: "loom/b19"}}
@@ -18,22 +18,15 @@ func TestEachBayRowHasItsOwnMarkAndTheQuestionsItAsked(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		// The item's row counts every question and trial of the item.
-		"sidebar":          "▶ sidebar ?2 " + TrialMark,
-		"sidebar bay/b8":   "↳ ● bay/b8",
-		"sidebar loom/b19": "↳ ▶ loom/b19 ?1 " + TrialMark,
+		"sidebar": "▶ sidebar ?2 " + TrialMark,
 	} {
 		if drawn[name] != want {
 			t.Errorf("row %s drawn as %q, want %q", name, drawn[name], want)
 		}
 	}
-	for _, r := range s.Rows() {
-		if r.Bay != "" && r.Waiting != (r.Bay == "loom/b19") {
-			t.Errorf("bay row %s: Waiting = %v", r.Bay, r.Waiting)
-		}
-	}
 }
 
-func TestABayRowMarksFollowTheBaysOwnState(t *testing.T) {
+func TestABaysMarkFollowsItsOwnState(t *testing.T) {
 	item := Item{Name: "x", Status: "open", Sites: []Site{{"bay", "d/b1"}}}
 	for state, want := range map[string]Mark{
 		"":         MarkIdle,
@@ -63,13 +56,6 @@ func TestABayRowMarksFollowTheBaysOwnState(t *testing.T) {
 	busy = Facts{States: map[string]string{"d/b1": "judging"}, Busy: map[string]bool{"d/b1": true}}
 	if got := StandBay(item, "d/b1", busy); got.Mark != MarkNeedsYou {
 		t.Errorf("a busy agent that is judging: mark %v", got.Mark)
-	}
-}
-
-func TestABayRowOfAClosedItemShowsNoMark(t *testing.T) {
-	r := Row{Name: "x d/b1", Bay: "d/b1", Label: "primary", Depth: 1}
-	if got := strings.TrimSpace(Line{Spans: rowSpans(r)}.String()); got != "↳ primary" {
-		t.Errorf("drawn as %q", got)
 	}
 }
 

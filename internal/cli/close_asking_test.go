@@ -198,15 +198,13 @@ func TestBayCloseAsksOnlyAtATerminal(t *testing.T) {
 	}
 }
 
-func TestCloseShown(t *testing.T) {
+func TestAnApprovedCloseClosesOnlyWhatWasShown(t *testing.T) {
 	eng, g, bay := askingEngine(t)
 	g.SetLeftBehind(bay.Path, []string{"abc1234"}, nil)
-	b := docket.BayClose{Ref: "labs/" + bay.ID, Snapshot: "other"}
-	if _, err := closeShown(eng, b); err == nil || len(g.RemovedWorktrees()) != 0 {
+	if err := eng.BayCloseApproved("labs", bay.ID, "other"); err == nil || len(g.RemovedWorktrees()) != 0 {
 		t.Error("closed though it is not what was shown", err)
 	}
-	b.Snapshot = inspectBay(eng, b.Ref).Snapshot
-	if _, err := closeShown(eng, b); err != nil || len(g.RemovedWorktrees()) != 1 {
+	if err := eng.BayCloseApproved("labs", bay.ID, inspectBay(eng, "labs/"+bay.ID).Snapshot); err != nil || len(g.RemovedWorktrees()) != 1 {
 		t.Error(err)
 	}
 }
@@ -271,15 +269,6 @@ func TestAFailedCheckIsNotAskedAbout(t *testing.T) {
 		if found.Found == nil || found.Found.Kind != manifest.BlockError || found.Snapshot != "" {
 			t.Errorf("%s: %+v", what, found)
 		}
-		s := docket.NewSidebar(map[string]docket.Item{"a": {Name: "a", Kind: "goal", Status: "open", Level: "front"}})
-		s.AskBayClose(docket.BayClose{Item: "a", Ref: ref}, found)
-		if !s.Idle() || !strings.Contains(s.Notice(), "could not be checked") {
-			t.Errorf("%s: x asks; notice %q", what, s.Notice())
-		}
-		s.AskBayClose(docket.BayClose{Item: "a", Ref: ref, Force: true}, found)
-		if !s.Idle() || !strings.Contains(s.Notice(), "in a terminal, run: bay close "+bay.ID+" --dock labs") {
-			t.Errorf("%s: X asks; notice %q", what, s.Notice())
-		}
 		if err := eng.BayCloseApproved("labs", bay.ID, found.Snapshot); err == nil {
 			t.Errorf("%s: an empty agreement closes", what)
 		}
@@ -325,36 +314,6 @@ func TestNoTerminalIsNotAsked(t *testing.T) {
 	os.Stdin = null
 	if stdinIsTTY() {
 		t.Error("/dev/null counts as a terminal")
-	}
-}
-
-// The view says which folder a forced close left.
-// X on a bay whose content was not named closes it as x does, unforced.
-func TestXWithoutWhatWasShownIsNotForced(t *testing.T) {
-	old := selfProgram
-	t.Cleanup(func() { selfProgram = old })
-	dir := t.TempDir()
-	program, args := filepath.Join(dir, "bay"), filepath.Join(dir, "args")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\necho \"$@\" > '"+args+"'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	selfProgram = func() (string, error) { return program, nil }
-	if note, err := closeBay(docket.BayClose{Ref: "labs/b1001", Force: true}); err != nil || note != "labs/b1001 is closed" {
-		t.Errorf("%q %v", note, err)
-	}
-	if got, _ := os.ReadFile(args); string(got) != "close b1001 --dock labs\n" {
-		t.Errorf("%q", got)
-	}
-}
-
-// X on a bay whose loss was shown compares it again, as x does.
-func TestXClosesOnlyWhatWasShown(t *testing.T) {
-	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
-		t.Setenv(name, t.TempDir())
-	}
-	_, err := closeBay(docket.BayClose{Ref: "labs/b1001", Force: true, Snapshot: "shown"})
-	if err == nil || !strings.Contains(err.Error(), "labs/b1001 is left: ") {
-		t.Errorf("%v", err)
 	}
 }
 
@@ -438,7 +397,7 @@ func TestAQuestionThatDoesNotFitIsNotAsked(t *testing.T) {
 	// The question takes four rows: a heading, the loss, the question, and
 	// a row kept free.
 	err := closeAsking(eng, "labs", bay.ID, slowReader{func() { read++ }}, &out, 3, 80)
-	if err == nil || !strings.Contains(err.Error(), "In a terminal, run: bay close "+bay.ID+" --dock labs") || read > 0 || out.Len() > 0 {
+	if err == nil || !strings.Contains(err.Error(), "In a terminal, run: bay close "+bay.ID+" --dock labs") || read > 0 || strings.Contains(out.String(), "[y/N]") {
 		t.Errorf("%v, read %d, %q", err, read, out.String())
 	}
 	// Each line of 81 columns takes two rows of 80.

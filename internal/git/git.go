@@ -7,6 +7,9 @@ type Interface interface {
 	Clone(url string, destPath string) error
 	IsGitRepo(path string) bool
 	RepoRoot(path string) (string, error)
+	// TopLevelNames lists the files and folders at the top of the
+	// repository's tree, at HEAD.
+	TopLevelNames(repoPath string) ([]string, error)
 
 	// Worktree operations
 	// CreateWorktree creates a git worktree. If branch is empty the
@@ -17,9 +20,12 @@ type Interface interface {
 	RemoveWorktree(repoPath string, worktreePath string, force bool) error
 	// SaveWorktree records the files of the worktree at path, the ones git
 	// ignores apart, as a commit on top of its HEAD, and returns the ref that
-	// keeps the commit in the repository repoPath for SavedFor. name is part
-	// of the ref.
+	// keeps the commit for SavedFor. The ref is one of the repository
+	// repoPath, whose worktree path is. name is part of the ref.
 	SaveWorktree(repoPath, path, name string) (ref string, err error)
+	// RestoreWorktree makes the worktree path again from ref, a ref that
+	// SaveWorktree returned.
+	RestoreWorktree(repoPath, path, ref, branch string) (Restored, error)
 	// CheckoutDetach moves the worktree at path to a detached HEAD at ref
 	// (e.g. "origin/main"). It targets the ref directly, never a local
 	// branch, so it can return a worktree to a clean base without

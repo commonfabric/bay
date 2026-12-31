@@ -162,14 +162,12 @@ func TestARowDrawsOneMarkAndWhatNeedsThePersonAfterItsName(t *testing.T) {
 	s.SetStates(map[string]string{"loom/b3": "pr", "bay/b8": "building", "loom/b19": "trying"})
 	got := drawn(s)
 	for name, want := range map[string]string{
-		"restart":          "  ▶ restart ?2 ✋! +1",
-		"images":           "  ✓ images",
-		"sidebar":          "  ▶ sidebar +3",
-		"sidebar bay/b8":   "    ↳ ● bay/b8",
-		"sidebar loom/b19": "    ↳ ▶ loom/b19",
-		"people":           "⌄ people ▶1!",
-		"tooling":          "⌄ tooling ▶1",
-		DeskRow:            "◆ the desk ▶2!",
+		"restart": "  ▶ restart ?2 ✋! +1",
+		"images":  "  ✓ images",
+		"sidebar": "  ▶ sidebar +3",
+		"people":  "⌄ people ▶1!",
+		"tooling": "⌄ tooling ▶1",
+		DeskRow:   "◆ the desk ▶2!",
 	} {
 		if got[name] != want {
 			t.Errorf("row %s drawn as %q, want %q", name, got[name], want)
@@ -424,14 +422,13 @@ func TestAStatusPageAsksTheListToGoToAnItemsWindow(t *testing.T) {
 			t.Errorf("%s: %v", key, a)
 		}
 	}
-	// sidebar has two bays, so its window is on the row of its first bay.
-	if a := s.Key("enter"); a != Window || s.Current().Name != "sidebar bay/b8" {
+	if a := s.Key("enter"); a != Window || s.Current().Name != "sidebar" {
 		t.Errorf("enter: %v on %s", a, s.Current().Name)
 	}
 	for _, key := range []string{"f12", "@", "n", "o"} {
 		s.Key(key)
 	}
-	if a := s.Key("enter"); a != None || s.Current().Name != "sidebar bay/b8" || s.Notice() == "" {
+	if a := s.Key("enter"); a != None || s.Current().Name != "sidebar" || s.Notice() == "" {
 		t.Errorf("an unknown item: %v on %s, notice %q", a, s.Current().Name, s.Notice())
 	}
 	// s switches the right side between status pages and windows.
@@ -1397,9 +1394,9 @@ func TestMinusGoesToTheRowsParentAndTwoQuotesGoBack(t *testing.T) {
 			}
 		}
 	}
-	// From a bay's row to its item, to its area, to the desk.
-	to("sidebar loom/b19")
-	for _, want := range []string{"sidebar", "tooling", DeskRow} {
+	// From an item to its area, to the desk.
+	to("sidebar")
+	for _, want := range []string{"tooling", DeskRow} {
 		if a := s.Key("-"); a != Show || s.Current().Name != want {
 			t.Errorf("-: %v on %s, want %s", a, s.Current().Name, want)
 		}
@@ -1498,11 +1495,8 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 	if a := s.Key(","); a != None || s.Notice() != "no earlier jump" {
 		t.Errorf("comma with no jump: %v %q", a, s.Notice())
 	}
-	for at() != "sidebar loom/b19" {
-		s.Key("j")
-	}
-	// Three jumps: to the item, to its area, to the desk.
-	s.Key("-")
+	place(t, s, "sidebar")
+	// Two jumps: to the item's area and to the desk.
 	s.Key("-")
 	s.Key("-")
 	if !s.Current().Desk {
@@ -1510,11 +1504,9 @@ func TestCtrlOAndTabWalkBackAndForwardThroughTheJumps(t *testing.T) {
 	}
 	walk(",", "tooling")
 	walk(",", "sidebar")
-	walk(",", "sidebar loom/b19")
-	if a := s.Key(","); a != None || s.Notice() != "no earlier jump" || at() != "sidebar loom/b19" {
+	if a := s.Key(","); a != None || s.Notice() != "no earlier jump" || at() != "sidebar" {
 		t.Errorf("comma at the oldest: %v %q on %s", a, s.Notice(), at())
 	}
-	walk(".", "sidebar")
 	walk(".", "tooling")
 	walk(".", DeskRow)
 	if a := s.Key("."); a != None || s.Notice() != "no later jump" {
@@ -1603,21 +1595,6 @@ func TestAPromptThatWaitsForAKeyAlwaysShowsTheKeysItAccepts(t *testing.T) {
 		{"m", func(s *Sidebar) { to(s, "restart"); s.Key("m") }, "a-z marks  esc cancels"},
 		{"'", func(s *Sidebar) { s.Key("'") }, "a-z goes  ' back  esc cancels"},
 		{"x on an item", func(s *Sidebar) { to(s, "restart"); s.Key("x") }, "f finished  d dropped  esc cancels"},
-		{"x on a bay", func(s *Sidebar) {
-			to(s, "a-goal-with-a-rather-long-name loom/b77")
-			s.Key("x")
-			s.AskBayClose(s.BayAsked(), FinishBay{})
-		}, "y closes it  esc cancels"},
-		{"X on a bay", func(s *Sidebar) {
-			to(s, "a-goal-with-a-rather-long-name loom/b77")
-			s.Key("X")
-			s.AskBayClose(s.BayAsked(), FinishBay{})
-		}, "y loses changes  esc cancels"},
-		{"x on a bay that is gone", func(s *Sidebar) {
-			s.SetMissing(map[string]bool{"loom/b77": true})
-			to(s, "a-goal-with-a-rather-long-name loom/b77")
-			s.Key("x")
-		}, "y takes it off  esc cancels"},
 	}
 	for _, p := range prompts {
 		for _, width := range []int{CollapsedBelow, 36, 48} {

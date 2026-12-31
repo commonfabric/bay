@@ -52,8 +52,8 @@ const PastList = "#{?#{==:#{client_session}," + ViewSession + "}," +
 	"#{W:#{P:#{?#{&&:#{pane_at_left},#{!=:#{window_zoomed_flag},1}},#{R: ,#{pane_width}} ,}}},}},}"
 
 // FormatText returns text that tmux draws as it is where it reads a
-// format, such as a popup's title or the output of a status line's #()
-// command. tmux reads # there as the start of a
+// format, such as a popup's title, the name given to a window or the output
+// of a status line's #() command. tmux reads # there as the start of a
 // format. Where it draws the text, it halves a run of # twice, rounding
 // up, except a run directly before [, which it halves once. A run of #
 // is written four times as long, or twice as long before [. tmux shows
@@ -84,6 +84,33 @@ func FormatText(text string) string {
 		default:
 			b.WriteRune(r)
 		}
+	}
+	return b.String()
+}
+
+// DrawnText returns what tmux draws for a stored text, such as a window's
+// name, that it reads for styles but not for formats. It halves each run of
+// #, rounding up. A run directly before [ is halved rounding down, and when
+// it is odd its last # starts a style, which is left out. For a window named
+// with FormatText(name) it gives name.
+func DrawnText(stored string) string {
+	var b strings.Builder
+	for stored != "" {
+		start := strings.IndexByte(stored, '#')
+		if start < 0 {
+			b.WriteString(stored)
+			break
+		}
+		b.WriteString(stored[:start])
+		rest := strings.TrimLeft(stored[start:], "#")
+		n := len(stored) - start - len(rest)
+		if !strings.HasPrefix(rest, "[") {
+			n++
+		} else if n%2 == 1 {
+			_, rest, _ = strings.Cut(rest, "]")
+		}
+		b.WriteString(strings.Repeat("#", n/2))
+		stored = rest
 	}
 	return b.String()
 }

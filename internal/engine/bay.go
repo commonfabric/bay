@@ -136,15 +136,16 @@ func (e *Engine) BayNew(opts BayNewOptions) (*manifest.Bay, error) {
 		if err := os.MkdirAll(wtDir, 0o755); err != nil {
 			return nil, fmt.Errorf("creating worktree dir: %w", err)
 		}
-		// The worktree dir is named by the bay's number and independent
-		// of the bay name. The name can be renamed or auto-updated as
-		// work pivots, but the on-disk directory stays stable.
-		if bayID, err = e.reserveBayID(); err != nil {
+		// The folder is named after the item, or by the bay's number when
+		// it has none. It keeps its name when the item is renamed or the
+		// bay moves to another item.
+		repoPath := config.ExpandPath(dock.Path)
+		item, taken := e.folderNamesOf(repoPath, opts.Item)
+		var folder string
+		if bayID, folder, err = e.reserveBay(wtDir, item, taken); err != nil {
 			return nil, err
 		}
-		bayPath = filepath.Join(wtDir, bayID)
-
-		repoPath := config.ExpandPath(dock.Path)
+		bayPath = filepath.Join(wtDir, folder)
 
 		// Only fetch when --branch is used so the common case (no branch)
 		// stays fast. The detached worktree uses origin/<default> which
@@ -478,6 +479,8 @@ type removal struct {
 	// confirm compares with what they were shown, so that nothing else is
 	// checked.
 	agreed, losesFiles bool
+	// noUndo keeps the bay out of the undo-close queue.
+	noUndo bool
 	// gone says that the worktree was removed before.
 	gone bool
 	// killFirst kills the windows of a bay that is not the home bay before
@@ -701,7 +704,17 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 	// Remove worktree from disk. This is destructive of the worktree
 	// directory (and may invalidate the shell's CWD), but does not
 	// kill bay's process.
-	saved := ""
+	saved, folderLeft := "", false
+	// The archive names the branch that the worktree is on now, which the
+	// record learns only later.
+	archivedWorktree := bay.Worktree
+	if removes && bay.Worktree != nil && pathExists(bay.Path) {
+		if branch, err := e.Git.CurrentBranch(bay.Path); err == nil {
+			now := *bay.Worktree
+			now.Branch = branch
+			archivedWorktree = &now
+		}
+	}
 	if removes {
 		// What the worktree holds is saved, so that the bay can be brought
 		// back. Without a save only force removes it.
@@ -728,7 +741,8 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 			if !force {
 				return closeBayResult{}, fmt.Errorf("removing worktree: %w", err)
 			}
-			if _, statErr := os.Lstat(bay.Path); !errors.Is(statErr, fs.ErrNotExist) && e.FolderLeft != nil {
+			_, statErr := os.Lstat(bay.Path)
+			if folderLeft = !errors.Is(statErr, fs.ErrNotExist); folderLeft && e.FolderLeft != nil {
 				e.FolderLeft(dockName, bayID, bay.Path, err)
 			}
 		}
@@ -771,7 +785,7 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		}
 	}
 
-	bay.Saved = saved
+	bay.Saved, bay.Worktree = saved, archivedWorktree
 	e.archive(dockName, bay, fresh)
 
 	// Remove from manifest atomically in case another command updated the dock.
@@ -786,7 +800,14 @@ func (e *Engine) removeBayState(dockName, bayID string, force bool, additionalCl
 		if now := dock.FindBayByID(bayID); now != nil {
 			windowIDs, owner = windowIDsForBay(now), bayOwner(dock, now)
 		}
-		return dock.RemoveBay(bayID)
+		if err := dock.RemoveBay(bayID); err != nil {
+			return err
+		}
+		// Undo-close can open the bay again, unless a folder is in the way.
+		if !how.noUndo && !folderLeft && (saved != "" || bay.Type == manifest.BayTypeExternal) {
+			dock.PushClosedEntry(manifest.ClosedEntry{ClosedAt: time.Now().Unix(), Kind: manifest.ClosedKindBay, Bay: bayID, Saved: saved, Name: bay.Name})
+		}
+		return nil
 	}); err != nil {
 		return closeBayResult{}, err
 	}
@@ -1766,9 +1787,9 @@ func (e *Engine) ResolveByWindowID(tmuxWindowID string) (dockName, bayID string,
 	return "", "", nil, fmt.Errorf("no bay found for tmux window %s", tmuxWindowID)
 }
 
-// BayDirTag returns the path-derived display tag for a bay.
-// For worktree bays this is usually the stable worktree directory
-// basename (b1001, b1002, ...; legacy bays may still be w<N>).
+// BayDirTag returns the display tag for a bay. For a worktree bay it is the
+// bay's ID (b1001, b1002, ...; legacy bays may still be w<N>), and for an
+// external bay the name of its folder.
 func BayDirTag(bay *manifest.Bay) string {
 	if bay == nil || bay.Path == "" {
 		return ""
@@ -1780,6 +1801,10 @@ func BayDirTag(bay *manifest.Bay) string {
 	}
 	// A folder named like another bay's ID does not label this bay.
 	if manifest.IsBayID(base) && bay.ID != "" && base != bay.ID {
+		return bay.ID
+	}
+	// Nor does a folder named after the bay's item.
+	if bay.Type == manifest.BayTypeWorktree && bay.ID != "" && !manifest.IsBayID(base) {
 		return bay.ID
 	}
 	return base

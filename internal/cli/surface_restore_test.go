@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -15,7 +17,7 @@ import (
 func TestRunSurfaceRestore_EmptyQueueEmitsTmuxToast(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	if err := runSurfaceRestore(eng, false); err != nil {
 		t.Fatalf("runSurfaceRestore: %v", err)
@@ -38,7 +40,7 @@ func TestRunSurfaceRestore_EmptyQueueEmitsTmuxToast(t *testing.T) {
 func TestRunSurfaceRestore_SuccessEmitsNoToast(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -67,7 +69,7 @@ func TestRunSurfaceRestore_SuccessEmitsNoToast(t *testing.T) {
 func TestRunSurfaceRestore_DiscoversDeadSurfaceBeforeRestore(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -108,7 +110,7 @@ func TestRunSurfaceRestore_DiscoversDeadSurfaceBeforeRestore(t *testing.T) {
 func TestRunSurfaceRestore_KeepsQueuedCloseBlockAheadOfDiscoveredDeadSurface(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -166,4 +168,89 @@ func TestMessagesAreShownInTmuxAsWritten(t *testing.T) {
 			t.Errorf("tmux was given %q, want %q", got, want)
 		}
 	}
+}
+
+// A key's stderr is not seen, so what a restore passes over or refuses is on
+// the tmux message line too.
+func TestRunSurfaceRestore_SaysWhatItPassesOver(t *testing.T) {
+	setup := func(t *testing.T) (*engine.Engine, func() string, []*manifest.Bay) {
+		eng, mockTmux, _, _ := testNavEngine(t)
+		mockTmux.SetCurrentSession("labs")
+		t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
+		var bays []*manifest.Bay
+		for range 2 {
+			bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			bays = append(bays, bay)
+		}
+		last := func() string {
+			msgs := mockTmux.DisplayMessages()
+			if len(msgs) == 0 {
+				return ""
+			}
+			return msgs[len(msgs)-1]
+		}
+		return eng, last, bays
+	}
+	// shut closes the bay. One on an item can never open again here.
+	shut := func(t *testing.T, eng *engine.Engine, bay *manifest.Bay, onItem bool) {
+		t.Helper()
+		if onItem {
+			eng.ItemOpen = nil
+			if err := eng.BaySetItem("labs", bay.ID, "job-"+bay.ID, nil, false); err != nil {
+				t.Fatal(err)
+			}
+			eng.ItemOpen = func(string, string) error { return errors.New("the item is closed") }
+		}
+		if err := eng.BayClose("labs", bay.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(bay.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("then restores", func(t *testing.T) {
+		eng, last, bays := setup(t)
+		shut(t, eng, bays[0], false)
+		shut(t, eng, bays[1], true)
+		if err := runSurfaceRestore(eng, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eng.BayShow("labs", bays[0].ID); err != nil {
+			t.Error(err)
+		}
+		if got := last(); got != "passed over: labs:"+bays[1].ID+" stays closed: the item is closed" {
+			t.Errorf("message %q", got)
+		}
+	})
+	t.Run("then fails", func(t *testing.T) {
+		eng, last, bays := setup(t)
+		shut(t, eng, bays[0], false)
+		shut(t, eng, bays[1], true)
+		if err := os.WriteFile(bays[0].Path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := runSurfaceRestore(eng, false); err == nil {
+			t.Fatal("opened over a file")
+		}
+		if got := last(); !strings.Contains(got, "could not be made again") || !strings.HasSuffix(got, "; passed over: labs:"+bays[1].ID+" stays closed: the item is closed") {
+			t.Errorf("message %q", got)
+		}
+	})
+	t.Run("with nothing else", func(t *testing.T) {
+		eng, last, bays := setup(t)
+		shut(t, eng, bays[0], true)
+		shut(t, eng, bays[1], true)
+		if err := runSurfaceRestore(eng, false); err == nil {
+			t.Fatal("no error")
+		}
+		if got := last(); strings.Count(got, "stays closed: the item is closed") != 2 || strings.Contains(got, "\n") {
+			t.Errorf("message %q", got)
+		}
+	})
 }

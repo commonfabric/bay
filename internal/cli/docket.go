@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"bufio"
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -76,6 +81,23 @@ func realTmux(args ...string) (string, error) {
 	return tmuxOutput(exec.Command("tmux", args...))
 }
 
+// listGuardHolds is how long a check of the tmux server holds for the list.
+// The list runs in that server for as long as it runs, and asks again at
+// each tick, so that no key waits for the answer.
+const listGuardHolds = 5 * time.Second
+
+// listTmux is realTmux for the list, with one guard for all its commands.
+func listTmux(guard *serverGuard) func(args ...string) (string, error) {
+	return func(args ...string) (string, error) {
+		if changesTmux(args) {
+			if err := guard.check(); err != nil {
+				return "", err
+			}
+		}
+		return tmuxOutput(exec.Command("tmux", args...))
+	}
+}
+
 // tmuxOutput runs cmd, a tmux command, and returns what it printed. An
 // error of a command that did not finish is kept for unfinished.
 func tmuxOutput(cmd *exec.Cmd) (string, error) {
@@ -127,6 +149,21 @@ func shownOnTheRight() bool {
 	return false
 }
 
+// buildOf names the build of a program by the hash of its file, or returns ""
+// when the file cannot be read.
+func buildOf(program string) string {
+	f, err := os.Open(program)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)[:8])
+}
+
 func newDocketView() (*docket.View, error) {
 	self, err := selfProgram()
 	if err != nil {
@@ -142,6 +179,7 @@ func newDocketView() (*docket.View, error) {
 		Width:          width,
 		Tmux:           realTmux,
 		SidebarCommand: shellQuote(self) + configShellArgs() + " docket sidebar",
+		Build:          sync.OnceValue(func() string { return buildOf(self) }),
 		TmuxCommand:    "tmux",
 		BayWindow: func(ref string) (string, bool) {
 			dockName, _, _ := strings.Cut(ref, "/")
@@ -203,8 +241,19 @@ The bay window stays in its own tmux session and is not changed.
 			if err != nil {
 				return err
 			}
+			// The hash is of the file as it is when the program starts.
+			_ = view.Build()
 			if err := view.Setup(); err != nil {
 				return err
+			}
+			if view.Notice != "" {
+				fmt.Fprintln(os.Stderr, view.Notice)
+				if os.Getenv("TMUX") != "" {
+					defer showMessage(refusalMillis, view.Notice)
+				} else if stdinIsTTY() {
+					fmt.Fprint(os.Stderr, "Press Enter to open it. ")
+					_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+				}
 			}
 			if os.Getenv("TMUX") == "" {
 				return newHost().Attach(docket.ViewSession, docket.ViewWindow)
@@ -234,6 +283,8 @@ func newDocketSidebarCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The hash is of the file as it is when the program starts.
+			_ = view.Build()
 			stateDir, err := docket.StateDir()
 			if err != nil {
 				return err
@@ -279,6 +330,7 @@ type bayWindows struct {
 	agents  map[string][]agentPane // for each bay, its agent panes in the order of their surface IDs
 	limits  limitCache
 	blocks  map[string]*manifest.CloseBlock // for each bay that could not be closed, why
+	tabs    map[string]docket.TabFacts      // for each bay, its name, and its worktree's branch and PR
 }
 
 func (b *bayWindows) load() map[string][]string {
@@ -314,6 +366,7 @@ func (b *bayWindows) load() map[string][]string {
 	b.read, b.windows, b.states = changed, map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
 	b.agents = map[string][]agentPane{}
+	b.tabs = map[string]docket.TabFacts{}
 	for _, dock := range m.Docks {
 		for _, bay := range dock.Bays {
 			if bay.CloseBlocked != nil {
@@ -323,6 +376,11 @@ func (b *bayWindows) load() map[string][]string {
 				b.states[dock.Name+"/"+bay.ID] = state
 			}
 			ref := dock.Name + "/" + bay.ID
+			if w := bay.Worktree; w != nil {
+				b.tabs[ref] = docket.TabFacts{Name: bay.Name, Branch: w.Branch, PR: w.PR}
+			} else {
+				b.tabs[ref] = docket.TabFacts{Name: bay.Name}
+			}
 			for _, s := range bay.Surfaces {
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
 					b.windows[ref] = append(b.windows[ref], dock.Name+"\t"+s.Tmux.WindowID)
@@ -496,6 +554,10 @@ func missingBays(items map[string]docket.Item) map[string]bool {
 
 // noticeMillis is how long a notice stays on the terminal's bottom row.
 const noticeMillis = 3000
+
+// refusalMillis is how long a command shows why it did not do what it was
+// asked.
+const refusalMillis = 8000
 
 // barStyle draws the line at the foot of the list and of a status page:
 // dim text. barKey draws the name of a key in such a line in bold, and
@@ -757,10 +819,12 @@ func saveWidth(path, oldPath string, width int) error {
 }
 
 // viewState is what the list keeps between runs: the key of the row the
-// right side last showed, and the areas that are folded.
+// right side last showed, the areas that are folded, and for each item the
+// bay whose tab the right side showed last.
 type viewState struct {
-	Row    string   `json:"row"`
-	Folded []string `json:"folded,omitempty"`
+	Row    string            `json:"row"`
+	Folded []string          `json:"folded,omitempty"`
+	Tabs   map[string]string `json:"tabs,omitempty"`
 }
 
 // loadViewState reads the list's saved state. A file that is missing or
@@ -1103,9 +1167,11 @@ func (w *itemsWatch) read() { w.due = false }
 type listJobs struct {
 	done  chan func() string
 	doing string
+	// changed is called before work starts and after it ends.
+	changed func()
 }
 
-func newListJobs() *listJobs { return &listJobs{done: make(chan func() string, 1)} }
+func newListJobs() *listJobs { return &listJobs{done: make(chan func() string, 1), changed: func() {}} }
 
 // start runs work, unless other work runs, and returns a note that says so.
 func (j *listJobs) start(what string, work func() func() string) (note string) {
@@ -1113,6 +1179,7 @@ func (j *listJobs) start(what string, work func() func() string) (note string) {
 		return "still " + j.doing + "; press the key again when that is done"
 	}
 	j.doing = what
+	j.changed()
 	go func() { j.done <- work() }()
 	return what + " …"
 }
@@ -1120,6 +1187,7 @@ func (j *listJobs) start(what string, work func() func() string) (note string) {
 // finish runs what a job returned, and returns its note.
 func (j *listJobs) finish(done func() string) (note string) {
 	j.doing = ""
+	defer j.changed()
 	return done()
 }
 
@@ -1131,15 +1199,6 @@ func askIfThere(s *docket.Sidebar, row string, ask func()) (note string) {
 	}
 	ask()
 	return s.Notice()
-}
-
-// lookForClose finds what closing one bay now would lose.
-func lookForClose(ref string) docket.FinishBay {
-	eng, err := newEngine()
-	if err != nil {
-		return docket.FinishBay{Ref: ref, Found: &manifest.CloseBlock{Kind: manifest.BlockError, Detail: err.Error()}}
-	}
-	return inspectBay(eng, ref)
 }
 
 func noteOf(note string, err error) string {
@@ -1221,10 +1280,6 @@ func followUp(of, parent, text string) (name string, err error) {
 	return name, nil
 }
 
-// closeTimeout bounds a 'bay close' that the list runs. A worktree can take
-// minutes to remove.
-const closeTimeout = 10 * time.Minute
-
 func boundedCommand(limit time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
@@ -1252,50 +1307,6 @@ func carryOn(p docket.PaneRef) (note string, err error) {
 		return "", fmt.Errorf("%s/%s was not carried on: %s", p.Bay, p.Pane, strings.TrimPrefix(text, "Error: "))
 	}
 	return text, nil
-}
-
-// closeShown closes a bay whose loss the person was shown.
-func closeShown(eng *engine.Engine, b docket.BayClose) (note string, err error) {
-	dock, bayID, _ := strings.Cut(b.Ref, "/")
-	if err := eng.BayCloseApproved(dock, bayID, b.Snapshot); err != nil {
-		return "", fmt.Errorf("%s is left: %w", b.Ref, err)
-	}
-	return b.Ref + " is closed", nil
-}
-
-// closeBay closes a bay that x or X asked about. One whose loss was shown
-// closes only while it holds what was shown; any other closes with 'bay
-// close', which refuses to lose anything. A bay that no longer exists is
-// taken off its item instead.
-func closeBay(b docket.BayClose) (note string, err error) {
-	if b.Gone {
-		out, err := boundedCommand(docketTimeout, "docket", "site", b.Item, "bay", b.Ref, "--remove")
-		if err != nil {
-			return "", fmt.Errorf("docket site --remove: %s", strings.TrimSpace(string(out)))
-		}
-		return b.Ref + " is off " + b.Item, nil
-	}
-	dock, bayID, ok := strings.Cut(b.Ref, "/")
-	if !ok {
-		return "", fmt.Errorf("%s does not name a dock and a bay", b.Ref)
-	}
-	// X closes, as x does, only what the person was shown.
-	if b.Snapshot != "" {
-		eng, err := newEngine()
-		if err != nil {
-			return "", err
-		}
-		return closeShown(eng, b)
-	}
-	self, err := selfProgram()
-	if err != nil {
-		return "", err
-	}
-	out, err := boundedCommand(closeTimeout, self, append(configArgs(), "close", bayID, "--dock", dock)...)
-	if err != nil {
-		return "", fmt.Errorf("bay close %s: %s", b.Ref, strings.TrimSpace(string(out)))
-	}
-	return b.Ref + " is closed", nil
 }
 
 // listWidth follows the width of the list's pane, to keep the width the
@@ -1356,6 +1367,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?1004h")
 	defer fmt.Print("\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 
+	guard := &serverGuard{host: newHost(), dataFolder: bayPaths().DataDir, holds: listGuardHolds}
+	view.Tmux = listTmux(guard)
+	view.MarkBuild(os.Getenv("TMUX_PANE"))
 	manifestPath := bayPaths().ManifestFile
 	items, err := docket.LoadItemsWithBays(stateDir, manifestPath)
 	if err != nil {
@@ -1439,6 +1453,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// the row the right side still shows from before.
 	state := loadViewState(bayPaths().DocketViewRow)
 	sidebar.SetFolds(state.Folded)
+	sidebar.SetTabs(state.Tabs)
 	sidebar.ReturnTo(state.Row)
 	state.Folded = sidebar.Folds()
 	// The list starts at the width it had when it was last used. A width
@@ -1462,10 +1477,23 @@ func runSidebar(view *docket.View, stateDir string) error {
 	}
 	note := ""
 	shownOnce := false // the list has shown a row since it started
+	// The header is drawn again when the right side shows something else,
+	// and at each tick, as a mark, a branch or the width may have changed.
+	drawHeader := func() {
+		sidebar.SetTabShown(view.Tab() != "")
+		_ = view.SetHeader(sidebar.Header(view.Tab(), windows.tabs))
+	}
+	view.HeaderFor = func(row docket.Row, tab string) docket.Header {
+		return sidebar.HeaderFor(row, tab, windows.tabs)
+	}
 	// showRow shows the cursor's row on the right side. After !, the desk's
 	// row shows the status page for the whole tree, whatever the right side
 	// shows for other rows.
+	// closed is a tab whose window has closed while the right side showed
+	// it, and beside the tab to show once the item no longer has it.
+	var closed, beside string
 	showRow := func(focus bool) {
+		closed = ""
 		page := view.Page
 		view.Page = page || sidebar.AtWholeTree()
 		shown, err := view.Show(sidebar.Shown(), focus)
@@ -1476,13 +1504,21 @@ func runSidebar(view *docket.View, stateDir string) error {
 		} else {
 			shownOnce = true
 			sidebar.Showed()
-			state.Row = sidebar.ShownKey()
+			state.Row, state.Tabs = sidebar.ShownKey(), sidebar.Tabs()
 			_ = saveViewState(bayPaths().DocketViewRow, state)
+			if view.DrewHeader() {
+				sidebar.SetTabShown(view.Tab() != "")
+			} else {
+				drawHeader()
+			}
 		}
 	}
 	// A prompt whose keys the list cannot show is shown in full on the
 	// terminal's bottom row, until the key is pressed.
 	showPrompt := func() {
+		if sidebar.PromptMessage(true) == "" {
+			return
+		}
 		if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
 			showMessage(0, prompt)
 		}
@@ -1531,6 +1567,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 		fmt.Print(b.String())
 	}
 	// docket rewrites the stamp whenever it changes an item.
+	// closing has the tabs that Option-W is closing, and since when. The
+	// list leaves them out from the key press on, until the close ends or
+	// gives up.
+	closing := map[string]time.Time{}
+	defer takeClosing(view.Tmux, view.ListPane)()
 	itemsChanged := newItemsWatch(manifestPath, filepath.Join(stateDir, "changed"))
 	reload := func() {
 		sidebar.RefreshReviews(manifestPath)
@@ -1540,6 +1581,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 			return
 		}
 		itemsChanged.read()
+		for ref := range closing {
+			items = docket.WithoutBay(items, ref)
+		}
 		sidebar.SetItems(items)
 		if order, err := docket.LoadRootOrder(stateDir); err == nil {
 			sidebar.SetRootOrder(order)
@@ -1571,6 +1615,22 @@ func runSidebar(view *docket.View, stateDir string) error {
 	defer tick.Stop()
 
 	jobs := newListJobs()
+	// While the list closes, starts or carries on something, or while an
+	// opening is edited, 'bay docket view' does not start the list again.
+	editing := 0
+	markBusy := func() {
+		doing := jobs.doing
+		switch {
+		case doing != "":
+		case len(starts) > 0:
+			doing = "starting a session"
+		case editing > 0:
+			doing = "an opening is being edited"
+		}
+		view.MarkBusy(view.ListPane, doing)
+	}
+	jobs.changed = markBusy
+	markBusy()
 	var shows putOff
 	// settle carries out what an event asks of the right side, then shows
 	// the note and the prompt.
@@ -1670,6 +1730,39 @@ func runSidebar(view *docket.View, stateDir string) error {
 			case docket.Window:
 				view.Page = false
 				action = docket.ShowAndFocus
+			case docket.ShowTab:
+				view.Page = false
+				action = docket.Show
+			case docket.TabClosing:
+				was, now := closing, tabsClosing(view.Tmux)
+				closing = map[string]time.Time{}
+				for _, ref := range now {
+					closing[ref] = cmp.Or(was[ref], time.Now())
+				}
+				shownTab, next := view.Tab(), ""
+				_, closes := closing[shownTab]
+				if closes {
+					next = sidebar.TabBeside(shownTab)
+				}
+				reload()
+				// A tab that was kept is shown again.
+				kept := ""
+				for ref := range was {
+					if _, still := closing[ref]; !still && sidebar.HasTab(ref) {
+						kept = ref
+					}
+				}
+				switch {
+				case closes:
+					sidebar.SetTab(next)
+					action = docket.Show
+				case kept != "":
+					sidebar.SetTab(kept)
+					action = docket.Show
+				default:
+					drawHeader()
+					action = docket.None
+				}
 			case docket.StatusOf:
 				view.Page = true
 				action = docket.Show
@@ -1727,14 +1820,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 						return askIfThere(sidebar, row.Name, func() { sidebar.AskFinish(f) })
 					}
 				})
-			case docket.InspectBay:
-				row, b := sidebar.Current(), sidebar.BayAsked()
-				note = jobs.start("checking "+b.Ref, func() func() string {
-					found := lookForClose(b.Ref)
-					return func() string {
-						return askIfThere(sidebar, row.Name, func() { sidebar.AskBayClose(b, found) })
-					}
-				})
 			case docket.FinishClose:
 				f := sidebar.FinishRequest()
 				note = jobs.start("closing "+f.Item, func() func() string {
@@ -1748,6 +1833,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				r := sidebar.StartRequest()
 				var begin bool
 				if note, begin = starts.begin(r); begin {
+					markBusy()
 					go func() { started <- startSession(r) }()
 				}
 			case docket.CarryOn:
@@ -1761,6 +1847,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 				})
 			case docket.EditOpening:
 				r := sidebar.EditRequest()
+				editing++
+				markBusy()
 				go func() { openings <- openingInPopup(r) }()
 			case docket.CheckBranch:
 				ask := sidebar.StartAsk()
@@ -1783,15 +1871,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 					note = name + " is made"
 					action = sidebar.GoTo(name)
 				}
-			case docket.CloseBay:
-				b := sidebar.BayCloseRequest()
-				note = jobs.start("closing "+b.Ref, func() func() string {
-					done, err := closeBay(b)
-					return func() string {
-						reload()
-						return noteOf(done, err)
-					}
-				})
 			case docket.Deeper, docket.Nearer:
 				item, level, ok := sidebar.LevelChange(action)
 				switch {
@@ -1821,10 +1900,13 @@ func runSidebar(view *docket.View, stateDir string) error {
 			showPrompt()
 		case o := <-openings:
 			o.settle(sidebar.OpeningEdited(o.req, o.file, o.ok))
+			editing--
+			markBusy()
 			flash(o.note)
 			showPrompt()
 		case r := <-started:
 			starts.end(r.key)
+			markBusy()
 			reload()
 			if r.ok && sidebar.CanShowStarted(r.item) && (r.role == "" || sidebar.GoToBay(r.item, r.bay)) {
 				view.Page = false
@@ -1845,6 +1927,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 		case <-resized:
+			drawHeader()
 		case n := <-checked:
 			checking = false
 			if again {
@@ -1855,6 +1938,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				continue
 			}
 		case <-tick.C:
+			go guard.refresh()
 			if session, err := view.KeepViewer(); err == nil && session != "" {
 				flash("the right side showed " + session + "; it shows the item's window again")
 			}
@@ -1885,11 +1969,23 @@ func runSidebar(view *docket.View, stateDir string) error {
 			// The right side's window can change without the list: it
 			// closes, and tmux shows another window of the right pane's
 			// session. The right side is made to show its row again.
+			tab := view.Tab()
 			if restored, shown, err := view.Restore(); restored {
+				if tab != "" && view.Tab() == "" {
+					closed, beside = tab, sidebar.TabBeside(tab)
+				}
 				if err != nil {
 					shown = err.Error()
 				}
 				flash(strings.TrimSpace("the right side's window changed, so it shows its row again. " + shown))
+			}
+			// A close that ended without a word no longer hides its tab.
+			for ref, since := range closing {
+				if time.Since(since) > closingFor {
+					delete(closing, ref)
+					forgetClosing(view.Tmux, ref)
+					itemsChanged.due = true
+				}
 			}
 			if itemsChanged.stale() {
 				reload()
@@ -1897,6 +1993,12 @@ func runSidebar(view *docket.View, stateDir string) error {
 			} else {
 				changed = sidebar.RefreshReviews(manifestPath) || changed
 			}
+			if closed != "" && !sidebar.HasTab(closed) && beside != "" && sidebar.ShowsOther() == "" {
+				sidebar.SetTab(beside)
+				settle(docket.Show)
+				changed = true
+			}
+			drawHeader()
 			if !changed {
 				continue
 			}

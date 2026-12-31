@@ -86,7 +86,7 @@ func (c *Config) AgentAbout(name string) string {
 		parts = []string{program}
 	case !ok || info.Command != known.Command:
 		parts = []string{info.Command}
-	case namesModel(info.Args) || namesModel(info.LaunchArgs):
+	case namesModel(program, info.Args) || namesModel(program, info.LaunchArgs):
 		parts = []string{program}
 	case program == CanonicalAgentName(name):
 		parts = []string{ownModel}
@@ -105,10 +105,11 @@ func (c *Config) AgentAbout(name string) string {
 }
 
 // namesModel reports whether a program's arguments choose its model, or a
-// profile of the program, which can choose one.
-func namesModel(args []string) bool {
+// profile of the program, which can choose one. Of the programs, only codex
+// has -p for a profile.
+func namesModel(program string, args []string) bool {
 	return slices.ContainsFunc(args, func(a string) bool {
-		return slices.Contains([]string{"-m", "--model", "-p", "--profile"}, a) ||
+		return slices.Contains([]string{"-m", "--model", "--profile"}, a) || a == "-p" && program == "codex" ||
 			strings.HasPrefix(a, "--model=") || strings.HasPrefix(a, "--profile=") || strings.HasPrefix(a, "model=")
 	})
 }

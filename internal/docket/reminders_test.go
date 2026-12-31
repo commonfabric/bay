@@ -183,15 +183,15 @@ func TestAPinnedItemHasNoReminder(t *testing.T) {
 	now := at(27, 12)
 	s := NewSidebar(remindedTree())
 	setReminders(s, now, "alpha", "sidebar")
-	s.SetHotlist([]string{"sidebar loom/b19"})
-	if got := sectionNames(s); got != "[hotlist],*sidebar loom/b19,~alpha" {
+	s.SetHotlist([]string{"sidebar"})
+	if got := sectionNames(s); got != "[hotlist],*sidebar,~alpha" {
 		t.Errorf("section = %s", got)
 	}
 	// * on a reminder's row pins it, and the cursor stays on it.
 	s.Key("j")
 	s.Key("j")
 	s.Key("j")
-	if a := s.Key("*"); a != HotlistChanged || sectionNames(s) != "[hotlist],*sidebar loom/b19,*alpha" || s.Current().Hot != 2 {
+	if a := s.Key("*"); a != HotlistChanged || sectionNames(s) != "[hotlist],*sidebar,*alpha" || s.Current().Hot != 2 {
 		t.Errorf("*: %v, section %s, on %+v", a, sectionNames(s), s.Current())
 	}
 }

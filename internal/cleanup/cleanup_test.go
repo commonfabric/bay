@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +135,9 @@ func (f *fixture) wantClosed() {
 	if b := f.now(); b != nil {
 		f.t.Fatalf("the bay is still there: blocked %+v", b.CloseBlocked)
 	}
+	if entries, err := f.eng.ListClosedEntries("labs"); err != nil || slices.ContainsFunc(entries, func(e manifest.ClosedEntry) bool { return e.Kind == manifest.ClosedKindBay }) {
+		f.t.Errorf("undo-close has a bay of a closed item: %+v, %v", entries, err)
+	}
 	for _, c := range f.git.RemovedWorktrees() {
 		for _, a := range c.Args {
 			if a == "true" {
@@ -202,6 +206,23 @@ func TestAStopDuringTheChecksStartsNoRemoval(t *testing.T) {
 	f.wantKept("")
 	if asked < 2 {
 		t.Fatalf("stopping asked %d times, want once before the bay and once before its removal", asked)
+	}
+}
+
+// What the checks find is neither acted on nor recorded once the monitor
+// makes no more changes.
+func TestNothingIsChangedOutsideChange(t *testing.T) {
+	for name, dirty := range map[string]bool{"a bay to close": false, "a bay to keep": true} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			f.git.SetDirty(f.path, dirty)
+			refused := 0
+			f.c.Change = func(func()) { refused++ }
+			f.wantKept("")
+			if refused == 0 {
+				t.Error("the change was not asked for")
+			}
+		})
 	}
 }
 

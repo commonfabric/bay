@@ -317,9 +317,11 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 	}
 	// The close may take a while.
 	_ = eng.Panes.Message(keyText(fmt.Sprintf("closing %s:%s", dockName, bayID)), 5000)
+	tellViewClosing(dockName+"/"+bayID, true)
 	if bay.Type == manifest.BayTypeWorktree {
 		// What the bay holds now, if anything, is asked about.
 		if err := eng.BayClose(dockName, bayID, false); err != nil {
+			tellViewClosing(dockName+"/"+bayID, false)
 			var refused *engine.NotOwnerError
 			if errors.As(err, &refused) {
 				return showNotOwner(eng, err)
@@ -328,7 +330,11 @@ func closeByKey(eng *engine.Engine, dockName, bayID string, force bool) error {
 		}
 		return nil
 	}
-	return runBayCloseWith(eng, dockName, bayID, force, false, false)
+	err = runBayCloseWith(eng, dockName, bayID, force, false, false)
+	if err != nil {
+		tellViewClosing(dockName+"/"+bayID, false)
+	}
+	return err
 }
 
 // keyText is text with names in it, for a message: the names as
@@ -369,6 +375,11 @@ func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out i
 		return err
 	}
 	var err error
+	if rows > 0 {
+		// The check can take a second or more. The question is drawn over
+		// this line.
+		fmt.Fprintf(out, "Looking at what closing %s:%s would lose ...\r", dockName, bayID)
+	}
 	if rows == 0 {
 		if err = eng.BayClose(dockName, bayID, false); err == nil {
 			return nil
@@ -403,12 +414,24 @@ func closeAsking(eng *engine.Engine, dockName, bayID string, in io.Reader, out i
 		return fmt.Errorf("what closing %s:%s would lose takes %d lines, and this window has %d. In a terminal, run: bay close %s --dock %s",
 			dockName, bayID, need, rows, bayID, dockName)
 	}
+	if rows > 0 {
+		fmt.Fprint(out, "\x1b[K")
+	}
 	fmt.Fprint(out, strings.Join(lines, "\n"))
 	line, readErr := bufio.NewReader(in).ReadString('\n')
 	if answer := strings.ToLower(strings.TrimSpace(line)); readErr != nil || (answer != "y" && answer != "yes") {
 		return fmt.Errorf("%s:%s is kept", dockName, bayID)
 	}
-	return eng.BayCloseApproved(dockName, bayID, found.Snapshot)
+	if rows > 0 {
+		// The popup of Option+Shift+W is over the docket view.
+		fmt.Fprintf(out, "Closing %s:%s ...", dockName, bayID)
+		tellViewClosing(dockName+"/"+bayID, true)
+	}
+	err = eng.BayCloseApproved(dockName, bayID, found.Snapshot)
+	if err != nil && rows > 0 {
+		tellViewClosing(dockName+"/"+bayID, false)
+	}
+	return err
 }
 
 // rowsFor is how many rows lines take in cols columns, counting a cell for
@@ -450,6 +473,8 @@ func bayCloseTapPrompt(eng *engine.Engine, dockName, bayID string, bay *manifest
 	if bay.Type != manifest.BayTypeWorktree {
 		return tapPrompt{text: text}
 	}
+	// The look can take a second or more. What follows it replaces this.
+	_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("looking at what closing %q would lose ...", engine.BayCompactLabel(bay))), int((tapProbe+time.Second)/time.Millisecond))
 	if look, err := eng.LookWithin(dockName, bayID, tapProbe); err != nil || look.Block != nil {
 		return tapPrompt{ask: true}
 	}

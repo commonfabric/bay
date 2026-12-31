@@ -58,6 +58,11 @@ type View struct {
 	Tmux Tmux
 	// SidebarCommand is the shell command that runs the sidebar.
 	SidebarCommand string
+	// Build names the build of the program that SidebarCommand runs, or is
+	// nil or returns "" when it is not known.
+	Build func() string
+	// Notice is why Setup changed nothing, or "".
+	Notice string
 	// TmuxCommand is the shell command for tmux, used to start the client
 	// in the right pane.
 	TmuxCommand string
@@ -78,6 +83,9 @@ type View struct {
 	// BayDir returns the folder of a bay given as "dock/bay", and false
 	// when the bay is unknown.
 	BayDir func(ref string) (string, bool)
+	// HeaderFor, if set, returns the header for a row that is about to be
+	// shown. tab is the bay whose window is shown, or "" for a status page.
+	HeaderFor func(row Row, tab string) Header
 	// BayKeys are bay's own tmux keys. The view binds them again so that
 	// they act on the bay shown on the right.
 	BayKeys []BayKey
@@ -94,6 +102,11 @@ type View struct {
 	// shown.
 	last   display
 	window string
+	// tab is the bay whose window the right side shows, as dock/bay, or ""
+	// while it shows a status page or the desk.
+	tab string
+	// drewHeader says that the last show drew the header.
+	drewHeader bool
 }
 
 // display is what one call of show put on the right side.
@@ -192,8 +205,8 @@ func (v *View) ensureItemSession() (started bool, err error) {
 	if _, err := v.Tmux("new-session", "-d", "-s", ItemSession, "-n", StatusWindow, StatusWelcome); err != nil {
 		return false, fmt.Errorf("start the status window: %w", err)
 	}
-	if _, err := v.Tmux("set-option", "-t", itemTarget, "status", "off"); err != nil {
-		return true, fmt.Errorf("hide the status window's status line: %w", err)
+	if _, err := v.Tmux("set-option", "-t", itemTarget, "status", "on"); err != nil {
+		return true, fmt.Errorf("show the header: %w", err)
 	}
 	return true, nil
 }
@@ -205,10 +218,48 @@ func (v *View) setItemSession() error {
 	if _, err := v.Tmux("set-option", "-w", "-t", statusTarget, "remain-on-exit", "on"); err != nil {
 		return fmt.Errorf("keep the status window: %w", err)
 	}
-	if _, err := v.Tmux("set-option", "-t", itemTarget, "status-position", "bottom"); err != nil {
-		return fmt.Errorf("set where the right side shows messages: %w", err)
+	// The session's status line is the header, on the first row of the
+	// right side.
+	opts := [][2]string{{"status", "on"}, {"status-position", "top"}}
+	if text, err := v.Tmux("show-options", "-qv", "-t", itemTarget, headerOption); err != nil || strings.TrimSpace(text) == "" {
+		opts = append(opts, [2]string{headerOption, Header{}.Format(0)})
+	}
+	for _, opt := range opts {
+		if _, err := v.Tmux("set-option", "-t", itemTarget, opt[0], opt[1]); err != nil {
+			return fmt.Errorf("set %s of the header: %w", opt[0], err)
+		}
 	}
 	return v.bindItemPrefix()
+}
+
+// headerOption is the tmux option that holds the header's text.
+const headerOption = "status-format[0]"
+
+// Tab returns the bay whose window the right side shows, as dock/bay, or ""
+// while it shows a status page or the desk.
+func (v *View) Tab() string { return v.tab }
+
+// DrewHeader reports whether the last Show drew the header that HeaderFor
+// gave.
+func (v *View) DrewHeader() bool { return v.drewHeader }
+
+// SetHeader draws the header, in the columns the right side has now.
+func (v *View) SetHeader(h Header) error {
+	out, err := v.Tmux("display-message", "-p", "-t", viewerPane, "#{pane_width}", ";", "show-options", "-qv", "-t", itemTarget, headerOption)
+	if err != nil {
+		return err
+	}
+	columns, drawn, _ := strings.Cut(out, "\n")
+	width, err := strconv.Atoi(strings.TrimSpace(columns))
+	if err != nil {
+		return fmt.Errorf("read the right side's width: %w", err)
+	}
+	text := h.Format(width)
+	if text == strings.TrimSuffix(drawn, "\n") {
+		return nil
+	}
+	_, err = v.Tmux("set-option", "-t", itemTarget, headerOption, text)
+	return err
 }
 
 // oldSessions are the names that the view's sessions, and the windows they
@@ -258,6 +309,11 @@ func (v *View) renameOldSessions() (item bool) {
 // sets the keys. It changes nothing that is already in place, so it is
 // safe to run again.
 func (v *View) Setup() error {
+	stale, keep := v.otherList()
+	if keep != "" {
+		v.Notice = "the docket view is as it was, because " + keep
+		return nil
+	}
 	renamed := v.renameOldSessions()
 	if _, err := v.ensureItemSession(); err != nil {
 		return err
@@ -277,9 +333,10 @@ func (v *View) Setup() error {
 	if err != nil {
 		return err
 	}
-	if renamed {
-		// The list that runs was started by the version that used the old
-		// name, and looks for the session under it.
+	if renamed || stale {
+		// The keys that Setup binds and the list that reads them come from
+		// one build. A list of another build can take a key for something
+		// else, or look for a session under its old name.
 		if _, err := v.Tmux("respawn-pane", "-k", "-t", pane, v.SidebarCommand); err != nil {
 			return fmt.Errorf("start the list again: %w", err)
 		}
@@ -307,16 +364,22 @@ func (v *View) Setup() error {
 	draws := tmux.ServerDrawsUnderMessages(v.Tmux)
 	message := func(text string) []string { return tmux.MessageArgs(draws, text) }
 	binds := [][]string{
-		// Option-j and Option-k move the keyboard to the right side and go
-		// on to the right side's client, which moves between the panes of
-		// the window shown. Option-J and Option-K step the list from either
-		// side.
-		{"M-j", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-j"},
-		{"M-k", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-k"},
-		append([]string{"M-J"}, list("F5")...),
-		append([]string{"M-K"}, list("F6")...),
+		// The small letters change what the right side shows, and the
+		// keyboard stays where it is: Option-j and Option-k step the list,
+		// Option-h and Option-l the tabs of the item shown.
+		append([]string{"M-j"}, list("F5")...),
+		append([]string{"M-k"}, list("F6")...),
+		{"M-h", "send-keys", "-t", pane, "F12", "T", "<"},
+		{"M-l", "send-keys", "-t", pane, "F12", "T", ">"},
+		// The capitals move the keyboard between the panes on the screen.
+		// Option-J and Option-K go on to the right side's client, which
+		// moves between the panes of the window shown.
+		{"M-J", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-J"},
+		{"M-K", "select-pane", "-t", viewerPane, "\\;", "send-keys", "-t", viewerPane, "M-K"},
+		{"M-H", "select-pane", "-t", pane},
+		{"M-L", "select-pane", "-t", viewerPane},
 		// Option-r moves to the next row that needs the person. Option-g
-		// moves to the list and starts a search.
+		// and Option-/ move to the list and start a search.
 		{"M-r", "send-keys", "-t", pane, "F12", "r"},
 		// Option-, and Option-. go back and forward through the rows that
 		// jumps left, as , and . do in the list.
@@ -327,6 +390,7 @@ func (v *View) Setup() error {
 		// Option-! goes to the status page for the whole tree, and back.
 		{"M-!", "send-keys", "-t", pane, "F12", "!"},
 		{"M-g", "select-pane", "-t", pane, "\\;", "send-keys", "-t", pane, "F12", "/"},
+		{"M-/", "select-pane", "-t", pane, "\\;", "send-keys", "-t", pane, "F12", "/"},
 		// Bay's command palette is not offered in the view.
 		append([]string{"M-p"}, message("not in the docket view")...),
 		append([]string{"M-N"}, list("F9")...),
@@ -346,10 +410,7 @@ func (v *View) Setup() error {
 		// and a double click on that line gives it the first width again.
 		{"MouseDrag1Border", "resize-pane", "-M"},
 		{"DoubleClick1Border", "resize-pane", "-t", pane, "-x", fmt.Sprint(SidebarWidth)},
-		// Option-h and Option-l move the keyboard to the list on the
-		// left and to the right side.
-		{"M-h", "select-pane", "-t", pane},
-		{"M-l", "select-pane", "-t", viewerPane},
+		// Option-d moves the keyboard to the other side.
 		{"M-d", "if-shell", "-F", "#{pane_at_left}", "select-pane -t '" + viewerPane + "'", "select-pane -t '" + pane + "'"},
 		// Leave the view: go back to the session the terminal came from,
 		// or detach when it came from outside tmux.
@@ -491,6 +552,7 @@ func itemMouseBindings(listing string) string {
 // the right pane's table too. The copies are made each time the view is
 // set up.
 func (v *View) bindItemPrefix() error {
+	pane := v.listTarget()
 	for _, opt := range [][2]string{{"key-table", itemKeyTable}, {"prefix", "None"}, {"prefix2", "None"}} {
 		if _, err := v.Tmux("set-option", "-t", itemTarget, opt[0], opt[1]); err != nil {
 			return fmt.Errorf("set %s for the right pane: %w", opt[0], err)
@@ -504,7 +566,7 @@ func (v *View) bindItemPrefix() error {
 	if err != nil {
 		return fmt.Errorf("read the root keys: %w", err)
 	}
-	commands := itemPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + itemMouseBindings(rootListing) + v.itemBayKeys()
+	commands := itemPrefixBindings(listing, tmux.ServerDrawsUnderMessages(v.Tmux)) + itemMouseBindings(rootListing) + v.itemBayKeys() + headerClick(pane)
 	for _, opt := range []string{"prefix", "prefix2"} {
 		out, err := v.Tmux("show-options", "-gv", opt)
 		if key := strings.TrimSpace(out); err == nil && key != "" && key != "None" {
@@ -552,7 +614,7 @@ const (
 // ownKeys are the keys of bay's root table that the view binds itself.
 var ownKeys = map[string]bool{
 	"M-j": true, "M-k": true, "M-J": true, "M-K": true,
-	"M-h": true, "M-l": true, "M-r": true, "M-g": true, "M-?": true, "M-p": true, "M-!": true, "M--": true, "M-,": true, "M-.": true,
+	"M-h": true, "M-l": true, "M-H": true, "M-L": true, "M-/": true, "M-r": true, "M-g": true, "M-?": true, "M-p": true, "M-!": true, "M--": true, "M-,": true, "M-.": true,
 }
 
 // chordTable names the view's copy of one of bay's chord key tables.
@@ -637,15 +699,29 @@ func (v *View) itemBayKeys() string {
 	return b.String()
 }
 
+// headerClick returns the tmux commands that send the list a click on a tab
+// in the header: F12, T and the tab's letter. A click on another part of the
+// header does nothing. tmux gives the second and third of several quick
+// clicks names of their own, also when they are on different tabs.
+func headerClick(list string) string {
+	var b strings.Builder
+	for _, key := range []string{"MouseDown1Status", "SecondClick1Status", "TripleClick1Status"} {
+		fmt.Fprintf(&b, "bind-key -T %s %s if-shell -F '#{m:[a-z],#{mouse_status_range}}' \"run-shell -C \\\"send-keys -t '%s' F12 T #{mouse_status_range}\\\"\"\n", itemKeyTable, key, list)
+	}
+	return b.String()
+}
+
 // setBayDir records the folder of the bay shown on the right, or clears
 // it when the right side shows no bay.
-func (v *View) setBayDir(dir string) {
-	args := []string{"set-option", "-g", dirOption, dir}
+func (v *View) setBayDir(dir string) { _, _ = v.Tmux(joinCommands([][]string{bayDirCommand(dir)})...) }
+
+// bayDirCommand is the tmux command of setBayDir.
+func bayDirCommand(dir string) []string {
 	// The keys' commands quote the folder.
 	if dir == "" || strings.ContainsAny(dir, "'\"\\$`") {
-		args = []string{"set-option", "-gu", dirOption}
+		return []string{"set-option", "-gu", dirOption}
 	}
-	_, _ = v.Tmux(args...)
+	return []string{"set-option", "-g", dirOption, dir}
 }
 
 // The key tables that read the mark after Option-' and Option-M.
@@ -756,6 +832,95 @@ func (v *View) ensureViewer() (string, error) {
 		_, _ = v.Tmux("set-option", "-p", "-t", sidebar, "remain-on-exit-format", listEnded)
 	}
 	return sidebar, nil
+}
+
+// buildOption is the tmux option, on the list's pane, that has the process ID
+// of the pane's program and the build of the list. The option outlasts the
+// list, and the process ID says whether it is of the program that runs now.
+const buildOption = "@docket-list-build"
+
+// MarkBuild says in pane, the list's own, which build the list is. The list
+// calls it when it starts.
+func (v *View) MarkBuild(pane string) {
+	if build := v.build(); pane != "" && build != "" {
+		_, _ = v.Tmux("set-option", "-pF", "-t", pane, buildOption, "#{pane_pid} "+build)
+	}
+}
+
+func (v *View) build() string {
+	if v.Build == nil {
+		return ""
+	}
+	return v.Build()
+}
+
+// busyOption is the tmux option, on the list's pane, that says what the list
+// is doing that must not be cut short. It has the process ID of the pane's
+// program first, as buildOption does.
+const busyOption = "@docket-list-busy"
+
+// MarkBusy says in pane, the list's own, what the list is doing that must not
+// be cut short, or with "" that it does nothing of the kind.
+func (v *View) MarkBusy(pane, doing string) {
+	if pane == "" {
+		return
+	}
+	if doing == "" {
+		_, _ = v.Tmux("set-option", "-pu", "-t", pane, busyOption)
+		return
+	}
+	_, _ = v.Tmux("set-option", "-pF", "-t", pane, busyOption, "#{pane_pid} "+strings.ReplaceAll(doing, "#", "##"))
+}
+
+// otherList looks at the list that runs. When it is of another build than
+// this one, stale is true, and it has to be started again. When it may not be
+// started again, keep says why: another program started it, or it is busy.
+// It may also not be when this build cannot be named. Both are empty when no
+// list runs.
+func (v *View) otherList() (stale bool, keep string) {
+	build := v.build()
+	if v.Build == nil || !v.has(viewTarget) {
+		return false, ""
+	}
+	out, err := v.Tmux("list-panes", "-t", viewTarget, "-F", "#{pane_dead}\t#{pane_pid}\t#{"+buildOption+"}\t#{"+busyOption+"}\t#{pane_start_command}")
+	if err != nil {
+		return false, ""
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.SplitN(line, "\t", 5)
+		if len(f) != 5 || f[0] == "1" {
+			continue
+		}
+		command := startCommand(f[4])
+		if !strings.HasSuffix(command, sidebarSuffix) {
+			continue
+		}
+		if command != v.SidebarCommand {
+			return false, "another program started its list: " + strings.TrimSuffix(command, sidebarSuffix) + ". To use this one, end the view with 'tmux kill-session -t =" + ViewSession + "' and run the command again"
+		}
+		if build == "" {
+			return false, "the file of this program could not be read, so it is not known whether its list is of the same build"
+		}
+		if f[2] == f[1]+" "+build {
+			return false, ""
+		}
+		if doing, ok := strings.CutPrefix(f[3], f[1]+" "); ok {
+			return true, "its list is of another build and is busy (" + doing + "). Run the command again when that is done"
+		}
+		return true, ""
+	}
+	return false, ""
+}
+
+// startCommand is the command of a pane as it was given to tmux, which prints
+// it inside double quotes and with a backslash before some characters.
+func startCommand(printed string) string {
+	inside, ok := strings.CutPrefix(strings.TrimSpace(printed), `"`)
+	if !ok {
+		return printed
+	}
+	inside = strings.TrimSuffix(inside, `"`)
+	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`).Replace(inside)
 }
 
 func (v *View) ensurePanes() (string, error) {
@@ -970,6 +1135,13 @@ func (v *View) ShowPage(row Row, command string) error {
 // show makes the right side show the row. When it returns an error the
 // right side still shows what it showed before.
 func (v *View) show(row Row, focus bool, command string) (note string, err error) {
+	p, quick := v.placementOf(row, command)
+	if quick {
+		if window, ok := v.quickShow(row, p, focus); ok {
+			v.last, v.window, v.tab, v.drewHeader = display{row, command, v.Page}, window, p.tab, v.HeaderFor != nil
+			return "", nil
+		}
+	}
 	if started, err := v.ensureItemSession(); err != nil {
 		return "", err
 	} else if started {
@@ -987,7 +1159,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	if row.Round != "" && command == "" {
 		command = v.RoundCommand(row.Round, row.BayRow)
 	}
-	window, dock, dir := "", "", ""
+	window, dock, dir, tab := "", "", "", ""
 	switch {
 	case v.Page || row.Area || command != "":
 		// The status page is shown below, in the status window.
@@ -1002,7 +1174,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 		bayDock, _, _ := strings.Cut(row.Bays[0], "/")
 		if id, ok := v.BayWindow(row.Bays[0]); ok && v.inDock(bayDock, id) {
 			window = id
-			dock = bayDock
+			dock, tab = bayDock, row.Bays[0]
 			if v.BayDir != nil {
 				dir, _ = v.BayDir(row.Bays[0])
 			}
@@ -1041,7 +1213,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	}
 	// The right side shows the row from here on, so a later step that
 	// fails gives a note, not an error.
-	v.last, v.window = display{row, command, v.Page}, window
+	v.last, v.window, v.tab, v.drewHeader = display{row, command, v.Page}, window, tab, false
 	if dock != "" {
 		v.markSeen(dock, window)
 	}
@@ -1063,6 +1235,34 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 		}
 	}
 	return note, nil
+}
+
+// placementOf says what quickShow has to show for a row, or false when the
+// row needs the steps of show: the desk, whose window may have to be
+// started, and a bay that has no window.
+func (v *View) placementOf(row Row, command string) (p placement, ok bool) {
+	if row.Round != "" && command == "" {
+		command = v.RoundCommand(row.Round, row.BayRow)
+	}
+	switch {
+	case command != "":
+		return placement{command: command}, true
+	case v.Page || row.Area || (!row.Desk && len(row.Bays) == 0):
+		name, _, _ := strings.Cut(row.Name, " ")
+		return placement{command: v.StatusCommand(name)}, name != ""
+	case row.Desk:
+		return p, false
+	}
+	id, ok := v.BayWindow(row.Bays[0])
+	if !ok {
+		return p, false
+	}
+	p.window, p.tab = id, row.Bays[0]
+	p.dock, _, _ = strings.Cut(p.tab, "/")
+	if v.BayDir != nil {
+		p.dir, _ = v.BayDir(p.tab)
+	}
+	return p, true
 }
 
 // Restore shows again what the right side was last made to show, when the

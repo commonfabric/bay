@@ -8,10 +8,10 @@ const KeysHelp = `In the list:
   n, p            with no search set, move to the next or previous row
                   with the same parent, passing over everything inside
                   the rows they skip, folded or not. Areas count as
-                  siblings, and so do the bay rows of one item and the
-                  rows of the hotlist. At the first or last sibling the
-                  cursor stays, and a notice says so. With a search set, go to the next or
-                  previous match
+                  siblings, and so do the headless rounds of one item
+                  and the rows of the hotlist. At the first or last
+                  sibling the cursor stays, and a notice says so. With
+                  a search set, go to the next or previous match
   J, K            move down or up ten rows
   r               move to the next row that needs you (▶), from the last
                   row to the first. On an item that lists its bays, the
@@ -27,9 +27,8 @@ const KeysHelp = `In the list:
                   conversation in a pane of its bay
   Space           fold or unfold the area under the cursor
   u               unfold every area; u again puts the folds back
-  /               search names and titles of items and areas, and the
-                  bay on a bay's own row, in the levels
-                  shown, folded areas included. The cursor moves to
+  /               search names and titles of items and areas in the
+                  levels shown, folded areas included. The cursor moves to
                   the first match as you type, and the right side
                   stays as it is. Enter
                   keeps the search, shows the cursor's row and sets n and
@@ -37,8 +36,8 @@ const KeysHelp = `In the list:
                   folds. A match in a folded area unfolds it. The line
                   at the foot shows /text 2 of 5, and how many
                   more matches the levels not shown hold. n and p wrap at
-                  the ends and say so. An item and its bay rows are one
-                  match. Matches are highlighted. Esc clears the search
+                  the ends and say so. Matches are highlighted. Esc
+                  clears the search
   F               filter the list by name, title or bay in the levels
                   shown; an area that matches lists all its items. The
                   right side stays as it is while you type. Enter keeps
@@ -93,15 +92,10 @@ const KeysHelp = `In the list:
                   under it at any depth. With questions or trials open,
                   the right side lists them and y withdraws them as
                   ignored. On a half-closed item (⊡), finish closing
-                  it: the list first names what would be lost. On a
-                  bay's row, close the bay
-                  (y confirms); a bay with uncommitted changes is
-                  refused. A bay that no longer exists is taken off
-                  its item. An open area is listed at its level
-                  whatever is beneath it; one with no open items is
-                  marked empty and can be closed
-  X               on a bay's row, close the bay even with
-                  uncommitted changes, which are lost (y confirms)
+                  it: the list first names what would be lost. An open
+                  area is listed at its level whatever is beneath it;
+                  one with no open items is marked empty and can be
+                  closed. Option-W closes one tab
   S               start a session for the item or area under the cursor:
                   a bay with an agent that begins from the item's
                   record. y starts it in the dock the prompt names, Tab
@@ -116,10 +110,9 @@ const KeysHelp = `In the list:
                   the next dock and any other key cancels. The list goes
                   on working while the bay is made. Its window is then
                   shown on the right if the cursor is still on the row;
-                  after a second session the cursor goes to the new
-                  bay's row, which an area has only while B shows all
-                  bays. An item whose last bay was
-                  closed can be started again
+                  after a second session the right side shows its tab.
+                  An item whose last bay was closed can be started
+                  again
   i               make an item: type what the work is and press Enter.
                   Tab chooses between work with an agent on it, a note,
                   an idea and an area, Shift-Tab the place in the tree,
@@ -127,8 +120,8 @@ const KeysHelp = `In the list:
   C               carry on a session that is out of quota under another
                   login: a copy of its conversation opens in a new
                   pane beside it. Answer Claude's question there:
-                  "Copy to ... and continue", then "Continue". On an
-                  item's row, the first such session in its bays
+                  "Copy to ... and continue", then "Continue". It
+                  takes the first such session in the item's bays
   a               show more levels: front, then front + paused +
                   back, then every level, ideas and shelved too; the
                   line at the foot shows (fb) or (fbs) when it is
@@ -139,9 +132,7 @@ const KeysHelp = `In the list:
                   progress, what is left and what finished recently.
                   The choice stays as you move through the list. A row
                   with no window, such as an area without a bay,
-                  always shows its status page. So does the row of
-                  an item with more than one bay: each bay's row
-                  below it shows that bay's window. The desk's page is
+                  always shows its status page. The desk's page is
                   the page for the whole tree and begins with the
                   alerts
   c               list, in their places, the items closed in the last 14
@@ -150,11 +141,11 @@ const KeysHelp = `In the list:
   R               on a closed or half-closed item: reopen it
   N               on a closed or half-closed item: type a line to make
                   a follow-up beside it, linked to it
-  B               show a row for every bay of every item and area,
-                  where x closes the bay; B again shows them only for
-                  items with more than one bay
   b               collapse the list to a narrow strip
   =               give the list its first width again
+  click on a tab  in the header of tabs, above the right side: show
+                  that bay of the item. The row of an item with more
+                  than one bay shows the bay that was shown last
   click           go to the row; on the ⌄ or › before an area's name
                   or before the word hotlist, fold or unfold it and
                   leave the cursor where it is, or on the area when the
@@ -188,12 +179,19 @@ const KeysHelp = `In the list:
                   but say so
 
 From either side:
-  Option-j, Option-k   move to the right side and select the pane below
-                       or above in the window shown
-  Option-J, Option-K   move down or up one row, from either side; the
-                       keyboard stays where it is
+The small letters h, j, k and l change what is shown, and the keyboard
+stays on the side where it is. The capitals move the keyboard between the
+panes on the screen.
+  Option-j, Option-k   go to the next or previous row, as j and k do
+  Option-h, Option-l   go to the item's previous or next tab; from a
+                       status page, to the tab shown last. The first and
+                       the last tab are ends, and a notice says so
+  Option-H, Option-L   move the keyboard to the list, or to the right
+                       side
+  Option-J, Option-K   move the keyboard to the pane below or above on
+                       the right side
   Option-r             move to the next row that needs you, as r does
-  Option-g             move to the list and start a search, as / does
+  Option-g, Option-/   move to the list and start a search, as / does
   Option-c             make an item, as i does
   Bay's other Option keys (Option-s, -a, -o and so on) act on the bay
   shown on the right. Option-p, bay's command palette, is not in the
@@ -212,11 +210,10 @@ From either side:
                        hotlist; Option-' then ' goes back
   Option-M, a letter   mark the row the right side shows
   Option-1 to Option-9 go to that row of the hotlist
-  Option-h, Option-l   move to the list, or to the right side
   Option-d             move between the list and the right side
   Option-D             leave the view, as Q does
 
-Option-J, -K, -r, -N, -P, Option-Space and the mark keys work while
+Option-j, -k, -h, -l, -r, -N, -P, Option-Space and the mark keys work while
 the list is collapsed or the right side is zoomed, and the row's name is
 then shown on the bottom row of the terminal.
 What a key has to tell you is shown there too, for three seconds, from

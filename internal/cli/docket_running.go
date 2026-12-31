@@ -3,15 +3,20 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/headless"
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/running"
 	"github.com/spf13/cobra"
 )
@@ -57,7 +62,14 @@ headless round is running or waiting (for its turn).`,
 			if err != nil {
 				return err
 			}
-			entries := runningEntries(list, rounds)
+			m, err := manifest.Load(paths.ManifestFile)
+			if errors.Is(err, fs.ErrNotExist) {
+				m, err = manifest.New(), nil
+			}
+			if err != nil {
+				return err
+			}
+			entries := runningEntries(list, rounds, m)
 			if asJSON {
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent("", "  ")
@@ -71,19 +83,25 @@ headless round is running or waiting (for its turn).`,
 }
 
 // runningEntries joins the sessions of list and the active rounds, by item.
-// Those without an item come last.
-func runningEntries(list *running.List, rounds []headless.Record) []runningEntry {
+// Those without an item come last. A bay's tab has its full label, which the
+// tab shows shortened when there is little room.
+func runningEntries(list *running.List, rounds []headless.Record, m *manifest.Manifest) []runningEntry {
 	entries := []runningEntry{}
 	tabs := map[string]string{}
+	for d := range m.Docks {
+		for b := range m.Docks[d].Bays {
+			bay := &m.Docks[d].Bays[b]
+			tabs[m.Docks[d].Name+"/"+bay.ID] = engine.BayCompactLabel(bay)
+		}
+	}
 	for _, p := range list.Panes {
 		ref := ""
 		if p.Bay != "" {
 			ref = p.Dock + "/" + p.Bay
-			tabs[ref] = p.WindowName
 		}
 		if a := p.Agent; a != nil {
 			entries = append(entries, runningEntry{
-				Item: p.Item, Bay: ref, Tab: p.WindowName, Pane: p.PaneID, Program: a.Program, Login: a.Login,
+				Item: p.Item, Bay: ref, Tab: cmp.Or(tabs[ref], p.WindowName), Pane: p.PaneID, Program: a.Program, Login: a.Login,
 				Computer: list.Host, State: cmp.Or(a.Status, "running"), Since: a.StatusAt,
 			})
 		}
@@ -120,6 +138,9 @@ func printRunningEntries(out io.Writer, entries []runningEntry, now time.Time) e
 	fmt.Fprintln(w, "ITEM\tTAB\tPROGRAM\tLOGIN\tCOMPUTER\tSTATE\tFOR")
 	for _, e := range entries {
 		tab, login, since := cmp.Or(e.Tab, e.Bay), e.Login, "-"
+		if dock, _, ok := strings.Cut(e.Bay, "/"); ok && e.Tab != "" {
+			tab = dock + "/" + e.Tab
+		}
 		if e.Round != "" {
 			tab += " " + e.Round
 		}
