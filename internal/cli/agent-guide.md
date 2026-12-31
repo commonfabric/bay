@@ -1733,7 +1733,10 @@ bay sf carry-on b12:agent --account second
 
 ```
 bay shell [name]       → shell as split pane (--window for new window)
-bay agent [type]       → agent as split pane (--window for new window)
+bay agent [type]       → agent as split pane (--window for new window;
+                         --with-item gives it the bay's docket item to read,
+                         as the item's lead when no agent runs in the item's
+                         own bay, and otherwise as a helper)
 bay edit [bay]         → bay editor (--dock for all bays)
 bay home               → focus/create dock checkout shell
 bay restore            → bay surface restore (undo-close)
