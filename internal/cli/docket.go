@@ -328,6 +328,7 @@ type bayWindows struct {
 	windows map[string][]string
 	states  map[string]string      // for each bay with a lifecycle state, the state word
 	agents  map[string][]agentPane // for each bay, its agent panes in the order of their surface IDs
+	running map[string]bool        // the bays in which the list of what runs names an agent
 	limits  limitCache
 	blocks  map[string]*manifest.CloseBlock // for each bay that could not be closed, why
 	tabs    map[string]docket.TabFacts      // for each bay, its name, and its worktree's branch and PR
@@ -366,6 +367,7 @@ func (b *bayWindows) load() map[string][]string {
 	b.read, b.windows, b.states = changed, map[string][]string{}, map[string]string{}
 	b.blocks = map[string]*manifest.CloseBlock{}
 	b.agents = map[string][]agentPane{}
+	b.running = runningBays(list)
 	b.tabs = map[string]docket.TabFacts{}
 	for _, dock := range m.Docks {
 		for _, bay := range dock.Bays {
@@ -390,6 +392,21 @@ func (b *bayWindows) load() map[string][]string {
 		}
 	}
 	return b.windows
+}
+
+// runningBays returns the bays, as dock/bay, with a pane in which list names
+// an agent. list can be nil.
+func runningBays(list *running.List) map[string]bool {
+	bays := map[string]bool{}
+	if list == nil {
+		return bays
+	}
+	for _, p := range list.Panes {
+		if p.Agent != nil && p.Bay != "" {
+			bays[p.Dock+"/"+p.Bay] = true
+		}
+	}
+	return bays
 }
 
 // waitingBays returns the bays, as dock/bay, with a window that bay marks
@@ -1387,6 +1404,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 	sidebar.SetWaiting(windows.waiting(marks))
 	sidebar.SetPanes(windows.paneFacts(marks, busy.panes, time.Now()))
 	sidebar.SetBusy(busy.bays)
+	sidebar.SetRunning(windows.running)
 	sidebar.SetStates(windows.states)
 	sidebar.SetBlocks(windows.blocks)
 	// The marks are kept in a file so that they outlast the list. A mark
@@ -1944,6 +1962,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			changed := sidebar.SetWaiting(windows.waiting(marks))
 			changed = sidebar.SetPanes(windows.paneFacts(marks, busy.panes, time.Now())) || changed
 			changed = sidebar.SetBusy(busy.bays) || changed
+			changed = sidebar.SetRunning(windows.running) || changed
 			changed = sidebar.SetStates(windows.states) || changed
 			changed = sidebar.SetBlocks(windows.blocks) || changed
 			// The list starts on the row the right side showed before. At
