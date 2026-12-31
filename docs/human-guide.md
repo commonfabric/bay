@@ -1775,6 +1775,7 @@ bay shell [name] --window       # shell in new window
 bay shell --bay home            # shell in dock checkout
 bay agent [type]                # agent as split pane
 bay agent --window              # agent in new window
+bay agent --with-item           # agent that reads the bay's docket item
 bay agent codex --bay home      # agent in dock checkout
 bay agent claude --account <a>  # agent under a login from [accounts]
 bay edit [id]                   # open bay in editor (default)
@@ -1787,6 +1788,16 @@ bay restore                     # alias for bay surface restore (undo-close)
 bay restore --bay <id>          # open a closed bay again, with the files saved when it closed
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
+
+With `--with-item`, which `Option+a` uses, the agent is told to read the
+bay's docket item, and it is the item's usual agent when its area names one.
+It is the item's lead, and carries the work on, when the bay is the item's own
+and no agent runs there. Otherwise it is a helper: it reads the record, and
+waits for an instruction. In a bay without an item the agent is blank. For a
+closed item, the command says how to reopen it.
+
+`bay setup` offers to change these two keys in a tmux config that has their
+earlier commands.
 
 ### Headless round commands
 
@@ -2785,7 +2796,7 @@ prefix required — just press the key combo directly.
 | Key | Action |
 |-----|--------|
 | `Option+s` / `Option+S` | Shell pane / shell window |
-| `Option+a` / `Option+A` | Agent pane / agent window |
+| `Option+a` / `Option+A` | Agent pane that reads the bay's docket item / blank agent pane |
 | `Option+e` / `Option+E` | Bay editor / dock editor |
 | `Option+c` / `Option+C` | Create bay in current dock (Shift adds the dock's default agent) |
 

@@ -82,8 +82,8 @@ func TestBuildAgentCommand_Prompt(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.agent, func(t *testing.T) {
-			if !eng.takesPrompt(tc.agent) {
-				t.Fatalf("takesPrompt(%q) = false, want true", tc.agent)
+			if !eng.TakesPrompt(tc.agent) {
+				t.Fatalf("TakesPrompt(%q) = false, want true", tc.agent)
 			}
 			got, err := eng.buildAgentCommand(tc.agent, tc.agentArgs, tc.launchArgs, tc.prompt, false)
 			if err != nil {
