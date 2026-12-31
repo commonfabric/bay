@@ -377,3 +377,64 @@ func TestIntegration_TheListIsToldOfEachClose(t *testing.T) {
 		t.Errorf("closing %v after the list ended", got)
 	}
 }
+
+// TestIntegration_SetupRestartsAListOfAnotherBuild sets up the view beside
+// lists of this build and of others. The keys that Setup binds are for a list
+// of its own build.
+func TestIntegration_SetupRestartsAListOfAnotherBuild(t *testing.T) {
+	run, tmux, _ := privateTmux(t)
+	tmux("new-session", "-d", "-s", "labs", "cat")
+	// tmux prints each of these characters in its own way.
+	command := "sh -c 'exec cat' '$x \"a\\b\" #c' docket sidebar"
+	list := command
+	setup := func(build string) *docket.View {
+		t.Helper()
+		view := &docket.View{
+			Tmux: run, SidebarCommand: list, TmuxCommand: "tmux",
+			Build: func() string { return build },
+		}
+		if err := view.Setup(); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	running := func() (pane, pid string) {
+		pane, pid, _ = strings.Cut(tmux("display-message", "-p", "-t", "=_docket:view.{left}", "#{pane_id} #{pane_pid}"), " ")
+		return pane, pid
+	}
+	first := setup("one")
+	pane, started := running()
+	first.MarkBuild(pane)
+	step := func(what, build string, restarts bool) {
+		t.Helper()
+		_, before := running()
+		view := setup(build)
+		now, after := running()
+		if now != pane || (after != before) != restarts {
+			t.Errorf("%s: pane %s had %s and pane %s has %s; restarts should be %v", what, pane, before, now, after, restarts)
+		}
+		if view.Notice == "" {
+			view.MarkBuild(now)
+		}
+	}
+	if _, pid := running(); pid != started {
+		t.Fatalf("the list %s is now %s", started, pid)
+	}
+	step("the same build", "one", false)
+	step("a build that is not known", "", false)
+	step("another build", "two", true)
+	step("the same build again", "two", false)
+	tmux("respawn-pane", "-k", "-t", pane, command)
+	step("a list that does not name its build, in the pane of one that did", "two", true)
+	first.MarkBusy(pane, "closing #1 100%")
+	step("a busy list", "three", false)
+	if view := setup("three"); !strings.Contains(view.Notice, "closing #1 100%") {
+		t.Errorf("notice %q", view.Notice)
+	}
+	first.MarkBuild(pane)
+	first.MarkBusy(pane, "")
+	list = "sh -c 'exec cat' other docket sidebar"
+	step("a list of another program", "three", false)
+	list = command
+	step("a list that is no longer busy", "three", true)
+}

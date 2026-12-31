@@ -58,6 +58,11 @@ type View struct {
 	Tmux Tmux
 	// SidebarCommand is the shell command that runs the sidebar.
 	SidebarCommand string
+	// Build names the build of the program that SidebarCommand runs, or is
+	// nil or returns "" when it is not known.
+	Build func() string
+	// Notice is why Setup changed nothing, or "".
+	Notice string
 	// TmuxCommand is the shell command for tmux, used to start the client
 	// in the right pane.
 	TmuxCommand string
@@ -304,6 +309,11 @@ func (v *View) renameOldSessions() (item bool) {
 // sets the keys. It changes nothing that is already in place, so it is
 // safe to run again.
 func (v *View) Setup() error {
+	stale, keep := v.otherList()
+	if keep != "" {
+		v.Notice = "the docket view is as it was, because " + keep
+		return nil
+	}
 	renamed := v.renameOldSessions()
 	if _, err := v.ensureItemSession(); err != nil {
 		return err
@@ -323,9 +333,10 @@ func (v *View) Setup() error {
 	if err != nil {
 		return err
 	}
-	if renamed {
-		// The list that runs was started by the version that used the old
-		// name, and looks for the session under it.
+	if renamed || stale {
+		// The keys that Setup binds and the list that reads them come from
+		// one build. A list of another build can take a key for something
+		// else, or look for a session under its old name.
 		if _, err := v.Tmux("respawn-pane", "-k", "-t", pane, v.SidebarCommand); err != nil {
 			return fmt.Errorf("start the list again: %w", err)
 		}
@@ -811,6 +822,91 @@ func (v *View) ensureViewer() (string, error) {
 		_, _ = v.Tmux("set-option", "-p", "-t", sidebar, "remain-on-exit-format", listEnded)
 	}
 	return sidebar, nil
+}
+
+// buildOption is the tmux option, on the list's pane, that has the process ID
+// of the pane's program and the build of the list. The option outlasts the
+// list, and the process ID says whether it is of the program that runs now.
+const buildOption = "@docket-list-build"
+
+// MarkBuild says in pane, the list's own, which build the list is. The list
+// calls it when it starts.
+func (v *View) MarkBuild(pane string) {
+	if build := v.build(); pane != "" && build != "" {
+		_, _ = v.Tmux("set-option", "-pF", "-t", pane, buildOption, "#{pane_pid} "+build)
+	}
+}
+
+func (v *View) build() string {
+	if v.Build == nil {
+		return ""
+	}
+	return v.Build()
+}
+
+// busyOption is the tmux option, on the list's pane, that says what the list
+// is doing that must not be cut short. It has the process ID of the pane's
+// program first, as buildOption does.
+const busyOption = "@docket-list-busy"
+
+// MarkBusy says in pane, the list's own, what the list is doing that must not
+// be cut short, or with "" that it does nothing of the kind.
+func (v *View) MarkBusy(pane, doing string) {
+	if pane == "" {
+		return
+	}
+	if doing == "" {
+		_, _ = v.Tmux("set-option", "-pu", "-t", pane, busyOption)
+		return
+	}
+	_, _ = v.Tmux("set-option", "-pF", "-t", pane, busyOption, "#{pane_pid} "+strings.ReplaceAll(doing, "#", "##"))
+}
+
+// otherList looks at the list that runs. When it is of another build than
+// this one, stale is true, and it has to be started again. When it may not be
+// started again, keep says why: another program started it, or it is busy.
+// Both are empty when no list runs, and when this build is not known.
+func (v *View) otherList() (stale bool, keep string) {
+	build := v.build()
+	if build == "" || !v.has(viewTarget) {
+		return false, ""
+	}
+	out, err := v.Tmux("list-panes", "-t", viewTarget, "-F", "#{pane_dead}\t#{pane_pid}\t#{"+buildOption+"}\t#{"+busyOption+"}\t#{pane_start_command}")
+	if err != nil {
+		return false, ""
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.SplitN(line, "\t", 5)
+		if len(f) != 5 || f[0] == "1" {
+			continue
+		}
+		command := startCommand(f[4])
+		if !strings.HasSuffix(command, sidebarSuffix) {
+			continue
+		}
+		if command != v.SidebarCommand {
+			return false, "another program started its list: " + strings.TrimSuffix(command, sidebarSuffix) + ". To use this one, end the view with 'tmux kill-session -t =" + ViewSession + "' and run the command again"
+		}
+		if f[2] == f[1]+" "+build {
+			return false, ""
+		}
+		if doing, ok := strings.CutPrefix(f[3], f[1]+" "); ok {
+			return true, "its list is of another build and is busy (" + doing + "). Run the command again when that is done"
+		}
+		return true, ""
+	}
+	return false, ""
+}
+
+// startCommand is the command of a pane as it was given to tmux, which prints
+// it inside double quotes and with a backslash before some characters.
+func startCommand(printed string) string {
+	inside, ok := strings.CutPrefix(strings.TrimSpace(printed), `"`)
+	if !ok {
+		return printed
+	}
+	inside = strings.TrimSuffix(inside, `"`)
+	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`).Replace(inside)
 }
 
 func (v *View) ensurePanes() (string, error) {
