@@ -40,7 +40,7 @@ func addHeadlessCommands(cmd *cobra.Command) {
 			}
 			return paneRun(cmd, args)
 		}
-		for _, name := range []string{"pane", "window", "split", "account"} {
+		for _, name := range []string{"pane", "window", "split", "account", "with-item"} {
 			if cmd.Flags().Changed(name) {
 				return fmt.Errorf("--%s cannot be used with --headless", name)
 			}

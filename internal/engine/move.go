@@ -191,7 +191,7 @@ func (e *Engine) moveUnderLock(opts SurfaceMoveOptions) (*SurfaceMoveResult, err
 	if sameProgram && fromProgram == "claude" && !opts.Fresh {
 		return nil, fmt.Errorf("use bay sf carry-on to resume a Claude conversation under another login, pass --fresh to move with a handoff extract, or --agent <other> to move to another program")
 	}
-	if !e.takesPrompt(toAgent) {
+	if !e.TakesPrompt(toAgent) {
 		return nil, fmt.Errorf("agent %q does not take a first instruction; cannot receive a handoff", toAgent)
 	}
 	if err := e.checkAccount(toAgent, toAccount); err != nil {
