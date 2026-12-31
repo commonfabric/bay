@@ -18,6 +18,7 @@ type reviewLine struct {
 	bay    string // the round's bay, as dock/bay
 	label  Span
 	age    string
+	active bool // the round runs or waits for its turn
 }
 
 // RefreshReviews reads the reviews beside the bay manifest and reports
@@ -58,7 +59,7 @@ func formatReview(record headless.Record, now time.Time) (line reviewLine, ok bo
 	label, age := roundLabel(record, now)
 	bay := record.Dock + "/" + record.BayID
 	about := record.ID() + ", a headless round of " + bay
-	return reviewLine{number: record.Number, about: about, bay: bay, label: label, age: age}, true
+	return reviewLine{number: record.Number, about: about, bay: bay, label: label, age: age, active: record.Active()}, true
 }
 
 // roundTime returns the time that a round's age counts from, and the word

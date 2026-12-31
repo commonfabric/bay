@@ -142,16 +142,18 @@ func (s *Sidebar) hotLives(name string) bool {
 //
 // A pinned or reminder's row is the row of the same name in the tree as it
 // would be drawn with every level shown, no filter and no folds, so that
-// the hotlist shows what is in it whatever the tree shows.
+// the hotlist shows what is in it whatever the tree shows. While only the
+// items that run are listed, the section holds only those too, and a pinned
+// row keeps its number.
 func (s *Sidebar) hotSection() []Row {
 	reminders := s.shownReminders()
 	if len(s.hotlist) == 0 && len(reminders) == 0 {
 		return nil
 	}
-	levels, filter, folded := s.levels, s.filter, s.folded
-	s.levels, s.filter, s.folded = len(levelNames)-1, "", map[string]bool{}
+	levels, filter, folded, runsOnly := s.levels, s.filter, s.folded, s.runsOnly
+	s.levels, s.filter, s.folded, s.runsOnly = len(levelNames)-1, "", map[string]bool{}, false
 	all, _ := s.tree(false)
-	s.levels, s.filter, s.folded = levels, filter, folded
+	s.levels, s.filter, s.folded, s.runsOnly = levels, filter, folded, runsOnly
 	find := func(name string) (Row, bool) {
 		for _, r := range all {
 			if r.Name == name {
@@ -161,16 +163,21 @@ func (s *Sidebar) hotSection() []Row {
 		}
 		return Row{}, false
 	}
+	hides := func(r Row) bool { return s.runsOnly && !s.listsRunning(s.items[r.Name]) }
 	var pinned, reminded []Row
+	place := 0
 	for _, name := range s.hotlist {
 		if r, ok := find(name); ok {
-			r.Hot = len(pinned) + 1
-			pinned = append(pinned, r)
+			place++
+			r.Hot = place
+			if !hides(r) {
+				pinned = append(pinned, r)
+			}
 		}
 	}
 	strongest := 0
 	for _, rem := range reminders {
-		if r, ok := find(rem.Item); ok {
+		if r, ok := find(rem.Item); ok && !hides(r) {
 			r.Remind, r.Wait = rem.Level(s.remindAt), WaitText(s.remindAt.Sub(rem.Since))
 			strongest = max(strongest, r.Remind)
 			reminded = append(reminded, r)
@@ -398,7 +405,8 @@ func (s *Sidebar) twinRow() int {
 }
 
 // jumpHot moves the cursor to pinned row n of the hotlist, and unfolds
-// the hotlist's section when it is folded.
+// the hotlist's section when it is folded. When only the items that run are
+// listed and the row's item is not one, all are listed again.
 func (s *Sidebar) jumpHot(n int) Action {
 	if n > len(s.hotlist) {
 		s.notice = fmt.Sprintf("the hotlist has no row %d", n)
@@ -409,6 +417,12 @@ func (s *Sidebar) jumpHot(n int) Action {
 		s.rebuild()
 	}
 	k := s.hotRowAt(n)
+	if k < 0 && s.runsOnly {
+		s.runsOnly = false
+		s.notice = allListedNotice
+		s.rebuild()
+		k = s.hotRowAt(n)
+	}
 	if k < 0 {
 		s.notice = fmt.Sprintf("the hotlist has no row %d", n)
 		return None

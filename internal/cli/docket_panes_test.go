@@ -228,3 +228,14 @@ func TestAgentPanes_CarriedOn(t *testing.T) {
 		t.Errorf("a notice from after the carry-on: %+v", got)
 	}
 }
+
+func TestRunningBays(t *testing.T) {
+	got := runningBays(&running.List{Panes: []running.Pane{
+		{Dock: "labs", Bay: "b1", Agent: &running.Agent{Program: "codex"}},
+		{Dock: "labs", Bay: "b2"},
+		{Agent: &running.Agent{Program: running.Claude}},
+	}})
+	if len(got) != 1 || !got["labs/b1"] || len(runningBays(nil)) != 0 {
+		t.Errorf("%v", got)
+	}
+}

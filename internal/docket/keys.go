@@ -122,6 +122,12 @@ const KeysHelp = `In the list:
                   back, then every level, ideas and shelved too; the
                   line at the foot shows (fb) or (fbs) when it is
                   more than front
+  w               show only the items with a running agent session
+                  or headless round, at every level, in folded areas
+                  too, with the areas they are in; w again shows all.
+                  The line at the foot shows (running). A session
+                  that starts or ends shows within half a minute. The
+                  item under the cursor stays until you leave it
   s               switch the right side between each row's window and
                   its status page: the row's mark beside its state in
                   words, the picture, what needs you, what is in
