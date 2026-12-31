@@ -242,7 +242,7 @@ func (r *Real) ListSessions() ([]Session, error) {
 // --- Windows ---
 
 func (r *Real) NewWindow(session string, name string, cwd string) (string, error) {
-	out, err := run("new-window", "-a", "-t", exactSession(session), "-n", name, "-c", cwd, "-P", "-F", "#{window_id}")
+	out, err := run("new-window", "-a", "-t", exactSession(session), "-n", name, "-c", folderText(cwd), "-P", "-F", "#{window_id}")
 	if err != nil {
 		return "", err
 	}
@@ -250,7 +250,7 @@ func (r *Real) NewWindow(session string, name string, cwd string) (string, error
 }
 
 func (r *Real) NewWindowInBackground(session string, name string, cwd string) (string, error) {
-	out, err := run("new-window", "-d", "-a", "-t", exactSession(session), "-n", name, "-c", cwd, "-P", "-F", "#{window_id}")
+	out, err := run("new-window", "-d", "-a", "-t", exactSession(session), "-n", name, "-c", folderText(cwd), "-P", "-F", "#{window_id}")
 	if err != nil {
 		return "", err
 	}
@@ -405,7 +405,7 @@ func splitWindowArgs(targetID string, dir string, cwd string, before, background
 	if before {
 		args = append(args, "-fb")
 	}
-	return append(args, "-t", targetID, flag, "-c", cwd, "-P", "-F", "#{pane_id}")
+	return append(args, "-t", targetID, flag, "-c", folderText(cwd), "-P", "-F", "#{pane_id}")
 }
 
 func (r *Real) KillPane(paneID string) error {
@@ -472,7 +472,7 @@ var errCutShort = errors.New("the output is not whole")
 func (r *Real) RespawnPane(paneID string, cwd string, command string, env []string) error {
 	// -k kills the pane's process if still alive before respawning.
 	// Without -k, respawn-pane fails on live panes with "pane still active".
-	args := []string{"respawn-pane", "-k", "-t", paneID, "-c", cwd}
+	args := []string{"respawn-pane", "-k", "-t", paneID, "-c", folderText(cwd)}
 	for _, kv := range env {
 		args = append(args, "-e", kv)
 	}

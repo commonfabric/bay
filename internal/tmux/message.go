@@ -88,6 +88,22 @@ func FormatText(text string) string {
 	return b.String()
 }
 
+// hashRun matches a run of #, with the [ directly after it.
+var hashRun = regexp.MustCompile(`#+\[?`)
+
+// folderText returns a folder's path so that tmux opens that folder when it
+// is given with -c, which tmux reads as a format. tmux halves a run of #
+// there, except a run directly before [, which it keeps. The path is used
+// and not drawn, so it needs less than FormatText writes.
+func folderText(path string) string {
+	return hashRun.ReplaceAllStringFunc(path, func(run string) string {
+		if strings.HasSuffix(run, "[") {
+			return run
+		}
+		return run + run
+	})
+}
+
 // DrawnText returns what tmux draws for a stored text, such as a window's
 // name, that it reads for styles but not for formats. It halves each run of
 // #, rounding up. A run directly before [ is halved rounding down, and when

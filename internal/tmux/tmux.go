@@ -35,6 +35,10 @@ type Interface interface {
 	ServerVariable(name string) (string, error)
 
 	// Windows
+
+	// NewWindow makes a window whose first pane starts in the folder cwd.
+	// Here and in the other methods, cwd is a plain path: a # in it is an
+	// ordinary character and starts no tmux format.
 	NewWindow(session string, name string, cwd string) (string, error) // returns tmux window ID like "@4"
 	// NewWindowInBackground is NewWindow without making the window the
 	// session's current one.
