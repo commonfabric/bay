@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -240,8 +241,19 @@ The bay window stays in its own tmux session and is not changed.
 			if err != nil {
 				return err
 			}
+			// The hash is of the file as it is when the program starts.
+			_ = view.Build()
 			if err := view.Setup(); err != nil {
 				return err
+			}
+			if view.Notice != "" {
+				fmt.Fprintln(os.Stderr, view.Notice)
+				if os.Getenv("TMUX") != "" {
+					defer showMessage(refusalMillis, view.Notice)
+				} else if stdinIsTTY() {
+					fmt.Fprint(os.Stderr, "Press Enter to open it. ")
+					_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+				}
 			}
 			if os.Getenv("TMUX") == "" {
 				return newHost().Attach(docket.ViewSession, docket.ViewWindow)
@@ -271,6 +283,8 @@ func newDocketSidebarCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The hash is of the file as it is when the program starts.
+			_ = view.Build()
 			stateDir, err := docket.StateDir()
 			if err != nil {
 				return err
@@ -540,6 +554,10 @@ func missingBays(items map[string]docket.Item) map[string]bool {
 
 // noticeMillis is how long a notice stays on the terminal's bottom row.
 const noticeMillis = 3000
+
+// refusalMillis is how long a command shows why it did not do what it was
+// asked.
+const refusalMillis = 8000
 
 // barStyle draws the line at the foot of the list and of a status page:
 // dim text. barKey draws the name of a key in such a line in bold, and
@@ -1149,9 +1167,11 @@ func (w *itemsWatch) read() { w.due = false }
 type listJobs struct {
 	done  chan func() string
 	doing string
+	// changed is called before work starts and after it ends.
+	changed func()
 }
 
-func newListJobs() *listJobs { return &listJobs{done: make(chan func() string, 1)} }
+func newListJobs() *listJobs { return &listJobs{done: make(chan func() string, 1), changed: func() {}} }
 
 // start runs work, unless other work runs, and returns a note that says so.
 func (j *listJobs) start(what string, work func() func() string) (note string) {
@@ -1159,6 +1179,7 @@ func (j *listJobs) start(what string, work func() func() string) (note string) {
 		return "still " + j.doing + "; press the key again when that is done"
 	}
 	j.doing = what
+	j.changed()
 	go func() { j.done <- work() }()
 	return what + " …"
 }
@@ -1166,6 +1187,7 @@ func (j *listJobs) start(what string, work func() func() string) (note string) {
 // finish runs what a job returned, and returns its note.
 func (j *listJobs) finish(done func() string) (note string) {
 	j.doing = ""
+	defer j.changed()
 	return done()
 }
 
@@ -1593,6 +1615,22 @@ func runSidebar(view *docket.View, stateDir string) error {
 	defer tick.Stop()
 
 	jobs := newListJobs()
+	// While the list closes, starts or carries on something, or while an
+	// opening is edited, 'bay docket view' does not start the list again.
+	editing := 0
+	markBusy := func() {
+		doing := jobs.doing
+		switch {
+		case doing != "":
+		case len(starts) > 0:
+			doing = "starting a session"
+		case editing > 0:
+			doing = "an opening is being edited"
+		}
+		view.MarkBusy(view.ListPane, doing)
+	}
+	jobs.changed = markBusy
+	markBusy()
 	var shows putOff
 	// settle carries out what an event asks of the right side, then shows
 	// the note and the prompt.
@@ -1792,6 +1830,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				r := sidebar.StartRequest()
 				var begin bool
 				if note, begin = starts.begin(r); begin {
+					markBusy()
 					go func() { started <- startSession(r) }()
 				}
 			case docket.CarryOn:
@@ -1805,6 +1844,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 				})
 			case docket.EditOpening:
 				r := sidebar.EditRequest()
+				editing++
+				markBusy()
 				go func() { openings <- openingInPopup(r) }()
 			case docket.CheckBranch:
 				ask := sidebar.StartAsk()
@@ -1856,10 +1897,13 @@ func runSidebar(view *docket.View, stateDir string) error {
 			showPrompt()
 		case o := <-openings:
 			o.settle(sidebar.OpeningEdited(o.req, o.file, o.ok))
+			editing--
+			markBusy()
 			flash(o.note)
 			showPrompt()
 		case r := <-started:
 			starts.end(r.key)
+			markBusy()
 			reload()
 			if r.ok && sidebar.CanShowStarted(r.item) && (r.role == "" || sidebar.GoToBay(r.item, r.bay)) {
 				view.Page = false

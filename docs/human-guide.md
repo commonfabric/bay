@@ -2169,7 +2169,11 @@ session:
   session is left.
   When the list that runs is of another build of bay than the command, as
   after an install, the command starts the list again. The view's keys and
-  the list that reads them are then of one build.
+  the list that reads them are then of one build. A search, a name being
+  typed or an open question in the list is given up. While the list closes
+  bays, or starts or carries on a session, the command changes nothing and
+  says so; run it again afterwards. It also changes nothing when a bay
+  program in another place started the list, and says how to change that.
   A right side that an earlier version of bay started, in a session named
   `_docket-aux`, is renamed to `_docket-item` and keeps what it shows. The
   list is then started again.

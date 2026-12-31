@@ -497,6 +497,7 @@ func TestRenderKeepsTheCursorInViewAndClipsLongLines(t *testing.T) {
 
 // fakeTmux records the commands a View runs and answers the reads it makes.
 type fakeTmux struct {
+	lists   string // what list-panes answers about the list's build
 	version string // the tmux server's version
 	calls   []string
 	exists  map[string]bool   // window ids and "=session:window" targets that exist
@@ -586,6 +587,9 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 		}
 		return out, nil
 	case "list-panes":
+		if strings.Contains(args[len(args)-1], buildOption) {
+			return f.lists, nil
+		}
 		if len(args) > 2 && strings.HasPrefix(args[2], "=loom:@") {
 			// A dock window's panes: two, named after the window.
 			w := strings.TrimPrefix(args[2], "=loom:@")
@@ -3013,27 +3017,40 @@ not json
 	}
 }
 
-// Setup starts a list of another build again, once, and does not ask about a
-// list that it started.
-func TestSetupStartsAListOfAnotherBuildAgain(t *testing.T) {
-	f := &fakeTmux{exists: map[string]bool{"=_docket:view": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
-	v := newFakeView(f)
-	v.Build = func() string { return "two" }
-	for range 2 {
-		if err := v.Setup(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if f.ran("respawn-pane -k -t %1 bay docket sidebar") != 1 {
-		t.Errorf("the list was not started again once: %v", f.calls)
-	}
-	f = &fakeTmux{exists: map[string]bool{}}
-	v = newFakeView(f)
-	v.Build = func() string { return "two" }
-	if err := v.Setup(); err != nil {
-		t.Fatal(err)
-	}
-	if f.ran("respawn-pane") != 0 {
-		t.Errorf("a new list was started again: %v", f.calls)
+// Setup starts a list of another build again. It changes nothing, the keys
+// included, when the list is busy or another program started it.
+func TestSetupAndAListOfAnotherBuild(t *testing.T) {
+	list := func(rest string) string { return "0\t70\t" + rest + "\n0\t71\t\t\t\"tmux attach\"\n" }
+	for name, test := range map[string]struct {
+		lists    string
+		restarts int
+		notice   string
+	}{
+		"the same build":                 {list("70 two\t\t\"bay docket sidebar\""), 0, ""},
+		"the same build, busy":           {list("70 two\t70 closing x\t\"bay docket sidebar\""), 0, ""},
+		"another build":                  {list("70 one\t\t\"bay docket sidebar\""), 1, ""},
+		"another build, busy":            {list("70 one\t70 closing x\t\"bay docket sidebar\""), 0, "is busy (closing x)"},
+		"busy was said by one that went": {list("69 one\t69 closing x\t\"bay docket sidebar\""), 1, ""},
+		"no build":                       {list("\t\t\"bay docket sidebar\""), 1, ""},
+		"another program":                {list("70 two\t\t\"/tmp/bay docket sidebar\""), 0, "/tmp/bay"},
+		"ended":                          {"1\t70\t70 one\t\t\"/tmp/bay docket sidebar\"\n", 0, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeTmux{exists: map[string]bool{"=_docket:view": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n", lists: test.lists}
+			v := newFakeView(f)
+			v.Build = func() string { return "two" }
+			if err := v.Setup(); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.ran("respawn-pane -k -t %1 bay docket sidebar"); got != test.restarts {
+				t.Errorf("started again %d times, want %d", got, test.restarts)
+			}
+			if !strings.Contains(v.Notice, test.notice) || (test.notice == "") != (v.Notice == "") {
+				t.Errorf("notice %q, want %q", v.Notice, test.notice)
+			}
+			if bound := f.ran("bind-key") > 0; bound != (test.notice == "") {
+				t.Errorf("keys bound: %v", bound)
+			}
+		})
 	}
 }

@@ -384,10 +384,13 @@ func TestIntegration_TheListIsToldOfEachClose(t *testing.T) {
 func TestIntegration_SetupRestartsAListOfAnotherBuild(t *testing.T) {
 	run, tmux, _ := privateTmux(t)
 	tmux("new-session", "-d", "-s", "labs", "cat")
+	// tmux prints each of these characters in its own way.
+	command := "sh -c 'exec cat' '$x \"a\\b\" #c' docket sidebar"
+	list := command
 	setup := func(build string) *docket.View {
 		t.Helper()
 		view := &docket.View{
-			Tmux: run, SidebarCommand: "sh -c 'exec cat' docket sidebar", TmuxCommand: "tmux",
+			Tmux: run, SidebarCommand: list, TmuxCommand: "tmux",
 			Build: func() string { return build },
 		}
 		if err := view.Setup(); err != nil {
@@ -395,30 +398,43 @@ func TestIntegration_SetupRestartsAListOfAnotherBuild(t *testing.T) {
 		}
 		return view
 	}
-	list := func() (pane, pid string) {
+	running := func() (pane, pid string) {
 		pane, pid, _ = strings.Cut(tmux("display-message", "-p", "-t", "=_docket:view.{left}", "#{pane_id} #{pane_pid}"), " ")
 		return pane, pid
 	}
 	first := setup("one")
-	pane, started := list()
+	pane, started := running()
 	first.MarkBuild(pane)
 	step := func(what, build string, restarts bool) {
 		t.Helper()
-		_, before := list()
+		_, before := running()
 		view := setup(build)
-		now, after := list()
+		now, after := running()
 		if now != pane || (after != before) != restarts {
 			t.Errorf("%s: pane %s had %s and pane %s has %s; restarts should be %v", what, pane, before, now, after, restarts)
 		}
-		view.MarkBuild(now)
+		if view.Notice == "" {
+			view.MarkBuild(now)
+		}
 	}
-	if _, pid := list(); pid != started {
+	if _, pid := running(); pid != started {
 		t.Fatalf("the list %s is now %s", started, pid)
 	}
 	step("the same build", "one", false)
 	step("a build that is not known", "", false)
 	step("another build", "two", true)
 	step("the same build again", "two", false)
-	tmux("respawn-pane", "-k", "-t", pane, "sh -c 'exec cat' docket sidebar")
+	tmux("respawn-pane", "-k", "-t", pane, command)
 	step("a list that does not name its build, in the pane of one that did", "two", true)
+	first.MarkBusy(pane, "closing #1 100%")
+	step("a busy list", "three", false)
+	if view := setup("three"); !strings.Contains(view.Notice, "closing #1 100%") {
+		t.Errorf("notice %q", view.Notice)
+	}
+	first.MarkBuild(pane)
+	first.MarkBusy(pane, "")
+	list = "sh -c 'exec cat' other docket sidebar"
+	step("a list of another program", "three", false)
+	list = command
+	step("a list that is no longer busy", "three", true)
 }
