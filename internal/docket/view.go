@@ -865,10 +865,11 @@ func (v *View) MarkBusy(pane, doing string) {
 // otherList looks at the list that runs. When it is of another build than
 // this one, stale is true, and it has to be started again. When it may not be
 // started again, keep says why: another program started it, or it is busy.
-// Both are empty when no list runs, and when this build is not known.
+// It may also not be when this build cannot be named. Both are empty when no
+// list runs.
 func (v *View) otherList() (stale bool, keep string) {
 	build := v.build()
-	if build == "" || !v.has(viewTarget) {
+	if v.Build == nil || !v.has(viewTarget) {
 		return false, ""
 	}
 	out, err := v.Tmux("list-panes", "-t", viewTarget, "-F", "#{pane_dead}\t#{pane_pid}\t#{"+buildOption+"}\t#{"+busyOption+"}\t#{pane_start_command}")
@@ -886,6 +887,9 @@ func (v *View) otherList() (stale bool, keep string) {
 		}
 		if command != v.SidebarCommand {
 			return false, "another program started its list: " + strings.TrimSuffix(command, sidebarSuffix) + ". To use this one, end the view with 'tmux kill-session -t =" + ViewSession + "' and run the command again"
+		}
+		if build == "" {
+			return false, "the file of this program could not be read, so it is not known whether its list is of the same build"
 		}
 		if f[2] == f[1]+" "+build {
 			return false, ""

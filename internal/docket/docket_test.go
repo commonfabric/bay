@@ -3032,13 +3032,19 @@ func TestSetupAndAListOfAnotherBuild(t *testing.T) {
 		"another build, busy":            {list("70 one\t70 closing x\t\"bay docket sidebar\""), 0, "is busy (closing x)"},
 		"busy was said by one that went": {list("69 one\t69 closing x\t\"bay docket sidebar\""), 1, ""},
 		"no build":                       {list("\t\t\"bay docket sidebar\""), 1, ""},
+		"this build cannot be named":     {list("70 one\t\t\"bay docket sidebar\""), 0, "could not be read"},
 		"another program":                {list("70 two\t\t\"/tmp/bay docket sidebar\""), 0, "/tmp/bay"},
 		"ended":                          {"1\t70\t70 one\t\t\"/tmp/bay docket sidebar\"\n", 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeTmux{exists: map[string]bool{"=_docket:view": true, statusTarget: true}, panes: 2, clients: "/dev/ttys9\n", lists: test.lists}
 			v := newFakeView(f)
-			v.Build = func() string { return "two" }
+			v.Build = func() string {
+				if name == "this build cannot be named" {
+					return ""
+				}
+				return "two"
+			}
 			if err := v.Setup(); err != nil {
 				t.Fatal(err)
 			}

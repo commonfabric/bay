@@ -139,7 +139,8 @@ func (w *world) newBay(item string) *manifest.Bay {
 	w.t.Helper()
 	bay, err := w.eng.BayNew(engine.BayNewOptions{Dock: "lab", Shell: true, Item: item})
 	if err != nil {
-		w.t.Fatal(err)
+		panes, listErr := exec.Command("tmux", "list-panes", "-a", "-F", "#{session_name} #{window_id} #{pane_pid} dead=#{pane_dead} #{pane_dead_status}").CombinedOutput()
+		w.t.Fatalf("%v; tmux has (%v):\n%s", err, listErr, panes)
 	}
 	w.edit(bay.ID, func(b *manifest.Bay) { b.ItemSince -= 3600 })
 	bay, _ = w.eng.BayShow("lab", bay.ID)
@@ -390,7 +391,11 @@ func TestIntegration_ReusedIDs(t *testing.T) {
 	m, _ := w.eng.LoadManifest()
 	marker := m.FindDock("lab").SessionID
 	w.run(w.dir, "tmux", "kill-server")
-	time.Sleep(300 * time.Millisecond)
+	for end := time.Now().Add(10 * time.Second); exec.Command("tmux", "list-sessions").Run() == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the tmux server still answers 10 seconds after kill-server")
+		}
+	}
 	w.run(w.dir, "tmux", "new-session", "-d", "-s", "lab", "-c", w.dir)
 	for range 6 {
 		w.run(w.dir, "tmux", "new-window", "-d", "-t", "=lab:", "-c", w.dir)
