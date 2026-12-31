@@ -2,7 +2,6 @@ package tmux
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -416,8 +415,6 @@ func storedWindowName(name string) string {
 		return strings.Repeat("#", (len(run)+1)/2)
 	})
 }
-
-var hashRun = regexp.MustCompile(`#+\[?`)
 
 func (m *Mock) NewWindow(session string, name string, cwd string) (string, error) {
 	m.record("NewWindow", session, name, cwd)

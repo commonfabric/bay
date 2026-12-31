@@ -65,6 +65,19 @@ func TestTextIsWrittenSoThatTmuxShowsItAsItIs(t *testing.T) {
 	}
 }
 
+func TestFolderText(t *testing.T) {
+	for path, want := range map[string]string{
+		"":                  "",
+		"/w/plain 100% %H":  "/w/plain 100% %H",
+		"/w/a#S/b##{x}/c#":  "/w/a##S/b####{x}/c##",
+		"/w/a#[x]/b###[y]#": "/w/a#[x]/b###[y]##",
+	} {
+		if got := folderText(path); got != want {
+			t.Errorf("folderText(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestShowMessageRetriesWithoutTheFlag(t *testing.T) {
 	for _, old := range []bool{false, true} {
 		var calls []string

@@ -631,6 +631,67 @@ func TestIntegration_ListPanesReportsStartPath(t *testing.T) {
 	}
 }
 
+// TestIntegration_PanesOpenInTheFolderGiven opens a pane in each way bay
+// opens one, in folders whose names hold what tmux reads in a format.
+func TestIntegration_PanesOpenInTheFolderGiven(t *testing.T) {
+	s, winID, root := setupSession(t)
+	s.mustCmd("set-option", "-t", "test", SessionIDOption, "id-1")
+	// A pane given no command runs this one, which starts sooner than a
+	// person's shell.
+	s.mustCmd("set-option", "-g", "default-command", "exec sleep 60")
+	r := s.realImplementation(t)
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inWindow := func(id string, err error) (string, error) {
+		if err != nil {
+			return "", err
+		}
+		return s.listPaneIDs(id)[0], nil
+	}
+	ways := map[string]func(dir string) (string, error){
+		"new":        func(dir string) (string, error) { return inWindow(r.NewWindow("test", "w", dir)) },
+		"background": func(dir string) (string, error) { return inWindow(r.NewWindowInBackground("test", "w", dir)) },
+		"split":      func(dir string) (string, error) { return r.SplitWindow(root, "h", dir, false) },
+		"split owned": func(dir string) (string, error) {
+			return r.SplitWindowOf(Owner{Session: "test", ID: "id-1"}, winID, root, "h", dir, false, true)
+		},
+		"respawn": func(dir string) (string, error) {
+			id, err := inWindow(r.NewWindowInBackground("test", "w", parent))
+			if err != nil {
+				return "", err
+			}
+			return id, r.RespawnPane(id, dir, "", nil)
+		},
+	}
+	for _, name := range []string{"a#S", "b##S", "c#{session_name}", "d#(true)", "e#[x]", "f##[x]", "g###[x]", "h#,#}", "i 100% %H", "it's", "end#"} {
+		dir := filepath.Join(parent, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for way, open := range ways {
+			pane, err := open(dir)
+			if err != nil {
+				t.Fatalf("%s in %q: %v", way, name, err)
+			}
+			if got := s.mustCmd("display-message", "-p", "-t", pane, "#{pane_start_path}"); got != dir {
+				t.Errorf("%s: start folder %q, want %q", way, got, dir)
+			}
+			// The pane starts in another folder when tmux cannot enter
+			// the one it was given.
+			got := ""
+			for deadline := time.Now().Add(5 * time.Second); got != dir && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				got = s.mustCmd("display-message", "-p", "-t", pane, "#{pane_current_path}")
+			}
+			if got != dir {
+				t.Errorf("%s: the pane is in %q, want %q", way, got, dir)
+			}
+			s.mustCmd("kill-pane", "-t", pane)
+		}
+	}
+}
+
 // TestIntegration_PaneStateWhenServerIsGone pins the difference between a
 // pane that is gone and a server that does not answer.
 func TestIntegration_PaneStateWhenServerIsGone(t *testing.T) {
