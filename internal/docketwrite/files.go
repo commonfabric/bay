@@ -17,6 +17,19 @@ var lockWait = 8 * time.Second
 // withLock runs fn while it holds the lock that every docket command that
 // writes holds.
 func withLock(dir string, fn func() error) error {
+	err := WithLock(dir, lockWait, fn)
+	if errors.Is(err, ErrLocked) {
+		return fmt.Errorf("another docket command has held the lock for %s; nothing was changed, try again", lockWait)
+	}
+	return err
+}
+
+// ErrLocked is what WithLock returns when it did not get the lock in time.
+var ErrLocked = errors.New("docket's lock is held")
+
+// WithLock runs fn while it holds docket's lock on the folder dir. It waits
+// at most wait for the lock, and tries once when wait is 0.
+func WithLock(dir string, wait time.Duration, fn func() error) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -25,7 +38,7 @@ func withLock(dir string, fn func() error) error {
 		return err
 	}
 	defer f.Close()
-	for deadline := time.Now().Add(lockWait); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			return fn()
@@ -33,8 +46,8 @@ func withLock(dir string, fn func() error) error {
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			return fmt.Errorf("docket's lock: %w", err)
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("another docket command has held the lock for %s; nothing was changed, try again", lockWait)
+		if !time.Now().Before(deadline) {
+			return ErrLocked
 		}
 	}
 }

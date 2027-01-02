@@ -1397,6 +1397,18 @@ func runSidebar(view *docket.View, stateDir string) error {
 	forgetHotlist()
 	looking := newLookWatch(stateDir)
 	sidebar.SetLooks(looking.looks)
+	defer func() { _ = looking.end(time.Now()) }()
+	// A page that the view starts again while the right side still shows the
+	// item names the same changes.
+	statusCommand := view.StatusCommand
+	view.StatusCommand = func(name string) string {
+		command := statusCommand(name)
+		if item, ok := sidebar.Follows(name); ok {
+			at := looking.lookedBefore(docket.LookKey(item), time.Now())
+			command += " --looked-at " + at.Format(time.RFC3339Nano)
+		}
+		return command
+	}
 	// A session starts in the background.
 	started := make(chan startResult, 8)
 	branches := make(chan branchResult, 8)
@@ -1610,6 +1622,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 	}()
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
+	ended := make(chan os.Signal, 1)
+	signal.Notify(ended, syscall.SIGHUP, syscall.SIGTERM)
+	defer signal.Stop(ended)
 	viewRunning = newLiveRunning()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
@@ -1926,6 +1941,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if !showAges() {
 				continue
 			}
+		case <-ended:
+			return nil
 		case <-resized:
 			drawHeader()
 		case n := <-checked:

@@ -282,3 +282,36 @@ func TestBracketOnTheLastPinnedRowDoesNotReachTheTree(t *testing.T) {
 		t.Errorf("] on the last pinned row: %v %q, hotlist %v", a, s.Notice(), s.Hotlist())
 	}
 }
+
+func TestASavedMainAreaThatNamesABayCountsForItsItem(t *testing.T) {
+	now := at(27, 12)
+	s := NewSidebar(newsTree(now))
+	s.SetHotlist([]string{"asks loom/b7"})
+	s.SetLooks(Looks{"id-asks": now.Add(-10 * time.Hour)})
+	if r := s.Rows()[s.hotRowAt(1)]; r.Name != "asks" || r.ForYou != 3 || !r.News {
+		t.Errorf("row %q counts %d, dot %v", r.Name, r.ForYou, r.News)
+	}
+}
+
+// While only the items that run are listed, the numbers of the main areas
+// that are drawn can have gaps.
+func TestStarTakesOutAMainAreaWhileOthersAreNotDrawn(t *testing.T) {
+	for _, c := range []struct {
+		hotlist []string
+		on      int
+		want    string
+	}{
+		{[]string{"rests", "works", "later"}, 2, "later"},
+		{[]string{"rests", "works", "later"}, 3, "works"},
+		{[]string{"rests", "still", "works", "later"}, 4, "works"},
+		{[]string{"rests", "works"}, 2, DeskRow},
+	} {
+		s := runsOnlyList()
+		s.SetHotlist(c.hotlist)
+		s.Key("w")
+		s.cursor = s.hotRowAt(c.on)
+		if s.Key("*"); s.Current().Name != c.want {
+			t.Errorf("%q: after taking out %d, on %q, want %q", c.hotlist, c.on, s.Current().Name, c.want)
+		}
+	}
+}

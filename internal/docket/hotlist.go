@@ -214,17 +214,6 @@ func (s *Sidebar) moveSection(down bool) Action {
 	return HotlistChanged
 }
 
-// hotCount returns how many main areas are drawn.
-func (s *Sidebar) hotCount() int {
-	n := 0
-	for _, r := range s.rows {
-		if r.HotRow {
-			n++
-		}
-	}
-	return n
-}
-
 // hotRowAt returns the index of main area n, or -1.
 func (s *Sidebar) hotRowAt(n int) int {
 	for k, r := range s.rows {
@@ -260,7 +249,7 @@ func (s *Sidebar) toggleHot() Action {
 
 // removeHot takes a row off the hotlist. When the cursor is on that row in
 // the hotlist, it goes to the row that takes its place, or the one above
-// when it was the last, or to the desk when the hotlist is then empty.
+// when it was the last, or to the desk when none is drawn.
 func (s *Sidebar) removeHot(name string) Action {
 	row := s.Current()
 	onHot := row.HotRow && row.Name == name
@@ -271,8 +260,13 @@ func (s *Sidebar) removeHot(name string) Action {
 		return HotlistChanged
 	}
 	s.cursor, s.moved = 0, false
-	if n := s.hotCount(); n > 0 {
-		s.cursor = s.hotRowAt(min(row.Hot, n))
+	for k, r := range s.rows {
+		if r.HotRow {
+			s.cursor = k
+			if r.Hot >= row.Hot {
+				break
+			}
+		}
 	}
 	return HotlistChanged
 }

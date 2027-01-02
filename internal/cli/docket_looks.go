@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
+	"github.com/commonfabric/bay/internal/docketwrite"
 )
 
 const (
@@ -20,6 +21,9 @@ const (
 	lookPause = time.Minute
 	// looksSaveEvery is how often the time of a look that goes on is saved.
 	looksSaveEvery = 10 * time.Second
+	// looksEndWait is how long a list that ends waits for docket's lock to
+	// save its looks.
+	looksEndWait = time.Second
 )
 
 // lookWatch follows when the person last looked at each area. A look counts
@@ -33,6 +37,7 @@ type lookWatch struct {
 	stateDir string
 	looks    docket.Looks
 	key      string    // the item the right side shows, as docket.LookKey; "" when it shows none to follow
+	before   time.Time // when the person had last looked at it as the right side began to show it
 	since    time.Time // when the look at it began
 	last     time.Time // the last key pressed during the look
 	counted  bool      // the look at it counts
@@ -49,9 +54,37 @@ func (w *lookWatch) shows(key string, now time.Time) error {
 	if key == w.key {
 		return nil
 	}
-	w.key, w.since, w.last, w.counted = key, now, now, false
-	return w.save(now)
+	before := w.lookedBefore(key, now)
+	w.key, w.before, w.since, w.last, w.counted = key, before, now, now, false
+	return w.save(now, 0)
 }
+
+// lookedBefore is the time from which a page of the item names what
+// changed: when the person last looked at the item before the right side
+// began to show it. It stays the same until the right side shows something
+// else. For an item never looked at it is the time the showing began.
+func (w *lookWatch) lookedBefore(key string, now time.Time) time.Time {
+	if key != "" && key == w.key {
+		return w.before
+	}
+	w.merge()
+	if at := w.looks[key]; !at.IsZero() {
+		return at
+	}
+	return now
+}
+
+// merge takes over the later looks that another view has written.
+func (w *lookWatch) merge() {
+	for key, at := range loadLooks(w.stateDir) {
+		if at.After(w.looks[key]) {
+			w.looks[key] = at
+		}
+	}
+}
+
+// end saves the looks as the list ends.
+func (w *lookWatch) end(now time.Time) error { return w.save(now, looksEndWait) }
 
 // pressed tells that the person last pressed a key at a time, as known
 // now. It reports whether that made or moved a look, so that a dot can go.
@@ -86,22 +119,25 @@ func (w *lookWatch) saveDue(now time.Time) error {
 	if now.Sub(w.saved) < looksSaveEvery {
 		return nil
 	}
-	return w.save(now)
+	return w.save(now, 0)
 }
 
 // save writes the looks, when they changed, with the later looks that
-// another view has written since.
-func (w *lookWatch) save(now time.Time) error {
+// another view has written since. It holds docket's lock from the read to the
+// write, and waits at most wait for it. Looks that are not written stay
+// unsaved, and the next save writes them.
+func (w *lookWatch) save(now time.Time, wait time.Duration) error {
 	if !w.unsaved {
 		return nil
 	}
-	for key, at := range loadLooks(w.stateDir) {
-		if at.After(w.looks[key]) {
-			w.looks[key] = at
-		}
+	err := docketwrite.WithLock(w.stateDir, wait, func() error {
+		w.merge()
+		return saveViewData(w.stateDir, looksName, "", w.looks)
+	})
+	if err == nil {
+		w.unsaved, w.saved = false, now
 	}
-	w.unsaved, w.saved = false, now
-	return saveViewData(w.stateDir, looksName, "", w.looks)
+	return err
 }
 
 // loadLooks reads when the person last looked at each area.

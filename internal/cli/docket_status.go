@@ -22,6 +22,7 @@ import (
 
 func newDocketStatusCmd() *cobra.Command {
 	var closing bool
+	var lookedAt string
 	cmd := &cobra.Command{
 		Use:   "status <item>",
 		Short: "Show the status page of a docket item or area",
@@ -40,10 +41,19 @@ keeps it, x drops it, and y does what is recommended.
 A click chooses the entry under the mouse. o shows the item's whole record. Without a terminal the page is printed.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runStatus(args[0], closing)
+			var looked time.Time
+			if lookedAt != "" {
+				var err error
+				if looked, err = time.Parse(time.RFC3339Nano, lookedAt); err != nil {
+					return fmt.Errorf("--looked-at: %w", err)
+				}
+			}
+			return runStatus(args[0], closing, looked)
 		},
 	}
 	cmd.Flags().BoolVar(&closing, "closing", false, "show what closing the item would ignore: its open questions and trials in full")
+	cmd.Flags().StringVar(&lookedAt, "looked-at", "", "name what changed since this time, instead of since the last look")
+	_ = cmd.Flags().MarkHidden("looked-at")
 	return cmd
 }
 
@@ -314,7 +324,9 @@ func (p *pageTells) drain(say func(r tellResult)) {
 	}
 }
 
-func runStatus(name string, closing bool) error {
+// runStatus shows the page of the named item. It names what changed since
+// lookedAt, or since the last look that is saved when lookedAt is zero.
+func runStatus(name string, closing bool, lookedAt time.Time) error {
 	stateDir, err := docket.StateDir()
 	if err != nil {
 		return err
@@ -323,6 +335,11 @@ func runStatus(name string, closing bool) error {
 	// The looks are read once, so that the page names what changed before
 	// this look for as long as it is open.
 	looked := loadLooks(stateDir)
+	if !lookedAt.IsZero() {
+		if items, err := docket.LoadItems(stateDir); err == nil {
+			looked[docket.LookKey(items[docket.Renamed(name, docket.Renames(items))])] = lookedAt
+		}
+	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		page, err := statusPage(stateDir, name, 100, closing, looks, looked)

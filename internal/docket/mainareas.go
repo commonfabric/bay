@@ -181,7 +181,17 @@ func (s *Sidebar) LookedAt() (Item, bool) {
 	if !ok || item.Name == RootItem || roundRowNamed(s.showing) {
 		return Item{}, false
 	}
-	return item, item.Kind == "area" || slices.Contains(s.hotlist, item.Name)
+	return s.Follows(item.Name)
+}
+
+// Follows returns the named item, and whether the view keeps when the
+// person last looked at it: it is an area, or among the main areas.
+func (s *Sidebar) Follows(name string) (Item, bool) {
+	item, ok := s.items[name]
+	if !ok || name == RootItem {
+		return Item{}, false
+	}
+	return item, item.Kind == "area" || slices.Contains(s.hotlist, name)
 }
 
 // OnMainArea reports whether the cursor is on a main area's row, and
