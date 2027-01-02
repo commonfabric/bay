@@ -75,7 +75,7 @@ func TestTheListStartsAnItemOnceAtATime(t *testing.T) {
 	if _, ok := starts.begin(docket.StartRequest{Item: "alone", Dock: "labs"}); !ok {
 		t.Error("another item was refused")
 	}
-	starts.end(startKey(docket.StartRequest{Item: "search"}))
+	starts.end("search")
 	if _, ok := starts.begin(docket.StartRequest{Item: "search", Dock: "labs"}); !ok {
 		t.Error("refused after the start ended")
 	}

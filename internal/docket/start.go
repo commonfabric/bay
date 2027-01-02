@@ -18,8 +18,6 @@ type StartFacts struct {
 	// Last is, for each item whose primary bay was closed, the one last
 	// used. Its keys can be old names of items.
 	Last map[string]ClosedBay
-	// Roles is the role of each bay that has one, by dock/bay.
-	Roles map[string]string
 }
 
 // ClosedBay is a bay that was closed, and the branch it had, if any.
@@ -52,10 +50,10 @@ type StartAsk struct {
 	Branch, BranchDock string
 }
 
-// StartRequest is a session to start. Branch is "" for the default branch.
-// Role is "" for the item's first session; a second session has one, and
-// Opening is the file with its first instruction, or "" for the default.
-type StartRequest struct{ Item, Dock, Branch, Role, Opening string }
+// StartRequest is an item's lead to start, or to go to when it runs. Dock is
+// "" for an item with a primary bay, where the lead is. Branch is "" for the
+// default branch.
+type StartRequest struct{ Item, Dock, Branch string }
 
 // NewStartAsk returns what is asked to start a session for the named item.
 func NewStartAsk(items map[string]Item, name string, f StartFacts) StartAsk {
@@ -70,16 +68,11 @@ func NewStartAsk(items map[string]Item, name string, f StartFacts) StartAsk {
 // StartFactsFrom reads the docks from bay's manifest, and the closed bays
 // from its archive.
 func StartFactsFrom(m, archive *manifest.Manifest) StartFacts {
-	f := StartFacts{Last: map[string]ClosedBay{}, Roles: map[string]string{}}
+	f := StartFacts{Last: map[string]ClosedBay{}}
 	if m != nil {
 		for _, d := range m.Docks {
 			if d.Path != "" {
 				f.Docks = append(f.Docks, d.Name)
-			}
-			for _, b := range d.Bays {
-				if b.Role != "" {
-					f.Roles[d.Name+"/"+b.ID] = b.Role
-				}
 			}
 		}
 	}
@@ -210,14 +203,12 @@ func StartRefusal(items map[string]Item, name string, f StartFacts) string {
 	item, ok := items[name]
 	switch {
 	case !ok || name == RootItem:
-		return "S starts a session for an item or an area"
+		return "only an item or an area has a lead to start"
 	case item.Status != "open":
-		return name + " is closed; reopen it first: docket reopen " + name
+		return name + " is closed; R in the list reopens it"
 	}
-	for _, s := range item.Sites {
-		if s.Kind == "bay" && item.Roles[s.Ref] == "" {
-			return name + " already has a bay, " + s.Ref
-		}
+	if ref := item.primaryBay(); ref != "" {
+		return name + " already has a bay, " + ref
 	}
 	if len(f.Docks) == 0 {
 		return "bay has no dock with a checkout to start a session in"
@@ -293,4 +284,34 @@ func plainWord(text string) bool {
 	return text != "" && strings.IndexFunc(text, func(r rune) bool {
 		return unicode.IsSpace(r) || !unicode.IsPrint(r)
 	}) < 0
+}
+
+// primaryBay returns the item's primary bay, or "".
+func (i Item) primaryBay() string {
+	for _, ref := range i.BayRefs() {
+		if i.Roles[ref] == "" {
+			return ref
+		}
+	}
+	return ""
+}
+
+// GoToBay puts the cursor on the item's row, unless it is on one of the item's
+// rows already, as in the hotlist, and makes the bay, dock/bay, the tab that
+// the item shows. It reports whether the list has the row and the
+// item the bay.
+func (s *Sidebar) GoToBay(item, ref string) bool {
+	name := item + " " + ref
+	if !slices.Contains(s.items[item].BayRefs(), ref) {
+		return false
+	}
+	if s.Current().Name != item {
+		k := s.landing(name)
+		if k < 0 {
+			return false
+		}
+		s.cursor = k
+	}
+	s.chooseTab(name)
+	return true
 }

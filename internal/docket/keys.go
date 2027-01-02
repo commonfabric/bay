@@ -96,23 +96,23 @@ const KeysHelp = `In the list:
                   area is listed at its level whatever is beneath it;
                   one with no open items is marked empty and can be
                   closed. Option-W closes one tab
-  S               start a session for the item or area under the cursor:
-                  a bay with an agent that begins from the item's
-                  record. y starts it in the dock the prompt names, Tab
+  S               go to the lead of the item or area under the cursor:
+                  the agent session that carries its work. When the
+                  lead runs, its pane is shown and gets the keyboard.
+                  When it does not, it is started in the item's bay; an
+                  area's lead that bay stopped goes on with its
+                  conversation within the hour. An item with no bay gets
+                  one: y starts it in the dock the prompt names, Tab
                   names the next dock. With no dock to offer, Tab
                   chooses one first. When the last closed bay left a
                   branch that is not merged, m starts on main and b on
-                  the branch, in place of y. Refused, with the reason, on a
-                  closed item and on the desk. On an item that has a
-                  primary bay, S asks for a second session: type its
-                  role (Tab offers one) and press Enter. Then y starts
-                  it, e edits its opening in a popup, Tab names
-                  the next dock and any other key cancels. The list goes
-                  on working while the bay is made. Its window is then
-                  shown on the right if the cursor is still on the row;
-                  after a second session the right side shows its tab.
-                  An item whose last bay was closed can be started
-                  again
+                  the branch, in place of y. An item that is not at the
+                  front is brought there. The list goes on working
+                  meanwhile, and the session is then shown on the right
+                  if the cursor is still on the row. On the desk, S goes
+                  to the desk's session. A closed item is refused: R
+                  reopens it. For one more agent, press Option-a in the
+                  item's tab
   C               carry on a session that is out of quota under another
                   login: a copy of its conversation opens in a new
                   pane beside it. Answer Claude's question there:
