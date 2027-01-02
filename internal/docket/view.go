@@ -1,6 +1,7 @@
 package docket
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -456,7 +457,7 @@ func (v *View) Setup() error {
 	if err := v.bindMarks(pane); err != nil {
 		return err
 	}
-	if err := v.bindBayKeys(draws); err != nil {
+	if err := v.bindBayKeys(draws, pane); err != nil {
 		return err
 	}
 	return v.setItemSession()
@@ -623,6 +624,20 @@ const (
 	dirFormat = "#{" + dirOption + "}"
 )
 
+// openOption holds the folder in which the keys that open an agent, a shell
+// or an editor act: that of the tab shown, or on an item's status page that
+// of the tab shown last.
+const (
+	openOption = "@docket-open-dir"
+	openFormat = "#{" + openOption + "}"
+)
+
+// opens reports whether the key opens an agent, a shell or an editor.
+func (k BayKey) opens() bool {
+	verb, _, _ := strings.Cut(strings.TrimPrefix(k.Command, "bay "), " ")
+	return k.Verb == "run-shell" && (verb == "agent" || verb == "shell" || verb == "edit")
+}
+
 // ownKeys are the keys of bay's root table that the view binds itself.
 var ownKeys = map[string]bool{
 	"M-j": true, "M-k": true, "M-J": true, "M-K": true,
@@ -635,8 +650,9 @@ func chordTable(table string) string { return "docket-" + table }
 // bayKeyCommand returns the tmux command the view binds a bay key to. A
 // bay command runs from the folder of the bay shown, in the pane the
 // right side's client has current: bay finds its bay from its working
-// directory.
-func bayKeyCommand(k BayKey, draws bool) string {
+// directory. A key that opens something on a status page then has the list,
+// whose pane is list, show the tab.
+func bayKeyCommand(k BayKey, draws bool, list string) string {
 	if k.Tmux {
 		// A chord's key switches to the view's copy of the table. Bay's
 		// command separates commands as a configuration file does, with
@@ -658,7 +674,13 @@ func bayKeyCommand(k BayKey, draws bool) string {
 	if strings.HasPrefix(k.Verb, "display-popup") {
 		return fmt.Sprintf(`if-shell -F "%s" "%s -t %s -d '%s' '%s || true'"`, dirFormat, k.Verb, itemTarget, dirFormat, k.Command)
 	}
-	return fmt.Sprintf(`%s -t %s "[ -n '%s' ] && cd '%s' && %s || true"`, k.Verb, itemTarget, dirFormat, dirFormat, k.Command)
+	run := func(dir string) string {
+		return fmt.Sprintf(`%s -t %s "[ -n '%s' ] && cd '%s' && %s || true"`, k.Verb, itemTarget, dir, dir, k.Command)
+	}
+	if k.opens() {
+		return run(openFormat) + fmt.Sprintf(` ; if-shell -F "%s" "" "send-keys -t '%s' F12 O"`, dirFormat, list)
+	}
+	return run(dirFormat)
 }
 
 // PopupArgs returns tmux's arguments that open a popup where a bay key with
@@ -669,7 +691,7 @@ func PopupArgs(verb, command string) []string {
 
 // bindBayKeys binds bay's keys that run bay, and the chords that lead to
 // them, in the view's key tables.
-func (v *View) bindBayKeys(draws bool) error {
+func (v *View) bindBayKeys(draws bool, list string) error {
 	chords := map[string]bool{}
 	for _, k := range v.BayKeys {
 		if k.Table != "" {
@@ -690,7 +712,7 @@ func (v *View) bindBayKeys(draws bool) error {
 		} else if ownKeys[k.Key] {
 			continue
 		}
-		if _, err := v.Tmux("bind-key", "-T", table, k.Key, bayKeyCommand(k, draws)); err != nil {
+		if _, err := v.Tmux("bind-key", "-T", table, k.Key, bayKeyCommand(k, draws, list)); err != nil {
 			return fmt.Errorf("bind %s: %w", k.Key, err)
 		}
 	}
@@ -724,16 +746,20 @@ func headerClick(list string) string {
 }
 
 // setBayDir records the folder of the bay shown on the right, or clears
-// it when the right side shows no bay.
-func (v *View) setBayDir(dir string) { _, _ = v.Tmux(tmux.CommandLine(bayDirCommand(dir))...) }
+// it when the right side shows no bay, and the folder in which the keys that
+// open something act.
+func (v *View) setBayDir(dir, open string) {
+	_, _ = v.Tmux(tmux.CommandLine(dirCommand(dirOption, dir), dirCommand(openOption, open))...)
+}
 
-// bayDirCommand is the tmux command of setBayDir.
-func bayDirCommand(dir string) []string {
+// dirCommand is the tmux command that sets one of the options that hold a
+// folder.
+func dirCommand(option, dir string) []string {
 	// The keys' commands quote the folder.
 	if dir == "" || strings.ContainsAny(dir, "'\"\\$`") {
-		return []string{"set-option", "-gu", dirOption}
+		return []string{"set-option", "-gu", option}
 	}
-	return []string{"set-option", "-g", dirOption, dir}
+	return []string{"set-option", "-g", option, dir}
 }
 
 // The key tables that read the mark after Option-' and Option-M.
@@ -1233,7 +1259,7 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	if dock != "" {
 		v.markSeen(dock, window)
 	}
-	v.setBayDir(dir)
+	v.setBayDir(dir, cmp.Or(dir, p.open))
 	// Remove the window shown before. unlink-window refuses to remove a
 	// window from the only session that holds it, so a window whose own
 	// session has gone stays here and keeps running.
@@ -1256,6 +1282,15 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 // noWindow is the note of a bay's tab that shows the status page.
 func noWindow(ref string) string { return ref + " has no window; showing the status page" }
 
+// lastTabDir is the folder of the row's tab that was shown last, or "".
+func (v *View) lastTabDir(row Row) string {
+	if v.BayDir == nil || row.Desk || len(row.Bays) == 0 {
+		return ""
+	}
+	dir, _ := v.BayDir(row.Bays[0])
+	return dir
+}
+
 // placementOf says what quickShow has to show for a row, or false when the
 // row needs the steps of show: the desk, whose window may have to be
 // started.
@@ -1268,14 +1303,13 @@ func (v *View) placementOf(row Row, command string) (p placement, ok bool) {
 		return placement{command: command}, true
 	case v.Page || row.Area || (!row.Desk && len(row.Bays) == 0):
 		name, _, _ := strings.Cut(row.Name, " ")
-		return placement{command: v.StatusCommand(name)}, name != ""
+		return placement{command: v.StatusCommand(name), open: v.lastTabDir(row)}, name != ""
 	case row.Desk:
 		return p, false
 	}
 	p.tab = row.Bays[0]
-	if v.BayDir != nil {
-		p.dir, _ = v.BayDir(p.tab)
-	}
+	p.dir = v.lastTabDir(row)
+	p.open = p.dir
 	if id, ok := v.BayWindow(p.tab); ok {
 		p.window = id
 		p.dock, _, _ = strings.Cut(p.tab, "/")

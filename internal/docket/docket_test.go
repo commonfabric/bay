@@ -857,6 +857,7 @@ func TestSetupBindsBaysKeysToRunFromTheShownBaysFolder(t *testing.T) {
 	v.BayKeys = []BayKey{
 		{Key: "M-s", Command: "bay shell --pane", Verb: "run-shell"},
 		{Key: "M-c", Command: "bay item-popup", Verb: "display-popup -w 80 -h 18 -E", Always: true},
+		{Key: "M-w", Command: "bay sf close self", Verb: "run-shell"},
 		{Key: "M-x", Command: "bay palette --split pane", Verb: "display-popup -w 80% -h 80% -E"},
 		{Key: "M-p", Command: "bay palette --split pane", Verb: "display-popup -w 80% -h 80% -E"},
 		{Key: "M-g", Command: "bay go --pick", Verb: "run-shell"},
@@ -868,12 +869,13 @@ func TestSetupBindsBaysKeysToRunFromTheShownBaysFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`bind-key -T docket M-s run-shell -t =_docket-item: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay shell --pane || true"`,
+		`bind-key -T docket M-s run-shell -t =_docket-item: "[ -n '#{@docket-open-dir}' ] && cd '#{@docket-open-dir}' && bay shell --pane || true" ; if-shell -F "#{@docket-bay-dir}" "" "send-keys -t '%1' F12 O"`,
+		`bind-key -T docket M-w run-shell -t =_docket-item: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay sf close self || true"`,
 		"bind-key -T docket M-p display-message not in the docket view",
 		`bind-key -T docket M-c display-popup -w 80 -h 18 -E -t =_docket-item: -d "#{@docket-bay-dir}" "bay item-popup"`,
 		`bind-key -T docket M-x if-shell -F "#{@docket-bay-dir}" "display-popup -w 80% -h 80% -E -t =_docket-item: -d '#{@docket-bay-dir}' 'bay palette --split pane || true'"`,
 		`bind-key -T docket M-o display-message -d 2000 "agent" ; switch-client -T docket-bay-agent`,
-		`bind-key -T docket-bay-agent c run-shell -t =_docket-item: "[ -n '#{@docket-bay-dir}' ] && cd '#{@docket-bay-dir}' && bay agent claude --pane || true"`,
+		`bind-key -T docket-bay-agent c run-shell -t =_docket-item: "[ -n '#{@docket-open-dir}' ] && cd '#{@docket-open-dir}' && bay agent claude --pane || true" ; if-shell -F "#{@docket-bay-dir}" "" "send-keys -t '%1' F12 O"`,
 		`bind-key -T docket-bay-agent b switch-client -T docket-bay-agent-bay`,
 		"unbind-key -q -a -T docket-bay-agent",
 	} {
@@ -907,6 +909,18 @@ func TestShowRecordsTheFolderOfTheBayShown(t *testing.T) {
 	}
 	if f.ran("set-option -gu @docket-bay-dir") != 1 {
 		t.Errorf("the folder stays after a row with no bay is shown: %v", f.calls)
+	}
+	sent := func(command string) int { return strings.Count(strings.Join(f.calls, "\n"), command) }
+	if sent("set-option -g @docket-open-dir /work/loom/b7") != 1 || sent("set-option -gu @docket-open-dir") != 1 {
+		t.Errorf("the folder of the keys that open something: %v", f.calls)
+	}
+	// On an item's status page those keys act on the tab shown last.
+	v.Page = true
+	if _, err := v.Show(Row{Name: "x", Bays: []string{"loom/b7"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if sent("set-option -g @docket-bay-dir /work/loom/b7") != 1 || sent("set-option -g @docket-open-dir /work/loom/b7") != 2 {
+		t.Errorf("the status page's folders: %v", f.calls)
 	}
 }
 

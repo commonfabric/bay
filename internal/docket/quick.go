@@ -15,6 +15,7 @@ type placement struct {
 	dock    string // the dock whose window it is, or ""
 	tab     string // the bay whose tab is shown, as dock/bay, or ""
 	dir     string // the bay's folder, or ""
+	open    string // the folder in which the keys that open something act, or ""
 	command string // what draws the page in the status window, or ""
 	note    string // what the person is told, or ""
 }
@@ -82,7 +83,7 @@ func (v *View) quickShow(row Row, p placement, focus bool) (window string, ok bo
 	if v.HeaderFor != nil {
 		do = append(do, []string{"set-option", "-t", itemTarget, headerOption, v.HeaderFor(row, p.tab).Format(width)})
 	}
-	do = append(do, bayDirCommand(p.dir))
+	do = append(do, dirCommand(dirOption, p.dir), dirCommand(openOption, p.open))
 	if focus {
 		do = append(do, []string{"select-pane", "-t", viewerPane})
 	}
