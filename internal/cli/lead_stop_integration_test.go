@@ -320,6 +320,26 @@ func TestIntegration_AnIdleLeadIsStoppedAndResumed(t *testing.T) {
 		t.Errorf("the area's session is %+v, %v; want process %d", s, err, next)
 	}
 
+	// Option+a starts the stopped lead again and opens no second agent.
+	if err := runStopLeads(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ends("the lead", next)
+	var warned strings.Builder
+	if err := openWithItem(eng, "lab", bayID, surfaceNewOpts{Type: manifest.SurfaceTypeAgent, SplitDir: "v"}, &warned, newItemOpener(eng, "lab", bayID)); err != nil {
+		t.Fatal(err, warned.String())
+	}
+	next, args = started()
+	if i := slices.Index(args, "--resume"); i < 0 || args[i+1] != "conversation-1" || !strings.Contains(args[len(args)-1], "loom") {
+		t.Errorf("Option+a started the lead with %q", args)
+	}
+	if b = theBay(); len(b.Surfaces) != 1 || b.Surfaces[0].Type != manifest.SurfaceTypeAgent || b.Surfaces[0].Tmux.PaneID != pane {
+		t.Errorf("after Option+a the bay has %+v", b.Surfaces)
+	}
+	if err := runWakeLeads(); err != nil || theBay().StoppedLead != nil {
+		t.Errorf("a lead that Option+a started: %v, %+v", err, theBay().StoppedLead)
+	}
+
 	if err := runStopLeads(time.Now()); err != nil {
 		t.Fatal(err)
 	}

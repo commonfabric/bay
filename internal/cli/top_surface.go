@@ -47,9 +47,7 @@ func newTopNewSurfaceCmd(spec topNewCmdSpec) *cobra.Command {
 				return err
 			}
 			if item {
-				if err := withItem(eng, dockName, bayName, &opts, cmd.ErrOrStderr()); err != nil {
-					return err
-				}
+				return openWithItem(eng, dockName, bayName, opts, cmd.ErrOrStderr(), newItemOpener(eng, dockName, bayName))
 			}
 			return runSurfaceNew(eng, dockName, bayName, opts)
 		},
