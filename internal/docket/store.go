@@ -55,6 +55,10 @@ type Item struct {
 	// KeepRunning says that the area's session is not stopped when it has
 	// nothing to do.
 	KeepRunning bool `json:"keep_running"`
+	// Summary is what docket keeps of an area's summary, or nil when it has
+	// none. SummaryOff says that bay starts no session to write it.
+	Summary    *Summary `json:"summary"`
+	SummaryOff bool     `json:"summary_off"`
 
 	// An idea or paused item is reviewed in turn. Parked is when it took
 	// that level; Reviewed is its last review, or nil; Kept counts the

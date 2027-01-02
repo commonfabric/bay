@@ -1327,7 +1327,10 @@ the others) and "Try" (each open trial). Each bay with its lifecycle state,
 what is left (`docket set <item> --remaining`) and what finished in the
 last seven days follow. An area's page takes into those sections what each
 child raises: the open questions and trials and the major decisions of the
-child and of the items beneath it, at most five for a child. Under "From
+child and of the items beneath it, at most five for a child. When the area
+has a summary (`docket summary`), the page begins with it in place of "Where
+this stands", and takes from beneath only the entries that the summary names
+under Decisions; it counts the others. Under "From
 below" it has one line for each child. A decision is major when it was
 recorded with `docket decided --weight major`, or its text begins
 "EXCEPTION TO A STATED RULE"; one recorded with `--weight minor` is never
@@ -1557,6 +1560,32 @@ told it. It starts with the same conversation within an hour of the last
 turn, and from the record after that. When you start again, run
 `docket follow` again. A timer inside the session,
 such as a scheduled wake-up, does not keep it running and is lost.
+
+#### `bay docket summary <area> [--json]`
+
+Print what an area's summary is written from: the summary now and what
+changed since, the summaries of the areas directly beneath, and where each of
+the area's own items stands, with its open questions, trials and major
+decisions. `--json` prints `{"text", "saw"}`; `saw` is the facts that docket
+keeps with the summary, by which bay sees later that it is out of date.
+
+Use `docket summary <area>`, which runs this command and adds the number of
+the reading. Write from that text alone, then run one of:
+
+```
+docket summary <area> --reading <number> --write "<text>"   # - reads stdin
+docket summary <area> --reading <number> --same             # it still holds
+```
+
+The text has the parts `For:`, `Now:`, `Next:` and `Decisions:`, each at the
+start of a line, and at most 200 words. Name a question, trial or major
+decision under Decisions as its item and id (`answer-once q5`) to show it in
+full on the area's page. Use `--same` when the words still hold, because new
+words make the summary of the area above out of date.
+
+The monitor asks an area's session for a summary that is out of date, at most
+every four hours, and starts the session when none runs. The person asks at
+once with `u` on the area's page.
 
 ### Surface commands
 

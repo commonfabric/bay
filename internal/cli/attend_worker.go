@@ -28,7 +28,7 @@ const tellAreaLimit = 16 * time.Minute
 func newAttendWorkerCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "attend-worker",
-		Short:       "Report the front items that nobody moves to the areas above them",
+		Short:       "Report the front items that nobody moves, and have areas write their summaries",
 		Hidden:      true,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{noMonitorAutostartAnnotation: "true"},
@@ -98,6 +98,7 @@ type attendState struct {
 	// NoStartsUntil is set when the file was damaged, because the sessions
 	// started before are then not known.
 	NoStartsUntil time.Time `json:"no_starts_until,omitzero"`
+	told          bool      // this run told an area's session, or started one
 }
 
 // attender reports the items that nobody moves.
@@ -142,7 +143,7 @@ func runAttend(dataDir string, now time.Time) error {
 		}
 		return os.Rename(tmp, path)
 	}
-	err = attender{
+	a := attender{
 		now: now, report: eng.Config.Docket.EffectiveAttend(), find: findUnattended, run: runDocketFor,
 		live: func(area string) (bool, error) {
 			s, err := findAreaSession(area)
@@ -151,7 +152,13 @@ func runAttend(dataDir string, now time.Time) error {
 		quiet:    areaIsQuiet,
 		mayStart: func() error { return roomForSession(eng) },
 		state:    &state, save: save,
-	}.attend()
+	}
+	err = a.attend()
+	// Each run tells one area at most. A docket without reports of this kind
+	// has no summaries either.
+	if eng.Config.Docket.EffectiveSummaries() && !state.told && !errors.Is(err, errOldDocket) {
+		err = errors.Join(err, runSummaries(a))
+	}
 	return errors.Join(damaged, err)
 }
 
@@ -284,14 +291,11 @@ func (a attender) attend() error {
 			continue
 		}
 		if !live {
-			if a.state.Started == nil {
-				a.state.Started = map[string]time.Time{}
-			}
-			a.state.Started[u.Area] = a.now
-			if err := a.save(*a.state); err != nil {
+			if err := a.noteStarted(u.Area); err != nil {
 				errs = append(errs, err)
 			}
 		}
+		a.state.told = true
 		if out, err := a.run(tellAreaLimit, "tell-area", u.Area); err != nil {
 			errs = append(errs, fmt.Errorf("docket tell-area %s: %w: %s", u.Area, err, out))
 		}
@@ -311,6 +315,15 @@ func (a attender) attend() error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// noteStarted keeps that the worker starts the session of the area.
+func (a attender) noteStarted(area string) error {
+	if a.state.Started == nil {
+		a.state.Started = map[string]time.Time{}
+	}
+	a.state.Started[area] = a.now
+	return a.save(*a.state)
 }
 
 // roomToStart says why the worker may not start a session now, or returns

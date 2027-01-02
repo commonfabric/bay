@@ -586,7 +586,15 @@ type DocketConfig struct {
 	// nothing to do for 30 minutes. A pointer tells an absent key from
 	// false. Default true.
 	StopLeads *bool `toml:"stop_leads,omitempty"`
+	// Summaries makes the monitor tell or start the session of an area whose
+	// summary is out of date, at most every four hours for each area. Nil
+	// means true.
+	Summaries *bool `toml:"summaries,omitempty"`
 }
+
+// EffectiveSummaries reports whether bay has the sessions of areas write
+// their summaries.
+func (c DocketConfig) EffectiveSummaries() bool { return c.Summaries == nil || *c.Summaries }
 
 // EffectiveStopLeads reports whether bay stops the sessions of areas that
 // have nothing to do.

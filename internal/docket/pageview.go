@@ -79,6 +79,9 @@ const (
 	// PageBack asks the caller to send the list the keys '', which go back
 	// to the row the last jump left.
 	PageBack
+	// PageSummary asks the caller to have the area's session write a new
+	// summary.
+	PageSummary
 )
 
 // PageRequest says what a PageAction is about.
@@ -342,6 +345,11 @@ func (v *PageView) Key(key string) PageAction {
 		return PageWindow
 	case "!":
 		return PageTree
+	case "u":
+		if v.page.Area {
+			return PageSummary
+		}
+		v.notice = "u asks for a new summary on an area's page"
 	case "q", "esc":
 		v.notice = "s shows the row's window again; a row with no window keeps its page"
 	case "enter":
@@ -640,6 +648,9 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 			hints = append(hints, "a", "answer", "enter", "its item")
 		default:
 			hints = []string{"j k", "scroll", "enter", "the window"}
+		}
+		if v.page.Area {
+			hints = append(hints, "u", "new summary")
 		}
 		hints = append(hints, "o", "record", "s", "window")
 		bar = append([]Span{{" ", ""}}, keyHints(hints...)...)
