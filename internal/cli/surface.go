@@ -160,7 +160,7 @@ func newSurfaceCloseCmd() *cobra.Command {
   bay sf rm shell-2                 same thing with the rm alias
 
 When invoked non-interactively, as from the Option+w tmux keybinding,
-closing the last surface in a bay requires a quick second close
+closing the last surface in a bay closes the bay, and requires a second close
 attempt. Interactive command-line invocations close the last surface on
 the first command.
 
@@ -213,6 +213,11 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 
 	dockName, bayName, sName, err := resolveSurfaceToRemove(eng, args[0], bayFlag, dockFlag, force)
 	if err != nil {
+		if args[0] == "self" && bayFlag == "" && dockFlag == "" && !force && shouldConfirmLastSurfaceClose() {
+			if dock, bay := bayWithoutPanes(eng); bay != nil {
+				return closeLastPane(eng, dock, bay)
+			}
+		}
 		return err
 	}
 
@@ -257,15 +262,7 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 				}
 			}
 		case len(bay.Surfaces) == 1 && shouldConfirmLastSurfaceClose():
-			if msg, err := lastSurfaceCloseRefusal(eng, dockName, bay); err != nil {
-				return err
-			} else if msg != "" {
-				notifyFor(eng, msg, 5000)
-				return nil
-			}
-			if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bayName) {
-				return nil
-			}
+			return closeLastPane(eng, dockName, bay)
 		case s.Type == manifest.SurfaceTypeAgent:
 			if !confirmAgentClose(s.Name) {
 				fmt.Fprintln(os.Stderr, "not closing.")
@@ -277,14 +274,112 @@ func runSurfaceClose(eng *engine.Engine, args []string, bayFlag, dockFlag string
 	return showNotOwner(eng, eng.SurfaceClose(dockName, bayName, sName, closeForce))
 }
 
-func lastSurfaceCloseRefusal(eng *engine.Engine, dockName string, bay *manifest.Bay) (string, error) {
-	if bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
+// bayWithoutPanes returns the current bay when none of its panes is open, as
+// in the docket view on a tab whose last pane has ended. It returns nil for
+// a home bay, and when a pane is open or cannot be looked up.
+func bayWithoutPanes(eng *engine.Engine) (string, *manifest.Bay) {
+	dockName, bayID, err := eng.ResolveSelf()
+	if err != nil {
 		return "", nil
 	}
-	if losses := eng.Losses(dockName, bay.ID, tapProbe); losses != "" {
-		return fmt.Sprintf("%s: bay kept: closing it loses %s. Option+Shift+W closes it anyway.", engine.BayCompactLabel(bay), losses), nil
+	bay, err := eng.BayShow(dockName, bayID)
+	if err != nil || manifest.IsHomeBay(bay) {
+		return "", nil
 	}
-	return "", nil
+	for _, s := range bay.Surfaces {
+		if s.Tmux == nil {
+			continue
+		}
+		if open, err := eng.Panes.PaneExists(s.Tmux.PaneID); err != nil || open {
+			return "", nil
+		}
+	}
+	return dockName, bay
+}
+
+// lastPaneProbe is how long closeLastPane waits to learn what a bay holds. It
+// is longer than tapProbe, as a bay that could not be looked at in time is
+// kept, and nothing asks about it.
+const lastPaneProbe = 10 * time.Second
+
+// pressedKey reports whether a tmux key runs this command. A program that
+// tmux runs for a key has no pane; one that an agent or a shell in tmux runs
+// has the pane of its caller. It is a variable so that tests can answer.
+var pressedKey = func() bool {
+	return os.Getenv("TMUX") != "" && os.Getenv("TMUX_PANE") == ""
+}
+
+// otherPanes counts the panes in the bay's windows that bay has not recorded,
+// such as one that tmux's own keys split off.
+func otherPanes(eng *engine.Engine, bay *manifest.Bay) (int, error) {
+	windows, recorded := map[string]bool{}, map[string]bool{}
+	for _, s := range bay.Surfaces {
+		if s.Tmux != nil {
+			windows[s.Tmux.WindowID], recorded[s.Tmux.PaneID] = true, true
+		}
+	}
+	if len(windows) == 0 {
+		return 0, nil
+	}
+	all, err := eng.Panes.ListAllPanes()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range all {
+		if windows[p.TabID] && !recorded[p.ID] && !p.Dead {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// closeLastPane closes a bay that has one pane, or none, for a key such as
+// Option+w. A bay does not outlive its last pane, so the second press closes
+// the bay. A bay that holds something to lose, or whose window has a pane
+// that bay has not recorded, is kept, and the message says so. A command
+// that no key runs closes nothing.
+func closeLastPane(eng *engine.Engine, dockName string, bay *manifest.Bay) error {
+	if !pressedKey() {
+		return fmt.Errorf("%s:%s is kept: closing its last pane closes the bay. 'bay close %s --dock %s' closes it", dockName, bay.ID, bay.ID, dockName)
+	}
+	if n, err := otherPanes(eng, bay); err != nil || n > 0 {
+		why := "its tab has another pane, which bay did not open. Close that pane first."
+		if err != nil {
+			why = "its panes could not be counted: " + err.Error()
+		}
+		notifyFor(eng, keyText(fmt.Sprintf("%s: bay kept: %s", engine.BayCompactLabel(bay), why)), 5000)
+		return nil
+	}
+	kept := func() bool {
+		if bay.Type != manifest.BayTypeWorktree || bay.Path == "" {
+			return false
+		}
+		// The look can take a second or more. What follows it replaces this.
+		_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("looking at what closing %q would lose ...", engine.BayCompactLabel(bay))), int((lastPaneProbe+time.Second)/time.Millisecond))
+		losses := eng.Losses(dockName, bay.ID, lastPaneProbe)
+		if losses == "" {
+			return false
+		}
+		notifyFor(eng, fmt.Sprintf("%s: bay kept: closing it loses %s. Option+Shift+W closes it anyway.", engine.BayCompactLabel(bay), losses), 5000)
+		return true
+	}
+	if !confirmLastSurfaceClose(tmuxFlash(eng), dockName, bay.ID, keyText(engine.BayCompactLabel(bay)), kept) {
+		return nil
+	}
+	_ = eng.Panes.MessageAsync(keyText(fmt.Sprintf("closing %q", engine.BayCompactLabel(bay))), 5000)
+	tellViewClosing(dockName+"/"+bay.ID, true)
+	err := eng.BayClose(dockName, bay.ID, false)
+	if err == nil || errors.Is(err, engine.ErrBayClosedMeanwhile) {
+		return nil
+	}
+	tellViewClosing(dockName+"/"+bay.ID, false)
+	var refused *engine.NotOwnerError
+	if errors.As(err, &refused) {
+		return showNotOwner(eng, err)
+	}
+	notifyFor(eng, err.Error(), 5000)
+	return nil
 }
 
 func newSurfaceRestoreCmd() *cobra.Command {
@@ -414,10 +509,11 @@ func runBayRestore(eng *engine.Engine, ref string) error {
 	return bayRestored(eng, dockName, bayID, nil, err)
 }
 
-// bayRestored puts a bay that was opened again back on its docket item, and
-// says what of it is missing and which bays were passed over.
+// bayRestored puts a bay that was opened again back on its docket item, has
+// the docket view show its tab, and says what of it is missing and which bays were passed over.
 func bayRestored(eng *engine.Engine, dockName, bayID string, passedOver, missing error) error {
-	if bay, err := eng.BayShow(dockName, bayID); err == nil && bay.Item != "" && usesOwnState() {
+	bay, err := eng.BayShow(dockName, bayID)
+	if err == nil && bay.Item != "" && usesOwnState() {
 		args := []string{"site", bay.Item, "bay", dockName + "/" + bayID}
 		if bay.Role != "" {
 			args = append(args, "--role", bay.Role)
@@ -425,6 +521,10 @@ func bayRestored(eng *engine.Engine, dockName, bayID string, passedOver, missing
 		if out, err := boundedCommand(docketTimeout, "docket", args...); err != nil {
 			missing = errors.Join(missing, fmt.Errorf("%s:%s is not on its docket item %s: %s", dockName, bayID, bay.Item, strings.TrimSpace(string(out))))
 		}
+	}
+	if err == nil {
+		// The view can still leave the tab out because it was being closed.
+		tellViewClosing(dockName+"/"+bayID, false)
 	}
 	// One message holds both, as a second one replaces the first.
 	switch {

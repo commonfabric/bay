@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,7 +58,7 @@ func TestRecordedRecently(t *testing.T) {
 	}{
 		{"same target, within window", "labs", "b1001", now.Add(closeConfirmWindow / 2), true},
 		{"same target, at edge", "labs", "b1001", now.Add(closeConfirmWindow), true},
-		{"same target, expired", "labs", "b1001", now.Add(closeConfirmWindow + time.Millisecond), false},
+		{"same target, expired", "labs", "b1001", now.Add((closeConfirmWindow + closeConfirmGrace) + time.Millisecond), false},
 		{"different bay", "labs", "b1002", now, false},
 		{"different dock", "other", "b1001", now, false},
 		{"dated after now", "labs", "b1001", now.Add(-time.Millisecond), false},
@@ -95,9 +97,15 @@ func withConfirmStubs(t *testing.T, lastSurface, agent func(name string) bool) (
 		confirmAgentClose = origAgent
 		shouldConfirmLastSurfaceClose = origShould
 	})
+	wasKey := pressedKey
+	pressedKey = func() bool { return true }
+	t.Cleanup(func() { pressedKey = wasKey })
 
 	shouldConfirmLastSurfaceClose = func() bool { return true }
-	confirmLastSurfaceClose = func(_ flashFunc, dock, bay string) bool {
+	confirmLastSurfaceClose = func(_ flashFunc, dock, bay, _ string, kept func() bool) bool {
+		if kept() {
+			return false
+		}
 		lc = append(lc, dock+":"+bay)
 		if lastSurface == nil {
 			return true
@@ -170,7 +178,7 @@ func TestRunSurfaceClose_LastSurface_DirtyShowsRefusalInsteadOfDoubleTap(t *test
 	if len(*agent) != 0 {
 		t.Errorf("agent prompt should not fire for shell surface, got %v", *agent)
 	}
-	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept: closing it loses 1 uncommitted file (file1)") {
+	if msgs := mockTmux.DisplayMessages(); len(msgs) != 2 || !strings.HasPrefix(msgs[0], "looking at") || !strings.Contains(msgs[1], "bay kept: closing it loses 1 uncommitted file (file1)") {
 		t.Fatalf("expected dirty refusal toast, got %v", msgs)
 	}
 
@@ -209,7 +217,7 @@ func TestRunSurfaceClose_LastSurface_UnpushedShowsRefusalInsteadOfDoubleTap(t *t
 	if len(*agent) != 0 {
 		t.Errorf("agent prompt should not fire for shell surface, got %v", *agent)
 	}
-	if msgs := mockTmux.DisplayMessages(); len(msgs) != 1 || !strings.Contains(msgs[0], "bay kept: closing it loses 1 commit") {
+	if msgs := mockTmux.DisplayMessages(); len(msgs) != 2 || !strings.HasPrefix(msgs[0], "looking at") || !strings.Contains(msgs[1], "bay kept: closing it loses 1 commit") {
 		t.Fatalf("expected unlanded refusal toast, got %v", msgs)
 	}
 
@@ -222,18 +230,60 @@ func TestRunSurfaceClose_LastSurface_UnpushedShowsRefusalInsteadOfDoubleTap(t *t
 func TestRunSurfaceClose_LastSurface_NonInteractiveAcceptedCloses(t *testing.T) {
 	withConfirmStubs(t, func(string) bool { return true }, nil)
 
-	eng, _, _, _ := testNavEngine(t)
-	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+	eng, _, mockGit, _ := testNavEngine(t)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
 		t.Fatalf("BayNew: %v", err)
 	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	was := tellViewClosing
+	t.Cleanup(func() { tellViewClosing = was })
+	var told []string
+	tellViewClosing = func(ref string, closing bool) { told = append(told, fmt.Sprint(ref, " ", closing)) }
 
 	if err := runSurfaceClose(eng, []string{"b1001:shell"}, "", "", false); err != nil {
 		t.Fatalf("runSurfaceClose: %v", err)
 	}
 
-	bay, _ := eng.BayShow("labs", "b1001")
-	if len(bay.Surfaces) != 0 {
-		t.Errorf("accepted confirmation should close surface, got %d surfaces", len(bay.Surfaces))
+	// The bay closes with its last pane, and the docket view hears of it
+	// first.
+	if _, err := eng.BayShow("labs", "b1001"); err == nil || len(mockGit.RemovedWorktrees()) != 1 {
+		t.Errorf("the bay is still open: %v, removed %v", err, mockGit.RemovedWorktrees())
+	}
+	if !slices.Equal(told, []string{"labs/b1001 true"}) {
+		t.Errorf("the view was told %q", told)
+	}
+}
+
+// A file written between the two presses keeps the bay, and its tab is shown
+// again.
+func TestRunSurfaceClose_LastSurface_ChangedBetweenThePresses(t *testing.T) {
+	eng, mockTmux, mockGit, _ := testNavEngine(t)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatalf("BayNew: %v", err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	withConfirmStubs(t, func(string) bool { mockGit.SetDirty(bay.Path, true); return true }, nil)
+	was := tellViewClosing
+	t.Cleanup(func() { tellViewClosing = was })
+	var told []string
+	tellViewClosing = func(ref string, closing bool) { told = append(told, fmt.Sprint(ref, " ", closing)) }
+	if err := runSurfaceClose(eng, []string{"b1001:shell"}, "", "", false); err != nil {
+		t.Fatalf("runSurfaceClose: %v", err)
+	}
+	if got, err := eng.BayShow("labs", "b1001"); err != nil || len(got.Surfaces) != 1 {
+		t.Errorf("the bay is %+v, %v", got, err)
+	}
+	if !slices.Equal(told, []string{"labs/b1001 true", "labs/b1001 false"}) {
+		t.Errorf("the view was told %q", told)
+	}
+	if msgs := mockTmux.DisplayMessages(); !strings.Contains(msgs[len(msgs)-1], "uncommitted file") {
+		t.Errorf("messages %q", msgs)
 	}
 }
 
@@ -393,19 +443,19 @@ func TestConfirmLastSurfaceClose_DefaultBehavior(t *testing.T) {
 		return nil
 	}
 
-	if confirmLastSurfaceClose(flash, "labs", "b1001") {
+	if confirmLastSurfaceClose(flash, "labs", "b1001", "b1001.work", nothingKept) {
 		t.Fatal("first call should require a second tap")
 	}
-	if len(msgs) != 1 {
-		t.Errorf("first call should flash a message, got %d", len(msgs))
+	if len(msgs) != 1 || !strings.Contains(msgs[0], `"b1001.work"`) {
+		t.Errorf("first call should flash a message that names the bay, got %q", msgs)
 	}
 
-	if !confirmLastSurfaceClose(flash, "labs", "b1001") {
+	if !confirmLastSurfaceClose(flash, "labs", "b1001", "b1001.work", nothingKept) {
 		t.Fatal("second call within window should accept")
 	}
 
 	// Third call after a successful confirm starts fresh — file was cleared.
-	if confirmLastSurfaceClose(flash, "labs", "b1001") {
+	if confirmLastSurfaceClose(flash, "labs", "b1001", "b1001.work", nothingKept) {
 		t.Error("third call (after consume) should require a fresh tap")
 	}
 }
@@ -413,12 +463,12 @@ func TestConfirmLastSurfaceClose_DefaultBehavior(t *testing.T) {
 func TestConfirmLastSurfaceClose_DifferentBay_DoesNotCarry(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
-	if confirmLastSurfaceClose(noFlash, "labs", "b1001") {
+	if confirmLastSurfaceClose(noFlash, "labs", "b1001", "b1001.work", nothingKept) {
 		t.Fatal("first call on b1001 should require second tap")
 	}
 	// Pressing again on a DIFFERENT bay should not consume b1001's
 	// pending confirmation — each bay stands alone.
-	if confirmLastSurfaceClose(noFlash, "labs", "b1002") {
+	if confirmLastSurfaceClose(noFlash, "labs", "b1002", "b1002.work", nothingKept) {
 		t.Error("close on b1002 should not be accepted by b1001's pending tap")
 	}
 }
@@ -784,7 +834,7 @@ func TestConfirmBayCloseTap_IndependentOfSurfaceCloseRecord(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	msg := func() tapPrompt { return tapPrompt{text: "msg"} }
-	if confirmLastSurfaceClose(noFlash, "labs", "b1001") {
+	if confirmLastSurfaceClose(noFlash, "labs", "b1001", "b1001.work", nothingKept) {
 		t.Fatal("first surface tap should require a second tap")
 	}
 	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); ok {
@@ -864,19 +914,24 @@ func mustBay(t *testing.T, eng *engine.Engine, dockName, bayID string) *manifest
 	return bay
 }
 
-func TestAPressBeforeTheMessageCanBeReadDoesNothing(t *testing.T) {
+// A second press counts at once, and until a little after the message goes.
+func TestTheSecondPressCountsHoweverSoonItComes(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	defer func(d time.Duration) { forceCloseReading = d }(forceCloseReading)
-	forceCloseReading = time.Hour
 	msg := func() tapPrompt { return tapPrompt{text: "msg"} }
-	for range 3 {
-		if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); ok {
-			t.Fatal("closed")
-		}
+	press := func() bool {
+		ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg)
+		return ok
 	}
-	forceCloseReading = 0
-	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); !ok {
-		t.Error("the press after it does not close")
+	if first, second, third := press(), press(), press(); first || !second || third {
+		t.Errorf("three presses at once confirm %v, %v, %v; want only the second to", first, second, third)
+	}
+	for ago, want := range map[time.Duration]bool{closeConfirmWindow + closeConfirmGrace/2: true, closeConfirmWindow + 2*closeConfirmGrace: false} {
+		if err := writeCloseConfirm(bayPaths().ForceCloseConfirm, "labs", "b1001", time.Now().Add(-ago)); err != nil {
+			t.Fatal(err)
+		}
+		if got := press(); got != want {
+			t.Errorf("a press %v after the message confirms: %v, want %v", ago, got, want)
+		}
 	}
 }
 
@@ -904,8 +959,6 @@ func TestAnAskingFirstPressIsNeverConfirmed(t *testing.T) {
 // the key silent.
 func TestARecordFromTheFutureIsAFirstPress(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	defer func(d time.Duration) { forceCloseReading = d }(forceCloseReading)
-	forceCloseReading = 700 * time.Millisecond
 	_ = writeCloseConfirm(bayPaths().ForceCloseConfirm, "labs", "b1001", time.Now().Add(time.Minute))
 	shown := 0
 	flash := func(string, int) error { shown++; return nil }
@@ -928,5 +981,150 @@ func TestAFirstPressThatCannotBeRecordedRefuses(t *testing.T) {
 	}
 	if len(shown) != 2 || !strings.Contains(shown[1], "is not closed: a second press could not be recorded") {
 		t.Errorf("%q", shown)
+	}
+}
+
+// Option+w on a tab whose last pane has ended closes the tab. While a pane
+// of the bay is open, a key pressed in a pane that is not the bay's closes
+// nothing.
+func TestRunSurfaceClose_SelfInABayWithoutPanes(t *testing.T) {
+	last, _ := withConfirmStubs(t, func(string) bool { return true }, nil)
+	eng, mockTmux, mockGit, _ := testNavEngine(t)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatalf("BayNew: %v", err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(bay.Path)
+	pane := bay.Surfaces[0].Tmux.PaneID
+	other, err := mockTmux.NewWindow("labs", "status", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panes, err := mockTmux.ListPanes(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mockTmux.SetCurrentPaneID(panes[0].ID)
+
+	if err := runSurfaceClose(eng, []string{"self"}, "", "", false); err == nil || len(*last) != 0 {
+		t.Fatalf("with a pane open: %v, asked %v", err, *last)
+	}
+	if err := mockTmux.KillPane(pane); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSurfaceClose(eng, []string{"self"}, "", "", false); err != nil {
+		t.Fatalf("runSurfaceClose: %v", err)
+	}
+	if _, err := eng.BayShow("labs", "b1001"); err == nil || len(*last) != 1 || len(mockGit.RemovedWorktrees()) != 1 {
+		t.Errorf("the bay is still open: %v, asked %v", err, *last)
+	}
+}
+
+// nothingKept is the look at a bay that holds nothing to lose.
+func nothingKept() bool { return false }
+
+// The look at what a bay holds runs at the first press only, and a slow one
+// does not use up the time for the second press.
+func TestConfirmLastSurfaceCloseLooksOnce(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	looks := 0
+	flash := func(string, int) error { return nil }
+	look := func() bool { looks++; return false }
+	if confirmLastSurfaceClose(flash, "labs", "b1001", "b1001.work", look) {
+		t.Fatal("the first press confirms")
+	}
+	if !confirmLastSurfaceClose(flash, "labs", "b1001", "b1001.work", look) || looks != 1 {
+		t.Errorf("the second press does not confirm, or looks again: %d looks", looks)
+	}
+	if confirmLastSurfaceClose(flash, "labs", "b1001", "b1001.work", func() bool { return true }) {
+		t.Error("a bay that is kept is closed")
+	}
+	if confirmLastSurfaceClose(flash, "labs", "b1001", "b1001.work", look) {
+		t.Error("a press after a refusal confirms")
+	}
+}
+
+// A command that an agent runs twice does not close its bay.
+func TestRunSurfaceClose_LastSurface_OnlyAKeyClosesTheBay(t *testing.T) {
+	last, _ := withConfirmStubs(t, func(string) bool { return true }, nil)
+	eng, _, _, _ := testNavEngine(t)
+	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true}); err != nil {
+		t.Fatal(err)
+	}
+	pressedKey = func() bool { return false }
+	for range 2 {
+		if err := runSurfaceClose(eng, []string{"b1001:shell"}, "", "", false); err == nil || !strings.Contains(err.Error(), "labs:b1001 is kept") {
+			t.Errorf("the command ended with %v", err)
+		}
+	}
+	if bay, err := eng.BayShow("labs", "b1001"); err != nil || len(bay.Surfaces) != 1 || len(*last) != 0 {
+		t.Errorf("the bay is %+v, %v; asked %v", bay, err, *last)
+	}
+}
+
+// The second press counts at once, without a second look, and nothing closes
+// when the first press could not be recorded.
+func TestConfirmLastSurfaceClose_LooksAndRecord(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", home)
+	var shown []string
+	flash := func(text string, _ int) error { shown = append(shown, text); return nil }
+	looks := 0
+	press := func(kept bool) bool {
+		return confirmLastSurfaceClose(flash, "labs", "b1", "b1", func() bool { looks++; return kept })
+	}
+	kept, first := press(true), press(false)
+	if kept || first || looks != 2 || len(shown) != 1 {
+		t.Errorf("%d looks, shown %q", looks, shown)
+	}
+	if !press(false) || looks != 2 {
+		t.Errorf("the second press did not count, %d looks", looks)
+	}
+
+	// The record's folder is a file.
+	file := filepath.Join(home, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", file)
+	first, second := press(false), press(false)
+	if first || second || !strings.Contains(shown[len(shown)-1], "could not be recorded") {
+		t.Errorf("shown %q", shown)
+	}
+}
+
+// A pane that bay did not open keeps the bay while its program runs.
+func TestRunSurfaceClose_LastSurface_AnotherPaneKeepsTheBay(t *testing.T) {
+	withConfirmStubs(t, func(string) bool { return true }, nil)
+	eng, mockTmux, _, _ := testNavEngine(t)
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bay.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other, err := mockTmux.SplitWindow(bay.Surfaces[0].Tmux.PaneID, "v", bay.Path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	press := func() {
+		t.Helper()
+		if err := runSurfaceClose(eng, []string{"b1001:shell"}, "", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	press()
+	msgs := mockTmux.DisplayMessages()
+	if _, err := eng.BayShow("labs", "b1001"); err != nil || len(msgs) == 0 || !strings.Contains(msgs[len(msgs)-1], "another pane") {
+		t.Fatalf("the bay: %v, messages %q", err, msgs)
+	}
+	mockTmux.SetPaneDead(other, true)
+	press()
+	if _, err := eng.BayShow("labs", "b1001"); err == nil {
+		t.Error("a pane whose program ended keeps the bay")
 	}
 }

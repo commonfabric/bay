@@ -107,6 +107,8 @@ type View struct {
 	tab string
 	// drewHeader says that the last show drew the header.
 	drewHeader bool
+	// noWindow says that the bay of tab has no window.
+	noWindow bool
 }
 
 // display is what one call of show put on the right side.
@@ -235,13 +237,23 @@ func (v *View) setItemSession() error {
 // headerOption is the tmux option that holds the header's text.
 const headerOption = "status-format[0]"
 
-// Tab returns the bay whose window the right side shows, as dock/bay, or ""
+// Tab returns the bay whose tab the right side shows, as dock/bay, or ""
 // while it shows a status page or the desk.
 func (v *View) Tab() string { return v.tab }
 
 // DrewHeader reports whether the last Show drew the header that HeaderFor
 // gave.
 func (v *View) DrewHeader() bool { return v.drewHeader }
+
+// TabOpened reports whether the tab shown had no window when it was shown,
+// and its bay has one now.
+func (v *View) TabOpened() bool {
+	if v.tab == "" || !v.noWindow {
+		return false
+	}
+	_, ok := v.BayWindow(v.tab)
+	return ok
+}
 
 // SetHeader draws the header, in the columns the right side has now.
 func (v *View) SetHeader(h Header) error {
@@ -1138,8 +1150,9 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	p, quick := v.placementOf(row, command)
 	if quick {
 		if window, ok := v.quickShow(row, p, focus); ok {
-			v.last, v.window, v.tab, v.drewHeader = display{row, command, v.Page}, window, p.tab, v.HeaderFor != nil
-			return "", nil
+			v.last, v.window, v.tab = display{row, command, v.Page}, window, p.tab
+			v.noWindow, v.drewHeader = p.window == "", v.HeaderFor != nil
+			return p.note, nil
 		}
 	}
 	if started, err := v.ensureItemSession(); err != nil {
@@ -1171,15 +1184,17 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 		}
 		window = v.windowID(deskTarget)
 	case len(row.Bays) > 0:
-		bayDock, _, _ := strings.Cut(row.Bays[0], "/")
-		if id, ok := v.BayWindow(row.Bays[0]); ok && v.inDock(bayDock, id) {
-			window = id
-			dock, tab = bayDock, row.Bays[0]
-			if v.BayDir != nil {
-				dir, _ = v.BayDir(row.Bays[0])
-			}
+		// The tab of a bay with no window is shown too, with the item's
+		// status page in it, so that the keys act on that tab.
+		tab = row.Bays[0]
+		if v.BayDir != nil {
+			dir, _ = v.BayDir(tab)
+		}
+		bayDock, _, _ := strings.Cut(tab, "/")
+		if id, ok := v.BayWindow(tab); ok && v.inDock(bayDock, id) {
+			window, dock = id, bayDock
 		} else {
-			note = row.Bays[0] + " has no window; showing the status page"
+			note = noWindow(tab)
 		}
 	}
 	record := v.windowID(statusTarget)
@@ -1213,7 +1228,8 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	}
 	// The right side shows the row from here on, so a later step that
 	// fails gives a note, not an error.
-	v.last, v.window, v.tab, v.drewHeader = display{row, command, v.Page}, window, tab, false
+	v.last, v.window, v.tab = display{row, command, v.Page}, window, tab
+	v.noWindow, v.drewHeader = dock == "", false
 	if dock != "" {
 		v.markSeen(dock, window)
 	}
@@ -1237,9 +1253,12 @@ func (v *View) show(row Row, focus bool, command string) (note string, err error
 	return note, nil
 }
 
+// noWindow is the note of a bay's tab that shows the status page.
+func noWindow(ref string) string { return ref + " has no window; showing the status page" }
+
 // placementOf says what quickShow has to show for a row, or false when the
 // row needs the steps of show: the desk, whose window may have to be
-// started, and a bay that has no window.
+// started.
 func (v *View) placementOf(row Row, command string) (p placement, ok bool) {
 	if row.Round != "" && command == "" {
 		command = v.RoundCommand(row.Round, row.BayRow)
@@ -1253,15 +1272,17 @@ func (v *View) placementOf(row Row, command string) (p placement, ok bool) {
 	case row.Desk:
 		return p, false
 	}
-	id, ok := v.BayWindow(row.Bays[0])
-	if !ok {
-		return p, false
-	}
-	p.window, p.tab = id, row.Bays[0]
-	p.dock, _, _ = strings.Cut(p.tab, "/")
+	p.tab = row.Bays[0]
 	if v.BayDir != nil {
 		p.dir, _ = v.BayDir(p.tab)
 	}
+	if id, ok := v.BayWindow(p.tab); ok {
+		p.window = id
+		p.dock, _, _ = strings.Cut(p.tab, "/")
+		return p, true
+	}
+	name, _, _ := strings.Cut(row.Name, " ")
+	p.command, p.note = v.StatusCommand(name), noWindow(p.tab)
 	return p, true
 }
 

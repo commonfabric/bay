@@ -966,7 +966,7 @@ func (m *Mock) ListAllPanes() ([]Pane, error) {
 	var all []Pane
 	for id, w := range m.windows {
 		for _, pid := range panesInOrder(w.layout) {
-			all = append(all, Pane{ID: pid, WindowID: id})
+			all = append(all, Pane{ID: pid, WindowID: id, Dead: m.panes[pid].dead})
 		}
 	}
 	return all, nil

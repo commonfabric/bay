@@ -598,7 +598,7 @@ preview what would be closed.
 ### Orphan cleanup
 
 If a bay's last pane disappears — via tmux-native kill
-(`Ctrl-B x`, process exit), or via `Option+w`/`bay sf close` (no
+(`Ctrl-B x`, process exit), or via `bay sf close` at a terminal (no
 `--force`) — bay schedules the bay for auto-close after a
 60-second grace window. You can rescue it during that window by
 adding a surface back (`bay sf new --bay <id>`); the pending close
@@ -778,18 +778,26 @@ those are explicit user actions and close immediately.
 
 ### Last-surface close confirmation
 
-Closing the only surface in a bay from a non-interactive
-invocation, such as the `Option+w` keybinding, requires a second close
-attempt to keep a stray keypress from tearing down the visible pane.
-The first attempt flashes a status-line message ("press again to close
-last surface in …") and leaves the surface intact; the message stays
-on screen for as long as the second tap is accepted, 4 seconds, so when it
-disappears the confirmation window has expired. A second `Option+w`
-while the message is still up proceeds normally. Interactive
-command-line invocations close the last surface on the first command.
+The `Option+w` keybinding on the only pane of a bay requires a second
+press, to keep a stray keypress from closing it. The second press closes
+the bay with its pane, as a bay does not outlive its last pane. A
+worktree that holds something to lose is kept, and the message says what
+it holds; `Option+W` asks whether to close it anyway. A bay whose tab
+has another pane that bay did not open, such as one that a tmux key
+split off, is kept too, until that pane is closed.
+
+The first press shows a message ("press again to close …: it would have
+no pane left") and closes nothing. The message shows for 4 seconds, and a
+second press in that time closes the bay, however soon it comes. So two
+quick presses close it at once, and so does a held key. `Option+z` opens it
+again.
+
+`bay sf close` at a terminal closes the last surface on the first
+command. Run without a terminal, as by an agent, it closes nothing and
+says so.
 
 Closes that aren't the last surface in a bay are unaffected, and
-`--force` skips the double-tap entirely.
+`--force` closes without asking.
 
 ### Undo-close
 
@@ -2235,17 +2243,22 @@ session:
 
       collection-naming  fix-names  review-names ▶        #494
 
-  A tab has its bay's name, which bay takes from the branch unless you give
-  one. A bay with no name has its role in the item, or else the name of its
-  repository. The branch is shown when it is not the tab's name. The tab shown has a lighter background. While the right
-  side shows a status page, no tab has it. `▶` marks a tab in which an agent
-  waits for you. A click on a tab shows it, and `Option+h` and `Option+l` go to
-  the previous and the next tab. When the tab shown closes, as with
-  `Option+W`, the right side shows the tab after it, or the one before it
-  when it was the last. With `Option+W` it does so when the close begins; a
-  tab that is kept after all is shown again. When the row is too narrow, the
-  branch goes first, then the names of the other tabs are cut short, and
-  then `‹` and `›` say that there are more tabs on that side. The header is
+  A tab has its bay's name, which bay takes from the branch unless you
+  give one. A bay with no name has its role in the item, or else the
+  name of its repository. The branch is shown when it is not the tab's
+  name. The tab shown has a lighter background. While the right side
+  shows a status page, no tab has it. `▶` marks a tab in which an agent
+  waits for you. A click on a tab shows it, and `Option+h` and
+  `Option+l` go to the previous and the next tab. When the tab shown
+  closes, as with `Option+W`, the right side shows the tab after it, or
+  the one before it when it was the last. `Option+w` on a tab's only
+  pane closes the tab too. With both keys the right side changes when
+  the close begins; a tab that is kept after all is shown again. A tab
+  whose last pane ended by itself stays until bay closes its bay. It
+  shows the item's status page, and `Option+h`, `Option+l`, `Option+w`
+  and `Option+W` work on it. When the row is too narrow, the branch goes
+  first, then the names of the other tabs are cut short, and then `‹`
+  and `›` say that there are more tabs on that side. The header is
   brought up to date every two seconds.
   Closing a bay with `bay close` takes the bay off the docket items that
   name it and notes it in each item's history. `docket doctor` lists the
@@ -2887,8 +2900,8 @@ prefix required — just press the key combo directly.
 
 | Key | Action |
 |-----|--------|
-| `Option+w` | Close current pane/surface (press twice when it is the last surface in a bay) |
-| `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
+| `Option+w` | Close current pane/surface (press twice when it is the last one in a bay, which closes the bay) |
+| `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second within 4 seconds; two quick presses close it at once. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
 | `Option+z` | Restore the most recently closed surface or bay (undo-close) |
 | `Option+/` | Flash current bay (label — first line of description — branch — PR#N) |
 | `Option+?` | Popup with full bay description (including body) |
@@ -3842,7 +3855,7 @@ is not whole, with the exceptions listed under
 [Closing a docket item](#closing-a-docket-item). At a terminal, `bay close`
 names all that would be lost and asks. `Option+Shift+W` waits up to 3
 seconds to learn whether the bay would lose anything. When it would lose
-nothing, a second press closes it, but not within 0.7 seconds of the message;
+nothing, a second press within 4 seconds closes it, however soon it comes;
 the close refuses whatever the bay holds by then. Otherwise the key opens a
 popup that runs that question, and the popup always asks, also when the bay
 would lose nothing that is kept elsewhere: one press never closes a bay. A

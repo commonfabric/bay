@@ -1990,7 +1990,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			// session. The right side is made to show its row again.
 			tab := view.Tab()
 			if restored, shown, err := view.Restore(); restored {
-				if tab != "" && view.Tab() == "" {
+				if _, open := view.BayWindow(tab); tab != "" && !open {
 					closed, beside = tab, sidebar.TabBeside(tab)
 				}
 				if err != nil {
@@ -2014,6 +2014,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 			}
 			if closed != "" && !sidebar.HasTab(closed) && beside != "" && sidebar.ShowsOther() == "" {
 				sidebar.SetTab(beside)
+				settle(docket.Show)
+				changed = true
+			}
+			if view.TabOpened() && sidebar.ShowsOther() == "" {
 				settle(docket.Show)
 				changed = true
 			}

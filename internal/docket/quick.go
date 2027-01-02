@@ -13,9 +13,10 @@ import (
 type placement struct {
 	window  string // the window's id, or "" for the status window
 	dock    string // the dock whose window it is, or ""
-	tab     string // the bay whose window it is, as dock/bay, or ""
+	tab     string // the bay whose tab is shown, as dock/bay, or ""
 	dir     string // the bay's folder, or ""
 	command string // what draws the page in the status window, or ""
+	note    string // what the person is told, or ""
 }
 
 // quickShow makes the right side show p with two calls of tmux: one reads

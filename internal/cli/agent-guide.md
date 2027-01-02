@@ -697,7 +697,7 @@ recreate, not a normal cleanup command.
 
 **Orphan auto-close (with grace window).** When a bay's last
 surface goes away — via sync-detected tmux kill or via
-`bay sf close` (no `--force`) on the last surface — bay schedules
+`bay sf close` (no `--force`) at a terminal on the last surface — bay schedules
 the bay for auto-close after a 60-second grace window
 (`Bay.PendingCloseAt` in the manifest). The user (or an
 agent) can cancel by re-adding a surface; `SurfaceAdd` clears
@@ -748,7 +748,8 @@ session. That refusal goes by the environment and is not a guarantee: do
 not work around it; ask the owner. `--keep-bays` keeps the bays.
 
 Direct `bay close <id>`, `--done`, `--clean`, `--all`, and
-`bay sf close --force` close immediately (no grace).
+`bay sf close --force` close immediately (no grace). So does `Option+w` on the
+last surface, after its second press, when nothing would be lost.
 
 **Undo-close interaction.** `bay sf close` (and `Option+w`) and
 sync-discovered tmux pane exits push a surface entry onto the dock's
@@ -1639,14 +1640,13 @@ under is `running.login`.
 Close a named surface. Pass `self` to close the current pane's
 surface. Two protections may apply (both skipped by `--force`):
 
-- **Last surface in bay, non-interactive invocation**: requires
-  a second close attempt for the same bay while a tmux status
-  message is still displayed (~4 seconds; the message duration *is*
-  the deadline). The first attempt flashes the message and exits 0
-  without closing. Designed to keep a stray `Option+w` from collapsing
-  a bay's only pane. Interactive command-line closes proceed on
-  the first command. Agents invoking close programmatically should pass
-  `--force`.
+- **Last surface in bay, no terminal**: the command closes nothing and
+  ends with an error, however often it runs, because a bay does not
+  outlive its last pane. Close the bay with `bay close <id>`, which keeps
+  a bay that holds unsaved work. `--force` on a bay's last surface closes
+  the bay as well, and loses its unsaved work. Only the `Option+w` key
+  closes the bay from here, after a second press. At a terminal the
+  command closes the pane at once.
 - **Agent surface (non-last)**: TTY y/N prompt to protect conversation
   context. Auto-confirms when stdin is not a terminal.
 

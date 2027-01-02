@@ -211,3 +211,35 @@ func TestTheTabBesideAClosedOne(t *testing.T) {
 		t.Errorf("shows %s, want loom/b20", got)
 	}
 }
+
+// A tab whose bay has no window is the tab shown, so that the keys go on from
+// it and act on it.
+func TestATabWithNoWindowIsShown(t *testing.T) {
+	f := &fakeTmux{exists: map[string]bool{statusTarget: true}, panes: 2, clients: "/dev/ttys9\n"}
+	v := newFakeView(f)
+	window := ""
+	v.BayWindow = func(string) (string, bool) { return window, window != "" }
+	v.BayDir = func(ref string) (string, bool) { return "/w/" + ref, true }
+	s := NewSidebar(tree())
+	place(t, s, "sidebar")
+	if _, err := v.Show(s.Shown(), false); err != nil {
+		t.Fatal(err)
+	}
+	s.Showed()
+	s.SetTabShown(v.Tab() != "")
+	if v.Tab() != "bay/b8" || f.ran("set-option -g @docket-bay-dir /w/bay/b8") != 1 {
+		t.Fatalf("shows %q; calls %v", v.Tab(), f.calls)
+	}
+	if v.TabOpened() {
+		t.Error("the tab has a window")
+	}
+	window = "@7"
+	if !v.TabOpened() {
+		t.Error("the tab's new window is not seen")
+	}
+	s.Key("f12")
+	s.Key("T")
+	if a := s.Key(">"); a != ShowTab || !slices.Equal(s.Shown().Bays, []string{"loom/b19"}) {
+		t.Errorf("the next tab: %v, %v", a, s.Shown().Bays)
+	}
+}

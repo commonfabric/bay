@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -253,4 +254,28 @@ func TestRunSurfaceRestore_SaysWhatItPassesOver(t *testing.T) {
 			t.Errorf("message %q", got)
 		}
 	})
+}
+
+// The docket view leaves out a tab that is being closed. It is told when the
+// tab is opened again.
+func TestRunSurfaceRestore_TellsTheViewOfABay(t *testing.T) {
+	eng, _, _, _ := testNavEngine(t)
+	dir := t.TempDir()
+	bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs", Dir: dir, Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.BayClose("labs", bay.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	was := tellViewClosing
+	tellViewClosing = func(ref string, closing bool) { told = append(told, fmt.Sprint(ref, " ", closing)) }
+	t.Cleanup(func() { tellViewClosing = was })
+	if err := runBayRestore(eng, "labs:"+bay.ID); err != nil {
+		t.Fatal(err)
+	}
+	if want := "labs/" + bay.ID + " false"; len(told) != 1 || told[0] != want {
+		t.Errorf("the view was told %q, want %q", told, want)
+	}
 }

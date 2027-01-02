@@ -367,3 +367,45 @@ func TestReal_ASaveThatCannotBeReadIsNotGone(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The save is not work that a worktree opened again left behind.
+func TestReal_ARestoredWorktreeLeavesNothingBehind(t *testing.T) {
+	for name, file := range map[string]string{"clean": "", "with a changed file": "new.txt"} {
+		t.Run(name, func(t *testing.T) {
+			r := NewReal()
+			repo := setupRemoteAndClone(t)
+			path := filepath.Join(t.TempDir(), "wt")
+			if err := r.CreateWorktree(repo, path, ""); err != nil {
+				t.Fatal(err)
+			}
+			if file != "" {
+				if err := os.WriteFile(filepath.Join(path, file), []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := r.LeftBehind(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref, err := r.SaveWorktree(repo, path, "b1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.RemoveWorktree(repo, path, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.RestoreWorktree(repo, path, ref, ""); err != nil {
+				t.Fatal(err)
+			}
+			after, err := r.LeftBehind(path)
+			if err != nil || len(after) != len(before) {
+				t.Errorf("left behind %q before and %q after, %v", before, after, err)
+			}
+			if file != "" {
+				if _, err := os.Stat(filepath.Join(path, file)); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}

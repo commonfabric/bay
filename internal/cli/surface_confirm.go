@@ -11,9 +11,14 @@ import (
 	"github.com/commonfabric/bay/internal/manifest"
 )
 
-// closeConfirmWindow is the second-tap deadline, and how long the message
-// that asks for the second tap is shown: long enough to read it and decide.
+// closeConfirmWindow is how long the message that asks for the second tap is
+// shown: long enough to read it and decide.
 const closeConfirmWindow = 4 * time.Second
+
+// closeConfirmGrace is how much longer than the message the second tap
+// counts. A tap made while the message shows is looked at only when its
+// command has started.
+const closeConfirmGrace = time.Second
 
 // shouldConfirmLastSurfaceClose scopes the double-tap guard to non-interactive
 // invocations, which covers tmux run-shell keybindings such as Option+w.
@@ -47,35 +52,28 @@ func tapConfirmed(path string, flash flashFunc, dockName, bayName string, msg fu
 		// to let the close go through than wedge the user with no recovery.
 		return true
 	}
-	// Message duration matches the confirm window so the message vanishing
-	// is itself the deadline — no need to say "2s" and risk a stale number.
+	// The message vanishing is the deadline that the person sees — no need to
+	// say "2s" and risk a stale number.
 	_ = flash(msg(), int(closeConfirmWindow/time.Millisecond))
 	return false
 }
 
-// forceCloseReading is the least time between the message of a forced close
-// and the press that agrees to it. A press before that does nothing.
-var forceCloseReading = 700 * time.Millisecond
-
 // refusalShown is how long a key shows why it does not close a bay.
 const refusalShown = 10 * time.Second
 
-// tapPrompt is what the first press of the key that force-closes a bay
-// does: it shows text and waits for a second press, or it asks the person
-// in another way, and waits for no press.
+// tapPrompt is what the first press of a key that closes a bay does: it
+// shows text and waits for a second press, or, with ask, it has told or
+// asked the person in another way, and waits for no press.
 type tapPrompt struct {
 	text string
 	ask  bool
 }
 
-// forceTapConfirmed is tapConfirmed for the key that force-closes a bay. A
-// press counts as the second only from reading after the first press's
-// message. It reports whether the press confirms, and whether the first
+// forceTapConfirmed is tapConfirmed for the keys that close a bay. A
+// second press counts however soon it comes: tmux runs the command of a press
+// made during the first one's look when that look has ended. It reports whether the press confirms, and whether the first
 // press asks in another way.
-func forceTapConfirmed(reading time.Duration, path string, flash flashFunc, dockName, bayName string, msg func() tapPrompt) (confirmed, ask bool) {
-	if d, b, shown, ok := readCloseConfirm(path); ok && d == dockName && b == bayName && since(shown, time.Now()) < reading {
-		return false, false
-	}
+func forceTapConfirmed(path string, flash flashFunc, dockName, bayName string, msg func() tapPrompt) (confirmed, ask bool) {
 	if recordedRecently(path, dockName, bayName, time.Now()) {
 		_ = os.Remove(path)
 		return true, false
@@ -99,19 +97,26 @@ func forceTapConfirmed(reading time.Duration, path string, flash flashFunc, dock
 // after the clock was set back, was written no time ago.
 func since(when, now time.Time) time.Duration {
 	if when.After(now) {
-		return closeConfirmWindow + 1
+		return closeConfirmWindow + closeConfirmGrace + 1
 	}
 	return now.Sub(when)
 }
 
 // confirmLastSurfaceClose decides whether to proceed with closing the last
-// surface in a bay.
+// surface in a bay. kept looks at what the bay holds, and reports whether
+// that keeps the bay. It runs at the first press only, and the time for the
+// second press counts from its end. label names the bay in the message. The
+// second press counts as forceTapConfirmed says, as it closes a whole bay.
 //
 // Package-level var so tests can substitute a deterministic implementation.
-var confirmLastSurfaceClose = func(flash flashFunc, dockName, bayName string) bool {
-	return tapConfirmed(bayPaths().CloseConfirm, flash, dockName, bayName, func() string {
-		return fmt.Sprintf("press again to close last surface in %q", bayName)
+var confirmLastSurfaceClose = func(flash flashFunc, dockName, bayName, label string, kept func() bool) bool {
+	confirmed, _ := forceTapConfirmed(bayPaths().CloseConfirm, flash, dockName, bayName, func() tapPrompt {
+		if kept() {
+			return tapPrompt{ask: true}
+		}
+		return tapPrompt{text: fmt.Sprintf("press again to close %q: it would have no pane left", label)}
 	})
+	return confirmed
 }
 
 // confirmLastHomeClose uses the same double-tap record as normal last-surface
@@ -132,7 +137,7 @@ var confirmLastHomeClose = func(flash flashFunc, dockName string) bool {
 //
 // Package-level var so tests can substitute a deterministic implementation.
 var confirmBayCloseTap = func(flash flashFunc, dockName, bayID string, msg func() tapPrompt) (confirmed, ask bool) {
-	return forceTapConfirmed(forceCloseReading, bayPaths().ForceCloseConfirm, flash, dockName, bayID, msg)
+	return forceTapConfirmed(bayPaths().ForceCloseConfirm, flash, dockName, bayID, msg)
 }
 
 func homeCloseConfirmMessage(dockName string) string {
@@ -140,7 +145,7 @@ func homeCloseConfirmMessage(dockName string) string {
 }
 
 // recordedRecently reports whether a close-confirm record exists for
-// (dock, bay) within closeConfirmWindow of now. Missing or unreadable file,
+// (dock, bay) that a tap at now still confirms. Missing or unreadable file,
 // mismatched target, an expired record, or one dated after now all return
 // false.
 func recordedRecently(path, dockName, bayName string, now time.Time) bool {
@@ -151,7 +156,7 @@ func recordedRecently(path, dockName, bayName string, now time.Time) bool {
 	if d != dockName || w != bayName {
 		return false
 	}
-	return since(t, now) <= closeConfirmWindow
+	return since(t, now) <= closeConfirmWindow+closeConfirmGrace
 }
 
 // File format: a single line "<dock>\t<bay>\t<unix-nanos>\n". Tabs are
