@@ -58,7 +58,7 @@ func TestRecordedRecently(t *testing.T) {
 	}{
 		{"same target, within window", "labs", "b1001", now.Add(closeConfirmWindow / 2), true},
 		{"same target, at edge", "labs", "b1001", now.Add(closeConfirmWindow), true},
-		{"same target, expired", "labs", "b1001", now.Add(closeConfirmWindow + time.Millisecond), false},
+		{"same target, expired", "labs", "b1001", now.Add((closeConfirmWindow + closeConfirmGrace) + time.Millisecond), false},
 		{"different bay", "labs", "b1002", now, false},
 		{"different dock", "other", "b1001", now, false},
 		{"dated after now", "labs", "b1001", now.Add(-time.Millisecond), false},
@@ -914,19 +914,24 @@ func mustBay(t *testing.T, eng *engine.Engine, dockName, bayID string) *manifest
 	return bay
 }
 
-func TestAPressBeforeTheMessageCanBeReadDoesNothing(t *testing.T) {
+// A second press counts at once, and until a little after the message goes.
+func TestTheSecondPressCountsHoweverSoonItComes(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	defer func(d time.Duration) { forceCloseReading = d }(forceCloseReading)
-	forceCloseReading = time.Hour
 	msg := func() tapPrompt { return tapPrompt{text: "msg"} }
-	for range 3 {
-		if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); ok {
-			t.Fatal("closed")
-		}
+	press := func() bool {
+		ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg)
+		return ok
 	}
-	forceCloseReading = 0
-	if ok, _ := confirmBayCloseTap(noFlash, "labs", "b1001", msg); !ok {
-		t.Error("the press after it does not close")
+	if first, second, third := press(), press(), press(); first || !second || third {
+		t.Errorf("three presses at once confirm %v, %v, %v; want only the second to", first, second, third)
+	}
+	for ago, want := range map[time.Duration]bool{closeConfirmWindow + closeConfirmGrace/2: true, closeConfirmWindow + 2*closeConfirmGrace: false} {
+		if err := writeCloseConfirm(bayPaths().ForceCloseConfirm, "labs", "b1001", time.Now().Add(-ago)); err != nil {
+			t.Fatal(err)
+		}
+		if got := press(); got != want {
+			t.Errorf("a press %v after the message confirms: %v, want %v", ago, got, want)
+		}
 	}
 }
 
@@ -954,8 +959,6 @@ func TestAnAskingFirstPressIsNeverConfirmed(t *testing.T) {
 // the key silent.
 func TestARecordFromTheFutureIsAFirstPress(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	defer func(d time.Duration) { forceCloseReading = d }(forceCloseReading)
-	forceCloseReading = 700 * time.Millisecond
 	_ = writeCloseConfirm(bayPaths().ForceCloseConfirm, "labs", "b1001", time.Now().Add(time.Minute))
 	shown := 0
 	flash := func(string, int) error { shown++; return nil }
@@ -1062,25 +1065,21 @@ func TestRunSurfaceClose_LastSurface_OnlyAKeyClosesTheBay(t *testing.T) {
 	}
 }
 
-// The second press counts only after the message could be read, and nothing
-// closes when the first press could not be recorded.
-func TestConfirmLastSurfaceClose_ReadingAndRecord(t *testing.T) {
+// The second press counts at once, without a second look, and nothing closes
+// when the first press could not be recorded.
+func TestConfirmLastSurfaceClose_LooksAndRecord(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", home)
-	was := forceCloseReading
-	forceCloseReading = time.Hour
-	t.Cleanup(func() { forceCloseReading = was })
 	var shown []string
 	flash := func(text string, _ int) error { shown = append(shown, text); return nil }
 	looks := 0
 	press := func(kept bool) bool {
 		return confirmLastSurfaceClose(flash, "labs", "b1", "b1", func() bool { looks++; return kept })
 	}
-	kept, first, early := press(true), press(false), press(false)
-	if kept || first || early || looks != 2 || len(shown) != 1 {
+	kept, first := press(true), press(false)
+	if kept || first || looks != 2 || len(shown) != 1 {
 		t.Errorf("%d looks, shown %q", looks, shown)
 	}
-	forceCloseReading = 0
 	if !press(false) || looks != 2 {
 		t.Errorf("the second press did not count, %d looks", looks)
 	}

@@ -40,7 +40,6 @@ func TestMain(m *testing.M) {
 		}
 	}
 	tellViewClosing = func(string, bool) {}
-	forceCloseReading = 0
 	accountFolder = func() string { return "" }
 	recordMoves = false
 	var asked atomic.Int32

@@ -778,10 +778,10 @@ has another pane that bay did not open, such as one that a tmux key
 split off, is kept too, until that pane is closed.
 
 The first press shows a message ("press again to close …: it would have
-no pane left") and closes nothing. A press within 0.7 seconds of the
-message does nothing, so that a held key does not close the bay before
-you can read it. The message stays on screen for as long as the second
-press is accepted, 4 seconds.
+no pane left") and closes nothing. The message shows for 4 seconds, and a
+second press in that time closes the bay, however soon it comes. So two
+quick presses close it at once, and so does a held key. `Option+z` opens it
+again.
 
 `bay sf close` at a terminal closes the last surface on the first
 command. Run without a terminal, as by an agent, it closes nothing and
@@ -2886,7 +2886,7 @@ prefix required — just press the key combo directly.
 | Key | Action |
 |-----|--------|
 | `Option+w` | Close current pane/surface (press twice when it is the last one in a bay, which closes the bay) |
-| `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second, and a press within 0.7 seconds of that message does nothing. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
+| `Option+W` | Close the current bay. When it would lose nothing, the first press asks for a second within 4 seconds; two quick presses close it at once. When it holds something, or that was not checked within 3 seconds, the key opens a popup that asks as `bay close` does at a terminal; the popup refuses a question taller than itself and names the command to run in a terminal |
 | `Option+z` | Restore the most recently closed surface or bay (undo-close) |
 | `Option+/` | Flash current bay (label — first line of description — branch — PR#N) |
 | `Option+?` | Popup with full bay description (including body) |
@@ -3840,7 +3840,7 @@ is not whole, with the exceptions listed under
 [Closing a docket item](#closing-a-docket-item). At a terminal, `bay close`
 names all that would be lost and asks. `Option+Shift+W` waits up to 3
 seconds to learn whether the bay would lose anything. When it would lose
-nothing, a second press closes it, but not within 0.7 seconds of the message;
+nothing, a second press within 4 seconds closes it, however soon it comes;
 the close refuses whatever the bay holds by then. Otherwise the key opens a
 popup that runs that question, and the popup always asks, also when the bay
 would lose nothing that is kept elsewhere: one press never closes a bay. A
