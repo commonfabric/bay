@@ -53,7 +53,8 @@ func tellListClosing(ref string, closing bool) {
 
 // takeClosing says in pane, the list's own, that this list takes the sign of
 // a close, and forgets the closes that an earlier list was told of. The list
-// calls the function it returns when it ends. A list in another pane than the
+// calls the function it returns when it ends; that changes nothing once
+// another list has taken over in the same pane. A list in another pane than the
 // docket view's is not told of closes, and changes nothing here.
 func takeClosing(tmux func(args ...string) (string, error), pane string) (end func()) {
 	ofView, err := tmux("display-message", "-p", "-t", "="+docket.ViewSession+":"+docket.ViewWindow+".{left}", "#{pane_id}")
@@ -61,8 +62,12 @@ func takeClosing(tmux func(args ...string) (string, error), pane string) (end fu
 		return func() {}
 	}
 	forgetClosing(tmux, tabsClosing(tmux)...)
-	_, _ = tmux("set-option", "-pF", "-t", pane, listTakesOption, "#{pane_pid} "+strconv.Itoa(os.Getpid()))
-	return func() { _, _ = tmux("set-option", "-pu", "-t", pane, listTakesOption) }
+	pid := strconv.Itoa(os.Getpid())
+	_, _ = tmux("set-option", "-pF", "-t", pane, listTakesOption, "#{pane_pid} "+pid)
+	return func() {
+		_, _ = tmux("if-shell", "-F", "-t", pane, "#{m:* "+pid+",#{"+listTakesOption+"}}",
+			"set-option -pu -t "+pane+" "+listTakesOption)
+	}
 }
 
 // tabsClosing are the bays that tellViewClosing named and did not take back.
