@@ -1,9 +1,7 @@
-Draft of the next `~/.config/agent-instructions/area-session.md`, for Mike's
-approval. It starts from his file as it was on 2026-12-30 and adds what
-"Managing the work" in one-coherent-design.md decided. Someone places it
-there by hand once the programs do what it describes. A mark after a rule
-says where it came from: (M) is a ruling of Mike's, and (P) is the practice
-of the docket area's session.
+The text of `~/.config/agent-instructions/area-session.md`, which an area's
+session reads when it starts. Mike approved it on 2027-01-01, and it has been
+in use since. A mark after a rule says where it came from: (M) is a ruling of
+Mike's, and (P) is the practice of the docket area's session.
 
 ---
 
