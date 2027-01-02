@@ -143,12 +143,12 @@ func registerCompletions(root *cobra.Command) {
 	}
 	// surface new is now a parent with shell/agent/cmd/edit subcommands
 	// Flag completions are registered on those subcommands below.
-	for _, path := range []string{"dock new", "start", "spinoff", "docket new"} {
+	for _, path := range []string{"dock new", "start", "notes", "spinoff", "docket new"} {
 		if cmd := findCmd(root, path); cmd != nil {
 			cmd.RegisterFlagCompletionFunc("agent", agentFlagCompletions)
 		}
 	}
-	for _, path := range []string{"start", "spinoff"} {
+	for _, path := range []string{"start", "notes", "spinoff"} {
 		if cmd := findCmd(root, path); cmd != nil {
 			cmd.RegisterFlagCompletionFunc("dock", dockFlagCompl)
 		}

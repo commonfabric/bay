@@ -385,6 +385,15 @@ are in, or else the current dock. The agent is the area's usual one unless
 `--agent` names another. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
 no instruction.
 
+`bay notes <item>` opens the item's notes folder as a bay, with a shell in it,
+or with `--with-agent` an agent that begins from the item's record. The folder
+is `notes` in the item's own folder of docket. The bay needs no worktree, and
+closing it deletes nothing. It is the item's own bay when the item has none,
+and otherwise a further one with the role `notes`. It is made without leaving
+the current window, in the dock that `bay start` would use. When the notes are
+open already, the command names their bay. Without an item, it is the item of
+the current bay. In the docket view its tab is named `notes`.
+
 With `--role <role>`, `bay start` starts a second session on an item that
 already has a primary bay, such as a reviewer. It gets a bay of its own
 with that role, at the default branch, in the primary bay's dock unless
