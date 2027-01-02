@@ -1,7 +1,6 @@
 package activity
 
 import (
-	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,7 +15,6 @@ type Typing struct {
 	from  time.Time // the first sample
 	last  time.Time // the last sample
 	times map[string][]time.Time
-	shown map[string]time.Time // each bay, and the last sample when a terminal showed its window
 }
 
 // Keys pressed up to typedBefore before a prompt, or typedAfter after it,
@@ -43,16 +41,12 @@ func (t *Typing) Sample(clients string, refs map[string]string, now time.Time) {
 	}
 	if t.times == nil {
 		t.times = map[string][]time.Time{}
-		t.shown = map[string]time.Time{}
 	}
 	t.last = now
 	for _, line := range strings.Split(clients, "\n") {
 		stamp, window, _ := strings.Cut(strings.TrimSpace(line), "\t")
 		sec, err := strconv.ParseInt(stamp, 10, 64)
 		ref := refs[window]
-		if ref != "" {
-			t.shown[ref] = now
-		}
 		if err != nil || ref == "" {
 			continue
 		}
@@ -81,12 +75,4 @@ func (t *Typing) Typed(ref string, at time.Time) (typed, known bool) {
 		}
 	}
 	return false, known
-}
-
-// Shown returns each bay, as dock/bay, whose window a terminal showed
-// while the samples were taken, and the last time one did.
-func (t *Typing) Shown() map[string]time.Time {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return maps.Clone(t.shown)
 }

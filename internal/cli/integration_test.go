@@ -20,7 +20,7 @@ import (
 
 func init() {
 	if name := os.Getenv("BAY_TEST_PAGE"); name != "" {
-		if err := runStatus(name, false); err != nil {
+		if err := runStatus(name, false, time.Time{}); err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}

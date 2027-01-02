@@ -83,7 +83,7 @@ func TestTheHotlistFoldsByItsMarkAndByADoubleClick(t *testing.T) {
 		t.Errorf("double click: folded %v, cursor on %s", s.folded[name], s.Current().Name)
 	}
 	// A pinned area has no mark in the hotlist and does not fold there.
-	if lines, _ := s.Render(30, 20); !strings.HasPrefix(lines[head+1], "1   tooling") {
+	if lines, _ := s.Render(30, 20); !strings.HasPrefix(lines[head+1], "  1 tooling") {
 		t.Errorf("a pinned area is drawn as %q", lines[head+1])
 	}
 	s.Click(head+1, 2)
@@ -105,41 +105,6 @@ func lineOf(s *Sidebar, area string, height int) int {
 	return -1
 }
 
-func TestADoubleClickOnTheMoreRowListsEveryReminder(t *testing.T) {
-	items := remindedTree()
-	items["delta"] = Item{Name: "delta", Kind: "goal", Status: "open", Level: "front", Sites: []Site{{"bay", "d/delta"}}}
-	s := NewSidebar(items)
-	setReminders(s, at(27, 12), "alpha", "beta", "gamma", "delta")
-	few := sectionNames(s)
-	line := func() int {
-		s.Render(30, 30)
-		for k, r := range s.Rows() {
-			if r.More {
-				return k
-			}
-		}
-		t.Fatal("no row for more reminders")
-		return -1
-	}
-	for range 2 {
-		s.Click(line(), 4)
-		if got := sectionNames(s); got != few || !s.Current().More {
-			t.Errorf("a click: %s, cursor on %s", got, s.Current().Name)
-		}
-	}
-	s.DoubleClick(line(), 4)
-	if got := sectionNames(s); !strings.Contains(got, "~delta") || !s.Current().More {
-		t.Errorf("a double click: %s, cursor on %s", got, s.Current().Name)
-	}
-	s.Click(line(), 4)
-	s.DoubleClick(line(), 4)
-	if got := sectionNames(s); got != few {
-		t.Errorf("another double click: %s, want %s", got, few)
-	}
-}
-
-// A fold by the mouse adds or removes rows above the cursor's row, or at
-// the end of the list. The area stays on its line.
 func TestTheFoldMarkStaysUnderTheMouse(t *testing.T) {
 	items := map[string]Item{}
 	add := func(area string, count int) {

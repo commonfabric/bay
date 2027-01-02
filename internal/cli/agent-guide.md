@@ -1255,15 +1255,15 @@ area's status page, moves an item among its siblings
 when the person presses `[` or `]`, closes an item when the
 person presses `x`, reopens a closed item on `R`, makes a
 follow-up item on `N`, and starts a session for an item, as `bay start`
-does, when the person presses `S`. It keeps its marks and hotlist in
+does, when the person presses `S`. It keeps its marks and main areas in
 docket's root item folder (`items/_root/marks.json`, `hotlist.json`,
-`hotlist-place.json`, and `reminders-dismissed.json` for the reminders
-the person dismissed),
+`hotlist-place.json`, and `looked.json` for when the person last looked at
+each area),
 and the list's width in bay's data folder. The root of docket's tree is the
 item `_root`; the list's first row, the desk, stands for it. An item that
 `docket rename` renamed keeps its old names in `aliases` in its
 `item.json`. A bay whose item is an old name is shown under the item, and
-the view's marks, hotlist, folds and cursor move to the new name. Each
+the view's marks, main areas, folds and cursor move to the new name. Each
 time docket's files change it runs `docket doctor --files --json`, which
 changes nothing, and shows the number of problems it finds on the desk's
 row; the status page of `_root` lists them.
@@ -2169,7 +2169,7 @@ so a `bay recover` after one that was stopped starts them.
 
 Agents start in batches of `[recover] batch_size` (default 4), each
 after the `[recover] gate` command exits 0, in this order: the docket
-area's session, other area sessions, hotlist items, conversations that
+area's session, other area sessions, the docket view's main areas, conversations that
 were working, other front items, other items, panes of bays with no
 item. It then lists the conversations that were working, whose running
 turn is lost, and the agents it did not start again, with why.

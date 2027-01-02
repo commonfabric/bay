@@ -313,9 +313,7 @@ var styles = map[string]string{
 	"closed":   "\x1b[2m",
 	"age":      "\x1b[38;5;214m",
 	"oldest":   "\x1b[1;31m",
-	"remind1":  "\x1b[38;5;147m",
-	"remind2":  "\x1b[38;5;177m",
-	"remind3":  "\x1b[1;38;5;201m",
+	"changed":  "\x1b[1;38;5;177m",
 }
 
 // bayWindows maps each bay, as dock/bay, to the ids of its windows, and
@@ -659,10 +657,10 @@ const (
 	hotlistName    = "hotlist.json"
 	oldHotlistName = "view-hotlist.json"
 	// hotlistPlaceName keeps where the hotlist's section is in the list,
-	// and dismissedName when each item's reminder was last dismissed.
-	// Neither had an earlier copy in docket's folder.
+	// and looksName when the person last looked at each area. Neither had
+	// an earlier copy in docket's folder.
 	hotlistPlaceName = "hotlist-place.json"
-	dismissedName    = "reminders-dismissed.json"
+	looksName        = "looked.json"
 )
 
 // rootFile is the path of a file in the root item's folder.
@@ -760,39 +758,6 @@ func loadHotlistPlace(stateDir string) string {
 
 func saveHotlistPlace(stateDir, after string) error {
 	return saveViewData(stateDir, hotlistPlaceName, "", hotlistPlace{After: after})
-}
-
-// loadDismissed reads when each item's reminder was last dismissed.
-func loadDismissed(stateDir string) map[string]time.Time {
-	dismissed := map[string]time.Time{}
-	loadViewData(stateDir, dismissedName, "", &dismissed)
-	return dismissed
-}
-
-// mergeDismissed adds to dismissed the dismissals in the file that are
-// later than its own, so that the dismissals of another view running at
-// the same time are kept.
-func mergeDismissed(stateDir string, dismissed map[string]time.Time) {
-	for name, at := range loadDismissed(stateDir) {
-		if at.After(dismissed[name]) {
-			dismissed[name] = at
-		}
-	}
-}
-
-// saveDismissed merges dismissed with the file, then keeps the dismissals
-// of the items that are still open, under each item's name now.
-func saveDismissed(stateDir string, dismissed map[string]time.Time, items map[string]docket.Item) error {
-	mergeDismissed(stateDir, dismissed)
-	renames := docket.Renames(items)
-	kept := map[string]time.Time{}
-	for name, at := range dismissed {
-		name = docket.Renamed(name, renames)
-		if items[name].Status == "open" && at.After(kept[name]) {
-			kept[name] = at
-		}
-	}
-	return saveViewData(stateDir, dismissedName, "", kept)
 }
 
 // oldWidthFile is where the list's width was kept before it moved to bay's
@@ -1430,6 +1395,20 @@ func runSidebar(view *docket.View, stateDir string) error {
 		}
 	}
 	forgetHotlist()
+	looking := newLookWatch(stateDir)
+	sidebar.SetLooks(looking.looks)
+	defer func() { _ = looking.end(time.Now()) }()
+	// A page that the view starts again while the right side still shows the
+	// item names the same changes.
+	statusCommand := view.StatusCommand
+	view.StatusCommand = func(name string) string {
+		command := statusCommand(name)
+		if item, ok := sidebar.Follows(name); ok {
+			at := looking.lookedBefore(docket.LookKey(item), time.Now())
+			command += " --looked-at " + at.Format(time.RFC3339Nano)
+		}
+		return command
+	}
 	// A session starts in the background.
 	started := make(chan startResult, 8)
 	branches := make(chan branchResult, 8)
@@ -1453,18 +1432,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 	check()
 	// When each bay was last worked in is read from the transcripts in the
 	// background, and the ages are worked out after each scan and load.
-	// The reminders are worked out with the ages, and the waits are
-	// measured again after each scan.
 	watch := newAgeWatch(stateDir)
 	watch.follow(items, missingBays(items))
 	go watch.run()
-	dismissed := loadDismissed(stateDir)
 	showAges := func() bool {
-		now := time.Now()
-		mergeDismissed(stateDir, dismissed)
-		ages, reminders := watch.ages(now, dismissed)
-		changed := sidebar.SetAges(docket.Levels(ages))
-		return sidebar.SetReminders(reminders, now) || changed
+		return sidebar.SetAges(docket.Levels(watch.ages(time.Now())))
 	}
 	showAges()
 	// The list starts with the areas folded that were folded before, on
@@ -1514,6 +1486,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 		closed = ""
 		page := view.Page
 		view.Page = page || sidebar.AtWholeTree()
+		if on, mainPage := sidebar.OnMainArea(); on {
+			view.Page = mainPage
+		}
 		shown, err := view.Show(sidebar.Shown(), focus)
 		view.Page = page
 		note = shown
@@ -1531,6 +1506,13 @@ func runSidebar(view *docket.View, stateDir string) error {
 			}
 		}
 	}
+	// setPage chooses between the status page and the window of the rows, or
+	// of the one main area the cursor is on.
+	setPage := func(page bool) {
+		if !sidebar.SetMainPage(page) {
+			view.Page = page
+		}
+	}
 	// A prompt whose keys the list cannot show is shown in full on the
 	// terminal's bottom row, until the key is pressed.
 	showPrompt := func() {
@@ -1540,6 +1522,18 @@ func runSidebar(view *docket.View, stateDir string) error {
 		if prompt := sidebar.PromptMessage(view.ListHidden()); prompt != "" {
 			showMessage(0, prompt)
 		}
+	}
+	// look follows what the person looks at on the right side. at is when a
+	// key was last pressed. It reports whether a dot can have gone.
+	look := func(at time.Time) bool {
+		now, key := time.Now(), ""
+		if item, ok := sidebar.LookedAt(); ok {
+			key = docket.LookKey(item)
+		}
+		moved := key == looking.key && looking.pressed(at, now)
+		_ = looking.shows(key, now)
+		_ = looking.saveDue(now)
+		return moved && sidebar.SetLooks(looking.looks)
 	}
 	draw := func() {
 		width, height, err := term.GetSize(fd)
@@ -1628,6 +1622,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 	}()
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
+	ended := make(chan os.Signal, 1)
+	signal.Notify(ended, syscall.SIGHUP, syscall.SIGTERM)
+	defer signal.Stop(ended)
 	viewRunning = newLiveRunning()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
@@ -1697,6 +1694,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				draw()
 				continue
 			}
+			look(time.Now())
 			note = ""
 			if key == "S" {
 				sidebar.SetStartFacts(startFacts.load())
@@ -1743,13 +1741,17 @@ func runSidebar(view *docket.View, stateDir string) error {
 				err = openItemPopup(rowItem(sidebar.Current().Name))
 				reload()
 			case docket.State:
-				view.Page = !view.Page
+				page := view.Page
+				if on, mainPage := sidebar.OnMainArea(); on {
+					page = mainPage
+				}
+				setPage(!page)
 				action = docket.Show
 			case docket.Window:
-				view.Page = false
+				setPage(false)
 				action = docket.ShowAndFocus
 			case docket.ShowTab:
-				view.Page = false
+				setPage(false)
 				action = docket.Show
 			case docket.TabClosing:
 				was, now := closing, tabsClosing(view.Tmux)
@@ -1782,7 +1784,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 					action = docket.None
 				}
 			case docket.StatusOf:
-				view.Page = true
+				setPage(true)
 				action = docket.Show
 			case docket.Collapse:
 				err = view.Collapse()
@@ -1794,12 +1796,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 				err = saveMarks(stateDir, sidebar.Marks())
 			case docket.HotlistChanged:
 				err = saveHot()
-			case docket.Dismiss:
-				item := sidebar.DismissRequest()
-				dismissed[item] = time.Now()
-				err = saveDismissed(stateDir, dismissed, sidebar.Items())
-				showAges()
-				note = item + "'s reminder is dismissed until an agent's turn there ends again"
 			case docket.MoveSibling:
 				item, flag, sibling := sidebar.SiblingRequest()
 				out, runErr := exec.Command("docket", "set", item, flag, sibling).CombinedOutput()
@@ -1913,6 +1909,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				action = docket.None
 			}
 			settle(shows.after(action, len(keys)))
+			look(time.Time{})
 		case b := <-branches:
 			sidebar.BranchChecked(b.ask, b.unmerged)
 			showPrompt()
@@ -1927,7 +1924,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 			markBusy()
 			reload()
 			if r.ok && sidebar.CanShowStarted(r.item) && (r.role == "" || sidebar.GoToBay(r.item, r.bay)) {
-				view.Page = false
+				setPage(false)
 				sidebar.ShowCurrent()
 				showRow(false)
 			}
@@ -1944,6 +1941,8 @@ func runSidebar(view *docket.View, stateDir string) error {
 			if !showAges() {
 				continue
 			}
+		case <-ended:
+			return nil
 		case <-resized:
 			drawHeader()
 		case n := <-checked:
@@ -2018,6 +2017,11 @@ func runSidebar(view *docket.View, stateDir string) error {
 				changed = true
 			}
 			drawHeader()
+			if looking.key != "" {
+				changed = look(lastPressed(view.Tmux)) || changed
+			} else {
+				look(time.Time{})
+			}
 			if !changed {
 				continue
 			}

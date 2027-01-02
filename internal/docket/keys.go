@@ -9,7 +9,7 @@ const KeysHelp = `In the list:
                   with the same parent, passing over everything inside
                   the rows they skip, folded or not. Areas count as
                   siblings, and so do the headless rounds of one item
-                  and the rows of the hotlist. At the first or last
+                  and the main areas. At the first or last
                   sibling the cursor stays, and a notice says so. With
                   a search set, go to the next or previous match
   J, K            move down or up ten rows
@@ -44,40 +44,36 @@ const KeysHelp = `In the list:
                   the filter and shows the cursor's row. Esc clears the
                   filter and returns the cursor to the row the right side
                   shows
-  *               pin the row under the cursor at the end of the
-                  hotlist's pinned rows, or take it off. At most nine.
+  *               make the item or area under the cursor a main area, at
+                  the end of that section, or take it out. At most nine.
                   The row stays in its area, which shows its number as
-                  *1. Pinning an item takes away its reminder. The
-                  cursor stays where it is; after taking off the row it
-                  is on in the hotlist, it goes to the row that takes its
+                  *1. The cursor stays where it is; after taking out the
+                  main area it is on, it goes to the row that takes its
                   place, or the one above when it was the last, or to the
-                  hotlist's own row
-  1 to 9          go to that pinned row of the hotlist, unfolding the
-                  hotlist when it is folded
-  d               on a row with a reminder (↺), dismiss the reminder
-                  until an agent's turn in the item's bay ends again
-  Enter, Space    on the hotlist's own row, fold or unfold the hotlist;
-                  on its "+N more" row, list every reminder, or only the
-                  first three. They fold back to three when the cursor
-                  leaves them
-  o               on a row of the hotlist, go to the same row in its
-                  area, brought into the list as ' does, with the area
-                  itself unfolded so that its items are listed below.
-                  On a row in an area that is in the hotlist, go to its
-                  row in the hotlist. '' goes back. While the cursor
-                  is on either row, the other has a dim background
-  [, ]            on a pinned row, move it up or down. On the
-                  hotlist's own row, move the hotlist past the row
-                  above or below it at the top of the tree. Elsewhere,
+                  desk when none is left
+  1 to 9          go to that main area, unfolding the section when it is
+                  folded. Its row shows how many questions, trials and
+                  major decisions wait for you in it, as 3 for you, and •
+                  when something changed since you last looked
+  Enter, Space    on the "main areas" row, fold or unfold the section
+  o               on a main area, go to the same row in its area,
+                  brought into the list as ' does, with the area itself
+                  unfolded so that its items are listed below. On the
+                  row of a main area in the tree, go to its row among
+                  the main areas. '' goes back. While the cursor is on
+                  either row, the other has a dim background
+  [, ]            on a main area, move it up or down. On the "main
+                  areas" row, move the section past the row above or
+                  below it at the top of the tree. Elsewhere,
                   move the item up or down among the shown items under
                   the same parent, with docket set --before or --after
   m, then a letter   mark the row under the cursor with that letter; on
                   the row that has the mark, take it off. m and a digit
-                  is refused: only * changes the hotlist
+                  is refused: only * changes the main areas
   ', then a letter   go to the row with that mark. A row that is not in
                   the list is brought in: its areas are unfolded, its
                   level is shown, and the filter is cleared, as needed
-  ', then a digit    go to that row of the hotlist, as the digit does
+  ', then a digit    go to that main area, as the digit does
   ''              go back to the row the last ' left
                   A mark is forgotten when its item is closed or deleted.
   >, <            > pauses a front item, and makes a paused item an
@@ -136,7 +132,9 @@ const KeysHelp = `In the list:
                   its status page: the row's mark beside its state in
                   words, the picture, what needs you, what is in
                   progress, what is left and what finished recently.
-                  The choice stays as you move through the list. A row
+                  The choice stays as you move through the list, except
+                  that a main area opens on its page, and s shows its
+                  window until the cursor leaves the row. A row
                   with no window, such as an area without a bay,
                   always shows its status page. The desk's page is
                   the page for the whole tree and begins with the
@@ -153,14 +151,13 @@ const KeysHelp = `In the list:
                   that bay of the item. The row of an item with more
                   than one bay shows the bay that was shown last
   click           go to the row; on the ⌄ or › before an area's name
-                  or before the word hotlist, fold or unfold it and
+                  or before the words main areas, fold or unfold it and
                   leave the cursor where it is, or on the area when the
                   cursor's row is folded away; on « at the bottom,
                   collapse the list; anywhere on the collapsed list,
                   expand it
-  double click    on an area's name or the word hotlist, go to the row
-                  and fold or unfold it; on the hotlist's "+N more"
-                  row, list every reminder, or only the first three
+  double click    on an area's name or the words main areas, go to the
+                  row and fold or unfold it
   drag            on the line between the panes, change the list's
                   width; a double click there gives the first width.
                   The width is kept for the next start of the view
@@ -212,10 +209,10 @@ panes on the screen.
   Option-!             go to the status page for the whole tree, or back
                        from it, as ! does
   Option-B             collapse or expand the list
-  Option-', a letter   go to a mark, or with a digit to that row of the
-                       hotlist; Option-' then ' goes back
+  Option-', a letter   go to a mark, or with a digit to that main
+                       area; Option-' then ' goes back
   Option-M, a letter   mark the row the right side shows
-  Option-1 to Option-9 go to that row of the hotlist
+  Option-1 to Option-9 go to that main area
   Option-d             move between the list and the right side
   Option-D             leave the view, as Q does
 

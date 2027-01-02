@@ -2091,10 +2091,10 @@ func TestStarAddsTheRowToTheHotlistAndTakesItOff(t *testing.T) {
 		t.Errorf("the cursor left its row: %+v", s.Current())
 	}
 	lines, _ := s.RenderLines(30, 14)
-	if got := lines[1].String(); got != "⌄ hotlist" {
+	if got := lines[1].String(); got != "⌄ main areas" {
 		t.Errorf("the hotlist's own row = %q", got)
 	}
-	if got := lines[2].String(); !strings.HasPrefix(got, "1 ") {
+	if got := lines[2].String(); got != "  1 restart  1! for you" {
 		t.Errorf("hotlist row 1 = %q", got)
 	}
 	if got := lines[6].String(); !strings.HasSuffix(got, "*2") {
@@ -2756,9 +2756,9 @@ func TestNAndPKeepTheHotlistApartFromTheTree(t *testing.T) {
 		notice   string
 	}{
 		{"n", "tooling", true, ""},
-		{"n", "tooling", true, "last in the hotlist"},
+		{"n", "tooling", true, "last among the main areas"},
 		{"p", "restart", true, ""},
-		{"p", "restart", true, "first in the hotlist"},
+		{"p", "restart", true, "first among the main areas"},
 		{"j", "tooling", true, ""},
 		{"j", "people", false, ""},
 		{"p", hotHeadName, false, ""},

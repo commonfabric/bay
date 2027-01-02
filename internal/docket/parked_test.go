@@ -62,7 +62,8 @@ func TestAreaLoadsCountTheGoalsWhoseNearestAreaItIs(t *testing.T) {
 func TestAnAreaRowShowsItsIdeasPausedItemsDueReviewsAndALimitPassed(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	s := NewSidebar(parkedTree(now))
-	s.SetReminders(nil, now)
+	s.now = func() time.Time { return now }
+	s.rebuild()
 	got := drawn(s)
 	if want := "⌄ people ▶1! ◇2 □1 ↻2"; got["people"] != want {
 		t.Errorf("people drawn as %q, want %q", got["people"], want)
@@ -318,7 +319,8 @@ func TestAnAreaRowAndPageShowTheGoalsWaitingForTheAreasReview(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	items, f := landingTree(now)
 	s := NewSidebar(items)
-	s.SetReminders(nil, now)
+	s.now = func() time.Time { return now }
+	s.rebuild()
 	s.SetMissing(f.Missing)
 	s.SetStates(f.States)
 	if got := drawn(s)["tooling"]; !strings.Contains(got, " 9/7 "+LandMark+"2") {

@@ -371,7 +371,17 @@ func TestIntegration_TheListIsToldOfEachClose(t *testing.T) {
 		t.Errorf("closing %v after one was taken back", got)
 	}
 	waitFor(t, "the signs", func() bool { return drawn() == 3 })
-	end()
+	// A list that ends leaves what the next list in its pane has said.
+	taken := func() string { return tmux("display-message", "-p", "-t", pane, "#{"+listTakesOption+"}") }
+	mine, next := taken(), "1 "+strconv.Itoa(os.Getppid())
+	tmux("set-option", "-p", "-t", pane, listTakesOption, next)
+	if end(); taken() != next {
+		t.Errorf("the next list's option is %q, want %q", taken(), next)
+	}
+	tmux("set-option", "-p", "-t", pane, listTakesOption, mine)
+	if end(); taken() != "" {
+		t.Errorf("the list left its option, %q", taken())
+	}
 	tellListClosing("labs/b3", true)
 	if got := tabsClosing(run); !slices.Equal(got, []string{"loom/b2.x"}) || drawn() != 3 {
 		t.Errorf("closing %v after the list ended", got)

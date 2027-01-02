@@ -406,7 +406,8 @@ func (s *Sidebar) goTab(key string) Action {
 	default:
 		return None
 	}
-	if s.jump("go to", item.Name) != Show {
+	// The cursor stays on a main area's row.
+	if row := s.Current(); !(row.HotRow && row.Name == item.Name) && s.jump("go to", item.Name) != Show {
 		return None
 	}
 	s.tabs[item.Name] = refs[k]

@@ -22,6 +22,7 @@ import (
 
 func newDocketStatusCmd() *cobra.Command {
 	var closing bool
+	var lookedAt string
 	cmd := &cobra.Command{
 		Use:   "status <item>",
 		Short: "Show the status page of a docket item or area",
@@ -40,10 +41,19 @@ keeps it, x drops it, and y does what is recommended.
 A click chooses the entry under the mouse. o shows the item's whole record. Without a terminal the page is printed.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runStatus(args[0], closing)
+			var looked time.Time
+			if lookedAt != "" {
+				var err error
+				if looked, err = time.Parse(time.RFC3339Nano, lookedAt); err != nil {
+					return fmt.Errorf("--looked-at: %w", err)
+				}
+			}
+			return runStatus(args[0], closing, looked)
 		},
 	}
 	cmd.Flags().BoolVar(&closing, "closing", false, "show what closing the item would ignore: its open questions and trials in full")
+	cmd.Flags().StringVar(&lookedAt, "looked-at", "", "name what changed since this time, instead of since the last look")
+	_ = cmd.Flags().MarkHidden("looked-at")
 	return cmd
 }
 
@@ -151,8 +161,9 @@ func baysToLookIn(item docket.Item, missing, open map[string]bool, blocks map[st
 
 // statusPage builds the status page of the named item from docket's
 // files, bay's state file, tmux and what looks has found in the item's bays.
-// It does not wait for a look in the bays.
-func statusPage(stateDir, name string, width int, closing bool, looks *bayLooks) (docket.Page, error) {
+// It does not wait for a look in the bays. looked is when the person last
+// looked at each item.
+func statusPage(stateDir, name string, width int, closing bool, looks *bayLooks, looked docket.Looks) (docket.Page, error) {
 	items, err := docket.LoadItemsWithBays(stateDir, bayPaths().ManifestFile)
 	if err != nil {
 		return docket.Page{}, err
@@ -163,6 +174,10 @@ func statusPage(stateDir, name string, width int, closing bool, looks *bayLooks)
 	waiting := windows.waiting(marks)
 	busy := readBusy(windows.load())
 	name = docket.Renamed(name, docket.Renames(items))
+	// A page of an item never looked at names what changes while it is open.
+	if key := docket.LookKey(items[name]); looked != nil && looked[key].IsZero() {
+		looked[key] = time.Now()
+	}
 	// The page for the whole tree lists what docket doctor finds.
 	var problems []docket.DoctorFinding
 	if name == docket.RootItem {
@@ -182,6 +197,7 @@ func statusPage(stateDir, name string, width int, closing bool, looks *bayLooks)
 		Problems:  problems,
 		Ages:      savedAges(stateDir, items),
 		Start:     startFacts.load(),
+		Looks:     looked,
 		StateDir:  stateDir,
 		Items:     items,
 		RootOrder: order,
@@ -308,19 +324,29 @@ func (p *pageTells) drain(say func(r tellResult)) {
 	}
 }
 
-func runStatus(name string, closing bool) error {
+// runStatus shows the page of the named item. It names what changed since
+// lookedAt, or since the last look that is saved when lookedAt is zero.
+func runStatus(name string, closing bool, lookedAt time.Time) error {
 	stateDir, err := docket.StateDir()
 	if err != nil {
 		return err
 	}
 	looks := newBayLooks(lookInBays)
+	// The looks are read once, so that the page names what changed before
+	// this look for as long as it is open.
+	looked := loadLooks(stateDir)
+	if !lookedAt.IsZero() {
+		if items, err := docket.LoadItems(stateDir); err == nil {
+			looked[docket.LookKey(items[docket.Renamed(name, docket.Renames(items))])] = lookedAt
+		}
+	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
-		page, err := statusPage(stateDir, name, 100, closing, looks)
+		page, err := statusPage(stateDir, name, 100, closing, looks, looked)
 		if err == nil && looks.busy {
 			// A printed page is not drawn again, so it waits for the look.
 			looks.wait()
-			page, err = statusPage(stateDir, name, 100, closing, looks)
+			page, err = statusPage(stateDir, name, 100, closing, looks, looked)
 		}
 		if err != nil {
 			return err
@@ -378,7 +404,7 @@ func runStatus(name string, closing bool) error {
 	build := func() {
 		width, _ := size()
 		busy := looks.busy
-		page, err := statusPage(stateDir, name, width, closing, looks)
+		page, err := statusPage(stateDir, name, width, closing, looks, looked)
 		if err != nil {
 			page = docket.Page{Lines: plainLines(err.Error(), width)}
 		}

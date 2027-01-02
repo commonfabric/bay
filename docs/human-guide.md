@@ -2141,8 +2141,8 @@ session:
   | red `✗2` on the desk's row | `docket doctor` finds two problems in docket's files; the status page for the whole tree lists them |
   | amber `▁` `▃` `▅`, red `▇` | You could advance the item, and nobody has worked on it for 2, 4, 8 or 16 weekdays |
   | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
-  | violet `↺3h` | Drawn with what the row asks of you, after `+3` and before the age. A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
-  | `› hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
+  | `1 docket  3! for you •` | A main area: its number and name, then three entries on it or beneath it that wait for you, `!` when one of them stops all work on its item, and a violet `•` when something changed since you last looked |
+  | `› main areas (2) 4 for you` | The section of main areas, folded: two areas, and four entries in them that wait for you. An entry beneath both counts once |
   | dim `(paused)` | The item's level, when it is not front |
   | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
   | yellow `↑2` on an area's row | Two goals whose nearest area this is are built and wait for the area to review and merge them: their first bay is in the `review` state. The area's status page names them under Review |
@@ -2271,50 +2271,45 @@ session:
   windows, so a window number in bay's record can name another bay's
   window. The right side then shows the item's status page, and a message
   says that the bay has no window.
-  The hotlist is a section of the list with a row of its own, `⌄ hotlist`,
-  which is first below the desk unless you move it. Under that row come
-  the rows you pinned with `*`, numbered, and then up to three reminders:
-  items whose conversation waits on you, the longest wait first.A
-  pinned area has no `⌄` or `›` there, because it folds only in the tree. When
-  there are more than three, a `+N more` row follows them; `Enter` or
-  `Space` there lists every reminder in place, and they fold back to three
-  when the cursor leaves them or you press the key again. `Space` or
-  `Enter` on the hotlist's own row folds the section to that one row,
-  which then shows its counts. `[` and `]` on that row move the section
-  past the row above or below it at the top of the tree. The right side
-  does not change while the cursor is on the hotlist's own row or on the
-  `+N more` row. The section is left out while it holds no row.
+  The main areas are a section of the list for the few areas you move
+  between. It has a row of its own, `⌄ main areas`, which is first below
+  the desk unless you move it. You choose its rows with `*` and order them
+  with `[` and `]`; nothing adds or moves a row by itself. A row can also be
+  an item that is not an area. `1` to `9` go to a row. `Space` or `Enter` on
+  the section's own row folds the section, and `[` and `]` on that row move
+  the section past the row above or below it at the top of the tree. The
+  right side does not change while the cursor is on the section's own row.
+  The section is left out while it holds no row.
 
-  An item gets a reminder when all of these hold:
-  - an agent's turn ended in a session of one of its bays after your last
-    prompt in that session, and the list saw you type a prompt there (a
-    prompt sent while nobody watched the window, as one agent sends to
-    another, does not count). Or the item was made by the session of a
-    bay where the list saw you type (docket records that bay on the
-    item's `created` line in its log), and an agent's turn ended in a
-    session of the item's bays that has no prompt of yours;
-  - you typed no prompt in any of the item's bays since;
-  - an hour has passed since that end of turn, or four hours when one of
-    the item's bay windows was shown in a terminal after it, as when the
-    right side showed it;
-  - fewer than two weekdays have passed since it. After that the
-    conversation is left to the age mark, which an open goal at the
-    front level shows; an area, an item at another level and an item on
-    hold have no age mark, so their reminder simply ends.
+  A main area's row shows two things after the name:
+  - `3 for you`: how many entries wait for you on the area and on the front
+    items beneath it. These are the open questions that are not minor, the
+    open trials, and the major decisions made without you that you have not
+    acknowledged. A `!` after the number says that one of them stops all
+    work on its item. An agent that stopped and asked nothing is not
+    counted; the `▶` marks in the tree show it.
+  - `•`: something changed since you last looked at the area. Either an
+    entry of those kinds was added and is still open, or an item beneath the
+    area was closed, other than by you with `x` in the list.
 
-  A reminder goes away when you type a prompt in the item's bay, when you
-  dismiss it with `d` (until an agent's turn there ends again), when you
-  pin the item, when the item closes, or after two weekdays. The item's
-  row in the tree shows the same `↺` mark. An agent that ended its turn
-  to wait on something else, such as CI, gets a reminder too; dismiss it
-  with `d`. The
-  list reads the agents' transcripts every 15 seconds, so a reminder
-  appears or goes away within about that time. Reminders are not sent
-  anywhere outside the view.
+  You look at an area while the right side shows its page or its session,
+  from its row among the main areas or from its row in the tree. The look
+  counts after five seconds, so passing over a row does not clear its dot.
+  Each key you press in the view after that moves the time of the look
+  forward. After a minute without a key, the next key begins a new look,
+  which counts after five seconds again. What changes while you are away from
+  the keyboard therefore shows the dot, also when the right side still shows
+  the area. An area you never
+  looked at has no dot. The times are kept in `items/_root/looked.json` in
+  docket's folder.
 
-  When the cursor is on a row of the hotlist, the row in the tree that `o`
-  goes to has a dim grey background. When the cursor is on a row in the tree
-  that is in the hotlist, its hotlist row has it. A row that is not in the
+  A main area opens on its status page, also when it has a session of its
+  own. `s` shows its session instead, until the cursor leaves the row. In
+  the tree, an area with a session opens on the session.
+
+  When the cursor is on a main area's row, the row in the tree that `o`
+  goes to has a dim grey background. When the cursor is on the row in the
+  tree, the row among the main areas has it. A row that is not in the
   list, as under a folded area or at a level not shown, is not brought in.
   The first line of the list is the desk, docket's agent session for asking
   about the whole tree. The desk's row stands for the root of the tree,
@@ -2337,6 +2332,10 @@ The page of an item has, from the top:
 - its mark beside its state in words, such as `▶ needs you: 2 questions
   and a trial`. A bay is named only when the item has several, and a pane
   only when its bay has several agent panes;
+- what changed since you last looked at the area or main area, such as
+  `Since you last looked, yesterday 16:10: asked search-index q4; closed
+  query-cache.` It names five changes and counts the rest, and stays while
+  the page is open. The page leaves it out when nothing changed;
 - **Where this stands**: the first lines of the State section of the
   item's record, as its session wrote it, with its date. The date is the
   one the State begins with, or else the day the record was last written.
@@ -2681,7 +2680,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Move down / up one row; the right side shows the row the cursor is on |
-| `n` / `p` | With no search set: move to the next / previous row with the same parent, passing over everything inside the rows skipped, folded or not. Areas are siblings of each other, and so are the headless rounds of one item and the rows of the hotlist. At the first or last sibling the cursor stays and a notice says so, as `last under docket`; there is no wrap. With a search set: go to the next / previous match |
+| `n` / `p` | With no search set: move to the next / previous row with the same parent, passing over everything inside the rows skipped, folded or not. Areas are siblings of each other, and so are the headless rounds of one item and the main areas. At the first or last sibling the cursor stays and a notice says so, as `last under docket`; there is no wrap. With a search set: go to the next / previous match |
 | `J` / `K` | Move down / up ten rows |
 | `r` | Move to the next row that needs you (`▶`), from the last row to the first. On an item that lists its bays, the stop is the row of the bay that waits. An area or the desk is a stop when it needs you on its own account, as with a question of its own |
 | `Z` | Move to the next item that shows an age (`▁` `▃` `▅` `▇`), or folded area with one in it, from the last row to the first |
@@ -2699,25 +2698,24 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the right side shows its tab |
 | `i` | Open the line that makes an item, as `Option+c` does |
 | `C` | Carry on a session that is out of quota under another login, as `bay sf carry-on` does: a copy of its conversation opens in a new pane beside it, where Claude asks you to confirm. It takes the first such session in the item's bays. Press it again for the next |
-| `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, each an item or an area. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show; only `w` hides some. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
-| `1` to `9` | Go to that pinned row of the hotlist, and unfold the hotlist when it is folded. Numbers are positions, so they close up when a row leaves |
-| `d` | On a row with a reminder (`↺`), in the hotlist or in the tree, dismiss the reminder. It comes back when an agent's turn in the item's bay ends again. Dismissals are kept in `items/_root/reminders-dismissed.json` in docket's folder |
-| `Enter`, `Space` on the hotlist's rows | On the hotlist's own row, fold or unfold the hotlist. On its `+N more` row, list every reminder, or only the first three |
-| `o` | On a row of the hotlist, go to the same row in its area. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On a row in an area that is in the hotlist, go to its row in the hotlist. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
-| `[` and `]` | On a pinned row of the hotlist, move the row up or down. On the hotlist's own row, move the whole section past the row above or below it at the top of the tree; its place is kept in `items/_root/hotlist-place.json` in docket's folder. Reminders keep the order of how long they have waited. On any other row, move the item up or down among the shown items under the same parent, by running `docket set <item> --before <sibling>` or `--after <sibling>`; an item does not move to another parent |
-| `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
-| `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
+| `*` | Make the item or area under the cursor a main area, at the end of that section, or take it out. There are at most nine. The row also stays in its place in the tree, where it shows its number at its end as `*1`. The section shows its rows whatever the levels, the filter and the folds show; only `w` hides some. The cursor stays on its row when it adds; after `*` takes out the main area the cursor is on, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The main areas are kept in `items/_root/hotlist.json` in docket's folder. A main area that `docket rename` renames stays one under the new name |
+| `1` to `9` | Go to that main area, and unfold the section when it is folded. Numbers are positions, so they close up when a row leaves |
+| `Enter`, `Space` on the `main areas` row | Fold or unfold the section |
+| `o` | On a main area's row, go to the same row in the tree. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On the row of a main area in the tree, go to its row among the main areas. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
+| `[` and `]` | On a main area's row, move the row up or down. On the `main areas` row, move the whole section past the row above or below it at the top of the tree; its place is kept in `items/_root/hotlist-place.json` in docket's folder. On any other row, move the item up or down among the shown items under the same parent, by running `docket set <item> --before <sibling>` or `--after <sibling>`; an item does not move to another parent |
+| `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the main areas. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
+| `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that main area, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + paused + back, then every level, ideas and shelved too |
-| `w` | Show only the items with a running agent session or a headless round that runs or waits for its turn, with the areas they are in. `w` again shows all. The line at the foot shows `(running)`. The items are shown at every level and in folded areas too, and the hotlist holds only those of its rows that run. `bay docket running` prints the sessions and rounds. A session that starts or ends shows within half a minute. When what runs on the item under the cursor ends, the item stays in the list until the cursor leaves it. `F` and `/` look in what is listed. A jump to an item that is not listed, as with `'`, shows all again |
-| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page |
+| `w` | Show only the items with a running agent session or a headless round that runs or waits for its turn, with the areas they are in. `w` again shows all. The line at the foot shows `(running)`. The items are shown at every level and in folded areas too, and the section of main areas holds only those that run. `bay docket running` prints the sessions and rounds. A session that starts or ends shows within half a minute. When what runs on the item under the cursor ends, the item stays in the list until the cursor leaves it. `F` and `/` look in what is listed. A jump to an item that is not listed, as with `'`, shows all again |
+| `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list, except on a main area: it opens on its page, and `s` shows its window until the cursor leaves the row. A row with no window always shows its status page |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |
-| Click | Go to the row. On the `⌄` or `›` before an area's name or before the word `hotlist`, fold or unfold it and leave the cursor where it is; when the cursor's row is folded away, the cursor goes to the area. On `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
-| Double click | On an area's name or the word `hotlist`, go to the row and fold or unfold it. On the hotlist's `+N more` row, list every reminder, or only the first three. On the `⌄` or `›`, the first press folds or unfolds and the second does nothing. The two presses come within half a second. `Space` folds and unfolds from the keyboard |
+| Click | Go to the row. On the `⌄` or `›` before an area's name or before the words `main areas`, fold or unfold it and leave the cursor where it is; when the cursor's row is folded away, the cursor goes to the area. On `«` in the line at the foot, collapse the list; on `»` in the same place, or anywhere on the collapsed strip, expand it |
+| Double click | On an area's name or the words `main areas`, go to the row and fold or unfold it. On the `⌄` or `›`, the first press folds or unfolds and the second does nothing. The two presses come within half a second. `Space` folds and unfolds from the keyboard |
 | Drag | On the line between the panes, change the list's width. Expanding a collapsed list gives it the width it had. A double click on that line gives the first width again. The width is saved, and the list starts at it the next time the view starts |
 | Wheel | Scroll the list. The cursor stays on its row, which can go out of sight; the next key brings it back |
 | `,` / `.` | Go back / forward through the rows that jumps left, as `Ctrl+o` and `Ctrl+i` do in vim. A jump is a move by `-`, `!`, `'`, a digit, `o`, `r`, `Z`, or a search (`/`, `n`, `p`). The list keeps the last thirty such rows, each once, at the place of the last jump that left it. The first step back adds the row you are on, so `.` returns to it. A row whose item has been closed is passed over. `''` still switches between the last two rows |
-| `-` | Go to the row's parent: from a headless round to its item, from an item or an area to the item or area it is under, and from a row at the top of the tree to the desk. A row of the hotlist goes to what holds its item in the tree. A parent that is not in the list is brought in as a jump to a mark brings a row in. `''` goes back to the row you left |
+| `-` | Go to the row's parent: from a headless round to its item, from an item or an area to the item or area it is under, and from a row at the top of the tree to the desk. A main area's row goes to what holds its item in the tree. A parent that is not in the list is brought in as a jump to a mark brings a row in. `''` goes back to the row you left |
 | `!` | Go to the desk's row and show the status page for the whole tree, whatever the right side was showing. `!` again returns the cursor to the row it left and the right side to what it showed, a window or a page. `''` returns too. Moving the cursor off the desk's row ends it |
 | `?` | Show the help |
 | `Q` | Leave the view: go back to the tmux session you came from, or detach when you opened the view from outside tmux. The view keeps running. `q` does nothing but say so |
@@ -2739,9 +2737,9 @@ Keys from either side of the `_docket` session:
 | `Option+,` / `Option+.` | Go back / forward through the jumps, as `,` and `.` do |
 | `Option+!` | Go to the status page for the whole tree, or back from it, as `!` does |
 | `Option+B` | Collapse or expand the list |
-| `Option+'` and a letter | Go to a mark, or with a digit to that row of the hotlist, as `'` does; `Option+'` then `'` returns to the row the last jump left |
+| `Option+'` and a letter | Go to a mark, or with a digit to that main area, as `'` does; `Option+'` then `'` returns to the row the last jump left |
 | `Option+M` and a letter | Mark the row the right side shows, as `m` does; the same mark again takes it off |
-| `Option+1` to `Option+9` | Go to that row of the hotlist, as `1` to `9` do |
+| `Option+1` to `Option+9` | Go to that main area, as `1` to `9` do |
 | `Option+d` | Move between the list and the right side |
 | `Option+D` | Leave the view, as `Q` does |
 
@@ -2810,9 +2808,10 @@ running `docket set`, `[` and `]` move it among its siblings the same way,
 `docket link` and `docket log`, and the keys of a status page
 dismiss or reverse a decision, answer a trial and clear an alert by running
 `docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. `S` starts a session by running
-`bay start`, which records the new bay on the item. It keeps the marks and the hotlist in
+`bay start`, which records the new bay on the item. It keeps the marks and the main areas in
 the root item's folder, as `items/_root/marks.json` and
-`items/_root/hotlist.json` in docket's folder. It reads the older
+`items/_root/hotlist.json` in docket's folder, and when you last looked at
+each area in `items/_root/looked.json`. It reads the older
 `view-marks.json` and `view-hotlist.json` when those are missing, and
 removes them when it saves. It keeps the list's width in
 `docket-view-width.json` in bay's data folder. The row the right side
@@ -3528,8 +3527,8 @@ Outside tmux, recovery also starts docket's view, and the desk with its
 conversation, when the list shows that they ran.
 
 The agents start in batches, in this order: the docket area's session,
-the other areas' sessions, the sessions of the items on the docket
-view's hotlist, the conversations that were working, the other front
+the other areas' sessions, the sessions of the docket view's
+main areas, the conversations that were working, the other front
 items' sessions in the order of the tree, the other items' sessions,
 and last the panes of bays with no item. Before each batch, recovery
 runs the `[recover]` section's `gate` command, when it is set, and

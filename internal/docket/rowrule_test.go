@@ -59,19 +59,6 @@ func TestABaysMarkFollowsItsOwnState(t *testing.T) {
 	}
 }
 
-func TestTheReminderIsDrawnWithWhatTheRowAsksBeforeTheAgeAndTheQualifiers(t *testing.T) {
-	age, _ := AgeMark(1)
-	r := Row{Name: "x", Mark: MarkIdle, Open: 1, Decisions: 2, Remind: 1, Wait: "3h", Age: 1, Level: "back"}
-	want := "○ x ?1 +2 " + RemindMark + "3h " + age + " (back)"
-	if got := (Line{Spans: rowSpans(r)}).String(); got != want {
-		t.Errorf("drawn as %q, want %q", got, want)
-	}
-	area := Row{Name: "a", Area: true, Remind: 2, Wait: "5h"}
-	if got := (Line{Spans: rowSpans(area)}).String(); got != FoldOpen+" a "+RemindMark+"5h" {
-		t.Errorf("area drawn as %q", got)
-	}
-}
-
 // The list redraws an item's row when the agent in its bay begins or ends
 // a turn.
 func TestTheListMarksAnItemWorkingWhileItsAgentIsBusy(t *testing.T) {

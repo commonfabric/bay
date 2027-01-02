@@ -15,9 +15,8 @@ const (
 	sampleEvery = 2 * time.Second
 )
 
-// ageWatch follows when each bay of an open item was last worked in, and
-// which bays' windows a terminal shows. One goroutine runs it; the list
-// reads what it found.
+// ageWatch follows when each bay of an open goal in front was last worked
+// in. One goroutine runs it; the list reads what it found.
 type ageWatch struct {
 	stateDir string
 	scanner  activity.Scanner
@@ -42,15 +41,13 @@ func newAgeWatch(stateDir string) *ageWatch {
 	return w
 }
 
-// follow sets the items to follow: every open item, the root included,
-// since an item's reminder can depend on the bay of the session that made
-// it.
+// follow sets the items to follow.
 func (w *ageWatch) follow(items map[string]docket.Item, missing map[string]bool) {
 	var bays []activity.Bay
 	windows := map[string]string{}
 	file := bayPaths().ManifestFile
 	for _, item := range items {
-		if item.Status != "open" {
+		if item.Status != "open" || item.Kind == "area" || item.Level != "front" {
 			continue
 		}
 		for _, ref := range item.BayRefs() {
@@ -74,18 +71,15 @@ func (w *ageWatch) follow(items map[string]docket.Item, missing map[string]bool)
 	w.items, w.bays, w.windows = items, bays, windows
 }
 
-// ages works out the ages and the reminders at a time from what the last
-// scan found, or none before the first scan has ended. dismissed gives,
-// for each item, when the person last dismissed its reminder.
-func (w *ageWatch) ages(now time.Time, dismissed map[string]time.Time) (map[string]docket.Age, []docket.Reminder) {
+// ages works out the ages at a time from what the last scan found, or none
+// before the first scan has ended.
+func (w *ageWatch) ages(now time.Time) map[string]docket.Age {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.touches == nil {
-		return nil, nil
+		return nil
 	}
-	events := docket.LoadEvents(w.stateDir)
-	return docket.Ages(w.items, w.touches, events, now),
-		docket.Reminders(w.items, w.touches, events, w.typing.Shown(), dismissed, now)
+	return docket.Ages(w.items, w.touches, docket.LoadEvents(w.stateDir), now)
 }
 
 // run scans and samples until the program ends. The samples are taken
