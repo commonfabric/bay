@@ -104,8 +104,8 @@ func TestOpenWithItem(t *testing.T) {
 	}
 }
 
-func TestTheAgentKeysOfAnEarlierSetupAreOffered(t *testing.T) {
-	for key, was := range map[string]string{"M-a": "bay agent --pane", "M-A": "bay agent --window"} {
+func TestTheKeysOfAnEarlierSetupAreOffered(t *testing.T) {
+	for key, was := range map[string]string{"M-a": "bay agent --pane", "M-A": "bay agent --window", "M-E": "bay edit --dock"} {
 		for _, kb := range bayKeybindings {
 			if kb.key != key || kb.table != "" {
 				continue
