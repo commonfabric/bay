@@ -260,9 +260,13 @@ func (r *Real) RestoreWorktree(repoPath, path, ref, branch string) (Restored, er
 var ErrNoSave = errors.New("no save")
 
 // checkOutSave makes the worktree path with the files of ref and with HEAD at
-// head.
+// head. HEAD is never at ref, as its log would then name the save as a commit
+// that the worktree left behind.
 func checkOutSave(repoPath, path, ref, head string) error {
-	if _, err := savingGit(repoPath, nil, "worktree", "add", "--detach", path, ref); err != nil {
+	if _, err := savingGit(repoPath, nil, "worktree", "add", "--detach", "--no-checkout", path, head); err != nil {
+		return err
+	}
+	if _, err := savingGit(path, nil, "read-tree", "-u", "--reset", ref); err != nil {
 		return err
 	}
 	if _, err := savingGit(path, nil, "reset", "--mixed", "--quiet", head); err != nil {
