@@ -342,7 +342,8 @@ bay docket new "Everything about search" --ongoing       # an area, which holds 
 The item goes under the nearest area at or above the item that the current
 bay works on. When there is none, it goes under the area `inbox`, and a new
 area goes to the top of the tree. The command says where. `--under <item>`
-names another place, and `--name <name>` another name.
+names another place, and `--name <name>` another name. The item starts at the
+top of the items beside it, marked `new` until somebody chooses its place.
 
 With `--start`, bay makes a bay for the item and starts an agent in it with
 the text as its first instruction. The window you are in stays. The worktree
@@ -2131,6 +2132,7 @@ session:
   | `▅3` on the desk or a folded area | Three items in it show an age, and the oldest is at this level |
   | violet `↺3h` | Drawn with what the row asks of you, after `+3` and before the age. A conversation with an agent in one of the item's bays has waited on you for three hours. The mark turns stronger at 4 hours and again at a day. It is separate from the age: an agent's reply resets the age, so a conversation you have forgotten shows no age, and this mark covers it |
   | `› hotlist (2) ↺3` | The hotlist's own row, folded: two pinned rows and three reminders |
+  | bold `new` | A new item whose place among the items beside it nobody has chosen yet; see `[` and `]` |
   | dim `(paused)` | The item's level, when it is not front |
   | red `9/7` on an area's row | The area holds nine front goals directly beneath it, over its limit of seven. Pause one, make one an idea, or drop one |
   | yellow `↑2` on an area's row | Two goals whose nearest area this is are built and wait for the area to review and merge them: their first bay is in the `review` state. The area's status page names them under Review |
@@ -2632,6 +2634,17 @@ a weight beside the other shares, set with `docket set <area> --share 20`.
 Only an area can be given one. An item uses the share of the nearest item
 above that has one. `--json` prints the same for other programs.
 
+The order of the items beside each other is their priority. A new item starts
+at the top of them, with the word `new` on its row, because nobody has chosen
+its place yet. While it has the mark, `docket priority`, the status pages and
+the order in which `bay recover` starts agents treat it as the lowest of them.
+Any choice of a place takes the mark off: `[` or `]` in the list, or
+`docket set <item>` with `--before`, `--after`, `--first` or `--last`. The
+first agent of a new item is told to choose its place once. While the monitor
+runs, an item at the front that is still new after a day is reported once to
+the area above it. No session is started for that report. `attend = false`
+turns it off with the other reports.
+
 The bay window is not moved. It stays in its dock's tmux session, and it is
 also linked into the view's own tmux session while it is shown. tmux lets
 one window belong to two sessions, and each session has its own current
@@ -2691,7 +2704,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `d` | On a row with a reminder (`↺`), in the hotlist or in the tree, dismiss the reminder. It comes back when an agent's turn in the item's bay ends again. Dismissals are kept in `items/_root/reminders-dismissed.json` in docket's folder |
 | `Enter`, `Space` on the hotlist's rows | On the hotlist's own row, fold or unfold the hotlist. On its `+N more` row, list every reminder, or only the first three |
 | `o` | On a row of the hotlist, go to the same row in its area. The row is brought into the list as a jump to a mark brings it: its areas are unfolded, its level is shown, the filter is cleared, as needed. When the row is an area, it is unfolded too, so its items are listed below the cursor. On a row in an area that is in the hotlist, go to its row in the hotlist. On any other row, `o` shows a notice. `''` goes back to the row `o` left |
-| `[` and `]` | On a pinned row of the hotlist, move the row up or down. On the hotlist's own row, move the whole section past the row above or below it at the top of the tree; its place is kept in `items/_root/hotlist-place.json` in docket's folder. Reminders keep the order of how long they have waited. On any other row, move the item up or down among the shown items under the same parent, by running `docket set <item> --before <sibling>` or `--after <sibling>`; an item does not move to another parent |
+| `[` and `]` | On a pinned row of the hotlist, move the row up or down. On the hotlist's own row, move the whole section past the row above or below it at the top of the tree; its place is kept in `items/_root/hotlist-place.json` in docket's folder. Reminders keep the order of how long they have waited. On any other row, move the item up or down among the shown items under the same parent, by running `docket set <item> --before <sibling>` or `--after <sibling>`; an item does not move to another parent. On an item marked `new`, both keys choose its place and take the mark off; `[` on one that is already first keeps it there |
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + paused + back, then every level, ideas and shelved too |

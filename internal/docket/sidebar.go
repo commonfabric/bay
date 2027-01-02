@@ -45,6 +45,7 @@ type Row struct {
 	Problems  int  // on the desk, the problems docket doctor finds in docket's files
 	Blocking  bool // an open question or trial holds up all work
 	Bays      []string
+	New       bool     // nobody has chosen the item's place among its siblings
 	Gone      bool     // none of the row's bays exists
 	Empty     bool     // an area with no open items at any level
 	Age       int      // the item's level of age, 0 to 4
@@ -710,7 +711,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				}
 				// The area's own mark and entries are on its row beside
 				// the token for everything in it.
-				row := Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true, Bays: bays,
+				row := Row{Name: item.Name, Title: item.Title, Depth: depth, Area: true, Bays: bays, New: item.New(),
 					Mark: own.Mark, Open: own.Questions, Trials: own.Trials, Decisions: own.Decisions,
 					Tally: areaTally, Load: loads[item.Name]}
 				s.markClosed(&row, item)
@@ -753,7 +754,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				row := Row{Name: item.Name, Title: item.Title, Depth: depth,
 					Level: item.Level, Mark: stand.Mark, Open: stand.Questions,
 					Trials: stand.Trials, Decisions: stand.Decisions, Blocking: stand.Blocking,
-					Bays: bays, Gone: gone, Age: s.ages[item.Name]}
+					Bays: bays, New: item.New(), Gone: gone, Age: s.ages[item.Name]}
 				s.markClosed(&row, item)
 				out = append(out, row)
 				if withReviews {
@@ -2693,6 +2694,9 @@ func baseSpans(r Row) []Span {
 		return []Span{{indent + r.review.label.Text, r.review.label.Style}, {r.review.age, "dim"}}
 	}
 	var marks []Span
+	if r.New {
+		marks = append(marks, Span{" " + NewMark, "key"})
+	}
 	if r.Alerts > 0 {
 		marks = append(marks, Span{fmt.Sprintf(" %s%d", AlertMark, r.Alerts), "blocking"})
 	}
@@ -2853,6 +2857,10 @@ func closedTail(r Row) []Span {
 	return spans
 }
 
+// NewMark is the word after the name of an item whose place among its
+// siblings nobody has chosen yet.
+const NewMark = "new"
+
 // WaitingMark is the mark of an item that needs the person. It is also drawn before the
 // number of items that need the person after an area's name.
 const WaitingMark = "▶"
@@ -2901,6 +2909,7 @@ func OtherLegend() []Line {
 		entry(Span{RemindMark + "3h", "remind1"}, "a conversation has waited 3 hours on you"),
 		entry(Span{RemindMark + "2d", "remind3"}, "the same, stronger after 4 hours and a day"),
 		entry(Span{"› hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
+		entry(Span{"item " + NewMark, "key"}, "nobody has chosen its place; [ or ] does"),
 		entry(Span{"(paused)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"⌄ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
 		entry(Span{"⌄ area " + LandMark + "2", "question"}, "two built, waiting for the area to land them"),

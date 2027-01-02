@@ -22,40 +22,39 @@ const placeLimit = 8
 
 var placeRe = regexp.MustCompile(`^[0-9a-z]*[1-9a-z]$`)
 
-// lastPlace returns the place of a new item after its siblings, which are
-// in order. When the last sibling has no place to follow, every sibling is
+// firstPlace returns the place of a new item before its siblings, which are
+// in order. When the first sibling has no place to precede, every sibling is
 // written with a new one.
-func (s store) lastPlace(siblings []docket.Item) (string, error) {
+func (s store) firstPlace(siblings []docket.Item) (string, error) {
 	if len(siblings) == 0 {
-		return placeAfter(""), nil
+		return placeBefore(""), nil
 	}
-	if last := siblings[len(siblings)-1].Place; placeRe.MatchString(last) {
-		if place := placeAfter(last); len(place) <= placeLimit {
+	if first := siblings[0].Place; placeRe.MatchString(first) {
+		if place := placeBefore(first); len(place) <= placeLimit {
 			return place, nil
 		}
 	}
 	places := spreadPlaces(len(siblings) + 1)
 	for k, sibling := range siblings {
-		if err := s.setPlace(sibling.ID, places[k]); err != nil {
+		if err := s.setPlace(sibling.ID, places[k+1]); err != nil {
 			return "", err
 		}
 	}
-	return places[len(siblings)], nil
+	return places[0], nil
 }
 
-// placeAfter is the shortest place after last, or the middle one when last
-// is "".
-func placeAfter(last string) string {
-	if last == "" {
+// placeBefore is the shortest place before first, or the middle one when
+// first is "".
+func placeBefore(first string) string {
+	if first == "" {
 		return placeDigits[len(placeDigits)/2 : len(placeDigits)/2+1]
 	}
-	for k := range len(last) {
-		if last[k] != placeDigits[len(placeDigits)-1] {
-			next := strings.IndexByte(placeDigits, last[k]) + 1
-			return last[:k] + placeDigits[next:next+1]
+	for k := range len(first) {
+		if d := strings.IndexByte(placeDigits, first[k]); d > 1 {
+			return first[:k] + placeDigits[d-1:d]
 		}
 	}
-	return last + placeDigits[1:2]
+	return first[:len(first)-1] + placeDigits[:1] + placeDigits[len(placeDigits)-1:]
 }
 
 // spreadPlaces returns count places in order, as far apart as places of one

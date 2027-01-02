@@ -173,8 +173,8 @@ func (s store) load() (map[string]docket.Item, error) {
 	return items, nil
 }
 
-// add writes the item n beneath parent, as its last child, with purpose as
-// its Purpose.
+// add writes the item n beneath parent, as its first child, with purpose as
+// its Purpose. It is marked as new: nobody has chosen that place.
 func (s store) add(items map[string]docket.Item, n NewItem, parent docket.Item, purpose string) (err error) {
 	id, err := newID(items)
 	if err != nil {
@@ -190,6 +190,7 @@ func (s store) add(items map[string]docket.Item, n NewItem, parent docket.Item, 
 		parentID = parent.ID
 	}
 	item := s.fields(id, n.Name, title, kind, parentID)
+	item["unplaced"] = item["created"]
 	if n.Idea {
 		item["level"], item["parked"], item["reviewed"], item["kept"] = "idea", s.stamp(), nil, 0
 	}
@@ -200,7 +201,7 @@ func (s store) add(items map[string]docket.Item, n NewItem, parent docket.Item, 
 		}
 		item["points_to"] = rows
 	}
-	if item["place"], err = s.lastPlace(docket.Children(items, nil, parent.Name)); err != nil {
+	if item["place"], err = s.firstPlace(docket.Children(items, nil, parent.Name)); err != nil {
 		return err
 	}
 

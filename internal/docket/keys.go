@@ -70,7 +70,10 @@ const KeysHelp = `In the list:
                   hotlist's own row, move the hotlist past the row
                   above or below it at the top of the tree. Elsewhere,
                   move the item up or down among the shown items under
-                  the same parent, with docket set --before or --after
+                  the same parent, with docket set --before or --after.
+                  An item marked "new" has a place nobody has chosen;
+                  both keys choose one and take the mark off, and [ on
+                  a new item that is already first keeps it there
   m, then a letter   mark the row under the cursor with that letter; on
                   the row that has the mark, take it off. m and a digit
                   is refused: only * changes the hotlist

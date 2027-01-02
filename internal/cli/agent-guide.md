@@ -1287,6 +1287,8 @@ text the Purpose, and the title's first words the name. A line of the text
 that is a heading of the record, such as `## State`, is stored and shown with
 a backslash before it. The first line of the output
 is the item's name. Without a flag the item is front work with no session.
+It goes to the top of the items beside it, marked `new` until somebody chooses
+its place; see `bay docket priority`.
 
 - `--under ITEM`: the place in the tree. An empty value is the top. The
   default is the nearest open area at or above your bay's item. When there is
@@ -1460,6 +1462,7 @@ is the item's name, an old name of it, or its fixed id.
   "level": "front",
   "place": 2,
   "siblings": 5,
+  "new": false,
   "share": 20,
   "share_from": "tooling",
   "parents": ["docket", "tooling"]
@@ -1469,7 +1472,13 @@ is the item's name, an old name of it, or its fixed id.
 - `level`: `front`, `paused`, `idea`, `back` or `shelved`.
 - `place`: the item's place among the open items with the same parent,
   from 1, and `siblings` is how many there are, the item included. A
-  closed item has place 0.
+  closed item has place 0. New items come last.
+- `new`: nobody has chosen the item's place yet. A new item is at the top of
+  the list with the word `new`, and counts as the lowest of the items beside
+  it. `docket set <item>` with `--before <sibling>`, `--after <sibling>`,
+  `--first` or `--last` chooses the place. The first session of a new item
+  does that once, in its first turns, and writes the reason with
+  `docket log`. After that only Mike or the session of the area above moves it.
 - `share`: the item's share of the machine, a weight beside the other
   shares. An item with no share of its own has the share of the nearest
   item above that has one, and `share_from` names the item it comes from.
@@ -1544,6 +1553,11 @@ The monitor reports an item that has been unattended for four hours to the
 area above, once, with `docket report <item> --unattended`, and tells or
 starts the area's session. To settle such a report, continue the item, hold
 it, pause it or close it, and then mark the report handled.
+
+The monitor reports an item at the front that has been new for a day to the
+area above, once, with `docket report <item> --unplaced`. It tells and starts
+no session for that. To settle such a report, choose the item's place, and
+then mark the report handled.
 
 The monitor also stops the session of an area 30 minutes after its last turn,
 unless `docket set <area> --keep-running on` was given. It goes on while a

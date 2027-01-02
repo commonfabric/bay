@@ -42,6 +42,8 @@ func TestAttend(t *testing.T) {
 		fail     string // the docket command that fails, with failErr
 		failErr  error
 		findErr  error
+		unplaced []string // the items that are new for too long
+		newErr   error
 		want     []string
 		after    []string // the areas recorded as started
 		waits    []string // the areas recorded as waiting for room
@@ -72,6 +74,11 @@ func TestAttend(t *testing.T) {
 		{name: "end-holds fails", fail: "end-holds", failErr: held, want: loomTold, after: []string{"loom"}, wantErr: "end-holds"},
 		{name: "docket has no end-holds", fail: "end-holds", failErr: errOldDocket, want: []string{"end-holds"}, wantErr: "too old"},
 		{name: "docket has no --unattended", fail: "report", failErr: errOldDocket, want: loom[:2], wantErr: "too old"},
+		{name: "new items are reported, and no session is started for them", unplaced: []string{"n", "o"}, noStart: held, want: []string{"end-holds", "report n --unplaced", "report o --unplaced"}, waits: []string{"docket", "loom"}, wantErr: "held"},
+		{name: "new items are not reported when the reports are off", unplaced: []string{"n"}, off: true, want: []string{"end-holds"}},
+		{name: "one report of a new item fails", unplaced: []string{"n", "o"}, fail: "report n", failErr: held, want: append([]string{"end-holds", "report n --unplaced", "report o --unplaced"}, loomTold[1:]...), after: []string{"loom"}, wantErr: "docket report n"},
+		{name: "docket has no --unplaced: the other reports go on", unplaced: []string{"n", "o"}, fail: "report n", failErr: errOldDocket, want: append([]string{"end-holds", "report n --unplaced"}, loomTold[1:]...), after: []string{"loom"}, wantErr: "too old"},
+		{name: "the new items cannot be read", newErr: held, want: loomTold, after: []string{"loom"}, wantErr: "held"},
 		{name: "the facts cannot be read", findErr: held, want: []string{"end-holds"}, wantErr: "held"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -83,7 +90,8 @@ func TestAttend(t *testing.T) {
 			asked := 0
 			err := attender{
 				now: now, report: !c.off,
-				find: func(time.Time) ([]docket.Unattended, error) { return all, c.findErr },
+				find:     func(time.Time) ([]docket.Unattended, error) { return all, c.findErr },
+				unplaced: func(time.Time) ([]string, error) { return c.unplaced, c.newErr },
 				run: func(_ time.Duration, args ...string) (string, error) {
 					line := strings.Join(args[:min(len(args), 3)], " ")
 					ran = append(ran, line)

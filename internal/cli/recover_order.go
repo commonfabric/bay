@@ -27,12 +27,12 @@ const (
 // area's session, the other areas' sessions, the sessions of the items on
 // the docket view's hotlist, the conversations that were working, the
 // other front items' sessions, the other items' sessions, and last the
-// panes of bays with no item. Within a tier, items go in the order of the
-// tree, or of the hotlist.
+// panes of bays with no item. Within a tier, items go in the order of their
+// priority in the tree, or of the hotlist.
 type startOrder struct {
 	items   map[string]docket.Item
 	renames map[string]string
-	tree    map[string]int // each item's place in the tree, depth first
+	tree    map[string]int // each item's place in the tree by priority, depth first
 	hot     map[string]int // each hotlist item's place in the hotlist
 }
 
@@ -56,7 +56,7 @@ func orderOf(items map[string]docket.Item, rootOrder, hotlist []string) startOrd
 	o := startOrder{items: items, renames: docket.Renames(items), tree: map[string]int{}, hot: map[string]int{}}
 	var walk func(parent string)
 	walk = func(parent string) {
-		for _, kid := range docket.Children(items, rootOrder, parent) {
+		for _, kid := range docket.ByPriority(items, rootOrder, parent) {
 			o.tree[kid.Name] = len(o.tree)
 			walk(kid.Name)
 		}

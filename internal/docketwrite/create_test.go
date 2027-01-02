@@ -78,7 +78,7 @@ func TestCreateInAnEmptyStoreMakesTheRootAndTheInbox(t *testing.T) {
 	raw := readItem(t, dir, item.ID)
 	// These are the fields docket itself gives a new item.
 	want := []string{"created", "holds", "id", "kind", "level", "links", "name", "outcome", "outcome_note", "parent",
-		"place", "questions", "remaining", "seen", "sites", "status", "title", "updated", "work"}
+		"place", "questions", "remaining", "seen", "sites", "status", "title", "unplaced", "updated", "work"}
 	var got []string
 	for k := range raw {
 		got = append(got, k)
@@ -120,7 +120,7 @@ func TestCreatePutsItemsInOrderAndGivesEachAFreeName(t *testing.T) {
 		if k == 0 && name != "same-words" || k == 1 && name != "same-words-2" {
 			t.Errorf("name %d = %s", k, name)
 		}
-		want = append(want, name)
+		want = append([]string{name}, want...)
 	}
 	if got := names(docket.Children(load(t, dir), nil, "tools")); !slices.Equal(got, want) {
 		t.Errorf("order = %v", got)
@@ -128,7 +128,7 @@ func TestCreatePutsItemsInOrderAndGivesEachAFreeName(t *testing.T) {
 }
 
 func TestCreateSpacesSiblingsAgainAndKeepsTheirOtherFields(t *testing.T) {
-	for _, place := range []any{nil, "zzzzzzzz"} {
+	for _, place := range []any{nil, "00000001"} {
 		dir := t.TempDir()
 		mustCreate(t, dir, NewItem{Text: "first"})
 		mustCreate(t, dir, NewItem{Text: "second"})
@@ -136,10 +136,18 @@ func TestCreateSpacesSiblingsAgainAndKeepsTheirOtherFields(t *testing.T) {
 		raw := readItem(t, dir, id)
 		raw["place"], raw["unknown"] = place, map[string]any{"n": 12345678901234567}
 		writeRaw(t, dir, id, raw)
+		want := []string{"third", "second", "first"}
+		if place == nil {
+			other := load(t, dir)["first"].ID
+			first := readItem(t, dir, other)
+			first["place"] = nil
+			writeRaw(t, dir, other, first)
+			want = []string{"third", "first", "second"}
+		}
 
 		mustCreate(t, dir, NewItem{Text: "third"})
 		items := load(t, dir)
-		if got := names(docket.Children(items, nil, "")); !slices.Equal(got, []string{"first", "second", "third"}) {
+		if got := names(docket.Children(items, nil, "")); !slices.Equal(got, want) {
 			t.Errorf("place %v: order = %v", place, got)
 		}
 		if items["second"].Place == "" || len(items["second"].Place) > placeLimit {
@@ -157,9 +165,9 @@ func TestCreateSpacesSiblingsAgainAndKeepsTheirOtherFields(t *testing.T) {
 
 // The values are those of docket's place_between and spread_places.
 func TestPlacesAreDockets(t *testing.T) {
-	for last, want := range map[string]string{"": "i", "k": "l", "zz": "zz1", "zy5": "zz"} {
-		if got := placeAfter(last); got != want {
-			t.Errorf("placeAfter(%q) = %q, want %q", last, got, want)
+	for first, want := range map[string]string{"": "i", "k": "j", "2": "1", "1": "0z", "01": "00z", "13": "12", "0z": "0y"} {
+		if got := placeBefore(first); got != want {
+			t.Errorf("placeBefore(%q) = %q, want %q", first, got, want)
 		}
 	}
 	if got := spreadPlaces(3); !slices.Equal(got, []string{"9", "i", "r"}) {

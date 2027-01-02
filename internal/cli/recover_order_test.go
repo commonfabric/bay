@@ -65,3 +65,18 @@ func TestStartOrder(t *testing.T) {
 		t.Errorf("order:\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 }
+
+// A new item is at the top of the list, but nobody has said that it is the
+// most important, so its agent starts after those of the placed items.
+func TestStartOrderPutsNewItemsLast(t *testing.T) {
+	fresh := orderItem("fresh", "area", "goal", "front")
+	fresh.Place, fresh.Unplaced = "1", "2027-01-01T10:00:00+01:00"
+	placed := orderItem("placed", "area", "goal", "front")
+	placed.Place = "5"
+	o := orderOf(map[string]docket.Item{"area": orderItem("area", "", "area", "front"), "fresh": fresh, "placed": placed}, nil, nil)
+	starts := []engine.Start{{Item: "fresh"}, {Item: "placed"}}
+	o.sort(starts)
+	if starts[0].Item != "placed" {
+		t.Errorf("order = %v", starts)
+	}
+}

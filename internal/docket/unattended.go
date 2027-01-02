@@ -30,6 +30,7 @@ type SentReports struct {
 	Waiting    bool      // one that went to an open item is not handled
 	Handled    time.Time // when one was last handled
 	Unattended time.Time // when docket last sent one because nobody was moving the item
+	Unplaced   time.Time // when docket last sent one because nobody had chosen the item's place; the fields above leave it out
 }
 
 // MoveFacts is what says who moves each item, besides the items.
@@ -125,6 +126,24 @@ func UnattendedItems(items map[string]Item, f MoveFacts, now time.Time) []Unatte
 	return out
 }
 
+// UnplacedAfter is how long an item is new before the lead of the item above
+// is told.
+const UnplacedAfter = 24 * time.Hour
+
+// UnplacedDue returns the names, in order, of the items that have been new
+// for UnplacedAfter and were not reported for it since they became new.
+func UnplacedDue(items map[string]Item, reports map[string]SentReports, now time.Time) []string {
+	var out []string
+	for name, item := range items {
+		since := stamp(item.Unplaced)
+		if item.New() && !since.IsZero() && now.Sub(since) >= UnplacedAfter && reports[name].Unplaced.Before(since) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // LoadSentReports reads what became of the reports each item sent.
 func LoadSentReports(stateDir string, items map[string]Item) (map[string]SentReports, error) {
 	byID := map[string]Item{}
@@ -155,6 +174,10 @@ func LoadSentReports(stateDir string, items map[string]Item) (map[string]SentRep
 		var r SentReports
 		for _, e := range lines {
 			if e.Event != "report" || e.To == "" {
+				continue
+			}
+			if e.Unplaced {
+				r.Unplaced = later(r.Unplaced, time.Unix(e.At, 0))
 				continue
 			}
 			if e.Unattended {
