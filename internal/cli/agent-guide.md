@@ -1752,7 +1752,8 @@ bay shell [name]       → shell as split pane (--window for new window)
 bay agent [type]       → agent as split pane (--window for new window;
                          --with-item gives it the bay's docket item to read,
                          as the item's lead when no agent runs in the item's
-                         own bay, and otherwise as a helper)
+                         own bay, and otherwise as a helper; a lead that
+                         bay stopped is started again in place of a new one)
 bay edit [bay]         → bay editor (--dock for all bays)
 bay home               → focus/create dock checkout shell
 bay restore            → bay surface restore (undo-close)

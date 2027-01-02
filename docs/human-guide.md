@@ -1810,8 +1810,10 @@ bay rename [id] <new-name>      # rename bay (defaults to current)
 With `--with-item`, which `Option+a` uses, the agent is told to read the
 bay's docket item, and it is the item's usual agent when its area names one.
 It is the item's lead, and carries the work on, when the bay is the item's own
-and no agent runs there. Otherwise it is a helper: it reads the record, and
-waits for an instruction. In a bay without an item the agent is blank. For a
+and no agent runs there. When bay stopped the lead because it had nothing to
+do, that session is started again in its pane, and no second agent is opened;
+an agent in another pane of the bay counts as a helper. Otherwise the new agent
+is a helper: it reads the record, and waits for an instruction. In a bay without an item the agent is blank. For a
 closed item, the command says how to reopen it.
 
 `bay setup` offers to change these two keys in a tmux config that has their
