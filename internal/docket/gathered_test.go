@@ -96,8 +96,8 @@ func TestThePageForTheWholeTreeGathersTheDecisionsOfEveryItem(t *testing.T) {
 	}
 	text := pageText(page)
 	for _, want := range []string{
-		"   4 decisions not major, in 3 items, at the end of this page. A goes to the first.",
-		"   Not counted here: a decision never dismissed, on a closed item that left the list",
+		"   4 decisions, not major, in 3 items, at the end of this page. A goes to the first.",
+		"   Not counted here: 1 decision never dismissed, on 1 closed item that left the list",
 		" Decided without you, in every item\n   ■ long (closed 11-14 finished): Long ago. 2 decisions.\n   long d1  decided without you",
 	} {
 		if !strings.Contains(text, want) {

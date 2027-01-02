@@ -13,6 +13,14 @@ type gathered struct {
 	decisions []raised // not major, the oldest first
 }
 
+// number writes a number of things in digits: "1 item", "2 items".
+func number(n int, thing string) string {
+	if n != 1 {
+		thing += "s"
+	}
+	return fmt.Sprintf("%d %s", n, thing)
+}
+
 // everyItem lists the items, open and closed, in the order of the tree,
 // with the items under each item after it. The root is first, and an item
 // that the tree does not reach is last.
@@ -97,8 +105,8 @@ func (b *pageBuilder) acknowledgeAll(root Item, major []raised, every []gathered
 	}
 	switch {
 	case n > 0:
-		b.text("", fmt.Sprintf("%s not major, in %s, at the end of this page. A goes to the first.",
-			count(n, "decision"), count(len(every), "item")))
+		b.text("", fmt.Sprintf("%s, not major, in %s, at the end of this page. A goes to the first.",
+			number(n, "decision"), number(len(every), "item")))
 	case len(major) == 0:
 		b.text("dim", "Nothing decided without you waits here.")
 	}
@@ -112,7 +120,7 @@ func (b *pageBuilder) acknowledgeAll(root Item, major []raised, every []gathered
 	}
 	if old > 0 {
 		b.text("dim", fmt.Sprintf("Not counted here: %s never dismissed, on %s that left the list before closing kept them there. docket questions --closed lists the items.",
-			count(old, "decision"), count(items, "closed item")))
+			number(old, "decision"), number(items, "closed item")))
 	}
 }
 
@@ -131,7 +139,7 @@ func (b *pageBuilder) gatheredDecisions(every []gathered) {
 		if g.item.Status == "closed" {
 			text = ClosedMark + " " + text + " (" + strings.TrimSpace("closed "+closedNote(g.item)) + ")"
 		}
-		b.text("", fmt.Sprintf("%s: %s. %s.", text, strings.TrimRight(g.item.Title, "."), count(len(g.decisions), "decision")))
+		b.text("", fmt.Sprintf("%s: %s. %s.", text, strings.TrimRight(g.item.Title, "."), number(len(g.decisions), "decision")))
 		for _, r := range g.decisions {
 			b.header(r)
 			b.page.Entries[len(b.page.Entries)-1].Gathered = true
