@@ -1,9 +1,8 @@
 # Area summaries - design
 
 Written 2026-12-30 for the docket item `an-areas-status-page-opens`.
-Status: proposed. Nothing here is built. Mike settled the points marked
-(M) on 2026-12-30. The questions on that item settle the others, and this
-text follows their recommendations.
+Status: approved on 2027-01-01. Mike settled the points marked (M) on
+2026-12-30, and approved the others through the questions on that item.
 
 ## Problem
 

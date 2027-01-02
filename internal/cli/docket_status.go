@@ -194,6 +194,7 @@ func statusPage(stateDir, name string, width int, closing bool, looks *bayLooks)
 		return docket.ClosingPage(src, name, width)
 	}
 	src.Session = pageSessionLines(stateDir, items, name)
+	src.SummaryAsked = summaryAsked(name)
 	return docket.StatusPage(src, name, width)
 }
 
@@ -475,6 +476,10 @@ func runStatus(name string, closing bool) error {
 				if !toList([]string{"F12", "%"}, []string{"-l", item}, []string{"Enter"}) || !toListPane() {
 					view.SetNotice("this page is not in the docket view; close " + item + " from the list with x")
 				}
+			case docket.PageSummary:
+				view.SetNotice("asking the area's session for a new summary …")
+				tells.add(func() tellResult { return askSummary(name) })
+				view.SetTelling(tells.busy)
 			case docket.PageTree:
 				if !toList([]string{"F12", "!"}) {
 					view.SetNotice("this page is not in the docket view; 'bay docket status _root' shows the whole tree")

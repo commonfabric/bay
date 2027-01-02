@@ -67,6 +67,7 @@ its own in docket's folder.`,
 		newDocketUnattendedCmd(),
 		newDocketRunningCmd(),
 		newDocketPriorityCmd(),
+		newDocketSummaryCmd(),
 		newDocketNewCmd(),
 	)
 	return cmd

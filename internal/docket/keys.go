@@ -269,6 +269,8 @@ On a status page:
                   its window; on an alert, the item that owns the fix;
                   with no entry, the page's own item
   ''              go back to the row the last jump left
+  u               on an area's page: ask the area's session for a new
+                  summary now; it is started when none runs
   o               show the item's whole record; o again returns
   s               show the row's window again
   !               go to the status page for the whole tree, or back from

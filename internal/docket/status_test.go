@@ -895,6 +895,7 @@ func TestAnAreasStatusPageTakesFromEachChildWhatItRaises(t *testing.T) {
 	want := ` people: People
  area, front
  ▶ 5 items in this area need you; all work is stopped on one
+ No summary is written yet; u asks the area's session for one.
 
  Where this stands
    2026-11-27. Two goals open.

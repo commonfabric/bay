@@ -51,6 +51,9 @@ type Option struct {
 type Page struct {
 	Lines   []Line
 	Entries []PageEntry
+	// Area is set on the page of an open area, whose session can be asked
+	// for a new summary.
+	Area bool
 }
 
 // PageSource is what a status page is built from.
@@ -76,6 +79,9 @@ type PageSource struct {
 	// Session holds lines about the session of the item or area the page
 	// is for. The page shows them under the line with the item's mark.
 	Session []string
+	// SummaryAsked is when the area's session was last asked for a new
+	// summary, or zero.
+	SummaryAsked time.Time
 }
 
 // pageBuilder collects the lines of a page.
@@ -399,10 +405,14 @@ func levelNote(item Item) string {
 //   - On an area's page, "From below": one line for each of the area's
 //     children, saying what it raises and where it stands.
 //
-// An area's page takes entries from the area and from each child: the
-// open questions and trials and the major decisions of the child and of
-// every open item beneath it, at most RaisedPerChild for a child. A key
-// on such an entry acts on the item the entry is on.
+// The page of an area that has a summary begins with it, in place of "Where
+// this stands". It shows the area's own entries and, of the entries beneath,
+// those that the summary names under Decisions, and counts the others.
+//
+// The page of an area without one takes entries from the area and from each
+// child: the open questions and trials and the major decisions of the child
+// and of every open item beneath it, at most RaisedPerChild for a child. A
+// key on an entry acts on the item the entry is on.
 //
 // The rest follows: the entries the first sections left out, what is in
 // progress, what is left, and what finished recently.
@@ -1027,6 +1037,11 @@ func (b *pageBuilder) childLine(c child) {
 	}
 	text := strings.Join(parts, "; ")
 	stands := b.firstLine(c.item)
+	if c.item.Kind == "area" && c.item.Summary != nil {
+		if p, err := recordPartsOf(b.src.StateDir, c.item); err == nil && p.summary != "" {
+			stands = b.marked(c.item, summaryPart(p.summary, partNow))
+		}
+	}
 	switch {
 	case c.stopped && c.item.Remaining != nil && *c.item.Remaining != "":
 		stands = "Left: " + *c.item.Remaining
@@ -1038,6 +1053,119 @@ func (b *pageBuilder) childLine(c child) {
 	}
 	symbol, style := c.mark.Symbol()
 	b.line(style, "  "+short(symbol+" "+c.item.Name+levelNote(c.item)+": "+text+stands, max(20, b.width-4)))
+}
+
+// summary adds the section with the area's summary, when it was written and
+// what changed since, and returns its words. An area that has none gets a
+// line that says so.
+func (b *pageBuilder) summary(area Item) string {
+	parts, err := recordPartsOf(b.src.StateDir, area)
+	if err != nil {
+		b.text("held", "Its summary cannot be read: "+err.Error())
+		return ""
+	}
+	asked := ""
+	if at := b.src.SummaryAsked; !at.IsZero() && b.src.Now.Sub(at) < SummaryEvery &&
+		(area.Summary == nil || stamp(area.Summary.Confirmed).Before(at)) {
+		asked = "Its session was asked for a new one at " + at.In(b.src.Now.Location()).Format("15:04") + "."
+	}
+	if area.Summary == nil || parts.summary == "" {
+		if area.Status == "open" {
+			b.indented("dim", "", strings.TrimSpace("No summary is written yet; u asks the area's session for one. "+asked))
+		}
+		return ""
+	}
+	if alerts := len(area.OpenEntries(KindAlert)); area.Name == RootItem && alerts > 0 {
+		b.indented("blocking", "", plural(alerts, "alert is", "alerts are")+" open; see below the summary.")
+	}
+	title := "Summary, written " + b.ago(area.Summary.Written)
+	if confirmed := b.ago(area.Summary.Confirmed); confirmed != b.ago(area.Summary.Written) {
+		title += ", confirmed " + confirmed
+	}
+	b.heading(title)
+	b.text("", b.marked(area, parts.summary))
+	if area.Status != "open" {
+		return parts.summary
+	}
+	changes, newer, err := SummaryChanges(b.src.StateDir, b.src.Items, b.src.RootOrder, area.Name)
+	text := ChangesText(changes, newer)
+	switch {
+	case err != nil:
+		b.text("held", "Whether it is out of date is not known: "+err.Error())
+	case text != "":
+		b.text("held", "Out of date: "+text+".")
+	}
+	var late []string
+	_, areas := belowArea(b.src.Items, b.src.RootOrder, area.Name)
+	for _, a := range areas {
+		if changes, newer, err := SummaryChanges(b.src.StateDir, b.src.Items, b.src.RootOrder, a.Name); err == nil && len(changes)+len(newer) > 0 {
+			late = append(late, a.Name)
+		}
+	}
+	if len(late) > 0 {
+		b.text("dim", "Out of date beneath: the summary of "+list(late)+".")
+	}
+	switch {
+	case asked != "":
+		b.text("dim", asked)
+	case text != "":
+		b.text("dim", "u asks for a new one now.")
+	}
+	return parts.summary
+}
+
+// sightKind names the kind of an entry that a summary can raise.
+func sightKind(q Question) string {
+	switch {
+	case q.Major():
+		return "major decision"
+	case q.KindOf() == KindTrial:
+		return "trial"
+	}
+	return "question"
+}
+
+// rankIn is the place of the entry in named, or the end when it is not there.
+func rankIn(named []Pointer, r raised) int {
+	if k := slices.Index(named, Pointer{Item: r.item.Name, ID: r.q.ID}); k >= 0 {
+		return k
+	}
+	return len(named)
+}
+
+// raisedBy splits the open questions, trials and major decisions of a child
+// and of the open items beneath it into those that named lists and the rest.
+func (b *pageBuilder) raisedBy(kid Item, named []Pointer) (raises, rest []raised) {
+	for _, one := range append([]Item{kid}, beneath(b.src.Items, b.src.RootOrder, kid.Name)...) {
+		for _, q := range sightEntries(one) {
+			if r := (raised{one, q}); rankIn(named, r) < len(named) {
+				raises = append(raises, r)
+			} else {
+				rest = append(rest, r)
+			}
+		}
+	}
+	return raises, rest
+}
+
+// unseen returns what reports whether an entry was opened after the area's
+// session read the facts of its summary. The session reads the entries of
+// the area's own items, and of an area directly beneath that has no summary.
+func (b *pageBuilder) unseen(area Item) func(raised) bool {
+	if area.Summary == nil {
+		return func(raised) bool { return false }
+	}
+	reads := map[string]bool{}
+	own, areas := belowArea(b.src.Items, b.src.RootOrder, area.Name)
+	for _, item := range own {
+		reads[item.Name] = true
+	}
+	for _, a := range areas {
+		reads[a.Name] = a.Summary == nil
+	}
+	return func(r raised) bool {
+		return reads[r.item.Name] && !slices.Contains(area.Summary.Saw.Items[itemKey(r.item)].Entries, r.q.ID)
+	}
 }
 
 func (b *pageBuilder) area(area Item, purpose, state string) {
@@ -1072,6 +1200,8 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	}
 	b.indented(style, "", symbol+" "+strings.Replace(tally.Words(), " here", where, 1))
 	b.sessionLines()
+	b.page.Area = area.Status == "open"
+	summary := b.summary(area)
 
 	if area.Name == RootItem {
 		if alerts := area.OpenEntries(KindAlert); len(alerts) > 0 {
@@ -1092,7 +1222,10 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	}
 
 	cut := false
-	if state != "" || area.Name != RootItem {
+	switch {
+	case summary != "":
+		cut = state != ""
+	case state != "" || area.Name != RootItem:
 		cut = b.stands(area, state)
 	}
 	if area.Status == "closed" {
@@ -1101,7 +1234,11 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	b.halfBeneath(area)
 
 	// The page takes the area's own entries, and from each child the
-	// entries that child raises.
+	// entries that child raises: those that the area's summary names, or
+	// when it has none the most urgent ones.
+	named := PointersIn(summaryPart(summary, partDecisions), b.src.Items)
+	var notRaised, notSeen []string
+	isUnseen := b.unseen(area)
 	var children []child
 	open := shown(area)
 	below := 0
@@ -1110,16 +1247,47 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 			continue
 		}
 		c := b.childOf(kid)
+		if summary != "" {
+			raises, rest := b.raisedBy(kid, named)
+			c.raises, c.more = raises, 0
+			counts := map[string]int{}
+			for _, r := range rest {
+				if isUnseen(r) {
+					notSeen = append(notSeen, r.item.Name+" "+r.q.ID)
+					continue
+				}
+				counts[sightKind(r.q)]++
+			}
+			var kinds []string
+			for _, kind := range []string{"question", "trial", "major decision"} {
+				if n := counts[kind]; n > 0 {
+					kinds = append(kinds, count(n, kind))
+				}
+			}
+			if len(kinds) > 0 {
+				notRaised = append(notRaised, list(kinds)+" in "+kid.Name)
+			}
+		}
 		children = append(children, c)
 		open = append(open, c.raises...)
 		below += c.normal
 	}
 	inOrder(open)
+	sort.SliceStable(open, func(i, j int) bool { return rankIn(named, open[i]) < rankIn(named, open[j]) })
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
 	b.decide(only(open, isKind(KindQuestion)))
 	b.acknowledge(area, major, len(normal), below)
 	b.try(only(open, isKind(KindTrial)))
+	if len(notSeen)+len(notRaised) > 0 {
+		b.heading("Not shown here")
+		if len(notSeen) > 0 {
+			b.text("question", "Opened since the summary was written: "+list(notSeen)+".")
+		}
+		if len(notRaised) > 0 {
+			b.text("dim", "Not raised by this area's session: "+strings.Join(notRaised, "; ")+".")
+		}
+	}
 
 	b.heading("From below")
 	// The children that raise something come first, then the others. Each
@@ -1244,7 +1412,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	}
 }
 
-var sectionRe = regexp.MustCompile(`(?i)^## (purpose|state|history|handoff)[\s\v\x1c-\x1f\x{85}\p{Z}]*$`)
+var sectionRe = regexp.MustCompile(`(?i)^## (summary|purpose|state|history|handoff)[\s\v\x1c-\x1f\x{85}\p{Z}]*$`)
 
 // SectionOf returns the section of a record that the line begins, in small
 // letters, or "" when it begins none. Docket reads a record by the same rule.

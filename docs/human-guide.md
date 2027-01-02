@@ -1202,6 +1202,18 @@ runs; see `bay docket unattended` in the command reference. To turn it off:
 attend = false   # default: true
 ```
 
+### Summaries of areas
+
+While the monitor runs, it has the session of an area write the area's summary
+when that is out of date, and starts the session when none runs: at most once
+every four hours for each area. See "An area's summary" in the command
+reference. To turn it off for every area:
+
+```toml
+[docket]
+summaries = false   # default: true
+```
+
 ### Sessions of areas that have nothing to do
 
 The monitor stops the session of an area 30 minutes after its last turn when
@@ -2045,6 +2057,7 @@ bay docket status <item>                    # show an item's status page in any 
 bay docket round <number>                   # show a headless round's page in any terminal
 bay docket check [dock/bay...]              # compare each bay's session with its docket entries
 bay docket unattended                       # list the front items that nobody moves
+bay docket summary <area>                   # print what an area's summary is written from
 bay docket running                          # list what runs now, with its item
 bay docket priority <item>                  # show an item's level, place and share of the machine
 ```
@@ -2369,7 +2382,15 @@ The page of an item has, from the top:
 Each open entry is headed by its item and id, such as `restart q1`, which
 names the entry in any session.
 
-An area's page has the same first sections, and takes into them what the
+The page of an area begins with its summary (see "An area's summary" below).
+It has no "Where this stands"; the State is whole further down. "Decide",
+"Acknowledge" and "Try" then show the area's own entries and, of those
+beneath, the ones that the summary names under Decisions, in that order.
+Under "Not shown here" the page names the entries opened since the summary
+was written, and counts the others by the child to visit.
+
+The page of an area that has no summary yet has the same first sections as an
+item's, and takes into them what the
 items beneath the area raise. From each child of the area it takes the
 open questions, the open trials and the major decisions of that child and
 of every open item beneath it: at most five for a child, the most urgent
@@ -2380,7 +2401,8 @@ After "Try" the page has:
 - **From below**: one line for each child, the children that raise
   something first: what the page took from it, how many entries it left
   (`3 more in closing`), how many decisions wait on its own page, and the
-  first line of the State section of its record;
+  first line of the State section of its record, or for an area that has a
+  summary, what that says under Now;
 - **A session stopped, with nothing asked of you**: one line for each
   child that is marked `▶` only because its session stopped and waits for
   input, with what its record says is left;
@@ -2402,8 +2424,9 @@ After "Try" the page has:
 
 The page of a closed item says after its title what is left to close, or
 that nothing is. An area's page lists the half-closed items beneath it
-after "Where this stands". The page for the whole tree begins with the
-alerts and with the problems `docket doctor` finds in docket's files. A page follows docket's changes
+after "Where this stands". The page for the whole tree begins with its
+summary, with a line above that counts the alerts, and then shows the
+alerts and the problems `docket doctor` finds in docket's files. A page follows docket's changes
 while it is shown.
 
 Keys on a status page:
@@ -2426,6 +2449,7 @@ Keys on a status page:
 | `''` | Go back to the row the last jump left, and show its page or window, as `''` does in the list |
 | `o` | Show the item's whole record; `o` again returns |
 | `s` | Show the row's window again |
+| `u` | On an area's page: ask the area's session for a new summary now. It is started when none runs |
 | `!` | Go to the status page for the whole tree, or back from it to the row and the page or window you left |
 | Click | Choose the question, trial, decision or alert under the mouse: a click on any line of its text chooses it. The page acts when the button is released where it was pressed |
 | Drag | In the docket view: select text, as in any tmux pane. Releasing the button copies the selection as tmux does in any pane: to its paste buffer, and to the system clipboard when tmux's `set-clipboard` option allows. A drag chooses nothing |
@@ -2624,6 +2648,41 @@ section of the config turns this off.
 Each look also runs `docket end-holds`, which ends the holds whose date has
 come, also when the reports are off. What fails or waits is written to
 `~/.local/share/bay/logs/attend.log`.
+
+#### An area's summary
+
+An area's session writes a summary of the whole area, and the area's status
+page begins with it. It has at most 200 words at every level of the tree, in
+four parts: what the area is for (For), how the work is going (Now), what
+comes next (Next), and what the area needs from you, the most important first
+(Decisions). The session writes it from the summaries of the areas directly
+beneath and from the area's own items, and reads nothing further down. The
+desk's summary covers all of your work.
+
+`docket summary <area>` prints what the session writes from, with a number.
+`docket summary <area> --reading <number> --write "<text>"` stores the
+summary, and `--same` in place of `--write` says that it still holds.
+`bay docket summary <area>` prints the text without a number.
+
+A summary is out of date when something differs from what its session read:
+an item that is new, closed, moved or at another level, a question, trial or
+major decision opened or closed, other words in the summary of an area
+beneath, or a newer State. The page says what differs. The monitor then has
+the session write a new one, and starts it when none runs. It does so at most
+once every four hours for each area, the lowest area first. When only a State
+is newer, it waits until the summary is a day old. An area beneath which a
+summary was asked for waits for that for up to an hour. Each look of the
+monitor, every ten minutes, tells or starts one session, for a report or for
+a summary, and the limits on starting a session for a report hold here too.
+
+`u` on an area's page asks for a new summary at once, whatever these limits
+say. The page shows when that was asked until the new summary is there. On a
+copy of your data, `u` tells no session.
+
+No session is started for an area that is not at the front, or that has
+nothing open beneath it. `docket set <area> --summary off` turns it off for
+one area, and `summaries = false` in the `[docket]` section of the config for
+all. `u` still works then.
 
 `bay docket priority <item>` prints what says how important an item's work
 is: its level, its place among the open items beside it, its share of the
