@@ -125,7 +125,7 @@ func openWithItem(eng *engine.Engine, dockName, bayID string, opts surfaceNewOpt
 	}
 	if lead && bay.StoppedLead != nil {
 		if opts.Agent != "" || opts.Account != "" {
-			return fmt.Errorf("bay stopped the lead of %s, and starts it again as it was; leave out the agent and --account", item.Name)
+			return fmt.Errorf("bay stopped the lead of %s, and starts it again as it was: press Option+a, or run bay agent --with-item without an agent or --account", item.Name)
 		}
 		prompt, note := firstPrompt(item, hasAreaRole())
 		if note != "" {

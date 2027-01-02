@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -31,9 +32,9 @@ func TestAgentPopupListsAgentsAndTheirLetters(t *testing.T) {
 
 func TestAgentPopupKeys(t *testing.T) {
 	for keys, want := range map[string]string{
-		"n":       "agent neon --pane",
-		"N":       "agent neon --window",
-		"q o":     "agent opus --pane",
+		"n":       "agent neon --pane --with-item",
+		"N":       "agent neon --pane",
+		"q o":     "agent opus --pane --with-item",
 		"b x":     "new -q --agent=codex",
 		"b X":     "",
 		"h c":     "agent claude --bay home",
@@ -68,7 +69,7 @@ func TestAgentPopupGivesALetterToTheAgentThatHasIt(t *testing.T) {
 	if text := strings.Join(p.menu().Foot, " "); strings.Contains(text, "new bay") {
 		t.Errorf("foot = %q", text)
 	}
-	if p.press("b"); !slices.Equal(p.args, []string{"agent", "big", "--pane"}) {
+	if p.press("b"); !slices.Equal(p.args, []string{"agent", "big", "--pane", "--with-item"}) {
 		t.Errorf("args = %v", p.args)
 	}
 }
@@ -85,6 +86,23 @@ func TestTheViewOpensThePopupInPlaceOfTheChord(t *testing.T) {
 	}
 	if !found {
 		t.Error("Option+o does not open the popup")
+	}
+}
+
+func TestRunChosenTellsWhyAnAgentHasNoItem(t *testing.T) {
+	const script = "echo opened; echo 'config warning: a' >&2; echo 'bay: starting the agent under login b' >&2; echo \"$1\" >&2; exit $2"
+	for _, c := range []struct{ line, exit, flag, want string }{
+		{"no item", "0", "--with-item", "no item"},
+		{"", "0", "--with-item", ""},
+		{"a note", "0", "--pane", ""},
+		{"Error: closed", "1", "--with-item", "opened\nbay: starting the agent under login b\nError: closed"},
+	} {
+		if got := runChosen(exec.Command("sh", "-c", script, "sh", c.line, c.exit, c.flag)); got != c.want {
+			t.Errorf("%+v: got %q", c, got)
+		}
+	}
+	if runChosen(exec.Command("/no/such/program")) == "" {
+		t.Error("a program that cannot run is not told")
 	}
 }
 
