@@ -66,12 +66,18 @@ func newStartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start <item>",
 		Short: "Start a session for a docket item",
-		Long: `Start a session for a docket item that has no bay, or with --role a
-second session for one that has.
+		Long: `Start the lead session of a docket item, or with --role a second
+session for an item that has one.
 
-Creates a bay for the item, without leaving the current window, and starts
-an agent in it that begins from the item's record. The item is an open goal
-or area with no primary bay, whether or not it had one before. The bay
+When the item has a primary bay, the lead is started there. A session that
+bay stopped because it had nothing to do goes on with its conversation when
+its last turn ended within the hour. When the lead runs already, nothing is
+started, and the command prints the bay and the pane it runs in. An item that
+is not at the front is brought there first.
+
+Without a primary bay, creates a bay for the item, without leaving the
+current window, and starts an agent in it that begins from the item's record.
+The item is an open goal or area, whether or not it had a bay before. The bay
 begins at the default branch as last fetched, or with --branch at a branch
 that an earlier bay of the item left.
 
@@ -114,6 +120,15 @@ Without --dock, the bay goes in the primary bay's dock.
 			}
 			if show {
 				return s.show(args[0], dock, agent)
+			}
+			if dock == "" && branch == "" {
+				item, ref, err := s.ownBay(args[0])
+				if err != nil {
+					return err
+				}
+				if ref != "" {
+					return s.lead(item, ref, agent)
+				}
 			}
 			if dock == "" {
 				if dock, err = s.offeredDock(args[0], giveDock); err != nil {
@@ -226,43 +241,39 @@ func (c *startFactsCache) load() docket.StartFacts {
 
 // startResult is how a start in the background ended.
 type startResult struct {
-	key, item, role, note string
-	bay                   string // the bay started, as dock/bay
-	ok                    bool
+	item, note string
+	bay        string // the session's bay, as dock/bay
+	pane       string // the tmux pane of a lead that ran already, or ""
+	ok         bool
 }
 
-// startKey names a start, so that no start is asked for twice at once.
-func startKey(r docket.StartRequest) string { return r.Item + " " + r.Role }
-
-// startsInProgress holds the startKeys of the sessions the list is starting.
+// startsInProgress holds the items whose session the list is starting.
 type startsInProgress map[string]bool
 
 // begin reports whether the session in r may be started now, and what to
-// tell the person. It refuses a start that has not ended, and removes the
-// opening file of a start it refuses.
+// tell the person. It refuses a start that has not ended.
 func (s startsInProgress) begin(r docket.StartRequest) (note string, ok bool) {
-	if s[startKey(r)] {
-		removeOpenings(r.Opening)
+	if s[r.Item] {
 		return "a session for " + r.Item + " is already being started", false
 	}
-	s[startKey(r)] = true
+	s[r.Item] = true
+	if r.Dock == "" {
+		return "going to the lead of " + r.Item, true
+	}
 	return "starting a session for " + r.Item + " in " + r.Dock, true
 }
 
-// end ends the start with the key, however it went.
-func (s startsInProgress) end(key string) { delete(s, key) }
+// end ends the start of the item's session, however it went.
+func (s startsInProgress) end(item string) { delete(s, item) }
 
 // startArgs are bay's arguments that start the session.
 func startArgs(r docket.StartRequest) []string {
-	args := []string{"start", r.Item, "--dock", r.Dock}
+	args := []string{"start", r.Item}
+	if r.Dock != "" {
+		args = append(args, "--dock", r.Dock)
+	}
 	if r.Branch != "" {
 		args = append(args, "--branch="+r.Branch)
-	}
-	if r.Role != "" {
-		args = append(args, "--role="+r.Role)
-	}
-	if r.Opening != "" {
-		args = append(args, "--prompt-file="+r.Opening)
 	}
 	return args
 }
@@ -323,8 +334,7 @@ var startProgram = os.Executable
 // goes on when the list ends. Its output goes to a file for the same
 // reason.
 func startSession(req docket.StartRequest) startResult {
-	r := startResult{key: startKey(req), item: req.Item, role: req.Role}
-	defer removeOpenings(req.Opening)
+	r := startResult{item: req.Item}
 	fail := func(text string) startResult {
 		r.note = "no session was started for " + req.Item + ": " + text
 		return r
@@ -352,11 +362,18 @@ func startSession(req docket.StartRequest) startResult {
 		return fail(strings.TrimPrefix(text, "Error: "))
 	}
 	r.ok, r.note, r.bay = true, text, startedBay(text)
+	if m := leadRe.FindStringSubmatch(text); m != nil {
+		r.bay, r.pane = m[1], m[2]
+	}
 	return r
 }
 
 // startedRe matches the line in which launch names the bay it started.
 var startedRe = regexp.MustCompile(`(?m)^Started an agent on \S+ in (\S+?)(?: with the role \S+)?\.$`)
+
+// leadRe matches the line in which starter.lead names the pane of a lead that
+// runs already.
+var leadRe = regexp.MustCompile(`(?m)^The lead of \S+ runs in (\S+), pane (%\d+)\.$`)
 
 // startedBay returns the bay, as dock/bay, that the output of bay start
 // names, or "".
@@ -519,7 +536,7 @@ func (s starter) startWith(name, dock, agent, branch, prompt string) error {
 	renames := docket.Renames(map[string]docket.Item{item.Name: item})
 	for _, b := range docket.BayLinksFromManifest(m) {
 		if b.Role == "" && docket.Renamed(b.Item, renames) == item.Name {
-			return fmt.Errorf("item %s already has a bay, %s; open an agent there, or start a second session with --role", item.Name, b.Ref)
+			return fmt.Errorf("item %s already has a bay, %s; start its lead there without --dock and --branch, or a second session with --role", item.Name, b.Ref)
 		}
 	}
 	if prompt == "" {
@@ -539,7 +556,9 @@ func (s starter) startWith(name, dock, agent, branch, prompt string) error {
 		}
 		prompt += " The bay is on the branch " + branch + ", which holds earlier work on the item."
 	}
-	return s.launch(item.Name, engine.BayNewOptions{Dock: dock, Agent: agent, Prompt: prompt, Branch: branch})
+	return s.atFront(item, func() error {
+		return s.launch(item.Name, engine.BayNewOptions{Dock: dock, Agent: agent, Prompt: prompt, Branch: branch})
+	})
 }
 
 // launch creates a bay for the item as opts says, with an agent in it, and

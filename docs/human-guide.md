@@ -366,8 +366,9 @@ is an error that says which area to correct.
 
 #### Starting a session for an item
 
-`bay start <item>` creates a bay for an open item or area that has no
-primary bay, and starts an agent that begins from the item's record. The
+`bay start <item>` starts the lead of an open item or area: the agent
+session that carries its work. In an item that has no primary bay, it creates
+one. The agent begins from the item's record. The
 agent is told to say where the work stands, continue it, and ask you only
 for a design decision the record does not settle, a trial, or a problem
 that blocks it. An agent started on an area is told to follow the role in
@@ -382,8 +383,16 @@ item's last closed bay, or the first dock recommended for the item
 (`docket site <item> dock <dock>`, which `bay spinoff --dock` runs for a
 new item), or its area's usual repository, or the dock all bays of its area
 are in, or else the current dock. The agent is the area's usual one unless
-`--agent` names another. `S` in the docket view starts a session too. An agent opened in the bay in any other way is given
-no instruction.
+`--agent` names another. An item that is not at the front is brought there
+before its lead is started; an area keeps its level.
+
+When the item has a primary bay and its lead runs there, `bay start <item>`
+starts nothing and prints where the lead is, as in `The lead of view-search
+runs in labs/b3, pane %12.` When no agent runs there, it starts one. An area's
+session that bay stopped because it had nothing to do is started as it was:
+it goes on with its conversation when its last turn ended within the hour, and
+`--agent` and `--account` are refused. With `--dock` or `--branch`, an item
+that has a primary bay is an error. `S` in the docket view runs this command.
 
 With `--role <role>`, `bay start` starts a second session on an item that
 already has a primary bay, such as a reviewer. It gets a bay of its own
@@ -1729,7 +1738,7 @@ bay item --all [--json]                  # every bay that names an item (fast; n
 bay new --item <name> [--role <role>]    # create a bay with its item and role
 bay new --background                     # create a bay without switching to it
 bay spinoff <name> ...                   # move a topic to its own item and session
-bay start <item> [--dock <dock>]         # create the item's bay and start an agent
+bay start <item> [--dock <dock>]         # start the item's lead, in a new bay when it has none
 bay start <item> --role <role> [--prompt <text> | --prompt-file <file>]  # start a second session
 bay start --show <item>                  # what an agent on the item would be given
 bay ls                                   # list bays in current dock
@@ -2684,7 +2693,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
-| `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the right side shows its tab |
+| `S` | Go to the lead of the item or area under the cursor, which is the agent session that carries its work. When the lead runs, the right side shows its pane and the keyboard goes there. When it does not run, `S` starts it in the item's primary bay: an area's lead that bay stopped goes on with its conversation when its last turn ended within the hour, and otherwise a new session begins from the item's record. An item with no primary bay gets one, and a prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. An item that is not at the front is brought to the front when its lead is started; an area keeps its level. The list goes on working meanwhile, and then shows the session on the right if the cursor is still on the row. On the desk, `S` goes to the desk's session. On a closed item it is refused, because `R` reopens one. `S` does not start a second session: `Option+a` opens one more agent in the item's tab, and `bay start <item> --role <role>` gives one a bay of its own |
 | `C` | Carry on a session that is out of quota under another login, as `bay sf carry-on` does: a copy of its conversation opens in a new pane beside it, where Claude asks you to confirm. It takes the first such session in the item's bays. Press it again for the next |
 | `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, each an item or an area. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show; only `w` hides some. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that pinned row of the hotlist, and unfold the hotlist when it is folded. Numbers are positions, so they close up when a row leaves |
@@ -2770,8 +2779,8 @@ running `docket set`, `[` and `]` move it among its siblings the same way,
 `docket reopen`, `N` makes a follow-up with `docket capture`,
 `docket link` and `docket log`, and the keys of a status page
 dismiss or reverse a decision, answer a trial and clear an alert by running
-`docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. `S` starts a session by running
-`bay start`, which records the new bay on the item. It keeps the marks and the hotlist in
+`docket dismiss`, `docket reverse`, `docket answer` and `docket clear`. `S` runs
+`bay start`, which records a new bay on the item and can bring the item to the front. It keeps the marks and the hotlist in
 the root item's folder, as `items/_root/marks.json` and
 `items/_root/hotlist.json` in docket's folder. It reads the older
 `view-marks.json` and `view-hotlist.json` when those are missing, and

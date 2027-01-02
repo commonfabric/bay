@@ -111,8 +111,8 @@ func TestStartRefusal(t *testing.T) {
 	items, f := startTree()
 	for name, want := range map[string]string{
 		"cache": "", "people": "", "helped": "", "again": "",
-		"rules": "already has a bay, loom/b1", "shut": "reopen it first",
-		RootItem: "for an item", "nothing": "for an item",
+		"rules": "already has a bay, loom/b1", "shut": "R in the list reopens it",
+		RootItem: "only an item", "nothing": "only an item",
 	} {
 		if got := StartRefusal(items, name, f); (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("%s: %q, want %q", name, got, want)
@@ -177,12 +177,60 @@ func TestSAsksInWhichDockToStart(t *testing.T) {
 	}
 }
 
-func TestSSaysWhyNothingCanBeStarted(t *testing.T) {
+func TestSGoesToTheLeadOfAnItemWithABay(t *testing.T) {
 	s := startList(t, "rules")
-	s.cursor = 0
+	if a := s.Key("S"); a != StartSession || s.StartRequest() != (StartRequest{Item: "rules"}) {
+		t.Errorf("S: %v, %+v", a, s.StartRequest())
+	}
+	if _, asks := s.keyPrompt(); asks {
+		t.Error("S asks a question")
+	}
+	// A bay with a role holds no lead.
+	s = startList(t, "helped")
 	s.Key("S")
-	if !strings.Contains(s.Notice(), "for an item") {
-		t.Errorf("the desk: %q", s.Notice())
+	if _, asks := s.keyPrompt(); !asks {
+		t.Error("S does not ask in which dock to start the lead")
+	}
+	// The desk's session starts when it is shown, also when ! shows its page.
+	s = startList(t, "rules")
+	s.Key("!")
+	if a := s.Key("S"); a != Window || s.AtWholeTree() {
+		t.Errorf("S on the desk: %v", a)
+	}
+}
+
+func TestSOnAClosedItemNamesTheKeyThatReopensIt(t *testing.T) {
+	s := startList(t, "rules")
+	shut := s.items["rules"]
+	shut.Status = "closed"
+	s.items["rules"] = shut
+	s.rebuild()
+	goTo(t, s, "rules")
+	if a := s.Key("S"); a != None || !strings.Contains(s.Notice(), "R in the list reopens it") {
+		t.Errorf("%v, %q", a, s.Notice())
+	}
+}
+
+func TestGoToBay(t *testing.T) {
+	s := startList(t, "rules")
+	rules := s.items["rules"]
+	rules.Sites = append(rules.Sites, Site{Kind: "bay", Ref: "loom/b9"})
+	s.items["rules"] = rules
+	s.rebuild()
+	if !s.GoToBay("rules", "loom/b9") || s.Current().Name != "rules" || s.Shown().Bays[0] != "loom/b9" {
+		t.Errorf("at %+v", s.Current())
+	}
+	// The cursor stays in the hotlist, also when the item's own row is hidden.
+	s.SetHotlist([]string{"rules"})
+	s.Key("1")
+	s.folded["people"] = true
+	s.rebuild()
+	if !s.Current().HotRow || !s.GoToBay("rules", "loom/b1") || !s.Current().HotRow || s.Shown().Bays[0] != "loom/b1" {
+		t.Errorf("in the hotlist: at %+v, shows %v", s.Current(), s.Shown().Bays)
+	}
+	s.GoToBay("rules", "loom/b9")
+	if s.GoToBay("rules", "loom/b8") || s.Shown().Bays[0] != "loom/b9" {
+		t.Errorf("a bay the item does not list changed what is shown to %+v", s.Shown())
 	}
 }
 

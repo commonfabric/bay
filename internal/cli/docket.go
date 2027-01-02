@@ -1433,7 +1433,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 	// A session starts in the background.
 	started := make(chan startResult, 8)
 	branches := make(chan branchResult, 8)
-	openings := make(chan openingResult, 8)
 	starts := startsInProgress{}
 	// docket doctor checks docket's files after each load, in the
 	// background, and the desk's row shows how many problems it finds. A
@@ -1633,17 +1632,14 @@ func runSidebar(view *docket.View, stateDir string) error {
 	defer tick.Stop()
 
 	jobs := newListJobs()
-	// While the list closes, starts or carries on something, or while an
-	// opening is edited, 'bay docket view' does not start the list again.
-	editing := 0
+	// While the list closes, starts or carries on something, 'bay docket
+	// view' does not start the list again.
 	markBusy := func() {
 		doing := jobs.doing
 		switch {
 		case doing != "":
 		case len(starts) > 0:
 			doing = "starting a session"
-		case editing > 0:
-			doing = "an opening is being edited"
 		}
 		view.MarkBusy(view.ListPane, doing)
 	}
@@ -1712,10 +1708,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 					action = sidebar.Click(l, c)
 				}
 			} else {
-				held := sidebar.SecondOpening()
 				action = sidebar.Key(key)
-				// An opening whose question was given up is not kept.
-				releaseOpening(held, sidebar.SecondOpening(), action)
 			}
 			note = sidebar.Notice()
 			if folds := sidebar.Folds(); !slices.Equal(folds, state.Folded) {
@@ -1860,11 +1853,6 @@ func runSidebar(view *docket.View, stateDir string) error {
 						return noteOf(done, err)
 					}
 				})
-			case docket.EditOpening:
-				r := sidebar.EditRequest()
-				editing++
-				markBusy()
-				go func() { openings <- openingInPopup(r) }()
 			case docket.CheckBranch:
 				ask := sidebar.StartAsk()
 				go func() { branches <- checkBranch(ask) }()
@@ -1913,20 +1901,20 @@ func runSidebar(view *docket.View, stateDir string) error {
 		case b := <-branches:
 			sidebar.BranchChecked(b.ask, b.unmerged)
 			showPrompt()
-		case o := <-openings:
-			o.settle(sidebar.OpeningEdited(o.req, o.file, o.ok))
-			editing--
-			markBusy()
-			flash(o.note)
-			showPrompt()
 		case r := <-started:
-			starts.end(r.key)
+			starts.end(r.item)
 			markBusy()
 			reload()
-			if r.ok && sidebar.CanShowStarted(r.item) && (r.role == "" || sidebar.GoToBay(r.item, r.bay)) {
+			// The right side stays as it is when the person has gone there,
+			// or to another row, meanwhile.
+			if r.ok && sidebar.CanShowStarted(r.item) && view.HasKeyboard(false) && (r.bay == "" || sidebar.GoToBay(r.item, r.bay)) {
 				view.Page = false
 				sidebar.ShowCurrent()
-				showRow(false)
+				if r.pane != "" {
+					_, _ = view.Tmux("select-pane", "-t", r.pane)
+					note, r.note = "", ""
+				}
+				showRow(r.pane != "")
 			}
 			if note == "" || !r.ok {
 				note = r.note

@@ -951,8 +951,14 @@ original and when its item closes; longer conversations are fine.
 
 #### `bay start <item>`
 
-Start a session for a docket item: create its bay, without leaving the
+Start the lead of a docket item, the agent session that carries its work.
+For an item without a primary bay, create the bay, without leaving the
 current window, and start an agent that begins from the item's record.
+For an item with one, start the agent there, or when the lead runs already,
+start nothing and print `The lead of <item> runs in <dock>/<bay>, pane <pane>.`
+An item that is not at the front is brought there before its lead is started.
+An area's session that bay stopped is started as it was, without `--agent`
+and `--account`.
 The agent is told to say where the work stands and continue it: to make
 ordinary decisions itself, record the questionable ones with `docket
 decided`, and ask Mike only for a design decision the record does not
@@ -961,7 +967,7 @@ On an area, the agent is told to follow `~/.config/agent-instructions/area-sessi
 when that file exists, and gets the item's instruction otherwise.
 
 ```
-bay start view-search               # create the bay and start the agent
+bay start view-search               # start the lead, or say where it runs
 bay start view-search --dock labs   # in another dock
 bay start --show view-search        # what an agent would be given; changes nothing
 bay start view-search --role review # a second session, beside the primary bay
@@ -977,8 +983,9 @@ word, holds a zero byte, or has more than 12,000 bytes once quoted for the
 shell, where an apostrophe takes four; put a long one in a file and write
 "Read <file> and follow it".
 
-It works on any open item or area that has no primary bay, including one
-whose last bay was closed. The bay begins at the default branch as last
+It works on any open item or area, including one whose last bay was closed.
+`--dock` and `--branch` are for a new bay, and are an error when the item has
+a primary bay. A new bay begins at the default branch as last
 fetched, or with `--branch <branch>` at a branch that a closed bay left. `--agent` names the agent,
 and `--account` the login it runs under (see `bay surface new`).
 An agent with `helpers` in the config directs other models: its first
@@ -1236,8 +1243,8 @@ or `docket drop` when the person reviews an idea or paused item on an
 area's status page, moves an item among its siblings
 when the person presses `[` or `]`, closes an item when the
 person presses `x`, reopens a closed item on `R`, makes a
-follow-up item on `N`, and starts a session for an item, as `bay start`
-does, when the person presses `S`. It keeps its marks and hotlist in
+follow-up item on `N`, and goes to an item's lead or starts it, as
+`bay start` does, when the person presses `S`. It keeps its marks and hotlist in
 docket's root item folder (`items/_root/marks.json`, `hotlist.json`,
 `hotlist-place.json`, and `reminders-dismissed.json` for the reminders
 the person dismissed),

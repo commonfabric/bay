@@ -134,7 +134,6 @@ type Sidebar struct {
 	outcome     string            // "finished" or "dropped", once chosen
 	command     bool              // F12 came last: the next key is a command even while a filter is typed
 	starting    *startPrompt      // what S asks; nil when it asks nothing
-	second      *secondPrompt     // what S asks for a second session; nil when it asks nothing
 	startFacts  StartFacts
 	startAsk    StartAsk     // what S asks once the branch has been checked
 	start       StartRequest // what StartSession asks for
@@ -1046,9 +1045,6 @@ const (
 	// CheckBranch asks the caller to find out whether the branch of
 	// StartAsk holds work that is not merged, and to call BranchChecked.
 	CheckBranch
-	// EditOpening asks the caller to have the person edit the opening of the
-	// second session that EditRequest names, and to call OpeningEdited.
-	EditOpening
 	// CarryOn asks the caller to carry on the session that CarryOnRequest
 	// names under another login.
 	CarryOn
@@ -1300,7 +1296,7 @@ func (s *Sidebar) key(key string) Action {
 	}
 	if s.command && (key == "@" || key == "#" || key == "%") {
 		// A line being typed or a question asked in the list is given up.
-		s.command, s.pending, s.target, s.second = false, key, "", nil
+		s.command, s.pending, s.target = false, key, ""
 		s.dropping, s.following, s.closing = false, "", ""
 		return None
 	}
@@ -1370,20 +1366,6 @@ func (s *Sidebar) key(key string) Action {
 		} else if sent == "" {
 			return s.mark(pending, key)
 		}
-	}
-	if p := s.second; p != nil {
-		if sent == "" {
-			open, action := p.key(key)
-			if action == StartSession {
-				s.start = p.request()
-			}
-			if !open {
-				s.second = nil
-			}
-			return action
-		}
-		// A key sent from the right side gives the question up.
-		s.second = nil
 	}
 	if s.dropping {
 		if sent == "" {
@@ -1609,16 +1591,20 @@ func (s *Sidebar) askCarryOn() Action {
 // SetStartFacts replaces what the docks of a new session are chosen from.
 func (s *Sidebar) SetStartFacts(f StartFacts) { s.startFacts = f }
 
-// askStart asks whether to start a session for the item under the cursor,
-// or says why none can be started.
+// askStart goes to the lead of the item under the cursor. A lead that does
+// not run is started: in the item's primary bay at once, and for an item
+// without one after the question in which dock. It says why when none can be
+// started. The desk's session starts when it is shown.
 func (s *Sidebar) askStart() Action {
 	row := s.Current()
-	name, _, _ := strings.Cut(row.Name, " ")
 	if row.Desk {
-		name = RootItem
+		s.treeFrom = ""
+		return Window
 	}
-	if s.second = newSecondPrompt(s.items, name, s.startFacts); s.second != nil {
-		return None
+	name, _, _ := strings.Cut(row.Name, " ")
+	if item := s.items[name]; item.Status == "open" && item.primaryBay() != "" {
+		s.start = StartRequest{Item: name}
+		return StartSession
 	}
 	if s.notice = StartRefusal(s.items, name, s.startFacts); s.notice != "" {
 		return None
@@ -2407,8 +2393,6 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 		return keyQuestion{"mark this row:", "mark:", []string{"a-z", "marks", "esc", "cancels"}}, true
 	case s.pending == "'":
 		return keyQuestion{"go to a mark:", "go to:", []string{"a-z", "goes", "'", "back", "esc", "cancels"}}, true
-	case s.second != nil:
-		return s.second.question(), true
 	case s.pending == "S" && s.starting != nil:
 		return s.starting.question(), true
 	case s.pending == "ignore":

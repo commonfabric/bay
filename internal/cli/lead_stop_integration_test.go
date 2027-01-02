@@ -320,6 +320,39 @@ func TestIntegration_AnIdleLeadIsStoppedAndResumed(t *testing.T) {
 		t.Errorf("the area's session is %+v, %v; want process %d", s, err, next)
 	}
 
+	// bay start, which S in the docket list runs, does the same, and then
+	// names the pane in which the lead runs.
+	if err := runStopLeads(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ends("the lead", next)
+	start := func() string {
+		t.Helper()
+		var out strings.Builder
+		s, err := newStarter(&out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, ref, err := s.ownBay("loom")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.lead(item, ref, ""); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if out := start(); out != "Started an agent on loom in lab/"+bayID+".\n" || theBay().StoppedLead != nil {
+		t.Errorf("bay start says %q, and the bay has %+v", out, theBay().StoppedLead)
+	}
+	next, args = started()
+	if i := slices.Index(args, "--resume"); i < 0 || args[i+1] != "conversation-1" || !strings.Contains(args[len(args)-1], "docket area loom") {
+		t.Errorf("bay start started the lead with %q", args)
+	}
+	if out := start(); out != "The lead of loom runs in lab/"+bayID+", pane "+pane+".\n" {
+		t.Errorf("bay start of a lead that runs says %q", out)
+	}
+
 	if err := runStopLeads(time.Now()); err != nil {
 		t.Fatal(err)
 	}
