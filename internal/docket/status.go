@@ -71,6 +71,8 @@ type PageSource struct {
 	Looking map[string]bool
 	// Ages are the ages of the goals in front, by name.
 	Ages map[string]Age
+	// Looks is when the person last looked at each item, as the page began.
+	Looks Looks
 	// Start is what decides whether a session can be started for an item.
 	Start StartFacts
 	// Session holds lines about the session of the item or area the page
@@ -463,6 +465,9 @@ func (b *pageBuilder) title(item Item) {
 	}
 	if item.Name != RootItem {
 		b.line("dim", strings.Join(facts, ", "))
+		if news := NewsOf(b.src.Items, item.Name, b.src.Looks).Text(b.src.Now); news != "" {
+			b.indented("changed", "", news)
+		}
 	}
 }
 

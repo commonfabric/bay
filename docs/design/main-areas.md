@@ -1,8 +1,8 @@
 # Main areas in the docket list - design
 
 Written 2027-01-01 for the docket item `reconsider-the-hotlist-manage-mikes`.
-Status: proposed. Nothing here is built. (M) marks what Mike settled on
-2027-01-01: the section holds the areas he chooses, in his order; each row
+Status: approved by Mike on 2027-01-02, and built except for the parts that
+need area summaries (step 4). (M) marks what Mike settled on 2027-01-01: the section holds the areas he chooses, in his order; each row
 shows what needs him there and whether something changed since he last
 looked; the reminders go.
 
@@ -35,7 +35,8 @@ of him.
 - When the name does not fit, the name is cut, not the count or the dot.
 - The row leaves out the other marks that the area's row in the tree has,
   such as the numbers of working and waiting items. They stay in the tree.
-- Folded, the section is one row with the sum: `› main areas (3) 4! for you •`.
+- Folded, the section is one row with the total: `› main areas (3) 4! for you •`.
+  An entry beneath two of the areas counts once in it.
 - With no rows, the section is not shown, as today.
 
 `*` still accepts any item, not only an area, because some work at the top
@@ -83,8 +84,10 @@ happen all day, so a dot for them would always be on.
 the area's page or its session, from either of its rows. The look counts once
 it has been shown for five seconds, so passing over a row does not clear its
 dot. Each key he then presses in the view moves the time of the look forward.
-A change that arrives while he is away from the keyboard therefore still
-shows the dot.
+After a minute without a key, the next key begins a new look, which counts
+after five seconds again. A change that arrives while he is away from the
+keyboard therefore still shows the dot, also when his first key goes to
+another area.
 
 **On the page.** The area's page gets one line under its title:
 

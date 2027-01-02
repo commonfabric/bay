@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 )
+
+// The main areas are the section of the list that holds the rows the person
+// chose, each an area or another item. The code and docket's files call the
+// section the hotlist.
 
 // MaxHot is how many rows the hotlist holds.
 const MaxHot = 9
@@ -63,55 +66,13 @@ func (s *Sidebar) ForgetHotlist() bool {
 	return true
 }
 
-// SetReminders tells the list the conversations that wait on the person,
-// the longest wait first, and the time to measure the waits at. It
-// reports whether that changed what the list shows.
-func (s *Sidebar) SetReminders(reminders []Reminder, now time.Time) bool {
-	before := s.remindText()
-	s.reminders, s.remindAt = reminders, now
-	if s.remindText() == before {
-		return false
-	}
-	s.rebuild()
-	return true
-}
-
-// remindText says what the list draws of the reminders, to tell when
-// that changes.
-func (s *Sidebar) remindText() string {
-	var b strings.Builder
-	for _, r := range s.reminders {
-		fmt.Fprintf(&b, "%s %d %s\n", r.Item, r.Level(s.remindAt), WaitText(s.remindAt.Sub(r.Since)))
-	}
-	return b.String()
-}
-
-// shownReminders are the reminders of the items that the hotlist does not
-// hold, neither as the item's row nor as the row of one of its bays.
-func (s *Sidebar) shownReminders() []Reminder {
-	var out []Reminder
-	for _, r := range s.reminders {
-		pinned := slices.ContainsFunc(s.hotlist, func(name string) bool {
-			item, _, _ := strings.Cut(name, " ")
-			return item == r.Item
-		})
-		if !pinned {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// The names of the hotlist's own row and of its "+N more" row. No item's
-// name begins with a control character.
-const (
-	hotHeadName = "\x01hotlist"
-	hotMoreName = "\x01more"
-)
+// hotHeadName is the name of the hotlist's own row. No item's name begins
+// with a control character.
+const hotHeadName = "\x01hotlist"
 
 // inSection reports whether a row is one of the hotlist's section: its own
-// row, a pinned row, a reminder's row or the "+N more" row.
-func (r Row) inSection() bool { return r.HotHead || r.HotRow || r.More }
+// row or a main area's.
+func (r Row) inSection() bool { return r.HotHead || r.HotRow }
 
 // topRow reports whether a row is the row of an item or area at the top of
 // the tree.
@@ -136,73 +97,65 @@ func (s *Sidebar) hotLives(name string) bool {
 }
 
 // hotSection returns the rows of the hotlist's section: its own row, then
-// the pinned rows, then the reminders' rows, at most MaxReminders of them
-// unless the "+N more" row that follows them is open. A folded section is
-// its own row alone. There is no section when it would hold no row.
+// the main areas' rows. A folded section is its own row alone. There is no
+// section when it would hold no row.
 //
-// A pinned or reminder's row is the row of the same name in the tree as it
-// would be drawn with every level shown, no filter and no folds, so that
-// the hotlist shows what is in it whatever the tree shows. While only the
-// items that run are listed, the section holds only those too, and a pinned
-// row keeps its number.
+// A main area's row is the row of the same name in the tree as it would be
+// drawn with every level shown, no filter and no folds, so that the section
+// shows what is in it whatever the tree shows. While only the items that run
+// are listed, the section holds only those too, and a main area keeps its
+// number.
 func (s *Sidebar) hotSection() []Row {
-	reminders := s.shownReminders()
-	if len(s.hotlist) == 0 && len(reminders) == 0 {
+	if len(s.hotlist) == 0 {
 		return nil
 	}
 	levels, filter, folded, runsOnly := s.levels, s.filter, s.folded, s.runsOnly
 	s.levels, s.filter, s.folded, s.runsOnly = len(levelNames)-1, "", map[string]bool{}, false
 	all, _ := s.tree(false)
 	s.levels, s.filter, s.folded, s.runsOnly = levels, filter, folded, runsOnly
-	find := func(name string) (Row, bool) {
-		for _, r := range all {
-			if r.Name == name {
-				r.Depth, r.HotRow = 0, true
-				return r, true
-			}
-		}
-		return Row{}, false
-	}
-	hides := func(r Row) bool { return s.runsOnly && !s.listsRunning(s.items[r.Name]) }
-	var pinned, reminded []Row
+	head := Row{Name: hotHeadName, Title: "the areas you chose, in your order",
+		HotHead: true, Folded: s.folded[hotHeadName]}
+	// An entry beneath two of the main areas counts once in the head.
+	counted := map[string]bool{}
+	var rows []Row
 	place := 0
 	for _, name := range s.hotlist {
-		if r, ok := find(name); ok {
-			place++
-			r.Hot = place
-			if !hides(r) {
-				pinned = append(pinned, r)
+		k := slices.IndexFunc(all, func(r Row) bool { return r.Name == name })
+		if k < 0 {
+			continue
+		}
+		place++
+		r := all[k]
+		if s.runsOnly && !s.listsRunning(s.items[r.Name]) {
+			continue
+		}
+		r.Depth, r.HotRow, r.Hot = 0, true, place
+		for _, e := range entriesForPerson(s.items, name) {
+			r.ForYou++
+			r.Stops = r.Stops || e.q.BlocksAll
+			if id := e.item.Name + " " + e.q.ID; !counted[id] {
+				counted[id] = true
+				head.ForYou++
+				head.Stops = head.Stops || e.q.BlocksAll
 			}
 		}
+		r.News = NewsOf(s.items, name, s.looks).Any()
+		head.News = head.News || r.News
+		head.NameWidth = max(head.NameWidth, TextWidth(r.Name))
+		head.TailWidth = max(head.TailWidth, spansWidth(tailSpans(r)))
+		rows = append(rows, r)
 	}
-	strongest := 0
-	for _, rem := range reminders {
-		if r, ok := find(rem.Item); ok && !hides(r) {
-			r.Remind, r.Wait = rem.Level(s.remindAt), WaitText(s.remindAt.Sub(rem.Since))
-			strongest = max(strongest, r.Remind)
-			reminded = append(reminded, r)
-		}
-	}
-	if len(pinned) == 0 && len(reminded) == 0 {
+	if len(rows) == 0 {
 		return nil
 	}
-	head := Row{Name: hotHeadName, Title: "pinned rows, and conversations that wait on you",
-		HotHead: true, Folded: s.folded[hotHeadName], Pinned: len(pinned),
-		Reminded: len(reminded), Remind: strongest}
+	head.Pinned = len(rows)
 	if head.Folded {
 		return []Row{head}
 	}
-	out := append([]Row{head}, pinned...)
-	hidden := len(reminded) - MaxReminders
-	if hidden <= 0 {
-		return append(out, reminded...)
+	for k := range rows {
+		rows[k].NameWidth, rows[k].TailWidth = head.NameWidth, head.TailWidth
 	}
-	if !s.remindOpen {
-		reminded = reminded[:MaxReminders]
-	}
-	out = append(out, reminded...)
-	return append(out, Row{Name: hotMoreName, More: true, Hidden: hidden, Folded: !s.remindOpen,
-		Title: "Enter or Space shows every reminder, or only the first three"})
+	return append([]Row{head}, rows...)
 }
 
 // hotPlace is where the hotlist's section goes among the rows of the
@@ -240,7 +193,7 @@ func (s *Sidebar) moveSection(down bool) Action {
 				return HotlistChanged
 			}
 		}
-		s.notice = "the hotlist is already at the end"
+		s.notice = "the main areas are already at the end"
 		return None
 	}
 	var above []string
@@ -250,7 +203,7 @@ func (s *Sidebar) moveSection(down bool) Action {
 		}
 	}
 	if len(above) == 0 {
-		s.notice = "the hotlist is already at the top"
+		s.notice = "the main areas are already at the top"
 		return None
 	}
 	s.hotAfter = ""
@@ -261,34 +214,18 @@ func (s *Sidebar) moveSection(down bool) Action {
 	return HotlistChanged
 }
 
-// toggleReminders shows every reminder, or only the first MaxReminders.
-func (s *Sidebar) toggleReminders() {
-	s.remindOpen = !s.remindOpen
-	s.rebuild()
-}
-
-// closeReminders shows only the first MaxReminders reminders again once
-// the cursor has left the reminders' rows and their "+N more" row.
-func (s *Sidebar) closeReminders() {
-	row := s.Current()
-	if s.remindOpen && !row.More && !(row.HotRow && row.Remind > 0) {
-		s.remindOpen = false
-		s.rebuild()
-	}
-}
-
-// hotCount returns how many pinned rows of the hotlist are drawn.
+// hotCount returns how many main areas are drawn.
 func (s *Sidebar) hotCount() int {
 	n := 0
 	for _, r := range s.rows {
-		if r.HotRow && r.Hot > 0 {
+		if r.HotRow {
 			n++
 		}
 	}
 	return n
 }
 
-// hotRowAt returns the index of pinned row n, or -1.
+// hotRowAt returns the index of main area n, or -1.
 func (s *Sidebar) hotRowAt(n int) int {
 	for k, r := range s.rows {
 		if r.HotRow && r.Hot == n {
@@ -298,56 +235,26 @@ func (s *Sidebar) hotRowAt(n int) int {
 	return -1
 }
 
-// sectionRow returns the index of the hotlist's own row or of its "+N
-// more" row, by name, or -1 when it is not drawn.
-func (s *Sidebar) sectionRow(name string) int {
-	for k, r := range s.rows {
-		if r.Name == name && (r.HotHead || r.More) {
-			return k
-		}
-	}
-	return -1
-}
-
-// dismissReminder asks the caller to dismiss the reminder of the row
-// under the cursor.
-func (s *Sidebar) dismissReminder() Action {
-	row := s.Current()
-	if row.Remind == 0 || row.HotHead {
-		s.notice = "d dismisses a reminder (" + RemindMark + "); this row has none"
-		return None
-	}
-	s.dismiss, _, _ = strings.Cut(row.Name, " ")
-	return Dismiss
-}
-
-// DismissRequest returns the item whose reminder d asks to dismiss.
-func (s *Sidebar) DismissRequest() string {
-	item := s.dismiss
-	s.dismiss = ""
-	return item
-}
-
 // toggleHot adds the row under the cursor to the end of the hotlist, or
 // takes it off.
 func (s *Sidebar) toggleHot() Action {
 	row := s.Current()
 	switch {
 	case row.Desk:
-		s.notice = "the desk is always at the top; it is not added to the hotlist"
+		s.notice = "the desk is always at the top; it is not a main area"
 		return None
-	case row.HotHead || row.More:
-		s.notice = "* adds an item's row to the hotlist; this row is the hotlist's own"
+	case row.HotHead:
+		s.notice = "* makes an item a main area; this row is the section's own"
 		return None
 	case slices.Contains(s.hotlist, row.Name):
 		return s.removeHot(row.Name)
 	case len(s.hotlist) >= MaxHot:
-		s.notice = "the hotlist holds at most nine rows; take one off first"
+		s.notice = "there are at most nine main areas; take one off first"
 		return None
 	}
 	s.hotlist = append(s.hotlist, row.Name)
 	s.rebuild()
-	s.notice = fmt.Sprintf("%s is hotlist row %d", row.Name, len(s.hotlist))
+	s.notice = fmt.Sprintf("%s is main area %d", row.Name, len(s.hotlist))
 	return HotlistChanged
 }
 
@@ -359,15 +266,13 @@ func (s *Sidebar) removeHot(name string) Action {
 	onHot := row.HotRow && row.Name == name
 	s.hotlist = slices.DeleteFunc(s.hotlist, func(n string) bool { return n == name })
 	s.rebuild()
-	s.notice = name + " is off the hotlist"
+	s.notice = name + " is no longer a main area"
 	if !onHot {
 		return HotlistChanged
 	}
 	s.cursor, s.moved = 0, false
 	if n := s.hotCount(); n > 0 {
 		s.cursor = s.hotRowAt(min(row.Hot, n))
-	} else if k := s.sectionRow(hotHeadName); k >= 0 {
-		s.cursor = k
 	}
 	return HotlistChanged
 }
@@ -389,7 +294,7 @@ func (s *Sidebar) otherPlace() Action {
 		s.leave(rowKey(row))
 		return Show
 	}
-	s.notice = "this row is not in the hotlist; * adds it"
+	s.notice = "this row is not a main area; * adds it"
 	return None
 }
 
@@ -404,12 +309,12 @@ func (s *Sidebar) twinRow() int {
 	return s.rowKeyed(hotPrefix + row.Name)
 }
 
-// jumpHot moves the cursor to pinned row n of the hotlist, and unfolds
+// jumpHot moves the cursor to main area n, and unfolds
 // the hotlist's section when it is folded. When only the items that run are
 // listed and the row's item is not one, all are listed again.
 func (s *Sidebar) jumpHot(n int) Action {
 	if n > len(s.hotlist) {
-		s.notice = fmt.Sprintf("the hotlist has no row %d", n)
+		s.notice = fmt.Sprintf("there is no main area %d", n)
 		return None
 	}
 	if s.folded[hotHeadName] {
@@ -424,7 +329,7 @@ func (s *Sidebar) jumpHot(n int) Action {
 		k = s.hotRowAt(n)
 	}
 	if k < 0 {
-		s.notice = fmt.Sprintf("the hotlist has no row %d", n)
+		s.notice = fmt.Sprintf("there is no main area %d", n)
 		return None
 	}
 	s.cursor = k
@@ -447,16 +352,10 @@ func (s *Sidebar) reorder(down bool) Action {
 		return None
 	case row.HotHead:
 		return s.moveSection(down)
-	case row.More:
-		s.notice = "the \"more\" row stays below the reminders; [ and ] on the hotlist's row move the hotlist"
-		return None
-	case row.HotRow && row.Hot == 0:
-		s.notice = "reminders are in the order they have waited; * pins one"
-		return None
 	case row.HotRow:
 		next := s.cursor + step
-		if next < 1 || next >= len(s.rows) || !s.rows[next].HotRow || s.rows[next].Hot == 0 {
-			s.notice = "already at the " + map[bool]string{true: "end", false: "start"}[down] + " of the hotlist"
+		if next < 1 || next >= len(s.rows) || !s.rows[next].HotRow {
+			s.notice = "already at the " + map[bool]string{true: "end", false: "start"}[down] + " of the main areas"
 			return None
 		}
 		i, j := slices.Index(s.hotlist, row.Name), slices.Index(s.hotlist, s.rows[next].Name)

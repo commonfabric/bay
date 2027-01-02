@@ -21,17 +21,6 @@ var ageMarks = []string{"▁", "▃", "▅", "▇"}
 type Touch struct {
 	Person time.Time `json:"person"` // the person last typed a prompt
 	Agent  time.Time `json:"agent"`  // an agent last worked, in a turn of at least activity.MinTurn
-	// Typed is the last prompt the person was seen to type: one sent while
-	// keys were pressed in the bay's window, or chosen in the agent's own
-	// input box. A prompt nobody watched being sent is not counted.
-	Typed time.Time `json:"typed"`
-	// Waits is the last end of an agent's turn in one of the bay's
-	// transcripts that the person typed in, when it came after the
-	// person's last prompt in that transcript.
-	Waits time.Time `json:"waits"`
-	// Unasked is the last end of an agent's turn in one of the bay's
-	// transcripts that has no prompt of the person's at all.
-	Unasked time.Time `json:"unasked"`
 }
 
 // Age is how long an open goal in front has gone untouched.
@@ -82,7 +71,6 @@ type Events struct {
 	released map[string]time.Time // when a hold of each item was last released
 	fronted  map[string]time.Time // when each item was last moved to front, except in bulk
 	created  map[string]time.Time // when each item was created, except in bulk
-	madeIn   map[string]string    // the bay, as dock/bay, whose session created each item, when docket recorded it
 }
 
 // bulk is how many items created, or given a level, in one minute are a
@@ -92,7 +80,7 @@ const bulk = 6
 // LoadEvents reads docket's log. A log that cannot be read has no events.
 func LoadEvents(stateDir string) Events {
 	e := Events{closed: map[string]time.Time{}, released: map[string]time.Time{},
-		fronted: map[string]time.Time{}, created: map[string]time.Time{}, madeIn: map[string]string{}}
+		fronted: map[string]time.Time{}, created: map[string]time.Time{}}
 	f, err := os.Open(filepath.Join(stateDir, "log.jsonl"))
 	if err != nil {
 		return e
@@ -116,7 +104,6 @@ func LoadEvents(stateDir string) Events {
 			Event string `json:"event"`
 			Name  string `json:"name"`
 			Now   string `json:"now"`
-			Bay   string `json:"bay"`
 			// Paused is set on the release of a hold that paused the age.
 			Paused bool `json:"paused"`
 		}
@@ -137,9 +124,6 @@ func LoadEvents(stateDir string) Events {
 			e.fronted[l.Name] = at
 		case "created":
 			add("created", l.Name, at)
-			if l.Bay != "" {
-				e.madeIn[l.Name] = l.Bay
-			}
 		}
 	}
 	for _, made := range minutes {
@@ -168,6 +152,18 @@ func later(a, b time.Time) time.Time {
 		return b
 	}
 	return a
+}
+
+// WaitText says a wait in short: minutes under an hour, hours under two
+// days, and days after that.
+func WaitText(wait time.Duration) string {
+	switch {
+	case wait < time.Hour:
+		return fmt.Sprintf("%dm", int(wait/time.Minute))
+	case wait < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(wait/time.Hour))
+	}
+	return fmt.Sprintf("%dd", int(wait/(24*time.Hour)))
 }
 
 // Ages works out the age of every open goal in front that is not paused.

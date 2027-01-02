@@ -54,14 +54,14 @@ type Row struct {
 	Closed    bool     // the item is closed and nothing of it is left
 	Note      string   // on a half-closed row, why the bay is left; on a closed row, when and how it closed
 	Left      string   // on an open item, why its emptied bay could not be closed
-	HotRow    bool     // the row is a copy in the hotlist, pinned or a reminder's, not the one in its area
+	HotRow    bool     // the row is a main area's in the hotlist, not the one in its area
 	HotHead   bool     // the hotlist's own row
-	Pinned    int      // on the hotlist's own row, how many rows are pinned
-	Reminded  int      // on the hotlist's own row, how many reminders it holds
-	Remind    int      // the level of the item's reminder, 1 to 3; 0 when it has none. On the hotlist's own row, the strongest
-	Wait      string   // on a reminder's row, how long the conversation has waited, as 3h
-	More      bool     // the row below the reminders that shows them all, or only the first MaxReminders
-	Hidden    int      // on the "+N more" row, how many reminders are past the first MaxReminders
+	Pinned    int      // on the hotlist's own row, how many main areas are drawn
+	ForYou    int      // on the hotlist's rows: the entries that wait for the person, as entriesForPerson lists them
+	Stops     bool     // on the hotlist's rows: one of those entries stops all work on its item
+	News      bool     // on the hotlist's rows: something changed since the person last looked
+	NameWidth int      // on a main area's row: the columns of the longest name among them
+	TailWidth int      // on a main area's row: the most columns that what follows a name takes
 	Load      AreaLoad // on an area: its front goals, ideas and paused items, and how many are due for review
 	Round     string   // set on a headless round's row: its number, such as r12
 	BayRow    string   // on a headless round's row: the row that shows its bay's window, or empty when none does
@@ -105,10 +105,8 @@ type Sidebar struct {
 	rootOrder   []string          // the order of the items at the top of the tree
 	hotlist     []string          // the names of the rows in the hotlist, in order
 	hotAfter    string            // the item at the top of the tree that the hotlist's section follows; "" when it comes first
-	reminders   []Reminder        // the conversations that wait on the person, the longest wait first
-	remindAt    time.Time         // the time the waits of the reminders are measured at
-	remindOpen  bool              // every reminder is listed, not only the first MaxReminders
-	dismiss     string            // the item whose reminder d asks to dismiss
+	looks       Looks             // when the person last looked at each item
+	mainWindow  string            // the key (rowKey) of the main area whose window is shown in place of its page; else ""
 	sibling     SiblingMove
 	folded      map[string]bool
 	pressed     string          // the key (rowKey) of the row the last mouse press was on; "" when it was on none
@@ -307,7 +305,7 @@ func (s *Sidebar) mark(pending, key string) Action {
 		}
 		return s.jump("''", strings.TrimPrefix(s.back, hotPrefix))
 	case (pending == "m" || pending == "M") && (digitKey(key) > 0 || key == "0"):
-		s.notice = "a digit is a place in the hotlist, not a mark; * adds or removes this row"
+		s.notice = "a digit is a place among the main areas, not a mark; * adds or removes this row"
 		return None
 	case pending == "'" && digitKey(key) > 0:
 		from := rowKey(s.Current())
@@ -642,15 +640,8 @@ func (s *Sidebar) rebuild() {
 			place[r.Name] = r.Hot
 		}
 	}
-	remind := map[string]Reminder{}
-	for _, r := range s.shownReminders() {
-		remind[r.Item] = r
-	}
 	for k := range tree {
 		tree[k].Hot = place[tree[k].Name]
-		if r, ok := remind[tree[k].Name]; ok {
-			tree[k].Remind, tree[k].Wait = r.Level(s.remindAt), WaitText(s.remindAt.Sub(r.Since))
-		}
 	}
 	rows = append(rows, s.reviewRows(root, root.BayRefs(), 0)...)
 	split := s.hotPlace(tree)
@@ -691,7 +682,7 @@ func (s *Sidebar) rebuild() {
 // the levels and the folds show them.
 func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 	facts := s.Facts()
-	loads := AreaLoads(s.items, facts, s.remindAt)
+	loads := AreaLoads(s.items, facts, s.clock())
 	var walk func(parent string, depth int, inArea bool) ([]Row, Tally)
 	walk = func(parent string, depth int, inArea bool) ([]Row, Tally) {
 		var out []Row
@@ -889,16 +880,19 @@ func (s *Sidebar) did(action Action) Action {
 	if s.treeFrom != "" && !s.Current().Desk {
 		s.treeFrom = ""
 	}
-	s.closeReminders()
+	// A main area opens on its status page again once the cursor has left it.
+	if s.mainWindow != "" && rowKey(s.Current()) != s.mainWindow {
+		s.mainWindow = ""
+	}
 	// An item that no longer runs leaves the list once the cursor has left it.
 	if s.lingers != "" {
 		if name, _, _ := strings.Cut(s.Current().Name, " "); name != s.lingers {
 			s.rebuild()
 		}
 	}
-	// The hotlist's own row and its "+N more" row have nothing to show:
-	// the right side stays as it is.
-	if row := s.Current(); (action == Show || action == ShowAndFocus) && (row.HotHead || row.More) {
+	// The hotlist's own row has nothing to show: the right side stays
+	// as it is.
+	if row := s.Current(); (action == Show || action == ShowAndFocus) && row.HotHead {
 		return None
 	}
 	// The person chose the cursor's row, so the cursor stays on it.
@@ -921,13 +915,13 @@ func (s *Sidebar) Showed() {
 
 // ShowsOther returns the name of the row the right side shows when that is
 // not the row the cursor is on, and "" when the two agree. The hotlist's
-// own row and its "+N more" row show nothing of their own, so the right
-// side does not disagree with them.
+// own row shows nothing of its own, so the right side does not disagree
+// with it.
 func (s *Sidebar) ShowsOther() string {
 	if s.showing == "" || len(s.rows) == 0 {
 		return ""
 	}
-	if row := s.Current(); row.HotHead || row.More || s.Shown().Name == s.showing {
+	if row := s.Current(); row.HotHead || s.Shown().Name == s.showing {
 		return ""
 	}
 	return s.showing
@@ -1055,9 +1049,6 @@ const (
 	// CarryOn asks the caller to carry on the session that CarryOnRequest
 	// names under another login.
 	CarryOn
-	// Dismiss asks the caller to dismiss the reminder of the item that
-	// DismissRequest names.
-	Dismiss
 )
 
 // SiblingMove is a move of an item to just before or just after a sibling.
@@ -1411,21 +1402,17 @@ func (s *Sidebar) key(key string) Action {
 	if s.searching && sent == "" {
 		return s.typeSearch(key)
 	}
-	if row := s.Current(); row.HotHead || row.More {
+	if row := s.Current(); row.HotHead {
 		switch key {
 		case "enter", " ":
-			if row.More {
-				s.toggleReminders()
-			} else {
-				s.toggleFold()
-			}
+			s.toggleFold()
 			return None
 		case "x", "S", "C", ">", "<", "R", "N", "m", "o", "s":
-			s.notice = "this row is the hotlist's own; it has no item"
+			s.notice = "this row is the section's own; it has no item"
 			return None
 		}
 	}
-	if s.Current().Round != "" && slices.Contains([]string{" ", "x", "S", "C", ">", "<", "R", "N", "m", "*", "d", "o", "[", "]", "s"}, key) {
+	if s.Current().Round != "" && slices.Contains([]string{" ", "x", "S", "C", ">", "<", "R", "N", "m", "*", "o", "[", "]", "s"}, key) {
 		s.notice = roundRowNotice
 		return None
 	}
@@ -1538,8 +1525,6 @@ func (s *Sidebar) key(key string) Action {
 		s.pending = key
 	case "*":
 		return s.toggleHot()
-	case "d":
-		return s.dismissReminder()
 	case "o":
 		return s.otherPlace()
 	case "[", "]":
@@ -2012,16 +1997,16 @@ func (s *Sidebar) stepSibling(dir int) Action {
 	}
 	// The rows inside the hotlist are siblings of each other. The
 	// hotlist's own row is a sibling of the rows at the top of the tree.
-	inner := row.HotRow || row.More
+	inner := row.HotRow
 	for k := s.cursor + dir; k >= 0 && k < len(s.rows); k += dir {
 		r := s.rows[k]
 		if !r.selectable() {
 			continue
 		}
-		if r.Desk || r.Depth < row.Depth || (inner && !(r.HotRow || r.More)) {
+		if r.Desk || r.Depth < row.Depth || (inner && !r.HotRow) {
 			break
 		}
-		if !inner && (r.HotRow || r.More) {
+		if !inner && r.HotRow {
 			continue
 		}
 		if r.Depth == row.Depth && r.ofItem() {
@@ -2033,13 +2018,13 @@ func (s *Sidebar) stepSibling(dir int) Action {
 	return None
 }
 
-// parentLabel says what the row under the cursor is under: "in the
-// hotlist", "under" and the name of the nearest row above it that is less
+// parentLabel says what the row under the cursor is under: "among the main
+// areas", "under" and the name of the nearest row above it that is less
 // deep, or "at the top level".
 func (s *Sidebar) parentLabel() string {
 	row := s.rows[s.cursor]
-	if row.HotRow || row.More {
-		return "in the hotlist"
+	if row.HotRow {
+		return "among the main areas"
 	}
 	for k := s.cursor - 1; k >= 0; k-- {
 		r := s.rows[k]
@@ -2161,8 +2146,7 @@ func (s *Sidebar) Click(line, column int) Action { return s.did(s.click(line, co
 // DoubleClick applies the second press of a double click, after Click
 // applied the first. It acts on the row of the first press, which can have
 // moved to another line since. On the name of an area or of the hotlist's
-// own row it folds or unfolds the row, and on the hotlist's "+N more" row
-// it lists every reminder, or only the first ones. On the mark before a
+// own row it folds or unfolds the row. On the mark before a
 // name the first press has folded or unfolded the row, and the second does
 // nothing. Elsewhere it is a further click.
 func (s *Sidebar) DoubleClick(line, column int) Action {
@@ -2206,10 +2190,7 @@ func (s *Sidebar) doubleClick(line, column int) Action {
 		return None
 	}
 	s.cursor = k
-	switch row := s.rows[k]; {
-	case row.More:
-		s.toggleReminders()
-	case row.foldable():
+	if s.rows[k].foldable() {
 		s.foldInPlace(k)
 	}
 	return Show
@@ -2384,14 +2365,21 @@ func (s *Sidebar) RenderLines(width, height int) ([]Line, int) {
 // highlighted. The row's marks are at its end, and the rest of the row is
 // shortened to leave room for them.
 func (s *Sidebar) rowLine(row Row, width int) []Span {
-	spans := rowSpans(row)
+	spans, marks := rowSpans(row), s.marksOf(row.Name)
 	if !row.selectable() {
 		return clipSpans(spans, width)
+	}
+	if row.HotRow {
+		room := width
+		if marks != "" {
+			room -= TextWidth(marks) + 1
+		}
+		spans = mainSpans(row, room)
 	}
 	if row.Round == "" {
 		spans = highlight(spans, s.found())
 	}
-	if marks := s.marksOf(row.Name); marks != "" {
+	if marks != "" {
 		spans = append(clipSpans(spans, width-TextWidth(marks)-1), Span{" " + marks, "key"})
 	}
 	return clipSpans(spans, width)
@@ -2655,39 +2643,29 @@ func (s *Sidebar) marksOf(name string) string {
 	return strings.Join(marks, "")
 }
 
-// rowSpans draws one row. A row of the hotlist starts with its number; a
-// row in an area that is in the hotlist ends with it.
+// rowSpans draws one row. A main area's row starts with its number; the row
+// of a main area in the tree ends with it.
 func rowSpans(r Row) []Span {
 	switch {
 	case r.HotHead:
 		return headSpans(r)
-	case r.More:
-		if r.Folded {
-			return []Span{{fmt.Sprintf("  +%d more", r.Hidden), "dim"}}
-		}
-		return []Span{{"  only the first " + fmt.Sprint(MaxReminders), "dim"}}
-	}
-	spans := baseSpans(r)
-	switch {
-	case r.HotRow && r.Hot > 0:
-		return append([]Span{{fmt.Sprint(r.Hot) + " ", "key"}}, spans...)
 	case r.HotRow:
-		return append([]Span{{"  ", ""}}, spans...)
+		return mainSpans(r, 0)
 	case r.Hot > 0:
-		return append(spans, Span{fmt.Sprintf(" *%d", r.Hot), "key"})
+		return append(baseSpans(r), Span{fmt.Sprintf(" *%d", r.Hot), "key"})
 	}
-	return spans
+	return baseSpans(r)
 }
 
-// headSpans draws the hotlist's own row. Folded, it says how many rows
-// are pinned and how many reminders it holds.
+// headSpans draws the hotlist's own row. Folded, it says how many main
+// areas it hides and what their rows show together.
 func headSpans(r Row) []Span {
 	if !r.Folded {
-		return []Span{{FoldOpen + " hotlist", "area"}}
+		return []Span{{FoldOpen + " main areas", "area"}}
 	}
-	spans := []Span{{FoldFolded + " hotlist", "area"}, {fmt.Sprintf(" (%d)", r.Pinned), "dim"}}
-	if r.Reminded > 0 {
-		spans = append(spans, Span{fmt.Sprintf(" %s%d", RemindMark, r.Reminded), RemindStyle(r.Remind)})
+	spans := []Span{{FoldFolded + " main areas", "area"}, {fmt.Sprintf(" (%d)", r.Pinned), "dim"}}
+	if tail := tailSpans(r); len(tail) > 0 {
+		spans = append(append(spans, Span{" ", ""}), tail...)
 	}
 	return spans
 }
@@ -2725,7 +2703,6 @@ func baseSpans(r Row) []Span {
 	if r.Decisions > 0 {
 		marks = append(marks, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
 	}
-	marks = append(marks, remindSpans(r)...)
 	switch {
 	case r.Age > 0:
 		mark, style := AgeMark(r.Age)
@@ -2745,12 +2722,8 @@ func baseSpans(r Row) []Span {
 		if r.Folded {
 			fold = FoldFolded
 		}
-		if r.HotRow {
-			// A pinned area folds only in the tree.
-			fold = " "
-		}
 		if r.Closed {
-			return append(append([]Span{{indent + fold + " " + r.Name, "closed"}}, remindSpans(r)...), closedTail(r)...)
+			return append([]Span{{indent + fold + " " + r.Name, "closed"}}, closedTail(r)...)
 		}
 		if r.Half {
 			spans := []Span{{indent + fold + " " + r.Name, "closed"}}
@@ -2772,7 +2745,7 @@ func baseSpans(r Row) []Span {
 	case r.Half:
 		return append(halfSpans(r, indent), marks...)
 	case r.Closed:
-		return append(append([]Span{{indent, ""}, {ClosedMark + " ", "dim"}, {r.Name, "closed"}}, remindSpans(r)...), closedTail(r)...)
+		return append([]Span{{indent, ""}, {ClosedMark + " ", "dim"}, {r.Name, "closed"}}, closedTail(r)...)
 	}
 	symbol, style := r.Mark.Symbol()
 	spans := append([]Span{{indent, ""}, {symbol, style}, {" " + r.Name, ""}}, marks...)
@@ -2840,15 +2813,6 @@ func halfSpans(r Row, indent string) []Span {
 	return []Span{{indent, ""}, mark, {" " + r.Name, "closed"}, {"  " + r.Note, "dim"}}
 }
 
-// remindSpans draws the row's reminder, ↺ and how long the conversation
-// has waited, when it has one.
-func remindSpans(r Row) []Span {
-	if r.Remind == 0 {
-		return nil
-	}
-	return []Span{{" " + RemindMark + r.Wait, RemindStyle(r.Remind)}}
-}
-
 // closedTail draws when and how a closed row's item was closed.
 func closedTail(r Row) []Span {
 	spans := []Span{{"  " + r.Note, "dim"}}
@@ -2903,9 +2867,10 @@ func OtherLegend() []Line {
 		entry(Span{"▇", "oldest"}, "2, 4, 8 or 16 weekdays with no work on it"),
 		entry(Span{"⌄ area ▅3", "age"}, "on the desk or a folded area: three items"),
 		entry(Span{"", ""}, "show an age, and the oldest is this old"),
-		entry(Span{RemindMark + "3h", "remind1"}, "a conversation has waited 3 hours on you"),
-		entry(Span{RemindMark + "2d", "remind3"}, "the same, stronger after 4 hours and a day"),
-		entry(Span{"› hotlist (2) " + RemindMark + "3", "area"}, "the hotlist folded: 2 pinned, 3 reminders"),
+		entry(Span{"1 area 3!", "waiting"}, "main area 1: three entries wait for you;"),
+		entry(Span{"", ""}, "with !, one stops all work on its item"),
+		entry(Span{"1 area " + ChangedMark, "changed"}, "it changed since you last looked at it"),
+		entry(Span{"› main areas (2)", "area"}, "the two main areas, folded"),
 		entry(Span{"(paused)", "dim"}, "the item's level, when it is not front"),
 		entry(Span{"⌄ area 9/7", "blocking"}, "nine front goals, over the limit of seven"),
 		entry(Span{"⌄ area " + LandMark + "2", "question"}, "two built, waiting for the area to land them"),
@@ -2934,11 +2899,11 @@ func OtherLegend() []Line {
 		entry(Span{"", ""}, "session or round are shown; see w"),
 		entry(Span{"match", "match"}, "text the search found"),
 		entry(Span{"'a", "key"}, "a mark on the row; type 'a to go to it"),
-		entry(Span{"*2", "key"}, "row 2 of the hotlist; type 2 to go to it"),
+		entry(Span{"*2", "key"}, "main area 2; type 2 to go to it"),
 		entry(Span{"shaded row", "shown"}, "the row the right side shows, when the"),
 		entry(Span{"", ""}, "cursor is on another row of the same item"),
 		entry(Span{"dim shaded row", "twin"}, "the row o goes to: the cursor's row in the"),
-		entry(Span{"", ""}, "hotlist, or in its area"),
+		entry(Span{"", ""}, "main areas, or in its area"),
 	}
 }
 

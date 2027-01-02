@@ -192,7 +192,7 @@ func TestARoundRowIsShownAndHasNoItemKeys(t *testing.T) {
 	if a := s.Key("enter"); a != ShowAndFocus {
 		t.Errorf("enter: action %v", a)
 	}
-	for _, key := range strings.Split("x S C > < R N m * d o [ ] s", " ") {
+	for _, key := range strings.Split("x S C > < R N m * o [ ] s", " ") {
 		if row, a, notice := press(s, key); row != "restart r4" || a != None || notice != roundRowNotice {
 			t.Errorf("%q: on %q, action %v, notice %q", key, row, a, notice)
 		}

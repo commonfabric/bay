@@ -129,7 +129,7 @@ func halfClosedPage(t *testing.T) (page func(looks *bayLooks, closing bool) stri
 	}
 	return func(looks *bayLooks, closing bool) string {
 		t.Helper()
-		p, err := statusPage(state, "job", 100, closing, looks)
+		p, err := statusPage(state, "job", 100, closing, looks, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
