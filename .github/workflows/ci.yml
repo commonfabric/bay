@@ -81,3 +81,6 @@ jobs:
         # pure cost; the production code paths are already covered
         # under -race in the main `test` job above.
         run: go test -tags=integration ./internal/tmux/ ./internal/detach/ ./internal/cleanup/ ./internal/cli/ -run TestIntegration_
+
+      - name: Smoke test
+        run: ./scripts/smoke-test.sh

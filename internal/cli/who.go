@@ -331,7 +331,11 @@ func runWho(eng *engine.Engine, sys occupant.System, target string) (*whoResult,
 			res.Pane = surf.Tmux.PaneID
 		}
 	}
+	stopped := bay.StoppedLead != nil && bay.Item != "" && (surf == nil || surf == bay.StoppedPane())
 	switch {
+	case stopped && proc == nil:
+		res.Reason = fmt.Sprintf("bay stopped the session of %[1]s, which had nothing to do; bay docket tell --from agent %[1]s \"<message>\" starts it and gives it the message", bay.Item)
+		return res, nil
 	case surf == nil:
 		res.Reason = "no surface in this bay is running Claude"
 		return res, nil

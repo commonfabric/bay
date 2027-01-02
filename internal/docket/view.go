@@ -258,7 +258,7 @@ func (v *View) SetHeader(h Header) error {
 	if text == strings.TrimSuffix(drawn, "\n") {
 		return nil
 	}
-	_, err = v.Tmux("set-option", "-t", itemTarget, headerOption, text)
+	_, err = v.Tmux(tmux.CommandLine([]string{"set-option", "-t", itemTarget, headerOption, text})...)
 	return err
 }
 
@@ -713,7 +713,7 @@ func headerClick(list string) string {
 
 // setBayDir records the folder of the bay shown on the right, or clears
 // it when the right side shows no bay.
-func (v *View) setBayDir(dir string) { _, _ = v.Tmux(joinCommands([][]string{bayDirCommand(dir)})...) }
+func (v *View) setBayDir(dir string) { _, _ = v.Tmux(tmux.CommandLine(bayDirCommand(dir))...) }
 
 // bayDirCommand is the tmux command of setBayDir.
 func bayDirCommand(dir string) []string {

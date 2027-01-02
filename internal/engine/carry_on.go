@@ -199,7 +199,7 @@ func (e *Engine) beginCarryOn(opts CarryOnOptions) (*carrying, *CarryOnResult, e
 		carry:    c,
 		lead:     s.Lead,
 
-		background: opts.automatic,
+		Background: opts.automatic,
 	}); err != nil {
 		undo()
 		return nil, nil, err

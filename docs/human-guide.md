@@ -593,7 +593,9 @@ If a bay's last pane disappears — via tmux-native kill
 `--force`) — bay schedules the bay for auto-close after a
 60-second grace window. You can rescue it during that window by
 adding a surface back (`bay sf new --bay <id>`); the pending close
-cancels. If you don't act, bay runs `bay close` with the normal
+cancels. A pane that ends by itself does not schedule the close while bay has
+stopped the bay's area session, because that session starts there again; see
+`bay docket unattended`. `bay close` closes such a bay. If you don't act, bay runs `bay close` with the normal
 safety gates: clean bays whose commits are pushed or already
 landed on the default branch get cleaned up; dirty bays or
 bays with unlanded commits stay in place, and so do bays with files
@@ -1200,6 +1202,17 @@ runs; see `bay docket unattended` in the command reference. To turn it off:
 attend = false   # default: true
 ```
 
+### Sessions of areas that have nothing to do
+
+The monitor stops the session of an area 30 minutes after its last turn when
+it has nothing to do, and a message or a report to the area starts it again;
+see `bay docket unattended` in the command reference. To turn it off:
+
+```toml
+[docket]
+stop_leads = false   # default: true
+```
+
 ### Model profiles
 
 A profile is an agent that `extends` a base agent — the same client
@@ -1582,6 +1595,10 @@ loom:b100:agent   idle    ~/.claude   b100-05  2.1.329  uds:/tmp/cc-socks/7249.s
 
 `*` marks your own surface.
 
+An area's session is not there while bay has it stopped, and `SendMessage` does
+not start it. `bay who` then says so. Agents reach an area's session with
+`bay docket tell`, which starts it when needed.
+
 Agents use the `address` as `SendMessage`'s `to`. `bay agent-guide`
 gives them the full procedure. `uds:` addressing is not part of Claude
 Code's documented interface. It was tested on Claude Code 2.1.329 and
@@ -1775,18 +1792,30 @@ bay shell [name] --window       # shell in new window
 bay shell --bay home            # shell in dock checkout
 bay agent [type]                # agent as split pane
 bay agent --window              # agent in new window
+bay agent --with-item           # agent that reads the bay's docket item
 bay agent codex --bay home      # agent in dock checkout
 bay agent claude --account <a>  # agent under a login from [accounts]
 bay edit [id]                   # open bay in editor (default)
 bay edit --bay home             # edit dock checkout
 bay edit --editor vim           # use a specific editor this time
 bay edit --window               # editor in new window
+bay edit --item                 # one editor on all worktrees of the bay's docket item
 bay edit --dock                 # dock editor (all bays)
 bay home                        # focus/create dock checkout shell
 bay restore                     # alias for bay surface restore (undo-close)
 bay restore --bay <id>          # open a closed bay again, with the files saved when it closed
 bay rename [id] <new-name>      # rename bay (defaults to current)
 ```
+
+With `--with-item`, which `Option+a` uses, the agent is told to read the
+bay's docket item, and it is the item's usual agent when its area names one.
+It is the item's lead, and carries the work on, when the bay is the item's own
+and no agent runs there. Otherwise it is a helper: it reads the record, and
+waits for an instruction. In a bay without an item the agent is blank. For a
+closed item, the command says how to reopen it.
+
+`bay setup` offers to change these two keys in a tmux config that has their
+earlier commands.
 
 ### Headless round commands
 
@@ -2538,7 +2567,8 @@ program, its login, the computer it runs on, its state, and how long it has
 had that state. The state is what Claude says of its session: `busy`, `idle`,
 `waiting` for a person, or `shell`, which is idle while a command it started
 runs. Codex and Antigravity do not say it, so their state is `running`, with
-no time. What has no item comes last. `--json` prints an array.
+no time. What has no item comes last. `--json` prints an array. In the docket
+view, `w` in the list shows only the items with one of these.
 
 `bay docket unattended` lists the front items that nobody moves next, and how
 long nothing has happened on each. An item is not listed while an agent works
@@ -2559,11 +2589,38 @@ lets it, a Claude login is known to be less than 90% used, and fewer than 3
 of the sessions that it started in the last 4 hours still run. Until then the
 items of that area are not reported, and a later look tries again. Once the
 area has waited for 4 hours, its items are reported and no session is
-started. An area whose session bay cannot look up, for example because two
+started for them then. An area whose session bay cannot look up, for example because two
 sessions run in its bay, waits in the same way. An area that was set to
 `docket set <area> --start-on-report off` gets the reports, and no session is
 started for it. `attend = false` in the `[docket]` section of the config turns
 the reports off.
+
+Each look also stops the session of an area that has had nothing to do for 30
+minutes. Its pane stays open with a shell. A message to the area starts the
+session again at once. The monitor starts it, within about ten minutes, for a
+report to the area, an answer from you, or another change that `docket follow`
+would have told it. An area with `--start-on-report off` is not started for a
+report. For these it waits until the machine has room and a login has quota,
+and it gives up after three starts that failed; a message still starts the
+session. These starts do not count towards the 3 sessions above. The session starts in the same pane, with the same conversation
+within an hour of its last turn, and from the area's record after that. When
+something runs in that pane's shell, or the pane was closed, the session starts
+in a new pane, and you go on typing where you were. If you start Claude in
+that pane yourself, it is the area's session from then on, and bay does not
+tell it what came in before; `docket show <area>` and
+`docket reports <area>` do.
+
+A session goes on while a terminal shows its window, also on the right side of
+the docket view, while text waits in its input box, while it shows a question, while it is stopped at a usage limit, and while a command it
+started, other than `docket follow`, or a headless round in its bay runs. It
+also goes on when an agent that it started inside itself wrote something in the last 30 minutes. A timer inside the
+session, such as a scheduled wake-up, does not keep it running and is lost.
+Only the session in the pane named `agent` is stopped.
+With a tmux too old to say whether a program takes pasted text, such as 3.4,
+bay cannot tell whether text waits in the input box, and stops no session.
+`docket set <area> --keep-running on` keeps the session of an area running.
+The desk's session is never stopped. `stop_leads = false` in the `[docket]`
+section of the config turns this off.
 
 Each look also runs `docket end-holds`, which ends the holds whose date has
 come, also when the reports are off. What fails or waits is written to
@@ -2631,7 +2688,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the right side shows its tab |
 | `i` | Open the line that makes an item, as `Option+c` does |
 | `C` | Carry on a session that is out of quota under another login, as `bay sf carry-on` does: a copy of its conversation opens in a new pane beside it, where Claude asks you to confirm. It takes the first such session in the item's bays. Press it again for the next |
-| `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, each an item or an area. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
+| `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, each an item or an area. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show; only `w` hides some. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that pinned row of the hotlist, and unfold the hotlist when it is folded. Numbers are positions, so they close up when a row leaves |
 | `d` | On a row with a reminder (`↺`), in the hotlist or in the tree, dismiss the reminder. It comes back when an agent's turn in the item's bay ends again. Dismissals are kept in `items/_root/reminders-dismissed.json` in docket's folder |
 | `Enter`, `Space` on the hotlist's rows | On the hotlist's own row, fold or unfold the hotlist. On its `+N more` row, list every reminder, or only the first three |
@@ -2640,6 +2697,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `m` then a letter | Mark the row under the cursor with that letter. The mark is drawn at the end of the row as `'a`. On the row that has the mark, `m` and the letter take it off. `m` and a digit is refused with a notice: only `*` changes the hotlist. Marks are kept when the view is closed. A mark is forgotten when its item is closed or deleted. When `docket rename` renames its item, the mark moves to the new name. The `?` screen lists the marks that are set, above its legend |
 | `'` then a letter | Go to the row with that mark. A row that is not in the list is brought in with the smallest change that does it: its areas are unfolded, its level is shown, the filter is cleared. `'` and a digit goes to that row of the hotlist, as the digit does. `''` goes back to the row the last jump left |
 | `a` | Show more levels: front, then front + paused + back, then every level, ideas and shelved too |
+| `w` | Show only the items with a running agent session or a headless round that runs or waits for its turn, with the areas they are in. `w` again shows all. The line at the foot shows `(running)`. The items are shown at every level and in folded areas too, and the hotlist holds only those of its rows that run. `bay docket running` prints the sessions and rounds. A session that starts or ends shows within half a minute. When what runs on the item under the cursor ends, the item stays in the list until the cursor leaves it. `F` and `/` look in what is listed. A jump to an item that is not listed, as with `'`, shows all again |
 | `s` | Switch the right side between each row's window and its status page. The choice stays as you move through the list. A row with no window always shows its status page |
 | `b` | Collapse the list to a narrow strip |
 | `=` | Give the list its first width again |
@@ -2804,8 +2862,8 @@ prefix required — just press the key combo directly.
 | Key | Action |
 |-----|--------|
 | `Option+s` / `Option+S` | Shell pane / shell window |
-| `Option+a` / `Option+A` | Agent pane / agent window |
-| `Option+e` / `Option+E` | Bay editor / dock editor |
+| `Option+a` / `Option+A` | Agent pane that reads the bay's docket item / blank agent pane |
+| `Option+e` / `Option+E` | Editor on the bay / on all worktrees of its docket item |
 | `Option+c` / `Option+C` | Create bay in current dock (Shift adds the dock's default agent). In the docket view, `Option+c` makes a docket item |
 
 ### Utility
@@ -2987,9 +3045,16 @@ bay edit                    # current bay (default)
 bay edit b1                 # specific bay
 bay edit --bay home         # dock checkout
 bay edit --editor vim       # use a specific editor this time
+bay edit --item             # all worktrees of the bay's docket item
 bay edit --dock             # dock editor (all bays)
 bay edit --window           # new window instead of split pane
 ```
+
+`bay edit --item`, which `Option+E` uses, opens one editor on the worktrees of
+every open bay of the docket item, in all docks. The item's own bay comes
+first. A bay without an item opens alone. `Option+E` used to open the dock
+editor; `bay setup` offers to change it in a tmux config that has the earlier
+command.
 
 **GUI editors** (Cursor, VS Code, Zed) launch and return — bay does
 not track the editor window. Running `bay edit` again focuses the

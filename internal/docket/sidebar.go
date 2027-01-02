@@ -160,6 +160,10 @@ type Sidebar struct {
 	ages       map[string]int                  // for each item that shows an age, its level
 	blocks     map[string]*manifest.CloseBlock // why bay could not close a bay, as dock/bay
 	closedToo  bool                            // items closed lately are listed
+	running    map[string]bool                 // the bays, as dock/bay, in which an agent session runs
+	ranOnly    bool                            // runsOnly when the rows were last made
+	runsOnly   bool                            // only the items with a running session or headless round are listed
+	lingers    string                          // the item of the cursor's row, which stays listed while runsOnly is set and nothing of it runs
 	now        func() time.Time                // the time, in a test
 	keep       bool                            // the close being asked about keeps the bays
 	ignored    []string                        // the open questions and trials it ignores
@@ -343,9 +347,10 @@ func (s *Sidebar) mark(pending, key string) Action {
 
 // jump moves the cursor to the row with the given name. When the row is
 // not in the list it changes as little as brings the row in: it unfolds
-// the areas above the row, then shows the row's level, then clears the
-// filter, then shows every level. A name with a bay after the item's goes to
-// the item's row, and makes the bay the tab the item shows.
+// the areas above the row, then lists all items again when only those that
+// run are listed, then shows the row's level, then clears the filter, then
+// shows every level. A name with a bay after the item's goes to the item's
+// row, and makes the bay the tab the item shows.
 func (s *Sidebar) jump(label, name string) Action {
 	from := rowKey(s.Current())
 	if name == DeskRow {
@@ -366,6 +371,12 @@ func (s *Sidebar) jump(label, name string) Action {
 				delete(s.folded, name)
 			}
 			delete(s.folded, itemName)
+		},
+		func() {
+			if s.runsOnly {
+				s.runsOnly = false
+				s.notice = allListedNotice
+			}
 		},
 		func() {
 			if rank := levelRank(item.Level); item.Kind != "area" && item.Status == "open" && rank > s.levels {
@@ -426,6 +437,34 @@ func (s *Sidebar) SetBusy(busy map[string]bool) bool {
 	s.busy = busy
 	s.rebuild()
 	return true
+}
+
+// allListedNotice says that the list no longer holds only the items that run.
+const allListedNotice = "all items are listed again"
+
+// SetRunning tells the list which bays, as dock/bay, have a running agent
+// session, and reports whether that changed anything.
+func (s *Sidebar) SetRunning(running map[string]bool) bool {
+	if maps.Equal(s.running, running) {
+		return false
+	}
+	s.running = running
+	s.rebuild()
+	return true
+}
+
+// runs reports whether an agent session or a headless round of the item
+// runs. A round that waits for its turn counts.
+func (s *Sidebar) runs(item Item) bool {
+	return slices.ContainsFunc(item.BayRefs(), func(ref string) bool {
+		return s.running[ref] || s.busy[ref] || slices.ContainsFunc(s.reviews[ref], func(l reviewLine) bool { return l.active })
+	})
+}
+
+// listsRunning reports whether an item is listed while only those that run
+// are.
+func (s *Sidebar) listsRunning(item Item) bool {
+	return item.Name == s.lingers || s.runs(item)
 }
 
 // SetPanes tells the list what is known about the agent panes of each
@@ -524,13 +563,17 @@ func (s *Sidebar) SetRootOrder(order []string) {
 // shown reports whether an item is listed: it is open and at one of the
 // levels shown. A filter keeps, of those, the items whose name, title or
 // bays contain it, and every item of an area whose name or title contains
-// it; inArea says the item is in such an area.
+// it; inArea says the item is in such an area. While only the items that
+// run are listed, they are listed at every level.
 func (s *Sidebar) shown(item Item, inArea bool) bool {
+	if s.runsOnly && !s.listsRunning(item) {
+		return false
+	}
 	if item.Status == "closed" {
 		// A half-closed item is listed whatever its level.
 		return s.listsClosed(item) && (s.filter == "" || inArea || s.matches(item))
 	}
-	if item.Status != "open" || levelRank(item.Level) > s.levels {
+	if item.Status != "open" || (levelRank(item.Level) > s.levels && !s.runsOnly) {
 		return false
 	}
 	return s.filter == "" || inArea || s.matches(item)
@@ -565,12 +608,21 @@ const (
 )
 
 // rebuild recomputes the rows. An area is shown when an item beneath it is
-// shown. A filter searches the levels shown and ignores folds.
+// shown. A filter searches the levels shown and ignores folds, and so does
+// the list of the items that run.
 func (s *Sidebar) rebuild() {
 	current := ""
 	if s.cursor < len(s.rows) {
 		current = renamedRowKey(rowKey(s.rows[s.cursor]), s.renames)
 	}
+	s.lingers = ""
+	if s.runsOnly && s.ranOnly {
+		s.lingers, _, _ = strings.Cut(strings.TrimPrefix(current, hotPrefix), " ")
+		if s.runs(s.items[s.lingers]) {
+			s.lingers = ""
+		}
+	}
+	s.ranOnly = s.runsOnly
 	hot := s.hotSection()
 	tree, tally := s.tree(true)
 	// The desk row stands for the root item: its own entries, the alerts
@@ -675,7 +727,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				if withReviews {
 					reviews = s.reviewRows(item, bays, depth)
 				}
-				row.Folded = s.folded[item.Name] && s.filter == ""
+				row.Folded = s.folded[item.Name] && s.filter == "" && !s.runsOnly
 				if row.Folded {
 					for _, r := range below {
 						if !r.Area && r.ofItem() {
@@ -838,6 +890,12 @@ func (s *Sidebar) did(action Action) Action {
 		s.treeFrom = ""
 	}
 	s.closeReminders()
+	// An item that no longer runs leaves the list once the cursor has left it.
+	if s.lingers != "" {
+		if name, _, _ := strings.Cut(s.Current().Name, " "); name != s.lingers {
+			s.rebuild()
+		}
+	}
 	// The hotlist's own row and its "+N more" row have nothing to show:
 	// the right side stays as it is.
 	if row := s.Current(); (action == Show || action == ShowAndFocus) && (row.HotHead || row.More) {
@@ -1422,7 +1480,22 @@ func (s *Sidebar) key(key string) Action {
 		return ShowAndFocus
 	case " ":
 		s.toggleFold()
+	case "w":
+		s.runsOnly = !s.runsOnly
+		s.rebuild()
+		switch {
+		case !s.runsOnly:
+			s.notice = allListedNotice
+		case !slices.ContainsFunc(s.rows, func(r Row) bool { return r.ofItem() && !r.Desk }):
+			s.notice = "no item has a running session or round; w lists all"
+		default:
+			s.notice = "only items with a running session or round are listed"
+		}
 	case "a":
+		if s.runsOnly {
+			s.notice = "items that run are listed at every level; w lists all"
+			return None
+		}
 		s.levels = (s.levels + 1) % len(levelNames)
 		s.rebuild()
 	case "u":
@@ -2418,7 +2491,7 @@ func (s *Sidebar) foot(width int) []Span {
 	} else {
 		add(4, keyHints("?", "help")...)
 	}
-	if tag := levelTags[s.levels]; tag != "" {
+	if tag := levelTags[s.levels]; tag != "" && !s.runsOnly {
 		add(3, Span{" " + tag, ""})
 	}
 	prompting := true
@@ -2447,6 +2520,9 @@ func (s *Sidebar) foot(width int) []Span {
 		prompt("/" + tailText(s.query, width-TextWidth("« /_")) + "_")
 	default:
 		prompting = false
+		if s.runsOnly {
+			add(2, Span{" (running)", ""})
+		}
 		if s.closedToo {
 			add(2, Span{" (closed)", ""})
 		}
@@ -2854,6 +2930,8 @@ func OtherLegend() []Line {
 		entry(Span{"", ""}, "finds two problems in docket's files"),
 		entry(Span{"(fb)", ""}, "at the foot: paused and back items are"),
 		entry(Span{"", ""}, "shown; (fbs): every level, ideas too"),
+		entry(Span{"(running)", ""}, "at the foot: only items with a running"),
+		entry(Span{"", ""}, "session or round are shown; see w"),
 		entry(Span{"match", "match"}, "text the search found"),
 		entry(Span{"'a", "key"}, "a mark on the row; type 'a to go to it"),
 		entry(Span{"*2", "key"}, "row 2 of the hotlist; type 2 to go to it"),

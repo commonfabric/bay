@@ -189,6 +189,16 @@ func buildPaletteEntries(env *paletteEnv, mode palette.Mode) []palette.Entry {
 			},
 		},
 		{
+			ID:      "edit-item",
+			Title:   "Open editor (docket item)",
+			Section: palette.SectionCreateSurface,
+			Needs:   palette.ScopeInBay,
+			Hotkey:  h.Lookup("bay edit --item"),
+			Action: func() (string, error) {
+				return "", runEditItem(env.Engine, "self", "", split)
+			},
+		},
+		{
 			ID:      "edit-dock",
 			Title:   "Open editor (dock)",
 			Section: palette.SectionCreateSurface,

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/commonfabric/bay/internal/tmux"
 )
 
 // placement is a window that the right side is to show: a bay's window, or
@@ -96,27 +98,8 @@ func (v *View) quickShow(row Row, p placement, focus bool) (window string, ok bo
 			do = append(do, []string{"unlink-window", "-t", itemTarget + id})
 		}
 	}
-	if _, err := v.Tmux(joinCommands(do)...); err != nil {
+	if _, err := v.Tmux(tmux.CommandLine(do...)...); err != nil {
 		return "", false
 	}
 	return window, true
-}
-
-// joinCommands makes one tmux command line of several commands. tmux ends a
-// command at an argument whose last character is ";", so that one is
-// escaped.
-func joinCommands(commands [][]string) []string {
-	var args []string
-	for k, command := range commands {
-		if k > 0 {
-			args = append(args, ";")
-		}
-		for _, arg := range command {
-			if before, ok := strings.CutSuffix(arg, ";"); ok {
-				arg = before + `\;`
-			}
-			args = append(args, arg)
-		}
-	}
-	return args
 }

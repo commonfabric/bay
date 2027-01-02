@@ -79,6 +79,7 @@ type recordBay struct {
 	KeptHolds         string             `json:"kept_holds,omitempty"`
 	Saved             string             `json:"saved,omitempty"`
 	Left              []LeftConversation `json:"left,omitempty"`
+	StoppedLead       *StoppedLead       `json:"stopped_lead,omitempty"`
 	Panes             []recordPane       `json:"panes"`
 	Windows           []recordWindow     `json:"windows,omitempty"`
 }
@@ -259,7 +260,7 @@ func encodeBay(b *Bay) (recordBay, recordBayState, error) {
 		Format: RecordFormat, ID: b.ID, Name: b.Name, Type: b.Type, Path: b.Path,
 		Description: b.Description, DescriptionSource: b.DescriptionSource,
 		Item: b.Item, ItemSince: b.ItemSince, Role: b.Role, State: b.State,
-		PendingCloseAt: b.PendingCloseAt, CloseBlocked: b.CloseBlocked,
+		PendingCloseAt: b.PendingCloseAt, CloseBlocked: b.CloseBlocked, StoppedLead: b.StoppedLead,
 		ClosingSince: b.ClosingSince, RemovingSince: b.RemovingSince,
 		Kept: b.Kept, KeptHolds: b.KeptHolds, Saved: b.Saved, Left: b.Left,
 	}
@@ -446,7 +447,7 @@ func decodeBay(rb recordBay, bs recordBayState) (Bay, error) {
 		DescriptionSummarizedAt: bs.DescriptionSummarizedAt, DescriptionInputHash: bs.DescriptionInputHash,
 		DescriptionStableStreak: bs.DescriptionStableStreak,
 		LastFocused:             bs.LastFocused, LastActive: bs.LastActive,
-		PendingCloseAt: rb.PendingCloseAt, CloseBlocked: rb.CloseBlocked,
+		PendingCloseAt: rb.PendingCloseAt, CloseBlocked: rb.CloseBlocked, StoppedLead: rb.StoppedLead,
 		ClosingSince: rb.ClosingSince, RemovingSince: rb.RemovingSince,
 		Kept: rb.Kept, KeptHolds: rb.KeptHolds, Saved: rb.Saved, Left: rb.Left,
 		Prepare: bs.Prepare, PendingSurfaces: bs.PendingSurfaces,

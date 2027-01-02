@@ -869,7 +869,7 @@ func TestSurfaceAdd_BackgroundWindow(t *testing.T) {
 	eng, bay, _, _ := carryOnBay(t, limitLine)
 	mock := mockOf(eng)
 	from := len(mock.Calls)
-	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeShell, Name: "x", background: true}); err != nil {
+	if err := eng.SurfaceAdd(SurfaceAddOptions{DockName: "labs", BayName: bay.ID, Type: manifest.SurfaceTypeShell, Name: "x", Background: true}); err != nil {
 		t.Fatal(err)
 	}
 	made := map[string]bool{}

@@ -561,7 +561,8 @@ func (e *Engine) findGonePanes(m *manifest.Manifest) gonePanes {
 }
 
 // removeGoneSurfaces removes the bay's surfaces whose pane is in panes. A
-// bay this empties is scheduled for auto-close, and a home bay is removed.
+// bay this empties is scheduled for auto-close, unless bay stopped its lead,
+// which starts there again. A home bay is removed.
 func removeGoneSurfaces(dock *manifest.Dock, bay *manifest.Bay, panes map[string]bool, enforceClosedQueueCap bool) (bool, []manifest.ClosedEntry) {
 	live := make([]manifest.Surface, 0, len(bay.Surfaces))
 	var dead []manifest.Surface
@@ -595,7 +596,7 @@ func removeGoneSurfaces(dock *manifest.Dock, bay *manifest.Bay, panes map[string
 	// (bay sf new --bay <id>) to cancel.
 	if len(live) == 0 && manifest.IsHomeBay(bay) {
 		removeHomeBayIfEmpty(dock)
-	} else if len(live) == 0 && bay.PendingCloseAt == 0 {
+	} else if len(live) == 0 && bay.PendingCloseAt == 0 && bay.StoppedLead == nil {
 		bay.PendingCloseAt = closedAt + orphanGraceSeconds
 	}
 	return true, discoveredClosed

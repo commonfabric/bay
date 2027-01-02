@@ -65,6 +65,27 @@ func TestTextIsWrittenSoThatTmuxShowsItAsItIs(t *testing.T) {
 	}
 }
 
+func TestFolderText(t *testing.T) {
+	for path, want := range map[string]string{
+		"":                  "",
+		"/w/plain 100% %H":  "/w/plain 100% %H",
+		"/w/a#S/b##{x}/c#":  "/w/a##S/b####{x}/c##",
+		"/w/a#[x]/b###[y]#": "/w/a#[x]/b###[y]##",
+	} {
+		if got := folderText(path); got != want {
+			t.Errorf("folderText(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestCommandLine(t *testing.T) {
+	got := CommandLine([]string{"a", "b;", `c\;`, "d;;", ";", "e;f"}, []string{"g", ""})
+	want := []string{"a", `b\;`, `c\\;`, `d;\;`, `\;`, "e;f", ";", "g", ""}
+	if !slices.Equal(got, want) {
+		t.Errorf("CommandLine = %q, want %q", got, want)
+	}
+}
+
 func TestShowMessageRetriesWithoutTheFlag(t *testing.T) {
 	for _, old := range []bool{false, true} {
 		var calls []string
@@ -142,16 +163,22 @@ func TestNoMessageIsMadeElsewhere(t *testing.T) {
 			return err
 		}
 		var allowed []ast.Node
+		// With -p, display-message prints and shows no message.
+		allowPrinting := func(command []ast.Expr) {
+			for _, a := range command {
+				if lit, ok := a.(*ast.BasicLit); ok && lit.Value == `"-p"` {
+					for _, a := range command {
+						allowed = append(allowed, a)
+					}
+				}
+			}
+		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.CallExpr:
-				for _, a := range n.Args {
-					if lit, ok := a.(*ast.BasicLit); ok && lit.Value == `"-p"` {
-						for _, a := range n.Args {
-							allowed = append(allowed, a)
-						}
-					}
-				}
+				allowPrinting(n.Args)
+			case *ast.CompositeLit:
+				allowPrinting(n.Elts)
 			case *ast.BinaryExpr:
 				allowed = append(allowed, n.X, n.Y) // a comparison
 			case *ast.CaseClause:
