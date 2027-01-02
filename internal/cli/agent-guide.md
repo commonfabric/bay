@@ -1298,7 +1298,7 @@ front (`docket hold --item`) or a date (`docket hold --until`); the count
 starts again when it ends. The view reads the agents' transcripts for this
 and keeps what it found in `docket-activity.json` in bay's data folder.
 
-#### `bay docket new "<what the work is>" [--under ITEM] [--name NAME] [--start | --idea] [--ongoing] [--repo NAME] [--agent NAME] [--account NAME]`
+#### `bay docket new "<what the work is>" [--under ITEM] [--name NAME] [--start | --idea] [--ongoing] [--repo NAME | --notes] [--agent NAME] [--account NAME]`
 
 Create a docket item. The text's first line becomes the title, the whole
 text the Purpose, and the title's first words the name. A line of the text
@@ -1315,10 +1315,12 @@ is the item's name. Without a flag the item is front work with no session.
   the text as its first instruction. `--repo` names the dock whose checkout
   the worktree comes from. The default is the usual one of the nearest area
   that names one (`docket set <area> --repo DOCK --agent AGENT`), or the dock
-  that the area's other bays use, or else the current one. The default agent
+  that the area's other bays use, or else the current one. When none is known,
+  and with `--notes`, there is no worktree: the agent works in the item's
+  notes folder, as with `bay notes`. The default agent
   is the area's usual one, or else the dock's. What can be checked, such as the dock and the
   agent, is checked before the item is made. When the agent then does not
-  start, the item stays, and the error names the `bay start` command to run.
+  start, the item stays, and the error names the command to run.
 
 With an empty text, `--start` makes an item named `untitled-1`, or the next
 such name, and its agent gets no first instruction.

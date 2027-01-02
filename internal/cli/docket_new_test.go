@@ -9,6 +9,7 @@ import (
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/docketwrite"
+	"github.com/commonfabric/bay/internal/manifest"
 )
 
 // newItemFixture is a starter whose store has the area tooling with the
@@ -91,6 +92,68 @@ func TestDocketNewMakesNoItemWhenNoAgentCanStart(t *testing.T) {
 	}
 	if after := len(f.items(t)); after != before {
 		t.Errorf("%d items became %d", before, after)
+	}
+}
+
+func TestDocketNewStartsInTheNotesWithoutARepository(t *testing.T) {
+	for name, c := range map[string]struct {
+		o      docketNewOptions
+		warned bool
+		prompt bool
+	}{
+		"none is known":  {docketNewOptions{Text: "Plan the work"}, true, true},
+		"asked for":      {docketNewOptions{Text: "Plan the work", Notes: true}, false, true},
+		"without a text": {docketNewOptions{Notes: true}, false, false},
+		"for a new area": {docketNewOptions{Text: "Plan the work", Ongoing: true}, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newItemFixture(t)
+			warn := &bytes.Buffer{}
+			c.o.Start = true
+			if err := f.starter.create(c.o, warn); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(warn.String(), "no repository is known"); got != c.warned {
+				t.Errorf("warned: %q", warn)
+			}
+			made, _, _ := strings.Cut(f.out.String(), "\n")
+			m, err := f.eng.LoadManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			bays := m.FindDock("labs").Bays
+			b := bays[len(bays)-1]
+			if b.Type != manifest.BayTypeExternal || b.Path != f.notesDir(f.items(t)[made]) || b.Item != made || b.Role != "" {
+				t.Errorf("the bay is %+v", b)
+			}
+			given := false
+			for _, call := range f.tmux.Calls {
+				given = given || strings.Contains(strings.Join(call.Args, " "), "Plan the work")
+			}
+			if given != c.prompt {
+				t.Errorf("the agent was given the text: %v", given)
+			}
+		})
+	}
+}
+
+func TestDocketNewDoesNotReplaceAnAreasMissingRepositoryByNotes(t *testing.T) {
+	f := newItemFixture(t)
+	path := filepath.Join(docket.ItemDir(f.stateDir, f.items(t)["tooling"]), "item.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(data), "{", `{"repo": "gone",`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o := docketNewOptions{Text: "Plan", Start: true, Under: "tooling", UnderSet: true}
+	if err := f.starter.create(o, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "name the repository with --repo") {
+		t.Errorf("err = %v", err)
+	}
+	o.Notes = true
+	if err := f.starter.create(o, &bytes.Buffer{}); err != nil {
+		t.Errorf("with --notes: %v", err)
 	}
 }
 

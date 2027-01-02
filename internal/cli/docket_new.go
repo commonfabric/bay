@@ -17,6 +17,7 @@ type docketNewOptions struct {
 	Under                string
 	UnderSet             bool
 	Start, Idea, Ongoing bool
+	Notes                bool // with Start, the agent works in the item's notes folder
 	Repo, Agent, Account string
 }
 
@@ -43,6 +44,8 @@ With an empty text, the item is named untitled-1, or the next such name,
 and the agent gets no instruction.
 The worktree is made in the area's usual repository, or else the one that
 the area's other bays use, or else the current one. --repo names another.
+When none is known, and with --notes, there is no worktree and the agent
+works in the item's notes folder.
 A repository's name is its dock's name. The agent is the area's usual one,
 or else the repository's. An area gets both with docket set <area> --repo
 <name> --agent <name>.
@@ -50,13 +53,14 @@ or else the repository's. An area gets both with docket set <area> --repo
   bay docket new "Search the item list"
   bay docket new "Search the item list" --start
   bay docket new "Search the item list" --start --repo labs --agent codex
+  bay docket new "Plan the next release" --start --notes
   bay docket new "Search by date too" --idea --under view-search
   bay docket new "Everything about search" --ongoing --name search`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.Text = args[0]
 			o.UnderSet = cmd.Flags().Changed("under")
-			for _, name := range []string{"repo", "agent", "account"} {
+			for _, name := range []string{"repo", "notes", "agent", "account"} {
 				if cmd.Flags().Changed(name) && !o.Start {
 					return fmt.Errorf("--%s is for the session, and needs --start", name)
 				}
@@ -76,6 +80,7 @@ or else the repository's. An area gets both with docket set <area> --repo
 	f.BoolVar(&o.Idea, "idea", false, "an idea, which is reviewed on its area's page")
 	f.BoolVar(&o.Ongoing, "ongoing", false, "an area: an item that holds others and is never finished")
 	f.StringVar(&o.Repo, "repo", "", "with --start: repository for the worktree (default: its area's, or the current one)")
+	f.BoolVar(&o.Notes, "notes", false, "with --start: the agent works in the item's notes folder, with no repository")
 	f.StringVar(&o.Agent, "agent", "", "with --start: agent to start (default: its area's, or the repository's)")
 	f.StringVar(&o.Account, "account", "", "with --start: "+accountFlagUsage)
 	// docket gives this flag when it runs the command. A bay that does not
@@ -84,6 +89,7 @@ or else the repository's. An area gets both with docket set <area> --repo
 	_ = f.MarkHidden("from-docket")
 	cmd.MarkFlagsMutuallyExclusive("start", "idea")
 	cmd.MarkFlagsMutuallyExclusive("ongoing", "idea")
+	cmd.MarkFlagsMutuallyExclusive("notes", "repo")
 	return cmd
 }
 
@@ -118,8 +124,18 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 	}
 	if o.Start {
 		if o.Repo == "" {
-			if o.Repo, err = s.repoUnder(items, parent); err != nil {
+			o.Repo, err = s.repoUnder(items, parent)
+			if named, _ := docket.UsualRepo(items, parent); err != nil && named != "" && !o.Notes {
 				return fmt.Errorf("%w; name the repository with --repo", err)
+			}
+			if err != nil {
+				if !o.Notes {
+					fmt.Fprintln(warn, "no repository is known for this place, so the agent works in the item's notes folder")
+				}
+				o.Notes = true
+				if o.Repo, err = s.firstDock(); err != nil {
+					return err
+				}
 			}
 		}
 		agent, err := s.agentFor(parent, o.Agent)
@@ -150,10 +166,17 @@ func (s starter) create(o docketNewOptions, warn io.Writer) error {
 	if !o.Start {
 		return nil
 	}
-	if o.Text == "" {
+	prompt := ""
+	if o.Text != "" {
+		prompt = newItemPrompt(made.Name, o.Text, o.Ongoing && hasAreaRole())
+	}
+	switch {
+	case o.Notes:
+		err = s.launchInNotes(made.Name, o.Repo, o.Agent, prompt)
+	case prompt == "":
 		err = s.launch(made.Name, engine.BayNewOptions{Dock: o.Repo, Agent: o.Agent})
-	} else {
-		err = s.startWith(made.Name, o.Repo, o.Agent, "", newItemPrompt(made.Name, o.Text, o.Ongoing && hasAreaRole()))
+	default:
+		err = s.startWith(made.Name, o.Repo, o.Agent, "", prompt)
 	}
 	if err != nil {
 		return fmt.Errorf("item %s"+itemWasMade+" no agent was started: %w; try %s", made.Name, err, startAgain(made.Name, o))
@@ -167,6 +190,10 @@ const itemWasMade = " was made, but"
 // startAgain is the command that starts the agent that create could not.
 func startAgain(item string, o docketNewOptions) string {
 	command := "bay start " + item
+	if o.Notes {
+		command = "bay notes " + item + " --with-agent"
+		o.Account = "" // bay notes has no such flag
+	}
 	for _, f := range [][2]string{{"dock", o.Repo}, {"agent", o.Agent}, {"account", o.Account}} {
 		if f[1] != "" {
 			command += " --" + f[0] + " " + shellQuote(f[1])
@@ -218,6 +245,20 @@ func (s starter) repoUnder(items map[string]docket.Item, parent string) (string,
 		return repo, nil
 	}
 	return resolveCurrentDock(s.eng)
+}
+
+// firstDock returns the first of bay's docks with a checkout. Its tmux session
+// holds the notes bay of an item that belongs to no repository.
+func (s starter) firstDock() (string, error) {
+	m, err := s.eng.LoadManifest()
+	if err != nil {
+		return "", err
+	}
+	docks := docket.StartFactsFrom(m, nil).Docks
+	if len(docks) == 0 {
+		return "", fmt.Errorf("bay has no repository; make one known with bay dock new")
+	}
+	return docks[0], nil
 }
 
 // newItemPrompt is the first instruction of the agent started on an item

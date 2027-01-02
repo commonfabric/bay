@@ -81,6 +81,26 @@ helper otherwise.
 	return cmd
 }
 
+// notesDir is the item's notes folder.
+func (s starter) notesDir(item docket.Item) string {
+	return filepath.Join(docket.ItemDir(s.stateDir, item), "notes")
+}
+
+// launchInNotes starts the first agent of an item that has no bay, in the
+// item's notes folder. The dock's tmux session holds the bay. With no prompt
+// the agent gets no instruction.
+func (s starter) launchInNotes(name, dock, agent, prompt string) error {
+	item, err := s.item(name)
+	if err != nil {
+		return err
+	}
+	dir := s.notesDir(item)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return s.launch(item.Name, engine.BayNewOptions{Dock: dock, Dir: dir, Agent: agent, Prompt: prompt})
+}
+
 // notes opens the item's notes folder as a bay in the dock, with an agent or
 // a shell in it. It makes the folder when there is none. The agent's first
 // instruction is prompt, or when that is "" the one for the item's lead or
@@ -97,7 +117,7 @@ func (s starter) notes(name, dock, agent, prompt string, withAgent bool) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(docket.ItemDir(s.stateDir, item), "notes")
+	dir := s.notesDir(item)
 	renames := docket.Renames(map[string]docket.Item{item.Name: item})
 	role := ""
 	for d := range m.Docks {

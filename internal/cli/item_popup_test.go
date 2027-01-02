@@ -2,12 +2,14 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/docketwrite"
@@ -267,5 +269,41 @@ func TestAnEnterTypedAheadDoesNotChooseTheRepository(t *testing.T) {
 	f := newItemFixture(t)
 	if made := popupRun(t, f, &itemLine{placed: true}, "one\r\r"); len(made) != 0 {
 		t.Errorf("made %q", made)
+	}
+}
+
+func TestItemPopupOffersNotesInPlaceOfARepository(t *testing.T) {
+	f := newItemFixture(t)
+	in, typed, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	fmt.Fprint(typed, "one\r")
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		// Keys typed before the question shows do not answer it.
+		defer close(stopped)
+		defer typed.Close()
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(20 * time.Millisecond):
+				fmt.Fprint(typed, "\r")
+			}
+		}
+	}()
+	var made []string
+	recents := palette.LoadRecents(filepath.Join(t.TempDir(), "recents.json"))
+	runItemPopup(keymenu.Open(in, io.Discard), f.starter, f.items(t), &itemLine{placed: true}, recents, func(args []string) error {
+		made = args
+		return nil
+	})
+	close(done)
+	<-stopped
+	if want := []string{"docket", "new", "--start", "--under=", "--notes", "--", "one"}; !slices.Equal(made, want) {
+		t.Errorf("made %q, want %q", made, want)
 	}
 }
