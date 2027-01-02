@@ -2688,6 +2688,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the right side shows its tab |
+| `i` | Open the line that makes an item, as `Option+c` does |
 | `C` | Carry on a session that is out of quota under another login, as `bay sf carry-on` does: a copy of its conversation opens in a new pane beside it, where Claude asks you to confirm. It takes the first such session in the item's bays. Press it again for the next |
 | `*` | Pin the row under the cursor at the end of the hotlist's pinned rows, or take it off. Pinning an item that has a reminder takes the reminder away. The hotlist holds at most nine rows, each an item or an area. The row stays in its area, which shows the row's number at its end as `*1`. The hotlist shows its rows whatever the levels, the filter and the folds show; only `w` hides some. The cursor stays on its row when it adds; after `*` takes off the row the cursor is on in the hotlist, it goes to the row that takes its place, or the one above when it was the last, or to the desk when none is left. The hotlist is kept in `items/_root/hotlist.json` in docket's folder. A row whose item `docket rename` renames stays in the hotlist under the new name |
 | `1` to `9` | Go to that pinned row of the hotlist, and unfold the hotlist when it is folded. Numbers are positions, so they close up when a row leaves |
@@ -2757,6 +2758,26 @@ runs. "The program's own model" marks an agent with no model named, such as
 agent's program are nearly out of quota, or have no reading. The letters come
 from the config: [Letters for agents](#letters-for-agents). When an agent has
 the letter `b`, `h`, `s` or `e`, the letter chooses that agent.
+
+`Option+c`, and `i` in the list, open a popup with one line that makes a
+docket item. Type what the work is and press `Enter`.
+
+| Key | Action |
+|-----|--------|
+| `Enter` | Make the item |
+| `Tab` | Change what is made: `start` (an item with an agent in a new worktree), `note` (an item that waits), `idea`, or `area` |
+| `Shift+Tab` | Search the open items for another place in the tree |
+| `Option+o`, then a letter | Choose the agent that starts |
+| `Escape` | Close the popup; nothing is made |
+
+The first place offered is the nearest open area at or above the item shown.
+On the desk it is the top of the tree. When there is no area, the item goes
+under `inbox`. The popup says which agent starts, and in which repository:
+the area's usual ones, as for `bay docket new --start`. When no repository is
+known for the place, `Enter` asks for one first. With no text, `start`
+makes an item named `untitled-1`, or the next such name, and its agent gets
+no instruction. Pasted text can have several lines: the first is the title,
+and all of them are the item's Purpose.
 
 Bay's other `Option` keys, such as `Option+s` and `Option+a`, act on the
 bay shown on the right: the view binds them again to run from that bay's
@@ -2845,7 +2866,7 @@ prefix required — just press the key combo directly.
 | `Option+s` / `Option+S` | Shell pane / shell window |
 | `Option+a` / `Option+A` | Agent pane that reads the bay's docket item / blank agent pane |
 | `Option+e` / `Option+E` | Editor on the bay / on all worktrees of its docket item |
-| `Option+c` / `Option+C` | Create bay in current dock (Shift adds the dock's default agent) |
+| `Option+c` / `Option+C` | Create bay in current dock (Shift adds the dock's default agent). In the docket view, `Option+c` makes a docket item |
 
 ### Utility
 

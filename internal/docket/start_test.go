@@ -291,3 +291,14 @@ func TestASessionIsShownOnlyWhileTheCursorIsOnItsRow(t *testing.T) {
 		t.Error("shown while a prompt waits")
 	}
 }
+
+func TestIAsksForTheNewItemPopup(t *testing.T) {
+	s := NewSidebar(map[string]Item{"alone": {Name: "alone", Kind: "goal", Status: "open", Level: "front"}})
+	if a := s.Key("i"); a != NewItem {
+		t.Errorf("i gives %v", a)
+	}
+	s.Key("/")
+	if a := s.Key("i"); a == NewItem {
+		t.Error("i in a search opens the popup")
+	}
+}

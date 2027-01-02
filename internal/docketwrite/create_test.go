@@ -348,3 +348,17 @@ func TestTheNameComesFromTheTitle(t *testing.T) {
 		t.Errorf("items = %v", load(t, dir))
 	}
 }
+
+func TestAnUntitledItemTakesTheNextNumber(t *testing.T) {
+	dir := t.TempDir()
+	mustCreate(t, dir, NewItem{Text: "Taken", Name: "untitled-1"})
+	made := mustCreate(t, dir, NewItem{Untitled: true})
+	item := load(t, dir)[made.Name]
+	if made.Name != "untitled-2" || item.Title != "Untitled" {
+		t.Errorf("made %+v, title %q", made, item.Title)
+	}
+	record, _ := os.ReadFile(filepath.Join(dir, "items", item.ID, "record.md"))
+	if !strings.Contains(string(record), "## Purpose\n\n\n\n## State") {
+		t.Errorf("record = %q", record)
+	}
+}

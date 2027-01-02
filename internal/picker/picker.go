@@ -100,9 +100,12 @@ func Run(items []Item, opts Options, in *os.File, out *os.File) (int, error) {
 	// than the terminal/popup wraps to a second row, which breaks our
 	// cursor math (one-line-per-item) and causes the display to march
 	// down the screen as the user navigates.
-	width := 0
-	if tw, _, err := term.GetSize(fd); err == nil && tw > 0 {
+	// More rows than the terminal has lines for would scroll the prompt away.
+	width, room := 0, len(items)
+	if tw, th, err := term.GetSize(fd); err == nil && tw > 0 {
 		width = tw
+		// The prompt takes one line, and the cursor ends below the last row.
+		room = max(th-2, 1)
 	}
 
 	query := ""
@@ -126,7 +129,8 @@ func Run(items []Item, opts Options, in *os.File, out *os.File) (int, error) {
 			cursor = 0
 		}
 
-		prevHeight = renderPicker(out, filtered, cursor, prompt, query, prevHeight, width)
+		from, to := visibleRows(len(filtered), cursor, room)
+		prevHeight = renderPicker(out, filtered[from:to], cursor-from, prompt, query, prevHeight, width)
 
 		key := reader.read()
 
@@ -176,6 +180,9 @@ type KeyReader = keyReader
 type keyReader struct {
 	in  io.Reader
 	buf []byte // unprocessed bytes from previous read
+
+	pasting  bool // ReadText is between KeyPasteStart and KeyPasteEnd
+	returned bool // the last byte of the paste was a carriage return
 }
 
 // NewKeyReader returns a KeyReader that reads from in. Callers that need
@@ -308,6 +315,16 @@ func filter(items []Item, query string) []Item {
 		}
 	}
 	return result
+}
+
+// visibleRows returns which of n rows to draw in room lines, so that the
+// cursor's row is one of them, in the middle where that is possible.
+func visibleRows(n, cursor, room int) (from, to int) {
+	if n <= room {
+		return 0, n
+	}
+	from = min(max(cursor-room/2, 0), n-room)
+	return from, from + room
 }
 
 // renderPicker draws the picker and returns the total height (for clearing).

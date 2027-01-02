@@ -31,12 +31,15 @@ const Inbox = "inbox"
 
 // NewItem is an item to make.
 type NewItem struct {
-	Text   string // what the work is; its first line becomes the title, and all of it the Purpose
-	Name   string // the item's name, or "" for one made from the text
-	Parent string // the name, old name or id of the item above, or "" for the top of the tree
-	Area   bool   // an ongoing item, which holds others
-	Idea   bool   // an idea and not front work
-	Bay    string // the bay the item was made in, as dock/bay, or ""
+	Text string // what the work is; its first line becomes the title, and all of it the Purpose
+	// Untitled makes an item with no Purpose, named untitled-1 or the first
+	// such name that no item has or had. Text is empty.
+	Untitled bool
+	Name     string // the item's name, or "" for one made from the text
+	Parent   string // the name, old name or id of the item above, or "" for the top of the tree
+	Area     bool   // an ongoing item, which holds others
+	Idea     bool   // an idea and not front work
+	Bay      string // the bay the item was made in, as dock/bay, or ""
 }
 
 // Created is what Create made.
@@ -58,7 +61,7 @@ var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 func Create(stateDir string, n NewItem) (Created, error) {
 	n.Text = strings.TrimSpace(n.Text)
 	switch {
-	case n.Text == "":
+	case n.Text == "" && !n.Untitled:
 		return Created{}, errors.New("say what the work is")
 	case n.Name != "" && !nameRe.MatchString(n.Name):
 		return Created{}, fmt.Errorf("the name %q must be lowercase letters, digits and hyphens", n.Name)
@@ -139,10 +142,19 @@ func (s store) create(n NewItem) (Created, error) {
 		}
 		parent = items[Inbox]
 	}
+	purpose := n.Text
+	if n.Untitled {
+		n.Text, purpose = "Untitled", ""
+		for k := 1; n.Name == ""; k++ {
+			if name := fmt.Sprintf("untitled-%d", k); checkFree(items, name) == nil {
+				n.Name = name
+			}
+		}
+	}
 	if n.Name == "" {
 		n.Name = freeName(items, titleOf(n.Text))
 	}
-	if err := s.add(items, n, parent, n.Text); err != nil {
+	if err := s.add(items, n, parent, purpose); err != nil {
 		return Created{}, err
 	}
 	made := Created{Name: n.Name, Parent: parent.Name}

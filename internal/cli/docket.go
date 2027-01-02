@@ -1739,6 +1739,9 @@ func runSidebar(view *docket.View, stateDir string) error {
 			switch action {
 			case docket.Help:
 				err = showKeys(stateDir)
+			case docket.NewItem:
+				err = openItemPopup(rowItem(sidebar.Current().Name))
+				reload()
 			case docket.State:
 				view.Page = !view.Page
 				action = docket.Show
@@ -2083,6 +2086,10 @@ func viewBayKeys() []docket.BayKey {
 		}
 		if kb.key == "M-o" {
 			keys = append(keys, docket.BayKey{Key: kb.key, Command: agentPopupCommand, Verb: agentPopupVerb})
+			continue
+		}
+		if kb.key == "M-c" {
+			keys = append(keys, docket.BayKey{Key: kb.key, Command: itemPopupCommand, Verb: itemPopupVerb, Always: true})
 			continue
 		}
 		keys = append(keys, docket.BayKey{

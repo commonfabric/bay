@@ -35,7 +35,7 @@ func (m Menu) Lines(width, height int) []string {
 		below = append(below, "")
 	}
 	for _, p := range m.Problems {
-		below = append(below, wrap(p, width-4)...)
+		below = append(below, Wrap(p, width-4)...)
 	}
 	below = append(below, "")
 	below = append(below, m.Foot...)
@@ -108,7 +108,8 @@ func cut(line string, width int) string {
 	return line
 }
 
-func wrap(text string, width int) (lines []string) {
+// Wrap breaks the text into lines of at most width characters, at its spaces.
+func Wrap(text string, width int) (lines []string) {
 	line := ""
 	for _, word := range strings.Fields(text) {
 		if line != "" && len([]rune(line))+1+len([]rune(word)) > width {
@@ -125,6 +126,7 @@ type Screen struct {
 	out   io.Writer
 	keys  *picker.KeyReader
 	state *term.State
+	marks bool // the terminal puts marks around pasted text
 }
 
 // Open prepares the terminal. Keys typed before it is called are kept.
@@ -139,6 +141,7 @@ func Open(in *os.File, out io.Writer) *Screen {
 
 // Close gives the terminal back as Open found it.
 func (s *Screen) Close() {
+	s.markPastes(false)
 	fmt.Fprint(s.out, "\x1b[?25h")
 	if s.state != nil {
 		_ = term.Restore(int(s.in.Fd()), s.state)
@@ -147,7 +150,40 @@ func (s *Screen) Close() {
 
 // Show draws the lines in place of what was shown.
 func (s *Screen) Show(lines []string) {
+	s.markPastes(false)
+	s.draw(lines)
+}
+
+func (s *Screen) draw(lines []string) {
 	fmt.Fprint(s.out, "\x1b[H\x1b[2J"+strings.Join(lines, "\r\n"))
+}
+
+// Edit draws what view returns: the lines, and the cursor's row and column,
+// both counted from 0. It draws nothing while keys wait to be read, so that
+// a long paste is drawn once. It returns the next key, as picker.KeyReader's ReadText
+// does. Text that the person pastes comes between two keys of its own.
+func (s *Screen) Edit(view func() (lines []string, row, column int)) int {
+	s.markPastes(true)
+	if !s.keys.Waiting() {
+		lines, row, column := view()
+		s.draw(lines)
+		fmt.Fprintf(s.out, "\x1b[%d;%dH\x1b[?25h", row+1, column+1)
+		defer fmt.Fprint(s.out, "\x1b[?25l")
+	}
+	return s.keys.ReadText()
+}
+
+// markPastes asks the terminal to put marks around pasted text, or to stop.
+func (s *Screen) markPastes(on bool) {
+	if on == s.marks {
+		return
+	}
+	s.marks = on
+	if on {
+		fmt.Fprint(s.out, "\x1b[?2004h")
+	} else {
+		fmt.Fprint(s.out, "\x1b[?2004l")
+	}
 }
 
 // Lend clears the terminal for another program part that reads keys from it,
@@ -163,7 +199,7 @@ func (s *Screen) Tell(text string) {
 	width, _ := s.Size()
 	var lines []string
 	for line := range strings.SplitSeq(text, "\n") {
-		lines = append(lines, wrap(line, width-1)...)
+		lines = append(lines, Wrap(line, width-1)...)
 	}
 	s.Show(append(lines, "", "Press a key."))
 	s.Key()
