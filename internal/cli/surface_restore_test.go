@@ -17,7 +17,7 @@ import (
 func TestRunSurfaceRestore_EmptyQueueEmitsTmuxToast(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	if err := runSurfaceRestore(eng, false); err != nil {
 		t.Fatalf("runSurfaceRestore: %v", err)
@@ -40,7 +40,7 @@ func TestRunSurfaceRestore_EmptyQueueEmitsTmuxToast(t *testing.T) {
 func TestRunSurfaceRestore_SuccessEmitsNoToast(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -69,7 +69,7 @@ func TestRunSurfaceRestore_SuccessEmitsNoToast(t *testing.T) {
 func TestRunSurfaceRestore_DiscoversDeadSurfaceBeforeRestore(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -110,7 +110,7 @@ func TestRunSurfaceRestore_DiscoversDeadSurfaceBeforeRestore(t *testing.T) {
 func TestRunSurfaceRestore_KeepsQueuedCloseBlockAheadOfDiscoveredDeadSurface(t *testing.T) {
 	eng, mockTmux, _, _ := testNavEngine(t)
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	if _, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"}); err != nil {
 		t.Fatalf("BayNew: %v", err)
@@ -176,7 +176,7 @@ func TestRunSurfaceRestore_SaysWhatItPassesOver(t *testing.T) {
 	setup := func(t *testing.T) (*engine.Engine, func() string, []*manifest.Bay) {
 		eng, mockTmux, _, _ := testNavEngine(t)
 		mockTmux.SetCurrentSession("labs")
-		t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+		t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 		var bays []*manifest.Bay
 		for range 2 {
 			bay, err := eng.BayNew(engine.BayNewOptions{Dock: "labs"})

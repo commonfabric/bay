@@ -18,6 +18,7 @@ import (
 	"github.com/commonfabric/bay/internal/docket"
 	"github.com/commonfabric/bay/internal/engine"
 	"github.com/commonfabric/bay/internal/occupant"
+	tmuxpkg "github.com/commonfabric/bay/internal/tmux"
 )
 
 // tellLine is the line typed into a session after its entry is answered or
@@ -306,13 +307,8 @@ func readInput(s sessionPane, tmux tmuxRunner) (box inputBox, why string) {
 // paste may have happened.
 func pasteInto(pane, line string, tmux tmuxRunner) error {
 	// "--" ends tmux's options, so a line that begins with a dash is text.
-	// tmux takes an argument's final ";" as the end of a command, and
-	// "\;" as a ";".
-	if strings.HasSuffix(line, ";") {
-		line = strings.TrimSuffix(line, ";") + `\;`
-	}
 	buffer := "bay-tell-" + strings.TrimPrefix(pane, "%")
-	if _, err := tmux("set-buffer", "-b", buffer, "--", line); err != nil {
+	if _, err := tmux(tmuxpkg.CommandLine([]string{"set-buffer", "-b", buffer, "--", line})...); err != nil {
 		return errors.New(err.Error())
 	}
 	if _, err := tmux("paste-buffer", "-p", "-d", "-b", buffer, "-t", pane); err != nil {

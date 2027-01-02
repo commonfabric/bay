@@ -19,11 +19,13 @@ type topNewCmdSpec struct {
 	buildOpts func(args []string, splitDir string, window, pane bool) (surfaceNewOpts, error)
 	// account adds the --account flag, for commands that start an agent.
 	account bool
+	// withItem adds the --with-item flag, for commands that start an agent.
+	withItem bool
 }
 
 func newTopNewSurfaceCmd(spec topNewCmdSpec) *cobra.Command {
 	var bayFlag, dockFlag, splitDir, account string
-	var window, pane bool
+	var window, pane, item bool
 
 	cmd := &cobra.Command{
 		Use:   spec.use,
@@ -44,6 +46,11 @@ func newTopNewSurfaceCmd(spec topNewCmdSpec) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if item {
+				if err := withItem(eng, dockName, bayName, &opts, cmd.ErrOrStderr()); err != nil {
+					return err
+				}
+			}
 			return runSurfaceNew(eng, dockName, bayName, opts)
 		},
 	}
@@ -55,6 +62,9 @@ func newTopNewSurfaceCmd(spec topNewCmdSpec) *cobra.Command {
 	cmd.Flags().BoolVar(&window, "window", false, "open as a new tmux window")
 	if spec.account {
 		cmd.Flags().StringVar(&account, "account", "", accountFlagUsage)
+	}
+	if spec.withItem {
+		cmd.Flags().BoolVar(&item, "with-item", false, "give the agent the bay's docket item to read; without an item, the agent is blank")
 	}
 
 	return cmd

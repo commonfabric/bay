@@ -631,6 +631,113 @@ func TestIntegration_ListPanesReportsStartPath(t *testing.T) {
 	}
 }
 
+// TestIntegration_PanesOpenInTheFolderGiven opens a pane in each way bay
+// opens one, in folders whose names hold what tmux reads in a format.
+func TestIntegration_PanesOpenInTheFolderGiven(t *testing.T) {
+	s, winID, root := setupSession(t)
+	s.mustCmd("set-option", "-t", "test", SessionIDOption, "id-1")
+	// A pane given no command runs this one, which starts sooner than a
+	// person's shell.
+	s.mustCmd("set-option", "-g", "default-command", "exec sleep 60")
+	r := s.realImplementation(t)
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inWindow := func(id string, err error) (string, error) {
+		if err != nil {
+			return "", err
+		}
+		return s.listPaneIDs(id)[0], nil
+	}
+	ways := map[string]func(dir string) (string, error){
+		"new":        func(dir string) (string, error) { return inWindow(r.NewWindow("test", "w", dir)) },
+		"background": func(dir string) (string, error) { return inWindow(r.NewWindowInBackground("test", "w", dir)) },
+		"split":      func(dir string) (string, error) { return r.SplitWindow(root, "h", dir, false) },
+		"split owned": func(dir string) (string, error) {
+			return r.SplitWindowOf(Owner{Session: "test", ID: "id-1"}, winID, root, "h", dir, false, true)
+		},
+		"respawn": func(dir string) (string, error) {
+			id, err := inWindow(r.NewWindowInBackground("test", "w", parent))
+			if err != nil {
+				return "", err
+			}
+			return id, r.RespawnPane(id, dir, "", nil)
+		},
+	}
+	for _, name := range []string{"a#S", "b##S", "c#{session_name}", "d#(true)", "e#[x]", "f##[x]", "g###[x]", "h#,#}", "i 100% %H", "it's", "end#", "j;", "k;;", `l\;`, "m#;"} {
+		dir := filepath.Join(parent, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for way, open := range ways {
+			pane, err := open(dir)
+			if err != nil {
+				t.Fatalf("%s in %q: %v", way, name, err)
+			}
+			if got := s.mustCmd("display-message", "-p", "-t", pane, "#{pane_start_path}"); got != dir {
+				t.Errorf("%s: start folder %q, want %q", way, got, dir)
+			}
+			// The pane starts in another folder when tmux cannot enter
+			// the one it was given.
+			got := ""
+			for deadline := time.Now().Add(5 * time.Second); got != dir && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				got = s.mustCmd("display-message", "-p", "-t", pane, "#{pane_current_path}")
+			}
+			if got != dir {
+				t.Errorf("%s: the pane is in %q, want %q", way, got, dir)
+			}
+			s.mustCmd("kill-pane", "-t", pane)
+		}
+	}
+}
+
+// TestIntegration_TextThatEndsInASemicolon gives tmux names, option values,
+// keys and commands whose last character is ";".
+func TestIntegration_TextThatEndsInASemicolon(t *testing.T) {
+	s, winID, _ := setupSession(t)
+	s.mustCmd("set-option", "-t", "test", SessionIDOption, "id-1")
+	r := s.realImplementation(t)
+	owner := Owner{Session: "test", ID: "id-1"}
+	name := func() string { return s.mustCmd("display-message", "-p", "-t", winID, "#{window_name}") }
+	for _, text := range []string{"a;", "b;;"} {
+		if err := r.RenameWindow(winID, text); err != nil || name() != text {
+			t.Errorf("rename to %q: name %q, %v", text, name(), err)
+		}
+		if ok, err := r.RenameWindowOf(owner, winID, "of "+text); !ok || err != nil || name() != "of "+text {
+			t.Errorf("owned rename to %q: name %q, %v, %v", "of "+text, name(), ok, err)
+		}
+	}
+	for _, text := range []string{"a;", "b;;", `c\;`} {
+		if err := r.SetWindowOption(winID, "@text", text); err != nil {
+			t.Error(err)
+		}
+		if got, err := r.GetWindowOption(winID, "@text"); err != nil || got != text {
+			t.Errorf("option %q: %q, %v", text, got, err)
+		}
+	}
+
+	pane := s.mustCmd("new-window", "-d", "-t", "test", "-P", "-F", "#{pane_id}", "exec sleep 60")
+	shows := func(want string) {
+		t.Helper()
+		got := ""
+		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(got, want) && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			got = s.mustCmd("capture-pane", "-p", "-t", pane)
+		}
+		if !strings.Contains(got, want) {
+			t.Errorf("the pane shows %q, want %q", got, want)
+		}
+	}
+	if err := r.RespawnPane(pane, "/", `echo "$TEXT"; exec cat;`, []string{"TEXT=set;"}); err != nil {
+		t.Fatal(err)
+	}
+	shows("set;")
+	if err := r.SendKeys(pane, "typed;"); err != nil {
+		t.Fatal(err)
+	}
+	shows("typed;")
+}
+
 // TestIntegration_PaneStateWhenServerIsGone pins the difference between a
 // pane that is gone and a server that does not answer.
 func TestIntegration_PaneStateWhenServerIsGone(t *testing.T) {
@@ -1367,6 +1474,54 @@ func TestIntegration_StatusCommandTextIsDrawnAsItIs(t *testing.T) {
 	d := attachClient(t, s)
 	if got := d.find(t); got != drawnForTmux {
 		t.Errorf("drawn %q\n want %q", got, drawnForTmux)
+	}
+}
+
+// TestIntegration_WindowNameIsDrawnAsItIs gives windows names written by
+// FormatText, in each way bay names a window, and reads the status line from
+// the client's screen. The name read back and the mock's name agree with it.
+func TestIntegration_WindowNameIsDrawnAsItIs(t *testing.T) {
+	const text = "a#b a##b a###b #[fg=red]x ##[y #{session_name} #(true) #S 100% %H:%M end#"
+	name := FormatText("QQ" + text + "ZZ")
+	for _, way := range []string{"new", "background", "rename", "rename owned"} {
+		t.Run(way, func(t *testing.T) {
+			s, winID, _ := setupSession(t)
+			s.mustCmd("set-option", "-g", "status-right", "")
+			r := s.realImplementation(t)
+			var err error
+			switch way {
+			case "new":
+				winID, err = r.NewWindow("test", name, "")
+			case "background":
+				winID, err = r.NewWindowInBackground("test", name, "")
+			case "rename":
+				err = r.RenameWindow(winID, name)
+			case "rename owned":
+				s.mustCmd("set-option", "-t", "test", SessionIDOption, "id-1")
+				_, err = r.RenameWindowOf(Owner{Session: "test", ID: "id-1"}, winID, name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := attachClient(t, s).find(t); got != text {
+				t.Errorf("drawn %q\n want %q", got, text)
+			}
+			windows, err := r.ListWindows("test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range windows {
+				if w.ID != winID {
+					continue
+				}
+				if got := DrawnText(w.Name); got != "QQ"+text+"ZZ" {
+					t.Errorf("read back as %q", got)
+				}
+				if got := storedWindowName(name); got != w.Name {
+					t.Errorf("the mock stores %q, tmux %q", got, w.Name)
+				}
+			}
+		})
 	}
 }
 

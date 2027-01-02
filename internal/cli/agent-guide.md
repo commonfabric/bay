@@ -574,6 +574,10 @@ keybinding (Option+c), which runs via `run-shell` where the CWD is the
 server's, not yours — there the tmux session wins, so bays land in the
 dock you're looking at.
 
+Without `--branch` or `--dir`, the worktree starts at a detached HEAD at
+`origin/<default>`. In a repository that has no such ref, such as one with
+no remote, it starts at the local default branch.
+
 Default behavior opens a shell. Use `--agent` for the dock's default
 agent, or `--agent TYPE` for a specific one. Or create the bay
 first and add an agent with `bay agent`. TYPE is a built-in agent
@@ -655,7 +659,7 @@ git still has a record of it, and `--force` closes it. If the folder was moved, 
 `git worktree repair <new path>` there.
 
 `--tap` holds the close until a second identical invocation within
-1.5 s — it backs the Option+Shift+W keybinding for human users. A
+4 s — it backs the Option+Shift+W keybinding for human users. A
 worktree is closed that way only when it would lose nothing; otherwise the
 first invocation opens a tmux popup that asks as `bay close` does at a
 terminal. Agents should pass `--force` alone, never `--tap`.
@@ -1230,8 +1234,8 @@ It reads docket's files and bay's manifest. It changes an item's level
 when the person presses `>` or `<`, runs `docket promote`, `docket keep`
 or `docket drop` when the person reviews an idea or paused item on an
 area's status page, moves an item among its siblings
-when the person presses `[` or `]`, closes an item or a bay when the
-person presses `x` or `X`, reopens a closed item on `R`, makes a
+when the person presses `[` or `]`, closes an item when the
+person presses `x`, reopens a closed item on `R`, makes a
 follow-up item on `N`, and starts a session for an item, as `bay start`
 does, when the person presses `S`. It keeps its marks and hotlist in
 docket's root item folder (`items/_root/marks.json`, `hotlist.json`,
@@ -1261,11 +1265,9 @@ lifecycle state. When a bay has several agent panes, the words after the
 mark name the pane. Keeping `bay state` current is what makes a row read
 `✓` once its PR is open and its agent has ended its turn.
 
-An item with several bays has a row for each bay beneath its own row:
-`↳`, then the bay's own mark from that bay's lifecycle state and waiting
-mark, then the label, then `?N` and `✋` for the open questions and trials
-asked from that bay (the entry's `bay` field). The item's row still counts
-every question and trial of the item.
+An item with several bays has one row, which counts every question and
+trial of the item. The header above the right side has a tab for each bay,
+with `▶` on a tab whose bay needs the person.
 
 An open goal in front shows an age (`▁` `▃` `▅` `▇`) once nobody has worked
 on it for 2, 4, 8 or 16 weekdays. The count starts at the last of: a prompt
@@ -1618,7 +1620,7 @@ surface. Two protections may apply (both skipped by `--force`):
 
 - **Last surface in bay, non-interactive invocation**: requires
   a second close attempt for the same bay while a tmux status
-  message is still displayed (~1.5 seconds; the message duration *is*
+  message is still displayed (~4 seconds; the message duration *is*
   the deadline). The first attempt flashes the message and exits 0
   without closing. Designed to keep a stray `Option+w` from collapsing
   a bay's only pane. Interactive command-line closes proceed on
@@ -1747,7 +1749,10 @@ bay sf carry-on b12:agent --account second
 
 ```
 bay shell [name]       → shell as split pane (--window for new window)
-bay agent [type]       → agent as split pane (--window for new window)
+bay agent [type]       → agent as split pane (--window for new window;
+                         --with-item gives it the bay's docket item to read,
+                         as the item's lead when no agent runs in the item's
+                         own bay, and otherwise as a helper)
 bay edit [bay]         → bay editor (--dock for all bays)
 bay home               → focus/create dock checkout shell
 bay restore            → bay surface restore (undo-close)
@@ -2335,10 +2340,12 @@ while the monitor runs and checks nothing, and says why: it cannot tell
 whose bays the tmux server has.
 
 `bay monitor stop` returns once the monitor has exited, waiting up to 10
-seconds. A stopping monitor begins no further bay in a cleanup pass. It
-looks at the bay in hand again just before recording its removal, and
-leaves the bay in place if a stop was asked for; checks under way and a
-removal already recorded are finished. If the monitor is still running after
+seconds. A stopping monitor begins no further bay in a cleanup pass, and
+does not wait for the checks of a bay. It waits for a close that has begun
+to run to its end, and for the reason a bay is kept to be written. The close
+looks at the bay again just before recording its removal, and leaves the
+bay in place if a stop was asked for; a removal already recorded is
+carried out. If the monitor is still running after
 10 seconds, `stop` exits non-zero and `monitor.pid` stays; a second
 `bay monitor stop` ends the monitor at once. Only one monitor runs at a
 time. A running monitor holds a lock on `monitor.lock` in bay's data

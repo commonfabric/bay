@@ -19,7 +19,7 @@ func TestResolveCurrentDock_TmuxSession(t *testing.T) {
 	mockTmux.SetCurrentSession("labs")
 
 	// Simulate being inside tmux.
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 
 	dock, err := resolveCurrentDock(eng)
 	if err != nil {
@@ -134,7 +134,7 @@ func TestResolveCurrentDock_CWDBeatsTmuxSession(t *testing.T) {
 
 	// Attached to "labs", in an interactive pane, but CWD is otherdock.
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 	t.Setenv("TMUX_PANE", "%1")
 
 	dock, err := resolveCurrentDock(eng)
@@ -158,7 +158,7 @@ func TestResolveCurrentDock_KeybindingPrefersSession(t *testing.T) {
 	// Attached to "labs"; run-shell context has no TMUX_PANE even though
 	// the CWD sits in otherdock's checkout.
 	mockTmux.SetCurrentSession("labs")
-	t.Setenv("TMUX", "/tmp/tmux-501/default,12345,0")
+	t.Setenv("TMUX", "/nonexistent/tmux,12345,0")
 	t.Setenv("TMUX_PANE", "")
 
 	dock, err := resolveCurrentDock(eng)

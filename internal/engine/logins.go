@@ -68,7 +68,7 @@ func (e *Engine) FallbackAgents(dockName, agentName string, needPrompt bool) []q
 	seen := map[string]bool{}
 	for _, name := range e.Config.ResolvedFallbackAgents(dockName, agentName) {
 		program := e.Config.AgentProgram(name)
-		if seen[program] || (needPrompt && !e.takesPrompt(name)) {
+		if seen[program] || (needPrompt && !e.TakesPrompt(name)) {
 			continue
 		}
 		seen[program] = true

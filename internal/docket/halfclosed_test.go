@@ -585,45 +585,6 @@ func TestAHalfClosedRowsNameLinesUpWithItsNeighbours(t *testing.T) {
 	}
 }
 
-func TestClosingABayAloneSaysWhatIsLost(t *testing.T) {
-	for _, force := range []bool{false, true} {
-		s := closedList()
-		s.rows = append(s.rows, Row{Name: "half bay/b5", Bay: "bay/b5"})
-		s.cursor = len(s.rows) - 1
-		for want, b := range map[string]*manifest.CloseBlock{
-			"old commit (abc1234)":      {Kind: manifest.BlockLeft, Left: 1, LeftNames: "abc1234"},
-			"ignored file (.env)":       {Kind: manifest.BlockIgnored, Ignored: 1, IgnoredNames: ".env"},
-			"could not be checked (no)": {Kind: manifest.BlockError, Detail: "no"},
-		} {
-			s.pending, s.bayClose, s.details, s.notice = "", BayClose{}, nil, ""
-			if a := s.startClose(force); a != InspectBay || s.pending != "" {
-				t.Fatal(a, s.pending)
-			}
-			s.AskBayClose(s.BayAsked(), FinishBay{Found: b, Snapshot: "x"})
-			// What could not be checked is not asked about, with x or X; the
-			// notice names the command that asks at a terminal.
-			failed := b.Kind == manifest.BlockError
-			if asks := !s.Idle(); asks == failed {
-				t.Errorf("force %v, %s: asks %v", force, want, asks)
-			}
-			if text := strings.Join(s.details, " ") + s.notice; !strings.Contains(text, want) {
-				t.Errorf("force %v: %q", force, text)
-			}
-			if failed && !strings.Contains(s.notice, "in a terminal, run: bay close b5 --dock bay") {
-				t.Errorf("force %v: %q", force, s.notice)
-			}
-			if got := s.BayCloseRequest(); !s.Idle() && (got.Force != force || got.Snapshot != "x") {
-				t.Errorf("%+v", got)
-			}
-		}
-		s.pending = ""
-		s.rows[s.cursor].Gone = true
-		if a := s.startClose(force); a != None || s.pending != "x" || len(s.details) != 0 {
-			t.Errorf("a bay that is gone: %v %q", a, s.details)
-		}
-	}
-}
-
 func TestIdle(t *testing.T) {
 	for name, do := range map[string]func(s *Sidebar){
 		"a prompt": func(s *Sidebar) { s.pending = "x" }, "a reason": func(s *Sidebar) { s.dropping = true },
@@ -642,7 +603,7 @@ func TestIdle(t *testing.T) {
 	}
 }
 
-func TestAHalfClosedAreaWithItemsListsItsBays(t *testing.T) {
+func TestAHalfClosedAreaHasOneRowWhateverItsBays(t *testing.T) {
 	for _, bays := range []int{1, 2} {
 		items := closedTree()
 		area := items["tooling"]
@@ -656,11 +617,11 @@ func TestAHalfClosedAreaWithItemsListsItsBays(t *testing.T) {
 		s := NewSidebar(items)
 		n := 0
 		for _, r := range s.rows {
-			if strings.HasPrefix(r.Bay, "bay/b7") {
+			if strings.HasPrefix(r.Name, "tooling") {
 				n++
 			}
 		}
-		if want := map[int]int{1: 0, 2: 2}[bays]; n != want {
+		if n != 1 {
 			t.Errorf("%d bays: %d rows", bays, n)
 		}
 	}
@@ -730,35 +691,27 @@ func TestThePageListsWhatStopsTheClose(t *testing.T) {
 	}
 }
 
-// y closes a bay only when all that it loses is on the screen.
-func TestClosingABayAloneNeedsRoomForWhatIsLost(t *testing.T) {
+// y closes a half-closed item's bay only when all that it loses is on the
+// screen.
+func TestFinishingACloseNeedsRoomForWhatIsLost(t *testing.T) {
 	lost := &manifest.CloseBlock{Kind: manifest.BlockFiles, Files: 3, FileNames: "one.txt\ntwo.txt\nthree.txt", Commits: 2, Unheld: true, Branch: "work", Ignored: 1, IgnoredNames: ".env"}
-	for _, force := range []bool{false, true} {
-		for what, c := range map[string]struct {
-			width, height int
-			hidden        bool
-			found         *manifest.CloseBlock
-			closes        bool
-		}{
-			"room":               {36, 24, false, lost, true},
-			"short":              {36, 4, false, lost, false},
-			"collapsed":          {2, 24, false, lost, false},
-			"hidden":             {36, 24, true, lost, false},
-			"collapsed, nothing": {2, 24, false, nil, true},
-		} {
-			s := closedList()
-			s.rows = append(s.rows, Row{Name: "half bay/b5", Bay: "bay/b5"})
-			s.cursor = len(s.rows) - 1
-			s.Render(36, 24)
-			if a := s.startClose(force); a != InspectBay {
-				t.Fatal(a)
-			}
-			s.AskBayClose(s.BayAsked(), FinishBay{Found: c.found, Snapshot: "x"})
-			s.Render(c.width, c.height)
-			s.PromptMessage(c.hidden)
-			if a := pressKeys(s, "y"); (a == CloseBay) != c.closes {
-				t.Errorf("%s, force %v: %v", what, force, a)
-			}
+	for what, c := range map[string]struct {
+		width, height int
+		hidden        bool
+		closes        bool
+	}{
+		"room":      {36, 24, false, true},
+		"short":     {36, 4, false, false},
+		"collapsed": {2, 24, false, false},
+		"hidden":    {36, 24, true, false},
+	} {
+		s := closedList()
+		s.Render(36, 24)
+		s.AskFinish(Finish{Item: "half", Bays: []FinishBay{{Ref: "bay/b5", Found: lost, Snapshot: "x"}}})
+		s.Render(c.width, c.height)
+		s.PromptMessage(c.hidden)
+		if a := pressKeys(s, "y"); (a == FinishClose) != c.closes {
+			t.Errorf("%s: %v", what, a)
 		}
 	}
 }

@@ -10,9 +10,15 @@ import (
 // MaxHot is how many rows the hotlist holds.
 const MaxHot = 9
 
-// SetHotlist replaces the hotlist: the names of its rows, in order.
+// SetHotlist replaces the hotlist: the names of its rows, in order. A name
+// with a bay after the item's stands for the item.
 func (s *Sidebar) SetHotlist(names []string) {
-	s.hotlist = slices.Clone(names)
+	s.hotlist = nil
+	for _, name := range names {
+		if name = itemOfBay(name); !slices.Contains(s.hotlist, name) {
+			s.hotlist = append(s.hotlist, name)
+		}
+	}
 	if len(s.hotlist) > MaxHot {
 		s.hotlist = s.hotlist[:MaxHot]
 	}
@@ -34,8 +40,8 @@ func (s *Sidebar) SetHotlistPlace(after string) {
 func (s *Sidebar) HotlistPlace() string { return s.hotAfter }
 
 // ForgetHotlist moves a row on an old name of an item to the item's name
-// now, takes off the hotlist the rows whose item is closed or no longer
-// exists, and the rows of a bay the item no longer lists. The place of the
+// now, and takes off the hotlist the rows whose item is closed or no longer
+// exists. The place of the
 // hotlist's section follows a renamed item too. It reports whether it
 // changed either. It takes no row off when there are no items at all.
 func (s *Sidebar) ForgetHotlist() bool {
@@ -113,17 +119,20 @@ func (r Row) topRow() bool {
 	return r.Depth == 0 && r.ofItem() && !r.Desk && !r.inSection()
 }
 
-// hotLives reports whether a hotlist row can still be drawn: its item is
-// open, and for a bay's row, the item still lists that bay. A bay's row
-// that the list does not draw, such as the one bay of an item while bays
-// are not all shown, is kept and left out of the hotlist until it is drawn.
-func (s *Sidebar) hotLives(name string) bool {
-	itemName, ref, isBay := strings.Cut(name, " ")
-	item, ok := s.items[itemName]
-	if !ok || item.Status != "open" {
-		return false
+// itemOfBay is the item's name when name is an item's followed by one of its
+// bays, dock/bay, and otherwise name.
+func itemOfBay(name string) string {
+	if item, ref, ok := strings.Cut(name, " "); ok && strings.Contains(ref, "/") {
+		return item
 	}
-	return !isBay || slices.Contains(item.BayRefs(), ref)
+	return name
+}
+
+// hotLives reports whether a hotlist row can still be drawn: its item is
+// open.
+func (s *Sidebar) hotLives(name string) bool {
+	item, ok := s.items[name]
+	return ok && item.Status == "open"
 }
 
 // hotSection returns the rows of the hotlist's section: its own row, then
@@ -133,16 +142,18 @@ func (s *Sidebar) hotLives(name string) bool {
 //
 // A pinned or reminder's row is the row of the same name in the tree as it
 // would be drawn with every level shown, no filter and no folds, so that
-// the hotlist shows what is in it whatever the tree shows.
+// the hotlist shows what is in it whatever the tree shows. While only the
+// items that run are listed, the section holds only those too, and a pinned
+// row keeps its number.
 func (s *Sidebar) hotSection() []Row {
 	reminders := s.shownReminders()
 	if len(s.hotlist) == 0 && len(reminders) == 0 {
 		return nil
 	}
-	levels, filter, folded := s.levels, s.filter, s.folded
-	s.levels, s.filter, s.folded = len(levelNames)-1, "", map[string]bool{}
+	levels, filter, folded, runsOnly := s.levels, s.filter, s.folded, s.runsOnly
+	s.levels, s.filter, s.folded, s.runsOnly = len(levelNames)-1, "", map[string]bool{}, false
 	all, _ := s.tree(false)
-	s.levels, s.filter, s.folded = levels, filter, folded
+	s.levels, s.filter, s.folded, s.runsOnly = levels, filter, folded, runsOnly
 	find := func(name string) (Row, bool) {
 		for _, r := range all {
 			if r.Name == name {
@@ -152,16 +163,21 @@ func (s *Sidebar) hotSection() []Row {
 		}
 		return Row{}, false
 	}
+	hides := func(r Row) bool { return s.runsOnly && !s.listsRunning(s.items[r.Name]) }
 	var pinned, reminded []Row
+	place := 0
 	for _, name := range s.hotlist {
 		if r, ok := find(name); ok {
-			r.Hot = len(pinned) + 1
-			pinned = append(pinned, r)
+			place++
+			r.Hot = place
+			if !hides(r) {
+				pinned = append(pinned, r)
+			}
 		}
 	}
 	strongest := 0
 	for _, rem := range reminders {
-		if r, ok := find(rem.Item); ok {
+		if r, ok := find(rem.Item); ok && !hides(r) {
 			r.Remind, r.Wait = rem.Level(s.remindAt), WaitText(s.remindAt.Sub(rem.Since))
 			strongest = max(strongest, r.Remind)
 			reminded = append(reminded, r)
@@ -389,7 +405,8 @@ func (s *Sidebar) twinRow() int {
 }
 
 // jumpHot moves the cursor to pinned row n of the hotlist, and unfolds
-// the hotlist's section when it is folded.
+// the hotlist's section when it is folded. When only the items that run are
+// listed and the row's item is not one, all are listed again.
 func (s *Sidebar) jumpHot(n int) Action {
 	if n > len(s.hotlist) {
 		s.notice = fmt.Sprintf("the hotlist has no row %d", n)
@@ -400,6 +417,12 @@ func (s *Sidebar) jumpHot(n int) Action {
 		s.rebuild()
 	}
 	k := s.hotRowAt(n)
+	if k < 0 && s.runsOnly {
+		s.runsOnly = false
+		s.notice = allListedNotice
+		s.rebuild()
+		k = s.hotRowAt(n)
+	}
 	if k < 0 {
 		s.notice = fmt.Sprintf("the hotlist has no row %d", n)
 		return None
@@ -429,9 +452,6 @@ func (s *Sidebar) reorder(down bool) Action {
 		return None
 	case row.HotRow && row.Hot == 0:
 		s.notice = "reminders are in the order they have waited; * pins one"
-		return None
-	case row.Bay != "":
-		s.notice = "a bay's row stays under its item; move the item"
 		return None
 	case row.HotRow:
 		next := s.cursor + step

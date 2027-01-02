@@ -8,10 +8,10 @@ const KeysHelp = `In the list:
   n, p            with no search set, move to the next or previous row
                   with the same parent, passing over everything inside
                   the rows they skip, folded or not. Areas count as
-                  siblings, and so do the bay rows of one item and the
-                  rows of the hotlist. At the first or last sibling the
-                  cursor stays, and a notice says so. With a search set, go to the next or
-                  previous match
+                  siblings, and so do the headless rounds of one item
+                  and the rows of the hotlist. At the first or last
+                  sibling the cursor stays, and a notice says so. With
+                  a search set, go to the next or previous match
   J, K            move down or up ten rows
   r               move to the next row that needs you (▶), from the last
                   row to the first. On an item that lists its bays, the
@@ -27,9 +27,8 @@ const KeysHelp = `In the list:
                   conversation in a pane of its bay
   Space           fold or unfold the area under the cursor
   u               unfold every area; u again puts the folds back
-  /               search names and titles of items and areas, and the
-                  bay on a bay's own row, in the levels
-                  shown, folded areas included. The cursor moves to
+  /               search names and titles of items and areas in the
+                  levels shown, folded areas included. The cursor moves to
                   the first match as you type, and the right side
                   stays as it is. Enter
                   keeps the search, shows the cursor's row and sets n and
@@ -37,8 +36,8 @@ const KeysHelp = `In the list:
                   folds. A match in a folded area unfolds it. The line
                   at the foot shows /text 2 of 5, and how many
                   more matches the levels not shown hold. n and p wrap at
-                  the ends and say so. An item and its bay rows are one
-                  match. Matches are highlighted. Esc clears the search
+                  the ends and say so. Matches are highlighted. Esc
+                  clears the search
   F               filter the list by name, title or bay in the levels
                   shown; an area that matches lists all its items. The
                   right side stays as it is while you type. Enter keeps
@@ -93,15 +92,10 @@ const KeysHelp = `In the list:
                   under it at any depth. With questions or trials open,
                   the right side lists them and y withdraws them as
                   ignored. On a half-closed item (⊡), finish closing
-                  it: the list first names what would be lost. On a
-                  bay's row, close the bay
-                  (y confirms); a bay with uncommitted changes is
-                  refused. A bay that no longer exists is taken off
-                  its item. An open area is listed at its level
-                  whatever is beneath it; one with no open items is
-                  marked empty and can be closed
-  X               on a bay's row, close the bay even with
-                  uncommitted changes, which are lost (y confirms)
+                  it: the list first names what would be lost. An open
+                  area is listed at its level whatever is beneath it;
+                  one with no open items is marked empty and can be
+                  closed. Option-W closes one tab
   S               start a session for the item or area under the cursor:
                   a bay with an agent that begins from the item's
                   record. y starts it in the dock the prompt names, Tab
@@ -116,19 +110,24 @@ const KeysHelp = `In the list:
                   the next dock and any other key cancels. The list goes
                   on working while the bay is made. Its window is then
                   shown on the right if the cursor is still on the row;
-                  after a second session the cursor goes to the new
-                  bay's row, which an area has only while B shows all
-                  bays. An item whose last bay was
-                  closed can be started again
+                  after a second session the right side shows its tab.
+                  An item whose last bay was closed can be started
+                  again
   C               carry on a session that is out of quota under another
                   login: a copy of its conversation opens in a new
                   pane beside it. Answer Claude's question there:
-                  "Copy to ... and continue", then "Continue". On an
-                  item's row, the first such session in its bays
+                  "Copy to ... and continue", then "Continue". It
+                  takes the first such session in the item's bays
   a               show more levels: front, then front + paused +
                   back, then every level, ideas and shelved too; the
                   line at the foot shows (fb) or (fbs) when it is
                   more than front
+  w               show only the items with a running agent session
+                  or headless round, at every level, in folded areas
+                  too, with the areas they are in; w again shows all.
+                  The line at the foot shows (running). A session
+                  that starts or ends shows within half a minute. The
+                  item under the cursor stays until you leave it
   s               switch the right side between each row's window and
                   its status page: the row's mark beside its state in
                   words, the picture, what needs you, what is in
@@ -144,9 +143,6 @@ const KeysHelp = `In the list:
   R               on a closed or half-closed item: reopen it
   N               on a closed or half-closed item: type a line to make
                   a follow-up beside it, linked to it
-  B               show a row for every bay of every item and area,
-                  where x closes the bay; B again shows them only for
-                  items with more than one bay
   b               collapse the list to a narrow strip
   =               give the list its first width again
   click on a tab  in the header of tabs, above the right side: show

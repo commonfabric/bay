@@ -34,7 +34,7 @@ type Row struct {
 	Folded bool
 	Desk   bool
 	Level  string
-	Mark   Mark // who has the next move on the item; on a bay's row, in the bay, and MarkNoBay when the item is not open
+	Mark   Mark // who has the next move on the item, and MarkNoBay when the item is not open
 	// Tally is set on an area and on the desk: where the area and the
 	// shown items beneath it stand.
 	Tally     Tally
@@ -45,9 +45,7 @@ type Row struct {
 	Problems  int  // on the desk, the problems docket doctor finds in docket's files
 	Blocking  bool // an open question or trial holds up all work
 	Bays      []string
-	Bay       string   // set on a row that stands for one bay of an item with several
 	Gone      bool     // none of the row's bays exists
-	Waiting   bool     // on a bay's row, the bay waits for the person
 	Empty     bool     // an area with no open items at any level
 	Age       int      // the item's level of age, 0 to 4
 	Inside    int      // a folded area: the items its fold hides, areas not counted
@@ -64,7 +62,6 @@ type Row struct {
 	Wait      string   // on a reminder's row, how long the conversation has waited, as 3h
 	More      bool     // the row below the reminders that shows them all, or only the first MaxReminders
 	Hidden    int      // on the "+N more" row, how many reminders are past the first MaxReminders
-	Label     string   // a bay's row: the name it shows for the bay
 	Load      AreaLoad // on an area: its front goals, ideas and paused items, and how many are due for review
 	Round     string   // set on a headless round's row: its number, such as r12
 	BayRow    string   // on a headless round's row: the row that shows its bay's window, or empty when none does
@@ -89,9 +86,9 @@ func onFoldMark(text string, column int) bool {
 	return drawn && column >= start && column < start+2
 }
 
-// ofItem reports whether the row is an item's own row, and not one for a bay
-// or a headless round of the item.
-func (r Row) ofItem() bool { return r.Bay == "" && r.Round == "" && r.selectable() }
+// ofItem reports whether the row is an item's own row, and not one for a
+// headless round of the item.
+func (r Row) ofItem() bool { return r.Round == "" && r.selectable() }
 
 // roundRowNamed reports whether name is that of a headless round's row.
 func roundRowNamed(name string) bool {
@@ -117,7 +114,6 @@ type Sidebar struct {
 	pressed     string          // the key (rowKey) of the row the last mouse press was on; "" when it was on none
 	pressedMark bool            // that press was on the mark before the row's name
 	levels      int             // 0 front; 1 front and back; 2 every level
-	allBays     bool            // every item and area with a bay gets a row for each bay
 	saved       map[string]bool // the folds to restore while every area is unfolded; else nil
 	filter      string
 	typing      bool            // the filter is being typed
@@ -133,8 +129,6 @@ type Sidebar struct {
 	marks       map[string]string // for each mark, a letter or digit, the name of its row
 	pending     string            // "m", "M" (from the right side) or "'" when the next key names a mark; "x" when it says how an item closes; "S" when it answers whether to start a session; "@", "#" or "%" while a status page sends a name; else ""
 	closing     string            // the item x asks to close; else ""
-	inspect     BayClose          // the bay InspectBay is about
-	bayClose    BayClose          // the bay x or X asks to close; its Ref is "" when none
 	dropping    bool              // the reason for dropping closing is being typed
 	reason      string            // the reason typed so far
 	outcome     string            // "finished" or "dropped", once chosen
@@ -166,13 +160,16 @@ type Sidebar struct {
 	ages       map[string]int                  // for each item that shows an age, its level
 	blocks     map[string]*manifest.CloseBlock // why bay could not close a bay, as dock/bay
 	closedToo  bool                            // items closed lately are listed
+	running    map[string]bool                 // the bays, as dock/bay, in which an agent session runs
+	ranOnly    bool                            // runsOnly when the rows were last made
+	runsOnly   bool                            // only the items with a running session or headless round are listed
+	lingers    string                          // the item of the cursor's row, which stays listed while runsOnly is set and nothing of it runs
 	now        func() time.Time                // the time, in a test
 	keep       bool                            // the close being asked about keeps the bays
 	ignored    []string                        // the open questions and trials it ignores
 	details    []string                        // the lines above the foot while a prompt waits
 	finish     Finish                          // the bays the finish prompt asks to close
 	following  string                          // the item a follow-up is being typed for; else ""
-	loses      bool                            // the bay x or X asks to close would lose something, or was not checked
 	hidden     bool                            // the caller said last that the list is hidden
 	cut        bool                            // the last Render had no room for all of details
 	followText string                          // the follow-up's line so far
@@ -350,9 +347,10 @@ func (s *Sidebar) mark(pending, key string) Action {
 
 // jump moves the cursor to the row with the given name. When the row is
 // not in the list it changes as little as brings the row in: it unfolds
-// the areas above the row, then shows the row's level, then clears the
-// filter, then shows every level. A bay's row that no longer exists
-// stands for its item.
+// the areas above the row, then lists all items again when only those that
+// run are listed, then shows the row's level, then clears the filter, then
+// shows every level. A name with a bay after the item's goes to the item's
+// row, and makes the bay the tab the item shows.
 func (s *Sidebar) jump(label, name string) Action {
 	from := rowKey(s.Current())
 	if name == DeskRow {
@@ -373,6 +371,12 @@ func (s *Sidebar) jump(label, name string) Action {
 				delete(s.folded, name)
 			}
 			delete(s.folded, itemName)
+		},
+		func() {
+			if s.runsOnly {
+				s.runsOnly = false
+				s.notice = allListedNotice
+			}
 		},
 		func() {
 			if rank := levelRank(item.Level); item.Kind != "area" && item.Status == "open" && rank > s.levels {
@@ -398,6 +402,7 @@ func (s *Sidebar) jump(label, name string) Action {
 		s.rebuild()
 		if k := s.landing(name); k >= 0 {
 			s.cursor = k
+			s.chooseTab(name)
 			s.leave(from)
 			return Show
 		}
@@ -432,6 +437,34 @@ func (s *Sidebar) SetBusy(busy map[string]bool) bool {
 	s.busy = busy
 	s.rebuild()
 	return true
+}
+
+// allListedNotice says that the list no longer holds only the items that run.
+const allListedNotice = "all items are listed again"
+
+// SetRunning tells the list which bays, as dock/bay, have a running agent
+// session, and reports whether that changed anything.
+func (s *Sidebar) SetRunning(running map[string]bool) bool {
+	if maps.Equal(s.running, running) {
+		return false
+	}
+	s.running = running
+	s.rebuild()
+	return true
+}
+
+// runs reports whether an agent session or a headless round of the item
+// runs. A round that waits for its turn counts.
+func (s *Sidebar) runs(item Item) bool {
+	return slices.ContainsFunc(item.BayRefs(), func(ref string) bool {
+		return s.running[ref] || s.busy[ref] || slices.ContainsFunc(s.reviews[ref], func(l reviewLine) bool { return l.active })
+	})
+}
+
+// listsRunning reports whether an item is listed while only those that run
+// are.
+func (s *Sidebar) listsRunning(item Item) bool {
+	return item.Name == s.lingers || s.runs(item)
 }
 
 // SetPanes tells the list what is known about the agent panes of each
@@ -530,13 +563,17 @@ func (s *Sidebar) SetRootOrder(order []string) {
 // shown reports whether an item is listed: it is open and at one of the
 // levels shown. A filter keeps, of those, the items whose name, title or
 // bays contain it, and every item of an area whose name or title contains
-// it; inArea says the item is in such an area.
+// it; inArea says the item is in such an area. While only the items that
+// run are listed, they are listed at every level.
 func (s *Sidebar) shown(item Item, inArea bool) bool {
+	if s.runsOnly && !s.listsRunning(item) {
+		return false
+	}
 	if item.Status == "closed" {
 		// A half-closed item is listed whatever its level.
 		return s.listsClosed(item) && (s.filter == "" || inArea || s.matches(item))
 	}
-	if item.Status != "open" || levelRank(item.Level) > s.levels {
+	if item.Status != "open" || (levelRank(item.Level) > s.levels && !s.runsOnly) {
 		return false
 	}
 	return s.filter == "" || inArea || s.matches(item)
@@ -571,12 +608,21 @@ const (
 )
 
 // rebuild recomputes the rows. An area is shown when an item beneath it is
-// shown. A filter searches the levels shown and ignores folds.
+// shown. A filter searches the levels shown and ignores folds, and so does
+// the list of the items that run.
 func (s *Sidebar) rebuild() {
 	current := ""
 	if s.cursor < len(s.rows) {
 		current = renamedRowKey(rowKey(s.rows[s.cursor]), s.renames)
 	}
+	s.lingers = ""
+	if s.runsOnly && s.ranOnly {
+		s.lingers, _, _ = strings.Cut(strings.TrimPrefix(current, hotPrefix), " ")
+		if s.runs(s.items[s.lingers]) {
+			s.lingers = ""
+		}
+	}
+	s.ranOnly = s.runsOnly
 	hot := s.hotSection()
 	tree, tally := s.tree(true)
 	// The desk row stands for the root item: its own entries, the alerts
@@ -602,7 +648,7 @@ func (s *Sidebar) rebuild() {
 	}
 	for k := range tree {
 		tree[k].Hot = place[tree[k].Name]
-		if r, ok := remind[tree[k].Name]; ok && tree[k].Bay == "" {
+		if r, ok := remind[tree[k].Name]; ok {
 			tree[k].Remind, tree[k].Wait = r.Level(s.remindAt), WaitText(s.remindAt.Sub(r.Since))
 		}
 	}
@@ -681,7 +727,7 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 				if withReviews {
 					reviews = s.reviewRows(item, bays, depth)
 				}
-				row.Folded = s.folded[item.Name] && s.filter == ""
+				row.Folded = s.folded[item.Name] && s.filter == "" && !s.runsOnly
 				if row.Folded {
 					for _, r := range below {
 						if !r.Area && r.ofItem() {
@@ -690,9 +736,6 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 					}
 				}
 				out = append(out, row)
-				if s.allBays || (row.Half && len(bays) > 1) {
-					out = append(out, s.bayRows(item, depth)...)
-				}
 				if !row.Folded {
 					out = append(out, reviews...)
 					out = append(out, below...)
@@ -713,9 +756,6 @@ func (s *Sidebar) tree(withReviews bool) ([]Row, Tally) {
 					Bays: bays, Gone: gone, Age: s.ages[item.Name]}
 				s.markClosed(&row, item)
 				out = append(out, row)
-				if len(bays) > 1 || s.allBays {
-					out = append(out, s.bayRows(item, depth)...)
-				}
 				if withReviews {
 					out = append(out, s.reviewRows(item, bays, depth)...)
 				}
@@ -774,8 +814,9 @@ func (s *Sidebar) rowNamed(name string) int {
 }
 
 // landing returns the index of the row a jump to the given name goes to in
-// the list as it is drawn: the row of that name, or for a bay that has no
-// row of its own, its item's row. It returns -1 when neither is drawn.
+// the list as it is drawn: the row of that name, or for a name with a bay or
+// a round that has no row, its item's row. It returns -1 when neither is
+// drawn.
 func (s *Sidebar) landing(name string) int {
 	if k := s.rowNamed(name); k >= 0 {
 		return k
@@ -849,6 +890,12 @@ func (s *Sidebar) did(action Action) Action {
 		s.treeFrom = ""
 	}
 	s.closeReminders()
+	// An item that no longer runs leaves the list once the cursor has left it.
+	if s.lingers != "" {
+		if name, _, _ := strings.Cut(s.Current().Name, " "); name != s.lingers {
+			s.rebuild()
+		}
+	}
 	// The hotlist's own row and its "+N more" row have nothing to show:
 	// the right side stays as it is.
 	if row := s.Current(); (action == Show || action == ShowAndFocus) && (row.HotHead || row.More) {
@@ -912,11 +959,9 @@ func (s *Sidebar) Rows() []Row { return s.rows }
 func (s *Sidebar) Current() Row { return s.rows[s.cursor] }
 
 // Shown returns the row the right side shows for the row under the
-// cursor. For an area with a bay of its own that is the area as a row for
-// that bay. For an item with more than one bay it is the item with no
-// bay, which shows its status page: each bay's own row shows that bay's
-// window. For any other row it is the row under the cursor; an area with
-// no bay shows its status page.
+// cursor. For an item or an area with bays that is its row with the one bay
+// whose tab was shown last. Any other row is shown as it is; one with no bay
+// shows its status page.
 func (s *Sidebar) Shown() Row {
 	row := s.rows[s.cursor]
 	if row.Area && len(row.Bays) > 0 {
@@ -931,7 +976,7 @@ func (s *Sidebar) Shown() Row {
 // severalBays reports whether the row is an item's own row and the item
 // has more than one bay.
 func (r Row) severalBays() bool {
-	return !r.Area && !r.Desk && r.Bay == "" && len(r.Bays) > 1
+	return !r.Area && !r.Desk && len(r.Bays) > 1
 }
 
 // Action is what the caller must do after a key.
@@ -957,6 +1002,8 @@ const (
 	// ShowTab asks the caller to show the current row's window in place of
 	// its status page. The keyboard stays where it is.
 	ShowTab
+	// TabClosing asks the caller to read which tab Option-W is closing.
+	TabClosing
 	// StatusOf asks the caller to show the current row's status page in place
 	// of its window.
 	StatusOf
@@ -981,12 +1028,6 @@ const (
 	ResetWidth
 	// CloseItem asks the caller to close an item. CloseRequest names it.
 	CloseItem
-	// CloseBay asks the caller to close a bay, or to take a bay that no
-	// longer exists off its item. BayCloseRequest says which.
-	CloseBay
-	// InspectBay asks the caller what closing the bay of BayAsked loses,
-	// and to pass that to AskBayClose.
-	InspectBay
 	// ShowOpenEntries asks the caller to show the ClosingPage of the item
 	// Asked names, while the list asks whether to close it.
 	ShowOpenEntries
@@ -1022,16 +1063,6 @@ type SiblingMove struct {
 	After         bool
 }
 
-// BayClose is a bay that x or X asks to close.
-type BayClose struct {
-	Item  string // the item that lists the bay
-	Ref   string // the bay, as dock/bay
-	Gone  bool   // the bay no longer exists: take it off the item
-	Force bool   // asked with X
-	// Snapshot names the content the bay had when the person was asked.
-	Snapshot string
-}
-
 // move steps the cursor to the next selectable row in the given direction.
 func (s *Sidebar) move(delta int) bool {
 	k := s.selectableFrom(s.cursor+delta, delta)
@@ -1051,39 +1082,12 @@ func (s *Sidebar) selectableFrom(at, dir int) int {
 	return -1
 }
 
-// bayRows returns a row for each of item's bays, one level deeper. On an
-// open item each bay's row has its own mark, and counts the questions and
-// trials the bay asked.
-func (s *Sidebar) bayRows(item Item, depth int) []Row {
-	facts := s.Facts()
-	var rows []Row
-	for _, ref := range item.BayRefs() {
-		row := Row{Name: item.Name + " " + ref, Title: item.Title,
-			Depth: depth + 1, Bays: []string{ref}, Bay: ref, Label: item.BayLabel(ref),
-			Gone: s.missing[ref]}
-		if item.Status == "open" && !row.Gone {
-			stand := StandBay(item, ref, facts)
-			row.Mark, row.Open, row.Trials, row.Blocking = stand.Mark, stand.Questions, stand.Trials, stand.Blocking
-			row.Waiting = stand.Mark == MarkNeedsYou
-		}
-		rows = append(rows, row)
-	}
-	return rows
-}
-
-// listsBays reports whether the item row at k is followed by a row for
-// each of its bays.
-func (s *Sidebar) listsBays(k int) bool {
-	r := s.rows[k]
-	return !r.Area && r.Bay == "" && len(r.Bays) > 0 && k+1 < len(s.rows) && s.rows[k+1].Bay != ""
-}
-
 // moveToItem moves the cursor to the next row in the direction of delta
-// that is neither an area nor an item followed by a row for each of its
-// bays, and reports whether there was one.
+// that is an item's own row and not an area, and reports whether there was
+// one.
 func (s *Sidebar) moveToItem(delta int) bool {
 	for k := s.cursor + delta; k >= 0 && k < len(s.rows); k += delta {
-		if s.rows[k].selectable() && s.rows[k].Round == "" && !s.rows[k].Area && !s.listsBays(k) {
+		if s.rows[k].selectable() && s.rows[k].Round == "" && !s.rows[k].Area {
 			s.cursor = k
 			return true
 		}
@@ -1097,14 +1101,11 @@ func (s *Sidebar) moveToItem(delta int) bool {
 func (s *Sidebar) moveToWaiting() bool {
 	for i := 1; i <= len(s.rows); i++ {
 		k := (s.cursor + i) % len(s.rows)
-		r := s.rows[k]
-		// An item that lists its bays is passed over when one of the
-		// bays waits: the bay's own row is the place to go.
 		// An area or the desk is a stop when it needs the person on
 		// its own account, not for what is beneath it.
-		item := r.Bay == "" && r.Mark == MarkNeedsYou && !s.bayRowWaits(k)
-		if item || (r.Bay != "" && r.Waiting) {
+		if s.rows[k].Mark == MarkNeedsYou {
 			s.cursor = k
+			s.chooseWaitingTab()
 			return true
 		}
 	}
@@ -1119,7 +1120,7 @@ func (s *Sidebar) moveToAged() bool {
 	for i := 1; i <= len(s.rows); i++ {
 		k := (s.cursor + i) % len(s.rows)
 		r := s.rows[k]
-		if r.HotRow || r.Bay != "" {
+		if r.HotRow {
 			continue
 		}
 		if r.Age > 0 || (r.Area && r.Folded && r.Tally.Aged > 0) {
@@ -1190,7 +1191,7 @@ func (s *Sidebar) walkJumps(dir int) Action {
 }
 
 // toParent handles -. It moves the cursor to the row that holds the
-// cursor's row: from a bay's row to its item, from an item or an area to
+// cursor's row: from a headless round to its item, from an item or an area to
 // the item or area it is under, and from a row at the top of the tree to
 // the desk. A row of the hotlist goes to what holds its item in the tree.
 // The row it leaves is the row that ” goes back to. A parent that is not
@@ -1204,7 +1205,7 @@ func (s *Sidebar) toParent() Action {
 	name, _, _ := strings.Cut(row.Name, " ")
 	parent := DeskRow
 	switch item := s.items[name]; {
-	case (row.Bay != "" || row.Round != "") && !row.HotRow:
+	case row.Round != "" && !row.HotRow:
 		parent = name
 	case item.Parent != nil && *item.Parent != "" && *item.Parent != RootItem:
 		parent = *item.Parent
@@ -1237,17 +1238,6 @@ func (s *Sidebar) wholeTree() Action {
 // for the whole tree.
 func (s *Sidebar) AtWholeTree() bool {
 	return s.treeFrom != "" && s.Current().Desk
-}
-
-// bayRowWaits reports whether the item row at k is followed by a row of
-// one of its bays that waits for the person.
-func (s *Sidebar) bayRowWaits(k int) bool {
-	for j := k + 1; j < len(s.rows) && s.rows[j].Bay != ""; j++ {
-		if s.rows[j].Waiting {
-			return true
-		}
-	}
-	return false
 }
 
 // roundRowNotice says why a key that acts on an item does nothing on a
@@ -1295,14 +1285,9 @@ func (s *Sidebar) key(key string) Action {
 			if s.jump("go to", name) == Show {
 				switch pending {
 				case "%":
-					return s.startClose(false)
+					return s.startClose()
 				case "#":
 					return StatusOf
-				}
-				// The window of an item with more than one bay is on
-				// the row of its first bay.
-				if s.Current().severalBays() && s.listsBays(s.cursor) {
-					s.cursor++
 				}
 				return Window
 			}
@@ -1329,6 +1314,12 @@ func (s *Sidebar) key(key string) Action {
 			// letter. Option-h and Option-l send F12, T and < or >.
 			s.command, s.pending = false, "T"
 			return None
+		}
+		if key == "X" {
+			// Option-W sends F12 and X when it begins to close a tab, and
+			// when it gives up.
+			s.command = false
+			return TabClosing
 		}
 		if key == "m" {
 			// Option-M on the right side marks the row shown there.
@@ -1408,7 +1399,7 @@ func (s *Sidebar) key(key string) Action {
 		s.following = ""
 	}
 	if s.pending == "" {
-		s.closing, s.bayClose, s.finish = "", BayClose{}, Finish{}
+		s.closing, s.finish = "", Finish{}
 		s.keep, s.ignored, s.details = false, nil, nil
 	}
 	if s.typing && sent == "" {
@@ -1426,12 +1417,12 @@ func (s *Sidebar) key(key string) Action {
 				s.toggleFold()
 			}
 			return None
-		case "x", "X", "S", "C", ">", "<", "R", "N", "m", "o", "s":
+		case "x", "S", "C", ">", "<", "R", "N", "m", "o", "s":
 			s.notice = "this row is the hotlist's own; it has no item"
 			return None
 		}
 	}
-	if s.Current().Round != "" && slices.Contains([]string{" ", "x", "X", "S", "C", ">", "<", "R", "N", "m", "*", "d", "o", "[", "]", "s"}, key) {
+	if s.Current().Round != "" && slices.Contains([]string{" ", "x", "S", "C", ">", "<", "R", "N", "m", "*", "d", "o", "[", "]", "s"}, key) {
 		s.notice = roundRowNotice
 		return None
 	}
@@ -1486,7 +1477,22 @@ func (s *Sidebar) key(key string) Action {
 		return ShowAndFocus
 	case " ":
 		s.toggleFold()
+	case "w":
+		s.runsOnly = !s.runsOnly
+		s.rebuild()
+		switch {
+		case !s.runsOnly:
+			s.notice = allListedNotice
+		case !slices.ContainsFunc(s.rows, func(r Row) bool { return r.ofItem() && !r.Desk }):
+			s.notice = "no item has a running session or round; w lists all"
+		default:
+			s.notice = "only items with a running session or round are listed"
+		}
 	case "a":
+		if s.runsOnly {
+			s.notice = "items that run are listed at every level; w lists all"
+			return None
+		}
 		s.levels = (s.levels + 1) % len(levelNames)
 		s.rebuild()
 	case "u":
@@ -1516,9 +1522,6 @@ func (s *Sidebar) key(key string) Action {
 		return Reopen
 	case "N":
 		s.startFollowUp()
-	case "B":
-		s.allBays = !s.allBays
-		s.rebuild()
 	case "b":
 		if s.Collapsed() {
 			return Expand
@@ -1544,9 +1547,7 @@ func (s *Sidebar) key(key string) Action {
 		}
 		return action
 	case "x":
-		return s.startClose(false)
-	case "X":
-		return s.startClose(true)
+		return s.startClose()
 	case "S":
 		return s.askStart()
 	case "C":
@@ -1593,11 +1594,7 @@ func (s *Sidebar) CarryOnRequest() PaneRef { return s.carryOn }
 func (s *Sidebar) askCarryOn() Action {
 	row := s.Current()
 	name, _, _ := strings.Cut(row.Name, " ")
-	refs := []string{row.Bay}
-	if row.Bay == "" {
-		refs = s.items[name].BayRefs()
-	}
-	for _, ref := range refs {
+	for _, ref := range s.items[name].BayRefs() {
 		for _, p := range s.panes[ref] {
 			if p.OutOfQuota != "" {
 				s.carryOn = PaneRef{Bay: ref, Pane: p.Name}
@@ -1671,26 +1668,13 @@ func (s *Sidebar) ShowCurrent() { s.did(Show) }
 // startClose asks how the item under the cursor closes, or says why it
 // cannot. An item or area with open items under it, at any depth, is not
 // closed. On a half-closed item it asks the caller what is left in its bays.
-func (s *Sidebar) startClose(force bool) Action {
+func (s *Sidebar) startClose() Action {
 	row := s.Current()
 	if row.Desk {
 		s.notice = "the desk cannot be closed"
 		return None
 	}
 	name, _, _ := strings.Cut(row.Name, " ")
-	if row.Bay != "" {
-		b := BayClose{Item: name, Ref: row.Bay, Gone: row.Gone, Force: force && !row.Gone}
-		if b.Gone {
-			s.bayClose, s.pending, s.details = b, "x", nil
-			return None
-		}
-		s.inspect = b
-		return InspectBay
-	}
-	if force {
-		s.notice = "X closes a bay; on a bay's row"
-		return None
-	}
 	item, ok := s.items[name]
 	if !ok {
 		return None
@@ -1709,17 +1693,6 @@ func (s *Sidebar) startClose(force bool) Action {
 // chooseOutcome applies the key after x: f closes the item as finished, d
 // asks for the reason it is dropped, and any other key gives up.
 func (s *Sidebar) chooseOutcome(key string) Action {
-	if s.bayClose.Ref != "" {
-		if key == "y" && s.loses && s.lossHidden() {
-			s.notice, s.bayClose = lossHiddenNotice, BayClose{}
-			return None
-		}
-		if key == "y" {
-			return CloseBay
-		}
-		s.bayClose = BayClose{}
-		return None
-	}
 	s.keep = key == "F" || key == "D"
 	switch key {
 	case "f", "F":
@@ -1773,13 +1746,6 @@ func (s *Sidebar) CloseRequest() (item, outcome, reason string) {
 	return item, outcome, reason
 }
 
-// BayCloseRequest returns the bay that CloseBay asks to close.
-func (s *Sidebar) BayCloseRequest() BayClose {
-	b := s.bayClose
-	s.bayClose = BayClose{}
-	return b
-}
-
 // typeFilter applies one key while the filter is being typed.
 func (s *Sidebar) typeFilter(key string) Action {
 	switch key {
@@ -1818,20 +1784,19 @@ func (s *Sidebar) typeFilter(key string) Action {
 }
 
 // searchable reports whether a span of a row holds text that a search looks
-// in and highlights: an item's name, an area's name, or a bay.
+// in and highlights: an item's name or an area's name.
 func searchable(span Span) bool {
-	return (span.Style == "" || span.Style == "area" || span.Style == "bay" || span.Style == "closed") && strings.TrimSpace(span.Text) != ""
+	return (span.Style == "" || span.Style == "area" || span.Style == "closed") && strings.TrimSpace(span.Text) != ""
 }
 
 // rowMatches reports whether the search text is in an item's or area's
-// title, or in the text the row shows: an item's or area's name, or the bay
-// on a bay's row.
+// title, or in the name the row shows.
 func rowMatches(r Row, text string) bool {
 	if r.Desk || text == "" {
 		return false
 	}
 	needle := strings.ToLower(text)
-	if r.Bay == "" && strings.Contains(strings.ToLower(r.Title), needle) {
+	if strings.Contains(strings.ToLower(r.Title), needle) {
 		return true
 	}
 	for _, span := range baseSpans(r) {
@@ -1842,17 +1807,13 @@ func rowMatches(r Row, text string) bool {
 	return false
 }
 
-// matchRows returns the indexes of the rows that match the text. An item
-// and its bay rows are one match, at the first of them that matches.
+// matchRows returns the indexes of the rows that match the text.
 func matchRows(rows []Row, text string) []int {
 	var out []int
-	last := ""
 	for k, r := range rows {
-		item, _, _ := strings.Cut(r.Name, " ")
-		if !rowMatches(r, text) || (r.Bay != "" && item == last) {
-			continue
+		if rowMatches(r, text) {
+			out = append(out, k)
 		}
-		out, last = append(out, k), item
 	}
 	return out
 }
@@ -2025,7 +1986,7 @@ func (s *Sidebar) stepMatch(dir int) Action {
 }
 
 // stepSibling moves the cursor to the next or previous row with the same
-// parent, passing over the rows inside the rows it skips. The bay rows of an
+// parent, passing over the rows inside the rows it skips. The rounds of an
 // item are siblings of each other, and so are the rows of the hotlist. At
 // the first or last sibling the cursor stays where it is.
 func (s *Sidebar) stepSibling(dir int) Action {
@@ -2035,9 +1996,9 @@ func (s *Sidebar) stepSibling(dir int) Action {
 		s.notice = "the desk has no siblings"
 		return None
 	}
-	if row.Bay != "" || row.Round != "" {
+	if row.Round != "" {
 		item, _, _ := strings.Cut(row.Name, " ")
-		if k := s.cursor + dir; k >= 0 && k < len(s.rows) && (s.rows[k].Bay != "") == (row.Bay != "") && (s.rows[k].Round != "") == (row.Round != "") && strings.HasPrefix(s.rows[k].Name, item+" ") {
+		if k := s.cursor + dir; k >= 0 && k < len(s.rows) && s.rows[k].Round != "" && strings.HasPrefix(s.rows[k].Name, item+" ") {
 			s.cursor = k
 			return Show
 		}
@@ -2450,14 +2411,6 @@ func (s *Sidebar) keyPrompt() (keyQuestion, bool) {
 		return s.second.question(), true
 	case s.pending == "S" && s.starting != nil:
 		return s.starting.question(), true
-	case s.pending == "x" && s.bayClose.Gone:
-		return keyQuestion{"take " + s.bayClose.Ref + " off " + s.bayClose.Item + "?", "take off?",
-			[]string{"y", "takes it off", "esc", "cancels"}}, true
-	case s.pending == "x" && s.bayClose.Force:
-		return keyQuestion{"close " + s.bayClose.Ref + "?", "close?",
-			[]string{"y", "loses changes", "esc", "cancels"}}, true
-	case s.pending == "x" && s.bayClose.Ref != "":
-		return keyQuestion{"close bay " + s.bayClose.Ref + "?", "close bay?", []string{"y", "closes it", "esc", "cancels"}}, true
 	case s.pending == "ignore":
 		return keyQuestion{fmt.Sprintf("ignore %d open?", len(s.ignored)), "ignore?", []string{"y", "ignore, close", "esc", "cancels"}}, true
 	case s.pending == "finish":
@@ -2533,7 +2486,7 @@ func (s *Sidebar) foot(width int) []Span {
 	} else {
 		add(4, keyHints("?", "help")...)
 	}
-	if tag := levelTags[s.levels]; tag != "" {
+	if tag := levelTags[s.levels]; tag != "" && !s.runsOnly {
 		add(3, Span{" " + tag, ""})
 	}
 	prompting := true
@@ -2562,6 +2515,9 @@ func (s *Sidebar) foot(width int) []Span {
 		prompt("/" + tailText(s.query, width-TextWidth("« /_")) + "_")
 	default:
 		prompting = false
+		if s.runsOnly {
+			add(2, Span{" (running)", ""})
+		}
 		if s.closedToo {
 			add(2, Span{" (closed)", ""})
 		}
@@ -2667,22 +2623,16 @@ func keyHints(pairs ...string) []Span {
 }
 
 // shownRow is the index of the row whose window the right side shows, or
-// -1 when that row is not in the list, as under a folded area. For an
-// item with one bay that is followed by a row for the bay, it is the
-// bay's row.
+// -1 when that row is not in the list, as under a folded area.
 func (s *Sidebar) shownRow() int {
 	name := s.showing
 	if name == "" {
 		name = s.Shown().Name
 	}
 	for k, r := range s.rows {
-		if r.Name != name || r.HotRow {
-			continue
+		if r.Name == name && !r.HotRow {
+			return k
 		}
-		if s.listsBays(k) && !r.severalBays() {
-			return k + 1
-		}
-		return k
 	}
 	return -1
 }
@@ -2772,8 +2722,6 @@ func baseSpans(r Row) []Span {
 	}
 	marks = append(marks, remindSpans(r)...)
 	switch {
-	case r.Bay != "":
-		// A bay's row shows no age; its item's row does.
 	case r.Age > 0:
 		mark, style := AgeMark(r.Age)
 		marks = append(marks, Span{" " + mark, style})
@@ -2787,13 +2735,6 @@ func baseSpans(r Row) []Span {
 	switch {
 	case r.Desk:
 		return append([]Span{{"◆ " + deskLabel, "desk"}}, marks...)
-	case r.Bay != "" && r.Gone:
-		return []Span{{indent + "↳ " + r.bayText() + " (gone)", "dim"}}
-	case r.Bay != "" && r.Mark == MarkNoBay:
-		return []Span{{indent + "↳ " + r.bayText(), "bay"}}
-	case r.Bay != "":
-		symbol, style := r.Mark.Symbol()
-		return append([]Span{{indent + "↳ ", "bay"}, {symbol, style}, {" " + r.bayText(), "bay"}}, marks...)
 	case r.Area:
 		fold := FoldOpen
 		if r.Folded {
@@ -2912,21 +2853,7 @@ func closedTail(r Row) []Span {
 	return spans
 }
 
-// bayText is the text of a bay's row: the bay's label, and in the hotlist
-// the item's name before it.
-func (r Row) bayText() string {
-	label := r.Label
-	if label == "" {
-		label = r.Bay
-	}
-	if item, _, ok := strings.Cut(r.Name, " "); ok && r.HotRow {
-		return item + " · " + label
-	}
-	return label
-}
-
-// WaitingMark is the mark of an item that needs the person, and of a
-// bay's row while the bay needs the person. It is also drawn before the
+// WaitingMark is the mark of an item that needs the person. It is also drawn before the
 // number of items that need the person after an area's name.
 const WaitingMark = "▶"
 
@@ -2991,9 +2918,6 @@ func OtherLegend() []Line {
 		entry(Span{"", ""}, "after it are the area's own"),
 		entry(Span{"⌄ area ●", "dim"}, "nothing in it needs you; its strongest"),
 		entry(Span{"", ""}, "mark: ● before "+OutsideMark+" before ✓"),
-		entry(Span{"↳ ● dock/bay", "bay"}, "one bay of an item that has several, with"),
-		entry(Span{"", ""}, "its own mark"),
-		entry(Span{"↳ " + WaitingMark + " dock/bay ?1", "waiting"}, "that bay needs you; it asked a question"),
 		entry(Span{"◆ " + deskLabel, "desk"}, "the agent session for the whole tree"),
 		entry(Span{AlertMark + "1", "blocking"}, "on the desk and at the foot: an alert about"),
 		entry(Span{"", ""}, "the whole tree, such as a failing main"),
@@ -3001,6 +2925,8 @@ func OtherLegend() []Line {
 		entry(Span{"", ""}, "finds two problems in docket's files"),
 		entry(Span{"(fb)", ""}, "at the foot: paused and back items are"),
 		entry(Span{"", ""}, "shown; (fbs): every level, ideas too"),
+		entry(Span{"(running)", ""}, "at the foot: only items with a running"),
+		entry(Span{"", ""}, "session or round are shown; see w"),
 		entry(Span{"match", "match"}, "text the search found"),
 		entry(Span{"'a", "key"}, "a mark on the row; type 'a to go to it"),
 		entry(Span{"*2", "key"}, "row 2 of the hotlist; type 2 to go to it"),

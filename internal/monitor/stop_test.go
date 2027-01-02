@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/commonfabric/bay/internal/git"
+	"github.com/commonfabric/bay/internal/manifest"
 	"github.com/commonfabric/bay/internal/panes"
 	"github.com/commonfabric/bay/internal/tmux"
 )
@@ -29,8 +31,9 @@ const standInEnv = "BAY_TEST_MONITOR_STAND_IN" // the mode, then the directory
 //     started meanwhile would, and exits.
 //   - execs: execs itself in mode after-exec, which takes the lock again,
 //     and exits at SIGINT.
-//   - cleans: runs Run with a cleanup that never ends, and the signal
-//     handling of bay monitor run.
+//   - cleans: runs Run with a cleanup whose change never ends, and the
+//     signal handling of bay monitor run.
+//   - checks: the same, with a cleanup whose checks never end.
 //   - unlocked: stands in for a monitor from a bay that takes no lock. It
 //     writes its PID and runtime status files, and at SIGINT removes the
 //     status file after 300 ms and exits.
@@ -55,7 +58,7 @@ func TestMonitorStandIn(t *testing.T) {
 	ints := make(chan os.Signal, 1)
 	if mode == "ignores" {
 		signal.Ignore(syscall.SIGINT)
-	} else if mode != "cleans" {
+	} else if mode != "cleans" && mode != "checks" {
 		signal.Notify(ints, syscall.SIGINT)
 	}
 	ready := func() {
@@ -93,9 +96,16 @@ func TestMonitorStandIn(t *testing.T) {
 		<-ints
 		time.Sleep(300 * time.Millisecond)
 		_ = os.Remove(StatusPathFor(pidPath))
-	case "cleans":
-		m.SetCleanup(func() { time.Sleep(time.Hour) })
+	case "cleans", "checks":
+		began := make(chan struct{})
+		work := func() { close(began); time.Sleep(time.Hour) }
+		if mode == "cleans" {
+			m.SetCleanup(func() { m.Change(work) })
+		} else {
+			m.SetCleanup(work)
+		}
 		m.dispatchCleanup(time.Now())
+		<-began
 		ctx, cancel := context.WithCancel(context.Background())
 		defer m.CancelOnSignal(cancel, os.Stderr)()
 		ready()
@@ -346,6 +356,18 @@ func TestStop_SignalsNothingWhenNoMonitorHoldsTheLock(t *testing.T) {
 	}
 }
 
+// A stop does not wait for the checks of a cleanup.
+func TestStop_EndsAMonitorWhoseCleanupIsStillChecking(t *testing.T) {
+	s := startStandIn(t, "checks")
+	m := New(panes.Tmux(nil), "", "", s.pidPath, 1)
+	if err := m.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if !s.exited(5 * time.Second) {
+		t.Error("the stand-in is still running")
+	}
+}
+
 // A second stop ends a monitor at once whose cleanup does not finish.
 func TestStop_ASecondStopEndsAMonitorThatIsStillCleaning(t *testing.T) {
 	old := StopWait
@@ -527,29 +549,89 @@ func TestRun_LeavesAnotherMonitorsRuntimeStatus(t *testing.T) {
 	}
 }
 
-func TestRun_FinishesARunningCleanupBeforeItReturns(t *testing.T) {
+func TestRun_FinishesAChangeThatHasBegunAndBeginsNoOther(t *testing.T) {
 	m := New(panes.Tmux(nil), "", "", "", 3600)
-	release := make(chan struct{})
-	sawStop := false
-	m.SetCleanup(func() { <-release; sawStop = m.Stopping() })
+	began, release := make(chan struct{}), make(chan struct{})
+	sawStop, another := false, false
+	m.SetCleanup(func() {
+		m.Change(func() {
+			close(began)
+			<-release
+			sawStop = m.Stopping()
+			m.Change(func() { another = true })
+		})
+	})
 	m.dispatchCleanup(time.Now())
+	<-began
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	done := make(chan error, 1)
 	go func() { done <- m.Run(ctx) }()
 	select {
 	case <-done:
-		t.Fatal("Run returned while the cleanup was still running")
+		t.Fatal("Run returned while the change was still being made")
 	case <-time.After(200 * time.Millisecond):
 	}
 	close(release)
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return after the cleanup finished")
+		t.Fatal("Run did not return after the change was finished")
 	}
 	if !sawStop {
 		t.Error("the cleanup was not told that the monitor is stopping")
+	}
+	if another {
+		t.Error("a change was begun after the stop")
+	}
+}
+
+// The checks of a cleanup can take minutes. A stop does not wait for them,
+// and what they find changes nothing.
+func TestRun_DoesNotWaitForTheChecksOfACleanup(t *testing.T) {
+	m := New(panes.Tmux(nil), "", "", "", 3600)
+	began, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	changed := false
+	m.SetCleanup(func() {
+		defer close(ended)
+		close(began)
+		<-release
+		m.Change(func() { changed = true })
+	})
+	m.dispatchCleanup(time.Now())
+	<-began
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan error, 1)
+	go func() { done <- m.Run(ctx) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run waited for the checks")
+	}
+	close(release)
+	<-ended
+	if changed {
+		t.Error("a change was made after Run returned")
+	}
+}
+
+func TestAStoppingMonitorStartsNoCleanupAndFetchesNothing(t *testing.T) {
+	g := git.NewMock()
+	m := NewWithGit(panes.Tmux(nil), g, "", "", "", 1)
+	m.SetCleanup(func() { t.Error("a cleanup was started") })
+	m.beginStop()
+	m.dispatchCleanup(time.Now())
+	if m.cleaning.Load() {
+		t.Error("a cleanup runs")
+	}
+	mf := &manifest.Manifest{Docks: []manifest.Dock{{Name: "labs", Bays: []manifest.Bay{{
+		ID: "b1", Path: t.TempDir(), LastActive: time.Now().Unix(),
+		Worktree: &manifest.WorktreeAttrs{Branch: "work"},
+	}}}}}
+	m.detectMerges(mf)
+	if n := len(g.Calls("FetchOrigin")); n > 0 {
+		t.Errorf("%d fetches after the stop", n)
 	}
 }
 

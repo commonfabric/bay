@@ -13,6 +13,7 @@ omitted, uses the dock's default agent.
   bay agent claude             specific agent
   bay agent codex my-codex     specific agent with custom name
   bay agent --window           as a new tmux window
+  bay agent --with-item        an agent that reads the bay's docket item
   bay agent --bay b1           target a different bay
   bay agent claude --account work
                                under the login [accounts.work]
@@ -30,6 +31,7 @@ omitted, uses the dock's default agent.
 		},
 		buildOpts: agentSurfaceOpts,
 		account:   true,
+		withItem:  true,
 	})
 	addHeadlessCommands(cmd)
 	return cmd

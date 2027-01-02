@@ -66,8 +66,18 @@ func (r *Real) CreateWorktree(repoPath, worktreePath, branch string) error {
 		return fmt.Errorf("finding default branch: %w", err)
 	}
 	// Use origin/<default> so the worktree starts at the latest fetched
-	// commit, not wherever the local branch happens to be.
-	cmd := unbounded("-C", repoPath, "worktree", "add", "--detach", worktreePath, "origin/"+defaultBranch)
+	// commit, not wherever the local branch happens to be. A repository
+	// without that ref, such as one with no remote, starts it at the local
+	// default branch.
+	base := "refs/remotes/origin/" + defaultBranch
+	exists, err := refExists(repoPath, base)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		base = "refs/heads/" + defaultBranch
+	}
+	cmd := unbounded("-C", repoPath, "worktree", "add", "--detach", worktreePath, base)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree add: %s: %w", strings.TrimSpace(string(out)), err)
 	}
@@ -643,6 +653,18 @@ func isAncestor(path, ancestor, descendant string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("git merge-base: %w", err)
+}
+
+// refExists reports whether the repository has the ref of that full name.
+func refExists(path, ref string) (bool, error) {
+	err := localCmd("git", "-C", path, "show-ref", "--verify", "--quiet", ref).Run()
+	if err == nil {
+		return true, nil
+	}
+	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("git show-ref %s: %w", ref, err)
 }
 
 func revParse(path, ref string) (string, error) {

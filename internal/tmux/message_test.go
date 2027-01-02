@@ -28,6 +28,23 @@ func TestDrawsUnderMessages(t *testing.T) {
 	}
 }
 
+func TestDrawnText(t *testing.T) {
+	for stored, want := range map[string]string{
+		"": "", "plain": "plain", "a#b a##b a###b a####b": "a#b a#b a##b a##b", "end##": "end#",
+		"a#[fg=red]b": "ab", "a##[fg=red]b": "a#[fg=red]b", "a###[fg=red]b": "a#b", "a####[x": "a##[x",
+		"a#[fg=red": "a", "##S ##{x} 50%": "#S #{x} 50%",
+	} {
+		if got := DrawnText(stored); got != want {
+			t.Errorf("DrawnText(%q) = %q, want %q", stored, got, want)
+		}
+	}
+	for _, name := range []string{"a#[fg=red]b", "#S ##S ###S", "##[x ###[y] #", "bay #42"} {
+		if got := DrawnText(storedWindowName(FormatText(name))); got != name {
+			t.Errorf("a window named %q reads as %q", name, got)
+		}
+	}
+}
+
 func TestTextIsWrittenSoThatTmuxShowsItAsItIs(t *testing.T) {
 	for _, c := range []struct{ text, format, message string }{
 		{"plain text, with 'quotes' and a \\", "plain text, with 'quotes' and a \\", "plain text, with 'quotes' and a \\"},
@@ -45,6 +62,27 @@ func TestTextIsWrittenSoThatTmuxShowsItAsItIs(t *testing.T) {
 		if got := MessageText(c.text); got != c.message {
 			t.Errorf("MessageText(%q) = %q, want %q", c.text, got, c.message)
 		}
+	}
+}
+
+func TestFolderText(t *testing.T) {
+	for path, want := range map[string]string{
+		"":                  "",
+		"/w/plain 100% %H":  "/w/plain 100% %H",
+		"/w/a#S/b##{x}/c#":  "/w/a##S/b####{x}/c##",
+		"/w/a#[x]/b###[y]#": "/w/a#[x]/b###[y]##",
+	} {
+		if got := folderText(path); got != want {
+			t.Errorf("folderText(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestCommandLine(t *testing.T) {
+	got := CommandLine([]string{"a", "b;", `c\;`, "d;;", ";", "e;f"}, []string{"g", ""})
+	want := []string{"a", `b\;`, `c\\;`, `d;\;`, `\;`, "e;f", ";", "g", ""}
+	if !slices.Equal(got, want) {
+		t.Errorf("CommandLine = %q, want %q", got, want)
 	}
 }
 
@@ -125,16 +163,22 @@ func TestNoMessageIsMadeElsewhere(t *testing.T) {
 			return err
 		}
 		var allowed []ast.Node
+		// With -p, display-message prints and shows no message.
+		allowPrinting := func(command []ast.Expr) {
+			for _, a := range command {
+				if lit, ok := a.(*ast.BasicLit); ok && lit.Value == `"-p"` {
+					for _, a := range command {
+						allowed = append(allowed, a)
+					}
+				}
+			}
+		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.CallExpr:
-				for _, a := range n.Args {
-					if lit, ok := a.(*ast.BasicLit); ok && lit.Value == `"-p"` {
-						for _, a := range n.Args {
-							allowed = append(allowed, a)
-						}
-					}
-				}
+				allowPrinting(n.Args)
+			case *ast.CompositeLit:
+				allowPrinting(n.Elts)
 			case *ast.BinaryExpr:
 				allowed = append(allowed, n.X, n.Y) // a comparison
 			case *ast.CaseClause:

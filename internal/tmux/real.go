@@ -26,32 +26,59 @@ func NewReal() *Real {
 // timeout bounds each command that tmux answers at once. A var so that tests can set it.
 var timeout = 20 * time.Second
 
-// command is exec.Command for tmux. A question to tmux is stopped when it
-// takes longer than timeout, and so is a command that makes, names or marks
-// a session or a window, which can run under a lock of bay's record. A
-// command that may wait for the person, such as a popup, is not bounded. A
-// bounded command runs in its own process group, so that closing the
-// terminal of the program that asks does not end it.
-func command(args ...string) *exec.Cmd {
-	bounded := strings.HasPrefix(args[0], "list-") || strings.HasPrefix(args[0], "show") ||
-		slices.Contains([]string{"has-session", "kill-window", "new-session", "rename-window", "set-option"}, args[0]) ||
-		(args[0] == "display-message" && slices.Contains(args, "-p"))
+// CommandLine returns the arguments that give tmux the commands, to run in
+// turn. tmux ends a command at an argument whose last character is ";", and
+// reads "\;" there as a ";". So a ";" goes between the commands, and one that
+// ends an argument is written "\;".
+func CommandLine(commands ...[]string) []string {
+	var line []string
+	for k, command := range commands {
+		if k > 0 {
+			line = append(line, ";")
+		}
+		for _, arg := range command {
+			if before, ok := strings.CutSuffix(arg, ";"); ok {
+				arg = before + `\;`
+			}
+			line = append(line, arg)
+		}
+	}
+	return line
+}
+
+// command is exec.Command for tmux, given a line as CommandLine writes it. A
+// question to tmux is stopped when it takes longer than timeout, and so is a
+// command that makes, names or marks a session or a window, which can run
+// under a lock of bay's record. A command that may wait for the person, such
+// as a popup, is not bounded. A bounded command runs in its own process
+// group, so that closing the terminal of the program that asks does not end
+// it.
+func command(line ...string) *exec.Cmd {
+	bounded := strings.HasPrefix(line[0], "list-") || strings.HasPrefix(line[0], "show") ||
+		slices.Contains([]string{"has-session", "kill-window", "new-session", "rename-window", "set-option"}, line[0]) ||
+		(line[0] == "display-message" && slices.Contains(line, "-p"))
 	if !bounded {
-		return exec.Command("tmux", args...)
+		return exec.Command("tmux", line...)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	context.AfterFunc(ctx, cancel)
-	cmd := exec.CommandContext(ctx, "tmux", args...)
+	cmd := exec.CommandContext(ctx, "tmux", line...)
 	cmd.WaitDelay = time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
 }
 
+// run runs one tmux command and returns what it printed.
 func run(args ...string) (string, error) {
-	cmd := command(args...)
+	return runLine(CommandLine(args)...)
+}
+
+// runLine is run for a line as CommandLine writes it.
+func runLine(line ...string) (string, error) {
+	cmd := command(line...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("tmux %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("tmux %s: %w (%s)", strings.Join(line, " "), err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -71,7 +98,7 @@ func exactSession(name string) string {
 }
 
 func (r *Real) HasSession(name string) (bool, error) {
-	cmd := command("has-session", "-t", exactSession(name))
+	cmd := command(CommandLine([]string{"has-session", "-t", exactSession(name)})...)
 	err := cmd.Run()
 	if err != nil {
 		// tmux returns exit code 1 if the session does not exist; that is not an error for us.
@@ -242,7 +269,7 @@ func (r *Real) ListSessions() ([]Session, error) {
 // --- Windows ---
 
 func (r *Real) NewWindow(session string, name string, cwd string) (string, error) {
-	out, err := run("new-window", "-a", "-t", exactSession(session), "-n", name, "-c", cwd, "-P", "-F", "#{window_id}")
+	out, err := run("new-window", "-a", "-t", exactSession(session), "-n", name, "-c", folderText(cwd), "-P", "-F", "#{window_id}")
 	if err != nil {
 		return "", err
 	}
@@ -250,7 +277,7 @@ func (r *Real) NewWindow(session string, name string, cwd string) (string, error
 }
 
 func (r *Real) NewWindowInBackground(session string, name string, cwd string) (string, error) {
-	out, err := run("new-window", "-d", "-a", "-t", exactSession(session), "-n", name, "-c", cwd, "-P", "-F", "#{window_id}")
+	out, err := run("new-window", "-d", "-a", "-t", exactSession(session), "-n", name, "-c", folderText(cwd), "-P", "-F", "#{window_id}")
 	if err != nil {
 		return "", err
 	}
@@ -405,7 +432,7 @@ func splitWindowArgs(targetID string, dir string, cwd string, before, background
 	if before {
 		args = append(args, "-fb")
 	}
-	return append(args, "-t", targetID, flag, "-c", cwd, "-P", "-F", "#{pane_id}")
+	return append(args, "-t", targetID, flag, "-c", folderText(cwd), "-P", "-F", "#{pane_id}")
 }
 
 func (r *Real) KillPane(paneID string) error {
@@ -434,11 +461,13 @@ func (r *Real) CapturePanes(paneIDs []string, lines int) (map[string]string, err
 	for len(paneIDs) > 0 {
 		batch := paneIDs[:min(len(paneIDs), capturesPerCommand)]
 		format, end := captureEnd()
-		var args []string
+		var commands [][]string
 		for _, id := range batch {
-			args = append(args, "capture-pane", "-t", id, "-p", "-S", fmt.Sprintf("-%d", lines), ";", "display-message", "-p", format, ";")
+			commands = append(commands,
+				[]string{"capture-pane", "-t", id, "-p", "-S", fmt.Sprintf("-%d", lines)},
+				[]string{"display-message", "-p", format})
 		}
-		cmd := command(args[:len(args)-1]...)
+		cmd := command(CommandLine(commands...)...)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -472,14 +501,14 @@ var errCutShort = errors.New("the output is not whole")
 func (r *Real) RespawnPane(paneID string, cwd string, command string, env []string) error {
 	// -k kills the pane's process if still alive before respawning.
 	// Without -k, respawn-pane fails on live panes with "pane still active".
-	args := []string{"respawn-pane", "-k", "-t", paneID, "-c", cwd}
+	args := []string{"respawn-pane", "-k", "-t", paneID, "-c", folderText(cwd)}
 	for _, kv := range env {
 		args = append(args, "-e", kv)
 	}
 	if command != "" {
 		args = append(args, command)
 	}
-	out, err := exec.Command("tmux", args...).CombinedOutput()
+	out, err := exec.Command("tmux", CommandLine(args)...).CombinedOutput()
 	return respawnError(out, err)
 }
 
@@ -659,11 +688,12 @@ const snapshotEnd = "bay-panes-end"
 // shows no marker. Reading each session with show-options would give its own
 // value alone, but needs the sessions' names first, from an earlier moment.
 func (r *Real) PaneSnapshot() (*PaneSnapshot, error) {
-	out, err := run("show-options", "-sqv", SessionIDOption,
-		";", "show-options", "-gqv", SessionIDOption,
-		";", "show-options", "-gwqv", SessionIDOption,
-		";", "list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{"+SessionIDOption+"}\t#{session_name}",
-		";", "display-message", "-p", snapshotEnd)
+	out, err := runLine(CommandLine(
+		[]string{"show-options", "-sqv", SessionIDOption},
+		[]string{"show-options", "-gqv", SessionIDOption},
+		[]string{"show-options", "-gwqv", SessionIDOption},
+		[]string{"list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{" + SessionIDOption + "}\t#{session_name}"},
+		[]string{"display-message", "-p", snapshotEnd})...)
 	if err != nil {
 		return nil, err
 	}
@@ -843,7 +873,7 @@ func (r *Real) DisplayMessageAsync(msg string, durationMs int) error {
 }
 
 func (r *Real) DisplayMessage(msg string, durationMs int) error {
-	return ShowMessage(run, msg, messageOpts(durationMs)...)
+	return ShowMessage(runLine, msg, messageOpts(durationMs)...)
 }
 
 // FindDockEditorWindow returns the window ID of the dock-level editor

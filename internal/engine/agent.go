@@ -262,9 +262,9 @@ func (e *Engine) promptArg(agentName string) (flag string, ok bool) {
 	}
 }
 
-// takesPrompt reports whether the agent's command accepts a first
+// TakesPrompt reports whether the agent's command accepts a first
 // instruction.
-func (e *Engine) takesPrompt(agentName string) bool {
+func (e *Engine) TakesPrompt(agentName string) bool {
 	_, ok := e.promptArg(agentName)
 	return ok
 }
@@ -272,7 +272,7 @@ func (e *Engine) takesPrompt(agentName string) bool {
 // checkPrompt says why agentName cannot be started with a first
 // instruction. It is nil when agentName accepts one.
 func (e *Engine) checkPrompt(agentName string) error {
-	if !e.takesPrompt(agentName) {
+	if !e.TakesPrompt(agentName) {
 		return fmt.Errorf("agent %q does not take a first instruction; use claude, codex, or antigravity", agentName)
 	}
 	return nil

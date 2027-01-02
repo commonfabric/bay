@@ -403,6 +403,19 @@ func (m *Mock) GetSessionOption(session string, option string) (string, error) {
 
 // --- Windows ---
 
+// storedWindowName returns the name tmux stores for a window that is given
+// name. tmux reads the name as a format: it halves a run of #, rounding up,
+// except a run directly before [. Of the formats themselves, the mock reads
+// none.
+func storedWindowName(name string) string {
+	return hashRun.ReplaceAllStringFunc(name, func(run string) string {
+		if strings.HasSuffix(run, "[") {
+			return run
+		}
+		return strings.Repeat("#", (len(run)+1)/2)
+	})
+}
+
 func (m *Mock) NewWindow(session string, name string, cwd string) (string, error) {
 	m.record("NewWindow", session, name, cwd)
 	if !m.sessions[session] {
@@ -417,7 +430,7 @@ func (m *Mock) NewWindow(session string, name string, cwd string) (string, error
 	}
 	w := &mockWindow{
 		id:      id,
-		name:    name,
+		name:    storedWindowName(name),
 		session: session,
 		index:   index,
 		options: make(map[string]string),
@@ -466,7 +479,7 @@ func (m *Mock) RenameWindow(windowID string, name string) error {
 	if !ok {
 		return fmt.Errorf("window %q not found", windowID)
 	}
-	w.name = name
+	w.name = storedWindowName(name)
 	return nil
 }
 
