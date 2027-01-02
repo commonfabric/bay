@@ -2745,9 +2745,9 @@ waits for a key:
 
 | Key | Action |
 |-----|--------|
-| An agent's letter | That agent in a new pane of the bay shown |
-| The capital of the letter | The same, in a window of its own |
-| `/` | Every agent, the ones used last first, with a filter |
+| An agent's letter | That agent in a new pane of the bay shown. It reads the bay's docket item, as with `Option+a` |
+| The capital of the letter | The same agent in a new pane, blank, as with `Option+A` |
+| `/` | Every agent, the ones used last first, with a filter. The one you choose reads the bay's docket item |
 | `b`, then a letter | A new bay with that agent |
 | `h`, then a letter, `Enter`, `s` or `e` | The dock's main checkout: that agent, the checkout, a shell or an editor |
 | `Escape` | Close the popup |
@@ -2758,6 +2758,12 @@ runs. "The program's own model" marks an agent with no model named, such as
 agent's program are nearly out of quota, or have no reading. The letters come
 from the config: [Letters for agents](#letters-for-agents). When an agent has
 the letter `b`, `h`, `s` or `e`, the letter chooses that agent.
+
+When an agent cannot be given the bay's docket item, because docket does not
+have it or the agent takes no first instruction, the popup says so after the
+agent opens, and waits for a key. When bay stopped the lead of the item, a
+letter opens nothing, and the popup says to press `Option+a`, which starts that
+session again.
 
 `Option+c`, and `i` in the list, open a popup with one line that makes a
 docket item. Type what the work is and press `Enter`.

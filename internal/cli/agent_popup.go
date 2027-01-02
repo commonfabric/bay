@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -64,25 +66,48 @@ func newAgentPopupCmd() *cobra.Command {
 				screen.Tell(err.Error())
 				return nil
 			}
-			if out, err := exec.Command(self, append(configArgs(), p.args...)...).CombinedOutput(); err != nil {
-				screen.Tell(failureIn(string(out)))
+			if said := runChosen(exec.Command(self, append(configArgs(), p.args...)...)); said != "" {
+				screen.Tell(said)
 			}
 			return nil
 		},
 	}
 }
 
+// runChosen runs a bay command and returns what the person must read: what a
+// failed command said, or why an agent was opened without the bay's item.
+func runChosen(cmd *exec.Cmd) string {
+	var out, errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errs
+	if err := cmd.Run(); err != nil {
+		return cmp.Or(failureIn(out.String()+errs.String()), err.Error())
+	}
+	if !slices.Contains(cmd.Args, withItemFlag) {
+		return ""
+	}
+	// Bay's notes on the login it chose begin with its name.
+	return linesWithout(errs.String(), "config warning: ", "bay: ")
+}
+
 // failureIn is what a failed bay command said, without its warnings about
 // the config.
 func failureIn(output string) string {
-	var lines []string
-	for line := range strings.Lines(output) {
-		if !strings.HasPrefix(line, "config warning: ") {
-			lines = append(lines, line)
+	return strings.TrimPrefix(linesWithout(output, "config warning: "), "Error: ")
+}
+
+// linesWithout is the text without the lines that begin with a prefix.
+func linesWithout(text string, prefixes ...string) string {
+	var kept strings.Builder
+	for line := range strings.Lines(text) {
+		if !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(line, p) }) {
+			kept.WriteString(line)
 		}
 	}
-	return strings.TrimPrefix(strings.TrimSpace(strings.Join(lines, "")), "Error: ")
+	return strings.TrimSpace(kept.String())
 }
+
+// withItemFlag gives the agent that bay agent opens the bay's docket item.
+const withItemFlag = "--with-item"
 
 // popupPlace is where the popup opens what is chosen.
 type popupPlace int
@@ -98,18 +123,18 @@ func (w popupPlace) title() string {
 	return [...]string{"Agent in this bay", "New bay with an agent", "In the main checkout", "Agent for the new item"}[w]
 }
 
-// args are bay's arguments that open the agent. window asks for a window of
-// its own in place of a pane.
-func (w popupPlace) args(agent string, window bool) []string {
+// args are bay's arguments that open the agent. blank asks for an agent that
+// is not told of the bay's docket item.
+func (w popupPlace) args(agent string, blank bool) []string {
 	switch {
 	case w == inNewBay:
 		return []string{"new", "-q", "--agent=" + agent}
 	case w == inCheckout:
 		return []string{"agent", agent, "--bay", "home"}
-	case window:
-		return []string{"agent", agent, "--window"}
+	case blank:
+		return []string{"agent", agent, "--pane"}
 	}
-	return []string{"agent", agent, "--pane"}
+	return []string{"agent", agent, "--pane", withItemFlag}
 }
 
 // agentPopup is the state of the popup between two keys.
@@ -127,10 +152,10 @@ type agentPopup struct {
 	agent  string   // the agent chosen, or ""
 }
 
-// choose chooses the agent, in the popup's place. window asks for a window
-// of its own.
-func (p *agentPopup) choose(agent string, window bool) {
-	p.agent, p.args, p.done = agent, p.where.args(agent, window), true
+// choose chooses the agent, in the popup's place. blank asks for an agent
+// that is not told of the bay's docket item.
+func (p *agentPopup) choose(agent string, blank bool) {
+	p.agent, p.args, p.done = agent, p.where.args(agent, blank), true
 }
 
 func newAgentPopup(eng *engine.Engine) *agentPopup {
@@ -188,7 +213,7 @@ func (p *agentPopup) menu() keymenu.Menu {
 	case inNewItem:
 		m.Foot = append(m.Foot, "/  others ("+fmt.Sprint(p.unkeyed)+")   Esc: back")
 	case inThisBay:
-		m.Foot = append(m.Foot, "/  others ("+fmt.Sprint(p.unkeyed)+")   Shift: its own window   Esc: cancel")
+		m.Foot = append(m.Foot, "/  others ("+fmt.Sprint(p.unkeyed)+")   Shift: blank   Esc: cancel")
 		var places []string
 		if p.free("b") {
 			places = append(places, "b  new bay")

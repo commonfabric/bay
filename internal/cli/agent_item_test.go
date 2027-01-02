@@ -45,7 +45,7 @@ func TestOpenWithItem(t *testing.T) {
 		"a stopped lead and a helper":     {item: "search", surfaces: []manifest.Surface{shell, helper}, stopped: 1, resumed: true, prompt: startPrompt("search")},
 		"a stopped lead that runs again":  {item: "search", surfaces: agent, stopped: 1, agent: "codex", prompt: helperPrompt("search")},
 		"one that runs in another pane":   {item: "search", surfaces: []manifest.Surface{helper}, stopped: 2, agent: "codex", prompt: helperPrompt("search")},
-		"another agent for a stopped one": {item: "search", surfaces: []manifest.Surface{shell}, stopped: 1, asked: "claude", err: "leave out the agent"},
+		"another agent for a stopped one": {item: "search", surfaces: []manifest.Surface{shell}, stopped: 1, asked: "claude", err: "press Option+a"},
 		"a message is being given":        {item: "search", held: true, err: "try again in a moment"},
 		"a message and a running lead":    {item: "search", held: true, surfaces: agent, agent: "codex", prompt: helperPrompt("search")},
 		"an item docket does not have":    {item: "gone", warning: `no item "gone"`},
