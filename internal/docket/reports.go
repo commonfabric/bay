@@ -24,6 +24,9 @@ type reportEvent struct {
 	// Unattended is set on a report that docket sent because nobody was
 	// moving the item.
 	Unattended bool `json:"unattended"`
+	// Unplaced is set on a report that docket sent because nobody had
+	// chosen the item's place.
+	Unplaced bool `json:"unplaced"`
 }
 
 // reportKey names a report: the id of the item that sent it, or "" for a

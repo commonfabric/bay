@@ -434,7 +434,8 @@ func (s *Sidebar) jumpHot(n int) Action {
 // reorder moves the row under the cursor down or up. In the hotlist it
 // changes the row's place there. Elsewhere it asks the caller to move the
 // item just after the next shown sibling below it, or just before the next
-// one above it, which MoveSibling asks for.
+// one above it, which MoveSibling asks for. A new item with no such sibling
+// is placed first or last.
 func (s *Sidebar) reorder(down bool) Action {
 	row := s.Current()
 	step := -1
@@ -480,18 +481,30 @@ func (s *Sidebar) reorder(down bool) Action {
 			return MoveSibling
 		}
 	}
+	if s.items[row.Name].New() {
+		// The item has no shown sibling to pass. Its place is chosen.
+		s.sibling = SiblingMove{Item: row.Name, After: down}
+		return MoveSibling
+	}
 	s.notice = row.Name + " is already the " + map[bool]string{true: "last", false: "first"}[down] + " one shown under its parent"
 	return None
 }
 
 // SiblingRequest returns the move that MoveSibling asks for: the item, the
-// docket flag that places it, and the sibling.
+// docket flag that places it, and the sibling, which is "" when the item is
+// placed first or last.
 func (s *Sidebar) SiblingRequest() (item, flag, sibling string) {
 	m := s.sibling
 	s.sibling = SiblingMove{}
-	flag = "--before"
-	if m.After {
+	switch {
+	case m.Sibling == "" && m.After:
+		flag = "--last"
+	case m.Sibling == "":
+		flag = "--first"
+	case m.After:
 		flag = "--after"
+	default:
+		flag = "--before"
 	}
 	return m.Item, flag, m.Sibling
 }

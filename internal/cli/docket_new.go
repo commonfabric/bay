@@ -215,9 +215,9 @@ func newItemPrompt(item, text string, area bool) string {
 	work := "Its first instruction, which is also its Purpose:\n\n" + text
 	prompt := fmt.Sprintf("You are the first session of the new docket item %s, and you keep its record. ", item)
 	if area {
-		prompt = areaPrompt(item, "", "") + " The area is new. "
+		prompt = areaPrompt(item, "", "") + " " + placeStep(item)
 	} else {
-		prompt += followStep(item) +
+		prompt += followStep(item) + placeStep(item) +
 			"When the work is clear, correct the item's title and Purpose if they do not say it well. " +
 			"Make ordinary decisions yourself and record the questionable ones with `docket decided`. " +
 			"Ask Mike only for a design decision, a trial, or a problem that blocks the work. "

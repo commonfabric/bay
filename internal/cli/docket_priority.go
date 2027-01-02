@@ -62,7 +62,11 @@ func printPriority(w io.Writer, p docket.Priority) {
 	}
 	fmt.Fprintln(w)
 	if p.Place > 0 {
-		fmt.Fprintf(w, "place: %d of %d\n", p.Place, p.Siblings)
+		note := ""
+		if p.New {
+			note = ", new: nobody has chosen its place"
+		}
+		fmt.Fprintf(w, "place: %d of %d%s\n", p.Place, p.Siblings, note)
 	}
 	switch {
 	case p.Share == nil:

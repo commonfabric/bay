@@ -374,6 +374,14 @@ func followStep(item string) string {
 		"it prints what Mike or another session did to the item, or to a question its record points to, and ends. ", item)
 }
 
+// placeStep tells the first agent of a new item to choose the item's place.
+func placeStep(item string) string {
+	return fmt.Sprintf("The item is new: it is at the top of the items beside it only because nobody has chosen its place, and the order of those items is their priority. "+
+		"In your first turns, compare it with them (`docket tree` lists them) and choose its place once, with `docket set %s --before <item>` or `--after <item>`, or with `--first` or `--last`. "+
+		"Write the reason with `docket log`. Ask Mike only if you cannot judge. "+
+		"If `docket show %s` no longer says that it is new, somebody has placed it: leave it there. After that, only Mike or the session of the area above moves it. ", item, item)
+}
+
 // startPrompt is the first instruction of the agent started on an item.
 func startPrompt(item string) string {
 	return fmt.Sprintf("Take over the docket item %s. Run `docket show %s` and start from its record: "+
@@ -414,6 +422,9 @@ func hasAreaRole() bool {
 // a note to print when the instruction is not the one item's kind calls
 // for.
 func firstPrompt(item docket.Item, hasRole bool) (prompt, note string) {
+	if item.New() {
+		defer func() { prompt += " " + strings.TrimSpace(placeStep(item.Name)) }()
+	}
 	if item.Kind != "area" {
 		return startPrompt(item.Name), ""
 	}

@@ -105,7 +105,9 @@ type attender struct {
 	now    time.Time
 	report bool // whether items are reported; holds are ended either way
 	find   func(time.Time) ([]docket.Unattended, error)
-	run    func(time.Duration, ...string) (string, error)
+	// unplaced finds the items that are to be reported as new for too long.
+	unplaced func(time.Time) ([]string, error)
+	run      func(time.Duration, ...string) (string, error)
 	// live reports whether the area has a session.
 	live func(area string) (bool, error)
 	// quiet reports whether the area was set to start no session for a
@@ -143,7 +145,7 @@ func runAttend(dataDir string, now time.Time) error {
 		return os.Rename(tmp, path)
 	}
 	err = attender{
-		now: now, report: eng.Config.Docket.EffectiveAttend(), find: findUnattended, run: runDocketFor,
+		now: now, report: eng.Config.Docket.EffectiveAttend(), find: findUnattended, unplaced: findUnplaced, run: runDocketFor,
 		live: func(area string) (bool, error) {
 			s, err := findAreaSession(area)
 			return s.Pane != "", err
@@ -223,6 +225,9 @@ func (a attender) attend() error {
 	}
 	if !a.report {
 		return errors.Join(errs...)
+	}
+	if err := a.reportUnplaced(limit); err != nil {
+		errs = append(errs, err)
 	}
 	found, err := a.find(a.now)
 	if err != nil {
@@ -311,6 +316,45 @@ func (a attender) attend() error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// reportUnplaced reports each item whose place nobody has chosen for
+// docket.UnplacedAfter, once. It tells no session and starts none.
+func (a attender) reportUnplaced(limit time.Duration) error {
+	names, err := a.unplaced(a.now)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, name := range names {
+		text := fmt.Sprintf("This item has been new for a day: nobody has chosen its place among the items beside it, which is its priority. Choose it with docket set %s --before or --after and the name of one of them, or with --first or --last.", name)
+		out, err := a.run(limit, "report", name, "--unplaced", text)
+		if errors.Is(err, errOldDocket) {
+			return err
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("docket report %s: %w: %s", name, err, out))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// findUnplaced reads docket's files for the items that reportUnplaced is to
+// report at now.
+func findUnplaced(now time.Time) ([]string, error) {
+	stateDir, err := docket.StateDir()
+	if err != nil {
+		return nil, err
+	}
+	items, err := docket.LoadItems(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	reports, err := docket.LoadSentReports(stateDir, items)
+	if err != nil {
+		return nil, err
+	}
+	return docket.UnplacedDue(items, reports, now), nil
 }
 
 // roomToStart says why the worker may not start a session now, or returns

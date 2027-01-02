@@ -1799,11 +1799,18 @@ func runSidebar(view *docket.View, stateDir string) error {
 				note = item + "'s reminder is dismissed until an agent's turn there ends again"
 			case docket.MoveSibling:
 				item, flag, sibling := sidebar.SiblingRequest()
-				out, runErr := exec.Command("docket", "set", item, flag, sibling).CombinedOutput()
+				args := []string{"set", item, flag}
+				if sibling != "" {
+					args = append(args, sibling)
+				}
+				out, runErr := exec.Command("docket", args...).CombinedOutput()
 				if runErr != nil {
-					err = fmt.Errorf("docket set %s %s %s: %s", item, flag, sibling, strings.TrimSpace(string(out)))
+					err = fmt.Errorf("docket %s: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
 				} else {
 					note = item + " moved " + strings.TrimPrefix(flag, "--") + " " + sibling
+					if sibling == "" {
+						note = item + " is placed " + strings.TrimPrefix(flag, "--")
+					}
 					reload()
 				}
 			case docket.CloseItem:

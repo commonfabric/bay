@@ -1,6 +1,30 @@
 package docket
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+	"slices"
+)
+
+// ByPriority returns the items directly beneath parent, the most important
+// first. That is the order Children gives, except that new items come after
+// the others, the one that has waited longest first: the list shows them at
+// the top, but nobody has chosen that place.
+func ByPriority(items map[string]Item, rootOrder []string, parent string) []Item {
+	kids := Children(items, rootOrder, parent)
+	slices.SortStableFunc(kids, func(a, b Item) int {
+		switch {
+		case a.New() && b.New():
+			return cmp.Or(stamp(a.Unplaced).Compare(stamp(b.Unplaced)), cmp.Compare(a.Name, b.Name))
+		case a.New():
+			return 1
+		case b.New():
+			return -1
+		}
+		return 0
+	})
+	return kids
+}
 
 // Priority says how important an item's work is: its level, its place
 // among the items beside it, and its share of the machine.
@@ -11,9 +35,11 @@ type Priority struct {
 	Level  string `json:"level"`
 	// Place is the item's place among the open items with the same parent,
 	// from 1, and Siblings how many there are, the item included. A closed
-	// item has place 0, and so has the root.
+	// item has place 0, and so has the root. New items come last.
 	Place    int `json:"place"`
 	Siblings int `json:"siblings"`
+	// New is set while nobody has chosen the item's place.
+	New bool `json:"new"`
 	// Share is the share of the item, or of the nearest item above it that
 	// has one, and ShareFrom names the item it comes from. Share is nil
 	// when none has one.
@@ -37,13 +63,13 @@ func PriorityOf(items map[string]Item, rootOrder []string, name string) (Priorit
 	if !ok {
 		return Priority{}, fmt.Errorf("no item named %q", name)
 	}
-	p := Priority{Item: item.Name, ID: item.ID, Status: item.Status, Level: item.Level, Parents: []string{}}
+	p := Priority{Item: item.Name, ID: item.ID, Status: item.Status, Level: item.Level, New: item.New(), Parents: []string{}}
 	if item.Name != RootItem {
 		parent := ""
 		if item.Parent != nil {
 			parent = *item.Parent
 		}
-		for _, kid := range Children(items, rootOrder, parent) {
+		for _, kid := range ByPriority(items, rootOrder, parent) {
 			if kid.Status != "open" {
 				continue
 			}

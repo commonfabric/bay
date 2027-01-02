@@ -509,6 +509,24 @@ func TestFirstPromptByKind(t *testing.T) {
 	}
 }
 
+func TestOnlyTheFirstPromptOfANewItemAsksForAPlace(t *testing.T) {
+	const step = "docket set search --before"
+	item := docket.Item{Name: "search", Kind: "goal", Status: "open", Level: "front"}
+	if prompt, _ := firstPrompt(item, true); strings.Contains(prompt, step) {
+		t.Errorf("a placed item: %q", prompt)
+	}
+	item.Unplaced = "2027-01-01T10:00:00+01:00"
+	for _, kind := range []string{"goal", "area"} {
+		item.Kind = kind
+		if prompt, _ := firstPrompt(item, true); !strings.Contains(prompt, step) {
+			t.Errorf("a new %s: %q", kind, prompt)
+		}
+		if prompt := newItemPrompt("search", "find it", kind == "area"); !strings.Contains(prompt, step) {
+			t.Errorf("an %s just made: %q", kind, prompt)
+		}
+	}
+}
+
 func TestAreaPromptSaysWhoTheMessageIsFrom(t *testing.T) {
 	for _, c := range []struct{ from, want string }{
 		{fromMike, "Then answer Mike's message, which he typed on the area's status page: what is stalled?"},

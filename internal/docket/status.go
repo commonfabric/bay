@@ -313,11 +313,11 @@ func paneLine(ref string, p PaneFacts) string {
 	return ref + "/" + p.Name + ": " + strings.Join(parts, "; ")
 }
 
-// beneath lists the open items under parent, in the tree's order, with
+// beneath lists the open items under parent, in order of priority, with
 // the items under each item after it.
 func beneath(items map[string]Item, rootOrder []string, parent string) []Item {
 	var out []Item
-	for _, item := range Children(items, rootOrder, parent) {
+	for _, item := range ByPriority(items, rootOrder, parent) {
 		if item.Name == RootItem || item.Status == "closed" {
 			continue
 		}
@@ -374,10 +374,14 @@ func (b *pageBuilder) closings() []closing {
 	return out
 }
 
-// levelNote says an item's level after its name when it is not front.
+// levelNote says an item's level after its name when it is not front, or
+// that the item is new.
 func levelNote(item Item) string {
 	if item.Level != "" && item.Level != "front" {
 		return " (" + item.Level + ")"
+	}
+	if item.New() {
+		return " (new)"
 	}
 	return ""
 }
@@ -443,6 +447,9 @@ func (b *pageBuilder) title(item Item) {
 	}
 	b.indented("heading", "", name+": "+item.Title)
 	facts := []string{item.Kind, item.Level}
+	if item.New() {
+		facts = append(facts, "new: nobody has chosen its place")
+	}
 	if item.Parent != nil {
 		if parent, ok := b.src.Items[*item.Parent]; ok {
 			facts = append(facts, "under "+parent.Name)
@@ -1105,7 +1112,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	var children []child
 	open := shown(area)
 	below := 0
-	for _, kid := range Children(b.src.Items, b.src.RootOrder, parent) {
+	for _, kid := range ByPriority(b.src.Items, b.src.RootOrder, parent) {
 		if kid.Name == RootItem || kid.Status == "closed" {
 			continue
 		}
@@ -1123,7 +1130,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 
 	b.heading("From below")
 	// The children that raise something come first, then the others. Each
-	// group keeps the order of the tree.
+	// group keeps the order of priority.
 	var stopped, quiet []child
 	for _, c := range children {
 		switch {

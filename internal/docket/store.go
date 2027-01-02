@@ -27,10 +27,11 @@ type Item struct {
 	Kind      string     `json:"kind"` // "area" or "goal"
 	Parent    *string    `json:"parent"`
 	Order     []string   `json:"order"`
-	Place     string     `json:"place"`  // the item's place among its siblings, sorted in byte order
-	Status    string     `json:"status"` // "open" or "closed"
-	Level     string     `json:"level"`  // "front", "paused", "idea", "back" or "shelved"
-	Work      string     `json:"work"`   // "running", "ready" or "held"
+	Place     string     `json:"place"`    // the item's place among its siblings, sorted in byte order
+	Unplaced  string     `json:"unplaced"` // since when the item waits for somebody to choose its place, or "" once somebody has
+	Status    string     `json:"status"`   // "open" or "closed"
+	Level     string     `json:"level"`    // "front", "paused", "idea", "back" or "shelved"
+	Work      string     `json:"work"`     // "running", "ready" or "held"
 	Created   string     `json:"created"`
 	Questions []Question `json:"questions"`
 	Sites     []Site     `json:"sites"`
@@ -74,6 +75,12 @@ type Item struct {
 	// its name in a store that keys items by name. It is "" for an item
 	// that was not read from a file.
 	Folder string `json:"-"`
+}
+
+// New reports whether the item is marked as new: it is open and at the
+// front, and nobody has chosen its place among its siblings.
+func (i Item) New() bool {
+	return i.Unplaced != "" && i.Status == "open" && (i.Level == "front" || i.Level == "")
 }
 
 // ItemDir returns the directory of item under stateDir: its folder, or
