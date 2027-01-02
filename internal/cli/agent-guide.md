@@ -1844,6 +1844,7 @@ bay edit                    # open current bay (default)
 bay edit b1                 # open specific bay by ID
 bay edit --bay home         # open the dock checkout
 bay edit --editor vim       # use a specific editor this time
+bay edit --item             # one editor on all worktrees of the bay's docket item
 bay edit --dock             # dock editor (all bays)
 bay edit --window           # terminal editor in new window
 ```

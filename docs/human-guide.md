@@ -1799,6 +1799,7 @@ bay edit [id]                   # open bay in editor (default)
 bay edit --bay home             # edit dock checkout
 bay edit --editor vim           # use a specific editor this time
 bay edit --window               # editor in new window
+bay edit --item                 # one editor on all worktrees of the bay's docket item
 bay edit --dock                 # dock editor (all bays)
 bay home                        # focus/create dock checkout shell
 bay restore                     # alias for bay surface restore (undo-close)
@@ -2841,7 +2842,7 @@ prefix required — just press the key combo directly.
 |-----|--------|
 | `Option+s` / `Option+S` | Shell pane / shell window |
 | `Option+a` / `Option+A` | Agent pane that reads the bay's docket item / blank agent pane |
-| `Option+e` / `Option+E` | Bay editor / dock editor |
+| `Option+e` / `Option+E` | Editor on the bay / on all worktrees of its docket item |
 | `Option+c` / `Option+C` | Create bay in current dock (Shift adds the dock's default agent) |
 
 ### Utility
@@ -3023,9 +3024,16 @@ bay edit                    # current bay (default)
 bay edit b1                 # specific bay
 bay edit --bay home         # dock checkout
 bay edit --editor vim       # use a specific editor this time
+bay edit --item             # all worktrees of the bay's docket item
 bay edit --dock             # dock editor (all bays)
 bay edit --window           # new window instead of split pane
 ```
+
+`bay edit --item`, which `Option+E` uses, opens one editor on the worktrees of
+every open bay of the docket item, in all docks. The item's own bay comes
+first. A bay without an item opens alone. `Option+E` used to open the dock
+editor; `bay setup` offers to change it in a tmux config that has the earlier
+command.
 
 **GUI editors** (Cursor, VS Code, Zed) launch and return — bay does
 not track the editor window. Running `bay edit` again focuses the
