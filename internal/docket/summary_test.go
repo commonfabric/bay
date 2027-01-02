@@ -254,6 +254,27 @@ func TestAnAreasPageBeginsWithItsSummaryAndShowsWhatThatRaises(t *testing.T) {
 	}
 }
 
+func TestASummaryThatRaisesNothingDoesNotHideThatEntriesWait(t *testing.T) {
+	src := summaryTree(t)
+	summarize(t, src, "works", "For: a.\nNow: b.\nNext: c.\nDecisions: none", time.Hour)
+	page, err := StatusPage(src, "works", 160)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := pageText(page)
+	for _, want := range []string{`The summary raises no question. "Not shown here" counts 4.`,
+		`The summary raises no major decision. "Not shown here" counts 1.`, `The summary raises no trial. "Not shown here" counts 1.`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	for _, not := range []string{"No question waits", "Nothing decided without", "Nothing waits for you to try"} {
+		if strings.Contains(text, not) {
+			t.Errorf("%q is in:\n%s", not, text)
+		}
+	}
+}
+
 func TestAPageSaysThatASummaryWasAskedForUntilItIsThere(t *testing.T) {
 	src := summaryTree(t)
 	text := func() string {

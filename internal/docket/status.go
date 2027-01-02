@@ -90,6 +90,18 @@ type pageBuilder struct {
 	width  int
 	page   Page
 	byName map[string]Item // from itemNames, made when first needed
+	// unshown counts, by sightKind, the entries beneath an area that its
+	// summary does not raise.
+	unshown map[string]int
+}
+
+// noneHere is the line of a section that shows no entry of the kind: none,
+// or that the entries the area's summary does not raise are counted below.
+func (b *pageBuilder) noneHere(kind, none string) string {
+	if n := b.unshown[kind]; n > 0 {
+		return fmt.Sprintf("The summary raises no %s. \"Not shown here\" counts %d.", kind, n)
+	}
+	return none
 }
 
 // marked is text from item's record or entries with the state now of each
@@ -724,10 +736,10 @@ func (b *pageBuilder) decide(questions []raised) {
 	}
 	switch {
 	case minor == len(questions) && minor == 0:
-		b.text("dim", "No question waits for you.")
+		b.text("dim", b.noneHere("question", "No question waits for you."))
 	case minor == len(questions):
-		b.text("dim", fmt.Sprintf("No question waits for you. Further down, under \"Can wait\": %s.",
-			count(minor, "minor question")))
+		b.text("dim", fmt.Sprintf("%s Further down, under \"Can wait\": %s.",
+			b.noneHere("question", "No question waits for you."), count(minor, "minor question")))
 	case minor > 0:
 		b.text("dim", fmt.Sprintf("Further down, under \"Can wait\": %s.", count(minor, "minor question")))
 	}
@@ -760,7 +772,7 @@ func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int)
 	var text string
 	switch {
 	case total == 0:
-		text = "Nothing decided without you waits here."
+		text = b.noneHere("major decision", "Nothing decided without you waits here.")
 	case len(major) == 0:
 		text = fmt.Sprintf("%s not yet acknowledged, none major. Each is further down under \"Decided without you\".",
 			count(normal, "decision"))
@@ -793,7 +805,7 @@ func (b *pageBuilder) try(trials []raised) {
 		b.whole(r)
 	}
 	if len(trials) == 0 {
-		b.text("dim", "Nothing waits for you to try.")
+		b.text("dim", b.noneHere("trial", "Nothing waits for you to try."))
 	}
 }
 
@@ -1239,6 +1251,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	named := PointersIn(summaryPart(summary, partDecisions), b.src.Items)
 	var notRaised, notSeen []string
 	isUnseen := b.unseen(area)
+	b.unshown = map[string]int{}
 	var children []child
 	open := shown(area)
 	below := 0
@@ -1252,6 +1265,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 			c.raises, c.more = raises, 0
 			counts := map[string]int{}
 			for _, r := range rest {
+				b.unshown[sightKind(r.q)]++
 				if isUnseen(r) {
 					notSeen = append(notSeen, r.item.Name+" "+r.q.ID)
 					continue
