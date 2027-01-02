@@ -328,12 +328,12 @@ func (s *Sidebar) FollowUpRequest() (of, parent, text string) {
 func (s *Sidebar) GoTo(name string) Action { return s.did(s.jump("go to", name)) }
 
 // listsClosed reports whether a closed item is in the list: it is
-// half-closed, or it was closed lately and closed items are listed.
+// half-closed, it has decisions that wait, or it was closed lately and closed items are listed.
 func (s *Sidebar) listsClosed(item Item) bool {
 	if item.Status != "closed" {
 		return false
 	}
-	if len(liveBays(item, s.missing)) > 0 {
+	if len(liveBays(item, s.missing)) > 0 || item.DecisionsWait() {
 		return true
 	}
 	return s.closedToo && closedLately(item, s.clock())
@@ -373,7 +373,7 @@ func (s *Sidebar) markClosed(row *Row, item Item) {
 		}
 		return
 	}
-	row.Level = ""
+	row.Level, row.Unread = "", item.DecisionsWait()
 	if reason, _, half := HalfClosed(item, s.Facts()); half {
 		row.Half, row.Note = true, reason
 		return
@@ -476,11 +476,19 @@ func (b *pageBuilder) halfClosed(item Item) {
 	reason, _, half := HalfClosed(item, b.src.Facts)
 	if !half {
 		b.heading("Closed")
+		if item.DecisionsWait() {
+			b.decisionsWait(item)
+			b.text("", "In the list: R reopens it; N makes a follow-up beside it.")
+			return
+		}
 		b.text("", "Nothing of it is left. In the list: R reopens it; N makes a follow-up beside it.")
 		return
 	}
 	b.heading("Left to close")
 	b.text("held", "Half-closed: "+reason)
+	if item.DecisionsWait() {
+		b.decisionsWait(item)
+	}
 	for _, ref := range liveBays(item, b.src.Facts.Missing) {
 		block, recorded := b.src.Facts.Blocks[ref]
 		found, checked := b.src.Found[ref]
@@ -503,6 +511,16 @@ func (b *pageBuilder) halfClosed(item Item) {
 		b.names(ref, block)
 	}
 	b.text("", "In the list: Enter opens the bay; x finishes closing, and says first what would be lost; R reopens the item; N makes a follow-up beside it.")
+}
+
+// decisionsWait says what keeps a closed item in the list.
+func (b *pageBuilder) decisionsWait(item Item) {
+	n := len(item.Undismissed())
+	what := "its decision is"
+	if n > 1 {
+		what = fmt.Sprintf("its %d decisions are", n)
+	}
+	b.text("ready", "It stays in the list until "+what+" dismissed or reversed. Each is further down.")
 }
 
 // half lists the half-closed items beneath an area.
@@ -547,7 +565,8 @@ func ClosingPage(src PageSource, name string, width int) (Page, error) {
 		b.text("dim", "No question or trial is open.")
 	}
 	if decisions := item.OpenEntries(KindDecision); len(decisions) > 0 {
-		b.heading("Decided without you, left as they are")
+		b.heading("Decided without you, and not stopping the close")
+		b.text("dim", "The item stays in the list until these are dismissed or reversed.")
 		for _, q := range decisions {
 			b.entry(item, q)
 		}
@@ -558,6 +577,9 @@ func ClosingPage(src PageSource, name string, width int) (Page, error) {
 	b.page.Entries = nil
 	return b.page, nil
 }
+
+// UndismissedOf counts the named item's decisions that are not dismissed.
+func (s *Sidebar) UndismissedOf(name string) int { return len(s.items[name].Undismissed()) }
 
 // BaysOf lists the named item's bays that exist.
 func (s *Sidebar) BaysOf(name string) []string { return liveBays(s.items[name], s.missing) }

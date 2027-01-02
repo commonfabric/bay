@@ -33,8 +33,10 @@ item, _root, is the page for the whole tree and begins with the alerts.
 
 The docket view shows this page on its right side. In a terminal the page
 stays open and follows docket's changes. j and k choose an entry under
-"Needs you"; d dismisses a decision made without you, r reverses it, y
+"Needs you"; d dismisses a decision made without you, D dismisses every
+decision of its item on the page that is not major, r reverses one, y
 accepts a trial, r on a trial says what to change, and c clears an alert.
+On the page for the whole tree, A goes to the decisions of every item.
 On an area's page, under Review, p promotes an idea or paused item, l
 keeps it, x drops it, and y does what is recommended.
 A click chooses the entry under the mouse. o shows the item's whole record. Without a terminal the page is printed.`,
@@ -444,6 +446,10 @@ func runStatus(name string, closing bool) error {
 					view.SetTelling(tells.busy)
 				} else if req.Done != "" {
 					view.SetNotice(req.Done)
+				}
+				// Docket says so when a reversal opens a closed item again.
+				if err == nil && req.Args[0] == "reverse" && strings.TrimSpace(out) != "" {
+					view.SetNotice(strings.Join(strings.Fields(out), " "))
 				}
 				build()
 				// The entry acted on may have left the page, and the keys

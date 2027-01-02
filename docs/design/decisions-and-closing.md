@@ -1,8 +1,8 @@
 # Decisions and closing - design
 
 Written 2026-12-30 for the docket item `decisions-never-block-closing-an`.
-Status: proposed. Nothing here is built. The four questions on that item
-settle the open points, and the text below follows their recommendations.
+Status: approved by Mike on 2027-01-02, with the recommended option of each of
+the four questions on that item. The text below follows those options.
 
 ## Problem
 
@@ -90,8 +90,8 @@ removes the field.
 
 Items closed earlier have no such field, so they do not return to the list.
 Their decisions stay in their records, and none is marked dismissed. At
-install, one command sets the field on the items closed since 2026-12-30,
-the day Mike asked for this. The desk's page counts the rest in one line,
+install, `docket relist --since 2026-12-30` sets the field on the items closed
+since the day Mike asked for this. The desk's page counts the rest in one line,
 and `docket questions --closed` lists them.
 
 ### Reversing a decision of a closed item
@@ -147,12 +147,12 @@ they are until Mike settles them.
 
 This replaces Mike's ruling of 2026-12-01, under which an agent with high
 confidence may decide an exception to a stated rule and flag it for him to
-acknowledge. Question 3 on the item asks him to confirm that.
+acknowledge. Mike confirmed that in question 3 on the item.
 
 ## Draft text for the agent instructions
 
-An agent does not edit these files. Mike applies the text, or tells an
-agent to.
+Mike approved this text, and said that the item's session applies it once
+the programs are installed.
 
 ### docket.md, "Questions for Mike go in docket"
 

@@ -380,7 +380,7 @@ func startPrompt(item string) string {
 		"State says where the work stands, History how it got there, and Handoff what an earlier session or conversation left for you, if there was one. "+
 		"%sSay in a few lines where it stands, then continue the work. "+
 		"Make ordinary decisions yourself and record the questionable ones with `docket decided`. "+
-		"Ask Mike only for a design decision the record does not settle, a trial, or a problem that blocks the work.", item, item, followStep(item))
+		"Ask Mike only for a design decision the record does not settle, a choice that is costly to reverse or changes something he approved, a trial, or a problem that blocks the work.", item, item, followStep(item))
 }
 
 // areaRoleFile is the role every area's session follows.

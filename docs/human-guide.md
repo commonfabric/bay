@@ -369,7 +369,8 @@ is an error that says which area to correct.
 `bay start <item>` creates a bay for an open item or area that has no
 primary bay, and starts an agent that begins from the item's record. The
 agent is told to say where the work stands, continue it, and ask you only
-for a design decision the record does not settle, a trial, or a problem
+for a design decision the record does not settle, a choice that is costly
+to reverse or changes something you approved, a trial, or a problem
 that blocks it. An agent started on an area is told to follow the role in
 `~/.config/agent-instructions/area-session.md`; while that file is missing,
 it gets an item's first instruction and `bay start` says so. The
@@ -729,7 +730,19 @@ can be started in it. The close is never forced. `F` and `D` in the view, or
 A closed item with a bay left is half-closed. Its row stays in its place
 at any level, as `⊡ name  41 commits`: `⊡` (closing) in the mark column,
 the name dim as a closed item's, and why a bay is left. A closed item
-with nothing left is marked `■` (closed). The reasons are uncommitted files,
+with nothing left is marked `■` (closed).
+
+An item that closes with decisions you have not dismissed keeps its row
+too, as `■ name  12-30 finished +4`, with the number of decisions in the
+color of something to read. It is listed at every level and does not
+need you: `r` does not stop there. The row goes when each decision is
+dismissed or reversed; `D` on the item's page dismisses them together.
+Reversing one opens the item again, at the front. An item that closed
+before docket marked such items is not listed for them:
+`docket questions --closed` names those, and `docket relist <item>` puts
+one back.
+
+The reasons for a half-closed item are uncommitted files,
 commits not merged, ignored files, old commits, `no log`, `PR open`, `session working`, `kept by you`,
 `closing`, `check failed`, and `not cleaned up` for an item closed before
 bay closed items' bays. Uncommitted files, ignored files, unmerged commits and old commits need you:
@@ -2128,6 +2141,7 @@ session:
   | yellow `✋` | A trial waits for you to try it |
   | red `!` | All work on the item is stopped until you answer |
   | dim `+3` | Three decisions were made without you. They do not change the item's mark. Dismiss or reverse them on the status page |
+  | `■ name … +4` | The item is closed, and stays listed until its four decisions are dismissed or reversed |
   | red `▲1` on the desk's row | An alert concerns the whole tree, such as a failing main branch (`docket alert`) |
   | red `✗2` on the desk's row | `docket doctor` finds two problems in docket's files; the status page for the whole tree lists them |
   | amber `▁` `▃` `▅`, red `▇` | You could advance the item, and nobody has worked on it for 2, 4, 8 or 16 weekdays |
@@ -2346,17 +2360,17 @@ The page of an item has, from the top:
   on it. A line counts the minor questions, which are further down;
 - **Acknowledge**: each major decision made without you, with what was
   decided, why, and the keys that let it stand or reverse it; then a line
-  that counts the others. A decision is major when its session recorded
-  it with `docket decided --weight major`, or began its text with
-  "EXCEPTION TO A STATED RULE". The other decisions are further down,
+  that counts the others. Docket takes no new major decision: a choice
+  that weighs that much is asked as a question. Those recorded before
+  stay major. The other decisions are further down,
   under "Decided without you". A minor decision
   (`--weight minor`) is recorded and never shown on a page; `docket show`
   prints it, and the page counts them (`3 minor, recorded and not shown
   here`);
 - **Try**: each open trial, with its steps and its keys;
 - **Can wait**: each minor question, whole, with its keys. A minor
-  question is one whose session has a confident recommendation that is
-  cheap to reverse, and goes on working with it; the answer only
+  question is one whose session has a confident recommendation
+  and goes on working with it; the answer only
   overrides it. A minor question that stops all work stays under
   "Decide". The heading is left out when there are none;
 - **In progress**: each of the item's bays with its lifecycle mark, the
@@ -2403,8 +2417,15 @@ After "Try" the page has:
   idle or record what is left, and the items closed in the last seven
   days.
 
-The page of a closed item says after its title what is left to close, or
-that nothing is. An area's page lists the half-closed items beneath it
+The page for the whole tree ends with **Decided without you, in every
+item**: each decision that is not major and not dismissed, whole, with its
+keys. They are grouped by item, the closed items that are still listed
+first, then the open items at every level. A line under "Acknowledge"
+counts them, and `A` goes to the first. That line is followed by a count
+of the decisions on closed items that are no longer listed.
+
+The page of a closed item says after its title what is left to close, what
+keeps it in the list, or that nothing is left. An area's page lists the half-closed items beneath it
 after "Where this stands". The page for the whole tree begins with the
 alerts and with the problems `docket doctor` finds in docket's files. A page follows docket's changes
 while it is shown.
@@ -2416,7 +2437,9 @@ Keys on a status page:
 | `j` / `k` | Choose the next / previous question, trial, decision or item under Review. With no entry to move to, scroll one line. Keys typed while docket runs for a key are dropped, so that none acts on the entry that takes the place of one that left the page |
 | `Space`, `g`, `G`, wheel | Scroll down a screen, to the top, to the end, or by line |
 | `d` | On a decision made without you: dismiss it, which lets it stand (`docket dismiss`) |
-| `r` | On a decision: type what to do instead and reverse it (`docket reverse`). On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
+| `D` | On a decision: dismiss every decision of its item that the page shows, apart from the major ones, which take `d` one at a time. Nothing asks you to confirm. Docket is given the ids the page shows, so a decision recorded since is not dismissed; when one of them was settled elsewhere, none is dismissed and a notice says so |
+| `A` | On the page for the whole tree: go to the first of the decisions gathered at its end |
+| `r` | On a decision: type what to do instead and reverse it (`docket reverse`), which opens a closed item again, at the front. On a trial: type what to change (`docket answer`). `Esc` gives up the line. The line goes to the entry it was started on; when that entry is closed elsewhere before `Enter`, the line is given up and shown in a notice |
 | `a` | On a question: type your answer under it (`docket answer`). `Esc` gives up the line |
 | `y` | On a trial: accept it (`docket answer <item> <id> accepted`). On a question that gives a recommendation, which the bar shows: accept it (`docket answer <item> <id> "Accepted the recommendation: ..."`) |
 | option's label, `n` | On a question asked with options (`docket ask --option a "<words>" --option b "<words>"`): an answer that names exactly one option records it at once. A typed answer names an option when it begins with the option's label: `(b)` followed by anything, or `b` alone or followed by `:`, `,`, `;`, `.` or `)`, as in `b: in Personal` or `b, but later`; `Option B` counts as well. `y` names the option its recommendation begins with, as in `Recommended: (a)`. An answer that also names another option, as in `a, b` or `b, as (a) said`, names more than one. When the answer names no option or more than one, after `a` and `Enter`, or `y`, the bar shows each option's label and words and waits for one key. The option's label records the answer with that option (`docket answer --option "<label>: <words>"`, with the words shown; docket refuses them if the question's options are no longer those words); `n` records that the answer chose none of them (`--no-option`); `Esc` records nothing and shows the answer in a notice. When the question is closed elsewhere first, or reworded so that its options change, nothing is recorded and a notice says so |

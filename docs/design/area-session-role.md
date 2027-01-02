@@ -239,10 +239,10 @@ pick the rigorous, conventional option and record it with
 decided, not asked. (M) Withdraw your own question when you find you
 should have decided it. (P)
 
-An exception to a stated rule may be decided when your confidence is high.
-Flag it for Mike to acknowledge, with the words "EXCEPTION TO A STATED
-RULE, for you to acknowledge". Ask him when confidence is medium or low. A
-design decision about what something may touch is his. (M)
+An exception to a stated rule is asked, not decided, whatever your
+confidence. When confidence is high, ask it with `--weight minor`, so
+that work goes on while it waits. A design decision about what something
+may touch is his. (M)
 
 Before you suggest a change to a session, check that it breaks no stated
 rule. (P)
@@ -290,7 +290,8 @@ internal change needs none: tell Mike about it. (M)
 - Close an item directly beneath yours when its work is merged, main
   passes, it has no open question, and its bays hold nothing unsaved. An
   item cannot be closed while an item beneath it is open. Log the closing
-  on both items, and leave its open decisions for Mike. Mike closes the
+  on both items. Its undismissed decisions do not hold the close; docket
+  keeps the item in his list until he dismisses them. Mike closes the
   items at the top of the tree. (M)
 - Keeping main passing is as `docket.md` says.
 

@@ -231,7 +231,7 @@ func newItemPrompt(item, text string, area bool) string {
 		prompt += followStep(item) +
 			"When the work is clear, correct the item's title and Purpose if they do not say it well. " +
 			"Make ordinary decisions yourself and record the questionable ones with `docket decided`. " +
-			"Ask Mike only for a design decision, a trial, or a problem that blocks the work. "
+			"Ask Mike only for a design decision, a choice that is costly to reverse or changes something he approved, a trial, or a problem that blocks the work. "
 	}
 	if whole := prompt + work; checkOpening(whole) == nil {
 		return whole

@@ -52,6 +52,7 @@ type Row struct {
 	Hot       int      // the row's place in the hotlist, counted from 1; 0 when it is not in it
 	Half      bool     // the item is closed and a bay of it is left
 	Closed    bool     // the item is closed and nothing of it is left
+	Unread    bool     // the item is closed and stays in the list until its decisions are dismissed
 	Note      string   // on a half-closed row, why the bay is left; on a closed row, when and how it closed
 	Left      string   // on an open item, why its emptied bay could not be closed
 	HotRow    bool     // the row is a copy in the hotlist, pinned or a reminder's, not the one in its area
@@ -570,7 +571,8 @@ func (s *Sidebar) shown(item Item, inArea bool) bool {
 		return false
 	}
 	if item.Status == "closed" {
-		// A half-closed item is listed whatever its level.
+		// A closed item that is half-closed, or has decisions that wait,
+		// is listed whatever its level.
 		return s.listsClosed(item) && (s.filter == "" || inArea || s.matches(item))
 	}
 	if item.Status != "open" || (levelRank(item.Level) > s.levels && !s.runsOnly) {
@@ -1687,6 +1689,9 @@ func (s *Sidebar) startClose() Action {
 	if item.Status == "closed" {
 		if len(liveBays(item, s.missing)) == 0 {
 			s.notice = name + " is closed and nothing of it is left; R reopens it"
+			if item.DecisionsWait() {
+				s.notice = name + " is closed; its row goes when its decisions are dismissed: D on its page"
+			}
 			return None
 		}
 		return InspectFinish
@@ -2723,7 +2728,7 @@ func baseSpans(r Row) []Span {
 		marks = append(marks, Span{"!", "blocking"})
 	}
 	if r.Decisions > 0 {
-		marks = append(marks, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
+		marks = append(marks, decisionSpan(r))
 	}
 	marks = append(marks, remindSpans(r)...)
 	switch {
@@ -2853,9 +2858,20 @@ func remindSpans(r Row) []Span {
 func closedTail(r Row) []Span {
 	spans := []Span{{"  " + r.Note, "dim"}}
 	if r.Decisions > 0 {
-		spans = append(spans, Span{fmt.Sprintf(" +%d", r.Decisions), "dim"})
+		spans = append(spans, decisionSpan(r))
 	}
 	return spans
+}
+
+// decisionSpan draws how many decisions of the row's item are not
+// dismissed: dim, and in the color of a decision to read on a closed item
+// that stays in the list for them.
+func decisionSpan(r Row) Span {
+	style := "dim"
+	if r.Unread {
+		style = "ready"
+	}
+	return Span{fmt.Sprintf(" +%d", r.Decisions), style}
 }
 
 // WaitingMark is the mark of an item that needs the person. It is also drawn before the
@@ -2915,6 +2931,8 @@ func OtherLegend() []Line {
 		entry(Span{WaitingMark + " item  3 files", "waiting"}, "the same, and the bay needs you"),
 		entry(Span{"⌄ area " + WaitingMark + "  3 files", "closed"}, "a closing area whose bay needs you"),
 		entry(Span{ClosedMark + " item", "dim"}, "closed; c lists those of the last 14 days"),
+		entry(Span{ClosedMark + " item +4", "ready"}, "closed; goes when its 4 decisions are"),
+		entry(Span{"", ""}, "dismissed: D on its page"),
 		entry(Span{"(not closed: …)", "dim"}, "why its emptied bay could not be closed"),
 		entry(Span{"(bay gone)", "dim"}, "the item's bay no longer exists"),
 		entry(Span{"⌄ area", "area"}, "an area; "+FoldFolded+" when it is folded"),
