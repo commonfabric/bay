@@ -325,11 +325,7 @@ var lifecycle = func() map[string]Mark {
 // mark. The primary bay is the first of the item's bays.
 func Stand(item Item, f Facts) Standing {
 	var s Standing
-	for _, q := range item.OpenEntries(KindDecision) {
-		if !q.Minor() {
-			s.Decisions++
-		}
-	}
+	s.Decisions = len(item.Undismissed())
 	if item.Status == "closed" {
 		// A closed item asks nothing. It has a standing only while it is
 		// half-closed.

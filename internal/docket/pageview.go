@@ -215,6 +215,11 @@ func (v *PageView) choose(delta int) {
 		v.top += delta
 		return
 	}
+	v.show(k)
+}
+
+// show chooses entry k and brings it into sight.
+func (v *PageView) show(k int) {
 	v.chosen = k
 	line := v.page.Entries[k].Line
 	if line < v.top {
@@ -365,6 +370,18 @@ func (v *PageView) Key(key string) PageAction {
 		}
 		v.request.Args = []string{"dismiss", entry.Item, entry.ID}
 		return PageRun
+	case "D":
+		return v.dismissAll(entry, chosen)
+	case "A":
+		k := slices.IndexFunc(v.page.Entries, func(e PageEntry) bool { return e.Gathered })
+		switch {
+		case k >= 0:
+			v.show(k)
+		case v.name == RootItem:
+			v.notice = "no decision waits in any item, apart from those under Acknowledge"
+		default:
+			v.notice = "A goes to the decisions of every item, on the page for the whole tree; ! shows that page"
+		}
 	case "y":
 		switch {
 		case chosen && entry.Kind == KindTrial:
@@ -452,6 +469,43 @@ func (v *PageView) typeLine(key string) PageAction {
 		}
 	}
 	return PageNone
+}
+
+// dismissAll asks the caller to dismiss every decision of entry's item that
+// the page shows, apart from the major ones. It names them, so that one
+// recorded since the page was built is not dismissed.
+func (v *PageView) dismissAll(entry PageEntry, chosen bool) PageAction {
+	if !chosen || entry.Kind != KindDecision {
+		v.notice = "D dismisses every decision of an item; choose one of them with j and k"
+		return PageNone
+	}
+	var ids []string
+	first, major := -1, 0
+	for k, e := range v.page.Entries {
+		switch {
+		case e.Item != entry.Item || e.Kind != KindDecision:
+		case e.Major:
+			major++
+		default:
+			if first < 0 {
+				first = k
+			}
+			ids = append(ids, e.ID)
+		}
+	}
+	if len(ids) == 0 {
+		v.notice = "only major decisions of " + entry.Item + " are shown here; d dismisses one"
+		return PageNone
+	}
+	// What follows the item's decisions takes the place of the first.
+	v.show(first)
+	v.request.Args = append([]string{"dismiss", entry.Item}, ids...)
+	v.request.Done = fmt.Sprintf("dismissed %s of %s", count(len(ids), "decision"), entry.Item)
+	if major > 0 {
+		v.request.Done += fmt.Sprintf("; %d major left, d on each", major)
+	}
+	v.request.Done += ": " + strings.Join(ids, ", ")
+	return PageRun
 }
 
 // answerWithOption records answer to v.typingOn, a question that offers
@@ -625,7 +679,7 @@ func (v *PageView) Render(width, height int) ([]Line, int) {
 		hints := []string{"j k", "choose"}
 		switch {
 		case chosen && entry.Kind == KindDecision:
-			hints = append(hints, "d", "dismiss", "r", "reverse", "enter", "its item")
+			hints = append(hints, "d", "dismiss", "D", "all of its item", "r", "reverse", "enter", "its item")
 		case chosen && entry.Kind == KindTrial:
 			hints = append(hints, "y", "accept", "r", "say what to change", "enter", "its item")
 		case chosen && entry.Kind == KindAlert:

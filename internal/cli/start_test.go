@@ -478,7 +478,7 @@ func TestStartPromptContinuesTheWork(t *testing.T) {
 			t.Errorf("an item's first instruction still says %q", unwanted)
 		}
 	}
-	for _, want := range []string{"docket show search", "continue the work", "docket decided", "a design decision the record does not settle, a trial, or a problem that blocks the work"} {
+	for _, want := range []string{"docket show search", "continue the work", "docket decided", "a design decision the record does not settle, a choice that is costly to reverse or changes something he approved, a trial, or a problem that blocks the work"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("an item's first instruction lacks %q", want)
 		}

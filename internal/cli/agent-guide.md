@@ -741,7 +741,9 @@ and the session go when the session is idle. Push and merge first, and
 write the record before closing. Otherwise the bay is kept, the item
 stays in the list as half-closed, and `close_blocked` in
 `bay item --all --json` says why. `docket close` refuses an item with
-open questions or trials, and `docket site` refuses a closed item: reopen
+open questions or trials, whatever a question's weight. A decision the
+person has not dismissed does not stop the close: the item stays in the
+list until it is dismissed, so do not hold an item open for that. `docket site` refuses a closed item: reopen
 it before resuming its work. A bay of a marked item is not closed when it
 loses its last window; it is left to the monitor. `docket close` also refuses `--ignore-questions` in an agent
 session. That refusal goes by the environment and is not a guarantee: do
@@ -956,7 +958,8 @@ current window, and start an agent that begins from the item's record.
 The agent is told to say where the work stands and continue it: to make
 ordinary decisions itself, record the questionable ones with `docket
 decided`, and ask Mike only for a design decision the record does not
-settle, a trial, or a problem that blocks the work.
+settle, a choice that is costly to reverse or changes something he
+approved, a trial, or a problem that blocks the work.
 On an area, the agent is told to follow `~/.config/agent-instructions/area-session.md`
 when that file exists, and gets the item's instruction otherwise.
 
@@ -1253,7 +1256,8 @@ row; the status page of `_root` lists them.
 Each item's row begins with one mark that says who has the next move:
 `▶` needs the person, `●` an agent is working, `‖` waits on something
 outside, `✓` done and landing, `○` idle, `▷` no bay (yours to start).
-A closed item shows `■`, and a half-closed one `⊡` (or `▶` when its bay
+A closed item shows `■`, with `+4` while it is listed for its four
+undismissed decisions, and a half-closed one `⊡` (or `▶` when its bay
 needs the person). The view works the
 mark out from docket's questions, trials, holds and work state, from each
 pane's lifecycle state (`bay state`), from bay's waiting mark on each
@@ -1326,14 +1330,16 @@ item's mark beside its state in words, then "Where this stands" (the first
 lines of the State section of its record), "Decide" (each open question,
 whole and in its parts: what is asked, context, options, recommendation),
 "Acknowledge" (each major decision made without the person, and a count of
-the others) and "Try" (each open trial). Each bay with its lifecycle state,
+the others) and "Try" (each open trial). The page of `_root` ends with the
+decisions of every item that are not major and not dismissed, by item,
+with the closed items that are still listed first. Each bay with its lifecycle state,
 what is left (`docket set <item> --remaining`) and what finished in the
 last seven days follow. An area's page takes into those sections what each
 child raises: the open questions and trials and the major decisions of the
 child and of the items beneath it, at most five for a child. Under "From
-below" it has one line for each child. A decision is major when it was
-recorded with `docket decided --weight major`, or its text begins
-"EXCEPTION TO A STATED RULE"; one recorded with `--weight minor` is never
+below" it has one line for each child. Docket refuses a new major
+decision: ask such a choice with `docket ask`. One recorded as major before
+stays major; one recorded with `--weight minor` is never
 shown on a page. Questions are ordered by weight (`docket ask --weight
 major|normal|minor`, changed with `docket weigh`): after those that stop
 all work, the major ones come first, then the normal ones, each the oldest
@@ -1349,7 +1355,8 @@ place of copying its words. The page of `_root` is the page for the whole tree,
 which begins with the alerts (`docket alert`). In a terminal the page stays open and takes keys;
 with its output piped it prints the page and exits. It reads docket's files
 and bay's manifest. It changes docket only when the person presses a key on
-the page: `d` runs `docket dismiss`, `r` runs `docket reverse` or
+the page: `d` and `D` run `docket dismiss`, for one decision and for all of
+an item's that the page shows and are not major, `r` runs `docket reverse` or
 `docket answer`, `a` and `y` run `docket answer`, and `c` runs
 `docket clear`. On a question asked with options
 (`docket ask <item> "<question>" --option a "<words>" --option b "<words>"`),

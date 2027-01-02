@@ -1019,13 +1019,17 @@ func closeArgs(item, outcome, reason string, keep bool, ignored []string) []stri
 }
 
 // closedNotice says that an item was closed, and what becomes of its bays.
-func closedNotice(item, outcome string, keep bool, bays int) string {
+// decisions is how many of its decisions are not dismissed.
+func closedNotice(item, outcome string, keep bool, bays, decisions int) string {
 	note := item + " is closed as " + outcome
 	switch {
 	case bays > 0 && keep:
 		note += "; what it had open in bay is kept"
 	case bays > 0:
 		note += "; cleanup follows in about 15 seconds"
+	}
+	if decisions > 0 {
+		note += fmt.Sprintf("; listed until its decisions are dismissed (%d)", decisions)
 	}
 	return note
 }
@@ -1817,7 +1821,7 @@ func runSidebar(view *docket.View, stateDir string) error {
 				if runErr != nil {
 					err = fmt.Errorf("docket close %s: %s", item, strings.TrimSpace(string(out)))
 				} else {
-					note = closedNotice(item, outcome, keep, len(sidebar.BaysOf(item)))
+					note = closedNotice(item, outcome, keep, len(sidebar.BaysOf(item)), sidebar.UndismissedOf(item))
 					reload()
 				}
 				if len(ignored) > 0 {
@@ -1878,6 +1882,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 					err = fmt.Errorf("docket reopen %s: %s", item, out)
 				} else {
 					note = item + " is open again, at " + level
+					// Docket names the closed items above it that it opened.
+					if _, above, ok := strings.Cut(out, "; "); ok {
+						note += "; " + above
+					}
 					reload()
 					action = sidebar.GoTo(item)
 				}

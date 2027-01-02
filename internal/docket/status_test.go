@@ -617,7 +617,7 @@ func TestAnItemsStatusPageBeginsWithWhereItStandsAndWhatToDecide(t *testing.T) {
    restart d3  decided without you · just now
        What: Kept the old name
        Why: two scripts read it
-       Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead.
+       Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead. D lets all of its item's decisions here stand, except major ones.
 
  In progress
    loom/b7: 🦚 pr, looking after an open PR

@@ -42,6 +42,7 @@ type Item struct {
 	Updated   string     `json:"updated"`
 	Cleanup   string     `json:"cleanup"`   // of a closed item: "wanted" when bay is to close its bays, "kept" when not, "" when it was closed before either
 	ClosedAt  string     `json:"closed_at"` // when it was closed
+	Decisions string     `json:"decisions"` // of a closed item: "wait" when it stays in the list until its decisions are dismissed or reversed, "" when not
 	ClosedBy  *ClosedBy  `json:"closed_by"` // who closed it, when docket recorded it
 	Links     []string   `json:"links"`
 	Repo      string     `json:"repo"`      // of an area: the repository of new worktrees on it and beneath it, or ""
@@ -265,6 +266,18 @@ func (i Item) OpenEntries(kinds ...string) []Question {
 		}
 	}
 	return out
+}
+
+// Undismissed lists the item's decisions made without the person that are
+// neither dismissed nor reversed, and that are not minor.
+func (i Item) Undismissed() []Question {
+	return slices.DeleteFunc(i.OpenEntries(KindDecision), Question.Minor)
+}
+
+// DecisionsWait reports whether the item is closed and stays in the list
+// until its decisions are dismissed or reversed.
+func (i Item) DecisionsWait() bool {
+	return i.Status == "closed" && i.Decisions == "wait" && len(i.Undismissed()) > 0
 }
 
 // OpenQuestions counts the item's unanswered questions and reports whether

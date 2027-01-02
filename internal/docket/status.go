@@ -38,6 +38,11 @@ type PageEntry struct {
 	// Advice is, on an item offered for review, the recommendation for
 	// its review, or nil.
 	Advice *Advice
+	// Major is, on a decision, whether it is major.
+	Major bool
+	// Gathered is true on the page for the whole tree, for an entry of the
+	// section that holds the decisions of every item.
+	Gathered bool
 }
 
 // Option is one lettered or numbered option of a question: its label,
@@ -606,6 +611,7 @@ func (b *pageBuilder) header(r raised) {
 	}
 	entry := PageEntry{Line: len(b.page.Lines), Item: item.Name, ID: q.ID, Kind: q.KindOf(),
 		Bay: q.Bay, Fix: q.Item, ItemBays: item.BayRefs()}
+	entry.Major = q.Major()
 	if q.KindOf() == KindQuestion {
 		entry.Recommended = Recommendation(q.Text)
 		entry.Options = q.Options
@@ -637,6 +643,9 @@ func (b *pageBuilder) keys(q Question) {
 	switch q.KindOf() {
 	case KindDecision:
 		text = "Keys: d acknowledges it and lets it stand. r reverses it: you type what to do instead."
+		if !q.Major() {
+			text += " D lets all of its item's decisions here stand, except major ones."
+		}
 	case KindTrial:
 		text = "Keys: y accepts it. r says what to change."
 	case KindAlert:
@@ -761,6 +770,15 @@ func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int)
 			count(total, "decision"), len(major), normal)
 	}
 	b.text("dim", text)
+	b.minorCount(owner)
+	if below > 0 {
+		b.text("dim", fmt.Sprintf("Not counted here: %d not yet acknowledged and not major, on the pages of items beneath this area. \"From below\" says which items.", below))
+	}
+}
+
+// minorCount says how many minor decisions are recorded on owner, the
+// page's item.
+func (b *pageBuilder) minorCount(owner Item) {
 	minor := 0
 	for _, q := range owner.Questions {
 		if q.Minor() {
@@ -769,9 +787,6 @@ func (b *pageBuilder) acknowledge(owner Item, major []raised, normal, below int)
 	}
 	if minor > 0 {
 		b.text("dim", fmt.Sprintf("%d minor, recorded and not shown here: docket show %s", minor, owner.Name))
-	}
-	if below > 0 {
-		b.text("dim", fmt.Sprintf("Not counted here: %d not yet acknowledged and not major, on the pages of items beneath this area. \"From below\" says which items.", below))
 	}
 }
 
@@ -1114,11 +1129,24 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 		open = append(open, c.raises...)
 		below += c.normal
 	}
+	var every []gathered
+	if area.Name == RootItem {
+		for _, item := range b.everyItem() {
+			if item.DecisionsWait() {
+				open = append(open, majors(item)...)
+			}
+		}
+		every = b.gather()
+	}
 	inOrder(open)
 	major := only(open, Question.Major)
 	normal := only(open, func(q Question) bool { return q.KindOf() == KindDecision && !q.Major() })
 	b.decide(only(open, isKind(KindQuestion)))
-	b.acknowledge(area, major, len(normal), below)
+	if area.Name == RootItem {
+		b.acknowledgeAll(area, major, every)
+	} else {
+		b.acknowledge(area, major, len(normal), below)
+	}
 	b.try(only(open, isKind(KindTrial)))
 
 	b.heading("From below")
@@ -1150,7 +1178,9 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 
 	b.review(area)
 	b.canWait(only(open, Question.CanWait))
-	b.later(normal)
+	if area.Name != RootItem {
+		b.later(normal)
+	}
 	if cut {
 		b.heading("State, whole")
 		b.text("", state)
@@ -1242,6 +1272,7 @@ func (b *pageBuilder) area(area Item, purpose, state string) {
 	if !any {
 		b.text("dim", fmt.Sprintf("Nothing in the last %d days.", RecentDays))
 	}
+	b.gatheredDecisions(every)
 }
 
 var sectionRe = regexp.MustCompile(`(?i)^## (purpose|state|history|handoff)[\s\v\x1c-\x1f\x{85}\p{Z}]*$`)
