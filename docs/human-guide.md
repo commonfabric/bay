@@ -2761,7 +2761,9 @@ the letter `b`, `h`, `s` or `e`, the letter chooses that agent.
 
 When an agent cannot be given the bay's docket item, because docket does not
 have it or the agent takes no first instruction, the popup says so after the
-agent opens, and waits for a key.
+agent opens, and waits for a key. When bay stopped the lead of the item, a
+letter opens nothing, and the popup says to press `Option+a`, which starts that
+session again.
 
 `Option+c`, and `i` in the list, open a popup with one line that makes a
 docket item. Type what the work is and press `Enter`.
