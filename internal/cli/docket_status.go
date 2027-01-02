@@ -477,7 +477,6 @@ func runStatus(name string, closing bool) error {
 					view.SetNotice("this page is not in the docket view; close " + item + " from the list with x")
 				}
 			case docket.PageSummary:
-				view.SetNotice("asking the area's session for a new summary …")
 				tells.add(func() tellResult { return askSummary(name) })
 				view.SetTelling(tells.busy)
 			case docket.PageTree:
