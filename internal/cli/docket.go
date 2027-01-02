@@ -1882,6 +1882,10 @@ func runSidebar(view *docket.View, stateDir string) error {
 					err = fmt.Errorf("docket reopen %s: %s", item, out)
 				} else {
 					note = item + " is open again, at " + level
+					// Docket names the closed items above it that it opened.
+					if _, above, ok := strings.Cut(out, "; "); ok {
+						note += "; " + above
+					}
 					reload()
 					action = sidebar.GoTo(item)
 				}

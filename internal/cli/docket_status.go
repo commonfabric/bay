@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -256,12 +257,18 @@ func plainLines(text string, width int) []docket.Line {
 }
 
 // runDocket runs docket, waiting at most docketTimeout, and returns what
-// it printed. When it fails and
-// printed nothing, as when docket is not installed or does not finish in
-// time, the text says why.
+// it printed: its output when it succeeds, without its warnings, and both
+// when it fails. When it fails and printed nothing, as when docket is not
+// installed or does not finish in time, the text says why.
 func runDocket(args ...string) (string, error) {
-	out, err := groupCommand(docketTimeout, "docket", args...).CombinedOutput()
-	text := strings.TrimSpace(string(out))
+	var out, warned bytes.Buffer
+	cmd := groupCommand(docketTimeout, "docket", args...)
+	cmd.Stdout, cmd.Stderr = &out, &warned
+	err := cmd.Run()
+	if err == nil {
+		return strings.TrimSpace(out.String()), nil
+	}
+	text := strings.TrimSpace(out.String() + warned.String())
 	switch {
 	case unfinished(err):
 		text = strings.TrimSpace(text + " did not finish in " + docketTimeout.String())

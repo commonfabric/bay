@@ -737,7 +737,8 @@ too, as `■ name  12-30 finished +4`, with the number of decisions in the
 color of something to read. It is listed at every level and does not
 need you: `r` does not stop there. The row goes when each decision is
 dismissed or reversed; `D` on the item's page dismisses them together.
-Reversing one opens the item again, at the front. An item that closed
+Reversing one opens the item again, at the front, with each closed item
+above it. An item that closed
 before docket marked such items is not listed for them:
 `docket questions --closed` names those, and `docket relist <item>` puts
 one back.
@@ -2708,7 +2709,7 @@ then lists every key, your bookmarks and the other marks; `q`,
 | `>` / `<` | `>` pauses a front item, and makes a paused item an idea (docket refuses an idea that has a bay or an open question); it moves an item on `back` to paused and one on `shelved` to idea. `<` brings an item on any other level to the front. An item that leaves the levels shown leaves the list |
 | `x` | Close the item or area under the cursor: the lines above the foot name its bays and what goes. `f` closes it as finished, or `d` asks for the reason it is dropped and Enter closes it; its bays are closed afterwards (see [Closing a docket item](#closing-a-docket-item)). `F` and `D` do the same and keep the bays. Esc gives up. When questions or trials are open, the right side lists each in full and `y` closes the item and withdraws them as ignored. On a half-closed item (`⊡`), `x` names what closing its bays now would lose, and `y` closes them. An item or area with open items under it is not closed, at any depth and including items at levels not shown. An open area is listed whenever its own level is shown, whatever is beneath it; one with no open items at any level is drawn dim and marked `(empty)`, and can be closed. To close one tab of an item, show it and press `Option+W`. To take a bay that no longer exists off its item, run `docket site <item> bay <dock>/<bay> --remove` |
 | `c` | List, in their places, the items closed in the last 14 days, dim and with the date and outcome, or stop listing them. The levels shown do not change. `/` and `F` look in what is listed |
-| `R` | On a closed or half-closed item: reopen it, at the level it had. A reopened item has no bay unless one was left |
+| `R` | On a closed or half-closed item: reopen it, at the level it had. Each closed item above it is opened too, at the front. A reopened item has no bay unless one was left |
 | `N` | On a closed or half-closed item: type a line to make a follow-up item beside it. Each is linked to the other |
 | `S` | Start a session for the item or area under the cursor, as `bay start` does. The prompt names the dock: `y` starts there, `Tab` names the next dock, any other key cancels. With no dock to offer, `Tab` chooses one first. When the item's last closed bay left a branch that is not merged, `m` starts on main and `b` on the branch, in place of `y`. Refused with the reason on a closed item and on the desk. On an item that has a primary bay it asks for a second session instead: type a role, or press `Tab` for implementer, review or helper, and press `Enter`. Then `y` starts it, `e` edits its opening in a popup (a file left empty gives it up), `Tab` names the next dock, and any other key cancels. The dock offered first is the primary bay's. The prompt names the item's bays that already have the role. The editor is `$VISUAL`, `$EDITOR` or vi; one with a window of its own is replaced by vi. The list goes on working while the bay is made, and then shows its window on the right if the cursor is still on the row. After a second session the right side shows its tab |
 | `i` | Open the line that makes an item, as `Option+c` does |

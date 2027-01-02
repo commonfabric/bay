@@ -203,3 +203,18 @@ func TestThePageOfAHalfClosedItemDoesNotWaitForTheLookInItsBays(t *testing.T) {
 		t.Errorf("%d looks, busy %v", begun, looks.busy)
 	}
 }
+
+func TestRunDocketKeepsWarningsOutOfWhatItReturnsUnlessItFails(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho said\necho warned >&2\nexit $1\n"
+	if err := os.WriteFile(filepath.Join(dir, "docket"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if out, err := runDocket("0"); err != nil || out != "said" {
+		t.Errorf("returned %q, %v", out, err)
+	}
+	if out, err := runDocket("1"); err == nil || !strings.Contains(out, "said") || !strings.Contains(out, "warned") {
+		t.Errorf("a failure returned %q, %v", out, err)
+	}
+}

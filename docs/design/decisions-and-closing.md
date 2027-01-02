@@ -97,8 +97,9 @@ and `docket questions --closed` lists them.
 ### Reversing a decision of a closed item
 
 Reversing a decision asks for work, and a closed item has nobody to do it.
-So `docket reverse` on a closed item also reopens it, at the front. The
-page's notice says so. The area's session, which follows the items beneath
+So `docket reverse` on a closed item also reopens it, at the front. A closed
+item has no open item beneath it, so each closed item above it is reopened
+too, as `docket reopen` also does. The page's notice names them all. The area's session, which follows the items beneath
 it, hears of both.
 
 ## The desk's page gathers every decision
