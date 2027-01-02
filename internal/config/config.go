@@ -582,7 +582,15 @@ type DocketConfig struct {
 	// the areas above them. A pointer tells an absent key from false.
 	// Default true.
 	Attend *bool `toml:"attend,omitempty"`
+	// StopLeads makes the monitor stop the session of an area that has had
+	// nothing to do for 30 minutes. A pointer tells an absent key from
+	// false. Default true.
+	StopLeads *bool `toml:"stop_leads,omitempty"`
 }
+
+// EffectiveStopLeads reports whether bay stops the sessions of areas that
+// have nothing to do.
+func (c DocketConfig) EffectiveStopLeads() bool { return c.StopLeads == nil || *c.StopLeads }
 
 // EffectiveAttend reports whether bay reports the items nobody moves.
 func (c DocketConfig) EffectiveAttend() bool { return c.Attend == nil || *c.Attend }

@@ -227,6 +227,9 @@ type Bay struct {
 	// the files the worktree had when it was removed.
 	Saved    string    `json:"saved,omitempty"`
 	Surfaces []Surface `json:"surfaces"`
+	// StoppedLead is the agent that bay ended here because it had nothing
+	// to do; nil when there is none.
+	StoppedLead *StoppedLead `json:"stopped_lead,omitempty"`
 	// Left are the conversations that went on under another login, oldest
 	// first.
 	Left            []LeftConversation `json:"left,omitempty"`
@@ -554,6 +557,34 @@ type Surface struct {
 	// Backend-specific. Exactly one non-nil, matching Backend.
 	Tmux *TmuxAttrs `json:"tmux,omitempty"` // backend=tmux-pane
 	GUI  *GUIAttrs  `json:"gui,omitempty"`  // backend=gui-app
+}
+
+// StoppedLead is the agent that bay ended in a bay because it had nothing
+// to do. It is kept until the agent is known to run again.
+type StoppedLead struct {
+	// Surface is the pane it ran in, which is a shell since, or the pane in
+	// which it was started again. It is 0 when it is to start in another
+	// pane.
+	Surface      int           `json:"surface,omitempty"`
+	Agent        string        `json:"agent"`
+	Account      string        `json:"account,omitempty"`
+	Lead         string        `json:"lead,omitempty"`
+	State        string        `json:"state,omitempty"`
+	Conversation *Conversation `json:"conversation,omitempty"`
+	At           int64         `json:"at"`              // when it was ended, unix seconds
+	TurnEnd      int64         `json:"turn_end"`        // when its last turn ended, unix seconds
+	Tries        int           `json:"tries,omitempty"` // how often it was started since, and not seen to run
+}
+
+// StoppedPane returns the surface of the bay's StoppedLead, or nil.
+func (b *Bay) StoppedPane() *Surface {
+	if b.StoppedLead == nil {
+		return nil
+	}
+	if s := b.FindSurfaceByID(b.StoppedLead.Surface); s != nil && s.Tmux != nil {
+		return s
+	}
+	return nil
 }
 
 // Conversation is an agent conversation, as the list of what runs in

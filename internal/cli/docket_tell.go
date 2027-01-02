@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -250,8 +251,13 @@ func typeInto(s sessionPane, line string, tmux tmuxRunner) tellResult {
 		box, _ = readInput(s, tmux)
 		return afterPaste(box, line, s.program, "Pressing Enter failed: "+err.Error())
 	}
+	_ = os.WriteFile(toldFile(s.pane), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o644)
 	return tellResult{OK: true}
 }
+
+// toldFile is written when a line was given to the pane, while the pane's
+// lock is held.
+func toldFile(pane string) string { return tellFile(pane, ".told") }
 
 // onPrompt is readInput's why for a session that shows a prompt instead of
 // its input box.

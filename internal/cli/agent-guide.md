@@ -701,7 +701,9 @@ surface goes away — via sync-detected tmux kill or via
 the bay for auto-close after a 60-second grace window
 (`Bay.PendingCloseAt` in the manifest). The user (or an
 agent) can cancel by re-adding a surface; `SurfaceAdd` clears
-`PendingCloseAt` unconditionally. If the grace expires with no
+`PendingCloseAt` unconditionally. A pane that ends by itself does not
+schedule the close of a bay whose area session bay has stopped
+(`Bay.StoppedLead`); `bay close` closes that bay. If the grace expires with no
 surfaces, sync runs `BayClose(force=false)` — clean + landed
 finalizes the teardown; dirty or unlanded clears `PendingCloseAt`
 to stop retries and leaves a permanent orphan for the user to
@@ -1174,7 +1176,8 @@ An unoccupied surface has `"occupied": false`, a `reason`, and no
 `address`. It has a `pid` (and the session fields) when a Claude
 process is in the pane but no messaging socket of its own is open. It has a
 `pid` and an `agent` of `agy` or `codex` when that program runs in the
-surface: it cannot be reached with `SendMessage`.
+surface: it cannot be reached with `SendMessage`. When bay has stopped the
+session of an area there, `reason` gives the command that starts it.
 `login` is the process's `CLAUDE_CONFIG_DIR` (`~/.claude` when unset).
 `session_name`, `status` and `version` come from Claude Code's own
 session record in that directory. Any of them may be missing. `status`
@@ -1541,6 +1544,19 @@ The monitor reports an item that has been unattended for four hours to the
 area above, once, with `docket report <item> --unattended`, and tells or
 starts the area's session. To settle such a report, continue the item, hold
 it, pause it or close it, and then mark the report handled.
+
+The monitor also stops the session of an area 30 minutes after its last turn,
+unless `docket set <area> --keep-running on` was given. It goes on while a
+command it started, other than `docket follow`, or a headless round in its bay
+runs, while an agent inside it works, and while a terminal shows its window. So
+finish each turn with the area's
+record complete. A message to the area starts the session again at once. The
+monitor starts it, within about ten minutes, for a report to the area, unless
+`--start-on-report off` was given, and for anything `docket follow` would have
+told it. It starts with the same conversation within an hour of the last
+turn, and from the record after that. When you start again, run
+`docket follow` again. A timer inside the session,
+such as a scheduled wake-up, does not keep it running and is lost.
 
 ### Surface commands
 
@@ -2488,6 +2504,11 @@ and `~/.claude2` via `CLAUDE_CONFIG_DIR`) don't see each other in
 `ListAgents`, so don't address another bay by session name. Address it
 by bay, and resolve the bay address each time you send. To see who is
 there to talk to, run `bay peers`.
+
+To reach the session of a docket area, use `bay docket tell --from agent <area>
+"<text>"` and not `SendMessage`. Bay stops such a session when it has nothing to
+do. `SendMessage` then reaches nobody and starts nothing; `bay docket tell`
+starts it and gives it the text. For another bay:
 
 1. `bay who loom:b100 --json`. If `occupied` is false, nobody is there
    to receive a message. Don't send; tell your user, or try again later.
