@@ -949,6 +949,24 @@ here, pass the message on to the new item's session (`bay who <bay>` gives
 its address). The new session sends one line when a decision affects the
 original and when its item closes; longer conversations are fine.
 
+#### `bay notes [item]`
+
+Open a docket item's notes folder as a bay, without leaving the current
+window. Use it for an item that needs a place to work and no worktree. Without
+an item, it is the item of the current bay.
+
+```
+bay notes view-search                # a shell in the item's notes folder
+bay notes view-search --with-agent   # an agent that begins from the item's record
+bay notes view-search --agent codex  # the same, with that agent
+```
+
+The folder is `notes` in the item's own folder of docket. Closing the bay
+deletes nothing. The bay is the item's own when it has none, and otherwise has
+the role `notes`; an agent in it is then a helper. When the notes are open
+already, the command names their bay and opens nothing. `--dock` names the dock
+whose tmux session holds the bay.
+
 #### `bay start <item>`
 
 Start a session for a docket item: create its bay, without leaving the

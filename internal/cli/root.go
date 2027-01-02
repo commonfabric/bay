@@ -284,6 +284,8 @@ func NewRootCmd(version string) *cobra.Command {
 	spinoffCmd.GroupID = "bay"
 	startCmd := newStartCmd()
 	startCmd.GroupID = "bay"
+	notesCmd := newNotesCmd()
+	notesCmd.GroupID = "bay"
 	bayItemCmd := newBayItemCmd()
 	bayItemCmd.GroupID = "bay"
 	bayRoleCmd := newBayRoleCmd()
@@ -367,6 +369,7 @@ func NewRootCmd(version string) *cobra.Command {
 		bayDescribeCmd,
 		spinoffCmd,
 		startCmd,
+		notesCmd,
 		bayItemCmd,
 		bayRoleCmd,
 		bayStateCmd,

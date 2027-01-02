@@ -381,7 +381,7 @@ func (b *bayWindows) load() map[string][]string {
 			if w := bay.Worktree; w != nil {
 				b.tabs[ref] = docket.TabFacts{Name: bay.Name, Branch: w.Branch, PR: w.PR}
 			} else {
-				b.tabs[ref] = docket.TabFacts{Name: bay.Name}
+				b.tabs[ref] = docket.TabFacts{Name: tabName(&bay)}
 			}
 			for _, s := range bay.Surfaces {
 				if s.Tmux != nil && s.Tmux.WindowID != "" {
