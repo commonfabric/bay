@@ -509,10 +509,11 @@ func runBayRestore(eng *engine.Engine, ref string) error {
 	return bayRestored(eng, dockName, bayID, nil, err)
 }
 
-// bayRestored puts a bay that was opened again back on its docket item, and
-// says what of it is missing and which bays were passed over.
+// bayRestored puts a bay that was opened again back on its docket item, has
+// the docket view show its tab, and says what of it is missing and which bays were passed over.
 func bayRestored(eng *engine.Engine, dockName, bayID string, passedOver, missing error) error {
-	if bay, err := eng.BayShow(dockName, bayID); err == nil && bay.Item != "" && usesOwnState() {
+	bay, err := eng.BayShow(dockName, bayID)
+	if err == nil && bay.Item != "" && usesOwnState() {
 		args := []string{"site", bay.Item, "bay", dockName + "/" + bayID}
 		if bay.Role != "" {
 			args = append(args, "--role", bay.Role)
@@ -520,6 +521,10 @@ func bayRestored(eng *engine.Engine, dockName, bayID string, passedOver, missing
 		if out, err := boundedCommand(docketTimeout, "docket", args...); err != nil {
 			missing = errors.Join(missing, fmt.Errorf("%s:%s is not on its docket item %s: %s", dockName, bayID, bay.Item, strings.TrimSpace(string(out))))
 		}
+	}
+	if err == nil {
+		// The view can still leave the tab out because it was being closed.
+		tellViewClosing(dockName+"/"+bayID, false)
 	}
 	// One message holds both, as a second one replaces the first.
 	switch {
