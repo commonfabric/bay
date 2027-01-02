@@ -14,13 +14,13 @@ import (
 )
 
 func newEditCmd() *cobra.Command {
-	var dockScope bool
+	var dockScope, itemScope bool
 	var editorFlag, splitDir, bayFlag, dockNameFlag string
 	var window, pane bool
 
 	cmd := &cobra.Command{
 		Use:   "edit [bay]",
-		Short: "Open editor on bay or dock",
+		Short: "Open editor on a bay, a docket item or a dock",
 		Long: `Open your editor. Default is bay-scoped (current bay).
 Terminal editors split the current tmux window by default; use --window
 for a new tmux window.
@@ -28,6 +28,7 @@ for a new tmux window.
   bay edit                    bay editor as a split pane
   bay edit b1                 specific bay as a split pane
   bay edit --bay home         edit the dock checkout
+  bay edit --item             one editor on all worktrees of the bay's docket item
   bay edit --dock             dock editor (all bays)
   bay edit --dock src/main.go focus dock editor on a file
   bay edit --dock .           focus dock editor on cwd
@@ -63,17 +64,22 @@ Editor resolution order:
 			if err != nil {
 				return err
 			}
+			if itemScope {
+				return runEditItem(eng, target, editorFlag, sd)
+			}
 			return runEditCreate(eng, target, editorFlag, sd)
 		},
 	}
 
 	cmd.Flags().BoolVar(&dockScope, "dock", false, "dock-scoped editor (all bays)")
+	cmd.Flags().BoolVar(&itemScope, "item", false, "one editor on all worktrees of the bay's docket item; without an item, on the bay")
 	cmd.Flags().StringVar(&bayFlag, "bay", "", "bay ID (defaults to current)")
 	cmd.Flags().StringVar(&dockNameFlag, "dock-name", "", "dock name (with --bay to disambiguate)")
 	cmd.Flags().StringVar(&editorFlag, "editor", "", "editor command (overrides config for this invocation)")
 	cmd.Flags().StringVar(&splitDir, "split", "", "split direction (h or v)")
 	cmd.Flags().BoolVar(&pane, "pane", false, "split into current window (default; shorthand for --split v)")
 	cmd.Flags().BoolVar(&window, "window", false, "open as a new tmux window")
+	cmd.MarkFlagsMutuallyExclusive("dock", "item")
 
 	return cmd
 }
