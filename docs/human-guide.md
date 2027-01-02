@@ -335,6 +335,7 @@ first words its name. The command prints the name.
 ```
 bay docket new "Search the item list"                    # only note it
 bay docket new "Search the item list" --start            # and start an agent on it
+bay docket new "Plan the next release" --start --notes   # an agent in the item's notes folder
 bay docket new "Search by date too" --idea               # an idea, reviewed on its area's page
 bay docket new "Everything about search" --ongoing       # an area, which holds other items
 ```
@@ -348,8 +349,9 @@ With `--start`, bay makes a bay for the item and starts an agent in it with
 the text as its first instruction. The window you are in stays. The worktree
 is in the area's usual repository, or else the one that the area's other
 bays use, or else the current one; `--repo <name>` names another. A
-repository's name is its dock's name. `--agent` and `--account` choose the
-agent and its login.
+repository's name is its dock's name. When no repository is known, and with
+`--notes`, there is no worktree: the agent works in the item's notes folder,
+as with `bay notes`. `--agent` and `--account` choose the agent and its login.
 
 An area can name its usual repository and agent:
 
@@ -2789,7 +2791,8 @@ The first place offered is the nearest open area at or above the item shown.
 On the desk it is the top of the tree. When there is no area, the item goes
 under `inbox`. The popup says which agent starts, and in which repository:
 the area's usual ones, as for `bay docket new --start`. When no repository is
-known for the place, `Enter` asks for one first. With no text, `start`
+known for the place, `Enter` first asks for one. The first choice there is the
+item's notes folder, for work that needs no repository. With no text, `start`
 makes an item named `untitled-1`, or the next such name, and its agent gets
 no instruction. Pasted text can have several lines: the first is the title,
 and all of them are the item's Purpose.

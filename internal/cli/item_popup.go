@@ -107,6 +107,7 @@ type itemLine struct {
 	placed  bool   // place is set; without it, the inbox or the top holds the new item
 	agent   string // the agent chosen, or "" for the usual one
 	repo    string // the repository chosen, or "" for the usual one
+	notes   bool   // the agent works in the item's notes folder, with no repository
 	note    string // what went wrong
 }
 
@@ -288,9 +289,9 @@ func (l *itemLine) makes(s starter, items map[string]docket.Item) string {
 	}
 	repo, err := s.repoUnder(items, l.above())
 	if named, area := docket.UsualRepo(items, l.above()); err != nil && named != "" {
-		return fmt.Sprintf("Enter asks for the repository first: bay has no dock %s with a checkout, which the area %s names.", named, area)
+		return fmt.Sprintf("Enter first asks for a repository, or for notes only: bay has no dock %s with a checkout, which the area %s names.", named, area)
 	} else if err != nil {
-		return "Enter asks for the repository first: none is known for this place."
+		return "Enter first asks for a repository, or for notes only: none is known for this place."
 	}
 	return fmt.Sprintf("Enter starts %s in a new worktree of %s. With no text, the item is untitled and the agent gets no instruction.",
 		cmp.Or(agent, s.eng.DefaultAgent(repo), "an agent"), repo)
@@ -307,6 +308,9 @@ func (l *itemLine) args() []string {
 	}
 	if l.kind == itemStart && l.repo != "" {
 		args = append(args, "--repo="+l.repo)
+	}
+	if l.kind == itemStart && l.notes {
+		args = append(args, "--notes")
 	}
 	if l.kind == itemStart && l.agent != "" {
 		args = append(args, "--agent="+l.agent)
@@ -379,10 +383,10 @@ func makeItem(args []string) error {
 }
 
 // chooseRepo settles the repository of a session. When none is known for the
-// place, the person chooses one of bay's. It reports false when the person
-// gives up.
+// place, the person chooses one of bay's, or the item's notes folder. It
+// reports false when the person gives up.
 func (l *itemLine) chooseRepo(s starter, items map[string]docket.Item, screen *keymenu.Screen) bool {
-	l.repo = ""
+	l.repo, l.notes = "", false
 	if _, err := s.repoUnder(items, l.above()); err == nil {
 		return true
 	}
@@ -396,7 +400,7 @@ func (l *itemLine) chooseRepo(s starter, items map[string]docket.Item, screen *k
 		l.note = "Bay has no repository. Make one known with bay dock new."
 		return false
 	}
-	var rows []picker.Item
+	rows := []picker.Item{{Display: "notes, no repository", Value: len(docks)}}
 	for k, name := range docks {
 		rows = append(rows, picker.Item{Display: name, Value: k})
 	}
@@ -404,8 +408,11 @@ func (l *itemLine) chooseRepo(s starter, items map[string]docket.Item, screen *k
 	keys := screen.Lend()
 	keys.Drop()
 	k, err := (&picker.Builtin{}).Pick(rows, picker.Options{Prompt: "repository> ", Keys: keys})
-	if err != nil || k < 0 || k >= len(docks) {
+	if err != nil || k < 0 || k > len(docks) {
 		return false
+	}
+	if l.notes = k == len(docks); l.notes {
+		return true
 	}
 	l.repo = docks[k]
 	return true
